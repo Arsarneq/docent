@@ -363,8 +363,10 @@ history-state or fragment listener exists.
 
 **ECP-9.** Password fields are masked from the field's own signal
 (`type="password"`) when the element is described. The remaining sensitive
-classes — payment fields designated by their `autocomplete` tokens, and fields
-whose name/id matches the shared financial/secret/SSN pattern — are masked at
+classes — fields whose `autocomplete` value, read as its list of tokens,
+carries a payment, password or one-time-code token, and fields whose name/id
+matches the shared financial/secret/SSN pattern or names a card's expiry — are
+masked at
 the service worker's **storage chokepoint**, which processes each action's
 `element` (and its `value`/`url`) before the action is stored. Both the shared
 detection and the redaction shape are the cross-platform rule

@@ -226,7 +226,7 @@
         },
         "value": {
           "type": "string",
-          "description": "The entered value, whole. Sensitive values are masked at capture — passwords, payment fields designated by their autocomplete tokens, and fields whose name/id matches the shared financial/secret/SSN pattern — and the element is flagged redacted."
+          "description": "The entered value, whole. Sensitive values are masked at capture — passwords, fields whose autocomplete value carries a payment, password or one-time-code token, and fields whose name/id matches the shared financial/secret/SSN pattern or names a card's expiry — and the element is flagged redacted."
         },
         "context_id": {
           "$ref": "#/$defs/context_id"
@@ -581,7 +581,7 @@
         },
         "autocomplete": {
           "type": ["string", "null"],
-          "description": "The field's autocomplete hint when present (e.g. \"cc-number\"), used to identify sensitive payment fields. Null when absent or not applicable."
+          "description": "The field's autocomplete value when present (e.g. \"cc-number\", \"billing cc-exp\"), read as its list of tokens to identify sensitive fields: a payment, password or one-time-code token. Null when absent or not applicable."
         },
         "position_in_set": {
           "type": ["integer", "null"],

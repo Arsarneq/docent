@@ -46,6 +46,9 @@ import {
   NON_TEXT_ROLES,
   SENSITIVE_AUTOCOMPLETE,
   SENSITIVE_NAME_RE,
+  isExpiryName,
+  isCardNumberOrCodeName,
+  nameWords,
   keyActionName,
   MODIFIER_KEYS,
   NON_ENTRY_INPUT_TYPES,
@@ -56,6 +59,9 @@ import {
   isSensitiveField,
   SENSITIVE_AUTOCOMPLETE as SHARED_AUTOCOMPLETE,
   SENSITIVE_NAME_RE as SHARED_NAME_RE,
+  isExpiryName as sharedIsExpiryName,
+  isCardNumberOrCodeName as sharedIsCardNumberOrCodeName,
+  nameWords as sharedNameWords,
 } from '../../../shared/lib/field-sensitivity.js';
 import {
   keyEntersText,
@@ -1322,6 +1328,13 @@ describe('isSensitiveElement', () => {
     createElement('div', { role: 'textbox', name: 'api-key' }),
     createElement('textarea', { name: 'notes' }),
     createElement('button', { name: 'show-password' }),
+    createElement('input', { type: 'text', autocomplete: 'billing cc-number' }),
+    createElement('input', { type: 'text', autocomplete: 'section-a shipping CC-EXP' }),
+    createElement('input', { type: 'text', autocomplete: 'new-password' }),
+    createElement('input', { type: 'text', autocomplete: 'one-time-code' }),
+    createElement('input', { type: 'text', autocomplete: 'billing street-address' }),
+    createElement('input', { type: 'text', name: 'cardExpiry' }),
+    createElement('input', { type: 'text', id: 'security-code' }),
   ];
 
   it('regression_702_the_recorder_and_the_worker_find_the_same_elements_sensitive', () => {
@@ -1336,9 +1349,32 @@ describe('isSensitiveElement', () => {
     assert.equal(isSensitiveElement(elements[12]), true);
   });
 
+  it('regression_noissue_the_recorder_reads_the_autocomplete_value_as_tokens', () => {
+    for (const i of [17, 18, 19, 20, 22, 23]) {
+      assert.equal(isSensitiveElement(elements[i]), true, String(i));
+    }
+    assert.equal(isSensitiveElement(elements[21]), false);
+  });
+
   it('regression_702_the_recorder_holds_the_shared_rule_s_own_patterns', () => {
     assert.deepEqual([...SENSITIVE_AUTOCOMPLETE].sort(), [...SHARED_AUTOCOMPLETE].sort());
     assert.equal(String(SENSITIVE_NAME_RE), String(SHARED_NAME_RE));
+  });
+
+  it('regression_noissue_the_recorder_tells_an_expiry_as_the_shared_rule_does', () => {
+    assert.equal(String(isExpiryName), String(sharedIsExpiryName));
+    assert.equal(String(isCardNumberOrCodeName), String(sharedIsCardNumberOrCodeName));
+    assert.equal(String(nameWords), String(sharedNameWords));
+    for (const name of [
+      'billingExpiry',
+      'payment[exp_month]',
+      'exp_mmyy',
+      'years_exp',
+      'cardExpand',
+    ]) {
+      const el = { getAttribute: (a) => (a === 'name' ? name : null) };
+      assert.equal(isSensitiveElement(el), isSensitiveField({ name }), name);
+    }
   });
 
   it('regression_702_no_element_is_not_sensitive', () => {

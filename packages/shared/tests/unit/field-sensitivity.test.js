@@ -51,6 +51,256 @@ describe('isSensitiveField — masks on strong signals', () => {
   });
 });
 
+describe('isSensitiveField — a field named by a payment token', () => {
+  // A platform that cannot read `autocomplete` has the field's name and id
+  // only, and a page often gives a payment field the token as both.
+  it('regression_noissue_a_name_or_id_that_is_a_payment_token_is_sensitive', () => {
+    for (const v of [
+      'cc-number',
+      'cc_number',
+      'CC-Number',
+      'cc number',
+      'billing-cc-num',
+      'cc-csc',
+      'cc-exp',
+      'cc_exp',
+      'cc-exp-month',
+      'cc_exp_year',
+      'billing-cc-exp',
+      'shipping_cc_exp_month',
+      'ccExp',
+    ]) {
+      assert.equal(isSensitiveField({ name: v }), true, `name=${v}`);
+      assert.equal(isSensitiveField({ id: v }), true, `id=${v}`);
+    }
+  });
+
+  it('a name that only begins like a payment token is not masked', () => {
+    for (const v of [
+      'cc',
+      'cc-email',
+      'cc-expand',
+      'ccexplain',
+      'cc-list',
+      'cc-numbering',
+      'cc-numeric',
+    ]) {
+      assert.equal(isSensitiveField({ name: v, id: v }), false, v);
+    }
+  });
+
+  it('a name in which cc ends a longer word is not masked', () => {
+    for (const v of ['occ_num', 'succ_num', 'bcc-num', 'Bcc number', 'tcc-numeric', 'succexp']) {
+      assert.equal(isSensitiveField({ name: v, id: v }), false, v);
+    }
+  });
+});
+
+describe('isSensitiveField — the autocomplete value is a list of tokens', () => {
+  it('regression_noissue_a_payment_token_among_the_autocomplete_tokens_is_sensitive', () => {
+    for (const ac of [
+      'billing cc-number',
+      'section-card billing cc-exp',
+      'shipping  cc-csc',
+      'SECTION-A Billing CC-Exp-Month',
+      'cc-number webauthn',
+      'billing\tcc-exp-year',
+    ]) {
+      assert.equal(isSensitiveField({ autocomplete: ac }), true, ac);
+    }
+  });
+
+  it('regression_noissue_a_password_or_one_time_code_token_is_sensitive', () => {
+    // A password shown with a "show" switch is a text field; its token still says what it holds.
+    for (const ac of [
+      'current-password',
+      'new-password',
+      'one-time-code',
+      'section-a new-password',
+    ]) {
+      assert.equal(isSensitiveField({ type: 'text', autocomplete: ac }), true, ac);
+    }
+  });
+
+  it('other tokens beside a section or an address kind are not masked', () => {
+    for (const ac of [
+      'billing street-address',
+      'section-cc-number email',
+      'shipping postal-code',
+      'cc-name',
+      'billing cc-type',
+      'off',
+      'on',
+    ]) {
+      assert.equal(isSensitiveField({ autocomplete: ac }), false, ac);
+    }
+  });
+});
+
+describe('isSensitiveField — more names of a payment field', () => {
+  it('regression_noissue_expiry_security_code_and_card_no_names_are_sensitive', () => {
+    for (const v of [
+      'cardExpiry',
+      'card-expiry',
+      'card_exp',
+      'expiry',
+      'expiryDate',
+      'expiration',
+      'expiration-month',
+      'exp-date',
+      'exp_month',
+      'cc-exp-mm',
+      'cc_exp_yy',
+      'securityCode',
+      'security-code',
+      'cardNo',
+      'card-no',
+      'card_no',
+    ]) {
+      assert.equal(isSensitiveField({ name: v }), true, `name=${v}`);
+      assert.equal(isSensitiveField({ id: v }), true, `id=${v}`);
+    }
+  });
+
+  it('names that only resemble them are not masked', () => {
+    for (const v of [
+      'experience',
+      'export',
+      'expand',
+      'explanation',
+      'expected_date',
+      'cardNote',
+      'card-notes',
+      'postcard-node',
+    ]) {
+      assert.equal(isSensitiveField({ name: v, id: v }), false, v);
+    }
+  });
+});
+
+describe('isSensitiveField — an expiry is told by the words of the name', () => {
+  // Strong signals only (core CP-12): an expiry word with a payment word
+  // before it or a date part after it, or an expiry word that is the whole
+  // name. The words are read across separators, brackets and camelCase.
+  it('regression_noissue_an_expiry_named_in_camelcase_in_brackets_or_with_a_longer_date_part_is_sensitive', () => {
+    for (const v of [
+      'billingExpiry',
+      'paymentExpDate',
+      'ccExpiry',
+      'ccExpDate',
+      'ccExpYY',
+      'billingCcExp',
+      'CCExp',
+      'payment[exp_month]',
+      'order[cc_exp]',
+      'billing[cc_exp_month]',
+      'card[exp_month]',
+      'exp_mmyy',
+      'expiryMMYY',
+      'exp-yyyy',
+      'expiry_yyyy',
+      'exp_mm_yy',
+      'expMonthYear',
+      'ccexp',
+      'cardexpiry',
+      'expdate',
+    ]) {
+      assert.equal(isSensitiveField({ name: v }), true, `name=${v}`);
+      assert.equal(isSensitiveField({ id: v }), true, `id=${v}`);
+    }
+  });
+
+  it('regression_noissue_a_shown_label_of_an_expiry_is_sensitive', () => {
+    // The desktop reads the shown label as the name.
+    for (const v of ['Expiration Date:', 'Expiry date (MM/YY)', 'Expiration date *', 'Exp. date']) {
+      assert.equal(isSensitiveField({ name: v }), true, v);
+    }
+  });
+
+  it('regression_noissue_exp_without_a_payment_word_or_a_date_part_is_not_masked', () => {
+    for (const v of [
+      'exp',
+      'years_exp',
+      'min_exp',
+      'work-exp',
+      'player exp',
+      'scorecard_export',
+      'cardExpand',
+      'card-explorer',
+      'dashcard_expires',
+      'Card expanded',
+      'Subscription expiry',
+    ]) {
+      assert.equal(isSensitiveField({ name: v, id: v }), false, v);
+    }
+  });
+});
+
+describe('isSensitiveField — a payment word names the field only beside its detail', () => {
+  it('regression_noissue_an_expiry_word_after_another_kind_of_word_is_not_masked', () => {
+    for (const v of [
+      'passport_expiry_date',
+      'license_exp_date',
+      'Certificate expiry date',
+      'product_expiration_date',
+      'trial_expiration_month',
+      'Subscription expiry date',
+      'Sort by expiration date',
+      'billing_cycle_expiry',
+      'payment_link_expiry',
+      'store_credit_expiry',
+      'credit_limit_exp_date',
+    ]) {
+      assert.equal(isSensitiveField({ name: v, id: v }), false, v);
+    }
+  });
+
+  it('regression_noissue_card_no_and_security_code_inside_other_words_are_not_masked', () => {
+    for (const v of [
+      'scorecard_no',
+      'Postcard no.',
+      'discard_no',
+      'securityCodeOfConduct',
+      'security_code_review',
+      'Run Security Code Analysis',
+    ]) {
+      assert.equal(isSensitiveField({ name: v, id: v }), false, v);
+    }
+  });
+
+  it('regression_noissue_more_spellings_of_an_expiry_a_card_number_and_a_card_code_are_sensitive', () => {
+    for (const v of [
+      'exp_month1',
+      'expMonth1',
+      'cardExpiry2',
+      'ccexp2',
+      'expire_month',
+      'expire_year',
+      'card_expire',
+      'cardExpires',
+      'exp_yr',
+      'expYr',
+      'exp_mo',
+      'exp_dt',
+      'shipping_cc_exp_month',
+      'billingCardNo',
+      'Card no.',
+      'Security code',
+      'card_security_code',
+      'cc_no',
+      'ccNo',
+      'cc-no',
+      'cardCode',
+      'card_code',
+      'cvn',
+      'cvn2',
+    ]) {
+      assert.equal(isSensitiveField({ name: v }), true, `name=${v}`);
+      assert.equal(isSensitiveField({ id: v }), true, `id=${v}`);
+    }
+  });
+});
+
 describe('isSensitiveField — does NOT over-mask legitimate fields', () => {
   it('common non-sensitive fields are not masked', () => {
     for (const v of [

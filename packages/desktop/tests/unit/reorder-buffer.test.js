@@ -338,6 +338,26 @@ describe('_insertOrdered redacts sensitive field values', () => {
     assert.deepEqual(shape(), Array(4).fill(`type ${SENSITIVE_MASK}`));
   });
 
+  it('regression_noissue_keys_on_a_field_whose_id_is_a_payment_token_are_one_masked_type', () => {
+    // A web field inside another application's window is described with its
+    // id and no name; `autocomplete` is not among what the desktop reads.
+    const webCardField = () => ({
+      tag: 'Edit',
+      id: 'cc-number',
+      name: null,
+      role: 'edit',
+      selector: 'doc > edit',
+      text: '4',
+    });
+    ['4', '0', '0', '0'].forEach((key, i) => insertOrdered(keyOn(webCardField(), key, i + 1)));
+
+    assert.deepEqual(shape(), [`type ${SENSITIVE_MASK}`]);
+    const [action] = adapter.getPendingActions();
+    assert.equal(action.element.redacted, true);
+    assert.equal(action.element.text, null);
+    assert.equal(action.key, undefined);
+  });
+
   it('regression_696_a_key_recorded_as_the_masked_type_carries_no_repeat', () => {
     // `repeat` is a fact of a `key`; the masked `type` a text key becomes on
     // a sensitive field has no such field, held key or not.
