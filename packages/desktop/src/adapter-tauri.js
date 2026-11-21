@@ -310,9 +310,23 @@ const _NON_TEXT_CONTROL_TAGS = new Set([
 function _keyEntersText(action, entersNoText = false) {
   if (entersNoText) return false;
   const { ctrl = false, alt = false, meta = false, alt_graph = false } = action.modifiers || {};
-  if (meta || (!alt_graph && ctrl !== alt)) return false;
   const key = action.key;
   if (typeof key !== 'string' || key === '') return false;
+  // Alt held with keys of the numeric keypad enters the character with that
+  // code, so each such key is text, though Alt makes a shortcut of every
+  // other key. A keypad key is told by its name (NumLock on, or a key sent
+  // with no physical key) or by its physical key (NumLock off, where it is
+  // named as a navigation key).
+  if (
+    alt &&
+    !ctrl &&
+    !meta &&
+    !alt_graph &&
+    (/^Numpad\d$/.test(key) || /^Numpad\d$/.test(action.code ?? ''))
+  ) {
+    return true;
+  }
+  if (meta || (!alt_graph && ctrl !== alt)) return false;
   return !_NON_TEXT_KEY_NAMES.has(key) && !/^F\d+$/.test(key);
 }
 

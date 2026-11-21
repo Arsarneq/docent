@@ -3387,15 +3387,38 @@ fn is_function_key_name(key: &str) -> bool {
         .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
 }
 
+/// Whether a keystroke is part of a character code: Alt held alone with a key
+/// of the numeric keypad. A run of them enters the character with that code,
+/// so each is text, though Alt makes a shortcut of every other key. With
+/// NumLock on the keypad sends its digit codes; with NumLock off it sends the
+/// navigation keys' codes without the extended mark the main block's
+/// navigation keys carry, and the system reads those as the same digits.
+fn is_alt_code_key(raw: &RawEvent) -> bool {
+    let (ctrl, _shift, alt, meta) = raw.modifiers;
+    if !alt || ctrl || meta {
+        return false;
+    }
+    let extended = raw.callback_params[0] & super::held_keys::KEY_EXTENDED_PARAM != 0;
+    match raw.key_code {
+        0x60..=0x69 => true,
+        // Insert, End, Down, PageDown, Left, Clear, Right, Home, Up, PageUp
+        0x2D | 0x23 | 0x28 | 0x22 | 0x25 | 0x0C | 0x27 | 0x24 | 0x26 | 0x21 => !extended,
+        _ => false,
+    }
+}
+
 /// Whether a keystroke into a password field enters text there, and so
 /// belongs to the field's masked type: every key except the ones known to
 /// enter no character and the shortcuts. The test is closed on the keys that
 /// stay keys, so every other name (a character, `Dead`, `Unidentified`,
 /// `Process`) counts as text and is masked. Ctrl and Alt held together
 /// is AltGr, which enters a character; Ctrl, Alt or Meta held otherwise is a
-/// shortcut.
+/// shortcut, except Alt with a key of the numeric keypad (`is_alt_code_key`).
 fn enters_text_in_password_field(raw: &RawEvent, key: &str) -> bool {
     let (ctrl, _shift, alt, meta) = raw.modifiers;
+    if is_alt_code_key(raw) {
+        return true;
+    }
     if meta || (ctrl != alt) {
         return false;
     }

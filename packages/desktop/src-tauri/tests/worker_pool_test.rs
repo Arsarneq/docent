@@ -4133,6 +4133,41 @@ fn regression_noissue_every_text_entering_key_in_a_password_field_joins_the_mask
     assert_eq!(type_values_of(&events), vec!["••••••••"], "got {events:?}");
 }
 
+/// Alt held with the keys of the numeric keypad enters the character with
+/// that code: in a password field each such key belongs to the masked type,
+/// with NumLock on (the keypad's digit codes) and off (the navigation codes
+/// without the extended mark). Alt with a letter, and Alt with a navigation
+/// key of the main block (extended), stay keys.
+#[test]
+fn regression_noissue_a_character_code_entered_with_alt_and_the_keypad_in_a_password_field_joins_the_masked_type(
+) {
+    let gate = closed_gate();
+    open_gate(&gate);
+    let harness = WorkerTestHarness::new(TypingBackend::password(&gate));
+
+    let alt = (false, false, true, false);
+    let t = now_ms();
+    for (i, key_code) in [0x60, 0x62, 0x63, 0x63, 0x23].into_iter().enumerate() {
+        // keypad 0, 2, 3, 3, then keypad 1 with NumLock off (End, not extended)
+        let mut key = layout_key(1 + i as u64, t + i as u64, key_code);
+        key.modifiers = alt;
+        harness.send_event(key);
+    }
+    let mut letter = layout_key(6, t + 5, 0x41); // Alt+A
+    letter.modifiers = alt;
+    harness.send_event(letter);
+    let mut end = layout_key(7, t + 6, 0x23); // Alt+End of the main block
+    end.modifiers = alt;
+    end.callback_params[0] |= KEY_EXTENDED_PARAM;
+    harness.send_event(end);
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+
+    assert_eq!(key_names_of(&events), vec!["a", "End"], "got {events:?}");
+    assert_eq!(type_values_of(&events), vec!["••••••••"], "got {events:?}");
+}
+
 /// Keys buffered for a control that reports no value change are written as
 /// keys when typing starts in a password field; the masked type does not
 /// supersede them.

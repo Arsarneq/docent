@@ -321,7 +321,7 @@ In a window that holds a marked field, a field is taken for another field only w
 - a key that enters no character: the function keys, and every key with a name of its own other than `Process`, a closed list;
 - a shortcut.
 
-Every other key counts as text there: a character, `Space`, `Dead`, `Unidentified`, and `Process` (the name of a key an input method took, which stands for a typing key).
+Every other key counts as text there: a character, `Space`, `Dead`, `Unidentified`, and `Process` (the name of a key an input method took, which stands for a typing key). A key of the numeric keypad pressed with Alt alone enters text there too: a run of such keys enters the character with that code.
 
 **When the `type` is written.** When the typing in the field ends, ahead of the action that ended it. The typing ends at one of these, a closed list:
 

@@ -358,6 +358,36 @@ describe('_insertOrdered redacts sensitive field values', () => {
     assert.equal(action.key, undefined);
   });
 
+  it('regression_noissue_a_character_code_entered_with_alt_and_the_keypad_on_a_sensitive_field_is_the_masked_type', () => {
+    // Alt held with digits of the numeric keypad enters the character with
+    // that code; Alt with any other key is a shortcut and stays a key.
+    const alt = { alt: true };
+    ['Numpad0', 'Numpad2', 'Numpad3', 'Numpad3'].forEach((key, i) =>
+      insertOrdered(keyOn(cardField(), key, i + 1, alt)),
+    );
+    insertOrdered(keyOn(cardField(), 'A', 5, alt));
+
+    assert.deepEqual(shape(), [`type ${SENSITIVE_MASK}`, 'key A']);
+  });
+
+  it('regression_noissue_a_character_code_entered_with_alt_and_the_keypad_with_numlock_off_on_a_sensitive_field_is_the_masked_type', () => {
+    // With NumLock off the keypad's keys are named as navigation keys, and
+    // their physical key (`code`) still names the keypad: Alt with them
+    // enters a character code all the same. The main block's navigation key
+    // has another physical key and stays a shortcut.
+    const alt = { alt: true };
+    [
+      ['Insert', 'Numpad0'],
+      ['ArrowDown', 'Numpad2'],
+      ['PageDown', 'Numpad3'],
+      ['VK_0x0C', 'Numpad5'],
+    ].forEach(([key, code], i) => insertOrdered({ ...keyOn(cardField(), key, i + 1, alt), code }));
+    insertOrdered({ ...keyOn(cardField(), 'End', 5, alt), code: 'End' });
+
+    assert.deepEqual(shape(), [`type ${SENSITIVE_MASK}`, 'key End']);
+    assert.equal('code' in adapter.getPendingActions()[0], false);
+  });
+
   it('regression_696_a_key_recorded_as_the_masked_type_carries_no_repeat', () => {
     // `repeat` is a fact of a `key`; the masked `type` a text key becomes on
     // a sensitive field has no such field, held key or not.
