@@ -48,6 +48,7 @@ import {
   SENSITIVE_NAME_RE,
   isExpiryName,
   isCardNumberOrCodeName,
+  isOneTimeCodeName,
   nameWords,
   keyActionName,
   MODIFIER_KEYS,
@@ -61,6 +62,7 @@ import {
   SENSITIVE_NAME_RE as SHARED_NAME_RE,
   isExpiryName as sharedIsExpiryName,
   isCardNumberOrCodeName as sharedIsCardNumberOrCodeName,
+  isOneTimeCodeName as sharedIsOneTimeCodeName,
   nameWords as sharedNameWords,
 } from '../../../shared/lib/field-sensitivity.js';
 import {
@@ -1365,6 +1367,7 @@ describe('isSensitiveElement', () => {
     assert.equal(String(isExpiryName), String(sharedIsExpiryName));
     assert.equal(String(isCardNumberOrCodeName), String(sharedIsCardNumberOrCodeName));
     assert.equal(String(nameWords), String(sharedNameWords));
+    assert.equal(String(isOneTimeCodeName), String(sharedIsOneTimeCodeName));
     for (const name of [
       'billingExpiry',
       'payment[exp_month]',
@@ -1375,6 +1378,22 @@ describe('isSensitiveElement', () => {
       const el = { getAttribute: (a) => (a === 'name' ? name : null) };
       assert.equal(isSensitiveElement(el), isSensitiveField({ name }), name);
     }
+  });
+
+  it('regression_noissue_the_recorder_masks_a_one_time_code_by_its_name_and_id', () => {
+    for (const attr of ['name', 'id']) {
+      for (const v of ['otp_code', 'verificationCode', '2FA code']) {
+        const el =
+          attr === 'id'
+            ? { id: v, getAttribute: () => null }
+            : { getAttribute: (a) => (a === 'name' ? v : null) };
+        assert.equal(isSensitiveElement(el), true, `${attr}=${v}`);
+      }
+    }
+    assert.equal(
+      isSensitiveElement({ getAttribute: (a) => (a === 'name' ? 'resend_otp' : null) }),
+      false,
+    );
   });
 
   it('regression_702_no_element_is_not_sensitive', () => {

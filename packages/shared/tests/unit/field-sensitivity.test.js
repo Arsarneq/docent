@@ -271,6 +271,7 @@ describe('isSensitiveField — a payment word names the field only beside its de
   it('regression_noissue_more_spellings_of_an_expiry_a_card_number_and_a_card_code_are_sensitive', () => {
     for (const v of [
       'exp_month1',
+      'exp2Month',
       'expMonth1',
       'cardExpiry2',
       'ccexp2',
@@ -297,6 +298,325 @@ describe('isSensitiveField — a payment word names the field only beside its de
     ]) {
       assert.equal(isSensitiveField({ name: v }), true, `name=${v}`);
       assert.equal(isSensitiveField({ id: v }), true, `id=${v}`);
+    }
+  });
+});
+
+describe('isSensitiveField — a one-time code is told by the words of the name', () => {
+  it('regression_noissue_a_field_named_for_a_one_time_code_is_sensitive', () => {
+    for (const v of [
+      'otp_code',
+      'otpCode',
+      'otp_input',
+      'totp',
+      'totp_code',
+      'hotp',
+      'verificationCode',
+      'verification_code',
+      'Verification code',
+      'smsCode',
+      'sms-code',
+      'mfa_code',
+      'mfaCode',
+      '2fa_code',
+      'twoFactorCode',
+      'authenticatorCode',
+      'one-time-code',
+      'oneTimePassword',
+      'One-time code',
+      'passcode',
+    ]) {
+      assert.equal(isSensitiveField({ name: v }), true, `name=${v}`);
+      assert.equal(isSensitiveField({ id: v }), true, `id=${v}`);
+    }
+  });
+
+  it('regression_noissue_other_codes_and_settings_of_a_one_time_code_are_not_masked', () => {
+    for (const v of [
+      'promo_code',
+      'zip_code',
+      'country_code',
+      'Coupon code',
+      'discount_code',
+      'verification_status',
+      'verification_code_sent',
+      'sms_opt_in',
+      'mfa_enabled',
+      'mfaMethod',
+      'smsCodeResend',
+      'code',
+      'Postal code',
+    ]) {
+      assert.equal(isSensitiveField({ name: v, id: v }), false, v);
+    }
+  });
+});
+
+describe('isSensitiveField — a one-time code is judged by the words on both sides', () => {
+  it('regression_noissue_capitalised_joined_and_framework_names_of_a_one_time_code_are_sensitive', () => {
+    for (const v of [
+      '2FA code',
+      '2FA_Code',
+      '2FACode',
+      'Enter 2FA code',
+      'OTPCode',
+      'TOTPCode',
+      'txtOTPCode',
+      'otpcode',
+      'Otpcode',
+      'onetimecode',
+      'onetime_code',
+      'user[otp_attempt]',
+      'user_otp_attempt',
+      'otp_token',
+      'token-otp_token',
+      'mfa_token',
+      'mfaToken',
+      'totp_token',
+      'otp_digit_1',
+      'OtpTextBox',
+      'VerificationCodeTextBox',
+      'Enter the verification code',
+    ]) {
+      assert.equal(isSensitiveField({ name: v }), true, `name=${v}`);
+      assert.equal(isSensitiveField({ id: v }), true, `id=${v}`);
+    }
+  });
+
+  it('regression_noissue_a_time_code_a_factor_code_and_an_action_on_a_one_time_code_are_not_masked', () => {
+    for (const v of [
+      'Time code',
+      'time_code',
+      'timeCode',
+      'timecode',
+      'start_timecode',
+      'Start Timecode',
+      'Employee time code',
+      'risk_factor_code',
+      'factorCode',
+      'resendSmsCode',
+      'send_verification_code',
+      'sendOtp',
+      'resend_otp',
+      'enable_totp',
+      'require_otp',
+      'use_passcode',
+      "Didn't get a verification code?",
+    ]) {
+      assert.equal(isSensitiveField({ name: v, id: v }), false, v);
+    }
+  });
+});
+
+describe('isSensitiveField — a one-time code with its qualifiers, and acronyms joined to a word', () => {
+  it('regression_noissue_a_one_time_code_named_with_its_channel_length_or_kind_is_sensitive', () => {
+    for (const v of [
+      'sms_otp',
+      'smsOtp',
+      'email_otp',
+      'emailOtp',
+      'phone_otp',
+      'mfa_otp',
+      'sms_verification_code',
+      'smsVerificationCode',
+      'email_verification_code',
+      'phoneVerificationCode',
+      'SMS verification code',
+      '2FA verification code',
+      'otp_verification_code',
+      'One-time passcode',
+      'Enter your one-time passcode',
+      'two_factor_auth_code',
+      'Two-factor authentication code',
+      'Enter the 6-digit verification code',
+      'Verification code (6 digits)',
+    ]) {
+      assert.equal(isSensitiveField({ name: v }), true, v);
+    }
+  });
+
+  it('regression_noissue_an_acronym_joined_to_a_lowercase_word_is_read_both_ways', () => {
+    for (const v of [
+      'CCexp',
+      'CCno',
+      'CCexpMonth',
+      'OTPcode',
+      'SMScode',
+      'MFAcode',
+      'TOTPcode',
+      'exp1MM',
+      'cvn2CODE',
+    ]) {
+      assert.equal(isSensitiveField({ name: v }), true, v);
+    }
+  });
+
+  it('regression_noissue_a_verify_button_is_not_masked', () => {
+    for (const v of ['verifyCode', 'verify-code', 'Verify code', 'verify_token']) {
+      assert.equal(isSensitiveField({ name: v, id: v }), false, v);
+    }
+  });
+});
+
+// Every name the review rounds of these rules listed, with the answer they
+// were ruled to give: a later change that undoes one of them fails here.
+const REVIEWED_NAMES_MASKED = [
+  'billingExpiry',
+  'paymentExpDate',
+  'ccExpiry',
+  'ccExpDate',
+  'ccExpYY',
+  'billingCcExp',
+  'payment[exp_month]',
+  'order[cc_exp]',
+  'billing[cc_exp_month]',
+  'card[exp_month]',
+  'exp_mmyy',
+  'expiryMMYY',
+  'exp-yyyy',
+  'expiry_yyyy',
+  'exp_mm_yy',
+  'expMonthYear',
+  'Expiration Date:',
+  'Expiry date (MM/YY)',
+  'Expiration date *',
+  'Exp. date',
+  'cardCode',
+  'card_code',
+  'cvn',
+  'ccNo',
+  'cc_no',
+  'cc-no',
+  'exp_month1',
+  'expMonth1',
+  'cardExpiry2',
+  'ccexp2',
+  'expire_month',
+  'expire_year',
+  'card_expire',
+  'cardExpires',
+  'exp_yr',
+  'expYr',
+  'exp_mo',
+  'exp_dt',
+  'password_expiry_date',
+  'otp_code',
+  'otpCode',
+  'verificationCode',
+  'smsCode',
+  'totp',
+  'mfa_code',
+  '2FA code',
+  '2FA_Code',
+  '2FACode',
+  'Enter 2FA code',
+  'OTPCode',
+  'TOTPCode',
+  'txtOTPCode',
+  'otpcode',
+  'Otpcode',
+  'onetimecode',
+  'onetime_code',
+  'user[otp_attempt]',
+  'user_otp_attempt',
+  'otp_token',
+  'token-otp_token',
+  'mfa_token',
+  'mfaToken',
+  'totp_token',
+  'otp_digit_1',
+  'OtpTextBox',
+  'VerificationCodeTextBox',
+  'otpLineEdit',
+  'sms_otp',
+  'smsOtp',
+  'email_otp',
+  'emailOtp',
+  'phone_otp',
+  'mfa_otp',
+  'sms_verification_code',
+  'smsVerificationCode',
+  'email_verification_code',
+  'phoneVerificationCode',
+  'SMS verification code',
+  '2FA verification code',
+  'otp_verification_code',
+  'One-time passcode',
+  'Enter your one-time passcode',
+  'two_factor_auth_code',
+  'Two-factor authentication code',
+  'Enter the 6-digit verification code',
+  'Verification code (6 digits)',
+  'CCexp',
+  'CCno',
+  'CCexpMonth',
+  'OTPcode',
+  'SMScode',
+  'MFAcode',
+  'TOTPcode',
+  'exp1MM',
+  'cvn2CODE',
+];
+const REVIEWED_NAMES_NOT_MASKED = [
+  'years_exp',
+  'min_exp',
+  'work-exp',
+  'player exp',
+  'scorecard_export',
+  'cardExpand',
+  'card-explorer',
+  'dashcard_expires',
+  'Card expanded',
+  'passport_expiry_date',
+  'license_exp_date',
+  'Certificate expiry date',
+  'product_expiration_date',
+  'trial_expiration_month',
+  'Subscription expiry date',
+  'Sort by expiration date',
+  'billing_cycle_expiry',
+  'payment_link_expiry',
+  'store_credit_expiry',
+  'credit_limit_exp_date',
+  'scorecard_no',
+  'Postcard no.',
+  'discard_no',
+  'securityCodeOfConduct',
+  'security_code_review',
+  'Run Security Code Analysis',
+  'Time code',
+  'time_code',
+  'timeCode',
+  'timecode',
+  'start_timecode',
+  'Start Timecode',
+  'Employee time code',
+  'risk_factor_code',
+  'factorCode',
+  'resendSmsCode',
+  'send_verification_code',
+  'sendOtp',
+  'resend_otp',
+  'enable_totp',
+  'require_otp',
+  'use_passcode',
+  "Didn't get a verification code?",
+  'verifyCode',
+  'verify-code',
+  'Verify code',
+];
+
+describe('isSensitiveField — every name the reviews listed keeps its ruled answer', () => {
+  it('regression_noissue_the_reviewed_names_that_are_masked_stay_masked', () => {
+    for (const v of REVIEWED_NAMES_MASKED) {
+      assert.equal(isSensitiveField({ name: v }), true, `name=${v}`);
+      assert.equal(isSensitiveField({ id: v }), true, `id=${v}`);
+    }
+  });
+
+  it('regression_noissue_the_reviewed_names_that_are_not_masked_stay_unmasked', () => {
+    for (const v of REVIEWED_NAMES_NOT_MASKED) {
+      assert.equal(isSensitiveField({ name: v, id: v }), false, v);
     }
   });
 });

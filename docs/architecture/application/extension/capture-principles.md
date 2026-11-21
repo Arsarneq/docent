@@ -365,7 +365,8 @@ history-state or fragment listener exists.
 (`type="password"`) when the element is described. The remaining sensitive
 classes — fields whose `autocomplete` value, read as its list of tokens,
 carries a payment, password or one-time-code token, and fields whose name/id
-matches the shared financial/secret/SSN pattern or names a card's expiry — are
+matches the shared financial/secret/SSN pattern or names a card's expiry or a
+one-time code — are
 masked at
 the service worker's **storage chokepoint**, which processes each action's
 `element` (and its `value`/`url`) before the action is stored. Both the shared
