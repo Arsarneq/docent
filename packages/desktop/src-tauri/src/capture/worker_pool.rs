@@ -2704,9 +2704,8 @@ impl ContextIntroductions {
     /// - Any other event is an action. The session's first, where it comes
     ///   before any switch or open and is no focus (the worker can record a
     ///   focus in another window), is in the session's first context, which
-    ///   needs no introduction; one in a
-    ///   window not introduced yet takes the switch, and the window is
-    ///   introduced from then on.
+    ///   needs no introduction; one in a window not introduced yet takes
+    ///   the switch, and the window is introduced from then on.
     ///
     /// `foreground_root` is the top-level window in front when `event` is
     /// dispatched. A switch into it stands for its activation, which a late
