@@ -36,7 +36,7 @@ An application that does not answer costs the pre-capture of its own clicks only
 
 The keyboard hook asks the focused control's input-method window two questions at each key press, each with a short time limit (DCP-19).
 
-[The capture pipeline](capture-pipeline.md#pre-capture-at-a-click) states how the budget is computed, what the hook waits for inside it, the cap on describers, and how describers are held, spared and started.
+[The capture pipeline](capture-pipeline.md#pre-capture-at-a-click) states how the budget is computed, what it buys, and the cap on describers.
 
 **DCP-2.** Events may arrive out-of-order from workers, and ordering is restored without delaying the user. These three rules hold:
 
@@ -44,7 +44,7 @@ The keyboard hook asks the focused control's input-method window two questions a
 - An event that carries no id is appended at its arrival point. That is a scroll flushed with no arriving event, by the worker's periodic tick or by a buffer drain; a scroll an arriving event flushes carries that event's id.
 - Neither internal ever reaches a stored or exported recording: the sequence id is stripped before the action is stored or exported, and the barrier completion marker below never enters the pending list.
 
-Committing a step applies a **flush barrier**. The backend drains every worker's completed-but-held buffers into the action stream and emits a completion marker (the barrier _sentinel_, as [the capture pipeline](capture-pipeline.md) and its tests call it) onto that same stream after them. The commit collects the step only once it has received that marker, so a commit never races a still-in-flight or still-buffered action. The commit waits for the marker, not for the drain command to return, and the barrier does not wait on sequence numbers.
+Committing a step applies a **flush barrier**. The backend drains every worker's held buffers (DCP-12) into the action stream and emits a completion marker (the barrier _sentinel_ in the code and its tests) onto that same stream after them. The commit collects the step only once it has received that marker, so a commit never races a still-in-flight or still-buffered action. The commit waits for the marker, not for the drain command to return, and the barrier does not wait on sequence numbers.
 
 The barrier is **bounded** at every tier, and an expired bound MUST be distinguishable from success. It has exactly these three bounds:
 
@@ -58,7 +58,7 @@ A fallback drain preserves completeness and trades marker-exact ordering: delive
 
 A marker that arrives before the commit starts waiting still satisfies the wait, and a duplicate marker for an already-collected barrier is inert. A barrier run with no active capture reports that nothing was buffered and that no barrier ran, and the commit collects immediately.
 
-[The capture pipeline](capture-pipeline.md#the-commit-flush-barrier) states the mechanics behind this clause: why the commit waits for the marker on the action stream, why the barrier does not wait on sequence numbers and its report holds no per-id account, the channels, the routing and the drain paths.
+[The capture pipeline](capture-pipeline.md#the-commit-flush-barrier) states why the commit waits for the marker on the action stream, and why the barrier does not wait on sequence numbers and its report holds no per-id account.
 
 ---
 
@@ -139,8 +139,6 @@ With a target set, a key attributed to no window is not the target's input and i
 | `element`                          | The stand-in element of a key whose element is unknown (tag `Unknown`, empty selector), no name           |
 | `modifiers`, `repeat`, `held_keys` | As on every `key` (the session format's `key` row), the Windows key held at the press among its modifiers |
 
-The input thread reads no focused control for such a key ([capture pipeline, stage 1](capture-pipeline.md#stages)), so no control of the excluded window is its element.
-
 The press of a key attributed to no window counts as low-level input for the window changes it causes (DCP-7), the switch an Alt+Tab makes among them (DCP-6), with the excluded foreground window as the input's window (DCP-8); it counts as no keyboard input, so no value change correlates with it.
 
 WinEvents are additionally **foreground-gated**: the Input_Thread tracks the
@@ -177,14 +175,14 @@ CP-7):
 programmatic ones using **input correlation**: WinEvent callbacks MUST be
 dispatched only when correlated with a preceding low-level input event.
 
-| WinEvent                   | Correlation source  | Additional filter                                                                                                                                                                                                                                          |
-| -------------------------- | ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `EVENT_SYSTEM_FOREGROUND`  | Any low-level input | Skipped when its root window is the one the last switch into the window in front named (a left, right or middle press into a different window dispatches its switch at button-down, before the press; the switches that introduce a window count as below) |
-| `EVENT_OBJECT_FOCUS`       | Any low-level input | Suppressed while the left button is held or within `CLICK_REDUNDANCY_MS` of a click (redundant)                                                                                                                                                            |
-| `EVENT_OBJECT_CREATE`      | Any low-level input | A real, visible top-level window with no parent (no `WS_CHILD` style; `GetParent` returns nothing — for a popup window that is its owner); within `WINDOW_LIFECYCLE_CORRELATION_MS`                                                                        |
-| `EVENT_OBJECT_DESTROY`     | Any low-level input | A titled, unowned top-level window whose open was dispatched and whose root is not the foreground window; within `WINDOW_LIFECYCLE_CORRELATION_MS`                                                                                                         |
-| `EVENT_OBJECT_VALUECHANGE` | Keyboard input only | Same root window as keyboard                                                                                                                                                                                                                               |
-| `EVENT_OBJECT_SELECTION`   | Any low-level input | Same root window as the input; suppressed while the left button is held or within `CLICK_REDUNDANCY_MS` of a click (redundant)                                                                                                                             |
+| WinEvent                   | Correlation source  | Additional filter                                                                                                                                                                                                                                                  |
+| -------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `EVENT_SYSTEM_FOREGROUND`  | Any low-level input | Skipped when its root window is the one the last switch into the window in front named (a left, right or middle press into a different window dispatches its switch at button-down, before the press; the switches that introduce a window count as DCP-20 states) |
+| `EVENT_OBJECT_FOCUS`       | Any low-level input | Suppressed while the left button is held or within `CLICK_REDUNDANCY_MS` of a click (redundant)                                                                                                                                                                    |
+| `EVENT_OBJECT_CREATE`      | Any low-level input | A real, visible top-level window with no parent (no `WS_CHILD` style; `GetParent` returns nothing — for a popup window that is its owner); within `WINDOW_LIFECYCLE_CORRELATION_MS`                                                                                |
+| `EVENT_OBJECT_DESTROY`     | Any low-level input | A titled, unowned top-level window whose open was dispatched and whose root is not the foreground window; within `WINDOW_LIFECYCLE_CORRELATION_MS`                                                                                                                 |
+| `EVENT_OBJECT_VALUECHANGE` | Keyboard input only | Same root window as keyboard                                                                                                                                                                                                                                       |
+| `EVENT_OBJECT_SELECTION`   | Any low-level input | Same root window as the input; suppressed while the left button is held or within `CLICK_REDUNDANCY_MS` of a click (redundant)                                                                                                                                     |
 
 Both click gates treat a focus or selection event as an effect of the left
 press, which the press's own action records (a `click`, or the
@@ -208,77 +206,6 @@ window the recording already introduced (the window behind one closed by its
 title-bar close button, which DCP-6 records as a `context_close`, for example). Recording them
 is a capture gap against core CP-17.
 
-A window can receive an action with no switch recorded for it: one that came
-in front while the foreground row classified its activation as programmatic
-(late after its input, or after input the scope filters dropped, as the
-exceptions list), or an inactive window under a wheel or a drop. Under core
-CP-17 the first action taken in such a window establishes its context. The
-Input_Thread keeps, per capture session, the top-level windows whose context it
-introduced: each window it dispatched a `context_switch` or a `context_open`
-for and, when the session's first dispatched action precedes every such
-switch and open and is no focus (the worker can record a focus in another
-window, below), that action's window (the session's first context). An event
-to be dispatched in a top-level window outside that set has a
-`context_switch` into that window dispatched before it, with the event's
-timestamp, and the window joins the set. A close introduces nothing, and a
-lone Shift, Ctrl or Alt press, which the worker drops (DCP-13), counts for
-nothing, as does a key attributed to no window (DCP-14), which has no window
-to introduce. A window introduced once takes no further switch from the
-Input_Thread when actions return to it (a focus the worker records in another
-window can write one, below), and an action in a window introduced earlier carries that window's
-`context_id` with no switch before it (after a wheel over an inactive window,
-a key in the window in front, for example). The foreground row's
-deduplication compares with the last switch into the window in front: a
-switch dispatched this way into the window in front counts as its activation,
-so a late activation of it is not written again, while one into an inactive
-window does not, so a later click into that window or its activation is
-written. Four cases stay open:
-
-- A capture session started again later in a recording begins in its first
-  context with no switch, where its first action is no focus, whether or not
-  the recording's earlier sessions introduced that context.
-- A switch dispatched before an event the worker then does not write (a focus
-  whose selector equals the focus worker's last, for example) is written all
-  the same.
-- The Input_Thread reads an event's top-level window when it dispatches the
-  event, a worker when it describes it: an event whose window is gone by then
-  takes that window's own handle as its context, which no switch introduced.
-- The switch before an action in an inactive window records that window's
-  context, not an activation the person made.
-
-A focus is recorded on the element focused when a worker describes it, which
-need not be the element the focus event named: the focus can move on before
-the worker describes it (a dialog that closed as the focus went back to its
-owner, for example) with no later focus event dispatched before the
-description (a focus described after one writes nothing, DCP-12). Where it is
-recorded follows from the top-level window that element is in, as its
-description resolved it:
-
-| The element's top-level window                                        | The focus is written                                             |
-| --------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| None resolved                                                         | In the context and rectangle of the window the event named       |
-| The window the event named                                            | In that window's context, with its rectangle                     |
-| Another window of the event's process                                 | In that window's context, with its rectangle                     |
-| Another window of another process, or of a process that can't be read | Not at all: the scope filters (DCP-5) judged the event's process |
-
-The Input_Thread introduces the event's window, not the element's (above).
-Where no event dispatched before the focus introduced the element's window, the
-worker writes a `context_switch` into that window ahead of the focus, at the
-focus's place in the recording. That switch is named by the event's process,
-the one the scope filters judged, and titled by the window's title as read when
-the focus is described, read once, so a window with no title gives a switch
-with none. Nothing is written where the window no longer belongs to the
-event's process after its title is read.
-
-The Input_Thread does not learn of that switch, and the focus worker keeps the
-windows it wrote one for only in its own state, which a respawned or newly
-chosen focus worker starts without. One of these three switches into the same
-window can therefore follow:
-
-- the window's activation;
-- a switch the Input_Thread dispatches before the first action it sees there;
-- a new focus worker's switch ahead of a later focus.
-
 **DCP-8.** **Window-scoping:** Value changes and selections are only
 correlated with input from the same root window — value changes against the keyboard input's
 root, selections against the root of the most recent input of any kind. This
@@ -292,15 +219,96 @@ the exceptions), refresh none.
 
 Timing constants and correlation windows live in `src/capture/timing.rs`.
 
+### The switch ahead of a window's first action
+
+**DCP-20.** Besides the switches DCP-6 and DCP-7 record, a `context_switch` is written ahead of the first action in a top-level window the capture session has not introduced. Under core [CP-17](../../../../architecture/system/capture-principles.md#context-establishment) that action establishes the window's context. Such a window is, for example:
+
+- one that came in front while the foreground row (DCP-7) classified its activation as programmatic: late after its input, or after input the scope filters dropped, as the exceptions list (DCP-13);
+- an inactive window under a wheel or a drop.
+
+A window counts as introduced in a capture session once one of these is in the file, a closed list:
+
+- a `context_switch` written for its activation or ahead of an action in it, or a `context_open` for it;
+- the session's first action, where that action is in the window, precedes every such switch and open, and is no focus, which can be recorded in another window (below): the session's first context.
+
+The switch carries the timestamp of the action it stands ahead of.
+
+Three events take no switch and introduce no window:
+
+- a close;
+- a press of Shift, Ctrl or Alt, which is not written (DCP-13);
+- a key attributed to no window (DCP-14), which has no window to introduce.
+
+An action in a window introduced earlier carries that window's `context_id` with no switch before it (after a wheel over an inactive window, a key in the window in front, for example).
+
+A focus can be recorded in another window of its process than the one its event named (DCP-21's table). Where nothing introduced that window, a `context_switch` into it is written ahead of the focus, at the focus's place in the recording. It is named by the event's process, the one the scope filters judged, and titled by the window's title when the focus was described, so a window with no title gives a switch with none. Nothing is written where the window no longer belongs to the event's process.
+
+That switch is not in that list: a later focus that worker writes in the window takes no second switch, and the switch stands for no activation and ends no typing (DCP-9). So the file can hold a second switch into the same window, one of:
+
+- the window's activation;
+- the switch ahead of the first action there;
+- another switch ahead of a later focus, after the focus worker was respawned or the role went to another worker (DCP-12).
+
+Whether a switch written ahead of an action stands for the window's activation (DCP-7's foreground row) follows from where the window is:
+
+| The switch is into  | It counts as that window's activation | So                                                            |
+| ------------------- | ------------------------------------- | ------------------------------------------------------------- |
+| The window in front | Yes                                   | A late activation of it is not written again                  |
+| An inactive window  | No                                    | A later click into that window, or its activation, is written |
+
+Four cases stay open:
+
+- A capture session started again later in a recording begins in its first context with no switch, where its first action is no focus, whether or not the recording's earlier sessions introduced that context.
+- A switch dispatched before an event the worker then does not write (a focus DCP-21 leaves unwritten, for example) is written all the same.
+- An action whose window closed before it was described carries that window's own handle as its context, which no switch introduced.
+- The switch before an action in an inactive window records that window's context, not an activation the person made.
+
+### Which focus is written, and where
+
+**DCP-21.** A focus is recorded on the element focused when a worker describes it. That need not be the element the focus event named: the focus can move on before the worker describes it (a dialog that closed as the focus went back to its owner, for example). So focus events naming two windows can describe one element.
+
+A focus on the element of the last focus written, in the window it is recorded in, is not written (DCP-13).
+
+Where a later focus event is dispatched before the first is described, the file holds the later focus only, at its own place. A focus change the filters of DCP-5, DCP-14 and DCP-7 drop, and a foreground change, are no such later event.
+
+One worker at a time writes the focus (DCP-12), and "the last focus written" is the last that worker wrote. So after the focus worker is respawned its first focus is written even on the element written last, and after the role goes to another worker a focus on the element that worker wrote when it last held the role is not written (DCP-12).
+
+Where a focus is recorded follows from the top-level window its element is in, as the description resolved it. It is one of these four:
+
+| The element's top-level window                                        | The focus is written                                             |
+| --------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| None resolved                                                         | In the context and rectangle of the window the event named       |
+| The window the event named                                            | In that window's context, with its rectangle                     |
+| Another window of the event's process                                 | In that window's context, with its rectangle                     |
+| Another window of another process, or of a process that can't be read | Not at all: the scope filters (DCP-5) judged the event's process |
+
+For the third row, DCP-20 states the switch written ahead of the focus where nothing introduced that window.
+
+Two cases stay open:
+
+- The element the earlier event named is recorded by no focus, since the focus left it before any description could be made. The later event records where the focus went, and writes nothing when that is the element the focus worker wrote last (the person moved the focus away and back) or an element the accessibility layer cannot describe.
+- A description made after the focus moved but before the later focus event was dispatched, or after a focus change that sends no event, names the element focused by then and is written at the earlier event's place, save where the table above has it write nothing.
+
 ---
 
 ## Typing
 
-**DCP-9.** A printable keystroke in a field (defined below) is buffered, not written at once. A value change taken for the field then turns the keys buffered on it into the field's `type`, and a key no value change supersedes is written as a `key`. So text typed into a field is one `type` that holds the field's value, as on the extension, and every keystroke a value change does not supersede is written, a repeated key once per press.
+**DCP-9.** Text typed into a field is one `type`, and a key that is not text is a `key`. The [session format](../../../../technical/session-format.md#shared-both-platforms)'s `type` and `key` rows state which presses are text, the shortcut modifiers, the value of an emptied field, what an element with no value gives, and that a pause between two keys ends nothing. The table is closed and gives what the file holds for a press, save a key DCP-11 has recorded as a masked `type` (below the table); where two rows fit, the upper one decides:
 
-A value change taken for a field supersedes each key buffered on that field before it, however busy the pool is: the value change is processed after the keystrokes that caused it ([routing and ordering](capture-pipeline.md#routing-and-ordering)). Three clauses hold where a value change supersedes none of the keys or only some: DCP-16 (the element), DCP-17 (waiting dead keys) and DCP-18 (a value read too late).
+| The person presses                                                                                                                                            | What the file holds                                                                                         |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Shift, Ctrl or Alt                                                                                                                                            | Nothing (DCP-13)                                                                                            |
+| A key that enters text in a password field (DCP-11's signal; which keys, below)                                                                               | The field's masked `type`, whether or not the field reports a value change, and never a `key` for it        |
+| A shortcut, a key that is no typing key, or a typing key on a control that takes no typed text (a letter on a button)                                         | The `key`. A value change on such a control (the field a button clears) is no `type`                        |
+| A typing key, and no value change of its element comes within 500 ms of the last typing key pressed there (a control with no text, like Calculator's display) | The `key`                                                                                                   |
+| Typing keys on an element that has no value (the session format's `type` row)                                                                                 | The `key` actions                                                                                           |
+| Typing keys, and a value change of their element comes                                                                                                        | One `type`, holding the last value taken for the field before the typing ended, and no `key` for those keys |
 
-**Which keys are buffered.** A printable keystroke is buffered: a typing key pressed with no modifier or as a character of its layout. Ctrl and Alt held together is AltGr. Ctrl, Alt or Meta held otherwise makes a shortcut, which is written at once. The typing keys are a closed table of the key codes that enter a character on some layout:
+Every `key` is written once per press, a repeated key too. DCP-11 states the masked `type` of a key that enters text on a field the panel finds sensitive or on no element.
+
+A typing key pressed with no shortcut modifier is a printable keystroke. A key not yet in the file, because its value change or the end of the typing has not come, is called buffered below, and a value change that turns buffered keys into the `type` supersedes them. Three clauses hold where the value does not account for every key: DCP-16 (the element), DCP-17 (dead keys) and DCP-18 (a value read too late).
+
+**The typing keys.** A closed table of the key codes that enter a character on some layout (the extension's character keys, ECP-13):
 
 - the space bar;
 - digits and letters;
@@ -308,117 +316,108 @@ A value change taken for a field supersedes each key buffered on that field befo
 - the punctuation keys of every layout;
 - a keystroke injected as Unicode.
 
-So a space, a keypad digit or an AltGr character typed into a text field is part of that field's `type` value, as on the extension, and it is a `key` (`Space`, `Numpad1`) where no value change of its own element follows it.
+**The controls that take no typed text.** A closed list of control types: `Button`, `CheckBox`, `Hyperlink`, `MenuItem`, `RadioButton`, `SplitButton`, `TabItem`. The panel's sensitive-field rule (DCP-11) leaves a key on such a control a `key` too, whatever the control is named.
 
-**Where a typing key is not buffered.** On two kinds of control a typing key never waits in the buffer:
+**A password field.** Every keystroke enters text there except these two kinds, which are `key` actions as anywhere:
 
-| The control                        | What a typing key is there                                                                                                                                    |
-| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A control that takes no typed text | The `key` that presses the control, written at once                                                                                                           |
-| A password field (DCP-11's signal) | Where it enters text, the start or the next part of the field's masked `type`, whether or not the field reports a value change. It is never buffered as a key |
+- a key that enters no character: the function keys, and every key with a name of its own other than `Process`, a closed list;
+- a shortcut.
 
-The controls that take no typed text are a closed list of control types: `Button`, `CheckBox`, `Hyperlink`, `MenuItem`, `RadioButton`, `SplitButton`, `TabItem`. A value change attributed to such a control is the effect of pressing it (the field a button clears): it is no `type` and no reason to discard a key. The panel's sensitive-field rule (DCP-11) leaves a key on such a control a `key` too, whatever the control is named.
+Every other key counts as text there: a character, `Space`, `Dead`, `Unidentified`, and `Process` (the name of a key an input method took, which stands for a typing key).
 
-In a password field every keystroke enters text except these two kinds, which are `key` actions there as anywhere:
+**When the `type` is written.** When the typing in the field ends, ahead of the action that ended it. The typing ends at one of these, a closed list:
 
-- a key that enters no character: the editing, navigation, lock, system, modifier and function keys, a closed list;
-- a key with Ctrl, Alt or Meta held, other than Ctrl and Alt together.
-
-A key the name table does not know counts as text there.
-
-**What becomes of the buffered keys.** One of these four comes next, a closed list:
-
-| What comes next                                                                                 | What is written                                                                                                                                                                                                                                                                                  |
-| ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| A value change taken for the keys' element                                                      | The field's `type`. The buffered keys are discarded (superseded)                                                                                                                                                                                                                                 |
-| No value change within 500 ms of the last buffered key (a non-editable control like Calculator) | The keys, each as a `key`                                                                                                                                                                                                                                                                        |
-| A typing key for another element                                                                | The keys buffered on the first element, as keys. Typing into the second supersedes none of them                                                                                                                                                                                                  |
-| The typing ends (the list below)                                                                | The pending `type` where there is one, then the keys after its value (DCP-18). The keys no value change has reached go on waiting under the rows above, save where the end is a key, a commit, a stop or a respawn, which write them at once, each as a `key`. A waiting dead key follows DCP-17 |
-
-A dead key does not follow the 500 ms row (DCP-17). Which value read becomes the `type`, and what is written where a read came too late, is DCP-18.
-
-**The value.** The `type` holds the value the element holds, an empty string for a field that was emptied. An element that has no value gives a value change no `type`, and its keys stay the record.
-
-**When the `type` is written.** The `type` is held for the field and carried forward to each new value. It is written when the typing in the field ends, which is at one of these, a closed list:
-
-- a key is pressed that is no printable keystroke: a key that is no typing key, or a shortcut. A Shift, Ctrl or Alt pressed alone is not one of them: the worker drops it (DCP-13) and it ends nothing;
-- a printable keystroke is pressed in another element;
-- the pointer is pressed (a click, a right-click or a drag);
-- a `context_switch` is dispatched (DCP-7), save the one dispatched ahead of a first action in an inactive window (below), or a window the scope filters leave out comes to the front;
-- a value change is taken for another element;
-- a value change that is no `type` arrives while keys are buffered (DCP-9, DCP-16): the pending `type` is written ahead of those keys;
-- the step is committed or the recording stops;
-- the typing worker is respawned, which drains what it held (DCP-12).
-
-A window the scope filters leave out (DCP-5; Docent's own panel is one) ends the typing when it comes to the front, and nothing is written for that window itself. So text typed last in a step is in the pending list when the person clicks the panel to complete the step.
+- a key that is no printable keystroke: a key that is no typing key, or a shortcut. A press of Shift, Ctrl or Alt ends nothing (DCP-13);
+- a printable keystroke in another element;
+- a pointer press (a click, a right-click or a drag);
+- a `context_switch` written for an activation or ahead of an action (DCP-6, DCP-7, DCP-20), save the one ahead of a first action in an inactive window (below);
+- a window the scope filters leave out coming to the front (DCP-5; Docent's own panel is one), for which nothing is written itself. So text typed last in a step is in the pending list when the person clicks the panel to complete the step;
+- a value change taken for another element;
+- a value change that is no `type` while keys are buffered (DCP-16);
+- a step commit or a stop;
+- the typing worker being respawned (DCP-12).
 
 Nothing else ends the typing. Five things that might seem to:
 
-| What happens                                                                                                    | Why the typing goes on                                                                                                                                             |
-| --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| A pointer press on a left-out window that does not come to the front (an on-screen keyboard, the emoji panel)   | The person is still typing in the field                                                                                                                            |
-| A focus event that dispatches no `context_switch`                                                               | The key that moved the focus has ended the typing already, and a program that reports the focus again on the field being typed into leaves its text the one `type` |
-| A change of the top-level window's title (an editor that adds or drops its unsaved mark while the person types) | A field is the same field whatever title its window shows                                                                                                          |
-| A pause between two keys                                                                                        | The session format's `type` row holds this for both platforms                                                                                                      |
-| A turn of the wheel                                                                                             | The pointer is not pressed                                                                                                                                         |
+| What happens                                                                                                                                                                                        | Why the typing goes on                                                                                                                                             |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| A pointer press on a left-out window that does not come to the front (an on-screen keyboard, the emoji panel)                                                                                       | The person is still typing in the field                                                                                                                            |
+| A focus event, also one with a `context_switch` written ahead of it (DCP-20)                                                                                                                        | The key that moved the focus has ended the typing already, and a program that reports the focus again on the field being typed into leaves its text the one `type` |
+| A change of the top-level window's title (an editor that adds or drops its unsaved mark while the person types), where the field's place under the window's root is known (One field or two, below) | A field is the same field whatever title its window shows                                                                                                          |
+| A pause between two keys                                                                                                                                                                            | The session format's `type` row holds this for both platforms                                                                                                      |
+| A turn of the wheel                                                                                                                                                                                 | The pointer is not pressed                                                                                                                                         |
 
-A `context_switch` is dispatched ahead of the first action in a window the capture session has not introduced (DCP-7). Where that window is inactive, a turn of the wheel or a drop over it, the window has not come to the front, and the switch ends nothing: the action behind it ends the typing where it is one that does. So a person who types "ab", turns the wheel over a second recorded window and types "c" in the same field leaves the `context_switch`, the `scroll` and the one `type` "abc", as the extension does. A switch dispatched that way into the window in front is that window's activation (DCP-7), and ends the typing. A recorded window that comes to the front with no input that correlates dispatches no `context_switch` and ends nothing.
+**The buffered keys when the typing ends.** One of these two, a closed list:
 
-**Whether two descriptions are of one element.** The selector holds the window's title, so the selector alone cannot tell. Two descriptions read in one window are of the same element when the element's path under the window's root is the same, the root itself left out. The selector decides only where that path is not known. A title held by an element under the root (a document's own window inside an application's frame) is part of that path and still tells two fields apart, so a change of such a title does end the typing; a departure (core CP-18). The panel joins the masked typing of a sensitive field by the same path, read from the `tree_path` locator, where a root title that itself holds the path separator leaves the fields apart.
+| The typing ended at                                                                              | What the file holds                                                                                                                                                                                                                                                                      |
+| ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A pointer press, a switch, a left-out window coming to the front, or a value change that ends it | The pending `type`, then the keys after its value (DCP-18), ahead of that action. The keys no value change has reached stay buffered: a value change taken for their element within the 500 ms starts the field's next `type`, behind the action, and without one they are `key` actions |
+| A key, a printable keystroke in another element, a step commit, a stop or a respawn              | The pending `type`, then every buffered key as a `key` at once. A value change that comes later still starts the field's next `type`                                                                                                                                                     |
 
-**Where the `type` is written.** The `type` is written with the sequence id of its last value change, ahead of the action that ended the typing. A value change that reaches the recorder only after that action starts the field's next `type`, behind the action. Two examples:
+DCP-17 states what the file holds for a buffered dead key and for a key held behind one.
+
+Two examples of a value change that comes after the action that ended the typing:
 
 - a program is slow to take the last key;
 - the click itself caused a value change within a second of the last key (a button that clears the field, a suggestion that fills it). The extension does not write this one, a value the page set being no entry; a departure from the extension (core CP-19; [docent#710](https://github.com/Arsarneq/docent/issues/710)).
+
+**A wheel or a drop over an inactive window.** The switch DCP-20 writes ahead of it ends nothing, the window not having come to the front. A person who types "ab", turns the wheel over a second recorded window and types "c" in the same field leaves the `context_switch`, the `scroll` and the one `type` "abc", as the extension does. A DCP-20 switch into the window in front does end the typing. A recorded window that comes to the front with no input that correlates writes no `context_switch` and ends nothing.
+
+**One field or two.** The selector holds the window's title, so the selector alone cannot tell. A closed list:
+
+| What changed while the person typed                                                               | What the file holds                                             |
+| ------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| The top-level window's title, the field's place under the window's root being known               | One field: the typing goes on                                   |
+| The top-level window's title, that place not being known                                          | Two fields: the typing ends, since the selector holds the title |
+| A title held by an element under the root (a document's own window inside an application's frame) | Two fields: the typing ends; a departure (core CP-18)           |
+
+The panel joins the masked typing of a sensitive field by the same place, read from the `tree_path` locator, where a root title that itself holds the path separator leaves the fields apart.
 
 ---
 
 ## Dead keys
 
-**DCP-17.** A dead key enters nothing by itself, so the 500 ms wait of DCP-9 does not write it. It stays buffered until the next key or the end of the typing decides what it was. A value change that comes while it waits is the text of the keys before it.
+**DCP-17.** A dead key enters nothing by itself. A dead key is a key the keyboard layout of the foreground window says is one as pressed: with the modifiers and the Caps Lock state of the press where the key's name was read from the layout's table, so the name and the dead key agree, and otherwise with Shift or AltGr where held, Caps Lock playing no part. Asking the layout does not touch an accent pending in the application, and what a key is does not depend on how far the application has got with the keys before it. In a field the file holds one of these, and no other; where two rows fit, the upper one decides:
 
-A dead key is a key the keyboard layout of the foreground window says is one as pressed, with Shift or AltGr where held. CapsLock is no part of the question. Asking the layout does not touch an accent pending in the application. Once the layout was asked about a key, what that key is does not depend on how far the application has got with the keys before it. The capture pipeline holds [how the layout is asked](capture-pipeline.md#whether-a-key-is-a-dead-key).
+| After the dead key                                                                                                                             | What the file holds                                                                |
+| ---------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| A typing key that enters text                                                                                                                  | The text, in the field's `type`, and no `key` for the dead key                     |
+| Shift, Ctrl or Alt                                                                                                                             | Nothing for that press (DCP-13): the press after it decides                        |
+| The dead key again, or a key that is no typing key (Enter), where the program enters the bare accent and the field gained it (the count below) | The accent in the field's `type`, and no `key` for the dead key                    |
+| Anything else, the end of the typing included                                                                                                  | The dead key as a `key`, behind the keys pressed before it that are still buffered |
 
-**What a waiting dead key becomes.** It ends as one of two things: part of the field's text, or a `key`. It is text in exactly these two cases:
+While the last key buffered in the field is a dead key with no key held behind it, DCP-9's 500 ms writes nothing, and a value change that comes is the text of the keys before it.
 
-- the character key after it enters text: the dead key is part of that text;
-- the program enters the bare accent as a character and the field gained it (the count below): the dead key is part of that text, with no `key` beside it.
-
-In every other case it is a `key`. Where the typing ends with the dead key still waiting, it is written behind the keys pressed before it that are still buffered.
-
-**The bare accent.** A program can enter the bare accent as a character: when the dead key is pressed again, or with a key that is no typing key (Enter in a text editor). The accent is the character the layout names for the dead key.
-
-The waiting dead keys are text where the value taken for the field holds the accent more often than the field did before the first waiting dead key:
+**The bare accent.** The accent is the character the layout names for the dead key. The buffered dead keys with an accent are text as often as the value taken for the field holds that accent more than the field did before:
 
 ```text
-dead keys that are text = accents in the value taken − accents the field held before
+dead keys with accent c that are text = c in the value taken − c in the field before the first buffered dead key
 ```
 
-Where that number is above zero, that many of the waiting dead keys with the accent, counted from the first, are text. What the field held before is the value the worker read when it took that press, or else the value last taken for the field.
+Where that number is above zero, that many of the buffered dead keys with that accent, counted from the first, are text. What the field held before is the value read at the press of the first buffered dead key, or else the value last taken for the field.
 
 The count is made only while all three hold:
 
 - the value was taken for the dead keys' own field;
-- every buffered key is a waiting dead key;
+- every buffered key is a dead key;
 - what the field held before is known.
 
-Otherwise the dead keys stay as they are, and are written as keys beside the text.
+Otherwise the dead keys are written as keys beside the text. So are dead keys in a field read only after the program applied later keys: the value read then holds their accents already, so none counts as gained.
 
-The worker reads the field when it takes the press, which can be after the program applied later keys. The value read then holds their accents already, so none is counted as gained and the dead keys stay keys.
+**A key that is no typing key, held behind buffered dead keys.** A closed list:
 
-**A key that is no typing key, behind waiting dead keys.** Pressed in the dead keys' field with no other key buffered, such a key is held with them, so that the keys are written in the order pressed. With another key buffered, all are written at once, as keys. What comes next decides the held ones:
+| The key is pressed                                                                                                                                                         | What the file holds                                                                                                                                 |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| In the dead keys' field, with no other key buffered, and a value is taken for the field                                                                                    | The value decides what the dead keys were. The key is the `key` it was, behind the dead keys that are keys and ahead of the `type` the value starts |
+| The same, and no such value comes within 500 ms of that key, or the next key or any other action comes first (a turn of the wheel included, whose scroll is written later) | The dead keys and the key, as keys in the order pressed                                                                                             |
+| In another field, or with another key buffered                                                                                                                             | All of them at once, as keys                                                                                                                        |
 
-| What comes next                                                                                                                  | What is written                                                                                                                     |
-| -------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| A value taken for the field                                                                                                      | The value decides what the dead keys were. The held key is written behind those that are keys, ahead of the `type` the value starts |
-| No such value within the 500 ms, the next key, or any other action (a turn of the wheel included, whose scroll is written later) | The dead keys and the held key, as keys                                                                                             |
+**The extension.** The extension tells the same from the text the browser enters in the dead key's field (extension capture principles, ECP-14). The desktop has no such event and counts the accent in the value.
 
-**The extension.** The extension decides the same question by the browser's `input` for typed text in the dead key's field (extension capture principles, ECP-14). The desktop has no such event and counts the accent in the value.
-
-**Where the layout was not asked.** A key pressed with Shift or AltGr is then taken for an ordinary key, and one that is dead with them is written as a `key` after the wait; a departure (core CP-18). That holds in these four cases, a closed list:
+**Where the layout is not known.** A key pressed with Shift or AltGr is then taken for an ordinary key, and one that is dead with them is written as a `key` after DCP-9's 500 ms; a departure (core CP-18). That holds in these four cases, a closed list:
 
 - on a Windows before version 10.0.14393, which has no read that leaves the keyboard state as it is;
-- for a key pressed while an accent is pending, before the layout has been asked about it in the recording or since the foreground window's layout last changed;
+- for the first press of a key with that Shift and AltGr state while an accent is pending, where the layout's table could not be built yet (session format, Key names), in the recording or since the foreground window's layout last changed;
 - where the foreground window has no thread to read a layout from;
 - where that thread reports no layout.
 
@@ -426,26 +425,17 @@ The worker reads the field when it takes the press, which can be after the progr
 
 ## A value read after later keys
 
-**DCP-18.** The value of a `type` is read when the typing worker reaches the value change, which can be after the person pressed further keys. A value is taken only when no later key of its window had been dispatched by the time the read finished: the program had then received no later key, so the value holds nothing a later key did. A Shift, Control or Alt press is no later key: it changes no text, so pressing one ahead of the next key makes no read late. The capture pipeline holds [how the key presses are numbered](capture-pipeline.md#a-value-read-in-time) to tell.
+**DCP-18.** A field's value is the `type` only where no later key of its window had been dispatched when the value was read: the program had then received no later key, so the value holds nothing a later key did. Two presses are no later key: one in another window, which cannot reach the field, and a Shift, Ctrl or Alt press, which changes no text. Nor is a value taken whose window is not among the last 16 typed into, since nothing then tells whether a later key came.
 
-Two kinds of value are not taken:
+| The typing                                                        | What the file holds                                                                                                      |
+| ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Every value was taken                                             | The one `type`, holding the last value                                                                                   |
+| Some value changes behind the last value taken were read too late | The `type` holding the last value taken, then the field's keys buffered since it, as `key` actions, when the typing ends |
+| No value was taken                                                | The keys alone                                                                                                           |
 
-- a value read later than that;
-- a value whose window the input thread's record of the last 16 windows typed into has let go, since nothing then says no later key came.
+A value taken later in the same typing supersedes those keys. At a step commit or a stop the file holds the pending `type`, then every key buffered since it, each once.
 
-A platform that numbers no keys takes every value it reads.
-
-**What is written.**
-
-| The typing                                                        | What the file holds                                                                                              |
-| ----------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| Every value was taken                                             | The one `type`, holding the last value                                                                           |
-| Some value changes behind the last value taken were read too late | The `type` holding the last value taken, then the keys buffered since it, as `key` actions, when the typing ends |
-| No value was taken                                                | The keys alone                                                                                                   |
-
-A value taken later in the same typing supersedes those keys as it supersedes every buffered key. The 500 ms wait (DCP-9) does not write them, since their value changes came. It does write the keys behind them that no value change reached. A commit or a stop writes the pending `type` and then every key still buffered, each once.
-
-For example, the person types `a`, `a` and Backspace, and the value of the second `a` is read after the Backspace was dispatched: the file holds `type` "a", then `key` A and `key` Backspace.
+For example, the person types `a`, `a` and Backspace, and the value of the second `a` is read after the Backspace was dispatched: the file holds `type` "a", then `key` `a` and `key` Backspace.
 
 **The departure.** The extension writes the field's one `type` whatever its timing, so these `key` actions are a departure (core CP-19; [docent#762](https://github.com/Arsarneq/docent/issues/762) tracks its removal). A late value taken would make the same typing a `type` holding what a later key did, a value the person never had. The departure states that defect instead of recording it.
 
@@ -458,15 +448,13 @@ For example, the person types `a`, `a` and Backspace, and the value of the secon
 | A value taken lacks what the last key before its value change did. The program raised that change for an earlier key and had not applied the last key when it answered the read | That key is in neither the `type` nor a `key`. Nothing the worker holds tells such a value from one that holds the key                  |
 | A value change whose text no buffered key carries (a paste, an accepted suggestion, a composed character) is read only after a later key was dispatched                         | The value is not taken, and its text is in no action. The value read then could hold what later keys did, which the person did not have |
 
-The program raises a change for an earlier key where it applies keys more slowly than they are pressed, or where the input thread received the change after the next key.
-
-For example, the person pastes into the field with Ctrl+V and presses Enter, and the pasted value is read after Enter was dispatched: the file holds `key` V with Control, then `key` Enter, and no action holds the pasted text.
+For example, the person pastes into the field with Ctrl+V and presses Enter, and the pasted value is read after Enter was dispatched: the file holds `key` `v` with Control, then `key` Enter, and no action holds the pasted text.
 
 ---
 
 ## What a `key` action carries
 
-**DCP-19.** The [session format](../../../../technical/session-format.md#shared-both-platforms)'s `key` row is the home of what a `key` action's name, `repeat`, `code`, input-method fields and `held_keys` state, on both platforms. This clause holds only what that row does not: five rules of this platform's own. The capture pipeline holds [what the keyboard hook reads and how](capture-pipeline.md#what-the-keyboard-hook-reads-at-a-key-press).
+**DCP-19.** The [session format](../../../../technical/session-format.md#the-key-action)'s `key` row is the home of what a `key` action's `repeat`, `code`, input-method fields and `held_keys` state, on both platforms, and its [Key names](../../../../technical/session-format.md#key-names) section the home of how a key is named. This clause holds only what they do not: five rules of this platform's own.
 
 - **Injected keys and punctuation keys are typing keys (DCP-9).** A keystroke injected as Unicode (`VK_PACKET`, the path of IME results, remote-desktop stacks, software keyboards and automation) is printable input whatever it carries. Since it is named by its character and buffered as a typing key, the same text is never recorded twice. A punctuation key is a typing key whether or not a character was read for its name.
 - **A release the hook was never handed.** A key whose release the hook was never handed is a press again at its next key-down, not a repeat. The hook is handed key-downs and key-ups in an excluded window and outside an active capture too, so a key pressed there and still held counts as down for `repeat`.
@@ -554,13 +542,51 @@ The language facts are read from Windows as it reports them ([Session Format: Sh
 
 **DCP-16.** A keystroke and a value change belong to the element that had focus when they happened. A worker describes them later, by which time focus can have moved on. Where nothing the worker reads says which element a keystroke went to, the action names no element (tag `Unknown`, empty selector, no locator candidates) instead of whatever has focus by then.
 
-The capture pipeline holds [how the worker tells](capture-pipeline.md#the-element-of-a-keystroke): the count of focus changes each event is stamped with (the **count** below), and the window handle of the control that held the keyboard focus at the press (the **handle** below).
+That the element is described after the press, and not at it, is a departure (core CP-19): the extension reads a key's element from the key's own event, and the platform lets the element be read at the press. The element is lost where the focus or the window has moved on before it is described. Such an action does not say where its key went, and the sufficiency lint fails it for carrying no locator candidates ([docent#713](https://github.com/Arsarneq/docent/issues/713)).
 
-That the element is described after the press, and not at it, is a departure (core CP-19). The extension reads a key's element from the key's own event. The keyboard hook is handed a key without the element it went to, but the platform lets that element be read at the press: the hook reads the window handle of the control that holds the keyboard focus (`GetGUIThreadInfo`), and at that moment UI Automation can describe that control, the focused element inside it, or the window where it reports none. The element is described afterwards and is lost where the focus or the window has moved on by then. Such an action does not say where its key went, and the sufficiency lint fails it for carrying no locator candidates ([docent#713](https://github.com/Arsarneq/docent/issues/713)).
+Four terms hold below:
 
-A value change is the `type` of the element its keystrokes were recorded on. DCP-18 holds which value is taken and DCP-9 what a value change with no value leaves, and those rules hold however the keystroke's element was told. This clause adds only the cases that turn on the element.
+- **The person moves the focus** by pressing a mouse button, or a key that is no printable keystroke (DCP-9) other than these, and no other: Shift, Control, Caps Lock, Num Lock, Scroll Lock, and Alt pressed with Control (the Alt of AltGr).
+- **A focus change** is the person moving the focus, or a focus or foreground change a program reports. A key that moves the focus does so after its own press: for that key a focus change took place since the press, and the person has not moved the focus since it.
+- A keystroke's **control** is what holds the keyboard focus at the press, by the window system's own record, where it has a window handle of its own and holds nothing else that can take the focus (an edit field, not a browser's page). A key attributed to no window (DCP-14) has none.
+- A control is **known** from a keystroke recorded on it, or from its description ahead of any key, until the person next moves the focus.
 
-For a window whose last keystroke was described by focus, a value change writes no `type` and supersedes no buffered key in exactly these three element cases:
+**Described ahead of any key.** The control that holds the keyboard focus when a capture starts, and when a window comes to the front, is described then, so that its first keystroke and the read of its first value (DCP-18) do not wait on the description. Nothing is written for it. Not described ahead, these three and no other:
+
+- a control described earlier in the capture, which is known again only from its next keystroke recorded on it;
+- a control of Docent's own process;
+- a control whose window does not answer within 50 ms (a busy or hung program), so that a change into such a window does not hold up the keys typed after it.
+
+**A control that changed.** A field that became a password field is masked (DCP-11), and a control that came to hold other focusable elements is no control, from its first keystroke after one of these three, and no other:
+
+- the person moves the focus;
+- a program reports a focus change that names a part of the control, which is any but one that names the control as a whole;
+- its description ahead of any key.
+
+A new title of the control's window is in its description from the first keystroke after the person moves the focus.
+
+**A keystroke that has a control.** A closed list; the first row that fits decides:
+
+| The keystroke                                                                                                                                                                                                                                               | Is recorded on                                                                                                                                                                     |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Its control is known. When the keystroke is described its window is in front, no focus change took place since the press, and its control no longer holds the focus (a program moved the focus by itself)                                                   | What the next table gives                                                                                                                                                          |
+| Its control is known. The keystroke was pressed after a program reported a focus change that names a part of the control, or after the control's description ahead of any key, and the control closed before any keystroke pressed since then was described | The control, where the keystroke enters no text (Enter after a file name), since what the control had become cannot put a character on record. Otherwise what the next table gives |
+| Its control is known, in any other case                                                                                                                                                                                                                     | The control, however late the keystroke is described, after its window closed as well                                                                                              |
+| Its control is not known. When the keystroke is described the person has not moved the focus since the press, and the control has not closed and still holds the focus                                                                                      | The control. It has to hold the focus still, since the control read at a press can be the one the focus was leaving (Tab, then a character at once)                                |
+| Its control is not known, in any other case                                                                                                                                                                                                                 | What the next table gives                                                                                                                                                          |
+
+**A keystroke that has no control, or that the table above sends here.** A closed list; the first row that fits decides:
+
+| The keystroke                                                                                                                                                                                                                                                                                                                                                                          | Is recorded on                                                       |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| No focus change took place since the focused element was last described for a keystroke or a value change of its window, itself described before any focus change. When this keystroke is described its window is in front, still no focus change took place, no other element was described since, and another element has the focus (a program moved the focus without reporting it) | The focused element                                                  |
+| No focus change took place since such a description, in any other case                                                                                                                                                                                                                                                                                                                 | The element then described, however late this keystroke is described |
+| When it is described its window is in front and gives a focused element, and the person has not moved the focus since the press                                                                                                                                                                                                                                                        | The focused element                                                  |
+| Any other keystroke                                                                                                                                                                                                                                                                                                                                                                    | No element                                                           |
+
+**A value change** is the `type` of the element its keystrokes were recorded on (DCP-9; DCP-18 for which value is taken).
+
+Where the second table gave the element of the window's last keystroke, a value change writes no `type` and supersedes no buffered key in exactly these three element cases:
 
 - its window is no longer the foreground window;
 - the window's last keystroke named no element;
@@ -568,368 +594,209 @@ For a window whose last keystroke was described by focus, a value change writes 
 
 A `type` already pending is then written ahead of the buffered keys. What such a value change would have recorded beyond the keys (pasted text, a composed character) is not recorded.
 
-Where the window's last keystroke was settled on a control by its handle, a value change is that control's `type` when the control reported it about itself. Exactly these three element rules go with it:
+Where the first table recorded the window's last keystroke on its control, a value change is that control's `type` when the control reported it about itself, and the `type` holds the control's value, whatever has the focus by then. Exactly these three element rules go with it:
 
-- A value change from anywhere else in the window (another control, the control's scroll bar) is passed over.
+- A value change from anywhere else in the window (another control, an element inside the control, the control's scroll bar) is passed over.
 - A control that is gone leaves the keystrokes as `key` actions on it, as DCP-9 holds for an element that has no value.
-- The value of a control last looked at as a password control is not read.
+- The `type` of a control that was a password field at its last keystroke holds the mask (DCP-11).
 
-The look at the focused control that a capture start or a window change asks for, ahead of any key, is not taken for a control of Docent's own process, nor for one whose window does not answer a message within 50 ms (its program is busy or hung). No keystroke waits on it, and the control's first keystroke looks at it itself.
+Exactly these seven cases stay open. In each, a keystroke can be recorded on an element other than the one it went to, or late:
 
-Exactly these eight cases stay open. In each, a keystroke can be recorded on an element other than the one it went to, or late:
-
-| When                                                                                                                                                                                | What is recorded                                                                                                                                                                                                                                                                            |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| A program moves the focus by itself and reports it late or not at all                                                                                                               | A keystroke stamped before the report reaches the input thread, and processed after its window was left, is recorded on the element described under the old count. The first keystroke under a count is recorded on the focused element of its window as the worker finds it.               |
-| The person's input is counted before the program has acted on it, and a keystroke is described in between                                                                           | The keystroke is recorded on the element that still had focus.                                                                                                                                                                                                                              |
-| A key moves the focus itself (Tab)                                                                                                                                                  | It is recorded on the element it was pressed in when that element was described under its count. Otherwise it is recorded on the focused element as the worker finds it, which can be the element the key moved the focus to.                                                               |
-| A program changes what a control is without the person doing anything, and reports no focus change that names a part of the control (a field turned into a password field in place) | The change is found out only at the next count of the person's.                                                                                                                                                                                                                             |
-| The worker's confirmation of a handle comes before the program has acted on what the person did (Tab, a character, and a worker faster than the program)                            | The keystroke, and the keystrokes after it that carry the same handle under that count, are recorded on the control the focus was still in.                                                                                                                                                 |
-| A keystroke's handle was read before the program moved the focus by itself, and the keystroke is processed before the program has done so                                           | The keystroke is recorded on the control the handle names.                                                                                                                                                                                                                                  |
-| A first keystroke goes to a control no worker has looked at yet                                                                                                                     | It waits for that look, which takes as long as the program takes to answer, and keystrokes behind it wait with it. A first keystroke under a new count that is reached only after the person moved the focus again names no element.                                                        |
-| The look at the focus that a capture start or a window change asks for stalls inside the accessibility call that describes the control, though the control's window answered        | Every keystroke and value change behind it on the typing worker waits without limit, those typed into another window included. Their values are read late and their keys written as keys (DCP-18), and a commit whose flush barrier the waiting worker misses hands the role over (DCP-12). |
+| When                                                                                                                                                                                | What is recorded                                                                                                                                                                                                                                                                                                                                                                  |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A program moves the focus by itself and reports it late or not at all                                                                                                               | A keystroke pressed before the report arrives, and described after the report arrived or after its window was left, takes the element of the keystrokes before it. The first keystroke after a focus change is recorded on the focused element of its window as the worker finds it.                                                                                              |
+| The person moves the focus, and the next keystroke is described before the program has acted on it (Tab, a character, and a worker faster than the program)                         | The keystroke is recorded on the element that still had focus. Where that is a control not known, so are the keystrokes after it in that control, until the person moves the focus again.                                                                                                                                                                                         |
+| A key moves the focus itself (Tab)                                                                                                                                                  | It is recorded on the element it was pressed in where its control is known, or where the second table gives it an element described earlier. Otherwise it is recorded on the focused element as the worker finds it, which can be the element the key moved the focus to.                                                                                                         |
+| A program changes what a control is without the person doing anything, and reports no focus change that names a part of the control (a field turned into a password field in place) | The change is found out only at the first keystroke after the person next moves the focus. Reading the control at every focus change a program reports would wait on the program, and a keystroke that waits while the person presses Enter finds its dialog gone.                                                                                                                |
+| A program moves the focus by itself after a key is pressed and before the program takes the key, and the keystroke is described before the move                                     | The keystroke is recorded on the element that had the focus at its press (its control, or the focused element), though the key went to the element the focus moved to.                                                                                                                                                                                                            |
+| A first keystroke goes to a control not described yet                                                                                                                               | It and the keystrokes after it, up to the next step commit, are recorded as late as the program takes to answer, or not at all where it does not, their values by DCP-18. The commit is as DCP-12 states for a worker that does not answer. A first keystroke described only after the person moved the focus again, because it came behind such a description, names no element. |
+| The window of a control answers within 50 ms, and its description ahead of any key does not come                                                                                    | Every keystroke and value change after it, in any window, up to the next step commit, is recorded late or not at all: a value read late leaves its keys as keys (DCP-18). The commit and what follows it are as DCP-12 states for a worker that does not answer.                                                                                                                  |
 
 ---
 
 ## Worker delivery guarantees
 
-**DCP-12.** The worker pool holds the completeness story's (DCP-2) invariant
-in its strongest form: **every completed action that has reached a worker's
-held buffers survives any commit or stop** — drained into the action stream by
-whichever drain path reaches it first, never silently dropped. The drain paths
-cover every way a buffer can be left behind:
+**DCP-12.** Every completed action a worker holds survives any commit or stop: it is in the file once, whatever happens to the worker. That is the completeness invariant of DCP-2 in its strongest form. A worker holds four things, a closed list:
 
-- the worker's own flush — on stop, which runs the in-order flush barrier as
-  it stops, before the terminating teardown drain, and on a mid-capture
-  commit flush barrier (non-terminating; the worker keeps running);
-- the barrier fan-out's bounded in-place rescue of a worker that is wedged in
-  an unresponsive accessibility call or already dead;
-- the barrier's fallback drain when the marker-ordered path cannot complete
-  (DCP-2);
-- the dispatch-time respawn, which drains a dead worker's held buffers before
-  installing its replacement;
-- the teardown drains at stop, on both the joined-dead and detached-wedged
-  branches (see
-  [the pipeline's shutdown doctrine](capture-pipeline.md#shutdown-doctrine)).
+- the scroll being accumulated (core CP-16);
+- the `type` of the field being typed into (DCP-9);
+- the buffered keys (DCP-9);
+- a key held behind buffered dead keys (DCP-17).
 
-Every drain empties the shared buffers under their lock, so drains are
-idempotent — whichever runs first wins, a later drain finds nothing to
-re-emit, and no action is delivered twice. The bounded residue — the losses
-this clause admits, all of them input that never became a buffered action:
+| What happens                                                                                  | What the file holds                                             |
+| --------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| The person commits a step, or stops                                                           | Every action held at that moment, in that step, once            |
+| A worker does not answer at a commit or a stop (wedged in an unresponsive accessibility call) | The same, and the commit's report counts the worker (DCP-2)     |
+| The commit's barrier cannot complete in order (DCP-2's fallback drain)                        | The same, in the order DCP-2 states for it                      |
+| A worker dies                                                                                 | The same: what it held is written, and a replacement takes over |
 
-- an event held inside a wedged OS-level thread — a hook callback that never
-  returned never dispatched it;
-- raw events dispatched to a worker that is wedged or dies: queued events go
-  down with the dead receiver or the detached thread (a respawn retries only
-  the event whose send detected the death), and the single in-flight action a
-  wedged worker holds mid-build is lost with it;
-- the one poison event whose processing panics on a healthy worker — the
-  panic is contained and the event is dropped by design, never retried;
-- the pathological dispatch drop when every worker slot has been respawned
-  and still cannot accept the event — surfaced on stderr, never silent.
+What is lost is input that never became a held action, in exactly these four cases:
 
-A worker panic is detected on the next dispatch, the worker is respawned in
-place at the same index, and the send is retried on the fresh worker; keyboard
-and value-change events all route to one worker, the typing worker,
-which stays that index across a respawn, so supersession and value
-deduplication (per element within its window) stay correct; a typing worker
-that does not answer a commit's flush barrier in time gives the role up, and
-the next keyboard or value-change event, or the next look at the focus
-(DCP-16), chooses a worker again by shortest queue among the workers that
-answered, so typing after that commit does not
-wait behind a wedged accessibility call. What was dispatched to the
-unanswering worker before that stays with it: lost if it never returns (the
-residue above), processed there if it does, where a keystroke whose value
-change was dispatched after the hand-over is written as a `key` beside the
-`type`; focus events all route to one worker, the focus worker, whatever
-window they name, chosen, kept across a respawn and given up at a missed flush
-barrier as the typing worker is. A worker describes the element focused when
-it reaches a focus event, which need not be in the window the event named, so
-focus events naming two windows can describe one element (a dialog that closed
-as the focus went back to its owner), and only on one worker are they compared
-with the same last focus (DCP-13). A focus is compared with the last focus
-written by its element's selector within the window it is recorded in. The
-input thread numbers the focus events it dispatches, counting each where it is
-sent, after every filter above has kept it. A focus event described after a
-later focus event was dispatched writes nothing and leaves the last focus as it
-was: the later event records the focus at its own place in the recording. A
-focus change the input thread sends no event for (in a process outside the
-capture's scope, outside the foreground process, uncorrelated with input, or
-redundant to a click) and a foreground change move no number, so they never
-stop a focus from being written by its number (a focus can still write nothing
-for where its element is, DCP-7). Three cases stay open. The element the earlier
-event named is recorded by no focus, since the focus left it before any
-description could be made; the later event records where the focus went, and
-writes nothing when that is the element of the last focus written (the person
-moved the focus away and back) or an element the accessibility layer cannot
-describe. A description made after the focus moved but before the later focus
-event was dispatched, or after a focus change that sends no event, names the
-element focused by then and is written at the earlier event's place, save
-where DCP-7 has it write nothing. And a
-platform that numbers no focus events (number `0`) writes every focus
-described. A respawned worker starts with no last
-focus, and a worker that takes the role over compares with the last focus it
-wrote itself, none unless it held the role before: the first focus after
-either is compared with that, not with the focus written last. Exactly the selection
-events route **sticky** — the same window handle always reaches the same worker
-— so one window's selections are processed in order; a drop routes to the
-worker that took its drag start; a click that completes a double-click (DCP-10) routes to the worker that
-took the click before it, so the file-dialog proxy (DCP-6) reads the pair on
-one worker; events without a routing affinity use shortest-queue dispatch.
+- an event inside a hook callback that never returned, which was never dispatched;
+- the events dispatched to a worker that then dies, or hangs and never returns, and the one action such a worker was building. Only the event whose send found the worker dead is sent again, to its replacement;
+- the one event whose processing panics on a healthy worker. It is dropped by design and never retried, and the worker lives on;
+- an event no worker can take after every worker was replaced, which is reported on stderr.
+
+Two roles are each held by one worker at a time, a closed list:
+
+- the typing worker takes every keyboard and value-change event, in the order dispatched;
+- the focus worker takes every focus event, in the order dispatched.
+
+Who holds a role, a closed list of three rules:
+
+- A dead worker's replacement takes its role. It starts with none of the state its predecessor compared with, so what a clause compares with the last thing written starts anew (the focus in DCP-21, the repeated value in DCP-13).
+- A worker gives its role up only when it does not answer a commit's flush barrier in time.
+- A role nobody holds goes, at the next event or look at the focus that needs it, to a worker that answered the most recent flush barrier (a replacement counts as one that did), or to any worker where none answered.
+
+After a typing worker gives its role up at a commit, two things hold for delivery:
+
+- typing after that commit does not wait behind a wedged accessibility call;
+- what was dispatched to that worker before stays with it. It is lost if the worker never returns (the second case above) and processed there if it does, where a keystroke whose value change was dispatched after the hand-over is written as a `key` beside the `type`.
 
 ---
 
 ## Exceptions Within the Surface
 
-**DCP-13.** This platform's exceptions within the surface (core
-[CP-15](../../../../architecture/system/capture-principles.md#capture-surface)) —
-interactions that would appear to be inside the
-[capture surface](#capture-surface) above but are not captured (or are captured
-with a caveat):
+**DCP-13.** This platform's exceptions within the surface (core [CP-15](../../../../architecture/system/capture-principles.md#capture-surface)):
 
-- A lone Shift, Ctrl or Alt press — a keypress, but the worker drops it; these
-  keys are recorded only within a combination (a lone Win press is recorded, as
-  `Meta`)
-- Win+D (show desktop) — a keypress, but the system intercepts it before the
-  hooks
-- Win+L (lock screen) — a keypress, but the system intercepts it before the
-  hooks
-- Ctrl+Shift+Esc (Task Manager) — a keypress, but the system intercepts it
-  before the hooks
-- Assistive-technology-driven actions that call UI Automation patterns
-  directly (voice control, screen readers invoking `SelectionItem.Select`)
-  — they produce correlated-looking WinEvents but no low-level input, so the
-  input-correlation gates above classify their effects as programmatic. A
-  known limitation of the correlation doctrine, affecting every correlated
-  event class equally.
-- Scroll gestures are debounced and coalesced with a sub-threshold discard —
-  the shared rule in
-  [core CP-16](../../../../architecture/system/capture-principles.md#capture-surface);
-  the quantity here is the sum of the native wheel deltas the input layer feeds
-  (120 per detent), and the floor is `SCROLL_MIN_DISTANCE_PX` in
-  `src/capture/timing.rs`, whose `_PX` suffix is historical
-- A file dialog confirmed from the keyboard (Enter on the filename field)
-  produces no `file_dialog` action — the proxy triggers only on a left click
-  of the dialog's Save/Open button and on a left double-click on a file in its
-  item view (DCP-6); a middle press on either confirms nothing in the proxy
-  (DCP-10); the extension records its `file_upload` whatever confirmed the
-  chooser, so this is a departure (core CP-19;
-  [docent#710](https://github.com/Arsarneq/docent/issues/710))
-- A file dialog whose confirm button is named other than "Save" or "Open", or
-  whose window title contains none of "save as", "save" or "open" — both tests
-  English-only, so a localized dialog — produces no `file_dialog` action; the
-  title test applies to the double-click as well, the button-name test to the
-  button only; a departure (core CP-19;
-  [docent#710](https://github.com/Arsarneq/docent/issues/710))
-- A file confirmed by a double-click in a file dialog's item view — captured
-  with a caveat: the second press closes the dialog, so the dialog is read at
-  the double-click's first click, which selected the file. The `file_dialog`
-  is written beside the second click when the first click landed on a list
-  item and that read found the dialog's File name equal to the item's name,
-  which selecting a file puts there. A double-click on a folder, whose
-  selection leaves the File name as it was, navigates the dialog and records
-  none — unless the File name already held that folder's name (typed there
-  earlier, for example), when a `file_dialog` naming the folder is written
-  though the dialog navigated; a departure (core CP-18). None is recorded
-  either when the read fails as the dialog closes, or finds the File name not
-  yet filled
-- A `file_dialog` whose `file_path` is the File name text as the dialog shows
-  it, joined to the dialog's folder, rather than a file on disk. The text
-  lacks a file's extension wherever the shell hides it (for known file types
-  where the system hides extensions, and for some types, such as shortcuts,
-  whatever the setting). For an Open dialog, `file_path` names the file the
-  text names: among the files in the dialog's folder named as the text
-  followed by an extension, the one whose name as the shell displays it is
-  the text (case aside), or the text's own path where that is a file, when
-  exactly one file is either; the lookup is made when the click is processed
-  and lists at most 64 of the folder's entries. The text as shown is recorded
-  where an Open dialog's text names no file or several, where more than 64
-  entries are listed, and where the path is not a full one (no folder was
-  read, or the text is relative). It is recorded for every Save and Save As
-  too: their text names the file to be written, which need not exist yet and
-  need not be a file already displayed under the same text (report.pdf,
-  displayed as "report" where extensions are hidden, while a report is saved
-  as a .docx), so the extension the dialog adds for the chosen file type is
-  not recorded; a departure (core CP-18). A dialog whose File name box is
-  empty records no `file_dialog`
-- A click whose element the pre-capture did not describe (DCP-1) — a left
-  click (at its mouse-up), a right or middle press, or either click of a
-  double-click, that got no element because:
-  - its pre-capture's answer did not come within [the budget](capture-pipeline.md#pre-capture-at-a-click);
-  - its application held a describer with an earlier click's pre-capture
-    and did not answer within the budget;
-  - no describer came free within the budget (each one on another click,
-    held, or still building its accessibility client, the first one at
-    start among them);
-  - the answer described nothing (`ElementFromPoint` or the description
-    failed, or the describer's accessibility client could not be built,
-    which start reports); or
-  - no pre-capture was running (none could be started, the process's
-    describers being at the cap, which start reports; a later click tries
-    again, at most once a second)
+- A press of Shift, Ctrl or Alt is not written, as [the `key` action](../../../../technical/session-format.md#the-key-action) states; a press of Win is recorded, as `Meta` (the entry on input methods below holds for it as for every key).
+- A key press whose keyboard layout could not be asked is written with `key`
+  `Unidentified` where the key has no name of its own (a letter, a digit, a
+  punctuation key), where the extension writes the character; a departure
+  (core CP-19; [docent#829](https://github.com/Arsarneq/docent/issues/829)). The
+  [session format](../../../../technical/session-format.md#key-names) lists
+  the cases under Key names. The key is named from nothing else, since a
+  name taken from its key code would guess the character and its case.
+- The key pressed behind a dead key in the same thread of a program is named
+  by what Windows' own translation of the keys makes of the two
+  ([session format](../../../../technical/session-format.md#key-names), Key
+  names), where the extension writes what the browser entered. The two differ
+  in these cases; each is a departure (core CP-19; [docent#829](https://github.com/Arsarneq/docent/issues/829)):
+  - a program that does not use Windows' translation (it enters the two
+    apart, or composes by a rule of its own): the `key` states a character
+    the program did not enter;
+  - where the desktop does not know which accent waits, the next key that
+    gives something in each thread is `Unidentified` where a dead key of the
+    layout would rename it. That is so:
+    - in each thread from the start of the recording: a program can hold an
+      accent from before it. The cost is carried by every recording on a
+      layout with dead keys: on the Danish layout the first key that gives
+      something in each thread is `Unidentified` where it is a vowel, a
+      space or another key an accent takes, and a dead key pressed first
+      leaves the key behind it `Unidentified`. Not touched: a layout with no dead key, text typed
+      into a field (written as `type`), a letter key pressed with Ctrl, and
+      every key no dead key of the layout makes anything with. A key pressed
+      with Alt is touched like the key alone, since Windows lets an accent
+      take it;
+    - after a key that went down while its layout could not be asked (the
+      bullet above): in its own thread, and in each thread where the next
+      key goes to another thread, as behind a dead key;
+    - after a key-down the typing worker lost (its processing failed), and
+      for a worker that takes the typing over from one that stopped
+      answering or ended;
+    - where the keys change thread behind a dead key (the session format
+      states for which keys). Measured on a Windows PC: Notepad used an
+      accent begun in another program's window, and Calculator neither used
+      one nor handed its own on;
+    - after a key the system can act on itself, pressed behind an accent
+      (a key with the Windows key held, Ctrl with Escape, Alt with Tab or
+      Escape): the system takes it or hands it to the program, the desktop
+      cannot tell which, and that key is `Unidentified` too where the accent
+      would rename it;
+  - a layout whose list could not be read (among them a layout file not in the x64
+    form, as on Windows on ARM, one over 8 MiB, or one in another form than the one read):
+    the key behind a dead key is `Unidentified`, and where the desktop does
+    not know which accent waits so is every key that gives a character,
+    until a key that gives something that is no character (Enter, Tab) was
+    pressed in the thread;
+  - a key named among the `held_keys` of a pointer action before its own
+    key-down was named: the action waits for the names of its held keys for
+    at most 5 s in all, and names a key `Unidentified` where none came.
 
-  Such a click is described by its worker after the click has taken effect, from the
-  element then at the click's point: a different element, or none, where the
-  click changed what is there (a dialog's Save, OK or Open button that closes
-  the dialog, a menu item that closes its menu). A left click on a file
-  dialog's Save or Open button described so records no `file_dialog`, since
-  the proxy tests the clicked element (DCP-6), and a double-click on a file in
-  its item view records none when the dialog has closed before its first
-  click is described. When the hook made the call itself, it waited for the
-  answer however long it took, and dispatched the click with it. Two kinds of
-  click took their element that way and take this path here, departures
-  this bound makes:
-  - a click in a slow but responsive application, whose description takes
-    longer than the budget (the first case);
-  - a click in an application still holding a describer with an earlier
-    click's pre-capture when its budget runs out (the second case), where
-    the earlier call returned within the click's own hook timeout, the
-    last moments of [the margin](capture-pipeline.md#pre-capture-at-a-click) past its budget. When the hook made the call
-    itself, such a click then ran its own call and was recorded with its
-    element; where the earlier call returned later, Windows passed the click
-    on unrecorded. A click that finds no describer free, or no pre-capture
-    running, because describers are held by applications that have not
-    answered (the third and fifth cases) is the same kind, under the same
-    condition.
+  Windows' own translation of the keys, asked on six layouts (Danish,
+  German, French, Spanish, Czech and United States-International), showed
+  that Ctrl with a letter key leaves the accent waiting; the rule takes that
+  for every layout. Two things were read from how Windows behaves and not
+  measured against a browser: a keystroke injected as Unicode (`VK_PACKET`)
+  leaves a waiting accent as it is (the layout's translation does when asked
+  about that key code; what a program's message loop does with the
+  character was not measured), and a key whose character makes another
+  accent with the waiting one keeps its own name.
 
-  What the bound buys for them: the hook is never held past the system's
-  hook timeout, so Windows does not pass the clicks after a slow one on
-  unrecorded, as it did while a call made inside the hook ran past the
-  timeout, and probably does not remove the hook, which is not verified. A
-  click that waits for the first describer at start would not have reached a
-  hook at all: the hooks were registered only once the client was built. In
-  the fourth case the call made inside the hook could not describe the click
-  either. The extension records the element the click event names as its
-  target, whatever the page does after the click, so this is a departure
-  (core CP-18, CP-19;
-  [docent#745](https://github.com/Arsarneq/docent/issues/745))
+- A press of the key with virtual-key code `0xE1` (`VK_OEM_AX`) is written
+  as any typing key is: a `key` named from the keyboard layout, or part of
+  its field's `type`, and it is named among the held keys. The extension
+  writes nothing for the press where the browser names the key `AltGraph`,
+  which is what the browser's published source does on Windows; that side
+  was read from the source and not measured. A departure (core CP-19;
+  [docent#829](https://github.com/Arsarneq/docent/issues/829)).
+- A left Ctrl held with AltGr when capture starts is not written until the left Ctrl is next pressed or let go, or AltGr is let go or next pressed: an action before that is written `ctrl` false, `alt_graph` true (on a layout of the next entry, as that entry states). Windows holds a left Ctrl down for AltGr itself, and nothing at the start of capture says whether the person holds one too. A departure (core CP-18; [docent#865](https://github.com/Arsarneq/docent/issues/865)).
+- On a layout where the desktop could not read from the layout file whether the right Alt key is AltGr (a file not found, or in another form than the one read, among them), AltGr is known only from the Ctrl that Windows sends in front of it. AltGr already held when capture starts, and AltGr pressed with a left Ctrl already held, before which Windows sends none, are written `ctrl` true, `alt` true, `alt_graph` false, as Ctrl and Alt held together are. A departure (core CP-18; [docent#866](https://github.com/Arsarneq/docent/issues/866)).
+- A key the system takes before the hooks are handed it is not written. Win+D (show desktop), Win+L (lock screen) and Ctrl+Shift+Esc (Task Manager) are three such keys; Windows decides the set, and the three do not close it.
+- An action an assistive technology makes by calling UI Automation patterns directly (voice control, a screen reader invoking `SelectionItem.Select`) is not written: it comes with no low-level input, so its effects are classified as programmatic. A known limit of input correlation, the same for every correlated event class.
+- A scroll follows [core CP-16](../../../../architecture/system/capture-principles.md#capture-surface). The quantity here is the sum of the native wheel deltas the input layer feeds (120 per detent), and the floor is 200 (`SCROLL_MIN_DISTANCE_PX` in `src/capture/timing.rs`).
+- A file dialog confirmed from the keyboard (Enter on the filename field) produces no `file_dialog`: one is written only at a left click of the dialog's Save/Open button and at a left double-click on a file in its item view (DCP-6), and a middle press on either confirms nothing (DCP-10). The extension records its `file_upload` whatever confirmed the chooser. A departure (core CP-19; [docent#710](https://github.com/Arsarneq/docent/issues/710)).
+- A file dialog whose confirm button is named other than "Save" or "Open", or whose window title names no dialog type (the `file_dialog` row of the [session format](../../../../technical/session-format.md#desktop-windows-only)), produces no `file_dialog`: both tests are English-only, so a localized dialog records none. The title test applies to the double-click as well, the button-name test to the button only. A departure (core CP-19; [docent#710](https://github.com/Arsarneq/docent/issues/710)).
+- A file confirmed by a double-click in a file dialog's item view is written as a `file_dialog` beside the second click only where the first click landed on a list item and, after it, the dialog's File name equals the item's name, which selecting a file puts there: the second press closes the dialog, so the dialog is read at the first. So, for example:
+  - A double-click on a folder, whose selection leaves the File name as it was, navigates the dialog and records none, save in the next case.
+  - Where the File name already held that folder's name (typed there earlier, for example), a `file_dialog` naming the folder is written though the dialog navigated. A departure (core CP-18; [docent#855](https://github.com/Arsarneq/docent/issues/855)).
+  - None is recorded when the read fails as the dialog closes, or finds the File name not yet filled.
+- A `file_dialog`'s `file_path` is the File name text as the dialog shows it, joined to the dialog's folder, rather than a file on disk (the `file_dialog` row of the [session format](../../../../technical/session-format.md#desktop-windows-only) states the field). A departure (core CP-18; [docent#855](https://github.com/Arsarneq/docent/issues/855)). The shell hides a file's extension in that text for known file types where the system hides extensions, and for some types, such as shortcuts, whatever the setting. What `file_path` holds, a closed list:
+  - For an Open dialog, `file_path` names the file the text names when exactly one file is either of these two: among the files in the dialog's folder named as the text followed by an extension, the one whose name as the shell displays it is the text (case aside); or the text's own path, where that is a file. The lookup is made when the click is processed and lists at most 64 of the folder's entries.
+  - For an Open dialog in every other case, the text as shown is recorded: where the text names no file or several, where more than 64 entries are listed, and where the path is not a full one (no folder was read, or the text is relative).
+  - The text as shown is recorded for every Save and Save As too. Their text names the file to be written, which need not exist yet and need not be a file already displayed under the same text (report.pdf, displayed as "report" where extensions are hidden, while a report is saved as a .docx). So the extension the dialog adds for the chosen file type is not recorded.
 
-- A value change that repeats the value just taken for the field typed into
-  last, with no typing key pressed for it (a program that reports one change
-  twice) — not written; a value the person types is written each time it is
-  typed, also where it equals the one written before (the same text typed
-  over itself, a value undone and typed again), and so is the first value
-  change of a field after a paste key pressed in it (Ctrl+V, Ctrl+Shift+V or
-  Shift+Insert: the same text pasted over itself), also where other keys
-  were pressed before the program reported it; a paste key that pasted
-  nothing leaves the field's next value change taken for its text. A click
-  on a menu item (a left click whose element was described as a menu item at
-  the release, in any window) counts as a paste key pressed in the field
-  typed into last (the same text pasted over itself from the field's context
-  menu or the window's menu), whichever item it is: the item's name is in
-  the application's language and is not read. So after a click on an item
-  that pastes nothing (Save, Copy, an item of another application), a
-  report that repeats that field's value is written as one more `type` the
-  person did not make; a departure (core CP-18), and one from the
-  extension, which writes no entry for a value set again by other means
-  than typing, composing or pasting (core CP-19;
-  [docent#751](https://github.com/Arsarneq/docent/issues/751)). A value set
-  twice to the same text with neither a key nor such a click (a menu that
-  is not exposed as menu items, an item chosen by pressing on the menu bar
-  and releasing on the item, an item that could not be described at the
-  release, a drop) is one value change the worker cannot tell from a
-  repeated report, and for a password field, whose value is the mask, so is
-  every value change after the first that neither a text-entering
-  keystroke, a paste key nor a menu item accompanies; a departure (core
-  CP-18), and for such a paste one from the extension, which writes it
-  (core CP-19;
-  [docent#751](https://github.com/Arsarneq/docent/issues/751))
-- Keys typed into a field whose value was not taken — written as `key` actions, not as the field's text; a departure DCP-18 states, with where those keys went in the field, which is missing data
-- A key, or text no key carries, that a value read leaves in no action — held facts left unwritten, a departure (core CP-18, CP-19); the two open cases DCP-18 states
-- A focus on the element of the last focus written (its selector within its
-  window; DCP-12) — not written; a departure (core CP-18)
-- A focus that a worker describes after the input thread dispatched a later
-  focus event (DCP-12) — not written: the element focused by then need not be
-  the one the event named, and the later event records where the focus went,
-  at its own place, save in the open cases DCP-12 states; a departure (core
-  CP-18)
-- A focus whose element is in a window of a process DCP-7 names as not
-  judged by the scope filters — not written; a departure (core CP-18)
-- A key pressed while an input method composes text (the letters of a
-  romanized reading, Space, the Enter that confirms, Escape, an arrow in the
-  candidate list, Backspace) — written as a `key`, a typing key among them
-  where the field reports no value change for it (a field that reports the
-  composing text as its value has those keys in its `type` instead); the
-  composed text is the field's `type` when it is confirmed, and a
-  composition given up leaves its keys, and no `type` where the field
-  reported no value for it. The keyboard hook is handed each key ahead of the input method, and
-  nothing a program outside the application can read says that a composition
-  is open: measured on Windows 11 with the Japanese Microsoft IME in Notepad
-  and in a WebView2 field, the input method's accessibility events
-  (`EVENT_OBJECT_IME_SHOW`, `_HIDE`, `_CHANGE`,
-  `EVENT_OBJECT_TEXTEDIT_CONVERSIONTARGETCHANGED`) never fired, neither
-  field supported UI Automation's text-edit pattern, and the layout, the
-  input method's open status and its conversion mode changed only when the
-  input method was switched. The extension, which the browser tells, writes
-  none of these keys; a departure (core CP-18), and a difference that comes
-  from the platforms themselves (core CP-19;
-  [docent#744](https://github.com/Arsarneq/docent/issues/744),
-  [docent#237](https://github.com/Arsarneq/docent/issues/237))
-- A focus whose selector equals the worker's last — not written; a departure
-  (core CP-18)
-- A focus or value change on an element the accessibility layer cannot
-  describe — not written; the keys buffered for the value change are
-  superseded by nothing and are written as keys (DCP-16); a departure (core
-  CP-18)
-- A title-bar close of a window the recording did not see open (a window open
-  before the recording started — the target window itself, introduced by a
-  `context_switch`, among them) — records no `context_close`:
-  `EVENT_OBJECT_DESTROY` is dispatched only for a window previously opened
-  within the recording (DCP-7); a departure (core CP-18)
-- An owned popup window (a dialog such as Find, for example) — its creation
-  records no `context_open` (DCP-7's `EVENT_OBJECT_CREATE` test), a
-  `context_switch` introduces it when its activation correlates, and otherwise
-  before the first action taken in it (DCP-7), and its title-bar close records
-  no `context_close` (DCP-7); a departure (core CP-18)
-- An owned top-level window without the popup style — `GetParent` returns
-  nothing for it, so its creation, when DCP-7's create test passes, records a
-  `context_open`, and its close, which the destroy test's owner check drops,
-  records no `context_close`; a departure (core CP-18)
-- A window whose title is empty when it closes — its creation, when DCP-7's
-  create test passes, records a `context_open` (the create test reads no
-  title), its close none (the destroy test requires one); a departure (core
-  CP-18)
-- A selection the application changes within `SELECTION_CORRELATION_MS`
-  (`src/capture/timing.rs`) of an input is recorded as a `select` — UI Automation carries no per-event trust
-  flag, so a correlated application-fired selection cannot be told from the
-  user's (the inverse of the assistive-technology limitation above)
-- Typing, focus and selection in the web content of a WebView2-based
-  application other than Docent — its content windows belong to the webview
-  runtime's process, which never equals the host's foreground process, so the
-  accessibility events they raise (focus, value change, selection) are dropped
-  in every filter setting — by the target filter when a target is selected, by
-  the exclusion's executable-name ground when none is and the exclusion is on,
-  and otherwise by the foreground gate (DCP-14); the key presses, attributed to
-  the host's foreground window, are written as `key` actions one by one, with
-  no value change to correlate them into a `type`; a departure (core CP-18)
-- Clicks, wheel and drags over that web content, while the self-capture
-  exclusion is on (its default, DCP-5) or the application is the selected
-  target — the mouse hook attributes them to the content window under the
-  pointer, whose process the exclusion's executable-name ground excludes and
-  which never equals a selected target's process — not written; a departure
-  (core CP-18): the content lies within the default or the selected scope, and
-  a filter's process test drops it
-- A window activation, opening or close that follows its causing input by more
-  than its correlation window (an Alt+Tab whose Alt is released late, a
-  slow-starting application, a window closed late after its click, for
-  example) — classified as programmatic: the `key` or `click` is written, the
-  `context_switch`, `context_open` or `context_close` is not; a window that
-  came in front this way and has no context the session introduced takes a
-  `context_switch` before the first action taken in it (DCP-7); a departure
-  (core CP-18)
-- A window activation, opening or close whose causing input fell outside the
-  scope filters (a taskbar or Start-menu switch into a selected target, for
-  example) — classified as programmatic: no `context_switch`, `context_open`
-  or `context_close`; a window that came in front this way and has no context
-  the session introduced takes a `context_switch` before the first action
-  taken in it (DCP-7)
-- An extra mouse button press (the back and forward buttons) — it reaches the
-  mouse hook but is not written, the format having no action type for it
-- A drag that starts inside the captured scope and is released outside it —
-  the release is filtered, and the pair is dispatched only at release
-  (DCP-10), so nothing is written; a departure (core CP-18)
-- A drag that starts outside the captured scope and is released inside it —
-  captured with a caveat: a `click` at the release point, with no
-  `drag_start`/`drop` pair
-- A file chosen in a picker the application draws itself rather than the
-  system's common file dialog — no `file_dialog` action
+- A click whose element the pre-capture did not describe (DCP-1; a left click at its mouse-up, a right or middle press, or either click of a double-click) is described after it has taken effect, from the element then at the click's point: a different element, or none, where the click changed what is there (a dialog's Save, OK or Open button that closes the dialog, a menu item that closes its menu). A click gets no element in three cases, a closed list: no answer came within [the budget](capture-pipeline.md#pre-capture-at-a-click) (the clicked application is slow to answer, or earlier clicks are still being described, for example); the answer described nothing; no pre-capture was running, which start reports. Two things follow for the file-dialog proxy (DCP-6):
+  - a left click on a file dialog's Save or Open button described so records no `file_dialog`;
+  - a double-click on a file in its item view records none when the dialog has closed before its first click is described.
+
+  The extension records the element the click event names as its target, whatever the page does after the click. A departure (core CP-18, CP-19; [docent#745](https://github.com/Arsarneq/docent/issues/745)).
+
+- A value change that repeats the value just taken for the field typed into last, with no typing key pressed for it (a program that reports one change twice) is not written (the `type` row of the [session format](../../../../technical/session-format.md#shared-both-platforms)). Two things the person enters again are written, a closed list:
+  - a value the person types is written each time it is typed, also where it equals the one written before (the same text typed over itself, a value undone and typed again);
+  - so is the first value change of a field after a paste key pressed in it (Ctrl+V, Ctrl+Shift+V or Shift+Insert: the same text pasted over itself), also where other keys were pressed before the program reported it. A paste key that pasted nothing leaves the field's next value change taken for its text.
+
+  A click on a menu item counts as a paste key pressed in the field typed into last (the same text pasted over itself from a menu). It is a left click whose element was described as a menu item at the release, in any window, whichever item it is: the item's name is in the application's language and is not read.
+
+  Two departures follow:
+  - After a click on an item that pastes nothing (Save, Copy, an item of another application), a report that repeats that field's value is written as one more `type` the person did not make. A departure (core CP-18), and one from the extension (ECP-12's item on a value set again; core CP-19; [docent#751](https://github.com/Arsarneq/docent/issues/751)).
+  - A value set twice to the same text with neither a key nor such a click (a menu that is not exposed as menu items, an item chosen by pressing on the menu bar and releasing on the item, an item that could not be described at the release, a drop) is not written the second time: it cannot be told from a repeated report. For a password field, whose value is the mask, so is every value change after the first that neither a text-entering keystroke, a paste key nor a menu item accompanies. A departure (core CP-18), and for such a paste one from the extension, which writes it (core CP-19; [docent#751](https://github.com/Arsarneq/docent/issues/751)).
+
+- Keys typed into a field whose value was not taken are written as `key` actions, not as the field's text, and where those keys went in the field is missing data: a departure DCP-18 states.
+- A key, or text no key carries, that a value read leaves in no action is not written: the two open cases DCP-18 states.
+- A focus on the element of the last focus written (its selector within its window; DCP-21) is not written. A departure (core CP-18; [docent#856](https://github.com/Arsarneq/docent/issues/856)).
+- Where the focus moves again before the first focus is described, only the later focus is written (DCP-21), save in the open cases DCP-21 states. A departure (core CP-18; [docent#856](https://github.com/Arsarneq/docent/issues/856)).
+- A focus whose element is in a window of a process the scope filters did not judge (DCP-21's table) is not written. A departure (core CP-18; [docent#856](https://github.com/Arsarneq/docent/issues/856)).
+- A key pressed where the input method was read as on (`input_method_open` true) is written as a `key` named `Unidentified`: every key, the letters of a romanized reading, Space, Enter, Escape, an arrow, Backspace and the shortcuts among them. Its `code` names the physical key where the press has one. Which presses are text in a password field (DCP-9) is decided by the name the key has without this entry. A typing key for which the field reports a value change is in the field's `type` instead, as where a field reports the composing text as its value. The composed text is the field's `type` when it is confirmed. A composition given up leaves its keys, and no `type` where the field reported no value for it.
+
+  What is not read is whether the input method took a key or the program got it. The keyboard hook is handed each key ahead of the input method, and nothing readable from outside the program says it for every key. Measured with the Japanese Microsoft IME:
+
+  | Program                     | From outside, while composing                                                                                                          | From outside, at the Enter that confirms                                                           | In the program's own messages                                                     |
+  | --------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+  | Notepad, Windows 11         | No input-method accessibility event, no text-edit pattern; layout, open status and conversion mode as before the keys                  | Not measured                                                                                       | Not measured                                                                      |
+  | WebView2 field, Windows 11  | The same                                                                                                                               | Not measured                                                                                       | Not measured                                                                      |
+  | Notepad, Windows 10         | No event and no change of value                                                                                                        | A plain Enter at the hook, then the value changes to the composed text                             | Each key the input method took arrives under the number Windows gives a taken key |
+  | Edge and Chrome, Windows 10 | The value changes with each letter and stays as it was at the Space that converts; a text-edit event marks each of them as composition | A plain Enter at the hook, no text-edit event, and a value change that carries the value as it was | No key-down arrives for a key the input method took, only its key-up              |
+
+  The Escape that gives a composition up is marked in neither browser by a text-edit event; the value loses the composing text. So in a browser field the keys that change the composing text can be told from outside, and the keys that end it cannot: neither the confirming Enter nor the Escape is marked, and naming a key from what the field reports after it is a conclusion drawn, not a fact read.
+
+  The program itself is told, of every key, though not in the same way in each program. Only code inside the program reads its messages, and the desktop runs none there (core CP-20): that is the reason behind this entry.
+
+  Where the read of the input method gave no state (the session-format document lists where), the key keeps its name, and an input method that was on there can have taken it.
+
+  The extension, which the browser tells, writes no typing key of a composition as a `key`, its text being in the `type`, and names the keys the input method leaves to the page (ECP-12); the differences come from the platforms themselves (core CP-19; [docent#237](https://github.com/Arsarneq/docent/issues/237)). That it writes none of the keys of a composition that enter no text is the extension's departure (ECP-12).
+
+- A focus or value change on an element the accessibility layer cannot describe is not written; the keys typed for the value change are written as keys (DCP-16). A departure (core CP-18; [docent#856](https://github.com/Arsarneq/docent/issues/856)).
+- A title-bar close of a window the recording did not see open (a window open before the recording started, the target window itself, introduced by a `context_switch`, among them) records no `context_close` (DCP-7). A departure (core CP-18; [docent#857](https://github.com/Arsarneq/docent/issues/857)).
+- An owned popup window (a dialog such as Find, for example): its creation records no `context_open` and its title-bar close no `context_close` (DCP-7); a `context_switch` introduces it when its activation correlates, and otherwise before the first action taken in it (DCP-20). A departure (core CP-18; [docent#857](https://github.com/Arsarneq/docent/issues/857)).
+- An owned top-level window without the popup style: its creation, when DCP-7's create test passes, records a `context_open`, and its close records no `context_close`: an owned window does not pass DCP-7's destroy test. A departure (core CP-18; [docent#857](https://github.com/Arsarneq/docent/issues/857)).
+- A window whose title is empty when it closes: its creation, when DCP-7's create test passes, records a `context_open`, and its close none (the destroy test requires a title). A departure (core CP-18; [docent#857](https://github.com/Arsarneq/docent/issues/857)).
+- A selection the application changes within 1000 ms (`SELECTION_CORRELATION_MS` in `src/capture/timing.rs`) of an input is recorded as a `select`: UI Automation carries no per-event trust flag, so a correlated application-fired selection cannot be told from the user's (the inverse of the assistive-technology limit above).
+- Typing, focus and selection in the web content of a WebView2-based application other than Docent: no `focus`, `type` or `select` is written in any filter setting, since the content windows belong to the webview runtime's process and not to the host's (DCP-14). The key presses, attributed to the host's foreground window, are written as `key` actions one by one, with no `type`. A departure (core CP-18; [docent#858](https://github.com/Arsarneq/docent/issues/858)).
+- Clicks, wheel and drags over that web content are not written while the self-capture exclusion is on (its default, DCP-5) or the application is the selected target: the content window under the pointer belongs to the webview runtime's process, though the content lies within the default or the selected scope. A departure (core CP-18; [docent#858](https://github.com/Arsarneq/docent/issues/858)).
+- A window activation, opening or close that follows its causing input by more than its correlation window, 100 ms for an activation (`FOREGROUND_CORRELATION_MS`) and 200 ms for an opening or a close (`WINDOW_LIFECYCLE_CORRELATION_MS`) (an Alt+Tab whose Alt is released late, a slow-starting application, a window closed late after its click, for example) is classified as programmatic: the `key` or `click` is written, the `context_switch`, `context_open` or `context_close` is not. A window that came in front this way and has no context the session introduced takes a `context_switch` before the first action taken in it (DCP-20). A departure (core CP-18; [docent#857](https://github.com/Arsarneq/docent/issues/857)).
+- A window activation, opening or close whose causing input fell outside the scope filters (a taskbar or Start-menu switch into a selected target, for example) is classified as programmatic: no `context_switch`, `context_open` or `context_close`. A window that came in front this way and has no context the session introduced takes a `context_switch` before the first action taken in it (DCP-20).
+- An extra mouse button press (the back and forward buttons) is not written, the format having no action type for it; the extension writes none either (ECP-12).
+- A drag that starts inside the captured scope and is released outside it writes nothing: the scope is judged where the button is released (DCP-10). A departure (core CP-18; [docent#859](https://github.com/Arsarneq/docent/issues/859)).
+- A drag that starts outside the captured scope and is released inside it is captured with a caveat: a `click` at the release point, with no `drag_start`/`drop` pair.
+- A file chosen in a picker the application draws itself rather than the system's common file dialog produces no `file_dialog`.

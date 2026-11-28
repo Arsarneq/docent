@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::Arc;
 
+use docent_desktop_lib::capture::key_value::{answer_param, Held, LayoutAnswer};
 use docent_desktop_lib::capture::worker_pool::{RawEvent, RawEventType, WorkerMessage, WorkerPool};
 use docent_desktop_lib::capture::ActionEvent;
 use proptest::prelude::*;
@@ -34,8 +35,13 @@ fn make_raw_event(event_type: RawEventType, window_handle: i64) -> RawEvent {
         process_id: 1,
         key_code: 0,
         modifiers: (false, false, false, false),
+        ctrl_alt_read: None,
         scroll_delta: 0.0,
         callback_params: [0; 4],
+        key_value: 0,
+        keyboard_layout: 0,
+        keyboard_thread: 0,
+        caps_lock: false,
         pre_captured_element: None,
         focus_epoch: 0,
         held: Vec::new(),
@@ -144,6 +150,7 @@ proptest! {
                         Ok(WorkerMessage::EndTyping)
                         | Ok(WorkerMessage::MenuCommand)
                     | Ok(WorkerMessage::WriteHeldKey)
+                            | Ok(WorkerMessage::UnrecordedKey { .. } | WorkerMessage::AccentsNotKnown)
                             | Ok(WorkerMessage::LookAtFocus) => {}
                         Ok(WorkerMessage::Shutdown) => break,
                         Err(_) => break,
@@ -245,6 +252,7 @@ proptest! {
                         Ok(WorkerMessage::EndTyping)
                         | Ok(WorkerMessage::MenuCommand)
                     | Ok(WorkerMessage::WriteHeldKey)
+                            | Ok(WorkerMessage::UnrecordedKey { .. } | WorkerMessage::AccentsNotKnown)
                             | Ok(WorkerMessage::LookAtFocus) => {}
                         Ok(WorkerMessage::Shutdown) => break,
                         Err(_) => break,
@@ -333,6 +341,7 @@ proptest! {
                         Ok(WorkerMessage::EndTyping)
                         | Ok(WorkerMessage::MenuCommand)
                     | Ok(WorkerMessage::WriteHeldKey)
+                            | Ok(WorkerMessage::UnrecordedKey { .. } | WorkerMessage::AccentsNotKnown)
                             | Ok(WorkerMessage::LookAtFocus) => {}
                         Ok(WorkerMessage::Shutdown) => break,
                         Err(_) => break,
@@ -354,8 +363,13 @@ proptest! {
             process_id: 1,
             key_code: 0,
             modifiers: (false, false, false, false),
+            ctrl_alt_read: None,
             scroll_delta: 0.0,
             callback_params: [0; 4],
+            key_value: 0,
+            keyboard_layout: 0,
+            keyboard_thread: 0,
+            caps_lock: false,
             pre_captured_element: None,
             focus_epoch: 0,
             held: Vec::new(),
@@ -374,8 +388,13 @@ proptest! {
             process_id: 1,
             key_code: 0,
             modifiers: (false, false, false, false),
+            ctrl_alt_read: None,
             scroll_delta: 0.0,
             callback_params: [0; 4],
+            key_value: 0,
+            keyboard_layout: 0,
+            keyboard_thread: 0,
+            caps_lock: false,
             pre_captured_element: None,
             focus_epoch: 0,
             held: Vec::new(),
@@ -437,9 +456,9 @@ use std::thread;
 use std::time::Duration;
 
 use docent_desktop_lib::capture::worker_pool::{
-    dispatch_introducing, focus_names_a_part, key_number_param, worker_loop, AccessibilityBackend,
-    ContextIntroductions, ContextsIntroducedAt, ControlLook, ControlNature, PartFocusNote,
-    PendingBuffers, FOCUS_EPOCH_PERSON_STEP,
+    dispatch_introducing, focus_names_a_part, key_number_param, worker_loop,
+    worker_loop_with_timings, AccessibilityBackend, ContextIntroductions, ContextsIntroducedAt,
+    ControlLook, ControlNature, PartFocusNote, PendingBuffers, FOCUS_EPOCH_PERSON_STEP,
 };
 use docent_desktop_lib::capture::{
     ActionPayload, CaptureError, CaptureMode, ElementDescription, Modifiers,
@@ -458,6 +477,9 @@ struct MockBackend {
     default_text: String,
     /// Fixed element selector returned by all element queries.
     selector: String,
+    /// The focused-element and layout questions put to the backend, in the
+    /// order they came.
+    asked: Arc<Mutex<Vec<&'static str>>>,
 }
 
 impl MockBackend {
@@ -466,6 +488,7 @@ impl MockBackend {
             focused_values: Arc::new(Mutex::new(VecDeque::new())),
             default_text: "hello".to_string(),
             selector: "Edit#input1".to_string(),
+            asked: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
@@ -475,6 +498,7 @@ impl MockBackend {
             focused_values: Arc::new(Mutex::new(VecDeque::from(values))),
             default_text: "default".to_string(),
             selector: "Edit#input1".to_string(),
+            asked: Arc::new(Mutex::new(Vec::new())),
         }
     }
 }
@@ -482,6 +506,20 @@ impl MockBackend {
 impl AccessibilityBackend for MockBackend {
     fn init(&mut self) -> Result<(), CaptureError> {
         Ok(())
+    }
+
+    /// A stand-in for the Danish layout: its key right of 0 gives `+`.
+    fn key_value(&self, layout: i64, key_code: u32, _held: Held) -> u32 {
+        self.asked.lock().unwrap().push("layout");
+        if layout == DANISH_TEST_LAYOUT && key_code == 0xBB {
+            answer_param(Some(LayoutAnswer::Char('+')))
+        } else if layout == AX_KEY_TEST_LAYOUT && key_code == 0xE1 {
+            answer_param(Some(LayoutAnswer::Char('x')))
+        } else if layout == DANISH_TEST_LAYOUT {
+            answer_param(Some(LayoutAnswer::Nothing))
+        } else {
+            0
+        }
     }
 
     fn cleanup(&mut self) {}
@@ -500,6 +538,7 @@ impl AccessibilityBackend for MockBackend {
     }
 
     fn focused_element(&self) -> Option<ElementDescription> {
+        self.asked.lock().unwrap().push("focused element");
         let text = {
             let mut vals = self.focused_values.lock().unwrap();
             if let Some(v) = vals.pop_front() {
@@ -567,6 +606,27 @@ struct WorkerTestHarness {
 
 impl WorkerTestHarness {
     fn new(backend: impl AccessibilityBackend) -> Self {
+        Self::timed(
+            backend,
+            docent_desktop_lib::capture::timing_lines::Timings::off(),
+        )
+    }
+
+    /// A worker whose timings are kept in `timings`.
+    fn timed(
+        backend: impl AccessibilityBackend,
+        timings: docent_desktop_lib::capture::timing_lines::Timings,
+    ) -> Self {
+        Self::timed_after(backend, timings, |_| {})
+    }
+
+    /// A worker whose timings are kept in `timings`, started once `before`
+    /// has sent it what waits in its queue as it starts.
+    fn timed_after(
+        backend: impl AccessibilityBackend,
+        timings: docent_desktop_lib::capture::timing_lines::Timings,
+        before: impl FnOnce(&Self),
+    ) -> Self {
         let (event_tx, event_rx) = mpsc::channel::<WorkerMessage>();
         let (action_tx, action_rx) = mpsc::channel::<ActionEvent>();
         let queue_len = Arc::new(AtomicU64::new(0));
@@ -577,8 +637,17 @@ impl WorkerTestHarness {
 
         let pending = Arc::new(Mutex::new(PendingBuffers::default()));
         let worker_pending = Arc::clone(&pending);
-        let thread = thread::spawn(move || {
-            worker_loop(
+        let mut harness = Self {
+            pending: Arc::clone(&pending),
+            event_tx,
+            action_rx,
+            _queue_len: Arc::clone(&queue_len),
+            _excluded_pid: excluded_pid,
+            thread: None,
+        };
+        before(&harness);
+        harness.thread = Some(thread::spawn(move || {
+            worker_loop_with_timings(
                 0,
                 backend,
                 event_rx,
@@ -587,17 +656,10 @@ impl WorkerTestHarness {
                 ep,
                 worker_pending,
                 None,
+                timings,
             );
-        });
-
-        Self {
-            pending,
-            event_tx,
-            action_rx,
-            _queue_len: queue_len,
-            _excluded_pid: excluded_pid,
-            thread: Some(thread),
-        }
+        }));
+        harness
     }
 
     /// Send a raw event to the worker.
@@ -683,8 +745,13 @@ proptest! {
             process_id: 1,
             key_code: 0,
             modifiers: (false, false, false, false),
+            ctrl_alt_read: None,
             scroll_delta: 0.0,
             callback_params: [0; 4],
+            key_value: 0,
+            keyboard_layout: 0,
+            keyboard_thread: 0,
+            caps_lock: false,
             pre_captured_element: None,
             focus_epoch: 0,
             held: Vec::new(),
@@ -760,8 +827,13 @@ proptest! {
                 process_id: 1,
                 key_code: 0,
                 modifiers: (false, false, false, false),
+                ctrl_alt_read: None,
                 scroll_delta: 0.0,
                 callback_params: [0; 4],
+            key_value: 0,
+            keyboard_layout: 0,
+            keyboard_thread: 0,
+            caps_lock: false,
             pre_captured_element: None,
             focus_epoch: 0,
             held: Vec::new(),
@@ -844,8 +916,13 @@ proptest! {
                 process_id: 1,
                 key_code: 0,
                 modifiers: (false, false, false, false),
+                ctrl_alt_read: None,
                 scroll_delta: 0.0,
                 callback_params: [0; 4],
+            key_value: 0,
+            keyboard_layout: 0,
+            keyboard_thread: 0,
+            caps_lock: false,
             pre_captured_element: None,
             focus_epoch: 0,
             held: Vec::new(),
@@ -869,8 +946,13 @@ proptest! {
             process_id: 1,
             key_code: 0,
             modifiers: (false, false, false, false),
+            ctrl_alt_read: None,
             scroll_delta: 0.0,
             callback_params: [0; 4],
+            key_value: 0,
+            keyboard_layout: 0,
+            keyboard_thread: 0,
+            caps_lock: false,
             pre_captured_element: None,
             focus_epoch: 0,
             held: Vec::new(),
@@ -979,6 +1061,9 @@ fn worker_panic_respawns_and_redistributes() {
                         Ok(WorkerMessage::EndTyping)
                         | Ok(WorkerMessage::MenuCommand)
                         | Ok(WorkerMessage::WriteHeldKey)
+                        | Ok(
+                            WorkerMessage::UnrecordedKey { .. } | WorkerMessage::AccentsNotKnown,
+                        )
                         | Ok(WorkerMessage::LookAtFocus) => {}
                         Ok(WorkerMessage::Shutdown) => break,
                         Err(_) => break,
@@ -1056,6 +1141,7 @@ fn repeatedly_failing_workers_get_respawned_and_shutdown_completes() {
                     Ok(WorkerMessage::EndTyping)
                     | Ok(WorkerMessage::MenuCommand)
                     | Ok(WorkerMessage::WriteHeldKey)
+                    | Ok(WorkerMessage::UnrecordedKey { .. } | WorkerMessage::AccentsNotKnown)
                     | Ok(WorkerMessage::LookAtFocus) => {}
                     Ok(WorkerMessage::Shutdown) => {}
                     Err(_) => {}
@@ -1144,8 +1230,13 @@ fn worker_shutdown_flushes_pending_type_event() {
             process_id: 1,
             key_code: 0,
             modifiers: (false, false, false, false),
+            ctrl_alt_read: None,
             scroll_delta: 0.0,
             callback_params: [0; 4],
+            key_value: 0,
+            keyboard_layout: 0,
+            keyboard_thread: 0,
+            caps_lock: false,
             pre_captured_element: None,
             focus_epoch: 0,
             held: Vec::new(),
@@ -1204,8 +1295,13 @@ fn regression_298_flush_drains_pending_and_worker_continues() {
             process_id: 1,
             key_code: 0,
             modifiers: (false, false, false, false),
+            ctrl_alt_read: None,
             scroll_delta: 0.0,
             callback_params: [0; 4],
+            key_value: 0,
+            keyboard_layout: 0,
+            keyboard_thread: 0,
+            caps_lock: false,
             pre_captured_element: None,
             focus_epoch: 0,
             held: Vec::new(),
@@ -1247,8 +1343,13 @@ fn regression_298_flush_drains_pending_and_worker_continues() {
         process_id: 1,
         key_code: 0,
         modifiers: (false, false, false, false),
+        ctrl_alt_read: None,
         scroll_delta: 0.0,
         callback_params: [0; 4],
+        key_value: 0,
+        keyboard_layout: 0,
+        keyboard_thread: 0,
+        caps_lock: false,
         pre_captured_element: None,
         focus_epoch: 0,
         held: Vec::new(),
@@ -1298,8 +1399,13 @@ fn regression_298_flush_all_drains_workers_and_emits_sentinel_last() {
             process_id: 1,
             key_code: 0,
             modifiers: (false, false, false, false),
+            ctrl_alt_read: None,
             scroll_delta: 0.0,
             callback_params: [0; 4],
+            key_value: 0,
+            keyboard_layout: 0,
+            keyboard_thread: 0,
+            caps_lock: false,
             pre_captured_element: None,
             focus_epoch: 0,
             held: Vec::new(),
@@ -1440,8 +1546,13 @@ fn poison_event_does_not_kill_worker() {
         process_id: 1,
         key_code: 0,
         modifiers: (false, false, false, false),
+        ctrl_alt_read: None,
         scroll_delta: 0.0,
         callback_params: [0; 4],
+        key_value: 0,
+        keyboard_layout: 0,
+        keyboard_thread: 0,
+        caps_lock: false,
         pre_captured_element: None,
         focus_epoch: 0,
         held: Vec::new(),
@@ -1459,8 +1570,13 @@ fn poison_event_does_not_kill_worker() {
         process_id: 1,
         key_code: 0,
         modifiers: (false, false, false, false),
+        ctrl_alt_read: None,
         scroll_delta: 0.0,
         callback_params: [0; 4],
+        key_value: 0,
+        keyboard_layout: 0,
+        keyboard_thread: 0,
+        caps_lock: false,
         pre_captured_element: None,
         focus_epoch: 0,
         held: Vec::new(),
@@ -1478,8 +1594,13 @@ fn poison_event_does_not_kill_worker() {
         process_id: 1,
         key_code: 0,
         modifiers: (false, false, false, false),
+        ctrl_alt_read: None,
         scroll_delta: 0.0,
         callback_params: [0; 4],
+        key_value: 0,
+        keyboard_layout: 0,
+        keyboard_thread: 0,
+        caps_lock: false,
         pre_captured_element: None,
         focus_epoch: 0,
         held: Vec::new(),
@@ -1599,8 +1720,13 @@ fn locators_and_provider_facts_pass_through_the_pipeline_verbatim() {
         process_id: 1,
         key_code: 0,
         modifiers: (false, false, false, false),
+        ctrl_alt_read: None,
         scroll_delta: 0.0,
         callback_params: [0; 4],
+        key_value: 0,
+        keyboard_layout: 0,
+        keyboard_thread: 0,
+        caps_lock: false,
         pre_captured_element: None,
         focus_epoch: 0,
         held: Vec::new(),
@@ -1648,8 +1774,13 @@ fn pre_captured_click_exports_zero_describe_latency() {
         process_id: 1,
         key_code: 0,
         modifiers: (false, false, false, false),
+        ctrl_alt_read: None,
         scroll_delta: 0.0,
         callback_params: [0; 4],
+        key_value: 0,
+        keyboard_layout: 0,
+        keyboard_thread: 0,
+        caps_lock: false,
         pre_captured_element: Some(locator_rich_element()),
         focus_epoch: 0,
         held: Vec::new(),
@@ -1690,8 +1821,13 @@ fn an_action_carries_the_platforms_preferred_languages() {
         process_id: 1,
         key_code: 0,
         modifiers: (false, false, false, false),
+        ctrl_alt_read: None,
         scroll_delta: 0.0,
         callback_params: [0; 4],
+        key_value: 0,
+        keyboard_layout: 0,
+        keyboard_thread: 0,
+        caps_lock: false,
         pre_captured_element: Some(locator_rich_element()),
         focus_epoch: 0,
         held: Vec::new(),
@@ -1776,8 +1912,13 @@ fn coordinate_downgrade_strips_locators_facts_and_latency() {
         process_id: 1,
         key_code: 0,
         modifiers: (false, false, false, false),
+        ctrl_alt_read: None,
         scroll_delta: 0.0,
         callback_params: [0; 4],
+        key_value: 0,
+        keyboard_layout: 0,
+        keyboard_thread: 0,
+        caps_lock: false,
         pre_captured_element: None,
         focus_epoch: 0,
         held: Vec::new(),
@@ -1825,8 +1966,13 @@ fn context_open_carries_process_source_and_no_fabricated_opener() {
         process_id: 7,
         key_code: 0,
         modifiers: (false, false, false, false),
+        ctrl_alt_read: None,
         scroll_delta: 0.0,
         callback_params: [0; 4],
+        key_value: 0,
+        keyboard_layout: 0,
+        keyboard_thread: 0,
+        caps_lock: false,
         pre_captured_element: None,
         focus_epoch: 0,
         held: Vec::new(),
@@ -1925,8 +2071,13 @@ fn coordinate_fallback_emits_screen_space_verbatim_for_non_origin_window() {
         process_id: 1,
         key_code: 0,
         modifiers: (false, false, false, false),
+        ctrl_alt_read: None,
         scroll_delta: 0.0,
         callback_params: [0; 4],
+        key_value: 0,
+        keyboard_layout: 0,
+        keyboard_thread: 0,
+        caps_lock: false,
         pre_captured_element: None,
         focus_epoch: 0,
         held: Vec::new(),
@@ -2000,8 +2151,13 @@ fn scroll_accumulator_flushes_on_timeout() {
             process_id: 1,
             key_code: 0,
             modifiers: (false, false, false, false),
+            ctrl_alt_read: None,
             scroll_delta: 100.0, // Each scroll event has delta 100 (total 500 > 200 threshold)
             callback_params: [0, 0, 0, 0], // vertical scroll
+            key_value: 0,
+            keyboard_layout: 0,
+            keyboard_thread: 0,
+            caps_lock: false,
             pre_captured_element: None,
             focus_epoch: 0,
             held: Vec::new(),
@@ -2053,8 +2209,13 @@ fn scroll_accumulator_flushes_on_shutdown() {
             process_id: 1,
             key_code: 0,
             modifiers: (false, false, false, false),
+            ctrl_alt_read: None,
             scroll_delta: 150.0,           // total 450 > 200 threshold
             callback_params: [0, 0, 0, 0], // vertical scroll
+            key_value: 0,
+            keyboard_layout: 0,
+            keyboard_thread: 0,
+            caps_lock: false,
             pre_captured_element: None,
             focus_epoch: 0,
             held: Vec::new(),
@@ -2100,8 +2261,13 @@ fn focus_deduplication_suppresses_consecutive_same_element() {
             process_id: 1,
             key_code: 0,
             modifiers: (false, false, false, false),
+            ctrl_alt_read: None,
             scroll_delta: 0.0,
             callback_params: [0; 4],
+            key_value: 0,
+            keyboard_layout: 0,
+            keyboard_thread: 0,
+            caps_lock: false,
             pre_captured_element: None,
             focus_epoch: 0,
             held: Vec::new(),
@@ -2153,8 +2319,13 @@ fn value_change_deduplication_same_value() {
             process_id: 1,
             key_code: 0,
             modifiers: (false, false, false, false),
+            ctrl_alt_read: None,
             scroll_delta: 0.0,
             callback_params: [0; 4],
+            key_value: 0,
+            keyboard_layout: 0,
+            keyboard_thread: 0,
+            caps_lock: false,
             pre_captured_element: None,
             focus_epoch: 0,
             held: Vec::new(),
@@ -2197,8 +2368,13 @@ fn keyboard_event_produces_key_action() {
         process_id: 1,
         key_code: 0x0D, // Enter
         modifiers: (false, false, false, false),
+        ctrl_alt_read: None,
         scroll_delta: 0.0,
         callback_params: [0; 4],
+        key_value: 0,
+        keyboard_layout: 0,
+        keyboard_thread: 0,
+        caps_lock: false,
         pre_captured_element: None,
         focus_epoch: 0,
         held: Vec::new(),
@@ -2240,8 +2416,13 @@ fn modifier_only_key_is_skipped() {
         process_id: 1,
         key_code: 0xA0, // VK_LSHIFT
         modifiers: (false, true, false, false),
+        ctrl_alt_read: None,
         scroll_delta: 0.0,
         callback_params: [0; 4],
+        key_value: 0,
+        keyboard_layout: 0,
+        keyboard_thread: 0,
+        caps_lock: false,
         pre_captured_element: None,
         focus_epoch: 0,
         held: Vec::new(),
@@ -2282,8 +2463,13 @@ fn foreground_event_produces_context_switch() {
         process_id: 1,
         key_code: 0,
         modifiers: (false, false, false, false),
+        ctrl_alt_read: None,
         scroll_delta: 0.0,
         callback_params: [0; 4],
+        key_value: 0,
+        keyboard_layout: 0,
+        keyboard_thread: 0,
+        caps_lock: false,
         pre_captured_element: None,
         focus_epoch: 0,
         held: Vec::new(),
@@ -2496,8 +2682,13 @@ fn right_click_event_produces_right_click_action() {
         process_id: 1,
         key_code: 0,
         modifiers: (false, false, false, false),
+        ctrl_alt_read: None,
         scroll_delta: 0.0,
         callback_params: [0; 4],
+        key_value: 0,
+        keyboard_layout: 0,
+        keyboard_thread: 0,
+        caps_lock: false,
         pre_captured_element: None,
         focus_epoch: 0,
         held: Vec::new(),
@@ -2551,8 +2742,13 @@ fn excluded_pid_events_are_discarded() {
             process_id: 42, // Excluded PID
             key_code: 0,
             modifiers: (false, false, false, false),
+            ctrl_alt_read: None,
             scroll_delta: 0.0,
             callback_params: [0; 4],
+            key_value: 0,
+            keyboard_layout: 0,
+            keyboard_thread: 0,
+            caps_lock: false,
             pre_captured_element: None,
             focus_epoch: 0,
             held: Vec::new(),
@@ -2573,8 +2769,13 @@ fn excluded_pid_events_are_discarded() {
             process_id: 99, // Not excluded
             key_code: 0,
             modifiers: (false, false, false, false),
+            ctrl_alt_read: None,
             scroll_delta: 0.0,
             callback_params: [0; 4],
+            key_value: 0,
+            keyboard_layout: 0,
+            keyboard_thread: 0,
+            caps_lock: false,
             pre_captured_element: None,
             focus_epoch: 0,
             held: Vec::new(),
@@ -2627,8 +2828,13 @@ fn selection_event_produces_select_action() {
         process_id: 1,
         key_code: 0,
         modifiers: (false, false, false, false),
+        ctrl_alt_read: None,
         scroll_delta: 0.0,
         callback_params: [0, 0, 0, 0],
+        key_value: 0,
+        keyboard_layout: 0,
+        keyboard_thread: 0,
+        caps_lock: false,
         pre_captured_element: None,
         focus_epoch: 0,
         held: Vec::new(),
@@ -2662,7 +2868,7 @@ fn modifier_only_keys_produce_no_events() {
 
     // VK_LSHIFT = 0xA0, VK_RSHIFT = 0xA1, VK_LCONTROL = 0xA2,
     // VK_RCONTROL = 0xA3, VK_LMENU = 0xA4, VK_RMENU = 0xA5
-    // These all return empty string from vk_to_key_name → skipped.
+    // These are all given the empty name, and skipped.
     for vk in [0xA0u32, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5] {
         harness.send_event(RawEvent {
             event_type: RawEventType::Keyboard,
@@ -2674,8 +2880,13 @@ fn modifier_only_keys_produce_no_events() {
             process_id: 1,
             key_code: vk,
             modifiers: (false, false, false, false),
+            ctrl_alt_read: None,
             scroll_delta: 0.0,
             callback_params: [0, 0, 0, 0],
+            key_value: 0,
+            keyboard_layout: 0,
+            keyboard_thread: 0,
+            caps_lock: false,
             pre_captured_element: None,
             focus_epoch: 0,
             held: Vec::new(),
@@ -2692,6 +2903,61 @@ fn modifier_only_keys_produce_no_events() {
         "modifier-only keys should produce no events, got {}",
         events.len()
     );
+}
+
+/// Regression: a Shift, Ctrl or Alt press the hook was handed by its generic
+/// code (`VK_SHIFT`, `VK_CONTROL`, `VK_MENU`), as a program sending input by
+/// virtual-key code alone may send it, was written as a `key` named `Shift`,
+/// `Control` or `Alt`, and ended the typing in the field; a press of Shift,
+/// Ctrl or Alt is no `key` by whichever code it comes (DCP-9, DCP-13), in an
+/// edit field and in a password field alike.
+#[test]
+fn regression_noissue_a_shift_ctrl_or_alt_press_by_its_generic_code_is_no_key() {
+    let presses = [
+        (0x10, (false, true, false, false)),
+        (0x11, (true, false, false, false)),
+        (0x12, (false, false, true, false)),
+    ];
+    for (vk, modifiers) in presses {
+        let press = |seq: u64, timestamp: u64| {
+            let mut raw = layout_key(seq, timestamp, vk);
+            raw.modifiers = modifiers;
+            raw
+        };
+
+        // An edit field: A, the press, B, and the value they made.
+        let gate = closed_gate();
+        open_gate(&gate);
+        let harness = WorkerTestHarness::new(TypingBackend::edit(&gate, "ab"));
+        let t = now_ms();
+        harness.send_event(layout_key(1, t, 0x41));
+        harness.send_event(press(2, t + 1));
+        harness.send_event(layout_key(3, t + 2, 0x42));
+        harness.send_event(value_change(4, t + 6, 1234));
+        thread::sleep(Duration::from_millis(900));
+        let events = harness.shutdown();
+        assert_eq!(
+            types_and_keys(&events),
+            vec!["type ab"],
+            "vk {vk:#x} in an edit field: one `type` and no `key`, got {events:?}"
+        );
+
+        // A password field: P, the press, W.
+        let gate = closed_gate();
+        open_gate(&gate);
+        let harness = WorkerTestHarness::new(TypingBackend::password(&gate));
+        let t = now_ms();
+        harness.send_event(layout_key(1, t, 0x50));
+        harness.send_event(press(2, t + 1));
+        harness.send_event(layout_key(3, t + 2, 0x57));
+        thread::sleep(Duration::from_millis(900));
+        let events = harness.shutdown();
+        assert_eq!(
+            types_and_keys(&events),
+            vec!["type ••••••••"],
+            "vk {vk:#x} in a password field: one masked `type` and no `key`, got {events:?}"
+        );
+    }
 }
 
 /// Test: Win+L key combo — the L key with meta modifier IS captured as a key
@@ -2716,7 +2982,12 @@ fn win_l_key_combo_is_captured_if_received() {
         key_code: 0x4C,                         // VK_L
         modifiers: (false, false, false, true), // meta = true
         scroll_delta: 0.0,
+        ctrl_alt_read: None,
         callback_params: [0, 0, 0, 0],
+        key_value: 0,
+        keyboard_layout: 0,
+        keyboard_thread: 0,
+        caps_lock: false,
         pre_captured_element: None,
         focus_epoch: 0,
         held: Vec::new(),
@@ -2774,8 +3045,13 @@ fn packet_key(seq: u64, timestamp: u64, unit: u16) -> RawEvent {
         process_id: 1,
         key_code: VK_PACKET,
         modifiers: (false, false, false, false),
+        ctrl_alt_read: None,
         scroll_delta: 0.0,
         callback_params: [i64::from(unit), 0, 0, 0],
+        key_value: 0,
+        keyboard_layout: 0,
+        keyboard_thread: 0,
+        caps_lock: false,
         pre_captured_element: None,
         focus_epoch: 0,
         held: Vec::new(),
@@ -2930,6 +3206,7 @@ fn held_key(key: &str) -> ActionEvent {
                 shift: false,
                 alt: false,
                 meta: false,
+                alt_graph: false,
             },
             repeat: false,
             code: None,
@@ -3294,47 +3571,123 @@ fn regression_237_a_key_whose_input_method_was_not_read_leaves_the_fields_out() 
     );
 }
 
-/// The input method read rides beside the layout character and the repeat
-/// mark, and changes neither: a repeated punctuation key keeps its name and
-/// its repeat.
+/// The name, repeat mark and `code` of each key action written, as the file
+/// states them.
+fn keys_as_written(events: &[ActionEvent]) -> Vec<(String, bool, Option<String>)> {
+    events
+        .iter()
+        .map(|e| serde_json::to_value(e).unwrap())
+        .filter(|v| v["type"] == "key")
+        .map(|v| {
+            (
+                v["key"].as_str().unwrap().to_string(),
+                v["repeat"].as_bool().unwrap(),
+                v.get("code").and_then(|c| c.as_str()).map(str::to_string),
+            )
+        })
+        .collect()
+}
+
+/// A repeated press of the Enter key (scan code 0x1C) at which `state` was
+/// read of the input method.
+fn enter_with_input_method(state: Option<InputMethodState>) -> RawEvent {
+    let mut enter = layout_key(1, now_ms(), 0x0D);
+    enter.callback_params[0] = 0x1C | input_method_param(state);
+    enter.callback_params[3] = KEY_REPEAT_PARAM;
+    enter
+}
+
+/// A key pressed where an input method was read as on is `Unidentified`:
+/// whether the input method took it cannot be read. Its physical key and its
+/// repeat mark are facts of the press and stay.
 #[test]
-fn regression_237_the_input_method_read_leaves_the_key_name_and_the_repeat_mark() {
+fn regression_237_a_key_pressed_with_an_input_method_on_is_unidentified() {
     let harness = WorkerTestHarness::new(MockBackend::new());
-    let mut plus = layout_key(1, now_ms(), 0xBB);
-    plus.modifiers = (true, false, false, false);
-    plus.callback_params[3] = i64::from(u32::from('+')) | KEY_REPEAT_PARAM;
-    plus.callback_params[0] |= input_method_param(Some(InputMethodState {
+    harness.send_event(enter_with_input_method(Some(InputMethodState {
         open: true,
-        conversion_mode: Some(0x07FF_FFFF),
-    }));
-    harness.send_event(plus);
+        conversion_mode: Some(9),
+    })));
     thread::sleep(Duration::from_millis(100));
     let events = harness.shutdown();
 
-    let named: Vec<(String, bool)> = events
-        .iter()
-        .filter_map(|e| match &e.payload {
-            ActionPayload::Key { key, repeat, .. } => Some((key.clone(), *repeat)),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(named, vec![("+".to_string(), true)], "got {events:?}");
+    assert_eq!(
+        keys_as_written(&events),
+        vec![("Unidentified".to_string(), true, Some("Enter".to_string()))],
+        "got {events:?}"
+    );
     assert_eq!(
         input_method_fields_of(&events),
-        (
-            Some(serde_json::json!(true)),
-            Some(serde_json::json!(0x07FF_FFFF))
-        ),
+        (Some(serde_json::json!(true)), Some(serde_json::json!(9))),
         "got {events:?}"
     );
 }
 
-/// A keydown of a layout key (`key_code` is its virtual-key code).
+/// A key keeps its name where the input method was read as off, and where
+/// nothing was read of it.
+#[test]
+fn regression_237_a_key_keeps_its_name_where_no_input_method_was_read_as_on() {
+    for (name, state) in [
+        (
+            "read as off",
+            Some(InputMethodState {
+                open: false,
+                conversion_mode: Some(0x19),
+            }),
+        ),
+        ("not read", None),
+    ] {
+        let harness = WorkerTestHarness::new(MockBackend::new());
+        harness.send_event(enter_with_input_method(state));
+        thread::sleep(Duration::from_millis(100));
+        let events = harness.shutdown();
+
+        assert_eq!(
+            keys_as_written(&events),
+            vec![("Enter".to_string(), true, Some("Enter".to_string()))],
+            "{name}: got {events:?}"
+        );
+    }
+}
+
+/// What the keyboard hook reads from a US layout for a key pressed with no
+/// modifier (`RawEvent::key_value`), for the letters, the digits, the space
+/// bar and the numeric keypad; nothing read for every other code, which a
+/// test states for itself ([`gives`]).
+fn us_key_value(key_code: u32) -> u32 {
+    let character = match key_code {
+        0x20 => ' ',
+        0x30..=0x39 => char::from(key_code as u8),
+        0x41..=0x5A => char::from(key_code as u8).to_ascii_lowercase(),
+        0x60..=0x69 => char::from(b'0' + (key_code - 0x60) as u8),
+        0x6A => '*',
+        0x6B => '+',
+        0x6D => '-',
+        0x6E => '.',
+        0x6F => '/',
+        _ => return 0,
+    };
+    answer_param(Some(LayoutAnswer::Char(character)))
+}
+
+/// The layout handle the mock backend answers for as the Danish layout.
+const DANISH_TEST_LAYOUT: i64 = 0x0406_0406;
+/// A layout the mock backend answers for with a character on code `0xE1`.
+const AX_KEY_TEST_LAYOUT: i64 = 0x0411_0411;
+
+/// `raw`, with `character` as what the layout gave the press.
+fn gives(mut raw: RawEvent, character: char) -> RawEvent {
+    raw.key_value = answer_param(Some(LayoutAnswer::Char(character)));
+    raw
+}
+
+/// A keydown of a layout key (`key_code` is its virtual-key code), named as
+/// a US layout names it with no modifier ([`us_key_value`]).
 fn layout_key(seq: u64, timestamp: u64, key_code: u32) -> RawEvent {
     let mut raw = make_raw_event(RawEventType::Keyboard, 1234);
     raw.sequence_id = seq;
     raw.timestamp = timestamp;
     raw.key_code = key_code;
+    raw.key_value = us_key_value(key_code);
     raw
 }
 
@@ -3464,6 +3817,7 @@ proptest! {
                         Ok(WorkerMessage::EndTyping)
                         | Ok(WorkerMessage::MenuCommand)
                     | Ok(WorkerMessage::WriteHeldKey)
+                            | Ok(WorkerMessage::UnrecordedKey { .. } | WorkerMessage::AccentsNotKnown)
                             | Ok(WorkerMessage::LookAtFocus) => {}
                         Ok(WorkerMessage::Shutdown) => break,
                         Err(_) => break,
@@ -3544,18 +3898,113 @@ fn regression_noissue_enter_right_behind_typing_in_a_password_field_writes_no_ch
 
     // The typing, then the control key, and nothing after it: the value change
     // finds the masked type already recorded for the field.
-    let kinds: Vec<String> = events
-        .iter()
-        .filter_map(|e| match &e.payload {
-            ActionPayload::Type { value, .. } => Some(format!("type {value}")),
-            ActionPayload::Key { key, .. } => Some(format!("key {key}")),
-            _ => None,
-        })
-        .collect();
     assert_eq!(
-        kinds,
+        types_and_keys(&events),
         vec!["type ••••••••", "key Enter"],
         "the typing is one masked type ahead of the control key, got {events:?}"
+    );
+}
+
+/// In a password field with an input method read as on, which presses are
+/// text is decided by the key's own name: a letter joins the masked `type`,
+/// and Enter stays a `key`, written `Unidentified`.
+#[test]
+fn regression_237_in_a_password_field_with_an_input_method_on_enter_stays_a_key() {
+    let gate = closed_gate();
+    open_gate(&gate);
+    let harness = WorkerTestHarness::new(TypingBackend::password(&gate));
+    let on = input_method_param(Some(InputMethodState {
+        open: true,
+        conversion_mode: Some(9),
+    }));
+
+    let t = now_ms();
+    let mut letter = layout_key(1, t, 0x50); // P
+    letter.callback_params[0] |= on;
+    harness.send_event(letter);
+    let mut enter = layout_key(2, t + 1, 0x0D);
+    enter.callback_params[0] |= on;
+    harness.send_event(enter);
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+
+    assert_eq!(
+        types_and_keys(&events),
+        vec!["type ••••••••", "key Unidentified"],
+        "got {events:?}"
+    );
+}
+
+/// The `key_enters_no_text` mark of each `key` action in `events`, as the
+/// action is written for the frontend: `None` where the action carries none.
+fn no_text_marks(events: &[ActionEvent]) -> Vec<Option<serde_json::Value>> {
+    events
+        .iter()
+        .filter(|e| matches!(e.payload, ActionPayload::Key { .. }))
+        .map(|e| {
+            serde_json::to_value(e)
+                .unwrap()
+                .get("key_enters_no_text")
+                .cloned()
+        })
+        .collect()
+}
+
+/// A key written `Unidentified` for the input method no longer says by its
+/// name whether it enters text, which the frontend's sensitive-field rule
+/// goes by. The worker, which knows the key, marks the one that enters no
+/// character (docent#237); a typing key, and a key that kept its name, carry
+/// no mark.
+#[test]
+fn regression_237_a_key_unnamed_for_the_input_method_says_where_it_enters_no_text() {
+    let on = input_method_param(Some(InputMethodState {
+        open: true,
+        conversion_mode: Some(9),
+    }));
+    let off = input_method_param(Some(InputMethodState {
+        open: false,
+        conversion_mode: Some(0),
+    }));
+
+    for (code, param, expected) in [
+        (0x0D, on, Some(serde_json::json!(true))), // Enter, unnamed
+        (0x70, on, Some(serde_json::json!(true))), // F1, unnamed
+        (0x4E, on, None),                          // N, unnamed, a typing key
+        (0x0D, off, None),                         // Enter, named
+    ] {
+        let harness = WorkerTestHarness::new(MockBackend::new());
+        let mut key = layout_key(1, now_ms(), code);
+        key.callback_params[0] |= param;
+        harness.send_event(key);
+        thread::sleep(Duration::from_millis(900));
+        let events = harness.shutdown();
+        assert_eq!(
+            no_text_marks(&events),
+            vec![expected],
+            "key code {code:#x}, got {events:?}"
+        );
+    }
+}
+
+/// A typing key pressed with an input method read as on, into a control that
+/// reports no value change for it, is written as a key and is `Unidentified`.
+#[test]
+fn regression_237_a_typing_key_with_an_input_method_on_and_no_value_change_is_unidentified() {
+    let harness = WorkerTestHarness::new(MockBackend::new());
+    let mut letter = layout_key(1, now_ms(), 0x4E); // N
+    letter.callback_params[0] |= input_method_param(Some(InputMethodState {
+        open: true,
+        conversion_mode: Some(9),
+    }));
+    harness.send_event(letter);
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+
+    assert_eq!(
+        types_and_keys(&events),
+        vec!["key Unidentified"],
+        "got {events:?}"
     );
 }
 
@@ -3584,7 +4033,7 @@ fn regression_noissue_every_text_entering_key_in_a_password_field_joins_the_mask
     thread::sleep(Duration::from_millis(900));
     let events = harness.shutdown();
 
-    assert_eq!(key_names_of(&events), vec!["V"], "got {events:?}");
+    assert_eq!(key_names_of(&events), vec!["v"], "got {events:?}");
     assert_eq!(type_values_of(&events), vec!["••••••••"], "got {events:?}");
 }
 
@@ -3649,10 +4098,9 @@ fn burst_through_busy_pool(text: &str, value_changes: usize) -> Vec<ActionEvent>
     action_rx.try_iter().collect()
 }
 
-fn upper_letters(text: &str) -> Vec<String> {
-    text.chars()
-        .map(|c| c.to_ascii_uppercase().to_string())
-        .collect()
+/// The `key` of each letter of `text` typed with no modifier.
+fn letter_keys(text: &str) -> Vec<String> {
+    text.chars().map(|c| c.to_string()).collect()
 }
 
 fn focus_event(seq: u64, timestamp: u64, window_handle: i64) -> RawEvent {
@@ -4092,7 +4540,7 @@ fn repeated_keystrokes_with_no_value_change_are_each_recorded_in_order() {
         let events = burst_through_busy_pool(text, 0);
         assert_eq!(
             key_names_of(&events),
-            upper_letters(text),
+            letter_keys(text),
             "every press of {text:?} is its own key, in typing order"
         );
         assert_eq!(type_values_of(&events), Vec::<String>::new());
@@ -4184,7 +4632,7 @@ fn a_value_change_on_an_element_with_no_value_keeps_the_keys() {
         Vec::<String>::new(),
         "got {events:?}"
     );
-    assert_eq!(key_names_of(&events), vec!["A"], "got {events:?}");
+    assert_eq!(key_names_of(&events), vec!["a"], "got {events:?}");
 }
 
 /// The events that end the typing in a field, each with the name it is
@@ -4365,6 +4813,9 @@ fn messages_sent_for(events: Vec<RawEvent>) -> Vec<Vec<&'static str>> {
                     Ok(WorkerMessage::MenuCommand) => sent.lock().unwrap().push("menu command"),
                     Ok(WorkerMessage::WriteHeldKey) => sent.lock().unwrap().push("write held key"),
                     Ok(WorkerMessage::LookAtFocus) => sent.lock().unwrap().push("look at focus"),
+                    Ok(WorkerMessage::UnrecordedKey { .. } | WorkerMessage::AccentsNotKnown) => {
+                        sent.lock().unwrap().push("unrecorded key")
+                    }
                     Ok(WorkerMessage::Flush(_)) => {}
                     Ok(WorkerMessage::Shutdown) | Err(_) => break,
                 }
@@ -4651,7 +5102,7 @@ fn regression_810_a_wheel_over_a_window_not_yet_introduced_leaves_the_typing_one
 
 /// The switch dispatched ahead of a first action over an inactive window is
 /// marked, so it ends no typing (docent#810); one into the window in front
-/// counts as that window's activation (DCP-7) and is not.
+/// counts as that window's activation (DCP-20) and is not.
 #[test]
 fn a_switch_ahead_of_an_action_is_marked_only_for_a_window_not_in_front() {
     use docent_desktop_lib::capture::worker_pool::{switch_before_event, SWITCH_BEFORE_ITS_ACTION};
@@ -5525,7 +5976,7 @@ fn regression_736_a_value_typed_undone_and_typed_again_is_recorded() {
         typed_actions_of(&events),
         vec![
             "type h on Window:*doc - Editor > Edit:Text",
-            "key Z on Window:*doc - Editor > Edit:Text",
+            "key z on Window:*doc - Editor > Edit:Text",
             "type h on Window:doc - Editor > Edit:Text"
         ],
         "got {events:?}"
@@ -5567,7 +6018,7 @@ fn regression_736_the_same_text_typed_over_itself_is_recorded() {
         typed_actions_of(&events),
         vec![
             "type h on Dialog > Edit:File name",
-            "key A on Dialog > Edit:File name",
+            "key a on Dialog > Edit:File name",
             "type h on Dialog > Edit:File name"
         ],
         "got {events:?}"
@@ -5764,6 +6215,7 @@ fn regression_751_a_value_change_reported_twice_after_a_paste_is_one_type() {
 fn dead_key(seq: u64) -> RawEvent {
     let mut key = layout_key(seq, now_ms(), 0xDD);
     key.callback_params = [0x0D, 0, 0, 0x8000_0000 | i64::from(u32::from('\u{b4}'))];
+    key.key_value = answer_param(Some(LayoutAnswer::Dead('\u{b4}')));
     in_dialog(key)
 }
 
@@ -5812,7 +6264,7 @@ fn regression_744_a_dead_key_is_a_key_when_no_character_follows() {
 
     assert_eq!(
         key_names_of(&events),
-        vec!["\u{b4}", "Backspace"],
+        vec!["Dead", "Backspace"],
         "got {events:?}"
     );
 }
@@ -5900,7 +6352,7 @@ fn regression_744_a_dead_key_waiting_is_written_when_the_typing_ends() {
     let written = harness.drain_actions();
     let _ = harness.shutdown();
 
-    assert_eq!(key_names_of(&written), vec!["\u{b4}"], "got {written:?}");
+    assert_eq!(key_names_of(&written), vec!["Dead"], "got {written:?}");
 }
 
 /// Text is typed, then a dead key: the field's `type` is still held when the
@@ -5937,17 +6389,9 @@ fn regression_744_a_dead_key_behind_typed_text_is_written_behind_the_type() {
         }
         events.extend(harness.shutdown());
 
-        let written: Vec<String> = events
-            .iter()
-            .filter_map(|e| match &e.payload {
-                ActionPayload::Type { value, .. } => Some(format!("type {value}")),
-                ActionPayload::Key { key, .. } => Some(format!("key {key}")),
-                _ => None,
-            })
-            .collect();
         assert_eq!(
-            written,
-            vec!["type c", "key \u{b4}"],
+            types_and_keys(&events),
+            vec!["type c", "key Dead"],
             "{ender}: got {events:?}"
         );
     }
@@ -5967,11 +6411,7 @@ fn regression_744_a_dead_key_and_its_character_are_keys_where_no_text_was_taken(
     let written = harness.drain_actions();
     let _ = harness.shutdown();
 
-    assert_eq!(
-        key_names_of(&written),
-        vec!["\u{b4}", "E"],
-        "got {written:?}"
-    );
+    assert_eq!(key_names_of(&written), vec!["Dead", "e"], "got {written:?}");
 }
 
 /// Paste "h" into the dialog's field with the paste key, so the field's last
@@ -6652,6 +7092,7 @@ fn left_click(
         process_id: 7,
         key_code: 0,
         modifiers: (false, false, false, false),
+        ctrl_alt_read: None,
         scroll_delta: 0.0,
         callback_params: [
             if completes_double_click {
@@ -6663,6 +7104,10 @@ fn left_click(
             0,
             0,
         ],
+        key_value: 0,
+        keyboard_layout: 0,
+        keyboard_thread: 0,
+        caps_lock: false,
         pre_captured_element: Some(element),
         focus_epoch: 0,
         held: Vec::new(),
@@ -7071,6 +7516,7 @@ fn a_click_completing_a_double_click_routes_to_the_previous_clicks_worker() {
                     | Ok(WorkerMessage::EndTyping)
                     | Ok(WorkerMessage::MenuCommand)
                     | Ok(WorkerMessage::WriteHeldKey)
+                    | Ok(WorkerMessage::UnrecordedKey { .. } | WorkerMessage::AccentsNotKnown)
                     | Ok(WorkerMessage::LookAtFocus) => {}
                     Ok(WorkerMessage::Shutdown) | Err(_) => break,
                 }
@@ -8777,7 +9223,7 @@ fn regression_696_a_space_typed_into_an_edit_field_stays_in_the_one_type() {
 #[test]
 fn regression_696_a_space_with_no_value_change_is_the_key_space() {
     let events = burst_through_busy_pool("a b", 0);
-    assert_eq!(key_names_of(&events), vec!["A", "Space", "B"]);
+    assert_eq!(key_names_of(&events), vec!["a", "Space", "b"]);
     assert_eq!(type_values_of(&events), Vec::<String>::new());
 }
 
@@ -8853,7 +9299,7 @@ fn regression_696_altgr_and_unnamed_layout_keys_stay_in_the_one_type() {
 fn regression_696_altgr_and_unnamed_layout_keys_with_no_value_change_are_keys() {
     let keys = [(0x41, PLAIN), (0x32, ALT_GR), (0xE2, PLAIN)];
     let events = layout_burst(&keys, "", 0);
-    assert_eq!(key_names_of(&events), vec!["A", "2", "VK_0xE2"]);
+    assert_eq!(key_names_of(&events), vec!["a", "2", "Unidentified"]);
 }
 
 /// A shortcut is no typing: Ctrl+S right behind typed keys is written at
@@ -8862,7 +9308,7 @@ fn regression_696_altgr_and_unnamed_layout_keys_with_no_value_change_are_keys() 
 fn a_shortcut_behind_typed_keys_is_a_key_in_its_place() {
     let ctrl = (true, false, false, false);
     let events = layout_burst(&[(0x41, PLAIN), (0x53, ctrl), (0x42, PLAIN)], "", 0);
-    assert_eq!(key_names_of(&events), vec!["A", "S", "B"]);
+    assert_eq!(key_names_of(&events), vec!["a", "s", "b"]);
 }
 
 /// Regression: a numeric-keypad key typed into an edit field was written as a
@@ -8881,10 +9327,7 @@ fn regression_696_keypad_keys_typed_into_an_edit_field_stay_in_the_one_type() {
 #[test]
 fn regression_696_keypad_keys_with_no_value_change_are_keys_in_order() {
     let events = keypad_burst("", 0);
-    assert_eq!(
-        key_names_of(&events),
-        vec!["Numpad1", "Numpad2", "Decimal", "Numpad5"]
-    );
+    assert_eq!(key_names_of(&events), vec!["1", "2", ".", "5"]);
 }
 
 fn key_repeats_of(events: &[ActionEvent]) -> Vec<(String, bool)> {
@@ -8924,8 +9367,8 @@ fn regression_696_a_held_key_writes_every_press_and_marks_the_repeats() {
             ("Enter".to_string(), false),
             ("Enter".to_string(), true),
             ("Enter".to_string(), true),
-            ("A".to_string(), false),
-            ("A".to_string(), true),
+            ("a".to_string(), false),
+            ("a".to_string(), true),
         ]
     );
 }
@@ -9085,7 +9528,7 @@ fn a_typing_key_on_a_button_is_written_without_waiting() {
     assert_eq!(
         typed_actions_of(&early),
         vec![
-            "key Numpad7 on Dialog > Button:Seven",
+            "key 7 on Dialog > Button:Seven",
             "key Space on Dialog > Button:Seven"
         ],
         "got {early:?}"
@@ -9144,7 +9587,7 @@ fn regression_696_keys_buffered_on_one_element_survive_typing_into_another() {
     assert_eq!(
         typed_actions_of(&events),
         vec![
-            "key X on Dialog > Pane:Board",
+            "key x on Dialog > Pane:Board",
             "type a on Dialog > Edit:Name"
         ],
         "got {events:?}"
@@ -9168,9 +9611,33 @@ fn held_presses(keys: &[(u32, u32, u64)]) -> Vec<HeldPress> {
             key_code,
             scan_code,
             press,
-            layout_char: 0,
+            key_value: 0,
+            layout: 0,
+            held: 0,
+            input_method_on: false,
         })
         .collect()
+}
+
+/// A key that is held, pressed where an input method was read as on, is
+/// named `Unidentified` among the held keys, as its own `key` action names it.
+#[test]
+fn regression_237_a_held_key_pressed_with_an_input_method_on_is_unidentified() {
+    let harness = WorkerTestHarness::new(MockBackend::new());
+    let mut click = make_raw_event(RawEventType::Click, 100);
+    click.sequence_id = 3;
+    click.timestamp = now_ms();
+    click.held = held_presses(&[(0x0D, 0x1C, 1), (0x20, 0x39, 2)]);
+    click.held[0].input_method_on = true;
+    harness.send_event(click);
+    thread::sleep(Duration::from_millis(300));
+    let events = harness.shutdown();
+
+    let held: Vec<HeldKeysAtAction> = held_statements_of(&events)
+        .into_iter()
+        .map(|(_, _, held)| held)
+        .collect();
+    assert_eq!(held, vec![stated(&["Unidentified", "Space"], &[1, 2])]);
 }
 
 /// What an action states about held keys: `(names, key-downs)`.
@@ -9286,10 +9753,10 @@ fn regression_691_a_repeated_punctuation_key_is_named_by_its_layout_and_marked_r
     let harness = WorkerTestHarness::new(MockBackend::new());
     let t = now_ms();
     // Danish layout: VK_OEM_PLUS (0xBB) enters '+'.
-    let mut press = layout_key(1, t, 0xBB);
+    let mut press = gives(layout_key(1, t, 0xBB), '+');
     press.callback_params[3] = '+' as i64;
     harness.send_event(press);
-    let mut repeat = layout_key(2, t, 0xBB);
+    let mut repeat = gives(layout_key(2, t, 0xBB), '+');
     repeat.callback_params[3] = '+' as i64 | KEY_REPEAT_PARAM;
     harness.send_event(repeat);
     thread::sleep(Duration::from_millis(900));
@@ -9315,6 +9782,8 @@ fn regression_691_a_held_punctuation_key_is_named_by_its_layout_character() {
     assert!(!record.on_hook_message(0x0100, 0xBB, 0x0C, not_down));
     let mut plus = layout_key(1, t, 0xBB);
     plus.callback_params = [0x0C, 0, 0, '+' as i64];
+    plus.key_value = 0;
+    plus.keyboard_layout = DANISH_TEST_LAYOUT;
     record.stamp(&mut plus);
     harness.send_event(plus);
     // Tab pressed while it is held.
@@ -9366,6 +9835,62 @@ fn regression_691_a_held_punctuation_key_is_named_by_its_layout_character() {
     );
 }
 
+/// The layout is asked what a key gives only after the key's element is
+/// settled: asking can take long at a layout's first key (its table is built
+/// then), and the element must be the one that had the focus at the press,
+/// not the one that has it after that wait.
+#[test]
+fn a_keys_element_is_settled_before_the_layout_is_asked_for_its_name() {
+    let backend = MockBackend::new();
+    let asked = Arc::clone(&backend.asked);
+    let harness = WorkerTestHarness::new(backend);
+    let mut plus = layout_key(1, now_ms(), 0xBB);
+    plus.key_value = 0;
+    plus.keyboard_layout = DANISH_TEST_LAYOUT;
+    harness.send_event(plus);
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+    let keys: Vec<String> = events
+        .iter()
+        .map(|e| serde_json::to_value(e).unwrap())
+        .filter(|v| v["type"] == "key")
+        .map(|v| v["key"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(keys, vec!["+"]);
+    let asked = asked.lock().unwrap();
+    let first = |what: &str| asked.iter().position(|a| *a == what);
+    assert!(
+        first("focused element") < first("layout"),
+        "asked in this order: {asked:?}"
+    );
+    assert!(first("focused element").is_some());
+}
+
+/// Code 0xE1 is a typing key like the other punctuation codes: named by
+/// what its layout gives it, with no rule of its own, so its input always
+/// has a record.
+#[test]
+fn code_0xe1_is_named_from_its_layout_like_any_typing_key() {
+    let keys_written = |layout: i64| {
+        let harness = WorkerTestHarness::new(MockBackend::new());
+        let mut key = layout_key(1, now_ms(), 0xE1);
+        key.key_value = 0;
+        key.keyboard_layout = layout;
+        harness.send_event(key);
+        thread::sleep(Duration::from_millis(900));
+        harness
+            .shutdown()
+            .iter()
+            .map(|e| serde_json::to_value(e).unwrap())
+            .filter(|v| v["type"] == "key")
+            .map(|v| v["key"].as_str().unwrap().to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(keys_written(DANISH_TEST_LAYOUT), vec!["Unidentified"]);
+    assert_eq!(keys_written(0), vec!["Unidentified"]);
+    assert_eq!(keys_written(AX_KEY_TEST_LAYOUT), vec!["x"]);
+}
+
 /// An action with no key down states so: `held_keys` is written, empty, and
 /// the key-downs (internal to the frontend's filter) are not.
 #[test]
@@ -9390,7 +9915,7 @@ fn an_action_with_no_key_down_writes_an_empty_held_keys() {
     assert!(written[0].get("held_presses").is_none(), "{:?}", written[0]);
     assert_eq!(
         written[0]["modifiers"],
-        serde_json::json!({"ctrl": false, "shift": false, "alt": false, "meta": false})
+        serde_json::json!({"ctrl": false, "shift": false, "alt": false, "meta": false, "alt_graph": false})
     );
     assert_eq!(written[1]["held_keys"], serde_json::json!(["Space"]));
     assert_eq!(written[1]["held_presses"], serde_json::json!([1]));
@@ -9864,7 +10389,7 @@ fn open_case_762_a_pasted_value_read_late_is_recorded_nowhere() {
     thread::sleep(Duration::from_millis(300));
     assert_eq!(
         typed_actions_of(&harness.shutdown()),
-        on_field(&["key V", "key Enter"]),
+        on_field(&["key v", "key Enter"]),
         "the open case: the pasted text is recorded nowhere"
     );
 }
@@ -9901,7 +10426,7 @@ fn a_key_ahead_of_a_waiting_dead_key_is_written_once_when_its_value_comes_after_
     thread::sleep(Duration::from_millis(900));
     assert_eq!(
         types_and_keys(&harness.shutdown()),
-        vec!["key \u{b4}", "type x"]
+        vec!["key Dead", "type x"]
     );
 }
 
@@ -9923,7 +10448,7 @@ fn a_value_change_of_an_earlier_key_leaves_a_waiting_dead_key_to_be_written() {
     harness.event_tx.send(WorkerMessage::EndTyping).unwrap();
     assert_eq!(
         types_and_keys(&harness.shutdown()),
-        vec!["type c", "key \u{b4}"]
+        vec!["type c", "key Dead"]
     );
 }
 
@@ -9947,7 +10472,7 @@ fn a_value_reported_again_behind_a_waiting_dead_key_leaves_it_to_be_written() {
     harness.event_tx.send(WorkerMessage::EndTyping).unwrap();
     assert_eq!(
         types_and_keys(&harness.shutdown()),
-        vec!["type c", "key \u{b4}"]
+        vec!["type c", "key Dead"]
     );
 }
 
@@ -9963,6 +10488,11 @@ fn key_as_pressed(seq: u64, modifiers: (bool, bool, bool, bool), accent: Option<
     use docent_desktop_lib::capture::held_keys::{dead_as_pressed_param, AsPressed};
     let mut key = dead_key(seq);
     key.modifiers = modifiers;
+    // The Danish acute key: a dead key with no modifier and with Shift, and
+    // `|` with AltGr.
+    if accent.is_none() {
+        key.key_value = answer_param(Some(LayoutAnswer::Char('|')));
+    }
     key.callback_params[3] |= dead_as_pressed_param(Some(match accent {
         Some(accent) => AsPressed::DeadKey {
             accent: accent as u16,
@@ -10041,7 +10571,7 @@ fn a_dead_key_pressed_a_third_time_waits_behind_the_text_of_the_first_two() {
     harness.event_tx.send(WorkerMessage::EndTyping).unwrap();
     assert_eq!(
         types_and_keys(&harness.shutdown()),
-        vec!["type \u{b4}\u{b4}", "key \u{b4}"]
+        vec!["type \u{b4}\u{b4}", "key Dead"]
     );
 }
 
@@ -10061,7 +10591,7 @@ fn a_dead_key_and_a_key_that_enters_nothing_are_keys_in_the_order_pressed() {
     }
     assert_eq!(
         types_and_keys(&written),
-        vec!["key \u{b4}", "key Tab"],
+        vec!["key Dead", "key Tab"],
         "written at the wait, before the recording stops"
     );
     assert!(types_and_keys(&harness.shutdown()).is_empty());
@@ -10085,7 +10615,7 @@ fn a_dead_key_and_the_key_behind_it_are_written_ahead_of_a_click() {
             _ => None,
         })
         .collect();
-    assert_eq!(order, vec!["key \u{b4}", "key Tab", "click"]);
+    assert_eq!(order, vec!["key Dead", "key Tab", "click"]);
 }
 
 /// The typing worker, told to write the key it holds behind a dead key (a
@@ -10107,10 +10637,7 @@ fn the_key_held_behind_a_dead_key_is_written_when_the_worker_is_told() {
     while let Ok(event) = harness.action_rx.try_recv() {
         written.push(event);
     }
-    assert_eq!(
-        types_and_keys(&written),
-        vec!["key \u{b4}", "key ArrowLeft"]
-    );
+    assert_eq!(types_and_keys(&written), vec!["key Dead", "key ArrowLeft"]);
     assert!(types_and_keys(&harness.shutdown()).is_empty());
 }
 
@@ -10133,7 +10660,7 @@ fn a_dead_key_whose_accent_the_program_does_not_enter_is_a_key() {
     thread::sleep(Duration::from_millis(900));
     assert_eq!(
         types_and_keys(&harness.shutdown()),
-        vec!["type c", "key \u{b4}", "key Tab", "type c\t"]
+        vec!["type c", "key Dead", "key Tab", "type c\t"]
     );
 }
 
@@ -10144,7 +10671,7 @@ fn a_dead_key_whose_accent_the_program_does_not_enter_is_a_key() {
 fn a_dead_key_is_text_only_where_the_field_gained_its_accent() {
     for (after, expected) in [
         ("\u{b4}\u{b4}\t", vec!["key Tab", "type \u{b4}\u{b4}\t"]),
-        ("\u{b4}\t", vec!["key \u{b4}", "key Tab", "type \u{b4}\t"]),
+        ("\u{b4}\t", vec!["key Dead", "key Tab", "type \u{b4}\t"]),
     ] {
         let (backend, scene, _) = MovingFocusBackend::new(file_name_field("\u{b4}"));
         field_holds(&scene, "\u{b4}");
@@ -10238,7 +10765,7 @@ fn regression_769_a_key_not_dead_as_pressed_is_an_ordinary_key() {
     harness.send_event(dead_key_as_pressed(1, (true, false, true, false), false));
     thread::sleep(Duration::from_millis(900));
     let written_at_the_wait = types_and_keys(&harness.shutdown());
-    assert_eq!(written_at_the_wait, vec!["key \u{b4}"]);
+    assert_eq!(written_at_the_wait, vec!["key |"]);
 }
 
 #[test]
@@ -10256,7 +10783,7 @@ fn a_key_that_took_no_text_is_written_ahead_of_the_dead_key_behind_it_when_the_t
     thread::sleep(Duration::from_millis(30));
     assert_eq!(
         types_and_keys(&harness.drain_actions()),
-        vec!["key X", "key \u{b4}"]
+        vec!["key x", "key Dead"]
     );
     harness.shutdown();
 }
@@ -10288,6 +10815,732 @@ fn a_value_reported_again_while_only_a_dead_key_waits_is_no_second_type() {
     harness.event_tx.send(WorkerMessage::EndTyping).unwrap();
     assert_eq!(
         types_and_keys(&harness.shutdown()),
-        vec!["type c", "key \u{b4}"]
+        vec!["type c", "key Dead"]
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Capture timings (the switch that keeps the longest durations)
+// ---------------------------------------------------------------------------
+
+/// The words a block of capture timings may hold beside numbers and the
+/// placeholder, written out here as the oracle the block is held to.
+const TIMING_WORDS: &[&str] = &[
+    "capture-timings",
+    "key",
+    "value-change",
+    "look-ahead",
+    "window",
+    "settle",
+    "describe",
+    "name",
+    "modifiers",
+    "held",
+    "languages",
+    "buffers",
+    "value",
+    "focus-count",
+    "focused-control",
+    "root",
+    "process",
+    "answer",
+    "title",
+    "total",
+    "described",
+    "skipped",
+    "no-focus-count",
+    "no-focused-control",
+    "known",
+    "own-process",
+    "no-answer",
+    "gone",
+];
+
+/// Whether a token is a duration or a count: digits, and at most one dot
+/// between digits.
+fn is_number_token(token: &str) -> bool {
+    let mut parts = token.split('.');
+    let whole = parts.next().unwrap_or("");
+    let tenths = parts.next();
+    parts.next().is_none()
+        && !whole.is_empty()
+        && whole.chars().all(|c| c.is_ascii_digit())
+        && tenths.is_none_or(|t| !t.is_empty() && t.chars().all(|c| c.is_ascii_digit()))
+}
+
+/// The words naming a subject, a step and a look's ending in a block of
+/// capture timings.
+const TIMING_SUBJECTS: &[&str] = &["key", "value-change", "look-ahead"];
+const TIMING_SKIP_REASONS: &[&str] = &[
+    "no-focus-count",
+    "no-focused-control",
+    "known",
+    "own-process",
+    "no-answer",
+    "gone",
+];
+
+/// Holds `block` to its line format: a step line is
+/// `capture-timings <subject> <step> <ms or ->`, a look line is
+/// `capture-timings look-ahead described <count>` or
+/// `capture-timings look-ahead skipped <reason> <count>`, and nothing else.
+fn assert_block_closed(block: &str) {
+    let is_count = |t: &str| !t.is_empty() && t.chars().all(|c| c.is_ascii_digit());
+    for line in block.lines() {
+        let tokens: Vec<&str> = line.split(' ').collect();
+        let well_formed = match tokens.as_slice() {
+            ["capture-timings", "look-ahead", "described", count] => is_count(count),
+            ["capture-timings", "look-ahead", "skipped", reason, count] => {
+                TIMING_SKIP_REASONS.contains(reason) && is_count(count)
+            }
+            ["capture-timings", subject, step, value] => {
+                TIMING_SUBJECTS.contains(subject)
+                    && TIMING_WORDS.contains(step)
+                    && !TIMING_SUBJECTS.contains(step)
+                    && !["capture-timings", "described", "skipped"].contains(step)
+                    && !TIMING_SKIP_REASONS.contains(step)
+                    && (is_number_token(value) || *value == "-")
+            }
+            _ => false,
+        };
+        assert!(well_formed, "{line:?} is no line of the block's format");
+    }
+}
+
+/// `block`, held to its line format, with every number made `0`: what is
+/// left is its shape.
+fn shape_of(block: &str) -> String {
+    assert_block_closed(block);
+    block
+        .lines()
+        .map(|line| {
+            line.split(' ')
+                .map(|t| if is_number_token(t) { "0" } else { t })
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// `block` with every number and placeholder left out: its labels.
+fn labels_of(block: &str) -> String {
+    block
+        .lines()
+        .map(|line| {
+            line.split(' ')
+                .filter(|t| !is_number_token(t) && *t != "-")
+                .collect::<Vec<_>>()
+                .join(" ")
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Runs a typing worker on `backend` with timings kept as `on` says and
+/// written to a channel, has `drive` send it messages, and stops it. Returns
+/// what was written while the worker ran, and what was written when the
+/// capture stopped.
+fn timed_capture(
+    on: bool,
+    backend: impl AccessibilityBackend,
+    drive: impl FnOnce(&WorkerTestHarness),
+) -> (Vec<String>, Vec<String>, Vec<ActionEvent>) {
+    use docent_desktop_lib::capture::timing_lines::Timings;
+    let (tx, rx) = mpsc::channel();
+    let timings = Timings::sending_to(on, tx);
+    let harness = WorkerTestHarness::timed(backend, timings.clone());
+    drive(&harness);
+    thread::sleep(Duration::from_millis(300));
+    let actions = harness.shutdown();
+    let while_running = rx.try_iter().collect();
+    timings.write_block();
+    (while_running, rx.try_iter().collect(), actions)
+}
+
+/// The one block written when a capture on `backend` of `drive` stopped.
+fn block_of(backend: impl AccessibilityBackend, drive: impl FnOnce(&WorkerTestHarness)) -> String {
+    let (_, mut at_stop, _) = timed_capture(true, backend, drive);
+    assert_eq!(at_stop.len(), 1, "one block at the stop, got {at_stop:?}");
+    at_stop.remove(0)
+}
+
+/// The kind of field typed into.
+#[derive(Clone, Copy, Debug)]
+enum TypedField {
+    /// A normal edit field.
+    Edit,
+    /// A field the recording masks.
+    Masked,
+    /// A field that cannot be described.
+    Undescribed,
+}
+
+/// How the worker finds the field's element.
+#[derive(Clone, Copy, Debug)]
+enum TypedPath {
+    /// By asking for the focused element.
+    Focus,
+    /// By the control the key was pressed in.
+    Control,
+}
+
+/// The dialog's file-name field as `field` makes it.
+fn typed_field_element(field: TypedField) -> ElementDescription {
+    let mut element = scene_element("Edit", "Dialog > Edit:File name", Some(""));
+    if matches!(field, TypedField::Masked) {
+        element.element_type = Some("password".to_string());
+    }
+    element
+}
+
+/// What is typed: how many characters, each behind a Shift press where
+/// `shifted`, after a dead key where `dead`, then Enter where `enter`.
+#[derive(Clone, Copy, Debug)]
+struct Typed {
+    characters: u64,
+    shifted: bool,
+    dead: bool,
+    enter: bool,
+}
+
+/// The one block written when `typed` was typed into `field`, found by
+/// `path`, each key followed by the value change it caused.
+fn typing_block(field: TypedField, path: TypedPath, typed: Typed) -> String {
+    let undescribed = matches!(field, TypedField::Undescribed);
+    let mut backend = match path {
+        TypedPath::Focus => {
+            MovingFocusBackend::new(FocusScene {
+                epoch: 1,
+                foreground: DIALOG,
+                element: typed_field_element(field),
+            })
+            .0
+        }
+        TypedPath::Control => {
+            let own = if undescribed {
+                HashMap::new()
+            } else {
+                HashMap::from([(FIELD, typed_field_element(field))])
+            };
+            MovingFocusBackend::with_controls(
+                save_button_focused(),
+                Controls {
+                    focused: FIELD,
+                    own,
+                    ..Default::default()
+                },
+            )
+            .0
+        }
+    };
+    backend.fails = undescribed;
+    let in_place = move |raw: RawEvent| match path {
+        TypedPath::Focus => in_dialog(raw),
+        TypedPath::Control => in_field(raw),
+    };
+    let change = move |seq: u64, t: u64| match path {
+        TypedPath::Focus => in_dialog(value_change(seq, t, DIALOG)),
+        TypedPath::Control => control_value_change(seq, t, FIELD),
+    };
+    block_of(backend, |harness| {
+        let t = now_ms();
+        let mut seq = 0;
+        if typed.dead {
+            seq += 1;
+            let mut dead = dead_key(seq);
+            if matches!(path, TypedPath::Control) {
+                dead.callback_params[1] = FIELD;
+            }
+            harness.send_event(dead);
+        }
+        for i in 0..typed.characters {
+            if typed.shifted {
+                seq += 1;
+                harness.send_event(in_place(layout_key(seq, t + seq, 0x10))); // Shift
+            }
+            seq += 1;
+            let mut key = layout_key(seq, t + seq, 0x41 + i as u32);
+            if typed.shifted {
+                key.modifiers = (false, true, false, false);
+            }
+            harness.send_event(in_place(key));
+            seq += 1;
+            harness.send_event(change(seq, t + seq));
+        }
+        if typed.enter {
+            seq += 1;
+            harness.send_event(in_place(layout_key(seq, t + seq, 0x0D))); // Enter
+        }
+    })
+}
+
+/// With the switch on nothing is written while the capture runs, and one
+/// block is written when it stops.
+#[test]
+fn with_the_timing_switch_on_one_block_is_written_when_the_capture_stops() {
+    let gate = closed_gate();
+    open_gate(&gate);
+    let (while_running, at_stop, _) =
+        timed_capture(true, TypingBackend::edit(&gate, "ab"), |harness| {
+            harness.event_tx.send(WorkerMessage::LookAtFocus).unwrap();
+            let t = now_ms();
+            harness.send_event(layout_key(1, t, 0x41));
+            harness.send_event(layout_key(2, t + 1, 0x42));
+            harness.send_event(value_change(3, t + 5, 1234));
+            harness.send_event(layout_key(4, t + 6, 0x0D)); // Enter
+        });
+    assert_eq!(
+        while_running,
+        Vec::<String>::new(),
+        "nothing is written while the capture runs"
+    );
+    assert_eq!(at_stop.len(), 1, "one block at the stop, got {at_stop:?}");
+}
+
+/// A line with a token more than its format, a count among them, fails the
+/// format check and so every shape.
+#[test]
+fn a_timing_line_with_a_count_fails_the_block_checks() {
+    let lines = [
+        "capture-timings key settle 0.0 3",
+        "capture-timings key settle 3 0.0",
+        "capture-timings look-ahead described 1 2",
+        "capture-timings look-ahead skipped gone 1 2",
+        "capture-timings key described 1",
+        "capture-timings key settle",
+    ];
+    for line in lines {
+        let closed = std::panic::catch_unwind(|| assert_block_closed(line));
+        assert!(closed.is_err(), "{line:?} passes the format check");
+        let shaped = std::panic::catch_unwind(|| shape_of(line));
+        assert!(shaped.is_err(), "{line:?} has a shape");
+    }
+    assert_block_closed(
+        "capture-timings key settle 0.0\ncapture-timings look-ahead skipped gone 1",
+    );
+}
+
+/// Typing one character or four, with or without Shift and a dead key, gives
+/// the same block for each field and each path: a normal edit field, a
+/// masked field and a field that cannot be described, each found by its
+/// control and by the focus. A step shows only whether it was taken at all,
+/// never how many times or for what.
+#[test]
+fn the_timing_block_has_one_shape_whatever_was_typed_into_any_field() {
+    let typings = [
+        Typed {
+            characters: 1,
+            shifted: false,
+            dead: false,
+            enter: true,
+        },
+        Typed {
+            characters: 4,
+            shifted: false,
+            dead: false,
+            enter: true,
+        },
+        Typed {
+            characters: 1,
+            shifted: true,
+            dead: false,
+            enter: true,
+        },
+        Typed {
+            characters: 4,
+            shifted: true,
+            dead: false,
+            enter: true,
+        },
+        Typed {
+            characters: 1,
+            shifted: false,
+            dead: true,
+            enter: true,
+        },
+        Typed {
+            characters: 4,
+            shifted: true,
+            dead: true,
+            enter: true,
+        },
+    ];
+    for field in [
+        TypedField::Edit,
+        TypedField::Masked,
+        TypedField::Undescribed,
+    ] {
+        for path in [TypedPath::Focus, TypedPath::Control] {
+            let first = shape_of(&typing_block(field, path, typings[0]));
+            for typed in &typings[1..] {
+                assert_eq!(
+                    shape_of(&typing_block(field, path, *typed)),
+                    first,
+                    "{field:?} by {path:?}, {typed:?}"
+                );
+            }
+        }
+    }
+}
+
+/// Every key and value change typed is measured, in a masked field as in
+/// any other.
+#[test]
+fn keys_and_value_changes_typed_into_a_masked_field_are_measured() {
+    for path in [TypedPath::Focus, TypedPath::Control] {
+        let typed = Typed {
+            characters: 2,
+            shifted: false,
+            dead: false,
+            enter: false,
+        };
+        let block = typing_block(TypedField::Masked, path, typed);
+        for subject in ["key", "value-change"] {
+            let label = format!("capture-timings {subject} total ");
+            let total = block.lines().find(|l| l.starts_with(&label));
+            assert!(
+                total.is_some_and(|l| !l.ends_with(" -")),
+                "{subject} by {path:?}: {block:?}"
+            );
+        }
+    }
+}
+
+/// A press of Shift, Ctrl or Alt alone is not measured: the recording writes
+/// nothing for it.
+#[test]
+fn a_press_of_shift_ctrl_or_alt_alone_is_not_measured() {
+    let (backend, _scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let block = block_of(backend, |harness| {
+        let t = now_ms();
+        for (i, code) in [0x10, 0x11, 0x12, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5]
+            .into_iter()
+            .enumerate()
+        {
+            harness.send_event(in_dialog(layout_key(i as u64 + 1, t + i as u64, code)));
+        }
+    });
+    for line in block
+        .lines()
+        .filter(|l| l.starts_with("capture-timings key "))
+    {
+        assert!(line.ends_with(" -"), "{line:?} of {block:?}");
+    }
+}
+
+/// A value read after a later key of its window was dispatched is not taken,
+/// and its value change is measured all the same: a slow read shows.
+#[test]
+fn a_value_change_read_too_late_in_an_edit_field_is_measured() {
+    let (backend, _scene, _queries, _controls) =
+        MovingFocusBackend::with_controls(save_button_focused(), field_with_reads(&[("a", 2)]));
+    let block = block_of(backend, |harness| {
+        let t = now_ms();
+        harness.send_event(numbered_in_field(packet_key(1, t, u16::from(b'a')), 1));
+        harness.send_event(control_value_change(2, t + 1, FIELD));
+    });
+    for step in ["value", "total"] {
+        let label = format!("capture-timings value-change {step} ");
+        let line = block.lines().find(|l| l.starts_with(&label));
+        assert!(
+            line.is_some_and(|l| !l.ends_with(" -")),
+            "{step} measured: {block:?}"
+        );
+    }
+}
+
+/// A capture whose value reads were all overtaken by a later key gives the
+/// block of one whose reads all came in time: a late read shows nowhere.
+#[test]
+fn late_reads_and_reads_in_time_give_one_shape() {
+    let block = |latest_key: u64| {
+        let (backend, _scene, _queries, _controls) = MovingFocusBackend::with_controls(
+            save_button_focused(),
+            field_with_reads(&[("a", latest_key)]),
+        );
+        block_of(backend, |harness| {
+            let t = now_ms();
+            harness.send_event(numbered_in_field(packet_key(1, t, u16::from(b'a')), 1));
+            harness.send_event(control_value_change(2, t + 1, FIELD));
+        })
+    };
+    assert_eq!(shape_of(&block(2)), shape_of(&block(1)));
+}
+
+/// The lines of the block for the steps of keys, or of value changes,
+/// filled where one was measured.
+fn steps_filled(block: &str, subject: &str) -> Vec<bool> {
+    let prefix = format!("capture-timings {subject} ");
+    block
+        .lines()
+        .filter(|l| l.starts_with(&prefix))
+        .map(|l| !l.ends_with(" -"))
+        .collect()
+}
+
+/// Whether a key and a value change were each measured, in the one block
+/// a capture wrote at its stop; `None` where it wrote none.
+fn measured_in(blocks: &[String]) -> Option<(bool, bool)> {
+    assert!(
+        blocks.len() <= 1,
+        "at most one block at a stop, got {blocks:?}"
+    );
+    blocks.first().map(|block| {
+        (
+            steps_filled(block, "key").contains(&true),
+            steps_filled(block, "value-change").contains(&true),
+        )
+    })
+}
+
+/// Runs a typing worker with timings on, held from the start where
+/// `held_at_start` says, has `drive` type into the dialog with the
+/// timings at hand, and stops it. Returns the blocks written at the stop.
+fn held_capture(
+    held_at_start: bool,
+    drive: impl FnOnce(&WorkerTestHarness, &docent_desktop_lib::capture::timing_lines::Timings),
+) -> Vec<String> {
+    use docent_desktop_lib::capture::timing_lines::Timings;
+    let (tx, rx) = mpsc::channel();
+    let timings = Timings::sending_to(true, tx).with_measuring(!held_at_start);
+    let (backend, _scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let harness = WorkerTestHarness::timed(backend, timings.clone());
+    drive(&harness, &timings);
+    thread::sleep(Duration::from_millis(300));
+    harness.shutdown();
+    timings.write_block();
+    rx.try_iter().collect()
+}
+
+/// Types a key and waits for the worker to handle it.
+fn typed_key(harness: &WorkerTestHarness, seq: u64) {
+    harness.send_event(in_dialog(layout_key(seq, now_ms(), 0x41)));
+    thread::sleep(Duration::from_millis(300));
+}
+
+/// Reports a value change and waits for the worker to handle it.
+fn changed_value(harness: &WorkerTestHarness, seq: u64) {
+    harness.send_event(in_dialog(value_change(seq, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(300));
+}
+
+/// A capture held from its start to its stop, as a re-record's take is
+/// (a pause during it, a commit of it), measures nothing and writes no
+/// block.
+#[test]
+fn a_capture_held_throughout_writes_no_block() {
+    let blocks = held_capture(true, |harness, _| {
+        typed_key(harness, 1);
+        changed_value(harness, 2);
+    });
+    assert_eq!(measured_in(&blocks), None, "got {blocks:?}");
+}
+
+/// Held while it runs, a capture keeps what it measured before and
+/// measures nothing after: the block at its stop holds only what came
+/// before.
+#[test]
+fn a_capture_held_while_it_runs_keeps_what_came_before() {
+    let blocks = held_capture(false, |harness, timings| {
+        typed_key(harness, 1);
+        timings.set_measuring(false);
+        changed_value(harness, 2);
+    });
+    assert_eq!(measured_in(&blocks), Some((true, false)), "got {blocks:?}");
+}
+
+/// Measuring again while it runs, as a re-record cancelled while
+/// recording leaves its capture running, a capture measures what comes
+/// after and nothing before.
+#[test]
+fn a_capture_measuring_again_while_it_runs_measures_what_comes_after() {
+    let blocks = held_capture(true, |harness, timings| {
+        typed_key(harness, 1);
+        timings.set_measuring(true);
+        changed_value(harness, 2);
+    });
+    assert_eq!(measured_in(&blocks), Some((false, true)), "got {blocks:?}");
+}
+
+/// An event that waits in the worker's queue while the capture is held,
+/// and is handled once it measures again, is measured: a key of a
+/// re-record's take handled after the re-record ended is in the block.
+#[test]
+fn an_event_handled_after_measuring_again_is_measured() {
+    use docent_desktop_lib::capture::timing_lines::Timings;
+    let (tx, rx) = mpsc::channel();
+    let timings = Timings::sending_to(true, tx).with_measuring(false);
+    let (backend, _scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let harness = WorkerTestHarness::timed_after(backend, timings.clone(), |queued| {
+        queued.send_event(in_dialog(layout_key(1, now_ms(), 0x41)));
+        timings.set_measuring(true);
+    });
+    thread::sleep(Duration::from_millis(300));
+    harness.shutdown();
+    timings.write_block();
+    let blocks: Vec<String> = rx.try_iter().collect();
+    assert_eq!(measured_in(&blocks), Some((true, false)), "got {blocks:?}");
+}
+
+/// With the timings off, holding them or measuring again changes
+/// nothing: no block either way.
+#[test]
+fn timings_off_stay_off_held_or_not() {
+    use docent_desktop_lib::capture::timing_lines::Timings;
+    for measuring in [false, true] {
+        let (tx, rx) = mpsc::channel();
+        let timings = Timings::sending_to(false, tx).with_measuring(!measuring);
+        let (backend, _scene, _) = MovingFocusBackend::new(file_name_field(""));
+        let harness = WorkerTestHarness::timed(backend, timings.clone());
+        typed_key(&harness, 1);
+        timings.set_measuring(measuring);
+        changed_value(&harness, 2);
+        harness.shutdown();
+        timings.write_block();
+        assert_eq!(rx.try_iter().count(), 0, "no block with the timings off");
+    }
+}
+
+/// A value change whose description gives no element (its window was left
+/// before the worker got to it) is measured: a description that fails slowly
+/// shows under `describe`.
+#[test]
+fn a_value_change_whose_description_gives_no_element_is_measured() {
+    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let block = block_of(backend, |harness| {
+        harness.send_event(in_dialog(layout_key(1, now_ms(), 0x41)));
+        thread::sleep(Duration::from_millis(100));
+        scene.lock().unwrap().foreground = OTHER_WINDOW;
+        harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    });
+    for step in ["describe", "total"] {
+        let label = format!("capture-timings value-change {step} ");
+        let line = block.lines().find(|l| l.starts_with(&label));
+        assert!(
+            line.is_some_and(|l| !l.ends_with(" -")),
+            "{step} measured: {block:?}"
+        );
+    }
+}
+
+/// The block holds only fixed words, numbers and the placeholder, whatever
+/// was typed and wherever, and its labels are the same with nothing typed: no
+/// key, no character, no value, no element reaches it.
+#[test]
+fn a_timing_block_holds_only_fixed_words_numbers_and_the_placeholder() {
+    const SECRET: &str = "Hunter2Secret";
+    let mut blocks = Vec::new();
+    for backend in ["masked", "edit", "none"] {
+        let gate = closed_gate();
+        open_gate(&gate);
+        let typing = match backend {
+            "masked" => TypingBackend::password(&gate),
+            _ => TypingBackend::edit(&gate, SECRET),
+        };
+        let (_, at_stop, _) = timed_capture(true, typing, |harness| {
+            if backend == "none" {
+                return;
+            }
+            harness.event_tx.send(WorkerMessage::LookAtFocus).unwrap();
+            let t = now_ms();
+            for (i, c) in "HUNTER".chars().enumerate() {
+                harness.send_event(layout_key(i as u64 + 1, t + i as u64, c as u32));
+            }
+            harness.send_event(value_change(20, t + 10, 1234));
+            harness.send_event(layout_key(21, t + 11, 0x0D)); // Enter
+        });
+        assert_eq!(at_stop.len(), 1, "one block at the stop, got {at_stop:?}");
+        blocks.push(at_stop[0].clone());
+    }
+    for block in &blocks {
+        assert_block_closed(block);
+        for text in [
+            SECRET, "HUNTER", "Hunter", "Field", "Edit", "Enter", "\u{2022}",
+        ] {
+            assert!(!block.contains(text), "{block:?} holds {text:?}");
+        }
+        assert_eq!(labels_of(block), labels_of(&blocks[2]), "{block:?}");
+    }
+    assert!(
+        blocks[1]
+            .lines()
+            .any(|l| l.starts_with("capture-timings key total ") && !l.ends_with(" -")),
+        "the keys typed are timed: {:?}",
+        blocks[1]
+    );
+}
+
+/// With the switch off nothing is written, and the actions are the same as
+/// with it on: the timings read the worker's steps and change none of them.
+/// `described_after_ms` is measured afresh in each run, so it is left out of
+/// the comparison.
+#[test]
+fn with_the_timing_switch_off_nothing_is_written_and_the_actions_are_the_same() {
+    let run = |on: bool| {
+        let gate = closed_gate();
+        open_gate(&gate);
+        let (while_running, at_stop, actions) =
+            timed_capture(on, TypingBackend::edit(&gate, "ab"), |harness| {
+                harness.event_tx.send(WorkerMessage::LookAtFocus).unwrap();
+                let t = 1_000_000;
+                harness.send_event(layout_key(1, t, 0x41));
+                harness.send_event(layout_key(2, t + 1, 0x42));
+                harness.send_event(value_change(3, t + 5, 1234));
+                harness.send_event(layout_key(4, t + 6, 0x0D)); // Enter
+            });
+        let actions = actions
+            .iter()
+            .map(|a| {
+                let mut written = serde_json::to_value(a).unwrap();
+                if let Some(element) = written.get_mut("element") {
+                    element["described_after_ms"] = serde_json::Value::Null;
+                }
+                written
+            })
+            .collect::<Vec<_>>();
+        let written: Vec<String> = while_running.into_iter().chain(at_stop).collect();
+        (written, actions)
+    };
+    let (off_written, off_actions) = run(false);
+    let (on_written, on_actions) = run(true);
+    assert_eq!(
+        off_written,
+        Vec::<String>::new(),
+        "with the switch off nothing is written"
+    );
+    assert!(
+        !on_written.is_empty(),
+        "with the switch on a block is written"
+    );
+    assert_eq!(
+        on_actions, off_actions,
+        "the actions do not depend on the switch"
+    );
+}
+
+/// A look ahead at a control that is gone by the time it is described counts
+/// under `gone`, not as a control described.
+#[test]
+fn a_look_ahead_at_a_gone_control_counts_under_gone() {
+    let (backend, _scene, _queries, _controls) = MovingFocusBackend::with_controls(
+        save_button_focused(),
+        Controls {
+            focused: 999,
+            ..field_controls("c")
+        },
+    );
+    let (_, at_stop, _) = timed_capture(true, backend, |harness| {
+        harness.event_tx.send(WorkerMessage::LookAtFocus).unwrap();
+    });
+    assert_eq!(at_stop.len(), 1, "one block at the stop, got {at_stop:?}");
+    let lines: Vec<&str> = at_stop[0].lines().collect();
+    assert!(
+        lines.contains(&"capture-timings look-ahead skipped gone 1"),
+        "{lines:?}"
+    );
+    assert!(
+        lines.contains(&"capture-timings look-ahead described 0"),
+        "{lines:?}"
     );
 }
