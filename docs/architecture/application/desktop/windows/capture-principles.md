@@ -229,7 +229,7 @@ Timing constants and correlation windows live in `src/capture/timing.rs`.
 A window counts as introduced in a capture session once one of these is in the file, a closed list:
 
 - a `context_switch` written for its activation or ahead of an action in it, or a `context_open` for it;
-- the session's first action, where that action is in the window and precedes every such switch and open (the session's first context).
+- the session's first action, where that action is in the window, precedes every such switch and open, and is no focus, which can be recorded in another window (below): the session's first context.
 
 The switch carries the timestamp of the action it stands ahead of.
 
@@ -258,7 +258,7 @@ Whether a switch written ahead of an action stands for the window's activation (
 
 Four cases stay open:
 
-- A capture session started again later in a recording begins in its first context with no switch, whether or not the recording's earlier sessions introduced that context.
+- A capture session started again later in a recording begins in its first context with no switch, where its first action is no focus, whether or not the recording's earlier sessions introduced that context.
 - A switch dispatched before an event the worker then does not write (a focus DCP-21 leaves unwritten, for example) is written all the same.
 - An action whose window closed before it was described carries that window's own handle as its context, which no switch introduced.
 - The switch before an action in an inactive window records that window's context, not an activation the person made.
