@@ -4447,8 +4447,7 @@ fn record_type_value(
     // such key: it enters nothing by itself. The first value change of a
     // field after a paste key pressed in it is the pasted text: the same text
     // pasted over itself. A repeat is written only after one of these keys
-    // because the value-change event carries no cause, and a menu item names
-    // its command only in the program's own number or its language's text
+    // because the value-change event names neither the change nor its cause
     // (desktop capture DCP-13): with neither key, a repeat cannot be told
     // from the same change reported again. Only the field typed into last is
     // remembered, so a value the field held in an earlier typing run is never
