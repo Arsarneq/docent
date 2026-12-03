@@ -292,25 +292,22 @@ test('clicks, Unicode typing, a long repeat and the Format menu in Notepad expor
   // After the menu closes, a switch back may come before the next click on
   // Format.
   //
-  // A click on a menu item counts as a paste key in the field typed into last
-  // (DCP-13), so if Notepad reports the editor's value again when Word Wrap
-  // changes, that is one more `type` with the same value, at most one per
-  // Word Wrap click. Word Wrap closes its menu, so a click on it described
-  // after it took effect (a pre-capture past its budget, DCP-13) names
-  // whatever is then at the point, or no element: only a click described at
-  // the input itself (described_after_ms 0) must name the item.
+  // A click on a menu item that changes no value writes no `type`, so
+  // nothing repeats the editor's value after a Word Wrap click. Word Wrap
+  // closes its menu, so a click on it described after it took effect (a
+  // pre-capture past its budget, DCP-13) names whatever is then at the
+  // point, or no element: only a click described at the input itself
+  // (described_after_ms 0) must name the item.
   const rest = actions.slice(7);
   const clicks = rest.filter((a) => a.type === 'click');
   expect(clicks).toHaveLength(4);
   for (const a of rest) {
-    expect(
-      ['click', 'context_open', 'context_switch', 'focus', 'type'],
-      `menu part: ${a.type}`,
-    ).toContain(a.type);
+    expect(['click', 'context_open', 'context_switch', 'focus'], `menu part: ${a.type}`).toContain(
+      a.type,
+    );
     if (a.type === 'context_open' || a.type === 'context_switch') {
       expect(['notepad.exe', `pid:${notepad.pid}`], `${a.type} names Notepad`).toContain(a.source);
     }
-    if (a.type === 'type') expectType(a, `k${e10}p`, ctxA);
   }
   const introduced = new Set([ctxA]);
   for (const a of rest) {
@@ -335,15 +332,8 @@ test('clicks, Unicode typing, a long repeat and the Format menu in Notepad expor
         expectModifiers(a);
         late.add(actions.indexOf(a));
       }
-      // At most one repeated value between this click and the next one.
-      const until = n + 1 < clicks.length ? rest.indexOf(clicks[n + 1]) : rest.length;
-      const types = rest.slice(at + 1, until).filter((x) => x.type === 'type');
-      expect(types.length, 'at most one repeated value per Word Wrap click').toBeLessThanOrEqual(1);
     }
   }
-  // A type in the menu part only ever follows a Word Wrap click.
-  const firstWrap = rest.indexOf(clicks[1]);
-  expect(rest.slice(0, firstWrap).some((a) => a.type === 'type')).toBe(false);
 
   // The schema and the sufficiency lint (SL-1). The start point is a stated
   // gap for a recording that starts in a window already in front. A Word Wrap
