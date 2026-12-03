@@ -437,11 +437,26 @@ A value taken later in the same typing supersedes those keys. At a step commit o
 
 For example, the person types `a`, `a` and Backspace, and the value of the second `a` is read after the Backspace was dispatched: the file holds `type` "a", then `key` `a` and `key` Backspace.
 
-**The departure.** The extension writes the field's one `type` whatever its timing, so these `key` actions are a departure (core CP-19; [docent#762](https://github.com/Arsarneq/docent/issues/762) tracks its removal). A late value taken would make the same typing a `type` holding what a later key did, a value the person never had. The departure states that defect instead of recording it.
+**The departure.** The extension writes the field's one `type` whatever its timing, so these `key` actions are a departure (core CP-19; [docent#762](https://github.com/Arsarneq/docent/issues/762) tracks its removal). The desktop does not read the value at the earliest moment open to it (DCP-12, DCP-16), and a value the layer could have read earlier is a departure (core CP-19). A late value taken would make the same typing a `type` holding what a later key did, a value the person never had.
+
+**Where the event carries no value.** For a field whose UI Automation value-change event never carries the value, as in a classic Windows edit field (Notepad's), only code inside the program could have the value as of a change, and the capture layer runs none there (core CP-20): that value is a difference that comes from the platforms themselves (core CP-19). The interface that is missing is that value carried with the event, or any outside read of the value as of the change. Measured with the desktop's own UI Automation client on Windows 10 build 19045:
+
+| Measured in                                                                                        | The UI Automation value-change event                                                                                                                                                                                                                                             |
+| -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Notepad                                                                                            | Came with no text every time, 2 to 7 ms after its WinEvent, one for one, so it gives no earlier moment to read. A read made at once is exact only while the program is not ahead of the reader: of twelve letters sent as one batch, the first read already showed ten or twelve |
+| Chrome 158 and Edge 158, standing in for an Electron program (no such program itself was measured) | Carries the value as of the change                                                                                                                                                                                                                                               |
+
+Not measured: other frameworks (WPF, WinUI, Qt), a multi-line field, and an editable page region (contenteditable).
+
+**What the issue tracks**, three things:
+
+- reading the value at the earliest moment open to the desktop;
+- taking the carried value where the event has one;
+- for what then remains in a field whose event carries no value, closing it or having the recording say what is not known.
 
 **Missing data.** Where in the field those `key` actions went is not recorded. The file holds no caret position, so it says which keys were pressed after the value, not the text they made (core CP-18).
 
-**Open cases.** Exactly two cases stay open. Each is a held fact left unwritten, a departure (core CP-18, CP-19). Reading the value exactly as of its change closes both, which the same issue tracks.
+**Open cases.** Exactly two cases stay open. Each is a held fact left unwritten, and nothing in the recording says it is not known: a departure (core CP-18, CP-19, CP-20), which the same issue tracks.
 
 | The case                                                                                                                                                                        | What the file lacks                                                                                                                     |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |

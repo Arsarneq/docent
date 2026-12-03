@@ -76,10 +76,7 @@ The classes are closed: a held fact left unwritten outside them is a defect.
 
 A key press that activates a control is a `key` on both platforms, and text typed into a field is that field's `type` on both.
 
-The desktop departs from the second half where it read the field's value after later keys were pressed. It does so in two ways, both departures the desktop capture document lists (DCP-18; [docent#762](https://github.com/Arsarneq/docent/issues/762)):
-
-- the keys typed since the last value the desktop read in time are written as `key` actions after the field's `type`, or alone where it read none in time;
-- a key the value it took lacks, or text no key carries (a paste), can be in no action.
+The desktop departs from the second half where it read the field's value after later keys were pressed, as DCP-18 states ([docent#762](https://github.com/Arsarneq/docent/issues/762)).
 
 A difference between platforms is one of two kinds. One comes from the platforms themselves and is part of the format; the field's documentation states it. It is one of three, a closed list:
 
