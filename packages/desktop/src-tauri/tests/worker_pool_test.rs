@@ -6485,9 +6485,9 @@ fn menu_item_click(seq: u64) -> RawEvent {
     click
 }
 
-/// The same text set again after a click on a menu item (Paste chosen from
-/// a menu, DCP-13): its reports cannot be told from the program reporting
-/// the last change again, so no second `type` is written.
+/// The same text set again after a click on a menu item: its reports cannot
+/// be told from the program reporting the last change again, so no second
+/// `type` is written (DCP-13).
 #[test]
 fn regression_751_the_same_text_set_again_after_a_click_on_a_menu_item_is_not_written() {
     let (mut pool, scene, action_rx) = one_worker_pool(file_name_field(""));
@@ -6560,7 +6560,8 @@ fn regression_751_a_password_fields_same_length_change_with_no_typing_or_paste_k
     let (mut pool, scene, action_rx) = one_worker_pool(field);
     dispatch_paste_of_h(&mut pool, &scene);
 
-    // Paste chosen from a menu sets one character over the one held.
+    // After a click on a menu item, the field changes to other text of the
+    // same length.
     pool.dispatch(menu_item_click(3));
     thread::sleep(Duration::from_millis(150));
     field_holds(&scene, "\u{2022}");
