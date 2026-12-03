@@ -10010,8 +10010,10 @@ fn regression_761_a_run_with_no_value_read_in_time_is_its_keys() {
 /// not yet applied. The read counts (no key after the second `a` had been
 /// dispatched), so the `type` holds "a"; the second `a` is in neither the
 /// `type` nor a `key`. The worker has nothing that tells this read from one
-/// that holds the second `a`. Pinned so a change to it is seen; a value
-/// source exact as of the change closes it.
+/// that holds the second `a`. Pinned so a change to it is seen. For a field
+/// whose value-change event carries the value, taking that value closes it;
+/// for a field whose event carries none, what remains is closed or marked as
+/// not known, as DCP-18 states.
 #[test]
 fn open_case_762_a_value_read_in_time_can_lack_the_last_key_before_it() {
     let (backend, _scene, _queries, _controls) = MovingFocusBackend::with_controls(
