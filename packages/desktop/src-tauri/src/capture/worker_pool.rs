@@ -321,10 +321,6 @@ pub enum WorkerMessage {
     /// channel, so it is processed after every keystroke and value change
     /// dispatched before it.
     EndTyping,
-    /// A menu item was clicked: a command to the field typed into last (its
-    /// Paste, where the menu is the field's own). Sent to the typing worker
-    /// only, behind the [`WorkerMessage::EndTyping`] of the same click.
-    MenuCommand,
     /// A wheel event was dispatched. The scroll it becomes is written with no
     /// place in the order of the events, so a key held behind a dead key
     /// ([`PendingBuffers::key_behind_dead_keys`]) is written now, ahead of
@@ -957,9 +953,6 @@ impl WorkerPool {
         if ends_typing(&event) {
             self.tell_typing_worker(WorkerMessage::EndTyping);
         }
-        if is_menu_command(&event) {
-            self.tell_typing_worker(WorkerMessage::MenuCommand);
-        }
         if matches!(event.event_type, RawEventType::Scroll) {
             self.tell_typing_worker(WorkerMessage::WriteHeldKey);
         }
@@ -1031,8 +1024,8 @@ impl WorkerPool {
         }
     }
 
-    /// Send the typing worker a message that is no event: that the typing in
-    /// a field has ended, or that a menu item was clicked. With no typing
+    /// Send the typing worker a message that is no event, such as that the
+    /// typing in a field has ended. With no typing
     /// worker yet there is no pending `type` and no field typed into; a
     /// worker whose channel is gone has its buffers drained when it is
     /// respawned.
@@ -2629,7 +2622,6 @@ pub fn worker_loop_with_timings<B: AccessibilityBackend>(
                 // In-memory buffer mutation only — no backend calls inside.
                 lock_buffers(&pending).end_typing(current_timestamp_ms(), &action_sender);
             }
-            Ok(WorkerMessage::MenuCommand) => note_menu_command(&mut state),
             Ok(WorkerMessage::WriteHeldKey) => {
                 // In-memory buffer mutation only — no backend calls inside.
                 lock_buffers(&pending).write_key_behind_dead_keys(&action_sender);
@@ -2696,7 +2688,6 @@ pub fn worker_loop_with_timings<B: AccessibilityBackend>(
                             lock_buffers(&pending)
                                 .end_typing(current_timestamp_ms(), &action_sender);
                         }
-                        WorkerMessage::MenuCommand => note_menu_command(&mut state),
                         WorkerMessage::WriteHeldKey => {
                             lock_buffers(&pending).write_key_behind_dead_keys(&action_sender);
                         }
@@ -2794,9 +2785,8 @@ struct WorkerState {
     introduced_by_focus: std::collections::HashSet<i64>,
     /// The value of the field typed into last, as last taken for its `type`.
     last_value: Option<LastValue>,
-    /// The field a paste key (see [`is_paste_key`]) was pressed in, or the
-    /// field typed into last when a menu item was clicked (see
-    /// [`note_menu_command`]), until a value change is taken for that field:
+    /// The field a paste key (see [`is_paste_key`]) was pressed in, until a
+    /// value change is taken for that field:
     /// that one is the pasted text, also where it repeats the field's value.
     /// A program can report the paste after the keys that follow it, so no
     /// later key ends the wait.
@@ -4581,34 +4571,6 @@ impl LastValue {
     }
 }
 
-/// Whether `event` is a click on a menu item. Only a click whose element the
-/// Input_Thread described at the release is known to be one.
-fn is_menu_command(event: &RawEvent) -> bool {
-    matches!(event.event_type, RawEventType::Click)
-        && event
-            .pre_captured_element
-            .as_ref()
-            .is_some_and(|element| element.tag == "MenuItem")
-}
-
-/// A menu item was clicked. A menu's Paste puts text into the field typed
-/// into last with no key pressed, so that field's next value change is taken
-/// as the person's entry, also where it repeats the field's recorded value
-/// (the same text pasted over itself). Which item was clicked is not asked:
-/// its name is in the application's language. An item that changes no text
-/// (Copy) therefore leaves the field waiting, and a repeated report of its
-/// value that comes later is then written as one more `type`.
-fn note_menu_command(state: &mut WorkerState) {
-    if let Some(last) = &state.last_value {
-        state.pasted_into = Some(LastValue {
-            context_id: last.context_id,
-            selector: last.selector.clone(),
-            place: last.place.clone(),
-            value: String::new(),
-        });
-    }
-}
-
 /// Whether two descriptions read in one window are of the same element.
 ///
 /// The selector holds the window's title, and a title changes while the
@@ -5684,7 +5646,6 @@ mod tests {
                         let _ = ack.send(idx);
                     }
                     Ok(WorkerMessage::EndTyping)
-                    | Ok(WorkerMessage::MenuCommand)
                     | Ok(WorkerMessage::WriteHeldKey)
                     | Ok(WorkerMessage::UnrecordedKey { .. } | WorkerMessage::AccentsNotKnown)
                     | Ok(WorkerMessage::LookAtFocus) => {}
@@ -5784,7 +5745,6 @@ mod tests {
                         seen.lock().unwrap().push((idx, spawn, ACCENTS_NOT_KNOWN));
                     }
                     Ok(WorkerMessage::EndTyping)
-                    | Ok(WorkerMessage::MenuCommand)
                     | Ok(WorkerMessage::WriteHeldKey)
                     | Ok(WorkerMessage::UnrecordedKey { .. })
                     | Ok(WorkerMessage::LookAtFocus) => {}
