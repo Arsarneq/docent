@@ -6461,11 +6461,7 @@ fn dispatch_paste_of_h(pool: &mut WorkerPool, scene: &Arc<Mutex<FocusScene>>) {
     paste.modifiers = (true, false, false, false);
     pool.dispatch(in_dialog(paste));
     thread::sleep(Duration::from_millis(150));
-    {
-        let mut scene = scene.lock().unwrap();
-        scene.element.text = Some("h".to_string());
-        scene.element.value = Some("h".to_string());
-    }
+    field_holds(scene, "h");
     pool.dispatch(in_dialog(value_change(2, now_ms(), DIALOG)));
     thread::sleep(Duration::from_millis(150));
 }
@@ -6489,12 +6485,11 @@ fn menu_item_click(seq: u64) -> RawEvent {
     click
 }
 
-/// The same text pasted over itself from a menu (DCP-13): its reports
-/// cannot be told from the program reporting the last change again, and the
-/// menu item says nothing of a paste that depends on no language, so nothing
-/// more is written.
+/// The same text set again after a click on a menu item (Paste chosen from
+/// a menu, DCP-13): its reports cannot be told from the program reporting
+/// the last change again, so no second `type` is written.
 #[test]
-fn regression_751_the_same_text_pasted_over_itself_from_a_menu_is_not_written() {
+fn regression_751_the_same_text_set_again_after_a_click_on_a_menu_item_is_not_written() {
     let (mut pool, scene, action_rx) = one_worker_pool(file_name_field(""));
     dispatch_paste_of_h(&mut pool, &scene);
 
@@ -6511,9 +6506,8 @@ fn regression_751_the_same_text_pasted_over_itself_from_a_menu_is_not_written() 
     assert_eq!(type_values_of(&events), vec!["h"], "got {events:?}");
 }
 
-/// A click on a menu item that changed no text (Save, Copy) is followed by
-/// no `type`: a report that repeats the field's value after it is not
-/// written, also after a key.
+/// After a click on a menu item that changed no text (Save, Copy), a report
+/// that repeats the field's value is not written, also after a key.
 #[test]
 fn regression_751_a_click_on_a_menu_item_that_changed_nothing_writes_no_type() {
     let (mut pool, scene, action_rx) = one_worker_pool(file_name_field(""));
@@ -6534,20 +6528,16 @@ fn regression_751_a_click_on_a_menu_item_that_changed_nothing_writes_no_type() {
     assert_eq!(type_values_of(&events), vec!["h"], "got {events:?}");
 }
 
-/// Other text pasted from a menu changes the value, so it is written; the
-/// program's second report of it is not (DCP-13).
+/// Other text set after a click on a menu item changes the value, so it is
+/// written; the program's second report of it is not (DCP-13).
 #[test]
-fn regression_751_other_text_pasted_from_a_menu_is_one_type() {
+fn regression_751_other_text_set_after_a_click_on_a_menu_item_is_one_type() {
     let (mut pool, scene, action_rx) = one_worker_pool(file_name_field(""));
     dispatch_paste_of_h(&mut pool, &scene);
 
     pool.dispatch(menu_item_click(3));
     thread::sleep(Duration::from_millis(150));
-    {
-        let mut scene = scene.lock().unwrap();
-        scene.element.text = Some("g".to_string());
-        scene.element.value = Some("g".to_string());
-    }
+    field_holds(&scene, "g");
     pool.dispatch(in_dialog(value_change(4, now_ms(), DIALOG)));
     thread::sleep(Duration::from_millis(150));
     pool.dispatch(in_dialog(value_change(5, now_ms(), DIALOG)));
@@ -6559,23 +6549,21 @@ fn regression_751_other_text_pasted_from_a_menu_is_one_type() {
     assert_eq!(type_values_of(&events), vec!["h", "g"], "got {events:?}");
 }
 
-/// In a password field, whose value is written as the mask, a value change
-/// with neither a typing key nor a paste key after the first value written
-/// is not written, a menu item clicked before it included (DCP-13).
+/// A password field reads as one bullet per character. Its change to text
+/// of the same length with neither a typing key nor a paste key, after the
+/// first value written, reads as no change and is not written (DCP-13).
 #[test]
-fn regression_751_a_password_fields_change_with_no_typing_or_paste_key_is_not_written() {
+fn regression_751_a_password_fields_same_length_change_with_no_typing_or_paste_key_is_not_written()
+{
     let mut field = file_name_field("");
     field.element.element_type = Some("password".to_string());
     let (mut pool, scene, action_rx) = one_worker_pool(field);
     dispatch_paste_of_h(&mut pool, &scene);
 
+    // Paste chosen from a menu sets one character over the one held.
     pool.dispatch(menu_item_click(3));
     thread::sleep(Duration::from_millis(150));
-    {
-        let mut scene = scene.lock().unwrap();
-        scene.element.text = Some("g".to_string());
-        scene.element.value = Some("g".to_string());
-    }
+    field_holds(&scene, "\u{2022}");
     pool.dispatch(in_dialog(value_change(4, now_ms(), DIALOG)));
     thread::sleep(Duration::from_millis(150));
     pool.dispatch(in_dialog(value_change(5, now_ms(), DIALOG)));
