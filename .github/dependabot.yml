@@ -1,7 +1,8 @@
 version: 2
 # Each entry groups its minor and patch version updates into one pull request
 # per directory, except the bindings generator's, whose only dependency is the
-# windows-bindgen pin. Security updates are not grouped (applies-to: version-updates),
+# windows-bindgen pin, and the root npm and src-tauri entries, which put their
+# Tauri packages in a second group of their own (tauri-js, tauri-crates). Security updates are not grouped (applies-to: version-updates),
 # so each advisory still opens its own pull request as soon as a fix is
 # published, and a major version update arrives on its own pull request.
 # Dependabot reads a 0.x version as major.minor.patch, so a 0.x line change counts
@@ -30,6 +31,9 @@ updates:
         applies-to: version-updates
         patterns:
           - '@tauri-apps/*'
+        update-types:
+          - 'minor'
+          - 'patch'
       npm-root:
         applies-to: version-updates
         patterns:
@@ -138,6 +142,9 @@ updates:
         patterns:
           - 'tauri'
           - 'tauri-*'
+        update-types:
+          - 'minor'
+          - 'patch'
       cargo-src-tauri:
         applies-to: version-updates
         patterns:
