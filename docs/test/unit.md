@@ -70,6 +70,7 @@ machinery under `scripts/`.
 | `check-licenses-npm.test.js` | The default-deny npm license gate: its denial paths and the SPDX expression evaluation behind them. |
 | `check-no-release-outputs.test.js` | The release-output guard's two modes: a feature branch touches no release output, the automation branch carries nothing else, and which mode a run takes. |
 | `check-npm-advisories.test.js` | The npm advisory gate, whose verdicts its header lists. |
+| `check-tauri-versions.test.js` | The Tauri version-pair check: each `@tauri-apps/*` npm package against its crate on major.minor. |
 | `check-pin-history.test.js` | The pin-history probe over an injected reader: each SHA-pinned action held to its upstream's default-branch history, and each verdict its command line takes. |
 | `check-pr-title.test.js` | The Conventional Commits title validator, whose verdict becomes the squashed commit subject. |
 | `check-proptest-seeds.test.js` | The proptest seed-file check over injected reads: each committed seed file keeps proptest's header and a dated review note on every seed line. |

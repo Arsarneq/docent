@@ -17,6 +17,19 @@ updates:
     labels:
       - 'dependencies'
     groups:
+      # Tauri's JS packages pair with the tauri crates on one major.minor line:
+      # the Tauri CLI refuses to build when they differ, and
+      # scripts/check-tauri-versions.js (dependency-audit job) reds a PR that
+      # moves one side alone. Dependabot cannot move npm and cargo in one PR, so
+      # each side gets a group of its own (this one and `tauri-crates` below)
+      # instead of riding in the catch-all group; a minor bump lands as one
+      # change carrying both sides, the counterpart pushed onto one bot branch
+      # and the other bot PR closed. A dependency joins the first group it
+      # matches, so this group stays above `npm-root`.
+      tauri-js:
+        applies-to: version-updates
+        patterns:
+          - '@tauri-apps/*'
       npm-root:
         applies-to: version-updates
         patterns:
@@ -119,6 +132,12 @@ updates:
       - 'dependencies'
       - 'desktop-windows'
     groups:
+      # The tauri crates' side of the pairing described at `tauri-js` above.
+      tauri-crates:
+        applies-to: version-updates
+        patterns:
+          - 'tauri'
+          - 'tauri-*'
       cargo-src-tauri:
         applies-to: version-updates
         patterns:

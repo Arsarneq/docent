@@ -550,6 +550,13 @@ jobs:
       - name: Audit npm dependencies (advisories)
         run: npm run check:npm-advisories
 
+      # The Tauri CLI refuses to build when an @tauri-apps/* npm package and
+      # its crate differ in major.minor; the desktop jobs build with cargo
+      # directly and never run the CLI, so this lockfile check stands in for it
+      # (scripts/check-tauri-versions.js).
+      - name: Check Tauri npm and crate versions pair up
+        run: npm run check:tauri-versions
+
       # The npm license gate scans every real install root (this is NOT an
       # npm-workspaces repo), so each root needs its node_modules present.
       - name: Install extension e2e dependencies

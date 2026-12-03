@@ -23,6 +23,7 @@
     "check:pin-history": "node scripts/check-pin-history.js",
     "check:clippy-invocation": "node scripts/check-clippy-invocation.js",
     "check:licenses": "node scripts/check-licenses-npm.js",
+    "check:tauri-versions": "node scripts/check-tauri-versions.js",
     "check:npm-advisories": "node scripts/check-npm-advisories.js",
     "check:fresh-clone-setup": "node scripts/check-fresh-clone-setup.js",
     "report:clause-doc-words": "node scripts/report-clause-doc-words.js",
