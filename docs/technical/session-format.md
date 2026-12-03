@@ -408,7 +408,7 @@ The first row that fits, from the top, decides what is written for a press:
 
 Some presses are written differently on one platform:
 
-- On the desktop, the keys typed into a field since the last value taken of it are `key` actions after its `type`, and the keys alone where no value was taken: a departure the desktop capture document lists ([DCP-18](../architecture/application/desktop/windows/capture-principles.md#a-value-read-after-later-keys) states when a value is taken).
+- On the desktop, the keys typed into a field since the last value taken of it are `key` actions after its `type`, and the keys alone where no value was taken: [DCP-18](../architecture/application/desktop/windows/capture-principles.md#a-value-read-after-later-keys) states when a value is taken and, by the field, whether this comes from the platform or is a departure.
 - On the extension the character keys typed into a date or time field are text once the field has a value and `key` actions where they gave it none (ECP-13 states which keys count together), and a key the input method takes is not written (its text arrives as a composition the field's `type` records): the extension capture document's ECP-12 states which of these is a departure.
 - On the desktop a key pressed where an input method was read as on is named `Unidentified`, where the extension names a key the input method did not take: a difference that comes from the platforms themselves (core CP-19), which `input_method_open` below states.
 

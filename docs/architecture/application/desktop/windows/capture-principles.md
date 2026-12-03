@@ -437,11 +437,20 @@ A value taken later in the same typing supersedes those keys. At a step commit o
 
 For example, the person types `a`, `a` and Backspace, and the value of the second `a` is read after the Backspace was dispatched: the file holds `type` "a", then `key` `a` and `key` Backspace.
 
-**The departure.** The extension writes the field's one `type` whatever its timing, so these `key` actions are a departure (core CP-19; [docent#762](https://github.com/Arsarneq/docent/issues/762) tracks its removal). A late value taken would make the same typing a `type` holding what a later key did, a value the person never had. The departure states that defect instead of recording it.
+**Two kinds of field.** The extension writes the field's one `type` whatever its timing (core CP-19). What kind of difference these `key` actions are depends on what the field's value-change event carries, one of two:
+
+- **No text**, as in a classic Windows edit field (Notepad's). The difference comes from the platform (core CP-19): only code inside the program could read the value as of its change, and the capture layer runs none there (core CP-20). The missing interface: a value carried with the event, or any outside read of the value as of the change. Three measurements with the desktop's own UI Automation client on Windows 10 build 19045, in Notepad:
+  - every UI Automation value-change event came with no text;
+  - each came 2 to 7 ms after its WinEvent, one for one;
+  - a read made at once is exact only while the program is not ahead of the reader: of twelve letters sent as one batch, the first read already showed ten or twelve.
+- **The value as of the change**, as in a field of a program built on the Chromium engine (a WebView2 or Electron program). A departure ([docent#762](https://github.com/Arsarneq/docent/issues/762)): the desktop does not take that value in place of a later read. Three measurements in Chrome 158 and Edge 158, standing in for such programs, none of which was itself measured:
+  - the event carries the value as of the change;
+  - under fast input the engine sends fewer events than changes;
+  - an emptied field gives an event with no text.
 
 **Missing data.** Where in the field those `key` actions went is not recorded. The file holds no caret position, so it says which keys were pressed after the value, not the text they made (core CP-18).
 
-**Open cases.** Exactly two cases stay open. Each is a held fact left unwritten, a departure (core CP-18, CP-19). Reading the value exactly as of its change closes both, which the same issue tracks.
+**Open cases.** Exactly two cases stay open, each of the kind its field is (above). A value exact as of its change closes both.
 
 | The case                                                                                                                                                                        | What the file lacks                                                                                                                     |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
@@ -762,8 +771,8 @@ After a typing worker gives its role up at a commit, two things hold for deliver
   - After a click on an item that pastes nothing (Save, Copy, an item of another application), a report that repeats that field's value is written as one more `type` the person did not make. A departure (core CP-18), and one from the extension (ECP-12's item on a value set again; core CP-19; [docent#751](https://github.com/Arsarneq/docent/issues/751)).
   - A value set twice to the same text with neither a key nor such a click (a menu that is not exposed as menu items, an item chosen by pressing on the menu bar and releasing on the item, an item that could not be described at the release, a drop) is not written the second time: it cannot be told from a repeated report. For a password field, whose value is the mask, so is every value change after the first that neither a text-entering keystroke, a paste key nor a menu item accompanies. A departure (core CP-18), and for such a paste one from the extension, which writes it (core CP-19; [docent#751](https://github.com/Arsarneq/docent/issues/751)).
 
-- Keys typed into a field whose value was not taken are written as `key` actions, not as the field's text, and where those keys went in the field is missing data: a departure DCP-18 states.
-- A key, or text no key carries, that a value read leaves in no action is not written: the two open cases DCP-18 states.
+- Keys typed into a field whose value was not taken are written as `key` actions, not as the field's text, and where those keys went in the field is missing data. By the field, a difference that comes from the platform or a departure, as DCP-18 states.
+- A key, or text no key carries, that a value read leaves in no action is not written: the two open cases DCP-18 states, of the same kind.
 - A focus on the element of the last focus written (its selector within its window; DCP-21) is not written. A departure (core CP-18; [docent#856](https://github.com/Arsarneq/docent/issues/856)).
 - Where the focus moves again before the first focus is described, only the later focus is written (DCP-21), save in the open cases DCP-21 states. A departure (core CP-18; [docent#856](https://github.com/Arsarneq/docent/issues/856)).
 - A focus whose element is in a window of a process the scope filters did not judge (DCP-21's table) is not written. A departure (core CP-18; [docent#856](https://github.com/Arsarneq/docent/issues/856)).
