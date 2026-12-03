@@ -1,7 +1,8 @@
 version: 2
 # Each entry groups its minor and patch version updates into one pull request
 # per directory, except the bindings generator's, whose only dependency is the
-# windows-bindgen pin. Security updates are not grouped (applies-to: version-updates),
+# windows-bindgen pin, and the root npm and src-tauri entries, which put their
+# Tauri packages in a second group of their own (tauri-js, tauri-crates). Security updates are not grouped (applies-to: version-updates),
 # so each advisory still opens its own pull request as soon as a fix is
 # published, and a major version update arrives on its own pull request.
 # Dependabot reads a 0.x version as major.minor.patch, so a 0.x line change counts
@@ -17,6 +18,22 @@ updates:
     labels:
       - 'dependencies'
     groups:
+      # Tauri's JS packages pair with the tauri crates on one major.minor line:
+      # the Tauri CLI refuses to build when they differ, and
+      # scripts/check-tauri-versions.js (dependency-audit job) reds a PR that
+      # moves one side alone. Dependabot cannot move npm and cargo in one PR, so
+      # each side gets a group of its own (this one and `tauri-crates` below)
+      # instead of riding in the catch-all group; a minor bump lands as one
+      # change carrying both sides, the counterpart pushed onto one bot branch
+      # and the other bot PR closed. A dependency joins the first group it
+      # matches, so this group stays above `npm-root`.
+      tauri-js:
+        applies-to: version-updates
+        patterns:
+          - '@tauri-apps/*'
+        update-types:
+          - 'minor'
+          - 'patch'
       npm-root:
         applies-to: version-updates
         patterns:
@@ -119,6 +136,15 @@ updates:
       - 'dependencies'
       - 'desktop-windows'
     groups:
+      # The tauri crates' side of the pairing described at `tauri-js` above.
+      tauri-crates:
+        applies-to: version-updates
+        patterns:
+          - 'tauri'
+          - 'tauri-*'
+        update-types:
+          - 'minor'
+          - 'patch'
       cargo-src-tauri:
         applies-to: version-updates
         patterns:
