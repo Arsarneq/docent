@@ -6430,95 +6430,51 @@ fn paste_h_with_the_key(harness: &WorkerTestHarness, scene: &Arc<Mutex<FocusScen
     thread::sleep(Duration::from_millis(150));
 }
 
-/// The same text pasted over itself from a menu: the click on the menu item
-/// ends the typing and is a command to the field typed into last, so that
-/// field's next value change is the person's entry, also where it repeats
-/// the value recorded for the field.
-#[test]
-fn regression_751_the_same_text_pasted_over_itself_from_a_menu_is_recorded() {
-    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
-    let harness = WorkerTestHarness::new(backend);
-    paste_h_with_the_key(&harness, &scene);
-
-    // The click on the menu's Paste item, as the dispatcher tells the typing
-    // worker of it; the program then reports the field's value, again "h".
-    harness.event_tx.send(WorkerMessage::EndTyping).unwrap();
-    harness.event_tx.send(WorkerMessage::MenuCommand).unwrap();
-    harness.send_event(in_dialog(value_change(3, now_ms(), DIALOG)));
-
-    thread::sleep(Duration::from_millis(900));
-    let events = harness.shutdown();
-
-    assert_eq!(type_values_of(&events), vec!["h", "h"], "got {events:?}");
+/// A one-worker pool over `scene`, so the dispatcher and the typing worker
+/// both act on what a test dispatches, with the scene to change and the
+/// actions written.
+fn one_worker_pool(
+    scene: FocusScene,
+) -> (
+    WorkerPool,
+    Arc<Mutex<FocusScene>>,
+    mpsc::Receiver<ActionEvent>,
+) {
+    let (backend, scene, _) = MovingFocusBackend::new(scene);
+    let backend = Arc::new(Mutex::new(Some(backend)));
+    let (action_tx, action_rx) = mpsc::channel::<ActionEvent>();
+    let pool = WorkerPool::new(
+        1,
+        action_tx,
+        move |index, rx, queue_len, sender, pending| {
+            let backend = backend
+                .lock()
+                .unwrap()
+                .take()
+                .expect("one worker, spawned once");
+            thread::spawn(move || {
+                let ep = Arc::new(AtomicU32::new(0));
+                worker_loop(index, backend, rx, queue_len, sender, ep, pending, None);
+            })
+        },
+    );
+    (pool, scene, action_rx)
 }
 
-/// A menu command stands for one value change: the same value reported again
-/// after it is a repeated report.
-#[test]
-fn regression_751_a_value_change_reported_twice_after_a_menu_command_is_one_type() {
-    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
-    let harness = WorkerTestHarness::new(backend);
-    paste_h_with_the_key(&harness, &scene);
-
-    harness.event_tx.send(WorkerMessage::EndTyping).unwrap();
-    harness.event_tx.send(WorkerMessage::MenuCommand).unwrap();
-    harness.send_event(in_dialog(value_change(3, now_ms(), DIALOG)));
+/// Ctrl+V in the dialog's field and the program's report of "h", dispatched
+/// as the Input_Thread dispatches them.
+fn dispatch_paste_of_h(pool: &mut WorkerPool, scene: &Arc<Mutex<FocusScene>>) {
+    let mut paste = layout_key(1, now_ms(), 0x56);
+    paste.modifiers = (true, false, false, false);
+    pool.dispatch(in_dialog(paste));
     thread::sleep(Duration::from_millis(150));
-    harness.send_event(in_dialog(value_change(4, now_ms(), DIALOG)));
-
-    thread::sleep(Duration::from_millis(900));
-    let events = harness.shutdown();
-
-    assert_eq!(type_values_of(&events), vec!["h", "h"], "got {events:?}");
-}
-
-/// The stated limit of the menu command: which item was clicked is not read,
-/// so after an item that pasted nothing (Save, Copy) a report that repeats
-/// the field's value is taken for a paste and written, once.
-#[test]
-fn regression_751_a_menu_item_that_pasted_nothing_takes_the_next_report_for_its_text() {
-    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
-    let harness = WorkerTestHarness::new(backend);
-    paste_h_with_the_key(&harness, &scene);
-
-    // The click on the item changes no text; a key follows, and only then
-    // does the program report the field's value once more, and again.
-    harness.event_tx.send(WorkerMessage::EndTyping).unwrap();
-    harness.event_tx.send(WorkerMessage::MenuCommand).unwrap();
-    harness.send_event(in_dialog(layout_key(3, now_ms(), 0x24)));
-    thread::sleep(Duration::from_millis(150));
-    harness.send_event(in_dialog(value_change(4, now_ms(), DIALOG)));
-    thread::sleep(Duration::from_millis(150));
-    harness.send_event(in_dialog(value_change(5, now_ms(), DIALOG)));
-
-    thread::sleep(Duration::from_millis(900));
-    let events = harness.shutdown();
-
-    assert_eq!(type_values_of(&events), vec!["h", "h"], "got {events:?}");
-}
-
-/// A menu command with no field typed into before it waits for nothing: the
-/// first text of a field is recorded as ever.
-#[test]
-fn regression_751_a_menu_command_before_any_typing_leaves_the_first_text_one_type() {
-    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
-    let harness = WorkerTestHarness::new(backend);
-
-    harness.event_tx.send(WorkerMessage::EndTyping).unwrap();
-    harness.event_tx.send(WorkerMessage::MenuCommand).unwrap();
     {
         let mut scene = scene.lock().unwrap();
         scene.element.text = Some("h".to_string());
         scene.element.value = Some("h".to_string());
     }
-    harness.send_event(in_dialog(value_change(1, now_ms(), DIALOG)));
+    pool.dispatch(in_dialog(value_change(2, now_ms(), DIALOG)));
     thread::sleep(Duration::from_millis(150));
-    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
-
-    thread::sleep(Duration::from_millis(900));
-    let events = harness.shutdown();
-
-    assert_eq!(type_values_of(&events), vec!["h"], "got {events:?}");
 }
 
 /// A click whose element is `tag`, as the Input_Thread describes it at the
@@ -6533,37 +6489,133 @@ fn click_on(tag: &str) -> RawEvent {
     click
 }
 
-/// A click on a menu item is routed like any click, to a worker that is
-/// seldom the typing worker; the dispatcher tells the typing worker of the
-/// command, behind the end of the typing.
-#[test]
-fn regression_751_the_typing_worker_is_told_of_a_click_on_a_menu_item() {
-    let sent = messages_sent_for(vec![layout_key(1, 1000, 0x41), click_on("MenuItem")]);
-    assert!(
-        sent.iter()
-            .any(|worker| worker.starts_with(&["event", "end typing", "menu command"])),
-        "got {sent:?}"
-    );
+/// A click on a menu item, numbered `seq`.
+fn menu_item_click(seq: u64) -> RawEvent {
+    let mut click = click_on("MenuItem");
+    click.sequence_id = seq;
+    click
 }
 
-/// A click on anything else, and a click whose element was not described at
-/// the release, is no menu command.
+/// The same text pasted over itself from a menu (DCP-13): its reports
+/// cannot be told from the program reporting the last change again, and the
+/// menu item says nothing of a paste that depends on no language, so nothing
+/// more is written.
 #[test]
-fn regression_751_a_click_on_no_menu_item_is_no_menu_command() {
-    let plain = make_raw_event(RawEventType::Click, 1234);
-    let mut right_click = click_on("MenuItem");
-    right_click.event_type = RawEventType::RightClick;
-    for (name, click) in [
-        ("a button", click_on("Button")),
-        ("an element not described", plain),
-        ("a right click on a menu item", right_click),
-    ] {
-        let sent = messages_sent_for(vec![layout_key(1, 1000, 0x41), click]);
-        assert!(
-            sent.iter().all(|w| !w.contains(&"menu command")),
-            "{name}: got {sent:?}"
-        );
+fn regression_751_the_same_text_pasted_over_itself_from_a_menu_is_not_written() {
+    let (mut pool, scene, action_rx) = one_worker_pool(file_name_field(""));
+    dispatch_paste_of_h(&mut pool, &scene);
+
+    pool.dispatch(menu_item_click(3));
+    thread::sleep(Duration::from_millis(150));
+    pool.dispatch(in_dialog(value_change(4, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    pool.dispatch(in_dialog(value_change(5, now_ms(), DIALOG)));
+
+    thread::sleep(Duration::from_millis(900));
+    pool.shutdown();
+    let events: Vec<ActionEvent> = action_rx.try_iter().collect();
+
+    assert_eq!(type_values_of(&events), vec!["h"], "got {events:?}");
+}
+
+/// A click on a menu item that changed no text (Save, Copy) is followed by
+/// no `type`: a report that repeats the field's value after it is not
+/// written, also after a key.
+#[test]
+fn regression_751_a_click_on_a_menu_item_that_changed_nothing_writes_no_type() {
+    let (mut pool, scene, action_rx) = one_worker_pool(file_name_field(""));
+    dispatch_paste_of_h(&mut pool, &scene);
+
+    pool.dispatch(menu_item_click(3));
+    thread::sleep(Duration::from_millis(150));
+    pool.dispatch(in_dialog(layout_key(4, now_ms(), 0x24)));
+    thread::sleep(Duration::from_millis(150));
+    pool.dispatch(in_dialog(value_change(5, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    pool.dispatch(in_dialog(value_change(6, now_ms(), DIALOG)));
+
+    thread::sleep(Duration::from_millis(900));
+    pool.shutdown();
+    let events: Vec<ActionEvent> = action_rx.try_iter().collect();
+
+    assert_eq!(type_values_of(&events), vec!["h"], "got {events:?}");
+}
+
+/// Other text pasted from a menu changes the value, so it is written; the
+/// program's second report of it is not (DCP-13).
+#[test]
+fn regression_751_other_text_pasted_from_a_menu_is_one_type() {
+    let (mut pool, scene, action_rx) = one_worker_pool(file_name_field(""));
+    dispatch_paste_of_h(&mut pool, &scene);
+
+    pool.dispatch(menu_item_click(3));
+    thread::sleep(Duration::from_millis(150));
+    {
+        let mut scene = scene.lock().unwrap();
+        scene.element.text = Some("g".to_string());
+        scene.element.value = Some("g".to_string());
     }
+    pool.dispatch(in_dialog(value_change(4, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    pool.dispatch(in_dialog(value_change(5, now_ms(), DIALOG)));
+
+    thread::sleep(Duration::from_millis(900));
+    pool.shutdown();
+    let events: Vec<ActionEvent> = action_rx.try_iter().collect();
+
+    assert_eq!(type_values_of(&events), vec!["h", "g"], "got {events:?}");
+}
+
+/// In a password field, whose value is written as the mask, a value change
+/// with neither a typing key nor a paste key after the first value written
+/// is not written, a menu item clicked before it included (DCP-13).
+#[test]
+fn regression_751_a_password_fields_change_with_no_typing_or_paste_key_is_not_written() {
+    let mut field = file_name_field("");
+    field.element.element_type = Some("password".to_string());
+    let (mut pool, scene, action_rx) = one_worker_pool(field);
+    dispatch_paste_of_h(&mut pool, &scene);
+
+    pool.dispatch(menu_item_click(3));
+    thread::sleep(Duration::from_millis(150));
+    {
+        let mut scene = scene.lock().unwrap();
+        scene.element.text = Some("g".to_string());
+        scene.element.value = Some("g".to_string());
+    }
+    pool.dispatch(in_dialog(value_change(4, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    pool.dispatch(in_dialog(value_change(5, now_ms(), DIALOG)));
+
+    thread::sleep(Duration::from_millis(900));
+    pool.shutdown();
+    let events: Vec<ActionEvent> = action_rx.try_iter().collect();
+
+    assert_eq!(type_values_of(&events), vec!["••••••••"], "got {events:?}");
+}
+
+/// A paste key the program reports no value change for (the same text
+/// pasted over itself in a field of a program built on the Chromium engine,
+/// DCP-13) leaves the paste key's `key` and no `type`.
+#[test]
+fn regression_751_a_paste_key_with_no_value_change_is_its_key_and_no_type() {
+    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let harness = WorkerTestHarness::new(backend);
+    paste_h_with_the_key(&harness, &scene);
+
+    // Select all and paste the same text: the program reports nothing.
+    for (seq, code) in [(3, 0x41), (4, 0x56)] {
+        let mut key = layout_key(seq, now_ms(), code);
+        key.modifiers = (true, false, false, false);
+        harness.send_event(in_dialog(key));
+        thread::sleep(Duration::from_millis(150));
+    }
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+
+    assert_eq!(type_values_of(&events), vec!["h"], "got {events:?}");
+    assert_eq!(key_names_of(&events), vec!["v", "a", "v"], "got {events:?}");
 }
 
 /// A program that reports one change twice writes one `type`: the second
