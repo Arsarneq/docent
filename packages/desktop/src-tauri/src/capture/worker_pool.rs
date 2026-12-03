@@ -1025,10 +1025,9 @@ impl WorkerPool {
     }
 
     /// Send the typing worker a message that is no event, such as that the
-    /// typing in a field has ended. With no typing
-    /// worker yet there is no pending `type` and no field typed into; a
-    /// worker whose channel is gone has its buffers drained when it is
-    /// respawned.
+    /// typing in a field has ended. With no typing worker yet there is no
+    /// pending `type` and no field typed into; a worker whose channel is
+    /// gone has its buffers drained when it is respawned.
     fn tell_typing_worker(&mut self, message: WorkerMessage) {
         let index = self.typing_worker.load(Ordering::SeqCst);
         if let Some(worker) = self.workers.get(index) {
@@ -2786,10 +2785,9 @@ struct WorkerState {
     /// The value of the field typed into last, as last taken for its `type`.
     last_value: Option<LastValue>,
     /// The field a paste key (see [`is_paste_key`]) was pressed in, until a
-    /// value change is taken for that field:
-    /// that one is the pasted text, also where it repeats the field's value.
-    /// A program can report the paste after the keys that follow it, so no
-    /// later key ends the wait.
+    /// value change is taken for that field: that one is the pasted text,
+    /// also where it repeats the field's value. A program can report the
+    /// paste after the keys that follow it, so no later key ends the wait.
     pasted_into: Option<LastValue>,
     last_drag_element: Option<ElementDescription>,
     /// The file the last click selected in a file dialog's item view, read
@@ -4446,10 +4444,15 @@ fn record_type_value(
     // reported again (a program that reports one change twice) and adds
     // nothing. With a typing key buffered it is typing: the person typed the
     // same text over itself. A dead key waiting for the key after it is no
-    // such key: it enters nothing by itself. The first value change of a field after a paste
-    // key pressed in it is the pasted text: the same text pasted over itself.
-    // Only the field typed into last is remembered, so a value the field held
-    // in an earlier typing run is never what a later one is compared with.
+    // such key: it enters nothing by itself. The first value change of a
+    // field after a paste key pressed in it is the pasted text: the same text
+    // pasted over itself. A repeat is written only after one of these keys
+    // because the value-change event carries no cause, and a menu item names
+    // its command only in the program's own number or its language's text
+    // (desktop capture DCP-13): with neither key, a repeat cannot be told
+    // from the same change reported again. Only the field typed into last is
+    // remembered, so a value the field held in an earlier typing run is never
+    // what a later one is compared with.
     let pasted = pasted_into
         .take_if(|field| field.is_of(context_id, &element))
         .is_some();
