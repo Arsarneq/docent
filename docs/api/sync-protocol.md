@@ -223,13 +223,12 @@ Authorization: Bearer <api_key>
 
 The request body is a `Full_Project_Payload` object (see
 [Payload Shapes](#payload-shapes) below). It is a **whole-project write**:
-the client always sends the complete project (every recording, full step
-history), and the server stores it as received — apart from what SP-5 permits a
-server to add at storage time — replacing any prior stored copy.
-The client assembles the body per recording so that this whole-project write
-never clobbers an un-reconciled server change and never omits a recording (see
-[Push phase](#push-phase)) — but that assembly is invisible to the server, which
-neither reconstructs nor interprets it.
+the client sends the project's recordings with their full step history, and the
+server stores it as received (apart from what SP-5 permits a server to add at
+storage time), replacing any prior stored copy.
+The client assembles the body per recording (see [Push phase](#push-phase)), but
+that assembly is invisible to the server, which neither reconstructs nor
+interprets it.
 
 The `Content-Type` header is always `application/json`. The `Authorization`
 header is present only when an API key is configured.
@@ -822,25 +821,33 @@ being either pushable or deferred-or-locked:
   — is sent at its **local** version, so the local edit reaches the server.
 - A recording that is **deferred** (a review, a conflict, or a pulled version
   the user declined, [SP-18](#declining-a-review), with the local copy
-  unchanged) or **locked** is sent at the version most recently
-  **agreed-or-pulled** for it (its last pulled version, otherwise its baseline
-  version) — **not** its un-reconciled local edits. This keeps the whole-project
-  write from clobbering a server change the client has not adopted.
-- **No recording is omitted, but for one set.** Every recording present in the
-  project is emitted; only its _version_ is swapped for the deferred/locked
-  ones. Omitting a recording would read to other clients as a deliberate
-  deletion (the data model has no recording-level tombstone). The one set left
-  out is the recordings the server has already deleted: a recording absent from
-  the version just pulled and held in the baseline, that the client keeps
-  because:
+  unchanged) or **locked** is sent at its **pulled** version, **not** its
+  un-reconciled local edits, so the whole-project write does not clobber a
+  server change the client has not adopted. The same rule covers:
+
+  - a recording present in the pull and deleted here, in a delete-vs-change
+    conflict ([SP-11](#reconcile-phase)): it is sent at its pulled version until
+    the person chooses;
+  - the project-metadata unit: a project-level deferral sends the pulled
+    metadata.
+
+  A deferred or locked recording the server does not hold and never held (one
+  new here) is sent at its local version, as there is no server version to
+  overwrite.
+
+- **No recording the server still holds is dropped, unless this client deleted
+  it outside a conflict.** Omitting a recording would read to other clients as
+  a deliberate deletion (the data model has no recording-level tombstone).
+  Beyond this client's own deletions, the one set left out is the recordings
+  the server has already deleted: a recording absent from the version just
+  pulled and held in the baseline, that the client keeps because:
 
   - its deletion waits for review or was declined (SP-18);
   - it is in a delete-vs-change conflict (SP-11); or
   - it is locked (SP-7).
 
-  Leaving it out is not by itself something to write. The project-metadata unit
-  is treated the same way: a project-level deferral sends the agreed-or-pulled
-  metadata.
+  Every other recording present here is emitted. Leaving out a recording the
+  server has already deleted is not by itself something to write.
 
 - A propagated or auto-applied **deletion** is already absent from the assembled
   project, so it is correctly not re-sent — the deletion propagates rather than

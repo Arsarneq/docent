@@ -18,6 +18,7 @@ export default {
       'packages/shared/tests/unit/failed-pull-not-a-deletion.test.js',
       'packages/shared/tests/unit/field-sensitivity.test.js',
       'packages/shared/tests/unit/generated-validators.test.js',
+      'packages/shared/tests/unit/held-recording-absent-here-push.test.js',
       'packages/shared/tests/unit/http-transport.test.js',
       'packages/shared/tests/unit/import-project.test.js',
       'packages/shared/tests/unit/locked-project-deletion.test.js',

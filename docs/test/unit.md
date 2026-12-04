@@ -104,6 +104,7 @@ machinery under `scripts/`.
 | `field-sensitivity.test.js` | The shared sensitive-field and URL redaction: masking on strong signals, and no over-masking of legitimate fields. |
 | `gating-parity.property.test.js` | The live-work gating is identical however the cycle was triggered. |
 | `generated-validators.test.js` | The generated standalone validators accept valid payloads and reject the cases that matter, the format stamp included. |
+| `held-recording-absent-here-push.test.js` | A recording deleted here that the server changed is a conflict and stays on the server at its pulled version through a push for other local work, across syncs; one the server did not change is deleted on the server. |
 | `http-transport.test.js` | The platform HTTP seam: the default global transport, a bound one, the lazy read, and the reset. |
 | `idempotent-detection.property.test.js` | Repeated cycles over unchanging inputs neither duplicate a deferred record nor flip a Unit between Review and Conflict. |
 | `import-project.test.js` | The shared import builder: a reconstructed project re-exports to a file that still validates. |
@@ -114,14 +115,14 @@ machinery under `scripts/`.
 | `lock-unlock-round-trip.property.test.js` | Closing a lock makes the recording eligible again on the very next cycle, and with it a server deletion of the project that holds it. |
 | `locked-project-deletion.test.js` | A server deletion of a project that holds a locked recording is neither applied nor offered, nor undone by a push, while the lock holds, whether or not the project changed here, and is classified again once the lock is gone; a server deletion of a project changed here is a conflict and the project is not pushed back, and keeping the local version brings it back on the next sync. |
 | `locked-recording-exclusion.property.test.js` | A locked recording is excluded from the inbound merge while every other Unit in the same cycle still reconciles. |
-| `locked-recording-push-preservation.property.test.js` | A locked recording stays in the outbound payload at its agreed-or-pulled version, never at its un-reconciled local edits; a project the server deleted while it holds one is not pushed at any version. |
+| `locked-recording-push-preservation.property.test.js` | A locked recording the server still holds stays in the outbound payload at its pulled version, never at its un-reconciled local edits; a project the server deleted while it holds one is not pushed at any version. |
 | `next-release-version.test.js` | The commit-to-semver bump classifier and the increment arithmetic it relies on, the release base the bump is applied to (the latest final tag, or the app file when no tag is found), the per-platform suggestion built on it, and the read of a git log larger than the default child-process buffer. |
 | `no-baseline-no-one-sided-change.property.test.js` | With no recorded baseline, classification never attributes a change to one side. |
 | `no-discard-no-overwrite.property.test.js` | A cycle discards nothing and overwrites nothing without a resolution. |
 | `no-permanent-loss.property.test.js` | Across cycles interleaved with resolutions, no committed local step record is ever permanently lost. |
 | `no-resolution-execution.test.js` | A repository-level guard that the resolution procedure is implemented in no shipped runtime path. |
 | `pending-action-protection.property.test.js` | The pre-flight gate halts before any transport when a recording holding pending actions is unprotected. |
-| `per-unit-push-assembly.property.test.js` | The outbound payload is assembled per unit: nothing present on any side is omitted, and no un-reconciled version clobbers the server. |
+| `per-unit-push-assembly.property.test.js` | The outbound payload is assembled per unit: no recording the server still holds is dropped unless this client deleted it outside a conflict, and no un-reconciled version clobbers the server. |
 | `performance.test.js` | Time budgets for the data layer's core operations on large sessions — a guard against accidental quadratic work. |
 | `placement-contract.test.js` | Placement and protocol contracts: where the shared logic lives, that both panels import it, the endpoints a cycle uses, the connection probe's use of the read endpoint alone, and the trigger's addition of no request of its own. |
 | `policy-settings-scope.property.test.js` | The reconciliation-policy settings move only the local-unchanged cases and never auto-resolve a divergence. |

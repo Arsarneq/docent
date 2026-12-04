@@ -115,8 +115,9 @@ export function buildHeaders(apiKey) {
  * ── Per-unit assembly mode ─────────────────────────────────────
  * The push is a whole-project write that REPLACES the stored copy (sync-protocol
  * SP-4), so two rules govern what the payload may contain:
- *   - it must never OMIT a recording that still exists on any side, because the
- *     replacing write would read the omission as a deliberate deletion; and
+ *   - it must never OMIT a recording the server still holds, unless this client
+ *     deleted it outside a conflict, because the replacing write would read the
+ *     omission as a deliberate deletion; and
  *   - it must not OVERWRITE the server's copy of a recording that this client has
  *     not adopted — a deferred (Review, Conflict or declined) or Locked recording must be
  *     sent at the version most recently agreed-or-pulled for it, not at the
@@ -194,14 +195,15 @@ function agreedOrPulledSource(state, project_id) {
  * sends the agreed-or-pulled metadata; an unconflicted project sends its local
  * metadata.
  *
- * No recording present in the merged project is omitted but one set: a
- * deferred or locked recording the server has already deleted (absent
- * from the pulled version, held in the baseline) is left out, and leaving it
- * out is not a reason to write (sync-protocol SP-13). Every other recording
- * is emitted, only its VERSION is swapped for the deferred/locked ones. A
- * recording the user has intentionally removed (a propagated or auto-applied
- * deletion) is already absent from the merged project and is therefore correctly
- * not re-sent — the deletion propagates rather than being resurrected.
+ * The assembly never drops a recording the server still holds, unless this
+ * client deleted it outside a conflict (sync-protocol SP-13): a recording
+ * deleted here in a delete-vs-change conflict is absent from the merged project
+ * but present in the pull, and is sent at its pulled version. One set is left
+ * out: a deferred or locked recording the server has already deleted (absent
+ * from the pulled version, held in the baseline), and leaving it out is not a
+ * reason to write. A recording the user has intentionally removed (a propagated
+ * or auto-applied deletion) is already absent from the merged project and is
+ * therefore not re-sent.
  *
  * ── `writeNeeded` (the "nothing to write" signal) ─────────────────────
  *
@@ -311,6 +313,18 @@ function buildProjectPushAssembly(state, project, lockedRecordingIds, declined =
       writeNeeded = true;
     }
     recordings.push(wire);
+  }
+
+  // A deferred recording in the version just pulled that is absent here (a
+  // deletion here in a delete-vs-change conflict) is sent at its pulled
+  // version, so a push for other local work does not delete it on the server
+  // (SP-13). It equals the server's version, so it is not by itself a reason
+  // to write.
+  const localIds = new Set((project.recordings ?? []).map((rec) => rec.recording_id));
+  for (const pulled of source?.recordings ?? []) {
+    if (localIds.has(pulled.recording_id)) continue;
+    if (!isDeferred(`${project_id}:${pulled.recording_id}`)) continue;
+    recordings.push(recordingProjection(pulled));
   }
 
   return { projectMeta, recordings, writeNeeded };
@@ -1748,10 +1762,11 @@ export async function sync(serverUrl, apiKey, localProjects, schema, validator, 
   //     local edits — so the whole-project write cannot clobber a concurrent
   //     server change this client has not reconciled, and a Locked_Recording is
   //     never dropped (which the replacing write would read as a deletion).
-  // No recording present in a pushed project is omitted but the one set SP-13
-  // names (a deferred or locked recording the server has already deleted); only
-  // the VERSION of the others is swapped for the deferred/locked ones. The lock excludes the *inbound*
-  // merge (the reconcile phase above), never the recording's *outbound* presence.
+  // The push never drops a recording the server still holds, unless this client
+  // deleted it outside a conflict; SP-13 names the one set left out besides (a
+  // deferred or locked recording the server has already deleted). The lock
+  // excludes the *inbound* merge (the reconcile phase above), never the
+  // recording's *outbound* presence.
   //
   // Only projects with something to write are pushed: a project
   // auto-added from the server this cycle, or one whose assembled payload would
