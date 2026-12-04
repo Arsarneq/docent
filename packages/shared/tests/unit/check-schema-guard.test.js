@@ -468,7 +468,7 @@ describe('check-schema-guard: the failure output', () => {
   });
 
   it('names the exception list path', () => {
-    assert.match(failing().closing, new RegExp(EXCEPTIONS_PATH.replace(/\./g, '\\.')));
+    assert.ok(failing().closing.includes(EXCEPTIONS_PATH));
   });
 });
 
