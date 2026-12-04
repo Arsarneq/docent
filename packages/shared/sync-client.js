@@ -1001,8 +1001,7 @@ function baselineUnitCopy(baseline, recording_id) {
  * locally without the person deciding: a project held whole by a lock, and a
  * project whose deletion meets a local change (a delete-vs-change conflict).
  * The push leaves them out this cycle (sync-protocol SP-13). Once the lock is
- * gone, the project is classified like any other, and none of those outcomes
- * pushes it.
+ * gone, the project is classified like any other.
  *
  * @returns {{ mergedProjects: object[], review: import('./sync-types.js').UnitRef[], conflicts: import('./sync-types.js').UnitRef[], autoAppliedUpdates: import('./sync-types.js').UnitRef[], autoAppliedDeletions: import('./sync-types.js').UnitRef[], heldBack: Set<string> }}
  */

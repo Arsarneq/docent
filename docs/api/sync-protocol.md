@@ -817,7 +817,7 @@ being either pushable or deferred-or-locked:
   being resurrected. A project the server deleted that the client keeps because
   a locked recording holds it (SP-7), or because its delete-vs-change conflict
   waits (SP-11), is not pushed. When the lock goes, the hold ends and the
-  project is classified like any other; none of those outcomes pushes it.
+  project is classified like any other.
 
 A project with **nothing to write** is skipped rather than re-sending an
 unchanged payload. "Nothing to write" is decided by **content**: a project is
