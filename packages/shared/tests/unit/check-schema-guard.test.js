@@ -709,11 +709,68 @@ describe('check-schema-guard: pruneExceptionList with a platform that has no rel
     try {
       mkdirSync(join(root, 'schemas', 'dist'), { recursive: true });
       mkdirSync(join(root, 'scripts'), { recursive: true });
-      writeFileSync(join(root, 'schemas', 'dist', 'extension.schema.json'), 'not json');
+      mkdirSync(join(root, 'schemas', 'dist', 'extension.schema.json')); // EISDIR, not ENOENT
       writeFileSync(join(root, guard.EXCEPTIONS_PATH), '{"entries":[]}');
       assert.throws(() => guard.pruneExceptionList({ root }));
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe('check-schema-guard: a narrow entry above a difference no reason places', () => {
+  const stepSchema = () =>
+    schema({
+      $defs: {
+        step: {
+          type: 'object',
+          properties: { id: { type: 'string', oneOf: [{ type: 'string' }] } },
+        },
+      },
+    });
+  const above = [entry({ covers: '/$defs/step' })];
+  const kinds = {
+    'a title': (c) => {
+      c.$defs.step.properties.id.title = 'Id';
+    },
+    'a repeated member': (c) => {
+      c.$defs.step.properties.id.oneOf = [{ type: 'string' }, { type: 'string' }];
+    },
+  };
+
+  for (const [name, mutate] of Object.entries(kinds)) {
+    it(`${name} under it: the entry covers it and is used`, () => {
+      const released = stepSchema();
+      const composed = stepSchema();
+      mutate(composed);
+      assert.deepEqual(
+        run({ released, composed: { alpha: composed, beta: released }, entries: above }).problems,
+        [],
+      );
+    });
+  }
+
+  it('is still stale when nothing under it differs', () => {
+    const released = stepSchema();
+    const composed = stepSchema();
+    composed.properties.other = { type: 'string' };
+    const { problems } = run({
+      released,
+      composed: { alpha: composed, beta: released },
+      entries: above,
+    });
+    assert.ok(problems.some((p) => /covers no current difference/.test(p)));
+  });
+
+  it('is still stale when only a description under it differs', () => {
+    const released = stepSchema();
+    const composed = stepSchema();
+    composed.$defs.step.properties.id.description = 'reworded';
+    const { problems } = run({
+      released,
+      composed: { alpha: composed, beta: released },
+      entries: above,
+    });
+    assert.ok(problems.some((p) => /covers no current difference/.test(p)));
   });
 });
