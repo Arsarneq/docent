@@ -6600,22 +6600,23 @@ fn regression_751_a_paste_key_with_no_value_change_is_its_key_and_no_type() {
     assert_eq!(key_names_of(&events), vec!["v", "a", "v"], "got {events:?}");
 }
 
-/// A paste chosen from a menu worked with keys (Alt+E, then P in Notepad,
-/// DCP-13): the P press goes to the field's control and is taken for a
-/// typing key there, so the field's value change after the paste is one
-/// `type`, also over the same text, and P is no `key`.
+/// Paste chosen in Notepad's Edit menu by Alt+E, then P (DCP-13): the P
+/// press goes to the field's control and is taken for a typing key there,
+/// so the field's value change after the paste is one `type`, also over
+/// the same text, and P is no `key`.
 #[test]
-fn regression_751_a_menu_access_key_in_the_field_is_taken_for_typing() {
+fn regression_751_a_paste_chosen_from_a_menu_with_keys_is_one_type() {
     let (backend, _scene, _queries, controls) =
         MovingFocusBackend::with_controls(save_button_focused(), field_controls(""));
     let harness = WorkerTestHarness::new(backend);
-    let field_holds = |text: &str| {
+    let control_holds = |text: &str| {
         controls.lock().unwrap().own.get_mut(&FIELD).unwrap().text = Some(text.to_string());
     };
 
+    // "alpha one" is written in the field before the menu is worked.
     harness.send_event(in_field(packet_key(1, now_ms(), u16::from(b'x'))));
     thread::sleep(Duration::from_millis(150));
-    field_holds("alpha one");
+    control_holds("alpha one");
     harness.send_event(control_value_change(2, now_ms(), FIELD));
     thread::sleep(Duration::from_millis(150));
 
@@ -6635,10 +6636,7 @@ fn regression_751_a_menu_access_key_in_the_field_is_taken_for_typing() {
         vec!["alpha one", "alpha one"],
         "got {events:?}"
     );
-    assert!(
-        !key_names_of(&events).iter().any(|key| key == "p"),
-        "got {events:?}"
-    );
+    assert_eq!(key_names_of(&events), vec!["e"], "got {events:?}");
 }
 
 /// A program that reports one change twice writes one `type`: the second
