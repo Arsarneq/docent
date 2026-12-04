@@ -18,6 +18,8 @@ import { mock } from 'node:test';
 let storageData = {};
 let sessionData = {};
 let storageListeners = [];
+/** Every chrome.runtime.onMessage listener the adapter registered. */
+const runtimeListeners = [];
 
 function resetStorage() {
   storageData = {};
@@ -90,6 +92,9 @@ globalThis.chrome = {
   runtime: {
     sendMessage: null,
     getURL: (path) => `chrome-extension://fake-id/${path}`,
+    onMessage: {
+      addListener: (fn) => runtimeListeners.push(fn),
+    },
   },
 };
 
@@ -523,6 +528,31 @@ describe('adapter.onSyncStateChange()', () => {
     }
 
     assert.equal(fired, false);
+  });
+});
+
+describe('adapter.onBackgroundSyncEnd()', () => {
+  // Regression: #879 — a background sync cycle ended unseen by an open panel.
+  it('regression_879_fires_on_the_notice_a_background_sync_cycle_sends_and_on_nothing_else', () => {
+    let fired = 0;
+    adapter.onBackgroundSyncEnd(() => {
+      fired += 1;
+    });
+
+    for (const listener of runtimeListeners) listener({ type: 'SYNC_CYCLE_ENDED' }, {});
+    assert.equal(fired, 1);
+
+    for (const listener of runtimeListeners) listener({ type: 'PROJECTS_GET_ALL' }, {});
+    for (const listener of runtimeListeners) listener(undefined, {});
+    assert.equal(fired, 1);
+  });
+
+  it('keeps no reply channel open, so the worker waits on nothing', () => {
+    adapter.onBackgroundSyncEnd(() => {});
+    const replies = runtimeListeners.map((listener) =>
+      listener({ type: 'SYNC_CYCLE_ENDED' }, {}, () => {}),
+    );
+    assert.ok(replies.every((r) => r !== true));
   });
 });
 

@@ -27,6 +27,7 @@
 
 import { describe, it, before, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 import { BACKSTOP_INTERVAL_MS } from '../../shared/sync-scheduler.js';
 import { loadSyncState, getSettings } from '../../shared/sync-store.js';
@@ -42,14 +43,18 @@ const AUTO_SYNC_ALARM = 'docent-auto-sync-backstop';
 // Where the SW's sync cycle reads the endpoint from (adapter-chrome SYNC_URL_KEY).
 const SYNC_URL_KEY = 'docentSyncUrl';
 
-// A minimal composed schema carrying the pinned `docent_format` stamp consts, so
-// the shared `sync()`'s `stampFromSchema()` resolves rather than throwing.
+// A minimal composed schema carrying the real `docent_format` stamp consts, so
+// the shared `sync()`'s `stampFromSchema()` resolves rather than throwing, and a
+// pushed payload passes the worker's generated validator when it is pulled back.
+const STAMP = JSON.parse(
+  readFileSync(new URL('../../shared/session.schema.json', import.meta.url), 'utf8'),
+).$defs.docent_format.properties;
 const SCHEMA = {
   $defs: {
     docent_format: {
       properties: {
-        platform: { const: 'extension' },
-        schema_version: { const: '1.0.0' },
+        platform: { const: STAMP.platform.const },
+        schema_version: { const: STAMP.schema_version.const },
       },
     },
   },
@@ -66,7 +71,10 @@ let messageListener = null;
 const alarmCreateCalls = [];
 const alarmClearCalls = [];
 let fetchCalls = [];
-let sendMessageCalls = 0;
+/** Every message the worker sent by `chrome.runtime.sendMessage`, in order. */
+let sentMessages = [];
+/** A spec's sync server: answers every request but the schema while set. */
+let syncServer = null;
 
 function getFrom(store, keys) {
   const keyArr = Array.isArray(keys) ? keys : [keys];
@@ -95,8 +103,8 @@ globalThis.chrome = {
       }
       return `chrome-extension://test-id/${path}`;
     },
-    sendMessage: async () => {
-      sendMessageCalls += 1;
+    sendMessage: async (message) => {
+      sentMessages.push(message);
       return {};
     },
   },
@@ -168,13 +176,14 @@ function parseUrl(u) {
   }
 }
 
-globalThis.fetch = async (url) => {
+globalThis.fetch = async (url, opts) => {
   const u = String(url);
   fetchCalls.push(u);
   const { pathname } = parseUrl(u);
   if (pathname.endsWith('/session.schema.json')) {
     return { ok: true, status: 200, json: async () => SCHEMA, text: async () => '' };
   }
+  if (syncServer) return syncServer(pathname, opts);
   // The shared sync()'s pull phase fetches the manifest at `${serverUrl}/projects`.
   // An empty manifest means a complete, no-op cycle that still persists SyncState.
   if (pathname === '/projects') {
@@ -270,7 +279,7 @@ describe('extension background Auto-Sync host (service worker)', () => {
 
   beforeEach(() => {
     fetchCalls = [];
-    sendMessageCalls = 0;
+    sentMessages = [];
   });
 
   it('wires chrome.alarms + the shared scheduler in the SW, not a panel-only path', async () => {
@@ -308,7 +317,13 @@ describe('extension background Auto-Sync host (service worker)', () => {
     // The cycle routes through the SHARED sync() — proven by its pull-first
     // manifest fetch against the configured endpoint — not a panel message path.
     await waitFor(() => fetchedManifestFrom('https://sync.test'));
-    assert.equal(sendMessageCalls, 0, 'the SW ran sync() in-process, not via a panel message');
+    // The only message the worker sends is the notice to open panels that the
+    // cycle has ended; the cycle itself runs in-process.
+    assert.deepEqual(
+      sentMessages.filter((m) => m?.type !== 'SYNC_CYCLE_ENDED'),
+      [],
+      'the SW ran sync() in-process, not via a panel message',
+    );
 
     // sync() persisted the resulting SyncState through the SAME chrome-backed
     // store the panel uses; the panel reads it via the shared loadSyncState().
@@ -373,5 +388,106 @@ describe('extension background Auto-Sync host (service worker)', () => {
     );
 
     await setAutoSync(false);
+  });
+
+  // Regression: #879 — a background cycle whose merge drops the active
+  // recording left capture on and no open panel looked again, where a
+  // panel's PROJECTS_SET of the same projects stops capture.
+  it('regression_879_a_cycle_that_drops_the_active_recording_stops_capture_and_tells_the_panels', async () => {
+    const ask = (message) => new Promise((resolve) => messageListener(message, {}, resolve));
+    const stored = new Map();
+    let held = null;
+    syncServer = async (pathname, opts) => {
+      if (held) await held;
+      const reply = (body, status = 200) => ({
+        ok: status < 400,
+        status,
+        json: async () => body,
+        text: async () => JSON.stringify(body),
+      });
+      const id = pathname.match(/^\/projects\/([^/]+)$/)?.[1];
+      if (id && opts?.method === 'PUT') {
+        stored.set(decodeURIComponent(id), JSON.parse(opts.body));
+        return reply({});
+      }
+      if (id) return stored.has(id) ? reply(stored.get(id)) : reply({}, 404);
+      if (pathname === '/projects')
+        return reply(
+          [...stored.values()].map((p) => ({
+            project_id: p.project.project_id,
+            name: p.project.name,
+            last_modified: '2026-01-01T00:00:00.000Z',
+          })),
+        );
+      return reply({});
+    };
+    storageData[SYNC_URL_KEY] = 'https://sync.test';
+    /** One whole cycle, the trigger re-armed first so its cooldown lets it run now. */
+    const cycle = async () => {
+      const blob = storageData[SYNC_STATE_KEY] ?? syncStateBlob(true);
+      for (const autoSync of [false, true]) {
+        const next = {
+          ...blob,
+          settings: {
+            ...blob.settings,
+            autoSync,
+            connectionTest: 'pass',
+            autoAcceptDeletions: true,
+          },
+        };
+        storageData[SYNC_STATE_KEY] = next;
+        const before = alarmCreateCalls.length;
+        for (const fn of storageChangeListeners)
+          fn({ [SYNC_STATE_KEY]: { newValue: next } }, 'local');
+        // Turning it off is a no-op where it is already off, so only the
+        // turn on is waited for.
+        if (autoSync) await waitFor(() => alarmCreateCalls.length > before);
+        else for (let i = 0; i < 5; i++) await tick();
+      }
+      const ended = fetchCalls.length;
+      fireBackstopAlarm();
+      await waitFor(() => fetchCalls.length > ended);
+    };
+    try {
+      const { project } = await ask({ type: 'PROJECT_CREATE', name: 'P' });
+      const { recording } = await ask({
+        type: 'RECORDING_CREATE',
+        project_id: project.project_id,
+        name: 'R',
+      });
+      const ids = { project_id: project.project_id, recording_id: recording.recording_id };
+      await ask({ type: 'RECORDING_STOP', ...ids });
+      // No recording active while the cycles start, so none is locked.
+      await ask({ type: 'PROJECT_OPEN', project_id: project.project_id });
+
+      await cycle(); // pushes P
+      await waitFor(() => stored.size === 1, { tries: 500 });
+      await cycle(); // pulls P back: agreed, so R has a baseline
+      await waitFor(() => storageData[SYNC_STATE_KEY]?.baselines?.[project.project_id], {
+        tries: 500,
+      });
+
+      // Another client deletes R; this cycle is held at its first request
+      // while the person opens R and records in it.
+      for (const payload of stored.values()) payload.recordings = [];
+      let release;
+      held = new Promise((resolve) => (release = resolve));
+      sentMessages = [];
+      await cycle();
+      await ask({ type: 'RECORDING_OPEN', ...ids });
+      await ask({ type: 'RECORDING_START', ...ids });
+      assert.equal(storageData.recording, true, 'recording before the cycle ends');
+      held = null;
+      release();
+
+      await waitFor(() => (storageData.projects ?? [])[0]?.recordings.length === 0, { tries: 500 });
+      assert.equal(storageData.recording, false, 'capture is off once its recording is gone');
+      await waitFor(() => sentMessages.some((m) => m?.type === 'SYNC_CYCLE_ENDED'), {
+        tries: 500,
+      });
+    } finally {
+      syncServer = null;
+      await setAutoSync(false);
+    }
   });
 });
