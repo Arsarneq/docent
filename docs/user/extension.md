@@ -139,7 +139,7 @@ Two Settings toggles, both off by default, let a sync apply safe incoming change
 - **Auto-accept updates** applies an incoming change to a recording you have not changed, when the change only extends that recording (same name and metadata).
 - **Auto-accept deletions** applies a server-side deletion of a recording or project you have not changed. A project whose name and metadata this client and the server have not yet agreed on counts as changed.
 
-Neither toggle ever resolves a conflict. A toggle change takes effect from the next sync. It also covers items already waiting for your review: turn a toggle on and the next sync applies the matching undecided items. The exact rules are in the [Sync Protocol's reconcile phase](../api/sync-protocol.md#reconcile-phase).
+Neither toggle ever resolves a conflict. A change to a recording you have open, or a deletion of the project that holds it, waits until you close the recording. A toggle change takes effect from the next sync. It also covers items already waiting for your review: turn a toggle on and the next sync applies the matching undecided items. The exact rules are in the [Sync Protocol's reconcile phase](../api/sync-protocol.md#reconcile-phase).
 
 ### Manual sync
 

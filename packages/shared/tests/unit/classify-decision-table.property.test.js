@@ -65,11 +65,12 @@ const VALID_KINDS = new Set([
  * @param {string|null} dl - local digest, or null if absent
  * @param {string|null} di - incoming digest, or null if absent
  * @param {string|null} db - baseline digest, or null if none
- * @param {boolean} locked - true when this Unit is a Locked_Recording
+ * @param {boolean} locked - true when this Unit is locked: a Locked_Recording,
+ *   or a project absent on a side whose local copy holds one
  * @returns {string}
  */
 function referenceClassify(dl, di, db, locked) {
-  // a locked recording is excluded from the merge regardless of any
+  // a locked Unit is excluded from the merge regardless of any
   //        other signal (highest precedence).
   if (locked) return 'locked-skipped';
 
@@ -262,10 +263,19 @@ describe('Classification decision table is total and correct', () => {
           seenRefs.add(c.unitRef);
 
           // CORRECT: the decision table applied to the digests classifyProject
-          // reports for this Unit must reproduce the reported kind. A project-
-          // level Unit is never locked; a recording-level Unit is locked iff its
-          // id is in the locked set.
-          const locked = c.recording_id == null ? false : lockedRecordingIds.has(c.recording_id);
+          // reports for this Unit must reproduce the reported kind. A recording-
+          // level Unit is locked iff its id is in the locked set. A project-level
+          // Unit is locked iff a side of the project is absent and the local
+          // copy holds a recording in the locked set; the project's metadata
+          // Unit, emitted with both sides present, is never locked.
+          const sideAbsent = local == null || incoming == null;
+          const holdsLock = (local?.recordings ?? []).some((r) =>
+            lockedRecordingIds.has(r.recording_id),
+          );
+          const locked =
+            c.recording_id == null
+              ? sideAbsent && holdsLock
+              : lockedRecordingIds.has(c.recording_id);
           assert.equal(
             c.kind,
             referenceClassify(c.digestLocal, c.digestIncoming, c.digestBaseline, locked),

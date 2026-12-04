@@ -521,7 +521,10 @@ exclude, they do not merely warn):
   guarantee that uncommitted captured work is never reached by the later
   phases.
 - **Locked recordings** — a recording open in the recording view is _locked_ and
-  excluded from the inbound merge; every other unit still syncs.
+  excluded from the inbound merge. A project deleted on the server while it holds a
+  locked recording is held whole: the deletion is neither applied nor offered
+  while the lock holds, and [SP-13](#push-phase) states what the push does with
+  the project. Every other unit still syncs.
 
 ### Pull phase
 
@@ -611,7 +614,8 @@ Key rules (the headline guarantees; the clauses below state further ones):
   - a deletion of the project on one side is a delete-vs-change conflict (SP-11): the project counts as changed, and it is in the baseline through its recording's entry.
 
 A locked recording is skipped in this phase entirely: its incoming changes are
-neither applied nor offered until it is closed.
+neither applied nor offered until it is closed. SP-7 states how a project that
+holds one is held when the server deletes it.
 
 #### What causes a conflict that must be resolved
 
@@ -810,7 +814,10 @@ being either pushable or deferred-or-locked:
   way: a project-level deferral sends the agreed-or-pulled metadata.
 - A propagated or auto-applied **deletion** is already absent from the assembled
   project, so it is correctly not re-sent — the deletion propagates rather than
-  being resurrected.
+  being resurrected. A project the server deleted that the client keeps because
+  a locked recording holds it (SP-7), or because its delete-vs-change conflict
+  waits (SP-11), is not pushed. When the lock goes, the hold ends and the
+  project is classified like any other.
 
 A project with **nothing to write** is skipped rather than re-sending an
 unchanged payload. "Nothing to write" is decided by **content**: a project is
