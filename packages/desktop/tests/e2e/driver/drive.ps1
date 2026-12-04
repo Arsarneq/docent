@@ -32,6 +32,7 @@ function Write-Log($line) {
 # process's view of the keyboard's toggle state may be out of date.
 $script:held = [System.Collections.ArrayList]::new()
 $script:toggled = @{}
+$script:layouts = [System.Collections.ArrayList]::new()
 function Stop-Run([int]$code) {
   for ($i = $script:held.Count - 1; $i -ge 0; $i--) {
     $k = $script:held[$i]
@@ -53,6 +54,23 @@ function Stop-Run([int]$code) {
     try { Write-Log $said } catch { }
   }
   $script:toggled = @{}
+  # A layout step's window is asked back to the layout it had, where it is
+  # still open, and a layout the run loaded is unloaded, newest first.
+  for ($i = $script:layouts.Count - 1; $i -ge 0; $i--) {
+    $l = $script:layouts[$i]
+    $said = "layout $($l.id) put back"
+    try {
+      if ($l.before -ne [IntPtr]::Zero -and $l.before -ne $l.hkl -and [DriverLayout]::IsWindow($l.hwnd)) {
+        [DriverLayout]::Ask($l.hwnd, $l.before) | Out-Null
+        $deadline = (Get-Date).AddMilliseconds(2000)
+        while ([DriverLayout]::Of($l.hwnd) -ne $l.before -and [DriverLayout]::IsWindow($l.hwnd) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 20 }
+        $said += ", window asked back to 0x$($l.before.ToInt64().ToString('x'))"
+      }
+      if ($l.unload) { $said += ", unloaded: $([DriverLayout]::Unload($l.hkl))" }
+    } catch { $said = "layout $($l.id) not put back: $($_.Exception.Message)" }
+    try { Write-Log $said } catch { }
+  }
+  $script:layouts.Clear()
   exit $code
 }
 
@@ -178,6 +196,32 @@ public static class DriverInput {
     return true;
   }
   public static string Title(IntPtr h) { var s = new StringBuilder(512); GetWindowText(h, s, 512); return s.ToString(); }
+}
+
+// Keyboard layouts: loading one, asking a window's thread to take it, and
+// putting things back (README.md, section Steps file, the layout step).
+public static class DriverLayout {
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr LoadKeyboardLayout(string id, uint flags);
+  [DllImport("user32.dll")] static extern bool UnloadKeyboardLayout(IntPtr hkl);
+  [DllImport("user32.dll")] static extern int GetKeyboardLayoutList(int n, IntPtr[] list);
+  [DllImport("user32.dll")] static extern IntPtr GetKeyboardLayout(uint thread);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+  [DllImport("user32.dll")] public static extern bool IsWindow(IntPtr h);
+  // Loads the layout and says whether the session had it loaded before.
+  public static IntPtr Load(string id, out bool had) {
+    var list = new IntPtr[GetKeyboardLayoutList(0, null)];
+    int n = GetKeyboardLayoutList(list.Length, list);
+    IntPtr hkl = LoadKeyboardLayout(id, 0);
+    had = false;
+    for (int i = 0; i < n; i++) if (list[i] == hkl) had = true;
+    return hkl;
+  }
+  public static bool Unload(IntPtr hkl) { return UnloadKeyboardLayout(hkl); }
+  public static IntPtr Of(IntPtr h) { uint pid; return GetKeyboardLayout(GetWindowThreadProcessId(h, out pid)); }
+  // WM_INPUTLANGCHANGEREQUEST: the window's own thread takes the layout, as
+  // when a person switches the input language with the window in front.
+  public static bool Ask(IntPtr h, IntPtr hkl) { return PostMessage(h, 0x0050, IntPtr.Zero, hkl); }
 }
 
 // Classic Win32 controls and menus, read with Win32 itself, for where .NET's
@@ -494,6 +538,29 @@ foreach ($e in $events) {
       [DriverInput]::Unicode([string]$e.char)
       Write-Log "unicode U+$(([int][char]([string]$e.char)[0]).ToString('X4'))"
       Start-Sleep -Milliseconds $GapMs
+      break
+    }
+    'layout' {
+      # The guard before this step has just checked the foreground window.
+      $h = [DriverInput]::GetForegroundWindow()
+      $before = [DriverLayout]::Of($h)
+      $had = $false
+      $hkl = [DriverLayout]::Load([string]$e.id, [ref]$had)
+      if ($hkl -eq [IntPtr]::Zero) {
+        Write-Log "layout $($e.id) could not be loaded; stopped"
+        Write-Host "input-driver: keyboard layout $($e.id) could not be loaded"
+        Stop-Run 4
+      }
+      [void]$script:layouts.Add([pscustomobject]@{ id = [string]$e.id; hwnd = $h; before = $before; hkl = $hkl; unload = -not $had })
+      [DriverLayout]::Ask($h, $hkl) | Out-Null
+      $deadline = (Get-Date).AddMilliseconds(2000)
+      while ([DriverLayout]::Of($h) -ne $hkl -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 20 }
+      if ([DriverLayout]::Of($h) -ne $hkl) {
+        Write-Log "layout $($e.id) not taken by the window (it has 0x$(([DriverLayout]::Of($h)).ToInt64().ToString('x'))); stopped"
+        Write-Host "input-driver: the window did not take keyboard layout $($e.id)"
+        Stop-Run 4
+      }
+      Write-Log "layout $($e.id) taken (0x$($hkl.ToInt64().ToString('x')), was 0x$($before.ToInt64().ToString('x')))"
       break
     }
     'move' { Move-Pointer $e | Out-Null; break }
