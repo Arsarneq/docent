@@ -4699,6 +4699,10 @@ pub struct WindowsAccessibilityBackend {
     /// very element. `None` during the move into the worker thread, like
     /// `uia`; set, read and dropped (in `cleanup`) on that thread only.
     marked: std::cell::RefCell<Option<IUIAutomationElement>>,
+    /// The element `marked` held before the last `focused_element_marked`,
+    /// kept so `same_as_marked_before` can ask UIA whether the two are one
+    /// element. Kept like `marked`.
+    marked_before: std::cell::RefCell<Option<IUIAutomationElement>>,
 }
 
 impl WindowsAccessibilityBackend {
@@ -4750,6 +4754,7 @@ impl WindowsAccessibilityBackend {
         Self {
             uia: None,
             marked: std::cell::RefCell::new(None),
+            marked_before: std::cell::RefCell::new(None),
         }
     }
 }
@@ -4793,6 +4798,7 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
     fn cleanup(&mut self) {
         // Drop the COM interfaces before uninitialising COM.
         *self.marked.borrow_mut() = None;
+        *self.marked_before.borrow_mut() = None;
         self.uia = None;
         unsafe {
             CoUninitialize();
@@ -4820,7 +4826,8 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
 
     fn focused_element_marked(&self) -> Option<ElementDescription> {
         // Nothing is marked unless this call describes an element.
-        *self.marked.borrow_mut() = None;
+        let before = self.marked.borrow_mut().take();
+        *self.marked_before.borrow_mut() = before;
         let uia = self.uia.as_ref()?;
         let focused = unsafe { uia.GetFocusedElement().ok()? };
         let description = unsafe { uia_element_to_description(uia, &focused)? };
@@ -4835,6 +4842,19 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
         unsafe {
             let focused = uia.GetFocusedElement().ok()?;
             Some(uia.CompareElements(marked, &focused).ok()?.as_bool())
+        }
+    }
+
+    fn same_as_marked_before(&self) -> Option<bool> {
+        let uia = self.uia.as_ref()?;
+        let marked = self.marked.borrow();
+        let before = self.marked_before.borrow();
+        unsafe {
+            Some(
+                uia.CompareElements(marked.as_ref()?, before.as_ref()?)
+                    .ok()?
+                    .as_bool(),
+            )
         }
     }
 
