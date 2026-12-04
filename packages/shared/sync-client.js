@@ -1070,11 +1070,10 @@ function baselineUnitCopy(baseline, recording_id) {
  *   untouched and its local version kept, and named in the returned `unread`
  *   so the push leaves it out.
  *
- * `heldBack` names every project the server has deleted that this cycle keeps
- * locally, whatever keeps it. The push leaves them out this cycle
- * (sync-protocol SP-13). Once a lock that held one is gone, the project is
- * classified like any other. `declined` names the units whose pulled version is one the person
- * declined (SP-18); the push assembly treats them as deferred.
+ * `heldBack` names every project this cycle classifies as absent on the
+ * server without applying the deletion; the push leaves them out this cycle
+ * (sync-protocol SP-13). `declined` names the units whose pulled version is
+ * one the person declined (SP-18); the push assembly treats them as deferred.
  *
  * @returns {{ mergedProjects: object[], review: import('./sync-types.js').UnitRef[], conflicts: import('./sync-types.js').UnitRef[], autoAppliedUpdates: import('./sync-types.js').UnitRef[], autoAppliedDeletions: import('./sync-types.js').UnitRef[], heldBack: Set<string>, unread: Set<string>, declined: Set<string> }}
  */
@@ -1400,10 +1399,11 @@ function applyAutomaticOutcomes(
       }
     }
 
-    // A project the server deleted (absent from the pull, with a project-level
-    // outcome) is not pushed back by this cycle (SP-13): whatever kept it here
-    // (a lock, a conflict, a review or a declined deletion). One whose deletion
-    // was applied is no longer in the merged list, so naming it here is moot.
+    // A project this cycle classifies as absent on the server (a project-level
+    // outcome with nothing incoming) is not pushed by this cycle (SP-13). One
+    // whose deletion was applied is no longer in the merged list, so naming it
+    // here is moot; one the person kept by resolving its deletion has no
+    // baseline, so it is not classified this way and is pushed as local work.
     if (incoming == null && classifications.some((c) => c.recording_id == null)) {
       heldBack.add(project_id);
     }

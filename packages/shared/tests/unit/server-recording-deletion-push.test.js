@@ -223,6 +223,25 @@ describe('a recording the server deleted, in a project the server kept', () => {
     assert.deepEqual(pushes, []);
   });
 
+  it('regression_917_an_edit_after_declining_its_deletion_is_a_conflict_and_is_not_pushed', async () => {
+    installServerWithoutTheDeletedRecording();
+    const store = agreedStore(false);
+    const first = await cycle([structuredClone(PROJECT)], store);
+    const state = store.getState();
+    const unitRef = `${PROJECT_ID}:${DELETED_ID}`;
+    const declined = declineReview(state, first.projects, unitRef);
+    assert.equal(declined.ok, true, 'the deletion is declined');
+    await store.save(state);
+    const local = structuredClone(declined.projects);
+    local[0].recordings.find((r) => r.recording_id === DELETED_ID).name =
+      'Edited after the decline';
+    const { result } = await cycle(local, store);
+
+    assert.deepEqual(result.conflicts, [unitRef], 'the deletion meets the edit: a conflict');
+    assert.deepEqual(serverRecordingIds(), [KEPT_ID], 'the server keeps the deletion');
+    assert.deepEqual(pushes, [], 'nothing is pushed until the person chooses');
+  });
+
   it('regression_917_a_push_for_other_local_work_leaves_it_out_while_its_deletion_waits', async () => {
     installServerWithoutTheDeletedRecording();
     const store = agreedStore(false);

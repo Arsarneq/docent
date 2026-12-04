@@ -525,8 +525,9 @@ exclude, they do not merely warn):
 - **Locked recordings** — a recording open in the recording view is _locked_ and
   excluded from the inbound merge. A project deleted on the server while it holds a
   locked recording is held whole: the deletion is neither applied nor offered
-  while the lock holds, and [SP-13](#push-phase) states what the push does with
-  the project. Every other unit still syncs.
+  while the lock holds, once the lock is gone the project is classified like any
+  other, and [SP-13](#push-phase) states what the push does with it. Every other
+  unit still syncs.
 
 ### Pull phase
 
@@ -843,10 +844,10 @@ being either pushable or deferred-or-locked:
 
 - A propagated or auto-applied **deletion** is already absent from the assembled
   project, so it is correctly not re-sent — the deletion propagates rather than
-  being resurrected. A project the server deleted that the reconcile phase keeps
-  here, whatever keeps it, is not pushed in that cycle. A lock is one such hold
-  (SP-7); when the lock goes, the hold ends and the project is classified like
-  any other.
+  being resurrected. A project the server deleted is not pushed in a cycle that
+  classifies it as absent on the server and does not apply the deletion. A
+  project the user kept by resolving its deletion is no longer classified that
+  way, and is pushed as local work (SP-16).
 
 A project with **nothing to write** is skipped rather than re-sending an
 unchanged payload. "Nothing to write" is decided by **content**: a project is
