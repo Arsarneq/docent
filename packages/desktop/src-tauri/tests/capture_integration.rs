@@ -868,6 +868,90 @@ mod side_effects {
 
     #[test]
     #[serial]
+    fn value_change_after_a_click_with_no_key_should_not_be_captured() {
+        // A value change that follows a mouse click, with no key pressed, is
+        // not captured: a value change counts only behind keyboard input
+        // (DCP-7), so a paste chosen from a menu with the mouse leaves the
+        // clicks and no `type` (DCP-13).
+        use docent_desktop_lib::capture::win32_bindings::{GetWindowRect, RECT};
+
+        let (tx, rx) = mpsc::channel::<ActionEvent>();
+        let mut capture = WindowsCapture::new();
+        capture.set_excluded_pid(None);
+        capture.start(tx).expect("Failed to start capture");
+        thread::sleep(Duration::from_millis(200));
+
+        // An edit field in front, as the field a menu pastes into.
+        let hwnd = unsafe {
+            let title_wide: Vec<u16> = "Click Paste Test\0".encode_utf16().collect();
+            crate::expect_hwnd(
+                CreateWindowExW(
+                    0,
+                    w!("EDIT"),
+                    windows_core::PCWSTR(title_wide.as_ptr()),
+                    (WS_OVERLAPPEDWINDOW | WS_VISIBLE) as u32,
+                    200,
+                    200,
+                    400,
+                    200,
+                    None,
+                    None,
+                    None,
+                    Some(ptr::null()),
+                ),
+                "Failed to create edit window",
+            )
+        };
+        unsafe {
+            let _ = SetForegroundWindow(hwnd);
+        }
+        thread::sleep(Duration::from_millis(200));
+
+        // A real click in the field, and no key.
+        let mut rect = RECT::default();
+        unsafe {
+            GetWindowRect(hwnd, &mut rect).unwrap();
+        }
+        let mut enigo = Enigo::new(&Settings::default()).unwrap();
+        enigo
+            .move_mouse(
+                (rect.left + rect.right) / 2,
+                (rect.top + rect.bottom) / 2,
+                Coordinate::Abs,
+            )
+            .unwrap();
+        thread::sleep(Duration::from_millis(50));
+        enigo.button(enigo::Button::Left, Direction::Click).unwrap();
+        thread::sleep(Duration::from_millis(100));
+
+        // The field's text changes right after the click, as a paste chosen
+        // from a menu changes it.
+        unsafe {
+            SetWindowTextW(hwnd, w!("pasted after a click")).unwrap();
+        }
+        thread::sleep(Duration::from_millis(800));
+
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+        thread::sleep(Duration::from_millis(300));
+
+        capture.stop().expect("Failed to stop capture");
+        let events: Vec<_> = rx.try_iter().collect();
+
+        for t in types(&events) {
+            if let ActionPayload::Type { value, .. } = &t.payload {
+                assert!(
+                    !value.contains("pasted after a click"),
+                    "A value change after a click with no key should not be captured, but got: '{}'",
+                    value
+                );
+            }
+        }
+    }
+
+    #[test]
+    #[serial]
     fn timer_value_updates_should_not_be_captured() {
         // When a timer updates a control's value repeatedly,
         // none of those updates should be captured.

@@ -6600,6 +6600,47 @@ fn regression_751_a_paste_key_with_no_value_change_is_its_key_and_no_type() {
     assert_eq!(key_names_of(&events), vec!["v", "a", "v"], "got {events:?}");
 }
 
+/// A paste chosen from a menu worked with keys (Alt+E, then P in Notepad,
+/// DCP-13): the P press goes to the field's control and is taken for a
+/// typing key there, so the field's value change after the paste is one
+/// `type`, also over the same text, and P is no `key`.
+#[test]
+fn regression_751_a_menu_access_key_in_the_field_is_taken_for_typing() {
+    let (backend, _scene, _queries, controls) =
+        MovingFocusBackend::with_controls(save_button_focused(), field_controls(""));
+    let harness = WorkerTestHarness::new(backend);
+    let field_holds = |text: &str| {
+        controls.lock().unwrap().own.get_mut(&FIELD).unwrap().text = Some(text.to_string());
+    };
+
+    harness.send_event(in_field(packet_key(1, now_ms(), u16::from(b'x'))));
+    thread::sleep(Duration::from_millis(150));
+    field_holds("alpha one");
+    harness.send_event(control_value_change(2, now_ms(), FIELD));
+    thread::sleep(Duration::from_millis(150));
+
+    let mut alt_e = in_field(layout_key(3, now_ms(), 0x45));
+    alt_e.modifiers = (false, false, true, false);
+    harness.send_event(alt_e);
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(in_field(layout_key(4, now_ms(), 0x50)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(control_value_change(5, now_ms(), FIELD));
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+
+    assert_eq!(
+        type_values_of(&events),
+        vec!["alpha one", "alpha one"],
+        "got {events:?}"
+    );
+    assert!(
+        !key_names_of(&events).iter().any(|key| key == "p"),
+        "got {events:?}"
+    );
+}
+
 /// A program that reports one change twice writes one `type`: the second
 /// report repeats the field's value and no key was typed for it.
 #[test]
