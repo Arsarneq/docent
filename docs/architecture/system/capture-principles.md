@@ -193,17 +193,19 @@ A context that materializes with no user action behind it (a notification window
 
 **CP-11.** Capture the action — mask the sensitive value. Docent records that
 the user typed into a field, but when the field is sensitive (a password, or a
-field the shared sensitivity detection recognises — a card number, a
-social-security or tax id, or a secret, for example) the value MUST be redacted
+field the shared sensitivity detection recognizes, such as a card number, a
+social-security or tax id, or a secret) the value MUST be redacted
 at capture time,
 the element's `text` nulled, and the element flagged `redacted`; the action
-stays in the stream, the secret MUST NOT enter it. Detection is a **single
+stays in the stream, the value MUST NOT enter it. Detection is a **single
 shared implementation** used by both
 platforms, applied to the field description each platform captures (ECP-9
 and DCP-11 name the inputs), so each platform masks the fields its own
 description reveals; the platforms differ in those inputs, in the native
 signal each reads for password fields, and in where its capture path applies
 the shared detection.
+
+Text the application shows ([Session Format: Shown text](../../technical/session-format.md#shown-text)) is recorded as shown, even where it repeats a value typed into a masked field. The one exception is what the masking above, with the value-derived candidates of [locator-resolution §LR-24](../../technical/locator-resolution.md#value-derived-strategies), covers on an element the shared detection or the platform's password signal flags: beyond those signals nothing open to the capture layer marks shown text as a secret, and masking by what a text says would mask text that is no secret (CP-12).
 
 **CP-12.** Detection MUST be conservative — over-masking a legitimate field
 would degrade the captured workflow — so only strong signals trigger masking.

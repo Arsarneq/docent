@@ -232,6 +232,8 @@ pub fn map_element(props: &NativeElementProperties) -> ElementDescription {
         described_after_ms: None,
         value,
         place_in_window: place_in_window(props),
+        // Set by the typing worker, which asks the platform (FieldIdentity).
+        identity: Default::default(),
     }
 }
 
