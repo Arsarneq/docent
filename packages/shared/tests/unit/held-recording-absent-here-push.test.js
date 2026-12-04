@@ -153,9 +153,9 @@ function assertServerKeepsTheHeldRecording(when) {
   );
 }
 
-// Regression: #NNNN — a push for other local work deleted a recording held in a conflict on the server.
+// Regression: #922 — a push for other local work deleted a recording held in a conflict on the server.
 describe('a recording deleted here that the server changed', () => {
-  it('regression_NNNN_a_push_for_other_local_work_keeps_it_on_the_server_while_its_conflict_waits', async () => {
+  it('regression_922_a_push_for_other_local_work_keeps_it_on_the_server_while_its_conflict_waits', async () => {
     installServerWithAChangedRecording();
     const store = agreedStore();
     const first = await cycle(deleteHeldAndEditOther([structuredClone(PROJECT)]), store);
@@ -172,7 +172,7 @@ describe('a recording deleted here that the server changed', () => {
     assertServerKeepsTheHeldRecording('second sync');
   });
 
-  it('regression_NNNN_a_push_for_other_local_work_keeps_it_on_the_server_after_its_change_was_declined', async () => {
+  it('regression_922_a_push_for_other_local_work_keeps_it_on_the_server_after_its_change_was_declined', async () => {
     installServerWithAChangedRecording();
     const store = agreedStore();
     const offered = await cycle([structuredClone(PROJECT)], store);
