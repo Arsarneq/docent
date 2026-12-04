@@ -207,7 +207,9 @@ const arbStep = fc.record({
  *     `changed-incoming` / `diverged` / `brand-new` relationships hold no matter
  *     what steps fast-check draws.
  *
- * `kind` selects which eligibility path the closed lock must re-open.
+ * `kind` selects which eligibility path the closed lock must re-open. In
+ * `project-deleted` the server has deleted the whole project, so the target is
+ * locked through the project that holds it.
  */
 const arbScenario = fc
   .record({
@@ -225,7 +227,7 @@ const arbScenario = fc
     targetCreatedAt: arbIso,
     targetSteps: fc.array(arbStep, { maxLength: 3 }),
 
-    kind: fc.constantFrom('changed-incoming', 'diverged', 'brand-new'),
+    kind: fc.constantFrom('changed-incoming', 'diverged', 'brand-new', 'project-deleted'),
   })
   .filter((s) => s.targetId !== s.siblingId);
 
@@ -282,6 +284,14 @@ function materialize(s) {
     serverRecs = [sibling, targetServer];
     expectedLocalTarget = recordingProjection(targetLocal);
     expectedIncomingTarget = recordingProjection(targetServer);
+  } else if (s.kind === 'project-deleted') {
+    // local == baseline; the server deleted the whole project → the deletion
+    // is offered as a Review once nothing in the project is locked.
+    localRecs = [sibling, targetAgreed];
+    baselineRecs = [sibling, targetAgreed];
+    serverRecs = null;
+    expectedLocalTarget = recordingProjection(targetAgreed);
+    expectedIncomingTarget = null;
   } else {
     // brand-new: target absent locally AND absent from the baseline; present
     // only on the server → auto-added as a sibling once eligible.
@@ -294,13 +304,15 @@ function materialize(s) {
 
   const localProject = { ...meta, recordings: localRecs };
   const agreedProject = { ...meta, recordings: baselineRecs };
-  const serverProject = { ...meta, recordings: serverRecs };
+  const serverProject = serverRecs ? { ...meta, recordings: serverRecs } : null;
 
   const seed = createEmptySyncState();
   advanceBaseline(seed, s.projectId, projectProjection(agreedProject));
 
-  const manifest = [{ project_id: s.projectId, name: s.projectName }];
-  const payloadById = new Map([[s.projectId, buildPayload(serverProject)]]);
+  const manifest = serverProject ? [{ project_id: s.projectId, name: s.projectName }] : [];
+  const payloadById = serverProject
+    ? new Map([[s.projectId, buildPayload(serverProject)]])
+    : new Map();
 
   return {
     kind: s.kind,
@@ -366,6 +378,12 @@ describe('Closing a lock makes the recording eligible next cycle (lock/unlock ro
 
         const c1Project = c1.projects.find((p) => p.project_id === m.projectId);
         assert.ok(c1Project, 'cycle 1: the project is still present');
+        // Nor is the project's own deletion offered while it holds the lock.
+        assert.ok(
+          !c1.result.review.includes(m.projectId),
+          'cycle 1: the deletion of a project holding the lock is not offered',
+        );
+        assert.equal(getItem(state1, m.projectId), null, 'cycle 1: no item for the project');
 
         if (m.kind === 'brand-new') {
           // Locked ⇒ NOT auto-added, and absent from the baseline.
@@ -428,6 +446,20 @@ describe('Closing a lock makes the recording eligible next cycle (lock/unlock ro
             m.expectedIncomingTarget,
             'the Review retains the incoming server version',
           );
+          assert.deepEqual(
+            findRec(c2Project, m.targetId),
+            m.expectedLocalTarget,
+            'cycle 2: local copy is still unchanged (Review never auto-applies)',
+          );
+        } else if (m.kind === 'project-deleted') {
+          // Now eligible ⇒ the server's deletion of the project is offered as a
+          // Review; the project and its recordings stay until it is accepted.
+          assert.ok(
+            c2.result.review.includes(m.projectId),
+            'cycle 2: the deletion of the project, no longer locked, is offered',
+          );
+          const item = getItem(state2, m.projectId);
+          assert.ok(item && item.kind === 'review', 'a Review item is recorded for the project');
           assert.deepEqual(
             findRec(c2Project, m.targetId),
             m.expectedLocalTarget,

@@ -239,7 +239,10 @@ function makeClassification(
  *   - A side is absent (deletion or brand-new project) ⇒ a single project-level
  *     classification from the decision table. No sub-units are
  *     emitted: a brand-new project carries its recordings with it and a deleted
- *     project removes them. A project present only locally with no baseline is
+ *     project removes them. Where the local copy holds a locked recording, that
+ *     project-level Unit is locked too (`locked-skipped`): the deletion would
+ *     remove the open recording, so it is neither applied nor offered while the
+ *     lock holds. A project present only locally with no baseline is
  *     purely local-new work and yields NO classification (it is just pushed).
  *   - Project present on both sides but differing ⇒ a project-metadata Unit
  *     (emitted only when the metadata itself changed, so an unchanged project is
@@ -298,13 +301,16 @@ export function classifyProject(local, incoming, baseline, lockedRecordingIds) {
   // ── (2) Whole-project lifecycle when a side is absent ───────────────────────
   // A project absent on one side is a brand-new project (no baseline) or a
   // deliberate deletion (present in the baseline) — handled at whole-project
-  // granularity. A project present only locally with no baseline is
+  // granularity. The Unit is locked when the local copy holds a locked
+  // recording, since the project's whole lifecycle carries that recording with
+  // it. A project present only locally with no baseline is
   // local-new work with nothing inbound to reconcile, so it yields nothing.
   if (!localPresent || !incomingPresent) {
     if (incomingPresent || hasBaseline) {
       const dl = localPresent ? digestProject(local) : null;
       const di = incomingPresent ? digestProject(incoming) : null;
-      const kind = classifyUnit(dl, di, baselineDigest, false);
+      const holdsLock = (local?.recordings ?? []).some((r) => r && locked.has(r.recording_id));
+      const kind = classifyUnit(dl, di, baselineDigest, holdsLock);
       results.push(makeClassification(project_id, null, kind, dl, di, baselineDigest));
     }
     return results;

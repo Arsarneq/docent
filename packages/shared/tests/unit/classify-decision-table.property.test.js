@@ -262,10 +262,19 @@ describe('Classification decision table is total and correct', () => {
           seenRefs.add(c.unitRef);
 
           // CORRECT: the decision table applied to the digests classifyProject
-          // reports for this Unit must reproduce the reported kind. A project-
-          // level Unit is never locked; a recording-level Unit is locked iff its
-          // id is in the locked set.
-          const locked = c.recording_id == null ? false : lockedRecordingIds.has(c.recording_id);
+          // reports for this Unit must reproduce the reported kind. A recording-
+          // level Unit is locked iff its id is in the locked set. A project-level
+          // Unit is locked iff a side of the project is absent and the local
+          // copy holds a recording in the locked set; the project's metadata
+          // Unit, emitted with both sides present, is never locked.
+          const sideAbsent = local == null || incoming == null;
+          const holdsLock = (local?.recordings ?? []).some((r) =>
+            lockedRecordingIds.has(r.recording_id),
+          );
+          const locked =
+            c.recording_id == null
+              ? sideAbsent && holdsLock
+              : lockedRecordingIds.has(c.recording_id);
           assert.equal(
             c.kind,
             referenceClassify(c.digestLocal, c.digestIncoming, c.digestBaseline, locked),

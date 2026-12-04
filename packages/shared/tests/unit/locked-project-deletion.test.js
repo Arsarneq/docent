@@ -122,11 +122,12 @@ function cycle(projects, store, locked) {
   );
 }
 
+// Regression: #914 — a server deletion of a project holding the open recording was offered or applied.
 describe('a server deletion of a project that holds a locked recording', () => {
   for (const autoAcceptDeletions of [false, true]) {
     const toggle = autoAcceptDeletions ? 'on' : 'off';
 
-    it(`regression_NNN_is_neither_applied_nor_offered_while_the_lock_holds_auto_accept_${toggle}`, async () => {
+    it(`regression_914_is_neither_applied_nor_offered_while_the_lock_holds_auto_accept_${toggle}`, async () => {
       installEmptyServer();
       const store = agreedStore(autoAcceptDeletions);
 
@@ -148,7 +149,7 @@ describe('a server deletion of a project that holds a locked recording', () => {
       assert.deepEqual(pushes, [], 'nothing pushed, so the server keeps the deletion');
     });
 
-    it(`regression_NNN_is_classified_again_once_the_lock_is_gone_auto_accept_${toggle}`, async () => {
+    it(`regression_914_is_classified_again_once_the_lock_is_gone_auto_accept_${toggle}`, async () => {
       installEmptyServer();
       const store = agreedStore(autoAcceptDeletions);
       const held = await cycle([structuredClone(PROJECT)], store, [LOCKED_ID]);
