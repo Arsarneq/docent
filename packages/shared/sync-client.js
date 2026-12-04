@@ -570,6 +570,13 @@ export async function pushProjects(
  * reported (mismatches in `mismatched`, other failures in `errors`); the rest
  * of the pull continues.
  *
+ * `unread` names every project whose manifest entry the pull reads but whose
+ * payload it did not accept, and `manifestComplete` is true only when the manifest was read as a
+ * list whose every entry the pull reads, so that it names every project the
+ * server holds. Neither an unread project nor one absent from an incomplete
+ * manifest is one the server deleted (sync-protocol SP-8), so reconcile leaves
+ * those projects unclassified.
+ *
  * @param {string} serverUrl - base URL of the sync server
  * @param {string|null} apiKey - Bearer token, or null for unauthenticated
  * @param {(data: unknown) => boolean & { errors?: object[] }} validator -
@@ -577,12 +584,22 @@ export async function pushProjects(
  *   projection (see {@link envelopeProjection}; sync-protocol SP-5)
  * @param {{ platform: string, schema_version: string }} localStamp -
  *   this client's expected stamp (from stampFromSchema of its own schema)
- * @returns {Promise<{projects: object[], errors: SyncError[], mismatched: SyncError[], halted: boolean}>}
+ * @returns {Promise<{projects: object[], errors: SyncError[], mismatched: SyncError[], halted: boolean, unread: string[], manifestComplete: boolean}>}
  */
 export async function pullProjects(serverUrl, apiKey, validator, localStamp) {
   const projects = [];
   const errors = [];
   const mismatched = [];
+  // Every id the pull reads from the manifest, and whether the manifest names
+  // every project the server holds: reconcile must not read a project as deleted when the manifest
+  // listed it but the pull did not accept it, or when the manifest is not
+  // complete enough to say.
+  const listed = [];
+  let manifestComplete = false;
+  const unread = () => {
+    const accepted = new Set(projects.map((p) => p.project_id));
+    return listed.filter((id) => !accepted.has(id));
+  };
   const headers = buildHeaders(apiKey);
 
   // Fetch manifest
@@ -606,7 +623,7 @@ export async function pullProjects(serverUrl, apiKey, validator, localStamp) {
       null,
     );
     errors.push(syncErr);
-    return { projects, errors, mismatched, halted: false };
+    return { projects, errors, mismatched, halted: false, unread: unread(), manifestComplete };
   }
 
   if (isAuthError(manifestResponse.status)) {
@@ -616,7 +633,7 @@ export async function pullProjects(serverUrl, apiKey, validator, localStamp) {
       null,
     );
     errors.push(syncErr);
-    return { projects, errors, mismatched, halted: true };
+    return { projects, errors, mismatched, halted: true, unread: unread(), manifestComplete };
   }
 
   if (!manifestResponse.ok) {
@@ -626,10 +643,26 @@ export async function pullProjects(serverUrl, apiKey, validator, localStamp) {
       null,
     );
     errors.push(syncErr);
-    return { projects, errors, mismatched, halted: false };
+    return { projects, errors, mismatched, halted: false, unread: unread(), manifestComplete };
   }
 
-  const manifest = await manifestResponse.json();
+  // The manifest says which projects exist only when it is a list whose every
+  // entry the pull reads. An entry it skips for its id could be any project:
+  // the entries it reads are still fetched, but no project's absence from the
+  // manifest says the server deleted it. One predicate decides both.
+  const readsEntry = (entry) =>
+    Boolean(entry) && typeof entry === 'object' && isValidUuidv7(entry.project_id);
+  let manifest;
+  try {
+    manifest = await manifestResponse.json();
+  } catch {
+    manifest = null;
+  }
+  if (!Array.isArray(manifest)) {
+    errors.push(new SyncError('The project manifest could not be read', null, null));
+    return { projects, errors, mismatched, halted: false, unread: unread(), manifestComplete };
+  }
+  manifestComplete = manifest.every(readsEntry);
 
   // Fetch each project by id
   for (const entry of manifest) {
@@ -637,12 +670,13 @@ export async function pullProjects(serverUrl, apiKey, validator, localStamp) {
     // before interpolating it into the request path — a malformed or hostile
     // id must not be able to reshape the authenticated request URL (the Bearer
     // token rides along).
-    if (!entry || typeof entry !== 'object' || !isValidUuidv7(entry.project_id)) {
+    if (!readsEntry(entry)) {
       errors.push(
         new SyncError(`Skipped manifest entry with invalid project_id`, null, entry?.name ?? null),
       );
       continue;
     }
+    listed.push(entry.project_id);
     const url = `${serverUrl}/projects/${encodeURIComponent(entry.project_id)}`;
 
     let response;
@@ -673,7 +707,7 @@ export async function pullProjects(serverUrl, apiKey, validator, localStamp) {
         entry.name,
       );
       errors.push(syncErr);
-      return { projects, errors, mismatched, halted: true };
+      return { projects, errors, mismatched, halted: true, unread: unread(), manifestComplete };
     }
 
     if (!response.ok) {
@@ -686,7 +720,15 @@ export async function pullProjects(serverUrl, apiKey, validator, localStamp) {
       continue;
     }
 
-    const payload = await response.json();
+    let payload;
+    try {
+      payload = await response.json();
+    } catch (err) {
+      errors.push(
+        new SyncError(`Could not read project "${entry.name}": ${err.message}`, null, entry.name),
+      );
+      continue;
+    }
 
     // Project onto the known envelope fields BEFORE the checks below, so an
     // unrecognized top-level field is dropped rather than failing the whole
@@ -747,7 +789,7 @@ export async function pullProjects(serverUrl, apiKey, validator, localStamp) {
     projects.push(project);
   }
 
-  return { projects, errors, mismatched, halted: false };
+  return { projects, errors, mismatched, halted: false, unread: unread(), manifestComplete };
 }
 
 // ─── Graded detection — automatic outcomes ───────────
@@ -997,15 +1039,29 @@ function baselineUnitCopy(baseline, recording_id) {
  * @param {object[]} localProjects - the local projects (never mutated)
  * @param {object[]} pulledProjects - the accepted pulled projects (incoming side)
  * @param {Set<string>} lockedRecordingIds - Locked_Recording ids to exclude
+ * @param {{ manifestComplete: boolean, unread: string[] }} pullCoverage - what the
+ *   pull could say: whether the manifest names every project the server
+ *   holds, and the projects whose entry it read but did not accept. A project absent
+ *   from `pulledProjects` for either reason is not one the server deleted
+ *   (sync-protocol SP-8): it is left unclassified, its whole sync state
+ *   untouched and its local version kept, and named in the returned `unread`
+ *   so the push leaves it out.
+ *
  * `heldBack` names the projects the server has deleted that this cycle keeps
  * locally without the person deciding: a project held whole by a lock, and a
  * project whose deletion meets a local change (a delete-vs-change conflict).
  * The push leaves them out this cycle (sync-protocol SP-13). Once the lock is
  * gone, the project is classified like any other.
  *
- * @returns {{ mergedProjects: object[], review: import('./sync-types.js').UnitRef[], conflicts: import('./sync-types.js').UnitRef[], autoAppliedUpdates: import('./sync-types.js').UnitRef[], autoAppliedDeletions: import('./sync-types.js').UnitRef[], heldBack: Set<string> }}
+ * @returns {{ mergedProjects: object[], review: import('./sync-types.js').UnitRef[], conflicts: import('./sync-types.js').UnitRef[], autoAppliedUpdates: import('./sync-types.js').UnitRef[], autoAppliedDeletions: import('./sync-types.js').UnitRef[], heldBack: Set<string>, unread: Set<string> }}
  */
-function applyAutomaticOutcomes(state, localProjects, pulledProjects, lockedRecordingIds) {
+function applyAutomaticOutcomes(
+  state,
+  localProjects,
+  pulledProjects,
+  lockedRecordingIds,
+  pullCoverage,
+) {
   // Deferral sets returned to the orchestrator so the SyncResult counts reflect
   // the Review-and-Accept and Conflict records produced this cycle.
   const review = [];
@@ -1015,6 +1071,9 @@ function applyAutomaticOutcomes(state, localProjects, pulledProjects, lockedReco
   const autoAppliedDeletions = [];
   // Projects deleted on the server and kept here without a decision; never pushed.
   const heldBack = new Set();
+  // Projects the pull did not read this cycle; left unclassified, never pushed.
+  const unread = new Set();
+  const listedButUnread = new Set(pullCoverage.unread);
 
   // The ORCHESTRATOR reads the client-local reconciliation-policy settings here
   // and applies the policy; the classifier stayed settings-independent.
@@ -1082,6 +1141,13 @@ function applyAutomaticOutcomes(state, localProjects, pulledProjects, lockedReco
     const local = localById.get(project_id) ?? null;
     const incoming = incomingById.get(project_id) ?? null;
     const baseline = getBaseline(state, project_id);
+
+    // Absent from the pull without the server saying it is gone: no complete
+    // manifest to say so, or listed but not accepted. Nothing is compared.
+    if (incoming == null && (!pullCoverage.manifestComplete || listedButUnread.has(project_id))) {
+      unread.add(project_id);
+      continue;
+    }
 
     const classifications = classifyProject(local, incoming, baseline, lockedRecordingIds);
 
@@ -1311,7 +1377,15 @@ function applyAutomaticOutcomes(state, localProjects, pulledProjects, lockedReco
   }
 
   const mergedProjects = order.map((id) => mergedById.get(id));
-  return { mergedProjects, review, conflicts, autoAppliedUpdates, autoAppliedDeletions, heldBack };
+  return {
+    mergedProjects,
+    review,
+    conflicts,
+    autoAppliedUpdates,
+    autoAppliedDeletions,
+    heldBack,
+    unread,
+  };
 }
 
 /**
@@ -1483,9 +1557,12 @@ export async function sync(serverUrl, apiKey, localProjects, schema, validator, 
   //     The store is touched ONLY here, after a successful pull and before any
   //     push, so an auth halt on the pull returns before this point and
   //     preserves all existing baselines/conflicts/reviews.
-  //     Stamp-incompatible (`mismatched`) and schema-invalid (`errors`) projects
-  //     never reach `pullResult.projects`, so they are never snapshotted,
-  //     classified, or turned into conflicts.
+  //     A project the pull did not accept never reaches `pullResult.projects`,
+  //     so it is never snapshotted; reconcile is told which listed projects
+  //     those are, and whether the manifest names every project the server
+  //     holds, so it leaves them, and any project absent from an incomplete
+  //     manifest, unclassified instead of reading their absence as a server
+  //     deletion (SP-8).
   const pulled = pullResult.projects.map((p) => p.project_id);
 
   let mergedProjects;
@@ -1535,13 +1612,14 @@ export async function sync(serverUrl, apiKey, localProjects, schema, validator, 
         localProjects,
         pullResult.projects,
         lockedRecordingIds,
+        pullResult,
       );
       mergedProjects = outcome.mergedProjects;
       review = outcome.review;
       conflicts = outcome.conflicts;
       autoAppliedUpdates = outcome.autoAppliedUpdates;
       autoAppliedDeletions = outcome.autoAppliedDeletions;
-      const { heldBack } = outcome;
+      const { heldBack, unread } = outcome;
       // 3c. Persist ONLY on success. Reached only when detection completed
       // without a throw, so the store transitions atomically from its prior
       // state to the fully-reconciled state — never a partial write.
@@ -1572,8 +1650,9 @@ export async function sync(serverUrl, apiKey, localProjects, schema, validator, 
         // Skip a project that was auto-added from the server (nothing local to
         // send) or whose assembly is a pure agreed-or-pulled re-send.
         if (!localProjectIds.has(project.project_id) || !assembly.writeNeeded) continue;
-        // A project the server deleted and this cycle kept without a decision.
-        if (heldBack.has(project.project_id)) continue;
+        // A project the server deleted and this cycle kept without a decision,
+        // or one the pull did not read: neither is pushed this cycle.
+        if (heldBack.has(project.project_id) || unread.has(project.project_id)) continue;
         assemblyByProjectId.set(project.project_id, {
           projectMeta: assembly.projectMeta,
           recordings: assembly.recordings,

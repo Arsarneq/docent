@@ -496,7 +496,9 @@ to the server; the reference server's own split is in
 [its README](../../reference-implementations/sync-server/README.md#optional-bearer-authentication)). A halt on the pull returns before any
 reconcile or push runs, so all baselines, conflicts, and review items are
 preserved exactly as they were. All other error codes are non-fatal — the client
-skips the failing project and continues with the rest. What each halt leaves
+skips the failing project and continues with the rest. What a skipped project,
+a `404` included, and a failed manifest read mean for the rest of the cycle is
+[SP-8](#pull-phase)'s. What each halt leaves
 behind, by phase, is specified in
 [Cycle atomicity and halt outcomes](#cycle-atomicity-and-halt-outcomes).
 
@@ -542,7 +544,22 @@ exclude, they do not merely warn):
      ([SP-5](#full_project_payload)) MUST validate against the client's platform
      schema. A payload whose projection fails that check is skipped and reported
      as an error (never as a conflict).
-   - Both checks are per-project: one skipped project does not abort the pull.
+   - Each check, like each project's own read, is per-project. A project the
+     manifest lists but the pull does not accept, for any reason short of a
+     halt (a `404` included; [Response Codes](#response-codes) separates the
+     responses that skip a project from those that halt the sync), is not read
+     as deleted on the server and is not classified in that cycle. Neither is
+     any project absent from a manifest that does not name every project. Such
+     a project's sync state (the set
+     [SP-19](#cycle-atomicity-and-halt-outcomes) names) stays as it was, and the
+     next cycle that reads it classifies it as usual. A manifest does not name
+     every project when:
+     - its request fails;
+     - its body is not a list;
+     - it holds an entry the pull skips for its id. The entries the pull reads
+       are read as usual. While the server keeps listing such an entry, no
+       project absent from its list is read as deleted or pushed; that loses
+       nothing, and each sync reports the skipped entry.
 4. Each accepted payload is landed into a retained **snapshot** rather than
    overwriting local data directly, so both the local version and the incoming
    version stay recoverable through reconciliation.
@@ -832,6 +849,9 @@ agreed-or-pulled version this cycle and reach the server only on a later cycle,
 after the recording is unlocked and reconciled (no authored work is lost). Push
 reads only committed `recording.steps`; uncommitted captured actions live in a
 separate store and never enter the payload.
+
+A project [SP-8](#pull-phase) leaves unclassified in a cycle is not pushed in
+that cycle.
 
 Push never advances the baseline.
 

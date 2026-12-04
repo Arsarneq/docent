@@ -1077,7 +1077,7 @@
       "doc": "docs/api/sync-protocol.md",
       "clause": "SP-8",
       "tag": "check-exists",
-      "check-ref": "The stamp gate (skip-and-report, never a conflict, per-project) is pinned by packages/shared/tests/unit/stamp-compatibility.test.js; pulled-payload schema validation (invalid is an error, never a conflict, per-project) by packages/shared/tests/unit/safeguard-composition.property.test.js; that what the validator is handed is the payload's known-field projection, carrying each known field through as sent, by the pull-side regression_429_ cases in packages/shared/tests/unit/sync-client.test.js (npm run test:shared)."
+      "check-ref": "The stamp gate (skip-and-report, never a conflict, per-project) is pinned by packages/shared/tests/unit/stamp-compatibility.test.js; pulled-payload schema validation (invalid is an error, never a conflict, per-project) by packages/shared/tests/unit/safeguard-composition.property.test.js; that what the validator is handed is the payload's known-field projection, carrying each known field through as sent, by the pull-side regression_429_ cases in packages/shared/tests/unit/sync-client.test.js; that a project the pull does not accept, or one absent from a manifest that does not name every project (an entry the pull skips for its id included), is not read as deleted nor classified, with its whole sync state untouched, by packages/shared/tests/unit/failed-pull-not-a-deletion.test.js (npm run test:shared)."
     },
     {
       "doc": "docs/api/sync-protocol.md",
@@ -1111,7 +1111,7 @@
       "doc": "docs/api/sync-protocol.md",
       "clause": "SP-13",
       "tag": "check-exists",
-      "check-ref": "Per-recording assembly, the no-omission rule, deferred/locked version selection, and the content-decided skip are pinned by packages/shared/tests/unit/per-unit-push-assembly.property.test.js, packages/shared/tests/unit/locked-recording-push-preservation.property.test.js, and packages/shared/tests/unit/changed-local-outgoing-push.property.test.js, and that a project the server deleted that the client keeps because a locked recording holds it, or because its delete-vs-change conflict waits, is not pushed by packages/shared/tests/unit/locked-project-deletion.test.js (npm run test:shared), over simulated live-state views — the shipped platform views are not driven."
+      "check-ref": "Per-recording assembly, the no-omission rule, deferred/locked version selection, and the content-decided skip are pinned by packages/shared/tests/unit/per-unit-push-assembly.property.test.js, packages/shared/tests/unit/locked-recording-push-preservation.property.test.js, and packages/shared/tests/unit/changed-local-outgoing-push.property.test.js, and that a project the server deleted that the client keeps because a locked recording holds it, or because its delete-vs-change conflict waits, is not pushed by packages/shared/tests/unit/locked-project-deletion.test.js, and that a project SP-8 leaves unclassified is not pushed by packages/shared/tests/unit/failed-pull-not-a-deletion.test.js (npm run test:shared), over simulated live-state views — the shipped platform views are not driven."
     },
     {
       "doc": "docs/api/sync-protocol.md",
