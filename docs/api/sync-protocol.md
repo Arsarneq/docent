@@ -557,9 +557,9 @@ exclude, they do not merely warn):
      - its request fails;
      - its body is not a list;
      - it holds an entry the pull skips for its id. The entries the pull reads
-       are read as usual. While the server keeps listing such an entry, none of
-       its deletions is applied and no project absent from its list is pushed;
-       that loses nothing, and each sync reports the skipped entry.
+       are read as usual. While the server keeps listing such an entry, no
+       project absent from its list is read as deleted or pushed; that loses
+       nothing, and each sync reports the skipped entry.
 4. Each accepted payload is landed into a retained **snapshot** rather than
    overwriting local data directly, so both the local version and the incoming
    version stay recoverable through reconciliation.
