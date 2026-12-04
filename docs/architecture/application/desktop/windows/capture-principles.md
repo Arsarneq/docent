@@ -441,14 +441,22 @@ For example, the person types `a`, `a` and Backspace, and the value of the secon
 
 **The departure.** The extension writes the field's one `type` whatever its timing, so these `key` actions are a departure (core CP-19; [docent#762](https://github.com/Arsarneq/docent/issues/762) tracks its removal). The desktop does not read the value at the earliest moment open to it (DCP-12, DCP-16), and a value the layer could have read earlier is a departure (core CP-19). A late value taken would make the same typing a `type` holding what a later key did, a value the person never had.
 
+**When it shows.** Measured through the built app (a debug build), typing `the quick brown fox` with key presses sent by an input driver, one run each; a gap is the mean from one key-down to the next:
+
+| The typing                                                            | Notepad     | Chrome's single-line text input, standing in for an Electron program                   |
+| --------------------------------------------------------------------- | ----------- | -------------------------------------------------------------------------------------- |
+| Letters alone, at four rates from 147 down to 18 ms apart             | NOTEPAD-TBD | Not shown: one `type` holding every letter                                             |
+| Letters 67 ms apart, then Enter 18 ms after the last                  | NOTEPAD-TBD | Shown: the `type` without the last letter, then that letter and Enter as `key` actions |
+| Letters 16.5 to 17.5 ms apart, then Enter or Tab 16 ms after the last | NOTEPAD-TBD | Shown: the keys alone, and no `type`                                                   |
+
 **Where the event carries no value.** For a field whose UI Automation value-change event never carries the value, as in a classic Windows edit field (Notepad's), only code inside the program could have the value as of a change, and the capture layer runs none there (core CP-20): that value is a difference that comes from the platforms themselves (core CP-19). The interface that is missing is that value carried with the event, or any outside read of the value as of the change. Measured with the desktop's own UI Automation client on Windows 10 build 19045:
 
-| Measured in                                                                                        | The UI Automation value-change event                                                                                                                                                                                                                                             |
-| -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Notepad                                                                                            | Came with no text every time, 2 to 7 ms after its WinEvent, one for one, so it gives no earlier moment to read. A read made at once is exact only while the program is not ahead of the reader: of twelve letters sent as one batch, the first read already showed ten or twelve |
-| Chrome 158 and Edge 158, standing in for an Electron program (no such program itself was measured) | Carries the value as of the change                                                                                                                                                                                                                                               |
+| Measured in                                                  | The UI Automation value-change event                                                                                                                                                                                                                                             |
+| ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Notepad                                                      | Came with no text every time, 2 to 7 ms after its WinEvent, one for one, so it gives no earlier moment to read. A read made at once is exact only while the program is not ahead of the reader: of twelve letters sent as one batch, the first read already showed ten or twelve |
+| Chrome 158 and Edge 158, standing in for an Electron program | Carries the value as of the change                                                                                                                                                                                                                                               |
 
-Not measured: other frameworks (WPF, WinUI, Qt), a multi-line field, and an editable page region (contenteditable).
+Not measured, for either table: an Electron program itself, a WebView2 host, a multi-line field or an editable page region in a browser engine (textarea, contenteditable), other frameworks (WPF, WinUI, Qt), a release build, and Windows 11.
 
 **What the issue tracks**, three things:
 
