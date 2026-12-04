@@ -596,7 +596,7 @@ into the other before comparing reads a round-tripped unit as changed.
 | Classification         | Condition                                                                                                 | Outcome                                                                                                 |
 | ---------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
 | Already-converged      | Incoming equals local                                                                                     | Advance/repair baseline. Nothing to do.                                                                 |
-| Brand-new              | No local counterpart, and none in baseline or among the versions SP-10 keeps                              | Auto-add the project/recording; record it in the baseline.                                              |
+| Brand-new              | No local counterpart, none in baseline, and no version SP-10 keeps of it                                  | Auto-add the project/recording; record it in the baseline.                                              |
 | Changed-local-outgoing | Local moved, incoming still equals baseline                                                               | Auto-push the local version (see [Push phase](#push-phase)).                                            |
 | Changed-incoming       | Local equals baseline, incoming moved                                                                     | Hold for **review-and-accept** (or auto-apply a fast-forward if the user opted in).                     |
 | Diverged               | Both local and incoming differ from baseline (or no baseline)                                             | Record a **conflict**; defer to the user.                                                               |
@@ -635,16 +635,19 @@ longer holds it. Until then, each cycle compares the pulled recording with what
 this client knows the server held:
 
 - its baseline entry, which a deletion here does not clear; or
-- for a recording with no baseline entry, the versions of it this client has
-  sent. The client keeps each version it sends of such a recording until the
-  recording enters the baseline or a pull shows that the server does not hold
-  it. A kept version is not agreement, and it is read only for a recording
+- for a recording with no baseline entry, the version of it this client last
+  sent. The client keeps that version until the recording enters the baseline
+  or a pull shows that the server does not hold it. One version is enough:
+  while the server holds a version other than the one here, the recording is a
+  conflict (SP-11) and the push sends its pulled version, so the client sends
+  a new version only after a pull shows that the server does not hold the last
+  one. A kept version is not agreement, and it is read only for a recording
   deleted here.
 
-A pulled recording equal to that entry, or to one of those versions, is a
-deletion still to propagate: it is not added back here, and the push leaves it
-out again (SP-13). A pulled recording that differs is a delete-vs-change
-conflict (SP-11).
+A pulled recording equal to that entry or that version is a deletion still to
+propagate: it is not added back here, and the push leaves it out again
+(SP-13). A pulled recording that differs, or one with no baseline entry whose
+review or conflict is stored, is a delete-vs-change conflict (SP-11).
 
 A locked recording is skipped in this phase entirely: its incoming changes are
 neither applied nor offered until it is closed. SP-7 states how a project that
@@ -670,6 +673,7 @@ name+metadata, or one recording):
    it while the other side **changed** it. Deleting and editing are
    irreconcilable, so the user chooses delete or keep-the-change.
    - The deletion of a project whose own name and metadata hold no agreement is such a case, for as long as SP-10 states.
+   - The deletion here of a recording with no baseline entry is such a case when SP-10 keeps a version of it that differs from the pulled one, or when its review or conflict is stored.
 
 Because content identity is SP-9's canonical digest, a unit changed on both
 sides diverges whichever of its inputs moved — its name or metadata as much as a
@@ -855,10 +859,9 @@ The reasons for the table:
   data model has no recording-level tombstone), so **a push never drops a
   recording the server holds, unless this client deleted it outside a
   conflict**.
-- A recording deleted here outside a conflict is left out of every push until
-  a pull shows that the server no longer holds it (SP-10). So the deletion
-  reaches the server on a later cycle when a push fails, and the recording
-  does not come back here meanwhile.
+- A recording deleted here outside a conflict stays out of every push for as
+  long as SP-10 keeps it deleted here, so its deletion reaches the server on a
+  later cycle when a push fails, and it does not come back here meanwhile.
 - A recording with a stored conflict or review is kept, not new: the server
   has held it.
 - An auto-applied server deletion is absent on both sides and is not sent.
@@ -901,11 +904,11 @@ Push never advances the baseline.
 
 **SP-19.** The reconcile phase persists its outcome **atomically**: the
 client's durable sync state (baselines, snapshots, reviews, conflicts,
-dismissals and the sent versions SP-10 keeps among them — the client's
-sync-state store holds the set) transitions from its prior state to the
-fully-reconciled state in a single persist, or not at all. The versions SP-10
-keeps for this cycle's push are written in that same persist, before the push
-is sent. Any internal failure during detection or the
+dismissals and the sent version SP-10 keeps of each recording among them — the
+client's sync-state store holds the set) transitions from its prior state to
+the fully-reconciled state in a single persist, or not at all. The version
+SP-10 keeps of each recording this cycle's push sends is written in that same
+persist, before the push is sent. Any internal failure during detection or the
 persist — including a version that cannot be retained in recoverable form
 while a conflict is being recorded — halts the whole cycle with **no
 changes**: no durable state is written, local data is returned untouched (no
@@ -924,9 +927,8 @@ automatically triggered cycle's auth halt in either phase. What the interrupted
 cycle keeps differs by the phase the failure lands in, one of two:
 
 - **Pull-phase auth halt** — the cycle returns before any reconcile or push,
-  so nothing the cycle owns is touched: local data and the sync state's
-  baselines, snapshots, reviews, conflicts and dismissals are exactly as they
-  were.
+  so nothing the cycle owns is touched: local data and the durable sync state
+  SP-19 names are exactly as they were.
 - **Push-phase auth halt** — the same cycle's pull and reconcile have already
   completed and been persisted; that reconcile outcome (newly recorded reviews
   and conflicts, advanced baselines and merged projects among them — whatever
