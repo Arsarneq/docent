@@ -542,7 +542,14 @@ exclude, they do not merely warn):
      ([SP-5](#full_project_payload)) MUST validate against the client's platform
      schema. A payload whose projection fails that check is skipped and reported
      as an error (never as a conflict).
-   - Both checks are per-project: one skipped project does not abort the pull.
+   - Each check, like each project's own read, is per-project: a project the
+     manifest lists but the pull does not accept (a check skips it, or its read
+     fails with a network error or any non-2xx status, `404` included) does not
+     abort the pull, and is not read as deleted on the server. That project, and
+     every project when the manifest read fails, is neither classified nor
+     pushed in that cycle: its baseline, its snapshot and any review or conflict
+     it holds stay as they were, and the next cycle that reads it classifies it
+     as usual.
 4. Each accepted payload is landed into a retained **snapshot** rather than
    overwriting local data directly, so both the local version and the incoming
    version stay recoverable through reconciliation.

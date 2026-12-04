@@ -14,6 +14,7 @@ export default {
       'packages/shared/tests/unit/contract.test.js',
       'packages/shared/tests/unit/dispatch-core.test.js',
       'packages/shared/tests/unit/dispatch-payload.test.js',
+      'packages/shared/tests/unit/failed-pull-not-a-deletion.test.js',
       'packages/shared/tests/unit/field-sensitivity.test.js',
       'packages/shared/tests/unit/generated-validators.test.js',
       'packages/shared/tests/unit/http-transport.test.js',
