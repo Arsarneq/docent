@@ -69,6 +69,31 @@ export function classifyChange(oldSchema, newSchema) {
 }
 
 /**
+ * The JSON pointer into the composed schema that a reason from
+ * {@link classifyChange} is about: "" for the whole schema, otherwise
+ * "/properties/x/…". A reason's message starts with the walk's own path, in
+ * which the root is written "(root)".
+ *
+ * @param {{ message: string }} reason
+ * @returns {string}
+ */
+export function reasonPointer(reason) {
+  const end = reason.message.indexOf(': ');
+  const path = end === -1 ? reason.message : reason.message.slice(0, end);
+  return path.startsWith('(root)') ? path.slice('(root)'.length) : path;
+}
+
+/**
+ * Whether a reason records a wording change in a `description` and nothing else.
+ *
+ * @param {{ level: string, message: string }} reason
+ * @returns {boolean}
+ */
+export function isDescriptionOnly(reason) {
+  return reason.level === 'patch' && reason.message.endsWith('/description: description changed');
+}
+
+/**
  * Recursively compare two schema nodes, recording change reasons via `add`.
  */
 function walk(oldNode, newNode, path, add) {

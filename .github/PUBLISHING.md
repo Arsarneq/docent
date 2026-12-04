@@ -85,15 +85,23 @@ The bump is applied to the **last final release**: the latest final `extension-v
 
 It follows [semantic versioning](https://semver.org/): a breaking change (`!` / `BREAKING CHANGE`) → **major**, a feature (`feat`) → **minor**, a fix (`fix` / `perf`) → **patch**, and a bump zeroes the lower-precedence components. The other recognized types (`chore`, `ci`, `docs`, `test`, `refactor`, `style`, `build`, `revert`) **do not bump** the version on their own. A `!` / `BREAKING CHANGE` still forces **major**, whatever the type. The suggestion is a **floor**: bump higher if the release carries breaking _behavior_ the tooling can't classify from the diff or commit messages. (Pre-release tags like `X.Y.Z-rc.N` are skipped: the suggestion is always the next **final** version, measured from the last final release; build-metadata `+build` tags aren't handled.)
 
+### Schema changes and the exception list
+
+A release that changes a published schema is the exception. The `lint` job compares each platform's composed schema with the last released one (`schemas/dist/`) and fails on any difference that is more than a description, unless a dated entry of [`scripts/schema-change-exceptions.json`](../scripts/schema-change-exceptions.json) covers it. An entry names the platform, a date, the ruling it rests on (an issue or pull request number, or "maintainer decision" with a date) and the part of the schema it covers. The release's test gate runs `lint` before the schemas are versioned, so a release that ships a schema change needs its entry on `main` before the tag.
+
+An entry covers nothing once the release that ships its change has landed in `schemas/dist/`, and the guard then fails it. Remove the entries that release carried in the first change after its version PR merges. The two entries that cover the whole schema of each platform (maintainer decision 2026-12-04) are removed when the release that carries the schema major ([#208](https://github.com/Arsarneq/docent/issues/208)) ships; from then on a change to a schema needs its own entry.
+
 ## Release checklist
 
 A release should be **tag + create-release; everything else is mechanical.**
 
 1. Confirm CI is green on `main`.
+   If the release changes a published schema, confirm the exception list holds an entry for it ([Schema changes](#schema-changes-and-the-exception-list)).
 2. **(Recommended before a first live release, or to rehearse)** [Dry-run the publish](#dry-run-a-publish-no-side-effects): dispatch the relevant publish workflow and confirm the run Summary shows the **🧪 Dry run** banner. This proves the pipeline is green end-to-end with no side-effects before you cut the real Release.
 3. **Extension only:** if the manifest's permissions changed since the last release, fill the new permission's **Privacy practices** justification in the CWS dashboard (above).
 4. Create and publish a GitHub Release with the platform tag (`extension-vX.Y.Z` or `desktop-vX.Y.Z`). Choose the version with the next-release-version helper ([Choosing the release version](#choosing-the-release-version)). Release **extension first** (Chrome Web Store review lag), then desktop. Note any breaking changes in the release notes and bump the major accordingly.
 5. **No action needed.** The `automated/version-table-update` PR **auto-merges on green** (the `check-no-release-outputs` validator is the gate; `main` requires 0 approvals). Glance at it during the CI window if you like, but nothing blocks on you.
+   Once it has merged, remove the exception-list entries this release carried, in the next change ([Schema changes](#schema-changes-and-the-exception-list)).
 6. Confirm the result: the Chrome Web Store listing updates (after review), or the desktop installer is attached to the GitHub Release. _(If a real publish fails mid-run, use GitHub's **Re-run jobs** on that run rather than cutting a new Release: it preserves the release context. Where an extension run failed inside the Chrome Web Store step, check the dashboard's submission state before re-running. That step's upload and publish calls each carry a per-call time cap and no retry, so a run that ended there may have reached the store already.)_
 
 ## Release assets — what ships vs. the auto-generated source archives

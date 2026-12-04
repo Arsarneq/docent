@@ -416,6 +416,21 @@ jobs:
       - name: Validate schema echoes
         run: npm run lint:schema-echo
 
+      # A release that changes a schema is the exception. The composed schema
+      # of each platform is compared with the last released one
+      # (schemas/dist/, which this checkout holds; no tag is read), and a
+      # difference that is not a description fails unless a dated entry of
+      # scripts/schema-change-exceptions.json covers it; an entry that covers
+      # nothing fails too. On the release pipeline's own PR (the head branch
+      # forwarded below) the regenerated dist equals the composed schema, and
+      # the step skips only the check that an entry covers a difference.
+      # scripts/check-schema-guard.js holds the rules.
+      - name: Validate schema changes against the exception list
+        env:
+          PR_HEAD_REF: ${{ github.head_ref }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: npm run lint:schema-guard
+
       # An ignore rule has no effect on an already-tracked file, so the tracked
       # set and the .gitignore rules can disagree silently. This asserts they
       # never do — every tracked file is one those rules admit.

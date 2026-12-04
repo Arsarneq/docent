@@ -76,6 +76,7 @@ machinery under `scripts/`.
 | `check-proptest-seeds.test.js` | The proptest seed-file check over injected reads: each committed seed file keeps proptest's header and a dated review note on every seed line. |
 | `check-release-tag.test.js` | A release tag's pre-release suffix and the release's pre-release flag agree in both directions. |
 | `check-schema-echo.test.js` | The schema-echo admission test: the session-format and sync-protocol tables held to the composed schemas in both directions. |
+| `check-schema-guard.test.js` | The schema-change guard over injected schemas and an injected exception list: a description-only difference passes, a covered difference passes, an uncovered one is named by platform and pointer, a malformed entry, one without a date or ruling and a stale one fail, and an unreadable released schema fails. |
 | `check-test-inventory.test.js` | The test-inventory lint: these tables, the coverage lists (held to the scripts their suites load), suite registration and the mutation kill sets held to the tree, with the row shape this page states. |
 | `check-tracked-ignored.test.js` | The tracked-but-ignored lint: no tracked file matches a `.gitignore` rule and no tracked entry is a symbolic link. |
 | `check-verification-inventory.test.js` | The verification-inventory admission test: the documented inventories, the strict-flip watch, and the suite each named CI job is held to run. |

@@ -1,0 +1,16 @@
+{
+  "entries": [
+    {
+      "platform": "extension",
+      "date": "2026-12-04",
+      "ruling": "maintainer decision 2026-12-04: schema changes before the release that carries the schema major (#208) are expected",
+      "covers": ""
+    },
+    {
+      "platform": "desktop-windows",
+      "date": "2026-12-04",
+      "ruling": "maintainer decision 2026-12-04: schema changes before the release that carries the schema major (#208) are expected",
+      "covers": ""
+    }
+  ]
+}

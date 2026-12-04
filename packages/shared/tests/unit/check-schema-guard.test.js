@@ -145,7 +145,9 @@ describe('check-schema-guard', () => {
   it('fails a stale entry that covers no current difference', () => {
     const entries = [entry({ covers: '/$defs/other' })];
     const { problems } = run({ composed: { alpha: withNewStepField() }, entries });
-    assert.ok(problems.some((p) => /covers no current difference/.test(p) && /\/\$defs\/other/.test(p)));
+    assert.ok(
+      problems.some((p) => /covers no current difference/.test(p) && /\/\$defs\/other/.test(p)),
+    );
   });
 
   it('fails an entry when its platform has only description differences', () => {
