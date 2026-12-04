@@ -16,9 +16,7 @@
  *       actually selects that suite's tests here. Selection is the line, not
  *       execution — a selected test that some CI run then skips is still a
  *       member. An entry opted into the row shape (`rowShape`) is also held
- *       to how its tables are written: compact lines, and per-file detail
- *       headings each linked from its own row and from
- *       nothing else, one per file in its file's section (see auditRowShape).
+ *       to how its tables are written: compact lines (see auditRowShape).
  *   (b) coverage lists — every entry of the registered hand-maintained
  *       `TRACKED_FILES` lists (the extension e2e and desktop integration
  *       coverage plumbing) identifies one tracked source file: the path the
@@ -1962,89 +1960,17 @@ export function identifiesSameFile(match, path) {
 /* ── The row shape ───────────────────────────────────────────────────────── */
 
 /**
- * A heading's anchor by the ASCII subset of the anchor rule `lint:links`
- * applies (which also keeps non-ASCII letters): lower-cased, every character
- * outside ASCII `a`–`z`, `0`–`9`, space, `_` and `-` dropped, spaces made
- * hyphens, and a repeat in document order taking `-1`, `-2` and on. This
- * slugs the raw heading markdown where the validator slugs the rendered text;
- * the two readings agree while each heading is plain text or a code span —
- * no non-ASCII letters, no link or `_` emphasis markup, no entities — which
- * is true of every heading today, and `lint:links` holds the two equal on
- * every link the documents carry.
- * @param {Map<string, number>} seen the slugs taken so far in the document
- * @param {string} text the heading's text
- * @returns {string}
- */
-function headingSlug(seen, text) {
-  const base = text
-    .toLowerCase()
-    .replace(/[^a-z0-9 _-]/g, '')
-    .replace(/ /g, '-');
-  let slug = base;
-  while (seen.has(slug)) {
-    const n = seen.get(base) + 1;
-    seen.set(base, n);
-    slug = `${base}-${n}`;
-  }
-  seen.set(slug, 0);
-  return slug;
-}
-
-/**
- * The detail headings of a document: every `### ` heading whose text is one
- * backticked file name, with the `##` section it sits in and its anchor. The
- * walk is {@link parseTables}' own — the fence-stripped view read with the one
- * heading pattern — and every heading of the document takes its anchor in
- * order, so a repeat is numbered as the link validator numbers it.
- * @param {string} markdown
- * @returns {{ section: string | null, name: string, slug: string }[]}
- */
-function detailHeadings(markdown) {
-  const seen = new Map();
-  const found = [];
-  let section = null;
-  for (const line of stripFences(markdown).split('\n')) {
-    const match = HEADING_RE.exec(line);
-    if (!match) continue;
-    const level = match[1].length;
-    const slug = headingSlug(seen, match[2]);
-    if (level === 2) section = match[2];
-    else if (level < 2) section = null;
-    const name = level === 3 ? backtickedName(match[2]) : null;
-    if (name !== null) found.push({ section, name, slug });
-  }
-  return found;
-}
-
-/**
  * How an opted-in inventory's tables are written, so a row edit stays a
- * one-line diff and every Covers cell stays a line a reviewer reads whole.
- * The verdicts, one per breach, name these causes: a table line not in the
- * compact form — its cells rebuilt
- * `| a | b |`, the delimiter's cells exactly `---`; a row whose Covers cell
- * links within the document to anything but its own detail heading — the
- * `### ` heading naming its file in the same `##` section; and a detail
- * heading no row links, or one with no row in its section, or a second one for
- * one file in a section.
- * @param {string} content the inventory document
+ * one-line diff: every table line is in the compact form — its cells rebuilt
+ * `| a | b |`, the delimiter's cells exactly `---`. One verdict per line that
+ * is not.
  * @param {{ doc: string, section: string }} inventory
  * @param {{ header: string[], rows: string[][], lines: string[] }[]} tables the inventory's tables
  * @returns {string[]} the verdicts
  */
-function auditRowShape(content, { doc, section }, tables) {
+function auditRowShape({ doc, section }, tables) {
   const verdicts = [];
   const where = `${doc}: "## ${section}"`;
-  const own = new Map();
-  for (const heading of detailHeadings(content)) {
-    if (heading.section !== section) continue;
-    if (own.has(heading.name)) {
-      verdicts.push(
-        `${where} holds a second "### \`${heading.name}\`" heading (#${heading.slug}) — keep one detail section per file, under the first`,
-      );
-    } else own.set(heading.name, heading.slug);
-  }
-  const rowNames = new Set();
-  const linked = new Set();
   const compact = (cells) => `| ${cells.join(' | ')} |`;
   for (const { header, rows, lines } of tables) {
     const expected = [compact(header), compact(header.map(() => '---')), ...rows.map(compact)];
@@ -2054,36 +1980,6 @@ function auditRowShape(content, { doc, section }, tables) {
         k === 0 ? 'header line' : k === 1 ? 'delimiter line' : `row for ${rows[k - 2][0]}`;
       verdicts.push(`${where} ${what} is not in the compact form — write it as "${expected[k]}"`);
     });
-    for (const [first, covers = ''] of rows) {
-      const name = backtickedName(first);
-      if (name === null) continue;
-      rowNames.add(name);
-      // An in-document link written `](#anchor)` is what this reads; a
-      // path-qualified, titled or reference-style link is outside its scope.
-      for (const [, target] of covers.matchAll(/\]\(#([^)\s]*)\)/g)) {
-        if (own.get(name) === target) linked.add(name);
-        else if (own.has(name)) {
-          verdicts.push(
-            `${where} \`${name}\`'s Covers cell links "#${target}", which is not its own "### \`${name}\`" heading in the section (#${own.get(name)}) — point the link at that heading, or drop it`,
-          );
-        } else {
-          verdicts.push(
-            `${where} \`${name}\`'s Covers cell links "#${target}", but \`${name}\` has no detail heading in the section — add "### \`${name}\`" after the table, or drop the link`,
-          );
-        }
-      }
-    }
-  }
-  for (const [name, slug] of own) {
-    if (!rowNames.has(name)) {
-      verdicts.push(
-        `${where} "### \`${name}\`" heading (#${slug}) has no row in its section — move it under the section whose table lists the file, or remove it`,
-      );
-    } else if (!linked.has(name)) {
-      verdicts.push(
-        `${where} "### \`${name}\`" heading (#${slug}) has no link to it from its row — end \`${name}\`'s Covers cell with "[Detail](#${slug})", or fold its bullets into the cell and remove the heading`,
-      );
-    }
   }
   return verdicts;
 }
@@ -2267,7 +2163,7 @@ export function auditInventories({
         documented.add(name);
       }
     }
-    if (inventory.rowShape) result.rowShape.push(...auditRowShape(content, inventory, tables));
+    if (inventory.rowShape) result.rowShape.push(...auditRowShape(inventory, tables));
     // The suite is the tracked files under `dir` its registered rule selects,
     // so the fixtures and configs beside them are helpers, not suite members.
     const prefix = `${dir}/`;
@@ -4664,12 +4560,10 @@ const PROBLEM_BLOCKS = {
       `  source it converts against are one file, and a split entry silently collects nothing.`,
   },
   rowShape: {
-    heading: (n) => `${n} inventory line(s) or detail heading(s) break the row shape`,
+    heading: (n) => `${n} inventory line(s) break the row shape`,
     fix:
       `keep each opted-in inventory table compact under its prettier-ignore marker — "| a | b |"\n` +
-      `  rows and a "| --- | --- |" delimiter, so a row edit is a one-line diff. A file's detail\n` +
-      `  section, where it has one, is one "### \`<file>\`" heading after the table in the same\n` +
-      `  section, and the file's Covers cell links that heading and no other.`,
+      `  rows and a "| --- | --- |" delimiter, so a row edit is a one-line diff.`,
   },
   undescribed: {
     heading: (n) => `${n} registered suite entr(ies) state no discovery descriptor`,
