@@ -1037,6 +1037,180 @@ describe('auditInventories — the coverage lists', () => {
   });
 });
 
+describe('auditInventories — the coverage lists hold every loaded script (COV-3)', () => {
+  // A page, a module graph, and a list: `panel.js` imports `./a.js` and the
+  // synced `../shared/s.js`; `./b.js` sits beside them and nothing imports it.
+  const LIST = {
+    file: 'tests/fixture.js',
+    name: 'TRACKED_FILES',
+    root: 'packages/p/src',
+    loads: { html: ['packages/p/src/index.html'] },
+    excluded: [],
+  };
+  const TREE = {
+    'tests/fixture.js': "const TRACKED_FILES = ['panel.js', 'a.js'];",
+    'packages/p/src/index.html': '<body><script type="module" src="panel.js"></script></body>',
+    'packages/p/src/panel.js': "import { a } from './a.js';\nimport { s } from '../shared/s.js';\n",
+    'packages/p/src/a.js': 'export const a = 1;\n',
+    'packages/p/src/b.js': 'export const b = 1;\n',
+  };
+  const run = (tree, list = LIST, files = Object.keys(tree)) =>
+    audit(tree, { files, inventories: [], lists: [list] });
+
+  it('reports nothing when every loaded script is listed and the synced copy is not asked for', () => {
+    const result = run(TREE);
+    assert.deepEqual(result.loadedUnlisted, []);
+    assert.deepEqual(result.listedNotLoaded, []);
+    assert.deepEqual(result.staleExclusion, []);
+    assert.deepEqual(result.unreadableLoads, []);
+  });
+
+  it('fails a script the page reaches that is in neither the list nor an exclusion', () => {
+    const tree = {
+      ...TREE,
+      'tests/fixture.js': "const TRACKED_FILES = ['panel.js'];",
+    };
+    assert.deepEqual(run(tree).loadedUnlisted, [
+      "tests/fixture.js: packages/p/src/a.js is loaded by the suite but is in neither `TRACKED_FILES` nor the list's reasoned exclusions — it reports no coverage",
+    ]);
+  });
+
+  it('follows a script through a chain of imports, a re-export and a literal dynamic import', () => {
+    const tree = {
+      ...TREE,
+      'tests/fixture.js': "const TRACKED_FILES = ['panel.js'];",
+      'packages/p/src/panel.js':
+        "import './a.js';\nexport * from './c.js';\nawait import('./d.js');\n",
+      'packages/p/src/a.js': "import { e } from './e.js';\n",
+      'packages/p/src/c.js': '',
+      'packages/p/src/d.js': '',
+      'packages/p/src/e.js': '',
+    };
+    const found = run(tree).loadedUnlisted.map((m) => m.match(/packages\/p\/src\/\w\.js/)[0]);
+    assert.deepEqual(found.sort(), [
+      'packages/p/src/a.js',
+      'packages/p/src/c.js',
+      'packages/p/src/d.js',
+      'packages/p/src/e.js',
+    ]);
+  });
+
+  it('does not ask for a script nothing loads', () => {
+    // b.js is tracked beside the others and imported by nothing.
+    assert.deepEqual(run(TREE).loadedUnlisted, []);
+  });
+
+  it('accepts a loaded script held out by an exclusion that states its reason', () => {
+    const tree = { ...TREE, 'tests/fixture.js': "const TRACKED_FILES = ['panel.js'];" };
+    const list = {
+      ...LIST,
+      excluded: [{ path: 'packages/p/src/a.js', reason: 'served as a bundle' }],
+    };
+    const result = run(tree, list);
+    assert.deepEqual(result.loadedUnlisted, []);
+    assert.deepEqual(result.staleExclusion, []);
+  });
+
+  it('fails an exclusion with no reason, one for a file nothing loads, and one already listed', () => {
+    const list = {
+      ...LIST,
+      excluded: [
+        { path: 'packages/p/src/a.js', reason: 'listed already' },
+        { path: 'packages/p/src/b.js', reason: 'never loaded' },
+        { path: 'packages/p/src/panel.js', reason: '  ' },
+      ],
+    };
+    const result = run(TREE, list).staleExclusion;
+    assert.equal(result.length, 3);
+    assert.match(result[0], /packages\/p\/src\/a\.js.*already in `TRACKED_FILES`/);
+    assert.match(result[1], /packages\/p\/src\/b\.js.*nothing the suite loads reaches it/);
+    assert.match(result[2], /packages\/p\/src\/panel\.js.*states no reason/);
+  });
+
+  it('fails a listed script the suite does not load (the entry collects nothing)', () => {
+    const tree = {
+      ...TREE,
+      'tests/fixture.js': "const TRACKED_FILES = ['panel.js', 'a.js', 'b.js'];",
+    };
+    assert.deepEqual(run(tree).listedNotLoaded, [
+      'tests/fixture.js: `TRACKED_FILES` entry "b.js" names packages/p/src/b.js, which nothing the suite loads reaches — the entry collects nothing',
+    ]);
+  });
+
+  it('refuses to pass having read nothing: no load source, no script tag, an unreadable page', () => {
+    const noLoads = run(TREE, { ...LIST, loads: undefined });
+    assert.equal(noLoads.unreadableLoads.length, 1);
+    assert.match(noLoads.unreadableLoads[0], /states no `loads`/);
+    const noTag = run({ ...TREE, 'packages/p/src/index.html': '<body></body>' });
+    assert.match(
+      noTag.unreadableLoads.join('\n'),
+      /packages\/p\/src\/index\.html.*names no script/,
+    );
+    const gone = run(
+      TREE,
+      LIST,
+      Object.keys(TREE).filter((f) => f !== 'packages/p/src/index.html'),
+    );
+    assert.match(
+      gone.unreadableLoads.join('\n'),
+      /packages\/p\/src\/index\.html.*not a tracked file/,
+    );
+    assert.deepEqual(gone.loadedUnlisted, []);
+  });
+
+  it('refuses an import it cannot resolve rather than skipping it', () => {
+    const tree = { ...TREE, 'packages/p/src/panel.js': "import './missing.js';\n" };
+    assert.match(run(tree).unreadableLoads.join('\n'), /missing\.js/);
+  });
+
+  it('reads the extension shape: manifest worker and side panel, and injected files', () => {
+    const list = {
+      file: 'tests/teardown.js',
+      name: 'TRACKED_FILES',
+      root: 'packages/ext',
+      pathField: 'src',
+      matchField: 'match',
+      loads: { manifest: 'packages/ext/manifest.json', injectedBy: ['packages/ext/sw.js'] },
+      excluded: [],
+    };
+    const tree = {
+      'tests/teardown.js': "const TRACKED_FILES = [{ match: 'sw.js', src: 'sw.js' }];",
+      'packages/ext/manifest.json': JSON.stringify({
+        background: { service_worker: 'sw.js' },
+        side_panel: { default_path: 'side/index.html' },
+      }),
+      'packages/ext/side/index.html': '<script type="module" src="panel.js"></script>',
+      'packages/ext/side/panel.js': '',
+      'packages/ext/sw.js':
+        "import './lib/x.js';\nawait chrome.scripting.executeScript({ target: t, files: ['content/rec.js'] });\n",
+      'packages/ext/lib/x.js': '',
+      'packages/ext/content/rec.js': '',
+    };
+    const found = run(tree, list).loadedUnlisted.map(
+      (m) => m.match(/packages\/ext\/[\w/.]+\.js/)[0],
+    );
+    assert.deepEqual(found.sort(), [
+      'packages/ext/content/rec.js',
+      'packages/ext/lib/x.js',
+      'packages/ext/side/panel.js',
+    ]);
+  });
+
+  it('holds the shipped lists to the tree: no loaded script left out, none unreasoned', () => {
+    const result = auditInventories({
+      files: trackedFiles(),
+      readFile: readRepoFile,
+      inventories: [],
+    });
+    for (const key of ['loadedUnlisted', 'listedNotLoaded', 'staleExclusion', 'unreadableLoads']) {
+      assert.deepEqual(result[key], [], key);
+    }
+    for (const list of TRACKED_LISTS) {
+      for (const { reason } of list.excluded) assert.ok(reason.trim().length > 20, list.file);
+    }
+  });
+});
+
 describe('parseTables / splitRow / backtickedName', () => {
   it('parses a table into its section, header and rows', () => {
     const [table] = parseTables('## Covers\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |\n');

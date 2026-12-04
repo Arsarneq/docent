@@ -24,7 +24,11 @@
  *       coverage plumbing) identifies one tracked source file: the path the
  *       entry converts against, together with the URL suffix the suite matches
  *       on where the entry carries one, since an entry whose two halves name
- *       different files collects nothing while looking well-formed.
+ *       different files collects nothing while looking well-formed. Each list
+ *       is also held against the scripts its suite loads (docs/test/strategy/
+ *       coverage.md COV-3), derived statically by `loadedScripts`: a loaded
+ *       first-party script in neither the list nor the list's reasoned
+ *       `excluded` entries is red, and so is a listed script nothing loads.
  *   (c) suite registration, for the one class an admission test can state: a
  *       suite selected with `node --test` from a script of an ADMITTED
  *       manifest — the root `package.json` plus every `package.json` tracked
@@ -142,13 +146,11 @@
  * surface, or none of it, would pass forever.
  *
  * What this check deliberately cannot see: whether a row's DESCRIPTION is still
- * true (it compares names, never prose); the two directions of the coverage
- * lists that are not entry-shaped — a source file the suites load that no list
- * names (the deliberate subset stated in docs/test/strategy/coverage.md), and
- * an entry naming a tracked source the suites never load, which is well-formed
- * here and simply collects nothing; and a coverage list that exists but is
- * named in TRACKED_LISTS below by no entry is outside this gate until it is
- * registered there, which a new list's change has to do for itself. One closure
+ * true (it compares names, never prose); a script loaded through a computed
+ * `import()` (the one in the extension targets a synced `shared/` file); and a
+ * coverage list that exists but is named in TRACKED_LISTS below by no entry is
+ * outside this gate until it is registered there, which a new list's change
+ * has to do for itself. One closure
  * further on, what closure (f) leaves open is stated where it is decided rather
  * than derived: which surfaces belong to a kill set is answered from the tree,
  * but whether an entry the criterion places there is fast enough and
@@ -410,12 +412,28 @@ export const DOC_INVENTORIES = [
  * carrying the source path (`pathField`) and, where the entry also carries the
  * served-URL suffix the suite matches on, the property carrying it
  * (`matchField`); a list of plain strings names neither.
+ *
+ * `loads` states where the suite's scripts start, read by {@link loadedScripts}:
+ * `html` pages whose `<script src>` tags are roots, a `manifest` whose
+ * `background.service_worker` and `side_panel.default_path` page are roots, and
+ * `injectedBy` source files whose `files: [...]` literals name scripts the
+ * suite injects (paths relative to the manifest's directory). `excluded` holds
+ * the loaded files the list deliberately omits, each with the reason it stays
+ * out; the package's synced `shared/` copies are not asked for by construction.
  */
 export const TRACKED_LISTS = [
   {
     file: 'packages/desktop/tests/integration/coverage-fixture.js',
     name: 'TRACKED_FILES',
     root: 'packages/desktop/src',
+    loads: { html: ['packages/desktop/src/index.html'] },
+    excluded: [
+      {
+        path: 'packages/desktop/src/tauri-bridge.js',
+        reason:
+          'the served `tauri-bridge.js` is an esbuild bundle that inlines `@tauri-apps/api` (scripts/build-desktop-dist.js, step 5), so its V8 offsets do not map onto this source file and a list entry would report coverage against the wrong lines',
+      },
+    ],
   },
   {
     file: 'packages/extension/tests/e2e/global-teardown.js',
@@ -423,6 +441,11 @@ export const TRACKED_LISTS = [
     root: 'packages/extension',
     pathField: 'src',
     matchField: 'match',
+    loads: {
+      manifest: 'packages/extension/manifest.json',
+      injectedBy: ['packages/extension/background/service-worker.js'],
+    },
+    excluded: [],
   },
 ];
 
@@ -2200,6 +2223,119 @@ export function growthSummary(notes, baseRef) {
   ].join('\n');
 }
 
+/* ── Scripts the suites load ─────────────────────────────────────────────── */
+
+const SCRIPT_TAG_RE = /<script\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']/gi;
+
+/**
+ * The `files: ['…', …]` string literals a source file states — the scripts it
+ * injects. Read off the token stream, so a commented-out call states none.
+ * @param {string} source JavaScript source text
+ * @returns {string[]}
+ */
+function injectedFiles(source) {
+  const tokens = tokenizeJs(source);
+  const found = [];
+  for (let i = 0; i + 2 < tokens.length; i++) {
+    if (tokens[i].type !== 'word' || tokens[i].value !== 'files') continue;
+    if (tokens[i + 1].type !== 'punct' || tokens[i + 1].value !== ':') continue;
+    if (tokens[i + 2].type !== 'punct' || tokens[i + 2].value !== '[') continue;
+    for (let j = i + 3; j < tokens.length; j++) {
+      if (tokens[j].type === 'string') found.push(tokens[j].value);
+      else if (!(tokens[j].type === 'punct' && tokens[j].value === ',')) break;
+    }
+  }
+  return found;
+}
+
+/**
+ * The scripts one browser-driven suite loads, derived statically: the roots its
+ * `loads` states (page script tags, the manifest's worker and side panel,
+ * injected files) and everything those reach through literal relative imports
+ * within the package. A synced `shared/` copy ends the walk — it cannot map
+ * back to its source — and a bare specifier is a dependency, not Docent source.
+ * What this cannot see is a computed `import(url)`; the one such call in the
+ * extension targets a `shared/` file.
+ *
+ * Fail-closed: a list stating no `loads`, a source that is untracked or
+ * unreadable, one that names no script, or an import the walk cannot resolve is
+ * a problem, so the derivation never passes having read nothing.
+ * @param {object} list one {@link TRACKED_LISTS} entry
+ * @param {{ tracked: Set<string>, readFile: (f: string) => (string | null) }} how
+ * @returns {{ loaded: Set<string>, problems: string[] }}
+ */
+export function loadedScripts(list, { tracked, readFile }) {
+  const problems = [];
+  const where = list.file;
+  const loads = list.loads;
+  if (!loads || typeof loads !== 'object') {
+    return { loaded: new Set(), problems: [`${where}: the registered list states no \`loads\`, so the scripts its suite loads are not read`] }; // prettier-ignore
+  }
+  const roots = new Set();
+  const read = (path, what) => {
+    if (!tracked.has(path)) {
+      problems.push(`${where}: ${what} ${path} is not a tracked file`);
+      return null;
+    }
+    const text = readFile(path);
+    if (text == null) problems.push(`${where}: ${what} ${path} could not be read`);
+    return text ?? null;
+  };
+  const addHtml = (path) => {
+    const text = read(path, 'page');
+    if (text === null) return;
+    const srcs = [...text.matchAll(SCRIPT_TAG_RE)].map((m) => m[1]).filter((u) => !/^[a-z]+:|^\/\//i.test(u)); // prettier-ignore
+    if (srcs.length === 0) problems.push(`${where}: page ${path} names no script, so it loads nothing`); // prettier-ignore
+    for (const src of srcs) roots.add(normalizePath(`${dirname(path)}/${src}`));
+  };
+  for (const page of loads.html ?? []) addHtml(page);
+  const base = loads.manifest ? dirname(loads.manifest) : null;
+  if (loads.manifest) {
+    const text = read(loads.manifest, 'manifest');
+    let manifest = null;
+    try {
+      manifest = text === null ? null : JSON.parse(text);
+    } catch {
+      problems.push(`${where}: manifest ${loads.manifest} is not valid JSON`);
+    }
+    if (manifest !== null) {
+      const worker = manifest.background?.service_worker;
+      const panel = manifest.side_panel?.default_path;
+      if (typeof worker !== 'string')
+        problems.push(`${where}: manifest ${loads.manifest} names no \`background.service_worker\``); // prettier-ignore
+      else roots.add(normalizePath(`${base}/${worker}`));
+      if (typeof panel !== 'string')
+        problems.push(`${where}: manifest ${loads.manifest} names no \`side_panel.default_path\``); // prettier-ignore
+      else addHtml(normalizePath(`${base}/${panel}`));
+    }
+  }
+  for (const injector of loads.injectedBy ?? []) {
+    const text = read(injector, 'injecting source');
+    if (text === null) continue;
+    const files = injectedFiles(text);
+    if (files.length === 0) problems.push(`${where}: ${injector} injects no \`files: [...]\` script, so it adds no root`); // prettier-ignore
+    for (const f of files) roots.add(normalizePath(`${base ?? dirname(injector)}/${f}`));
+  }
+  const loaded = new Set();
+  const specifiers = (f) => {
+    const text = readFile(f);
+    return text == null ? null : importSpecifiers(text);
+  };
+  for (const root of roots) {
+    if (!tracked.has(root)) {
+      problems.push(`${where}: load root ${root} is not a tracked file`);
+      continue;
+    }
+    const { reached, refusals } = reachableFiles(root, { tracked, specifiers });
+    problems.push(...refusals.map((r) => `${where}: ${r}`));
+    for (const f of reached) if (f.endsWith('.js')) loaded.add(f);
+  }
+  if (loaded.size === 0 && problems.length === 0) {
+    problems.push(`${where}: no script was reached, so the loaded set is empty`);
+  }
+  return { loaded, problems };
+}
+
 /* ── The audit ───────────────────────────────────────────────────────────── */
 
 /**
@@ -2211,7 +2347,9 @@ export function growthSummary(notes, baseRef) {
  * @param {typeof TRACKED_LISTS} [opts.lists]
  * @returns {{ unreadable: string[], unparsed: string[], undocumented: string[],
  *             absent: string[], duplicated: string[], duplicatedEntry: string[],
- *             missingSource: string[], splitEntry: string[], rowShape: string[] }}
+ *             missingSource: string[], splitEntry: string[], rowShape: string[],
+ *             loadedUnlisted: string[], listedNotLoaded: string[],
+ *             staleExclusion: string[], unreadableLoads: string[] }}
  */
 export function auditInventories({
   files,
@@ -2229,6 +2367,10 @@ export function auditInventories({
     missingSource: [],
     splitEntry: [],
     rowShape: [],
+    loadedUnlisted: [],
+    listedNotLoaded: [],
+    staleExclusion: [],
+    unreadableLoads: [],
   };
   const tracked = new Set(files);
 
@@ -2312,9 +2454,11 @@ export function auditInventories({
         `\`${name}\` in ${file}`,
       ),
     );
+    const listed = new Set();
     for (const entry of read.entries) {
       const value = fields === null ? entry : entry[pathField];
       const path = `${root}/${value}`;
+      listed.add(path);
       if (!tracked.has(path)) {
         result.missingSource.push(
           `${file}: \`${name}\` entry "${value}" names ${path}, which is not a tracked file`,
@@ -2324,6 +2468,36 @@ export function auditInventories({
         result.splitEntry.push(
           `${file}: \`${name}\` entry matches URLs ending "/${entry[matchField]}" but reports coverage against "${value}" — one entry, two files`,
         );
+      }
+    }
+
+    // The other direction: what the suite loads against what the list holds.
+    const { loaded, problems } = loadedScripts(list, { tracked, readFile });
+    result.unreadableLoads.push(...problems);
+    const excluded = new Map();
+    for (const { path, reason } of list.excluded ?? []) {
+      if (excluded.has(path)) {
+        result.staleExclusion.push(`${file}: exclusion ${path} is stated more than once`);
+      }
+      excluded.set(path, reason);
+      if (typeof reason !== 'string' || reason.trim() === '') {
+        result.staleExclusion.push(`${file}: exclusion ${path} states no reason — an unreasoned exclusion is a gap held out of sight`); // prettier-ignore
+      } else if (listed.has(path)) {
+        result.staleExclusion.push(`${file}: exclusion ${path} is already in \`${name}\` — it is not held out`); // prettier-ignore
+      } else if (problems.length === 0 && !loaded.has(path)) {
+        result.staleExclusion.push(`${file}: exclusion ${path} names a file nothing the suite loads reaches it, so it excuses nothing`); // prettier-ignore
+      }
+    }
+    if (problems.length > 0) continue; // an unread load set answers nothing below
+    for (const path of [...loaded].sort()) {
+      if (!listed.has(path) && !excluded.has(path)) {
+        result.loadedUnlisted.push(`${file}: ${path} is loaded by the suite but is in neither \`${name}\` nor the list's reasoned exclusions — it reports no coverage`); // prettier-ignore
+      }
+    }
+    for (const path of [...listed].sort()) {
+      if (tracked.has(path) && !loaded.has(path)) {
+        const value = path.slice(root.length + 1);
+        result.listedNotLoaded.push(`${file}: \`${name}\` entry "${value}" names ${path}, which nothing the suite loads reaches — the entry collects nothing`); // prettier-ignore
       }
     }
   }
@@ -4657,6 +4831,33 @@ const PROBLEM_BLOCKS = {
       `repoint each entry at the source file's current path, or remove it — an entry\n` +
       `  matching nothing collects no coverage and states a file that is not there.`,
   },
+  loadedUnlisted: {
+    heading: (n) => `${n} script(s) a suite loads report no coverage (COV-3)`,
+    fix:
+      `add each file to the matching \`TRACKED_FILES\` list, or state it in that list's\n` +
+      `  \`excluded\` entry in TRACKED_LISTS (${SELF_PATH}) with the reason it stays out —\n` +
+      `  the suite executes it, and without an entry its lines are silently absent from the lcov.`,
+  },
+  listedNotLoaded: {
+    heading: (n) => `${n} coverage list entr(ies) name a script the suite never loads`,
+    fix:
+      `remove the entry, or restore the import or script tag that loads the file — an entry\n` +
+      `  for a file nothing loads collects nothing and states a script that is not served.`,
+  },
+  staleExclusion: {
+    heading: (n) => `${n} coverage exclusion(s) are unreasoned, repeated, or excuse nothing`,
+    fix:
+      `give each exclusion in TRACKED_LISTS (${SELF_PATH}) a stated reason, and remove one\n` +
+      `  whose file is listed already or is no longer loaded.`,
+  },
+  unreadableLoads: {
+    heading: (n) => `${n} load-set refusal(s): the scripts a suite loads could not be read`,
+    fix:
+      `restore the shape the derivation reads — the \`loads\` sources each registered list\n` +
+      `  states (a page with script tags, a manifest naming a service worker and side panel,\n` +
+      `  an injecting source with a \`files: [...]\` literal), and relative imports that resolve\n` +
+      `  — or update ${SELF_PATH} to the new shape.`,
+  },
   splitEntry: {
     heading: (n) => `${n} coverage list entr(ies) name two different files`,
     fix:
@@ -5004,7 +5205,7 @@ function run(baseRef) {
   console.log(
     `✓ test inventories current: ${DOC_INVENTORIES.length} registered suite(s) across ` +
       `${documents} document(s) enumerate their suites exactly, ${TRACKED_LISTS.length} coverage ` +
-      `list(s) identify tracked sources, ${globbed} node-test suite(s) are each run by an ` +
+      `list(s) identify tracked sources and hold every script their suite loads, ${globbed} node-test suite(s) are each run by an ` +
       `admitted manifest script, ${admitted} cargo suite(s) hide no test binary from CI in ` +
       `their tree or their crate manifest, and the kill sets of ${jsConfigs} discovered ` +
       `JavaScript configuration(s) and the cargo-mutants list name test files that are there, ` +
