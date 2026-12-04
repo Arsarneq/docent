@@ -571,7 +571,8 @@ test.describe('regression_879: what the panel shows when a manual sync ends', ()
     await expect(panelPage.locator('#btn-sync')).toHaveText('Sync', { timeout: 15000 });
 
     await expect(panelPage.locator('#view-recording')).toBeHidden();
-    await expect(panelPage.locator('#rerecord-banner')).toBeHidden();
+    // Ended, not only hidden with its view: the banner itself is marked hidden.
+    await expect(panelPage.locator('#rerecord-banner')).toHaveClass(/\bhidden\b/);
     await expect(panelPage.locator('#view-project')).toBeVisible();
     await expect.poll(() => capturing(serviceWorker)).toBe(false);
     expect(dialogs.slice(before).some((m) => /Flow/.test(m))).toBe(true);
@@ -717,19 +718,28 @@ test.describe('regression_879: what the panel shows when a background sync ends'
       d.accept();
     });
     const release = await recordWhileCycleHeld(context, panelPage, serviceWorker);
+    // The worker's own end message is held back, so the two ends below reach
+    // the panel together, whatever time the cycle's own one would take.
+    await serviceWorker.evaluate(() => {
+      const send = chrome.runtime.sendMessage.bind(chrome.runtime);
+      chrome.runtime.sendMessage = (message, ...rest) =>
+        message?.type === 'SYNC_CYCLE_ENDED' ? Promise.resolve() : send(message, ...rest);
+      globalThis.__sendEnd = () => send({ type: 'SYNC_CYCLE_ENDED' }).catch(() => {});
+    });
     const before = dialogs.length;
 
     release();
     await expect
       .poll(() => storedProjectNames(serviceWorker), { timeout: 15000 })
       .not.toContain('Synced');
-    // A second end at once, as a following cycle's would be.
+    // Two ends at once, as two cycles ending close together would send.
     await serviceWorker.evaluate(() =>
-      chrome.runtime.sendMessage({ type: 'SYNC_CYCLE_ENDED' }).catch(() => {}),
+      Promise.all([globalThis.__sendEnd(), globalThis.__sendEnd()]),
     );
 
     await expect(panelPage.locator('#view-projects')).toBeVisible();
     await expect.poll(() => dialogs.slice(before).filter((m) => /Synced/.test(m)).length).toBe(1);
+    // A second notice, were the ends not taken one at a time, comes within this.
     await panelPage.waitForTimeout(1000);
     expect(dialogs.slice(before).filter((m) => /Synced/.test(m))).toHaveLength(1);
     await expect(panelPage.locator('#view-recording')).toBeHidden();
