@@ -829,33 +829,41 @@ in the same change:
 
 ## Import acceptance
 
-**SF-13.** Whenever the validator packaged with the importing platform is
-available, a `.docent.json` file is accepted for import only when its stamp
+**SF-13.** A `.docent.json` file is accepted for import only when its stamp
 passes the stamp rule below and the file then validates against the importing
 platform's schema in every part but the stamp's `schema_version` `const`, which
-the stamp rule has already judged. The stamp rule compares the file's stamp with
-the importing platform's own (versions as `MAJOR.MINOR.PATCH`, compared in that
-order), and its outcomes are exactly these:
+the stamp rule has already judged. A file that passes the stamp rule is held to
+that validation like any other file, and one that fails it is refused with the
+validation errors as its reason.
 
-| The file's stamp                                                        | Outcome                                                                                                      |
-| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| This platform, the same major, the same version or an older one         | Passes                                                                                                       |
-| This platform, a newer version (of the same major or a later one)       | Refused: update Docent                                                                                       |
-| This platform, an older major                                           | Refused: open the file in a Docent version of that major ([Schema version pinning](#schema-version-pinning)) |
-| Another platform                                                        | Refused                                                                                                      |
-| No stamp, or a `schema_version` that is not three dot-separated numbers | Refused                                                                                                      |
+The stamp rule compares the file's stamp with the importing platform's own,
+read off that platform's schema. A version is three non-negative decimal
+integers, `MAJOR.MINOR.PATCH`, separated by single dots and with nothing else
+in the string: each integer is `0` or starts with a digit other than `0`, and
+has at most nine digits. Versions are compared by major, then minor, then
+patch. The rule's outcomes are exactly these, and each refusal gives its row as
+the reason:
 
-An older version of the same major passes because a minor or patch change only
-adds to what a file can hold (SF-2), so the importing platform's schema accepts
-every file of it. A newer version can hold what that schema does not know, and
-another major can mean something else by the same field. Two bounds run before validation:
+| The file's stamp                                                   | Outcome                                                                                                      |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| This platform, the same major, the same version or a lower one     | Passes                                                                                                       |
+| This platform, a higher version (of the same major or a later one) | Refused: update Docent                                                                                       |
+| This platform, a lower major                                       | Refused: open the file in a Docent version of that major ([Schema version pinning](#schema-version-pinning)) |
+| Another platform                                                   | Refused                                                                                                      |
+| No stamp, or a `schema_version` not of the form above              | Refused                                                                                                      |
+
+Two bounds run before validation:
 payloads whose compact serialization exceeds the 10 MiB bound — the extension
 platform's local-storage quota, which the importer applies to the re-serialized
 form's length counted in UTF-16 code units, as DI-9 counts its outbound bound —
 and JSON
 nested deeper than 64 levels are rejected
-outright. One declared exception: when that packaged validator itself is
-unavailable, the import proceeds unvalidated and the degradation is logged.
+outright, measured on the file as given. Two declared exceptions, each logged:
+when the packaged validator is unavailable, the stamp rule still runs and the
+bounds and validation do not; when the platform's own stamp cannot be read off
+its schema, the validator checks the file as it stands, so only a file of the
+platform's own exact version passes. When neither is available, the import
+proceeds unchecked.
 Pulled sync payloads run those same bounds, the same stamp rule and that same
 schema validation, applied to each payload's known-field projection — the transport layer where
 the [Sync Protocol](../api/sync-protocol.md)'s pull phase delivers its

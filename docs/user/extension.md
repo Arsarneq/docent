@@ -65,11 +65,11 @@ Click **Export** on the project view to download a `.docent.json` file.
 Click **Import** on the projects list and choose a previously exported `.docent.json` file. Before anything is stored, the file must:
 
 1. Parse as JSON. Otherwise the import stops with "Could not read file — make sure it is a valid .docent.json".
-2. Stay within the ingestion bounds: at most 10 MiB of JSON, nested at most 64 levels deep.
-3. Carry a `docent_format` stamp the extension reads: the extension's own, from this version of Docent or an older one with the same major schema version. A file from the desktop app, from a newer Docent, or from an older major is rejected by design (see [Import acceptance](../technical/session-format.md#import-acceptance)). To import a file of an older major, open it in a Docent version of that major (see [Schema version pinning](../technical/session-format.md#schema-version-pinning)).
+2. Carry a `docent_format` stamp the extension reads ([Import acceptance](../technical/session-format.md#import-acceptance) states which).
+3. Stay within the ingestion bounds: at most 10 MiB of JSON, nested at most 64 levels deep.
 4. Validate against the extension's schema.
 
-A file failing the bounds, the stamp or the schema check is rejected with "Import failed: file does not match the Docent format." plus the reason: the stamp's, or the first few validation errors. Nothing is imported. If the packaged validator itself cannot load, the import goes ahead without the bounds, stamp and schema checks, and logs the degradation to the console.
+A file failing the bounds, the stamp or the schema check is rejected with "Import failed: file does not match the Docent format." and the reason under it: the stamp rule's, or the first few validation errors. Nothing is imported. If the packaged validator itself cannot load, the stamp check still runs, the import goes ahead without the bounds and schema checks, and the console logs it.
 
 Importing a project that already exists creates a fresh copy. The copy gets a new identity, and its name gets the suffix " (copy)". The existing project is never overwritten or merged.
 

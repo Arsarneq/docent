@@ -65,8 +65,8 @@ same contract is held by
   step history and the self-describing `docent_format` stamp
   ([Session Format](../../technical/session-format.md#format-stamp)).
 - A user can import a previously exported file. Guarantee: a file is
-  accepted only after the ingestion bounds and schema validation, including
-  the version-stamp gate —
+  accepted only after the ingestion bounds, the stamp rule and schema
+  validation —
   [session-format §SF-13](../../technical/session-format.md#import-acceptance)
   — and an import never overwrites or merges an existing project
   ([extension guide — import](../../user/extension.md#import)).

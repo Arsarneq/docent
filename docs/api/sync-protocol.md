@@ -535,17 +535,15 @@ exclude, they do not merely warn):
    full payload.
 3. **SP-8.** Each pulled payload is checked before it is accepted:
    - **Stamp compatibility** — the payload's `docent_format` MUST pass the
-     stamp rule of [session-format §SF-13](../technical/session-format.md#import-acceptance):
-     the pulling client's platform, and a schema version of the client's own
-     major that is no newer than the client's. A project whose stamp fails it —
-     another platform, a newer version, an older major, or no stamp at all —
-     is **skipped and reported to the user** (not merged), with the reason
-     (update the client, or use a client of the producing major). A
-     stamp-incompatible project is never turned into a conflict. Because a
-     push carries the pushing client's own stamp
+     stamp rule of [session-format §SF-13](../technical/session-format.md#import-acceptance).
+     A project whose stamp fails it is **skipped and reported to the user**
+     (not merged), with the rule's reason, and is never turned into a
+     conflict. Because a push carries the pushing client's own stamp
      ([session-format §SF-7](../technical/session-format.md#format-stamp)), a
-     project a client writes after reading it at an older version is from then
-     on newer than a client of that older version reads.
+     project a client writes after reading it at a lower version then carries
+     a stamp that a client following this clause at that lower version
+     refuses; that client keeps the project unread, as the per-project rule below
+     states.
    - **Schema validation** — the payload's known-field projection
      ([SP-5](#full_project_payload)) MUST validate against the client's platform
      schema in every part but the stamp's version, which the stamp rule has

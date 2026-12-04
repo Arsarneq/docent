@@ -388,7 +388,7 @@
       "doc": "docs/technical/session-format.md",
       "clause": "SF-13",
       "tag": "checkable",
-      "check-ref": "Intended: a test pinning the unavailable-validator degradation (logged, unvalidated import) and the validate-before-persist ordering, and unit cases pinning the stamp rule's outcome table on import and on the sync pull (not built). Existing coverage: the bounds, bounds-before-validation order, and validator delegation are pinned by packages/shared/tests/unit/validate-import.test.js; the stamp const gate by the composed-schema tests (packages/shared/tests/unit/schema-composition.test.js); the sync-pull half's known-field-projection scope by the regression_429_ cases named in this row's test-cases, in packages/shared/tests/unit/sync-client.test.js; all run via npm run test:shared.",
+      "check-ref": "Intended: unit cases pinning each row of the stamp rule's outcome table on import (with each platform's schema) and on the sync pull, the two declared exceptions, and the validate-before-persist ordering (not built). Existing coverage: the bounds, bounds-before-validation order, and validator delegation are pinned by packages/shared/tests/unit/validate-import.test.js; the sync-pull half's known-field-projection scope by the regression_429_ cases named in this row's test-cases, in packages/shared/tests/unit/sync-client.test.js; all run via npm run test:shared.",
       "test-cases": [
         "rejects a payload over maxBytes before validating",
         "accepts a payload within maxBytes",
@@ -396,7 +396,6 @@
         "accepts a payload within maxDepth",
         "returns valid when the validator passes",
         "returns the validator errors, formatted, when it fails",
-        "composer pins docent_format platform + schema_version consts per platform",
         "regression_429_bounds_measure_the_projection_on_pull",
         "regression_429_unknown_field_with_stamp_mismatch_still_skipped",
         "regression_429_unknown_field_with_invalid_known_field_still_skipped",
@@ -1077,7 +1076,7 @@
       "doc": "docs/api/sync-protocol.md",
       "clause": "SP-8",
       "tag": "check-exists",
-      "check-ref": "The stamp gate (skip-and-report, never a conflict, per-project) is pinned by packages/shared/tests/unit/stamp-compatibility.test.js; pulled-payload schema validation (invalid is an error, never a conflict, per-project) by packages/shared/tests/unit/safeguard-composition.property.test.js; that what the validator is handed is the payload's known-field projection, carrying each known field through as sent, by the pull-side regression_429_ cases in packages/shared/tests/unit/sync-client.test.js; that a project the pull does not accept, or one absent from a manifest that does not name every project (an entry the pull skips for its id included), is not read as deleted nor classified, with its whole sync state untouched, by packages/shared/tests/unit/failed-pull-not-a-deletion.test.js (npm run test:shared)."
+      "check-ref": "Intended: one pull-side case per row of session-format SF-13's stamp-rule outcome table, each refused project left unread (not built). The skip-and-report outcome (never a conflict, per-project) is pinned by packages/shared/tests/unit/stamp-compatibility.test.js; pulled-payload schema validation (invalid is an error, never a conflict, per-project) by packages/shared/tests/unit/safeguard-composition.property.test.js; that what the validator is handed is the payload's known-field projection, carrying each known field through as sent, by the pull-side regression_429_ cases in packages/shared/tests/unit/sync-client.test.js; that a project the pull does not accept, or one absent from a manifest that does not name every project (an entry the pull skips for its id included), is not read as deleted nor classified, with its whole sync state untouched, by packages/shared/tests/unit/failed-pull-not-a-deletion.test.js (npm run test:shared)."
     },
     {
       "doc": "docs/api/sync-protocol.md",
