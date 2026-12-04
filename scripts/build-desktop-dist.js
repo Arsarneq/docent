@@ -40,7 +40,8 @@ let html = readFileSync(indexPath, 'utf8');
 html = html.replace(/\.\.\/shared\//g, 'shared/');
 writeFileSync(indexPath, html);
 
-// Rewrite JS imports in all .js files in dist/
+// Rewrite JS imports in all .js files in dist/. A rewrite keeps each line, because
+// integration coverage reports dist offsets on src lines (docs/test/integration/desktop.md).
 for (const file of ['panel.js', 'adapter-tauri.js', 'auto-sync-host.js', 'persistence.js']) {
   const filePath = join(distDir, file);
   if (existsSync(filePath)) {
@@ -61,7 +62,7 @@ console.log('✓ Desktop dist assembled at packages/desktop/dist/');
 // single, self-contained `tauri-bridge.js` that loads under the strict
 // `script-src 'self'` CSP. Only this one file is bundled — every other dist file
 // stays an unbundled ES module, so the per-file Playwright V8-coverage mapping
-// (tests/integration/coverage-fixture.js) is unaffected.
+// (tests/integration/coverage-lcov.js) is unaffected.
 const bridgeFile = join(distDir, 'tauri-bridge.js');
 if (existsSync(bridgeFile)) {
   buildSync({

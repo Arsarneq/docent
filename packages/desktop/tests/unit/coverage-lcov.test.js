@@ -21,10 +21,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { lcovRecord } from '../integration/coverage-lcov.js';
+import { readListEntries } from '../../../../scripts/check-test-inventory.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const srcPath = path.resolve(__dirname, '../../src');
 const distPath = path.resolve(__dirname, '../../dist');
+const fixturePath = path.resolve(__dirname, '../integration/coverage-fixture.js');
 
 /**
  * The 1-based line an offset of `text` falls on.
@@ -80,7 +82,8 @@ describe('lcovRecord()', () => {
   // The report named the src/ file but measured the served dist text against
   // it, so every range after a rewritten import landed one character earlier
   // per rewrite: the function's header was reported on a line above it and
-  // its closing brace counted as run (issue #909).
+  // its closing brace counted as run.
+  // Regression: #909 — https://github.com/Arsarneq/docent/issues/909
   it('regression_909_dist_offsets_reported_on_src_lines', async () => {
     const filename = 'panel.js';
     const served = fs.readFileSync(path.join(distPath, filename), 'utf8');
@@ -123,5 +126,17 @@ describe('lcovRecord()', () => {
       assert.equal(record.lineHits.get(line), 0, `line ${line} of ${inReported.name} not run`);
     }
     assert.equal(record.lineHits.get(first - 1), 1, `line ${first - 1}, before it, ran`);
+  });
+
+  // The record names the src/ file while its lines are counted in the served
+  // dist text, which holds only while the dist build keeps every line of every
+  // file the fixture reports on.
+  it('every tracked file has as many lines in dist as in src', () => {
+    const list = readListEntries(fs.readFileSync(fixturePath, 'utf8'), 'TRACKED_FILES');
+    assert.ok(!('error' in list), list.error);
+    for (const filename of list.entries) {
+      const lines = (dir) => fs.readFileSync(path.join(dir, filename), 'utf8').split('\n').length;
+      assert.equal(lines(distPath), lines(srcPath), `dist/${filename} and src/${filename} lines`);
+    }
   });
 });

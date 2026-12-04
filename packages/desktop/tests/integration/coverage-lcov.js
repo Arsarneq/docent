@@ -75,7 +75,6 @@ export async function lcovRecord({ filename, entries, distPath }) {
     }
   }
 
-  // Use path relative to repo root so Codecov can merge with unit test coverage
   const reportPath = `packages/desktop/src/${filename}`;
 
   let lcov = `TN:\n`;

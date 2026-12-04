@@ -108,6 +108,7 @@
     "stylelint": "^18.1.0",
     "stylelint-config-standard": "^41.1.0",
     "unified": "^11.0.5",
-    "unist-util-visit": "^5.2.0"
+    "unist-util-visit": "^5.2.0",
+    "v8-to-istanbul": "9.3.0"
   }
 }

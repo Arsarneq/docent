@@ -172,10 +172,10 @@ application has its own suite, documented in
 | `adapter-tauri.test.js` | The Tauri adapter: settings, theme, recording mode, schema loading, send, the completeness-barrier wrappers, redaction, and the panel's mirror-back beside a seam save over one shared session store — the interleave between the adapter's round-trip and the panel's whole-blob save. |
 | `auto-sync-host.test.js` | The desktop background sync host: one shared cycle, coalesced triggers, triggers dropped while capture runs, and the failure policy. |
 | `build-size.test.js` | Size tripwires over the built desktop bundle: the JavaScript budget and the total. |
-| `coverage-lcov.test.js` | The desktop integration suite's coverage conversion: a V8 range in the served `dist/` text is reported on the same lines of the `src/` file the record names. |
+| `coverage-lcov.test.js` | The desktop integration suite's coverage conversion: a V8 range in the served `dist/` text is reported on the same lines of the `src/` file the record names, and every tracked file has as many lines in `dist/` as in `src/`. |
 | `export.test.js` | A built export validates against the desktop schema contract and carries every recording, full step history, and project metadata. |
 | `import.test.js` | A duplicate import produces a distinct copy, and a non-conforming file is rejected with the local list unchanged. |
-| `integration-suite-locks.test.js` | Locks over the desktop integration suite: specs read the fixture's shared shapes and its invoke record only where allowed, the helper lists, the guide's config sentence, and plain UTF-8. |
+| `integration-suite-locks.test.js` | Locks over the desktop integration suite: specs read the fixture's shared shapes and its invoke record only where allowed, the helper lists, the guide's config sentence, plain UTF-8, and the coverage report converting only through `coverage-lcov.js`. |
 | `persistence-unit.test.js` | The persistence module's public surface, from the empty state through the load and save paths. |
 | `persistence.test.js` | Serializing a session state and reading it back yields an equivalent state. |
 | `reorder-buffer.test.js` | Ordered insertion over the adapter: sequence ordering, immediate delivery, completeness, id stripping, in-place redaction, and the held keys an action names once its step is complete. |

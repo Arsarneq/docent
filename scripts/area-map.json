@@ -1160,7 +1160,7 @@
     },
     {
       "path": "packages/desktop/tests/integration/{coverage-fixture,coverage-lcov}.js",
-      "reason": "The desktop integration coverage fixture and the conversion it calls: the fixture collects each page's coverage and writes the run's lcov report, which the integration suite doc states, over the hand-maintained tracked-file list the coverage strategy names (COV-3); the conversion maps each tracked file's coverage onto the served text that report names.",
+      "reason": "The desktop integration coverage fixture and the conversion it calls: the fixture collects each page's coverage and writes the run's lcov report, which the integration suite doc states, over the hand-maintained tracked-file list the coverage strategy names (COV-3); the conversion maps each tracked file's coverage against the served `dist/` text and names the record by its `src/` path.",
       "governed-by": ["docs/test/integration/desktop.md", "docs/test/strategy/coverage.md"]
     },
     {
