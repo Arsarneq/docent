@@ -1,20 +1,24 @@
 /**
- * sync-keeps-view.spec.js — a manual sync that ends leaves the recording the
- * person opened meanwhile, and its re-record, alone (docent#879, the extension
- * side of the desktop fix).
+ * sync-keeps-view.spec.js — what the panel shows when a manual sync ends while
+ * the person was working elsewhere in it.
  *
  * The sync is started on the projects list and held at its first request to
  * the real Reference Sync Server. While it is held the person opens a
- * recording and records in it (and, in the second case, opens a re-record of
- * its step). Then the request is let through and the sync ends. Expected: the
- * recording view (and the re-record banner) still showing, capture still on,
- * and a step committed after the sync ends in the saved project.
+ * recording and records in it, opens a re-record of its step, or opens a
+ * review of an incoming change. Then the request is let through and the sync
+ * ends. Expected: what the person opened is still showing and still capturing,
+ * and a step committed afterwards is saved; where the sync removed what was
+ * open, the panel leaves it as leaving does, shows the nearest list and tells
+ * the person; an open review shows the version the sync brought or closes
+ * with a notice.
  */
 
 import { test as base, expect, chromium } from '@playwright/test';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { startReferenceServer } from '../helpers/reference-server.js';
+import { resolveActiveSteps } from '../../../shared/lib/session.js';
+import { uuidv7 } from '../../../shared/lib/uuid-v7.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const extensionPath = path.resolve(__dirname, '../../..');
@@ -48,12 +52,15 @@ const test = base.extend({
   },
 });
 
-const CLICK = {
-  type: 'click',
-  timestamp: 1000,
-  capture_mode: 'dom',
+// A schema-valid action: the server keeps what the panel pushes, and the
+// pull judges it against the schema.
+const NAVIGATE = {
+  type: 'navigate',
+  timestamp: 1715353599000,
   context_id: 1,
-  element: { text: 'X' },
+  capture_mode: 'dom',
+  nav_type: 'typed',
+  url: 'https://example.com/',
 };
 
 async function simulateActions(serviceWorker, actions) {
@@ -68,25 +75,19 @@ const capturing = (serviceWorker) =>
   serviceWorker.evaluate(async () => (await chrome.storage.local.get('recording')).recording);
 
 /** Active step narrations of a stored recording, by project and recording name. */
-function storedNarrations(serviceWorker, projectName, recordingName) {
-  return serviceWorker.evaluate(
+async function storedNarrations(serviceWorker, projectName, recordingName) {
+  const recording = await serviceWorker.evaluate(
     async ([p, r]) => {
       const { projects } = await chrome.storage.local.get('projects');
-      const rec = projects.find((x) => x.name === p)?.recordings.find((x) => x.name === r);
-      if (!rec) return null;
-      const latest = new Map();
-      for (const s of rec.steps) {
-        const seen = latest.get(s.logical_id);
-        if (!seen || s.uuid > seen.uuid) latest.set(s.logical_id, s);
-      }
-      return [...latest.values()].filter((s) => !s.deleted).map((s) => s.narration);
+      return projects.find((x) => x.name === p)?.recordings.find((x) => x.name === r) ?? null;
     },
     [projectName, recordingName],
   );
+  return recording && resolveActiveSteps(recording).map((step) => step.narration);
 }
 
 async function commitStep(page, serviceWorker, narration) {
-  await simulateActions(serviceWorker, [CLICK]);
+  await simulateActions(serviceWorker, [NAVIGATE]);
   await page.fill('#narration-input', narration);
   await expect(page.locator('#btn-commit-step')).toBeEnabled();
   await page.click('#btn-commit-step');
@@ -96,7 +97,7 @@ async function commitStep(page, serviceWorker, narration) {
  * A project with one recording and one committed step, left from the projects
  * list (which stops capture), with sync pointed at the server.
  */
-async function prepare(page, serviceWorker, baseUrl) {
+async function prepare(page, serviceWorker, baseUrl, { autoAcceptDeletions = false } = {}) {
   await page.click('#btn-new-project');
   await page.fill('#new-project-name', 'Synced');
   await page.click('#btn-new-project-create');
@@ -116,8 +117,49 @@ async function prepare(page, serviceWorker, baseUrl) {
   await page.fill('#settings-sync-url', baseUrl);
   await page.click('#btn-settings-sync-save');
   await page.waitForTimeout(300);
+  if (autoAcceptDeletions) await page.check('#toggle-auto-accept-deletions');
   await page.click('#btn-settings-back');
   await page.waitForSelector('#view-projects:not(.hidden)');
+}
+
+/**
+ * Push, then sync again so the pull finds the same content and both sides
+ * agree on a baseline.
+ */
+async function converge(page) {
+  await syncNow(page);
+  await syncNow(page);
+}
+
+/** Run a sync to its end, unheld. */
+async function syncNow(page) {
+  await expect(page.locator('#btn-sync')).toBeEnabled();
+  await page.click('#btn-sync');
+  await expect(page.locator('#btn-sync')).toHaveText('Sync', { timeout: 15000 });
+}
+
+/**
+ * Change the project "Synced" stored on the server, as another client's push
+ * would: read it with its ETag, change it, and write it back on that ETag.
+ */
+async function editOnServer(baseUrl, change) {
+  const manifest = await (await fetch(`${baseUrl}/projects`)).json();
+  const entry = manifest.find((p) => p.name === 'Synced');
+  const url = `${baseUrl}/projects/${encodeURIComponent(entry.project_id)}`;
+  const read = await fetch(url);
+  const payload = await read.json();
+  change(payload);
+  const write = await fetch(url, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json', 'if-match': read.headers.get('etag') },
+    body: JSON.stringify(payload),
+  });
+  expect(write.ok).toBe(true);
+}
+
+/** A new version of a step, as an edit on another client writes it. */
+function editedStep(step, narration) {
+  return { ...step, uuid: uuidv7(), narration, created_at: new Date().toISOString() };
 }
 
 /** Start a sync and hold its first request to the server; returns the release. */
@@ -126,15 +168,12 @@ async function startHeldSync(page, baseUrl) {
   const released = new Promise((r) => (release = r));
   let held;
   const reached = new Promise((r) => (held = r));
-  let first = true;
-  await page.route(`${baseUrl}/**`, async (route) => {
-    if (first) {
-      first = false;
-      held();
-      await released;
-    }
+  const hold = async (route) => {
+    held();
+    await released;
     await route.continue();
-  });
+  };
+  await page.route(`${baseUrl}/**`, hold, { times: 1 });
   await expect(page.locator('#btn-sync')).toBeEnabled();
   await page.click('#btn-sync');
   await reached;
@@ -151,12 +190,14 @@ async function openAndRecord(page) {
   await expect(page.locator('#recording-badge')).not.toHaveText('Paused');
 }
 
-test.describe('regression_879: a manual sync that ends leaves an open recording alone', () => {
+test.describe('regression_879: what the panel shows when a manual sync ends', () => {
+  // A server per test: a server shared across tests hands the second test the
+  // first test's pushed project, and its pull then judges data this spec wrote.
   let server;
-  test.beforeAll(async () => {
+  test.beforeEach(async () => {
     server = await startReferenceServer();
   });
-  test.afterAll(async () => {
+  test.afterEach(async () => {
     await server?.stop();
   });
 
@@ -186,7 +227,7 @@ test.describe('regression_879: a manual sync that ends leaves an open recording 
     await expect
       .poll(() => storedNarrations(serviceWorker, 'Synced', 'Flow'))
       .toEqual(['Before the sync', 'After the sync']);
-    expect(dialogs.filter((m) => /failed|halted|paused/i.test(m))).toEqual([]);
+    expect(dialogs.filter((m) => /failed|halted|paused|error/i.test(m))).toEqual([]);
   });
 
   test('regression_879_sync_ending_keeps_the_rerecord_opened_during_it', async ({
@@ -216,6 +257,96 @@ test.describe('regression_879: a manual sync that ends leaves an open recording 
     await expect
       .poll(() => storedNarrations(serviceWorker, 'Synced', 'Flow'))
       .toEqual(['Recorded again']);
-    expect(dialogs.filter((m) => /failed|halted|paused/i.test(m))).toEqual([]);
+    expect(dialogs.filter((m) => /failed|halted|paused|error/i.test(m))).toEqual([]);
+  });
+  test('regression_879_sync_removing_the_open_recording_leaves_it_and_says_so', async ({
+    panelPage,
+    serviceWorker,
+  }) => {
+    const dialogs = [];
+    panelPage.on('dialog', (d) => {
+      dialogs.push(d.message());
+      d.accept();
+    });
+    await prepare(panelPage, serviceWorker, server.baseUrl, { autoAcceptDeletions: true });
+    await converge(panelPage);
+    // The project is removed on the server after the two sides converged.
+    const reset = await fetch(`${server.baseUrl}/__debug/reset`, { method: 'POST' });
+    expect(reset.ok).toBe(true);
+    const release = await startHeldSync(panelPage, server.baseUrl);
+
+    await openAndRecord(panelPage);
+    expect(await capturing(serviceWorker)).toBe(true);
+    const before = dialogs.length;
+
+    release();
+    await expect(panelPage.locator('#btn-sync')).toHaveText('Sync', { timeout: 15000 });
+
+    await expect(panelPage.locator('#view-recording')).toBeHidden();
+    await expect(panelPage.locator('#view-projects')).toBeVisible();
+    await expect(panelPage.locator('#view-projects [data-action="open"]')).toHaveCount(0);
+    await expect.poll(() => capturing(serviceWorker)).toBe(false);
+    const badge = panelPage.locator('#recording-badge');
+    expect((await badge.isVisible()) && (await badge.textContent()) === 'Recording').toBe(false);
+    // Told: a message of its own that names what is gone, beside the summary.
+    expect(dialogs.slice(before).some((m) => /Synced|Flow/.test(m))).toBe(true);
+  });
+
+  test('regression_879_sync_bringing_a_newer_version_updates_or_closes_the_open_review', async ({
+    panelPage,
+    serviceWorker,
+  }) => {
+    const dialogs = [];
+    panelPage.on('dialog', (d) => {
+      dialogs.push(d.message());
+      d.accept();
+    });
+    await prepare(panelPage, serviceWorker, server.baseUrl);
+    // The recording last opened stays the active one, which a sync leaves
+    // alone; open another so "Flow" takes part in the sync.
+    await panelPage.click('#btn-new-project');
+    await panelPage.fill('#new-project-name', 'Other');
+    await panelPage.click('#btn-new-project-create');
+    await panelPage.waitForSelector('#view-project:not(.hidden)');
+    await panelPage.click('#btn-new-recording');
+    await panelPage.fill('#new-recording-name', 'Elsewhere');
+    await panelPage.click('#btn-new-recording-create');
+    await panelPage.waitForSelector('#view-recording:not(.hidden)');
+    await panelPage.click('#bc-projects');
+    await panelPage.waitForSelector('#view-projects:not(.hidden)');
+    await converge(panelPage);
+    // Another client edits the step: the next sync holds it for review.
+    await editOnServer(server.baseUrl, (payload) => {
+      payload.recordings[0].steps.push(editedStep(payload.recordings[0].steps[0], 'Edited second'));
+    });
+    await syncNow(panelPage);
+    expect(dialogs.at(-1)).toMatch(/to review/);
+    // And edits it again before the next sync ends.
+    await editOnServer(server.baseUrl, (payload) => {
+      payload.recordings[0].steps.push(editedStep(payload.recordings[0].steps[0], 'Edited third'));
+    });
+    const release = await startHeldSync(panelPage, server.baseUrl);
+
+    await panelPage
+      .locator('#view-projects li', { hasText: 'Synced' })
+      .locator('[data-action="open"]')
+      .click();
+    await panelPage.waitForSelector('#view-project:not(.hidden)');
+    await panelPage.locator('#view-project .attention-badge').first().click();
+    const workflow = panelPage.locator('#view-sync-workflow');
+    await expect(workflow).toBeVisible();
+    await expect(workflow).toContainText('Edited second');
+    const before = dialogs.length;
+
+    release();
+    await expect(panelPage.locator('#btn-sync')).toHaveText('Sync', { timeout: 15000 });
+
+    if (await workflow.isVisible()) {
+      await expect(workflow).toContainText('Edited third');
+      await expect(workflow).not.toContainText('Edited second');
+    } else {
+      // Closed: a message of its own that names the item, beside the summary.
+      expect(dialogs.slice(before).some((m) => /Flow/.test(m))).toBe(true);
+    }
   });
 });

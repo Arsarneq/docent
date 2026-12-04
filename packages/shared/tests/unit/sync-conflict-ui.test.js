@@ -42,6 +42,8 @@ import {
   renderWorkflow,
   renderReviewWorkflow,
   renderConflictWorkflow,
+  syncRemovedNotice,
+  syncSettledNotice,
 } from '../../sync-conflict-ui.js';
 import { createEmptySyncState, upsertReview, upsertConflict } from '../../sync-store.js';
 
@@ -385,5 +387,40 @@ describe('Project-row roll-up badges', () => {
   it('renderProjectRowBadge returns empty string for no badge', () => {
     assert.equal(renderProjectRowBadge(null), '');
     assert.equal(renderProjectRowBadge(undefined), '');
+  });
+});
+
+describe('the notices a panel shows when a sync that ends changed what it shows', () => {
+  const projects = [
+    { project_id: 'p1', name: 'Synced', recordings: [{ recording_id: 'r1', name: 'Flow' }] },
+  ];
+
+  it('names the project or recording the sync removed', () => {
+    assert.equal(
+      syncRemovedNotice('project', 'Synced'),
+      'Project "Synced" was removed by the sync.',
+    );
+    assert.equal(
+      syncRemovedNotice('recording', 'Flow'),
+      'Recording "Flow" was removed by the sync.',
+    );
+  });
+
+  it('names the recording or project whose open item the sync settled', () => {
+    assert.equal(
+      syncSettledNotice('p1:r1', projects),
+      'The sync left nothing to resolve for "Flow".',
+    );
+    assert.equal(
+      syncSettledNotice('p1', projects),
+      'The sync left nothing to resolve for "Synced".',
+    );
+  });
+
+  it('says "the item you had open" for a unit the projects no longer hold', () => {
+    assert.equal(
+      syncSettledNotice('p2:r9', projects),
+      'The sync left nothing to resolve for the item you had open.',
+    );
   });
 });

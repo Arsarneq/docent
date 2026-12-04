@@ -37,8 +37,11 @@ import {
   renderProjectRowBadge,
   renderWorkflow,
   buildResolvedState,
+  syncRemovedNotice,
+  syncSettledNotice,
   UI_ACTIONS,
 } from '../shared/sync-conflict-ui.js';
+import { resolveActiveSteps } from '../shared/lib/session.js';
 import adapter from './adapter-chrome.js';
 import { createControlChannelHost } from './control-channel-host.js';
 import { createControlExecutor, STORAGE_NOTICES, storageNotice } from './control-commands.js';
@@ -1792,9 +1795,8 @@ async function handleSync() {
     // Show summary
     showSyncSummary(result);
 
-    // The person may have moved on while the sync ran: refresh the list in
-    // view and leave any other view, a recording and its capture included.
-    await refreshListInView();
+    // The person may have moved on while the sync ran.
+    await refreshViewAfterSync();
   } catch (err) {
     alert(`Sync failed: ${err.message}`);
   } finally {
@@ -2031,47 +2033,100 @@ async function runResolution(apply) {
 }
 
 /**
- * Re-render whichever list view is appropriate after a sync or resolution so the
+ * The open project as the worker now holds it, or null when it is gone
+ * (deleted in another panel or by a sync). Null too while no project is open.
+ */
+async function reloadOpenProject() {
+  if (!activeProject) return null;
+  const response = await send({ type: 'PROJECT_GET', project_id: activeProject.project_id });
+  return response?.ok ? response.project : null;
+}
+
+/**
+ * Re-render whichever list view is appropriate after a resolution so the
  * attention indicators reflect the current SyncState. Returns to the project
  * detail when a project is open, otherwise the projects list.
  */
 async function refreshSyncViews() {
+  activeProject = await reloadOpenProject();
+  activeRecording = null;
   if (activeProject) {
-    const response = await send({ type: 'PROJECT_GET', project_id: activeProject.project_id });
-    if (response?.ok) {
-      activeProject = response.project;
-      activeRecording = null;
-      renderProjectDetail();
-      showView('project');
-      return;
-    }
-    // The project is gone (deleted in another panel or by a sync).
-    activeProject = null;
-    activeRecording = null;
+    renderProjectDetail();
+    showView('project');
+    return;
   }
   await loadProjectsList();
 }
 
 /**
- * Re-render whichever list is currently shown, the projects list or the open
- * project's detail, so a sync's pulled data and attention indicators appear.
- * Any other view, a recording and its capture included, is left as it is.
+ * What a sync that ends does to the view (the desktop panel follows the same
+ * rule). The panel looks up again, in the worker's projects, the project and
+ * recording it shows. Where both are still there, the view stays: the list in
+ * view is re-rendered, the recording's steps are shown as the worker now holds
+ * them, and the badge reads the worker's capture flag. Where either is gone,
+ * the panel leaves it as leaving does (capture stopped, a re-record ended),
+ * shows the nearest list that is still there and tells the person. An open
+ * resolution item is redrawn from the new sync state, or closed with a notice
+ * where the sync left nothing to resolve for it.
  */
-async function refreshListInView() {
+async function refreshViewAfterSync() {
+  const project = await reloadOpenProject();
+  const recording =
+    project && activeRecording
+      ? ((project.recordings ?? []).find((r) => r.recording_id === activeRecording.recording_id) ??
+        null)
+      : null;
+  const gone =
+    activeProject && !project
+      ? syncRemovedNotice('project', activeProject.name)
+      : activeRecording && !recording
+        ? syncRemovedNotice('recording', activeRecording.name)
+        : null;
+
+  if (gone) {
+    await send({ type: 'RECORDING_STOP', ...shownIds() });
+    isRecording = false;
+    endRerecord();
+    workflowUnitRef = null;
+    activeRecording = null;
+    activeProject = project;
+    updateRecordingUI();
+    if (activeProject) {
+      renderProjectDetail();
+      showView('project');
+    } else {
+      await loadProjectsList();
+    }
+    alert(gone);
+    return;
+  }
+
+  activeProject = project;
+  if (recording) {
+    activeRecording = recording;
+    isRecording = (await adapter.loadLiveState()).recording === true;
+    updateRecordingUI();
+    if (!views.recording.classList.contains('hidden')) {
+      activeSteps = resolveActiveSteps(recording);
+      recordingTitle.textContent = recording.name;
+      renderStepList();
+    }
+  }
   if (!views.projects.classList.contains('hidden')) {
     await loadProjectsList();
-    return;
-  }
-  if (!activeProject || views.project.classList.contains('hidden')) return;
-  const response = await send({ type: 'PROJECT_GET', project_id: activeProject.project_id });
-  if (response?.ok) {
-    activeProject = response.project;
+  } else if (activeProject && !views.project.classList.contains('hidden')) {
     renderProjectDetail();
-    return;
+  } else if (workflowUnitRef && !views.syncWorkflow.classList.contains('hidden')) {
+    const unitRef = workflowUnitRef;
+    if (renderWorkflow(syncState, unitRef).kind === null) {
+      const { projects } = accepted(await send({ type: 'PROJECTS_GET_ALL' }));
+      workflowUnitRef = null;
+      await refreshSyncViews();
+      alert(syncSettledNotice(unitRef, projects));
+    } else {
+      openWorkflow(unitRef);
+    }
   }
-  // The project is gone (deleted in another panel or by the sync).
-  activeProject = null;
-  await loadProjectsList();
 }
 
 btnSyncWorkflowBack.addEventListener('click', () => {

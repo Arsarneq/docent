@@ -143,11 +143,11 @@ Neither toggle ever resolves a conflict. A toggle change takes effect from the n
 
 ### Manual sync
 
-With Auto-sync off, the **Sync** button in the Projects list header runs one sync. It is enabled once a sync server is configured, and reads "Syncing…" while the sync runs.
+With Auto-sync off, the **Sync** button in the Projects list header runs one sync. It is enabled once a sync server is configured, and reads "Syncing…" while the sync runs. When the sync ends you stay where you are, and the list in view is refreshed. If the sync removed the project or recording you had open, you are taken to the nearest list that is still there and told what was removed. A review or conflict you had open is shown again as the sync left it, or closed with a message when nothing is left to resolve.
 
 ### What a sync does
 
-A sync pulls the server's projects, reconciles them with yours, and pushes your changes back. It ends with "Everything up to date" or a summary with counts of pushed and pulled projects, skipped incompatible projects (each with its reason), auto-applied updates and deletions, changes to review, conflicts, and errors. When anything needs your attention, the summary says so and the affected rows are marked in the list. A sync that ends leaves you where you are; the list in view is refreshed.
+A sync pulls the server's projects, reconciles them with yours, and pushes your changes back. It ends with "Everything up to date" or a summary with counts of pushed and pulled projects, skipped incompatible projects (each with its reason), auto-applied updates and deletions, changes to review, conflicts, and errors. When anything needs your attention, the summary says so and the affected rows are marked in the list.
 
 A sync can instead halt:
 

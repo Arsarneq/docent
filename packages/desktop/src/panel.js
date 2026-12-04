@@ -46,6 +46,8 @@ import {
   renderIndicatorBadge,
   renderProjectRowBadge,
   renderWorkflow,
+  syncRemovedNotice,
+  syncSettledNotice,
 } from '../shared/sync-conflict-ui.js';
 import {
   acceptReview,
@@ -447,9 +449,8 @@ function startAutoSyncHost() {
     setProjects: async (mergedProjects) => {
       sessionState.projects = mergedProjects;
       await saveState();
-      // Refresh whatever list is in view so freshly pulled/updated projects and
-      // their attention indicators appear even on a background cycle.
-      refreshActiveProjectViews();
+      // What a sync that ends does to the view, on a background cycle too.
+      await refreshViewAfterSync();
     },
     getSchema: () => adapter.loadSchema(),
     getValidator: () => adapter.loadValidator(),
@@ -460,10 +461,10 @@ function startAutoSyncHost() {
     onDataEvent: (notify) => {
       autoSyncDataHook = notify;
     },
-    onCycleComplete: () => {
+    onCycleComplete: async () => {
       // Re-render so background-recorded Review/Conflict indicators surface when
       // the window is shown. Cheap and idempotent.
-      refreshActiveProjectViews();
+      await refreshViewAfterSync();
       updateSyncButton();
       updateAutoSyncControls();
     },
@@ -550,23 +551,64 @@ function syncAutoSyncHostState() {
 }
 
 /**
- * Re-resolve the active project from the (possibly replaced) projects array and
- * re-render whichever list is currently shown, so a cycle's pulled data and
- * attention indicators appear without a manual refresh. Any other view, a
- * recording and its capture included, is left as it is.
+ * What a sync that ends does to the view, for the Sync button and Auto-Sync
+ * alike. The panel looks up again, in the projects the sync left, the project
+ * and recording it shows. Where both are still there, the view stays: the list
+ * in view is re-rendered, and a recording the sync replaced is shown and
+ * recorded into from the saved copy. Where either is gone, the panel leaves it
+ * as leaving does (capture stopped, a re-record ended), shows the nearest list
+ * that is still there and tells the person. An open resolution item is redrawn
+ * from the new sync state, or closed with a notice where the sync settled it.
  *
- * @returns {void}
+ * @returns {Promise<void>}
  */
-function refreshActiveProjectViews() {
-  if (activeProject) {
-    activeProject =
-      sessionState.projects.find((p) => p.project_id === activeProject.project_id) ?? null;
+async function refreshViewAfterSync() {
+  const project = activeProject
+    ? (sessionState.projects.find((p) => p.project_id === activeProject.project_id) ?? null)
+    : null;
+  const recording =
+    project && activeRecording
+      ? (findRecording(project, activeRecording.recording_id) ?? null)
+      : null;
+  const gone =
+    activeProject && !project
+      ? syncRemovedNotice('project', activeProject.name)
+      : activeRecording && !recording
+        ? syncRemovedNotice('recording', activeRecording.name)
+        : null;
+
+  if (gone) {
+    const wasRecordingOpen = activeRecording !== null;
+    await stopCaptureToLeave();
+    activeRecording = null;
+    activeProject = project;
+    updateRecordingUI();
+    if (activeProject) {
+      renderProjectDetail();
+      showView('project');
+    } else {
+      renderProjectsList();
+    }
+    if (wasRecordingOpen) notifyDataEvent(); // recording close
+    alert(gone);
+  } else {
+    activeProject = project;
+    if (recording && recording !== activeRecording) {
+      activeRecording = recording;
+      activeSteps = resolveActiveSteps(recording);
+      if (!views.recording.classList.contains('hidden')) {
+        recordingTitle.textContent = activeRecording.name;
+        renderStepList();
+        updateBreadcrumb('recording');
+      }
+    }
+    if (activeProject && !views.project.classList.contains('hidden')) {
+      renderProjectDetail();
+    } else if (!views.projects.classList.contains('hidden')) {
+      renderProjectsList();
+    }
   }
-  if (activeProject && !views.project.classList.contains('hidden')) {
-    renderProjectDetail();
-  } else if (!views.projects.classList.contains('hidden')) {
-    renderProjectsList();
-  }
+  refreshOpenWorkflow();
 }
 
 // ─── Pending actions tracking ─────────────────────────────────────────────────
@@ -1893,9 +1935,8 @@ async function handleSync() {
     // Show summary
     showSyncSummary(result);
 
-    // The person may have moved on while the sync ran: refresh the list in
-    // view and leave any other view, a recording and its capture included.
-    refreshActiveProjectViews();
+    // The person may have moved on while the sync ran.
+    await refreshViewAfterSync();
   } catch (err) {
     alert(`Sync failed: ${err.message}`);
   } finally {
@@ -1982,6 +2023,8 @@ function showSyncSummary(result) {
 
 let workflowOverlay = null;
 let workflowBody = null;
+/** The Unit whose resolution item the overlay shows, or null while it is closed. */
+let openWorkflowUnitRef = null;
 
 /**
  * Attach a shared attention badge to a list row when its Unit needs attention.
@@ -2063,6 +2106,22 @@ function ensureWorkflowOverlay() {
 
 function closeWorkflow() {
   if (workflowOverlay) workflowOverlay.classList.add('hidden');
+  openWorkflowUnitRef = null;
+}
+
+/**
+ * Redraw the open resolution item from the current sync state, or, where the
+ * state holds nothing to resolve for it any more, close it and say so.
+ */
+function refreshOpenWorkflow() {
+  const unitRef = openWorkflowUnitRef;
+  if (!unitRef) return;
+  if (renderWorkflow(getSyncState(), unitRef).kind === null) {
+    closeWorkflow();
+    alert(syncSettledNotice(unitRef, sessionState.projects));
+    return;
+  }
+  openConflictWorkflow(unitRef);
 }
 
 /**
@@ -2083,6 +2142,7 @@ function openConflictWorkflow(unitRef, requestedKind = null) {
   const { html } = renderWorkflow(getSyncState(), unitRef, requestedKind);
   workflowBody.innerHTML = html;
   workflowOverlay.classList.remove('hidden');
+  openWorkflowUnitRef = unitRef;
 
   // Wire the shared action hooks to the shared resolution functions. Each
   // handler persists the mutated SyncState through the SyncStore and re-renders.
