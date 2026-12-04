@@ -10,6 +10,9 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import * as guard from '../../../../scripts/check-schema-guard.js';
 
 const { EXCEPTIONS_PATH, checkSchemaGuard, loadEntries } = guard;
@@ -602,5 +605,115 @@ describe('check-schema-guard: the advice for the whole schema', () => {
   it('says not to add one for an ordinary pointer', () => {
     const { closing } = run(alphaChanged(withNewStepField()));
     assert.match(closing, /do not add a whole-schema entry/i);
+  });
+});
+
+describe('check-schema-guard: a difference that is the only one, and unplaced', () => {
+  const kinds = {
+    $schema: (c) => {
+      c.$schema = 'changed';
+    },
+    $id: (c) => {
+      c.$id = 'changed';
+    },
+    'a title at depth': (c) => {
+      c.properties.name.title = 'Name';
+    },
+    'a repeated member': (c) => {
+      c.allOf = [{ type: 'object' }, { type: 'object' }];
+    },
+  };
+  const released = () => schema({ allOf: [{ type: 'object' }] });
+  const changed = (mutate) => {
+    const c = released();
+    mutate(c);
+    return c;
+  };
+
+  for (const [name, mutate] of Object.entries(kinds)) {
+    it(`${name}: fails without an entry`, () => {
+      const { problems } = run({ released: released(), composed: { alpha: changed(mutate) } });
+      assert.ok(problems.some((p) => /alpha/.test(p) && /could not be placed/.test(p)));
+    });
+
+    it(`${name}: a plain whole-schema entry covers it and is used, so it is not stale`, () => {
+      const { problems } = run({
+        released: released(),
+        composed: { alpha: changed(mutate) },
+        entries: [entry()],
+      });
+      assert.deepEqual(problems, []);
+    });
+
+    it(`${name}: a narrow entry does not cover it, and its staleness is true`, () => {
+      const { problems } = run({
+        released: released(),
+        composed: { alpha: changed(mutate) },
+        entries: [entry({ covers: '/$defs/step' })],
+      });
+      assert.ok(problems.some((p) => /could not be placed/.test(p)));
+      assert.ok(problems.some((p) => /covers no current difference/.test(p)));
+    });
+  }
+
+  it('advises a dated whole-schema entry without until_major', () => {
+    const { closing } = run({
+      released: released(),
+      composed: { alpha: changed(kinds.$id) },
+    });
+    assert.match(closing, /whole-schema entry/);
+    assert.ok(!/until_major/.test(closing));
+    assert.ok(!/no narrower pointer/.test(closing));
+  });
+});
+
+describe('check-schema-guard: an entry covers what lies under it that no reason places', () => {
+  it('a repeated member under a covered pointer does not fail', () => {
+    const released = schema({
+      $defs: { step: { type: 'object', properties: { id: { oneOf: [{ type: 'string' }] } } } },
+    });
+    const composed = structuredClone(released);
+    composed.$defs.step.properties.id.oneOf = [{ type: 'string' }, { type: 'string' }];
+    composed.$defs.step.properties.note = { type: 'string' };
+    const { problems } = run({
+      released,
+      composed: { alpha: composed, beta: released },
+      entries: [entry({ covers: '/$defs/step' })],
+    });
+    assert.deepEqual(problems, []);
+  });
+});
+
+describe('check-schema-guard: pruneExceptionList with a platform that has no released schema', () => {
+  it('prunes by the dist files it finds, treating a missing one as no major yet', () => {
+    const root = mkdtempSync(join(tmpdir(), 'docent-guard-'));
+    try {
+      mkdirSync(join(root, 'schemas', 'dist'), { recursive: true });
+      mkdirSync(join(root, 'scripts'), { recursive: true });
+      writeFileSync(join(root, 'schemas', 'dist', 'extension.schema.json'), '{"version":"3.0.0"}');
+      const seed = entry({ platform: 'desktop-windows', until_major: 1 });
+      const list = { about: 'x', entries: [entry({ platform: 'extension', covers: '/a' }), seed] };
+      writeFileSync(join(root, guard.EXCEPTIONS_PATH), JSON.stringify(list));
+      assert.deepEqual(guard.pruneExceptionList({ root }), { before: 2, after: 1 });
+      assert.deepEqual(
+        JSON.parse(readFileSync(join(root, guard.EXCEPTIONS_PATH), 'utf8')).entries,
+        [seed],
+      );
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('still fails on a dist file it cannot read for another reason', () => {
+    const root = mkdtempSync(join(tmpdir(), 'docent-guard-'));
+    try {
+      mkdirSync(join(root, 'schemas', 'dist'), { recursive: true });
+      mkdirSync(join(root, 'scripts'), { recursive: true });
+      writeFileSync(join(root, 'schemas', 'dist', 'extension.schema.json'), 'not json');
+      writeFileSync(join(root, guard.EXCEPTIONS_PATH), '{"entries":[]}');
+      assert.throws(() => guard.pruneExceptionList({ root }));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
