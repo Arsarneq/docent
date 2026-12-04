@@ -202,13 +202,11 @@ const arbSettings = fc.record({
   testedSettingsFingerprint: fc.oneof(fc.string(), fc.constant(null)),
 });
 
-// `sentVersions` maps a project id, then a recording id, to the digests of the
-// versions this client sent of a recording with no baseline entry.
-const arbSentVersions = fc.dictionary(
-  arbId,
-  fc.dictionary(arbId, fc.uniqueArray(arbId, { minLength: 1, maxLength: 3 }), { maxKeys: 3 }),
-  { maxKeys: 3 },
-);
+// `sentVersions` maps a project id, then a recording id, to the digest of the
+// version this client last sent of a recording with no baseline entry.
+const arbSentVersions = fc.dictionary(arbId, fc.dictionary(arbId, arbId, { maxKeys: 3 }), {
+  maxKeys: 3,
+});
 
 /**
  * An arbitrary, well-formed {@link SyncState}: a positive schema version plus all
@@ -319,7 +317,7 @@ describe('SyncState survives a save/load round-trip', () => {
         testedSettingsFingerprint: 'fp-1',
       },
       sentVersions: {
-        'proj-1': { 'rec-4': ['digest-sent-1'] },
+        'proj-1': { 'rec-4': 'digest-sent-1' },
       },
     };
 

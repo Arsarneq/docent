@@ -321,7 +321,7 @@ function withoutRecording(projects, recording_id) {
 }
 
 /** P agreed with the server, with a recording new here added and pushed. */
-async function pushNewRecording(store) {
+async function pushNewRecording(store, locked = []) {
   const local = structuredClone(PROJECT);
   local.recordings.push({
     recording_id: NEW_ID,
@@ -329,7 +329,7 @@ async function pushNewRecording(store) {
     created_at: '2026-01-02T00:00:00.000Z',
     steps: [step('01900000-0000-7000-8000-00000000000c')],
   });
-  return cycle([local], store);
+  return cycle([local], store, locked);
 }
 
 // Regression: #928 — a recording deleted here came back when the push carrying the deletion failed.
@@ -448,6 +448,72 @@ describe('a recording new here, pushed, and deleted before a pull confirmed it',
     );
   });
 
+  it('regression_928_does_not_come_back_when_it_was_open_while_pushed', async () => {
+    installAgreedServer();
+    const store = agreedStore();
+    const first = await pushNewRecording(store, [NEW_ID]);
+    assert.deepEqual(
+      serverRecordings().map(([id]) => id),
+      [OTHER_ID, DELETED_ID, NEW_ID],
+      'first sync: the open recording reaches the server as it is here',
+    );
+
+    const second = await cycle(withoutRecording(first.projects, NEW_ID), store);
+    assert.deepEqual(
+      localRecordingIds(second.projects),
+      [OTHER_ID, DELETED_ID],
+      'second sync, after it is closed and deleted: it is not added back here',
+    );
+    assert.deepEqual(
+      serverRecordings().map(([id]) => id),
+      [OTHER_ID, DELETED_ID],
+      'second sync: the deletion reaches the server',
+    );
+  });
+
+  it("keeps no version of a recording open here that is sent at the server's version", async () => {
+    installAgreedServer();
+    const store = agreedStore();
+    const theirs = {
+      recording_id: NEW_ID,
+      name: 'Added on another device',
+      created_at: '2026-01-02T00:00:00.000Z',
+      steps: [step('01900000-0000-7000-8000-00000000000c')],
+    };
+    const onServer = structuredClone(PROJECT);
+    onServer.recordings.push(theirs);
+    kept.set(PROJECT_ID, buildPayloadForProject(onServer, STUB_SCHEMA));
+    const local = structuredClone(PROJECT);
+    local.recordings.push({ ...structuredClone(theirs), name: 'Imported here' });
+    local.recordings[0].name = 'Other, edited here';
+    const first = await cycle([local], store, [NEW_ID]);
+
+    await cycle(withoutRecording(first.projects, NEW_ID), store);
+    assert.ok(
+      serverRecordings().some(([id, name]) => id === NEW_ID && name === 'Added on another device'),
+      "the other device's recording stays on the server",
+    );
+  });
+
+  it('regression_928_deleted_while_its_conflict_waits_stays_a_conflict', async () => {
+    installAgreedServer();
+    const store = agreedStore();
+    const first = await pushNewRecording(store);
+    const edited = structuredClone(first.projects);
+    edited[0].recordings.find((r) => r.recording_id === NEW_ID).name = 'New here, edited';
+    const conflicted = await cycle(edited, store);
+    const ref = `${PROJECT_ID}:${NEW_ID}`;
+    assert.deepEqual(conflicted.result.conflicts, [ref], 'the edit meets the version sent');
+
+    const second = await cycle(withoutRecording(conflicted.projects, NEW_ID), store);
+    assert.deepEqual(second.result.conflicts, [ref], 'the deletion waits as a conflict');
+    assert.equal(store.getState().conflicts[ref].local, null, 'its local side is the deletion');
+    assert.ok(
+      serverRecordings().some(([id]) => id === NEW_ID),
+      'the server keeps the recording until the conflict is resolved',
+    );
+  });
+
   it('regression_928_does_not_come_back_when_the_answer_to_its_push_was_lost', async () => {
     installAgreedServer();
     const store = agreedStore();
@@ -532,9 +598,9 @@ describe('a recording new here, pushed, and deleted before a pull confirmed it',
     edited[0].recordings[0].name = 'Other, edited here';
     const again = await cycle(edited, store);
     assert.equal(
-      store.getState().sentVersions[PROJECT_ID][NEW_ID].length,
-      1,
-      'the same version is kept once',
+      typeof store.getState().sentVersions[PROJECT_ID][NEW_ID],
+      'string',
+      'one version is kept',
     );
 
     await cycle(again.projects, store);

@@ -201,8 +201,8 @@ export function buildPayloadForProject(project, schema, assembly = null) {
  * @param {Set<string>} [cycle.deletedHere] - unitRefs of recordings this client
  *   deleted outside a conflict this cycle: left out, and a reason to write
  * `newHere` names the recordings the payload carries at their local version
- * that have no baseline entry: the versions sync-protocol SP-10 keeps once the
- * project is pushed.
+ * that have no baseline entry, open or not: the versions sync-protocol SP-10
+ * keeps once the project is pushed.
  *
  * @returns {{ projectMeta: object, recordings: import('./sync-types.js').RecordingCopy[], writeNeeded: boolean, newHere: import('./sync-types.js').RecordingCopy[] }}
  */
@@ -262,6 +262,7 @@ function buildProjectPushAssembly(
       // pulled version, no baseline entry and no deferral falls back to its
       // local version.
       wire = recordingProjection(agreed ?? rec);
+      if (!agreed && baselineUnitCopy(baseline, rec.recording_id) == null) newHere.push(wire);
     } else {
       // Clean / changed-local-outgoing / already-converged / auto-applied → local.
       wire = recordingProjection(rec);
@@ -887,22 +888,22 @@ function clearRecordingFromBaseline(state, project_id, recording_id) {
 }
 
 /**
- * The digests of the versions this client sent of a recording with no baseline
- * entry (sync-protocol SP-10), or an empty list when it keeps none.
+ * The digest of the version this client last sent of a recording with no
+ * baseline entry (sync-protocol SP-10), or null when it keeps none.
  *
  * @param {import('./sync-types.js').SyncState} state
  * @param {string} project_id
  * @param {string} recording_id
- * @returns {string[]}
+ * @returns {string | null}
  */
-function sentVersionsOf(state, project_id, recording_id) {
-  const versions = state.sentVersions?.[project_id]?.[recording_id];
-  return Array.isArray(versions) ? versions : [];
+function sentVersionOf(state, project_id, recording_id) {
+  const version = state.sentVersions?.[project_id]?.[recording_id];
+  return typeof version === 'string' ? version : null;
 }
 
 /**
  * Keep the version this client is about to send of a recording with no
- * baseline entry (sync-protocol SP-10), once per distinct version.
+ * baseline entry (sync-protocol SP-10), in place of any it kept before.
  *
  * @param {import('./sync-types.js').SyncState} state - mutated in place
  * @param {string} project_id
@@ -910,13 +911,11 @@ function sentVersionsOf(state, project_id, recording_id) {
  * @returns {void}
  */
 function keepSentVersion(state, project_id, recordingCopy) {
-  const digest = digestRecording(recordingCopy);
-  const versions = sentVersionsOf(state, project_id, recordingCopy.recording_id);
-  if (versions.includes(digest)) return;
   if (!state.sentVersions) state.sentVersions = {};
-  const byRecording = { ...(state.sentVersions[project_id] ?? {}) };
-  byRecording[recordingCopy.recording_id] = [...versions, digest];
-  state.sentVersions[project_id] = byRecording;
+  state.sentVersions[project_id] = {
+    ...(state.sentVersions[project_id] ?? {}),
+    [recordingCopy.recording_id]: digestRecording(recordingCopy),
+  };
 }
 
 /**
@@ -935,9 +934,9 @@ function forgetSettledSentVersions(state, incomingById, wasRead) {
     const incoming = incomingById.get(project_id) ?? null;
     const baseline = getBaseline(state, project_id);
     const kept = {};
-    for (const [recording_id, versions] of Object.entries(byRecording ?? {})) {
+    for (const [recording_id, version] of Object.entries(byRecording ?? {})) {
       const held = findRecordingById(incoming, recording_id) != null;
-      if (held && baselineUnitCopy(baseline, recording_id) == null) kept[recording_id] = versions;
+      if (held && baselineUnitCopy(baseline, recording_id) == null) kept[recording_id] = version;
     }
     if (Object.keys(kept).length > 0) state.sentVersions[project_id] = kept;
     else delete state.sentVersions[project_id];
@@ -1005,19 +1004,21 @@ function baselineUnitCopy(baseline, recording_id) {
  * The kind of a recording the classifier reads as brand-new (absent here, with
  * no baseline entry) when this client sent a version of it (sync-protocol
  * SP-10): it was deleted here, so it is not brand-new. A pulled version equal
- * to one this client sent is a deletion still to propagate; any other is a
- * delete-vs-change conflict. Null for every other unit, whose kind stands.
+ * to the one this client sent is a deletion still to propagate, unless its
+ * review or conflict is stored; any other is a delete-vs-change conflict
+ * (SP-11). Null for every other unit, whose kind stands.
  *
  * @param {import('./sync-types.js').SyncState} state
  * @param {import('./sync-types.js').UnitClassification} classification
  * @returns {import('./sync-types.js').ClassKind | null}
  */
 function deletedHereSinceSent(state, classification) {
-  const { kind, project_id, recording_id, digestIncoming } = classification;
+  const { kind, project_id, recording_id, unitRef, digestIncoming } = classification;
   if (kind !== 'brand-new' || recording_id == null) return null;
-  const versions = sentVersionsOf(state, project_id, recording_id);
-  if (versions.length === 0) return null;
-  return versions.includes(digestIncoming) ? 'deleted-local-clean' : 'conflict-delete-vs-change';
+  const sent = sentVersionOf(state, project_id, recording_id);
+  if (sent == null) return null;
+  const stored = Boolean(state.reviews?.[unitRef] || state.conflicts?.[unitRef]);
+  return sent === digestIncoming && !stored ? 'deleted-local-clean' : 'conflict-delete-vs-change';
 }
 
 /**
@@ -1209,15 +1210,15 @@ function applyAutomaticOutcomes(
     else merged.recordings.push(recordingCopy);
   };
 
+  // Union of project ids: local first, then pulled, then baseline-only.
+  const localById = new Map(localProjects.map((p) => [p.project_id, p]));
+  const incomingById = new Map(pulledProjects.map((p) => [p.project_id, p]));
   // Whether this cycle's pull read the project: it returned it, or a complete
   // manifest that does not list it says the server does not hold it.
   const wasRead = (project_id) =>
     incomingById.has(project_id) ||
     (pullCoverage.manifestComplete && !listedButUnread.has(project_id));
 
-  // Union of project ids: local first, then pulled, then baseline-only.
-  const localById = new Map(localProjects.map((p) => [p.project_id, p]));
-  const incomingById = new Map(pulledProjects.map((p) => [p.project_id, p]));
   const projectIds = [];
   const seen = new Set();
   const addId = (id) => {
