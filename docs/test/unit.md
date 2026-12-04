@@ -98,7 +98,7 @@ machinery under `scripts/`.
 | `divergence-conflict.property.test.js` | A diverged Unit records a Conflict retaining both versions and applies no version during the cycle. |
 | `docs-disposition-audit.test.js` | The weekly disposition audit's probable-miss labeller, and the shapes it deliberately stays quiet on. |
 | `failed-add-isolation.property.test.js` | A failed brand-new add is isolated: that Unit is left unsynced and the rest of the cycle still completes. |
-| `failed-pull-not-a-deletion.test.js` | A project agreed with the server that the pull did not accept (a failed project read, a 404 included, or a skip for its id, stamp or schema) is neither classified nor pushed, its baseline, snapshot and waiting review untouched, while every other project still syncs; when the manifest read fails, nothing is classified or pushed; the next cycle that reads the project classifies it as usual. |
+| `failed-pull-not-a-deletion.test.js` | A project the pull did not accept, or one absent from a manifest that does not name every project, is neither read as deleted nor pushed, its sync state untouched. |
 | `fast-forward-superset.property.test.js` | An auto-applied fast-forward requires an append-only superset; anything else is held for Review even with the toggle on. |
 | `field-sensitivity.test.js` | The shared sensitive-field and URL redaction: masking on strong signals, and no over-masking of legitimate fields. |
 | `gating-parity.property.test.js` | The live-work gating is identical however the cycle was triggered. |

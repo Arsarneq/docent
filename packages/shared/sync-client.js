@@ -571,10 +571,12 @@ export async function pushProjects(
  * of the pull continues.
  *
  * `unread` names every project the manifest lists that the pull did not
- * accept (a failed read, a 404 included, an entry skipped for its id, or
- * either check), and `manifestRead` is false when the
- * manifest itself could not be read. Neither says the server deleted anything
- * (sync-protocol SP-8), so reconcile leaves those projects unclassified.
+ * accept (a failed read, a 404 or a body that does not parse included, an
+ * entry skipped for its id, or either check), and `manifestComplete` is false
+ * unless the manifest was read as a list whose every entry names a project id:
+ * a failed request, a body that is not a list, or an entry that names none
+ * leaves it false. Neither says the server deleted anything (sync-protocol
+ * SP-8), so reconcile leaves those projects unclassified.
  *
  * @param {string} serverUrl - base URL of the sync server
  * @param {string|null} apiKey - Bearer token, or null for unauthenticated
@@ -583,7 +585,7 @@ export async function pushProjects(
  *   projection (see {@link envelopeProjection}; sync-protocol SP-5)
  * @param {{ platform: string, schema_version: string }} localStamp -
  *   this client's expected stamp (from stampFromSchema of its own schema)
- * @returns {Promise<{projects: object[], errors: SyncError[], mismatched: SyncError[], halted: boolean, unread: string[], manifestRead: boolean}>}
+ * @returns {Promise<{projects: object[], errors: SyncError[], mismatched: SyncError[], halted: boolean, unread: string[], manifestComplete: boolean}>}
  */
 export async function pullProjects(serverUrl, apiKey, validator, localStamp) {
   const projects = [];
@@ -593,7 +595,7 @@ export async function pullProjects(serverUrl, apiKey, validator, localStamp) {
   // must not read a project as deleted when the manifest listed it but the
   // pull did not accept it, or when there was no manifest to say.
   const listed = [];
-  let manifestRead = false;
+  let manifestComplete = false;
   const unread = () => {
     const accepted = new Set(projects.map((p) => p.project_id));
     return listed.filter((id) => !accepted.has(id));
@@ -621,7 +623,7 @@ export async function pullProjects(serverUrl, apiKey, validator, localStamp) {
       null,
     );
     errors.push(syncErr);
-    return { projects, errors, mismatched, halted: false, unread: unread(), manifestRead };
+    return { projects, errors, mismatched, halted: false, unread: unread(), manifestComplete };
   }
 
   if (isAuthError(manifestResponse.status)) {
@@ -631,7 +633,7 @@ export async function pullProjects(serverUrl, apiKey, validator, localStamp) {
       null,
     );
     errors.push(syncErr);
-    return { projects, errors, mismatched, halted: true, unread: unread(), manifestRead };
+    return { projects, errors, mismatched, halted: true, unread: unread(), manifestComplete };
   }
 
   if (!manifestResponse.ok) {
@@ -641,11 +643,24 @@ export async function pullProjects(serverUrl, apiKey, validator, localStamp) {
       null,
     );
     errors.push(syncErr);
-    return { projects, errors, mismatched, halted: false, unread: unread(), manifestRead };
+    return { projects, errors, mismatched, halted: false, unread: unread(), manifestComplete };
   }
 
-  const manifest = await manifestResponse.json();
-  manifestRead = true;
+  // The manifest says which projects exist only when it is a list whose every
+  // entry names a project id. An entry without one could be any project: the
+  // projects the manifest does name are still read, but no project's absence
+  // from it says the server deleted it.
+  let manifest;
+  try {
+    manifest = await manifestResponse.json();
+  } catch {
+    manifest = null;
+  }
+  if (!Array.isArray(manifest)) {
+    errors.push(new SyncError('The project manifest could not be read', null, null));
+    return { projects, errors, mismatched, halted: false, unread: unread(), manifestComplete };
+  }
+  manifestComplete = manifest.every((entry) => typeof entry?.project_id === 'string');
 
   // Fetch each project by id
   for (const entry of manifest) {
@@ -690,7 +705,7 @@ export async function pullProjects(serverUrl, apiKey, validator, localStamp) {
         entry.name,
       );
       errors.push(syncErr);
-      return { projects, errors, mismatched, halted: true, unread: unread(), manifestRead };
+      return { projects, errors, mismatched, halted: true, unread: unread(), manifestComplete };
     }
 
     if (!response.ok) {
@@ -703,7 +718,15 @@ export async function pullProjects(serverUrl, apiKey, validator, localStamp) {
       continue;
     }
 
-    const payload = await response.json();
+    let payload;
+    try {
+      payload = await response.json();
+    } catch (err) {
+      errors.push(
+        new SyncError(`Could not read project "${entry.name}": ${err.message}`, null, entry.name),
+      );
+      continue;
+    }
 
     // Project onto the known envelope fields BEFORE the checks below, so an
     // unrecognized top-level field is dropped rather than failing the whole
@@ -764,7 +787,7 @@ export async function pullProjects(serverUrl, apiKey, validator, localStamp) {
     projects.push(project);
   }
 
-  return { projects, errors, mismatched, halted: false, unread: unread(), manifestRead };
+  return { projects, errors, mismatched, halted: false, unread: unread(), manifestComplete };
 }
 
 // ─── Graded detection — automatic outcomes ───────────
@@ -1014,12 +1037,13 @@ function baselineUnitCopy(baseline, recording_id) {
  * @param {object[]} localProjects - the local projects (never mutated)
  * @param {object[]} pulledProjects - the accepted pulled projects (incoming side)
  * @param {Set<string>} lockedRecordingIds - Locked_Recording ids to exclude
- * @param {{ manifestRead: boolean, unread: string[] }} pullCoverage - what the
- *   pull could say: whether the manifest was read, and the listed projects it
- *   did not accept. A project absent from `pulledProjects` for either reason is
- *   not one the server deleted (sync-protocol SP-8): it is left unclassified,
- *   with its baseline, snapshot, review and conflict untouched and its local
- *   version kept, and named in the returned `unread` so the push leaves it out.
+ * @param {{ manifestComplete: boolean, unread: string[] }} pullCoverage - what the
+ *   pull could say: whether the manifest names every project the server
+ *   holds, and the listed projects the pull did not accept. A project absent
+ *   from `pulledProjects` for either reason is not one the server deleted
+ *   (sync-protocol SP-8): it is left unclassified, its whole sync state
+ *   untouched and its local version kept, and named in the returned `unread`
+ *   so the push leaves it out.
  *
  * `heldBack` names the projects the server has deleted that this cycle keeps
  * locally without the person deciding: a project held whole by a lock, and a
@@ -1116,9 +1140,9 @@ function applyAutomaticOutcomes(
     const incoming = incomingById.get(project_id) ?? null;
     const baseline = getBaseline(state, project_id);
 
-    // Absent from the pull without the server saying it is gone: no manifest
-    // to say so, or listed but not accepted. Nothing is compared this cycle.
-    if (incoming == null && (!pullCoverage.manifestRead || listedButUnread.has(project_id))) {
+    // Absent from the pull without the server saying it is gone: no complete
+    // manifest to say so, or listed but not accepted. Nothing is compared.
+    if (incoming == null && (!pullCoverage.manifestComplete || listedButUnread.has(project_id))) {
       unread.add(project_id);
       continue;
     }
@@ -1534,7 +1558,7 @@ export async function sync(serverUrl, apiKey, localProjects, schema, validator, 
   //     A project the pull did not accept (a failed read, a stamp or schema
   //     skip) never reaches `pullResult.projects`, so it is never snapshotted;
   //     reconcile is told which listed projects those are, and whether the
-  //     manifest was read at all, so it leaves them unclassified instead of
+  //     manifest names every project, so it leaves them unclassified instead of
   //     reading their absence as a server deletion (SP-8).
   const pulled = pullResult.projects.map((p) => p.project_id);
 

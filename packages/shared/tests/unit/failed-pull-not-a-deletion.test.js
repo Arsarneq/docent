@@ -2,17 +2,17 @@
  * failed-pull-not-a-deletion.test.js — a project the pull did not bring back is
  * not a project the server deleted.
  *
- * A failed manifest read, a failed read of one project, and a project skipped
- * for its stamp or its schema are each recorded as an error for that read, and
- * the rest of the cycle continues (sync-protocol SP-8, Response Codes). None of
- * them says the server deleted anything. So a project agreed with the server
- * that the pull did not bring back this cycle is neither deleted, offered as a
- * deletion, nor recorded as a delete-vs-change conflict, nor pushed: its
- * baseline, its snapshot and any review it holds stay as they were. A 404 on
- * the project's own read after the manifest listed it is such a failed read.
- * When the manifest read fails, no project is classified or pushed. Every other
- * project still syncs, and the next cycle that reads the project classifies it
- * as usual.
+ * A failed read of one project (a 404 or a body that does not parse included),
+ * an entry skipped for its id, and a project skipped for its stamp or its
+ * schema are each recorded as an error, and the rest of the cycle continues
+ * (sync-protocol SP-8, Response Codes). None of them says the server deleted
+ * anything. So a project agreed with the server that the pull did not accept
+ * this cycle is neither deleted, offered as a deletion, recorded as a
+ * delete-vs-change conflict, nor pushed, and its whole sync state stays as it
+ * was. When the manifest does not name every project (a failed request, a
+ * body that is not a list, or an entry that names no project id), no project
+ * absent from it is classified or pushed. Every other project still syncs, and the next cycle that reads
+ * the project classifies it as usual.
  *
  * This file is part of Docent.
  * Licensed under the GNU General Public License v3.0
@@ -25,6 +25,7 @@ import assert from 'node:assert/strict';
 import { sync, buildPayloadForProject } from '../../sync-client.js';
 import { createEmptySyncState } from '../../sync-store.js';
 import { advanceBaseline } from '../../sync-baseline.js';
+import { declineReview } from '../../conflict-resolution.js';
 import { STUB_SCHEMA } from '../fixtures/stub-schema.js';
 
 const PROJECT_ID = '01900000-0000-7000-8000-000000000001';
@@ -301,6 +302,119 @@ describe('a project agreed with the server that the pull did not bring back', ()
     assert.deepEqual(after.reviews, before.reviews, 'the waiting review stays');
     assert.deepEqual(after.snapshots, before.snapshots, 'the snapshot stays');
     assert.deepEqual(after.baselines, before.baselines, 'the baseline stays');
+    assert.deepEqual(pushes, []);
+  });
+
+  it('regression_916_is_not_deleted_when_its_body_does_not_parse_and_the_others_still_sync', async () => {
+    // Q is agreed and absent from the manifest: the server deleted it.
+    installServer({
+      project: () => ({
+        status: 200,
+        ok: true,
+        json: async () => {
+          throw new SyntaxError('Unexpected end of JSON input');
+        },
+      }),
+    });
+    const store = agreedStore(true, [OTHER]);
+    const local = structuredClone(PROJECT);
+    const outcome = await cycle([local, structuredClone(OTHER)], store);
+
+    assert.deepEqual(outcome.result.autoAppliedDeletions, [OTHER_ID], "Q's deletion is applied");
+    outcome.result.autoAppliedDeletions = [];
+    assertNotADeletion(outcome, store, local);
+  });
+
+  it('regression_916_is_not_deleted_when_the_manifest_lists_bare_ids_auto_accept_deletions_on', async () => {
+    installServer({ manifest: () => makeResponse(200, [PROJECT_ID]) });
+    const store = agreedStore(true);
+    const local = structuredClone(PROJECT);
+    assertNotADeletion(await cycle([local], store), store, local);
+  });
+
+  it('regression_916_an_entry_without_an_id_keeps_any_absent_project_from_being_read_as_deleted', async () => {
+    // The manifest names P and holds an entry without an id; Q, agreed, is absent.
+    installServer({
+      manifest: () =>
+        makeResponse(200, [{ project_id: PROJECT_ID, name: 'P' }, { name: 'Unnamed' }]),
+    });
+    const store = agreedStore(true, [OTHER]);
+    const q = structuredClone(OTHER);
+    const { result, projects } = await cycle([structuredClone(PROJECT), q], store);
+
+    assert.deepEqual(result.pulled, [PROJECT_ID], 'the project the manifest names is read');
+    assert.ok(result.errors.length > 0, 'the entry without an id is reported');
+    assert.deepEqual(result.autoAppliedDeletions, [], 'no deletion applied');
+    assert.deepEqual(result.review, [], 'no deletion offered');
+    assert.deepEqual(
+      projects.find((p) => p.project_id === OTHER_ID),
+      q,
+      'Q is kept as it is',
+    );
+    assert.ok(store.getState().baselines[OTHER_ID], "Q's baseline stays");
+    assert.deepEqual(pushes, []);
+  });
+
+  it('regression_916_is_not_deleted_when_the_manifest_is_not_a_list_auto_accept_deletions_on', async () => {
+    installServer({ manifest: () => makeResponse(200, { projects: [] }) });
+    const store = agreedStore(true);
+    const local = structuredClone(PROJECT);
+    assertNotADeletion(await cycle([local], store), store, local);
+  });
+
+  it('regression_916_is_not_deleted_when_the_manifest_does_not_parse_auto_accept_deletions_on', async () => {
+    installServer({
+      manifest: () => ({
+        status: 200,
+        ok: true,
+        json: async () => {
+          throw new SyntaxError('Unexpected token < in JSON');
+        },
+      }),
+    });
+    const store = agreedStore(true);
+    const local = structuredClone(PROJECT);
+    assertNotADeletion(await cycle([local], store), store, local);
+  });
+
+  it('regression_916_a_conflict_and_a_dismissal_it_holds_stay_with_the_rest_of_its_sync_state', async () => {
+    // Two recordings: the server renamed both; R2 was renamed here too.
+    const R2_ID = '01900000-0000-7000-8000-000000000004';
+    const agreed = structuredClone(PROJECT);
+    agreed.recordings.push({
+      recording_id: R2_ID,
+      name: 'R2',
+      created_at: '2026-01-01T00:00:00.000Z',
+      steps: [step('01900000-0000-7000-8000-00000000000c')],
+    });
+    const onServer = structuredClone(agreed);
+    onServer.recordings[0].name = 'R renamed on the server';
+    onServer.recordings[1].name = 'R2 renamed on the server';
+    const local = structuredClone(agreed);
+    local.recordings[1].name = 'R2 renamed here';
+
+    installServer({ onServer });
+    const state = createEmptySyncState();
+    advanceBaseline(state, PROJECT_ID, structuredClone(agreed));
+    const store = makeStore(state);
+    const first = await cycle([local], store);
+    assert.deepEqual(first.result.review, [`${PROJECT_ID}:${RECORDING_ID}`], 'R is offered');
+    assert.deepEqual(first.result.conflicts, [`${PROJECT_ID}:${R2_ID}`], 'R2 is a conflict');
+    const held = store.getState();
+    const declined = declineReview(held, first.projects, `${PROJECT_ID}:${RECORDING_ID}`);
+    assert.equal(declined.ok, true, 'the rename of R is declined');
+    await store.save(held);
+    const before = structuredClone(store.getState());
+    assert.ok(Object.keys(before.conflicts).length > 0, 'a conflict is held');
+    assert.ok(Object.keys(before.dismissedIncoming).length > 0, 'a dismissal is held');
+
+    installServer({ onServer, project: 500 });
+    const { result, projects } = await cycle(declined.projects, store);
+
+    assert.deepEqual(result.conflicts, []);
+    assert.deepEqual(result.review, []);
+    assert.deepEqual(projects, declined.projects, 'the project is kept as it is locally');
+    assert.deepEqual(store.getState(), before, 'the whole sync state stays as it was');
     assert.deepEqual(pushes, []);
   });
 
