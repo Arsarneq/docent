@@ -150,28 +150,6 @@ export function buildPayloadForProject(project, schema, assembly = null) {
 }
 
 /**
- * The project to SOURCE agreed-or-pulled versions from for a deferred or locked
- * Unit. "Agreed-or-pulled" is, in precedence:
- *   1. the project's retained Sync_Snapshot payload, its last pulled version
- *      (whenever it was pulled; a retained snapshot is never cleared); else
- *   2. the project's Sync_Baseline `agreedState` (the last mutually-agreed copy).
- * Returns `null` when neither exists — a Unit that has never been agreed and
- * never pulled (e.g. brand-new local work that is also locked), in which
- * case the assembly safely falls back to the local version (there is no server
- * copy to clobber).
- *
- * @param {import('./sync-types.js').SyncState} state - persisted SyncState
- * @param {string} project_id
- * @returns {import('./sync-types.js').ProjectCopy | null}
- */
-function agreedOrPulledSource(state, project_id) {
-  const snapshot = state?.snapshots?.[project_id];
-  if (snapshot && snapshot.payload) return snapshot.payload;
-  const baseline = getBaseline(state, project_id);
-  return baseline?.agreedState ?? null;
-}
-
-/**
  * Assemble the per-unit push parts for ONE project — the
  * conflict-aware push body. Iterates the project's recordings as they stand in
  * the reconciled merged-projects list (so any auto-applied update, auto-added
@@ -181,7 +159,7 @@ function agreedOrPulledSource(state, project_id) {
  *   - a recording that is DEFERRED (an active Review or Conflict for its
  *     `unitRef`, or a pulled version the person declined) or LOCKED (open in
  *     the Recording_View) carries the version most recently agreed-or-pulled
- *     for it ({@link agreedOrPulledSource}), NOT its
+ *     for it (its version in this cycle's pull), NOT its
  *     un-reconciled local edits — so the whole-project write cannot overwrite a
  *     concurrent server change this client has not reconciled. When
  *     no agreed-or-pulled version exists, it falls back to the local version
@@ -214,7 +192,7 @@ function agreedOrPulledSource(state, project_id) {
  * anything to write — decided by CONTENT, not by which classification a unit
  * fell into. For each unit the wire-version (what this function puts in the
  * payload) is compared by canonical digest against the AGREED-OR-PULLED server
- * version of that same unit ({@link agreedOrPulledSource}); the unit is a reason
+ * version of that same unit (its version in this cycle's pull); the unit is a reason
  * to write iff the two differ. `writeNeeded` is the OR of those per-unit
  * comparisons (project metadata + every recording).
  *
@@ -244,9 +222,13 @@ function agreedOrPulledSource(state, project_id) {
  *   SyncState (read-only): baselines, snapshots, reviews, and conflicts
  * @param {object} project - the reconciled (merged) project to assemble for
  * @param {Set<string>} lockedRecordingIds - the Locked_Recording set
- * @param {Set<string>} [declined] - unitRefs whose pulled version this cycle is
- *   one the person declined (sync-protocol SP-18): treated as deferred
- * @param {Set<string>} [deletedHere] - unitRefs of recordings this client
+ * @param {object} [cycle] - what this cycle's pull and reconcile phases found
+ * @param {object | null} [cycle.pulled] - this project as this cycle's pull
+ *   returned it, or null when the pull did not return it. Only this version is
+ *   the server's: an older retained copy is never a source for the payload.
+ * @param {Set<string>} [cycle.declined] - unitRefs whose pulled version this
+ *   cycle is one the person declined (sync-protocol SP-18): treated as deferred
+ * @param {Set<string>} [cycle.deletedHere] - unitRefs of recordings this client
  *   deleted outside a conflict this cycle: left out, and a reason to write
  * @returns {{ projectMeta: object, recordings: import('./sync-types.js').RecordingCopy[], writeNeeded: boolean }}
  */
@@ -254,12 +236,14 @@ function buildProjectPushAssembly(
   state,
   project,
   lockedRecordingIds,
-  declined = new Set(),
-  deletedHere = new Set(),
+  { pulled = null, declined = new Set(), deletedHere = new Set() } = {},
 ) {
   const project_id = project.project_id;
   const locked = lockedRecordingIds instanceof Set ? lockedRecordingIds : new Set();
-  const source = agreedOrPulledSource(state, project_id);
+  // The server's version is this cycle's pull, and only that: a project this
+  // cycle did not pull (one the person kept after the server deleted it) has
+  // no server version, whatever older copy is retained.
+  const source = pulled;
   const baseline = getBaseline(state, project_id);
 
   const isDeferred = (unitRef) =>
@@ -298,10 +282,7 @@ function buildProjectPushAssembly(
     // deferred unit, or as a locked one held in the baseline. A stored review
     // or conflict means the server held it when that was recorded, so a
     // deferred recording is held, not new. Leaving it out is not by itself a
-    // reason to write. A project pushed this cycle was pulled this cycle
-    // whenever it holds a baseline (one the server deleted is held back, one
-    // the pull did not read is left out), so `source` is the version just
-    // pulled.
+    // reason to write.
     if (
       held &&
       !agreed &&
@@ -340,13 +321,13 @@ function buildProjectPushAssembly(
   // the server; it equals the server's version, so it is not by itself a
   // reason to write.
   const localIds = new Set((project.recordings ?? []).map((rec) => rec.recording_id));
-  for (const pulled of source?.recordings ?? []) {
-    if (localIds.has(pulled.recording_id)) continue;
-    if (deletedHere.has(`${project_id}:${pulled.recording_id}`)) {
+  for (const pulledRecording of source?.recordings ?? []) {
+    if (localIds.has(pulledRecording.recording_id)) continue;
+    if (deletedHere.has(`${project_id}:${pulledRecording.recording_id}`)) {
       writeNeeded = true;
       continue;
     }
-    recordings.push(recordingProjection(pulled));
+    recordings.push(recordingProjection(pulledRecording));
   }
 
   return { projectMeta, recordings, writeNeeded };
@@ -1721,15 +1702,14 @@ export async function sync(serverUrl, apiKey, localProjects, schema, validator, 
       // pushed at its per-unit assembly.
       assemblyByProjectId = new Map();
       const localProjectIds = new Set(localProjects.map((p) => p.project_id));
+      const pulledById = new Map(pullResult.projects.map((p) => [p.project_id, p]));
       projectsToPush = [];
       for (const project of mergedProjects) {
-        const assembly = buildProjectPushAssembly(
-          state,
-          project,
-          lockedRecordingIds,
+        const assembly = buildProjectPushAssembly(state, project, lockedRecordingIds, {
+          pulled: pulledById.get(project.project_id) ?? null,
           declined,
           deletedHere,
-        );
+        });
         // Skip a project that was auto-added from the server (nothing local to
         // send) or whose assembly is a pure agreed-or-pulled re-send.
         if (!localProjectIds.has(project.project_id) || !assembly.writeNeeded) continue;

@@ -7,6 +7,11 @@
  * when it is the project's only change. So the server no longer holds the
  * recording after the sync, and the next sync does not bring it back here.
  *
+ * The same holds after the person keeps their version of a project another
+ * client deleted on the server: the push writes the project as it is here,
+ * and a recording deleted here is not taken from an older copy of the server's
+ * version.
+ *
  * The server here keeps what is pushed.
  *
  * This file is part of Docent.
@@ -20,6 +25,7 @@ import assert from 'node:assert/strict';
 import { sync, buildPayloadForProject } from '../../sync-client.js';
 import { createEmptySyncState } from '../../sync-store.js';
 import { advanceBaseline } from '../../sync-baseline.js';
+import { resolveConflict } from '../../conflict-resolution.js';
 import { STUB_SCHEMA } from '../fixtures/stub-schema.js';
 
 const PROJECT_ID = '01900000-0000-7000-8000-000000000001';
@@ -153,6 +159,46 @@ describe("a recording deleted here, the project's only change", () => {
       serverRecordings().map(([id]) => id),
       [OTHER_ID],
       'second sync: it stays deleted on the server',
+    );
+  });
+});
+
+describe('a project kept here after the server deleted it', () => {
+  it('is pushed without a recording deleted here, which does not come back', async () => {
+    installAgreedServer();
+    const store = makeStore(createEmptySyncState());
+    const agreed = await cycle([structuredClone(PROJECT)], store);
+
+    // Another client deletes P on the server; here the person deletes one
+    // recording and edits the other, so the deletion meets a change.
+    kept.clear();
+    const local = structuredClone(agreed.projects);
+    local[0].recordings = local[0].recordings.filter((r) => r.recording_id !== DELETED_ID);
+    local[0].recordings[0].name = 'Other, edited here';
+    const conflicted = await cycle(local, store);
+    assert.deepEqual(conflicted.result.conflicts, [PROJECT_ID], 'the deletion meets the change');
+
+    const state = store.getState();
+    const keptHere = resolveConflict(
+      state,
+      conflicted.projects,
+      PROJECT_ID,
+      structuredClone(local[0]),
+    );
+    assert.equal(keptHere.ok, true, 'the person keeps their version');
+    await store.save(state);
+    const pushed = await cycle(keptHere.projects, store);
+
+    assert.deepEqual(
+      serverRecordings(),
+      [[OTHER_ID, 'Other, edited here']],
+      'the push writes the project as it is here',
+    );
+    const next = await cycle(pushed.projects, store);
+    assert.deepEqual(
+      localRecordingIds(next.projects),
+      [OTHER_ID],
+      'the deleted recording stays deleted',
     );
   });
 });
