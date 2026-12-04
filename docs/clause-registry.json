@@ -388,7 +388,7 @@
       "doc": "docs/technical/session-format.md",
       "clause": "SF-13",
       "tag": "checkable",
-      "check-ref": "Intended: a test pinning the unavailable-validator degradation (logged, unvalidated import) and the validate-before-persist ordering (not built). Existing coverage: the bounds, bounds-before-validation order, and validator delegation are pinned by packages/shared/tests/unit/validate-import.test.js; the stamp const gate by the composed-schema tests (packages/shared/tests/unit/schema-composition.test.js); the sync-pull half's known-field-projection scope by the regression_429_ cases named in this row's test-cases, in packages/shared/tests/unit/sync-client.test.js; all run via npm run test:shared.",
+      "check-ref": "Intended: a test pinning the unavailable-validator degradation (logged, unvalidated import) and the validate-before-persist ordering, and unit cases pinning the stamp rule's outcome table on import and on the sync pull (not built). Existing coverage: the bounds, bounds-before-validation order, and validator delegation are pinned by packages/shared/tests/unit/validate-import.test.js; the stamp const gate by the composed-schema tests (packages/shared/tests/unit/schema-composition.test.js); the sync-pull half's known-field-projection scope by the regression_429_ cases named in this row's test-cases, in packages/shared/tests/unit/sync-client.test.js; all run via npm run test:shared.",
       "test-cases": [
         "rejects a payload over maxBytes before validating",
         "accepts a payload within maxBytes",

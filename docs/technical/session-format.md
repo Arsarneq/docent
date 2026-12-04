@@ -182,7 +182,9 @@ not validate against it. (Docent's own test and verification harnesses relax the
 `schema_version` `const` to validate recordings by _shape_ across schema versions
 — a harness-local convenience that never weakens the published contract a
 consumer receives.) The values are sourced from the schema itself (the single
-source of truth), never hand-written.
+source of truth), never hand-written. Every export and every sync push carries
+the stamp of the client that sends it, whatever version the project's content
+was recorded, imported or pulled at.
 
 ---
 
@@ -828,11 +830,25 @@ in the same change:
 ## Import acceptance
 
 **SF-13.** Whenever the validator packaged with the importing platform is
-available, a `.docent.json` file is accepted for import only after validating
-against the importing platform's schema — including the stamp's `const`
-version gate, so after a schema version bump previously exported files stop
-importing by design (pin the producing version — see
-[Schema version pinning](#schema-version-pinning) — or re-export). Two bounds run before validation:
+available, a `.docent.json` file is accepted for import only when its stamp
+passes the stamp rule below and the file then validates against the importing
+platform's schema in every part but the stamp's `schema_version` `const`, which
+the stamp rule has already judged. The stamp rule compares the file's stamp with
+the importing platform's own (versions as `MAJOR.MINOR.PATCH`, compared in that
+order), and its outcomes are exactly these:
+
+| The file's stamp                                                        | Outcome                                                                                                      |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| This platform, the same major, the same version or an older one         | Passes                                                                                                       |
+| This platform, a newer version (of the same major or a later one)       | Refused: update Docent                                                                                       |
+| This platform, an older major                                           | Refused: open the file in a Docent version of that major ([Schema version pinning](#schema-version-pinning)) |
+| Another platform                                                        | Refused                                                                                                      |
+| No stamp, or a `schema_version` that is not three dot-separated numbers | Refused                                                                                                      |
+
+An older version of the same major passes because a minor or patch change only
+adds to what a file can hold (SF-2), so the importing platform's schema accepts
+every file of it. A newer version can hold what that schema does not know, and
+another major can mean something else by the same field. Two bounds run before validation:
 payloads whose compact serialization exceeds the 10 MiB bound — the extension
 platform's local-storage quota, which the importer applies to the re-serialized
 form's length counted in UTF-16 code units, as DI-9 counts its outbound bound —
@@ -840,8 +856,8 @@ and JSON
 nested deeper than 64 levels are rejected
 outright. One declared exception: when that packaged validator itself is
 unavailable, the import proceeds unvalidated and the degradation is logged.
-Pulled sync payloads run those same bounds and that same schema validation,
-applied to each payload's known-field projection — the transport layer where
+Pulled sync payloads run those same bounds, the same stamp rule and that same
+schema validation, applied to each payload's known-field projection — the transport layer where
 the [Sync Protocol](../api/sync-protocol.md)'s pull phase delivers its
 forward-compatibility rule, so identical bytes can be accepted on pull and
 refused on import.
