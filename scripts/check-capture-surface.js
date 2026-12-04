@@ -7,8 +7,9 @@
  *     (docs/architecture/application/extension/capture-principles.md §ECP-6):
  *     the recorder's listener registrations must equal, in both directions,
  *     the DOM events that clause enumerates — the receiver is part of the
- *     enumeration: an item is a `document` event unless it names `window`, so
- *     the same listener moved from one to the other reds;
+ *     enumeration: an item is a `document` event unless it names `window` or
+ *     the drag source (the recorder's `dragSource`), so the same listener
+ *     moved from one receiver to another reds;
  *   - the extension's browser-chrome proxy surface (§ECP-7): the service
  *     worker's capture-proxy registrations must equal, in both directions, the
  *     worker events the proxy table's Event source column names — each
@@ -66,9 +67,12 @@
  * Honest limits. In the CAPTURE PAIR every shape outside the model is REFUSED,
  * never skipped: an event name that is not a lone quoted string literal (so a
  * concatenated, computed, template, or regular-expression name is refused, not
- * read as its leading fragment), a receiver outside `document`/`window` — which is what a helper
- * taking its target as a parameter looks like, wherever that helper is defined
- * — and an `addListener` chain not rooted at `chrome`. Beyond the pair the
+ * read as its leading fragment), a receiver outside `document`, `window` and
+ * the recorder's `dragSource` — which is what a helper taking its target as a
+ * parameter looks like, wherever that helper is defined — and an `addListener`
+ * chain not rooted at `chrome`. The drag source is known by that identifier,
+ * not by what it holds: a listener on anything the capture pair holds under
+ * the name `dragSource` is credited as on the drag source. Beyond the pair the
  * receiver and the registration root draw the boundary instead: an element
  * listener and a non-`chrome` chain (a `chrome.runtime.connect` port's
  * `port.onMessage.addListener`, an emitter helper, a `MediaQueryList`) are
@@ -280,6 +284,13 @@ const WIN_EVENT_RE = /^EVENT_[A-Z0-9_]+$/;
 const DOM_RECEIVERS = new Set(['document', 'window']);
 /** The receiver of a §ECP-6 item that names none. */
 export const ENUMERATED_RECEIVER = 'document';
+/**
+ * The recorder's one element receiver: the source of the drag in flight, held
+ * in the recorder as `dragSource`, the receiver of the §ECP-6 items that go on
+ * "on the drag source". Only the capture pair models it; beyond the pair it is
+ * an element listener like any other.
+ */
+export const DRAG_SOURCE_RECEIVER = 'dragSource';
 /** The loop the WinEvent registrations are installed from. */
 const WIN_EVENT_LOOP_ANCHOR = 'for (event_min, event_max) in [';
 /** The WinEvent hook installation call. */
@@ -438,24 +449,32 @@ export const ADMITTED_REGISTRATIONS = [
 /**
  * Read the DOM events ECP-6 enumerates: the leading backticked token of each
  * list item inside that clause's scope. An item that goes on "on `window`" is
- * an event the recorder listens for on `window`; every other item is one it
- * listens for on `document`. An item whose leading token is not a lone
- * backticked lowercase event name is returned as unreadable, never skipped.
+ * an event the recorder listens for on `window`, and one that goes on "on the
+ * drag source" one it listens for on the source of the drag in flight; every
+ * other item is one it listens for on `document`. An item whose leading token
+ * is not a lone backticked lowercase event name is returned as unreadable,
+ * never skipped.
  * @param {string} docText the extension capture doc's text
- * @returns {{ events: string[], windowEvents: string[], unreadable: string[] }}
+ * @returns {{ events: string[], windowEvents: string[], dragSourceEvents: string[], unreadable: string[] }}
  */
 export function extractDomEnumeration(docText) {
   const events = [];
   const windowEvents = [];
+  const dragSourceEvents = [];
   const unreadable = [];
   const scope = extractClauseSection(docText, DOM_CLAUSE_ID);
   for (const line of scope.split('\n')) {
     if (!/^\s*-\s/.test(line)) continue;
-    const match = /^\s*-\s+`([^`]+)`( on `window`)?(?:\s|$)/.exec(line);
-    if (match && DOM_EVENT_RE.test(match[1])) (match[2] ? windowEvents : events).push(match[1]);
-    else unreadable.push(line.trim());
+    const match = /^\s*-\s+`([^`]+)`( on `window`| on the drag source)?(?:\s|$)/.exec(line);
+    if (!match || !DOM_EVENT_RE.test(match[1])) {
+      unreadable.push(line.trim());
+      continue;
+    }
+    if (!match[2]) events.push(match[1]);
+    else if (match[2] === ' on `window`') windowEvents.push(match[1]);
+    else dragSourceEvents.push(match[1]);
   }
-  return { events, windowEvents, unreadable };
+  return { events, windowEvents, dragSourceEvents, unreadable };
 }
 
 /** A table header as a report names it: its cells, pipe-separated. */
@@ -513,7 +532,8 @@ export function extractProxySources(docText) {
  * differs is what each does with a shape outside the model.
  *
  * `capture` refuses every one of them. That is the discipline the two capture
- * files are held to: a listener on a receiver outside `document`/`window`, an
+ * files are held to: a listener on a receiver outside `document`, `window` and
+ * the recorder's `dragSource`, an
  * event name that is not a lone literal, and an `addListener` chain not rooted
  * at `chrome` are each capture the enumerations cannot describe, so each reds
  * where it stands.
@@ -536,7 +556,9 @@ export const REGISTRATION_LEGS = { capture: 'capture', beyondPair: 'beyond-pair'
  * receiver: `domEvents` are the ones on the receiver §ECP-6 states,
  * `windowEvents` the ones on `window`, which the evaluator holds separately —
  * for the recorder against the enumeration, for every other population file as
- * a listener with no home there.
+ * a listener with no home there — and, in the capture pair only,
+ * `dragSourceEvents` the ones on `dragSource`, held to the items §ECP-6 states
+ * on the drag source.
  *
  * What a shape outside the model costs depends on the leg
  * ({@link REGISTRATION_LEGS}): the capture pair refuses each one where it
@@ -549,12 +571,13 @@ export const REGISTRATION_LEGS = { capture: 'capture', beyondPair: 'beyond-pair'
  * @param {string} path the file's repo-relative path (for diagnostics)
  * @param {string} [leg] which leg to read — ONE of {@link REGISTRATION_LEGS},
  *   defaulting to the capture pair's full model
- * @returns {{ domEvents: string[], windowEvents: string[], chromeApis: string[], problems: string[] }}
+ * @returns {{ domEvents: string[], windowEvents: string[], dragSourceEvents: string[], chromeApis: string[], problems: string[] }}
  */
 export function extractRegistrations(source, path, leg = REGISTRATION_LEGS.capture) {
   const tokens = tokenizeJs(source);
   const domEvents = [];
   const windowEvents = [];
+  const dragSourceEvents = [];
   const chromeApis = [];
   const problems = [];
   const pair = leg === REGISTRATION_LEGS.capture;
@@ -563,13 +586,18 @@ export function extractRegistrations(source, path, leg = REGISTRATION_LEGS.captu
   for (let i = 0; i < tokens.length; i++) {
     if (at(i, 'word', 'addEventListener') && at(i - 1, 'punct', '.')) {
       const receiver = tokens[i - 2];
-      if (!receiver || receiver.type !== 'word' || !DOM_RECEIVERS.has(receiver.value)) {
+      const onDragSource =
+        pair && receiver?.type === 'word' && receiver.value === DRAG_SOURCE_RECEIVER;
+      if (
+        !onDragSource &&
+        (!receiver || receiver.type !== 'word' || !DOM_RECEIVERS.has(receiver.value))
+      ) {
         // Beyond the pair the receiver is the boundary: a listener on an
         // element is a component wiring its own UI, which this closure never
         // claimed to hold. In the capture pair it is capture the enumerations
         // cannot describe, so it reds.
         if (pair) {
-          problems.push(`${path} registers a DOM listener on a receiver the scan does not model (${receiver?.value ?? '?'}) — the modelled receivers are document and window`); // prettier-ignore
+          problems.push(`${path} registers a DOM listener on a receiver the scan does not model (${receiver?.value ?? '?'}) — the modelled receivers are document, window and the recorder's ${DRAG_SOURCE_RECEIVER}`); // prettier-ignore
         }
         continue;
       }
@@ -581,7 +609,11 @@ export function extractRegistrations(source, path, leg = REGISTRATION_LEGS.captu
         problems.push(`${path} registers a DOM listener on ${receiver.value} whose event name is not a string literal standing alone as the first argument — a concatenated, computed, template, or regular-expression name is refused, never read as its leading fragment`); // prettier-ignore
         continue;
       }
-      const target = receiver.value === ENUMERATED_RECEIVER ? domEvents : windowEvents;
+      const target = onDragSource
+        ? dragSourceEvents
+        : receiver.value === ENUMERATED_RECEIVER
+          ? domEvents
+          : windowEvents;
       target.push(read.value);
       continue;
     }
@@ -607,7 +639,7 @@ export function extractRegistrations(source, path, leg = REGISTRATION_LEGS.captu
       chromeApis.push(api);
     }
   }
-  return { domEvents, windowEvents, chromeApis, problems };
+  return { domEvents, windowEvents, dragSourceEvents, chromeApis, problems };
 }
 
 /**
@@ -843,6 +875,8 @@ export const DUPLICATE_SURFACES = [
  * @param {string[]} s.recorderDomEvents the recorder's `document` registrations
  * @param {string[]} s.docWindowEvents the events the DOM clause enumerates on `window`
  * @param {string[]} s.recorderWindowEvents the recorder's `window` registrations
+ * @param {string[]} s.docDragSourceEvents the events the DOM clause enumerates on the drag source
+ * @param {string[]} s.recorderDragSourceEvents the recorder's registrations on the drag source
  * @param {string[]} s.workerDomEvents DOM registrations in the worker (none modelled)
  * @param {string[]} s.docHooks DCP-4's named low-level hooks
  * @param {string[]} s.docCorrelationClasses DCP-7's WinEvent classes
@@ -877,6 +911,17 @@ export function evaluateCaptureSurface(s) {
   for (const event of s.docWindowEvents) {
     if (s.recorderWindowEvents.includes(event)) continue;
     problems.push(`\`${event}\` is enumerated by §${DOM_CLAUSE_ID} on \`window\` but ${RECORDER_PATH} registers no listener for it there`); // prettier-ignore
+  }
+  // The drag source is the one element the recorder listens on: it still gets
+  // the events of its drag where the page removed it, and `document` then
+  // hears none of them. Held both ways like the `window` ones.
+  for (const event of s.recorderDragSourceEvents) {
+    if (s.docDragSourceEvents.includes(event)) continue;
+    problems.push(`${RECORDER_PATH} registers \`${event}\` on the drag source (\`${DRAG_SOURCE_RECEIVER}\`) — §${DOM_CLAUSE_ID} enumerates no \`${event}\` on the drag source`); // prettier-ignore
+  }
+  for (const event of s.docDragSourceEvents) {
+    if (s.recorderDragSourceEvents.includes(event)) continue;
+    problems.push(`\`${event}\` is enumerated by §${DOM_CLAUSE_ID} on the drag source but ${RECORDER_PATH} registers no listener for it on \`${DRAG_SOURCE_RECEIVER}\``); // prettier-ignore
   }
   // §ECP-6 enumerates the recorder's surface, which makes the recorder the one
   // home a DOM capture listener has. A `document` or `window` listener in any
@@ -1070,9 +1115,11 @@ export function auditTree(readFile, population) {
     extensionUnreadable: [...dom.unreadable, ...proxies.unreadable],
     recorderDomEvents: recorder.domEvents,
     recorderWindowEvents: recorder.windowEvents,
+    docDragSourceEvents: dom.dragSourceEvents,
+    recorderDragSourceEvents: recorder.dragSourceEvents,
     // The worker's surface is the chrome-event one; a DOM listener there reds
     // whichever receiver it was registered on.
-    workerDomEvents: [...worker.domEvents, ...worker.windowEvents],
+    workerDomEvents: [...worker.domEvents, ...worker.windowEvents, ...worker.dragSourceEvents],
     docHooks: extractClauseNames(desktopDoc, DESKTOP_CLAUSE_ID, HOOK_NAME_RE),
     docCorrelationClasses: correlation.classes,
     desktopUnreadable: correlation.unreadable,
@@ -1116,7 +1163,7 @@ function run() {
         problems,
         `  Each platform's capture surface is enumerated positively and treated as closed\n` +
           `  (${'docs/architecture/system/capture-principles.md'} §CP-14). The recorder's\n` +
-          `  \`${ENUMERATED_RECEIVER}\` listeners must equal §${DOM_CLAUSE_ID}'s enumeration; the worker's capture proxies\n` +
+          `  \`${ENUMERATED_RECEIVER}\`, \`window\` and \`${DRAG_SOURCE_RECEIVER}\` listeners must equal §${DOM_CLAUSE_ID}'s enumeration; the worker's capture proxies\n` +
           `  must equal the worker events the §${PROXY_CLAUSE_ID} table's ${SOURCE_HEADER} column names, each\n` +
           `  registered once (a DOM event that column names is held to §${DOM_CLAUSE_ID}'s enumeration\n` +
           `  instead), with every other \`chrome.*\` registration the tracked ${POPULATION_EXTENSIONS.join('/')}\n` +
