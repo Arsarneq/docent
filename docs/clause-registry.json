@@ -388,7 +388,7 @@
       "doc": "docs/technical/session-format.md",
       "clause": "SF-13",
       "tag": "checkable",
-      "check-ref": "Intended: unit cases pinning each row of the stamp rule's outcome table on import (with each platform's schema) and on the sync pull, the two declared exceptions, and the validate-before-persist ordering (not built). Existing coverage: the bounds, bounds-before-validation order, and validator delegation are pinned by packages/shared/tests/unit/validate-import.test.js; the sync-pull half's known-field-projection scope by the regression_429_ cases named in this row's test-cases, in packages/shared/tests/unit/sync-client.test.js; all run via npm run test:shared.",
+      "check-ref": "Each row of the stamp rule's outcome table, the version form and each refusal's reason are pinned by packages/shared/tests/unit/stamp-compatibility.test.js; the same rows on import with each platform's real schema, and a lower same-major file the schema refuses with the validation errors as its reason, by packages/shared/tests/unit/import-acceptance.test.js; the validator seeing the client's own version, the bounds measured on the file as given, and the two declared exceptions by the checkImportFile and validatePayload cases in packages/shared/tests/unit/validate-import.test.js; the sync-pull half's known-field-projection scope by the regression_429_ cases named in this row's test-cases, in packages/shared/tests/unit/sync-client.test.js; all run via npm run test:shared. Intended: a test that each panel runs checkImportFile before it persists (not built; both panels call it, held by review).",
       "test-cases": [
         "rejects a payload over maxBytes before validating",
         "accepts a payload within maxBytes",
@@ -399,7 +399,18 @@
         "regression_429_bounds_measure_the_projection_on_pull",
         "regression_429_unknown_field_with_stamp_mismatch_still_skipped",
         "regression_429_unknown_field_with_invalid_known_field_still_skipped",
-        "regression_429_absent_known_field_stays_absent_through_the_projection"
+        "regression_429_absent_known_field_stays_absent_through_the_projection",
+        "passes a lower minor of the same major",
+        "refuses a higher patch of the same major and minor, with an update reason",
+        "refuses a higher major",
+        "refuses a lower major, naming the major to open it in",
+        "refuses another platform before judging the version",
+        "refuses a non-string schema_version, a number included",
+        "measures the size bound on the payload as given, not on the re-stamped value",
+        "refuses a lower same-major file that fails validation with the validation errors, not a stamp reason",
+        "still runs the stamp rule when the validator is unavailable, and says the rest was skipped",
+        "validates the file as it stands when the client's own stamp cannot be read off its schema",
+        "refuses a lower same-major file the schema refuses, with the validation errors as the reason"
       ]
     },
     {
@@ -1076,7 +1087,13 @@
       "doc": "docs/api/sync-protocol.md",
       "clause": "SP-8",
       "tag": "check-exists",
-      "check-ref": "Intended: one pull-side case per row of session-format SF-13's stamp-rule outcome table, each refused project left unread (not built). The skip-and-report outcome (never a conflict, per-project) is pinned by packages/shared/tests/unit/stamp-compatibility.test.js; pulled-payload schema validation (invalid is an error, never a conflict, per-project) by packages/shared/tests/unit/safeguard-composition.property.test.js; that what the validator is handed is the payload's known-field projection, carrying each known field through as sent, by the pull-side regression_429_ cases in packages/shared/tests/unit/sync-client.test.js; that a project the pull does not accept, or one absent from a manifest that does not name every project (an entry the pull skips for its id included), is not read as deleted nor classified, with its whole sync state untouched, by packages/shared/tests/unit/failed-pull-not-a-deletion.test.js (npm run test:shared)."
+      "check-ref": "The stamp rule on the pull, one project per row of session-format SF-13's outcome table on each platform's real schema, each refused project skipped as a mismatch and left unread with no other member, a lower same-major project read and its local edit pushed under the client's own stamp, and a higher one neither pushed, deleted nor classified, by the stamp-rule cases in packages/shared/tests/unit/sync-client.test.js named in this row's test-cases; the reasons by packages/shared/tests/unit/stamp-compatibility.test.js; pulled-payload schema validation (invalid is an error, never a conflict, per-project) by packages/shared/tests/unit/safeguard-composition.property.test.js; that what the validator is handed is the payload's known-field projection, carrying each known field through as sent, by the pull-side regression_429_ cases in packages/shared/tests/unit/sync-client.test.js; that a project the pull does not accept, or one absent from a manifest that does not name every project (an entry the pull skips for its id included), is not read as deleted nor classified, with its whole sync state untouched, by packages/shared/tests/unit/failed-pull-not-a-deletion.test.js (npm run test:shared).",
+      "test-cases": [
+        "accepts the same and a lower same-major version; skips every other row as a mismatch, the schema-refused file as an error",
+        "keeps exactly the refused projects unread, and adds no other member",
+        "pushes a local edit of a lower same-major project under the client's own stamp, and leaves an unchanged one on the server as it was",
+        "neither pushes, deletes nor classifies a project the server holds at a higher version, edited here"
+      ]
     },
     {
       "doc": "docs/api/sync-protocol.md",
