@@ -142,6 +142,7 @@ machinery under `scripts/`.
 | `schema-composition.test.js` | The layered schema build contract: every platform composes consistently, and each layer keeps to its own scope. |
 | `schema-split.test.js` | The per-platform published schemas carry their own platform's content and share the cross-platform definitions. |
 | `security.test.js` | Escaping, secret isolation in exports and payloads, import validation, injection scope, and storage-key naming. |
+| `server-recording-deletion-push.test.js` | A recording the server deleted that the client keeps without a decision (deletion under review or declined, delete-vs-change conflict, or open) is left out of every push until the person decides; keeping it brings it back, and a recording new here is still pushed. |
 | `session.test.js` | The session model: project, recording, and step creation, step versioning, active-view resolution, deletion, and reordering. |
 | `simple-mode.test.js` | Simple-mode step creation and rendering, from creation through deletion and reordering. |
 | `stamp-compatibility.test.js` | The stamp check that classifies an incoming payload's format mismatch with an actionable reason. |

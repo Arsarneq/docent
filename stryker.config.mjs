@@ -29,6 +29,7 @@ export default {
       'packages/shared/tests/unit/revision-r1-scenarios.test.js',
       'packages/shared/tests/unit/schema-composition.test.js',
       'packages/shared/tests/unit/security.test.js',
+      'packages/shared/tests/unit/server-recording-deletion-push.test.js',
       'packages/shared/tests/unit/session.test.js',
       'packages/shared/tests/unit/simple-mode.test.js',
       'packages/shared/tests/unit/stamp-compatibility.test.js',

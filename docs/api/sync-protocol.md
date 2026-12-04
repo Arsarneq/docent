@@ -826,11 +826,17 @@ being either pushable or deferred-or-locked:
   cycle, otherwise its baseline version) — **not** its un-reconciled local edits.
   This keeps the whole-project write from clobbering a concurrent server change
   the client has not reconciled or has declined to adopt.
-- **No recording is ever omitted.** Every recording present in the project is
-  emitted; only its _version_ is swapped for the deferred/locked ones. Omitting a
-  recording would read to other clients as a deliberate deletion (the data model
-  has no recording-level tombstone). The project-metadata unit is treated the same
-  way: a project-level deferral or decline sends the agreed-or-pulled metadata.
+- **No recording is omitted, but for one set.** Every recording present in the
+  project is emitted; only its _version_ is swapped for the deferred, declined
+  and locked ones. Omitting a recording would read to other clients as a
+  deliberate deletion (the data model has no recording-level tombstone). The one
+  set left out is the recordings the server has already deleted: a recording
+  absent from the version just pulled, held in the baseline, that the client
+  keeps without the user having decided to keep it: its deletion waits for
+  review or was declined (SP-18), it is in a delete-vs-change conflict (SP-11),
+  or it is locked (SP-7). Leaving it out is not by itself something to write.
+  The project-metadata unit is treated the same way: a project-level deferral or
+  decline sends the agreed-or-pulled metadata.
 - A propagated or auto-applied **deletion** is already absent from the assembled
   project, so it is correctly not re-sent — the deletion propagates rather than
   being resurrected. A project the server deleted that the client keeps because

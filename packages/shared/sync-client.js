@@ -193,7 +193,10 @@ function agreedOrPulledSource(state, project_id) {
  * sends the agreed-or-pulled metadata; an unconflicted project sends its local
  * metadata.
  *
- * No recording present in the merged project is omitted: every recording
+ * No recording present in the merged project is omitted but one set: a
+ * deferred/declined/locked recording the server has already deleted (absent
+ * from the pulled version, held in the baseline) is left out, and leaving it
+ * out is not a reason to write (sync-protocol SP-13). Every other recording
  * is emitted, only its VERSION is swapped for the deferred/locked ones. A
  * recording the user has intentionally removed (a propagated or auto-applied
  * deletion) is already absent from the merged project and is therefore correctly
@@ -243,6 +246,7 @@ function buildProjectPushAssembly(state, project, lockedRecordingIds, declined =
   const project_id = project.project_id;
   const locked = lockedRecordingIds instanceof Set ? lockedRecordingIds : new Set();
   const source = agreedOrPulledSource(state, project_id);
+  const baseline = getBaseline(state, project_id);
 
   const isDeferred = (unitRef) =>
     Boolean(state?.reviews?.[unitRef]) ||
@@ -269,12 +273,25 @@ function buildProjectPushAssembly(state, project, lockedRecordingIds, declined =
     writeNeeded = true;
   }
 
-  const recordings = (project.recordings ?? []).map((rec) => {
+  const recordings = [];
+  for (const rec of project.recordings ?? []) {
     const unitRef = `${project_id}:${rec.recording_id}`;
     const agreed = source ? findRecordingById(source, rec.recording_id) : null;
+    const held = locked.has(rec.recording_id) || isDeferred(unitRef);
+
+    // The one set left out (SP-13): a recording the server has already deleted
+    // (absent from the version just pulled, held in the baseline) that this
+    // client keeps without the person having decided to keep it. Leaving it out
+    // is not by itself a reason to write. A project pushed this cycle was
+    // pulled this cycle whenever it holds a baseline (one the server deleted
+    // is held back, one the pull did not read is left out), so `source` is
+    // the version just pulled.
+    if (held && !agreed && baselineUnitCopy(baseline, rec.recording_id) != null) {
+      continue;
+    }
 
     let wire;
-    if (locked.has(rec.recording_id) || isDeferred(unitRef)) {
+    if (held) {
       // Deferred/locked: re-send the server's agreed-or-pulled version when one
       // exists (so a whole-project write cannot clobber a concurrent server
       // change this client has not reconciled); otherwise fall back to local
@@ -292,8 +309,8 @@ function buildProjectPushAssembly(state, project, lockedRecordingIds, declined =
     if (!agreed || digestRecording(wire) !== digestRecording(agreed)) {
       writeNeeded = true;
     }
-    return wire;
-  });
+    recordings.push(wire);
+  }
 
   return { projectMeta, recordings, writeNeeded };
 }
@@ -1326,8 +1343,10 @@ function applyAutomaticOutcomes(
           const deletionDigest = incomingDismissalDigest(null, recording_id);
           if (isDismissedIncoming(state, unitRef, deletionDigest)) {
             // The user already declined this server deletion — keep local and do
-            // not re-offer. A project kept this way is not pushed back (SP-13).
+            // not re-offer. A project kept this way is not pushed back, and a
+            // recording kept this way is left out of the push (SP-13).
             if (recording_id == null) heldBack.add(project_id);
+            else declined.add(unitRef);
             break;
           }
 
