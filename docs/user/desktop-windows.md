@@ -40,6 +40,10 @@ By default, Docent excludes its own process from capture. A recording then stays
 
 Docent watches the applications it records from outside and never runs its own code inside them. One thing cannot be read that way: with an input method on (the way Japanese, Chinese and Korean text is typed), Windows does not say from outside which key presses the input method took to compose text and which reached the application. Docent does not guess. While Docent reads an input method as on, each key press is recorded as `Unidentified`, with the physical key it was on; the text you typed is still recorded where the field reports it. The Chrome extension is not affected, because the browser tells it which keys the input method took.
 
+## Import
+
+Import works as in the extension: click **Import** on the projects list and choose a `.docent.json` file, which must pass the checks the extension guide's [Import section](extension.md#import) lists, against the desktop app's schema.
+
 ## Send
 
 Dispatch works exactly as in the extension: configure an endpoint in Settings, then click **Send** on a project. The extension guide's [Send section](extension.md#send) has the step-by-step flow.

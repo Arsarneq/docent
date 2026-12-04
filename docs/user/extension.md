@@ -69,7 +69,7 @@ Click **Import** on the projects list and choose a previously exported `.docent.
 3. Stay within the ingestion bounds: at most 10 MiB of JSON, nested at most 64 levels deep.
 4. Validate against the extension's schema.
 
-A file failing the bounds, the stamp or the schema check is rejected with "Import failed: file does not match the Docent format." and the reason under it: the stamp rule's, or the first few validation errors. Nothing is imported. If the packaged validator itself cannot load, the stamp check still runs, the import goes ahead without the bounds and schema checks, and the console logs it.
+A file failing the bounds, the stamp or the schema check is rejected with "Import failed: file does not match the Docent format." and the reason under it: the stamp rule's, the size or depth bound the file exceeds, or the first few validation errors. Nothing is imported. If the packaged validator itself cannot load, the stamp check still runs, the import goes ahead without the bounds and schema checks, and the console logs it.
 
 Importing a project that already exists creates a fresh copy. The copy gets a new identity, and its name gets the suffix " (copy)". The existing project is never overwritten or merged.
 

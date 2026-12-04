@@ -538,8 +538,7 @@ exclude, they do not merely warn):
      stamp rule of [session-format §SF-13](../technical/session-format.md#import-acceptance).
      A project whose stamp fails it is **skipped and reported to the user**
      (not merged), with the rule's reason, and is never turned into a
-     conflict. A push carries the pushing client's own stamp
-     ([session-format §SF-7](../technical/session-format.md#format-stamp)).
+     conflict.
    - **Schema validation** — the payload's known-field projection
      ([SP-5](#full_project_payload)) MUST validate against the client's platform
      schema in every part but the stamp's version, which the stamp rule has
@@ -871,7 +870,9 @@ include, for example:
   and reconciled (no authored work is lost).
 
 Push reads only committed `recording.steps`; uncommitted captured actions live
-in a separate store and never enter the payload.
+in a separate store and never enter the payload. A pushed payload carries the
+pushing client's own stamp
+([session-format §SF-7](../technical/session-format.md#format-stamp)).
 
 A project [SP-8](#pull-phase) leaves unclassified in a cycle is not pushed in
 that cycle.
