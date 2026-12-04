@@ -264,9 +264,7 @@ test.describe('Desktop Panel: capture timings while a re-record is open', () => 
     ]);
   });
 
-  test('a sync that ends while a re-record records leaves its take held to the next recording', async ({
-    page,
-  }) => {
+  test('a sync that ends while a re-record records leaves its take held', async ({ page }) => {
     await openPanel(page, server);
     await openSettings(page);
     await page.fill('#settings-sync-url', 'https://sync.example.com');
@@ -292,29 +290,14 @@ test.describe('Desktop Panel: capture timings while a re-record is open', () => 
     const from = (await trace(page)).steps.length;
     await openRerecord(page);
 
-    // The Sync handler does not look at the view: a sync that ends now shows
-    // the projects list, which ends the re-record without stopping its take.
+    // A sync that ends leaves the view alone: the re-record stays open and its
+    // take goes on, held.
     await page.evaluate(() => document.getElementById('btn-sync').click());
-    await page.waitForSelector('#view-projects:not(.hidden)');
     await expect(page.locator('#btn-sync')).toHaveText('Sync');
+    await expect(page.locator('#rerecord-banner')).toBeVisible();
 
     expect(await stepsSince(page, from)).toEqual(['stop on', 'start held']);
     expect((await trace(page)).measuring).toBe(false);
-
-    await page.locator('[data-action="open"]').first().click();
-    await page.waitForSelector('#view-project:not(.hidden)');
-    await seedRecordedStep(page, {
-      project: null,
-      recording: 'R2',
-      actions: null,
-      narration: null,
-    });
-
-    // The capture that path leaves running is not this spec's: the next start
-    // of a capture that is not a re-record's measures, whatever it finds.
-    const after = await trace(page);
-    expect(after.steps.at(-1)).toBe('start on');
-    expect(after.measuring).toBe(true);
   });
 
   test('Pause and a commit of a plain recording are measured', async ({ page }) => {

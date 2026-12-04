@@ -551,8 +551,9 @@ function syncAutoSyncHostState() {
 
 /**
  * Re-resolve the active project from the (possibly replaced) projects array and
- * re-render whichever list is currently shown, so a background cycle's pulled
- * data and attention indicators appear without a manual refresh.
+ * re-render whichever list is currently shown, so a cycle's pulled data and
+ * attention indicators appear without a manual refresh. Any other view, a
+ * recording and its capture included, is left as it is.
  *
  * @returns {void}
  */
@@ -1892,13 +1893,9 @@ async function handleSync() {
     // Show summary
     showSyncSummary(result);
 
-    // Refresh the projects list UI to reflect pulled/updated projects
-    if (activeProject) {
-      // Re-resolve activeProject from updated list
-      activeProject =
-        sessionState.projects.find((p) => p.project_id === activeProject.project_id) ?? null;
-    }
-    renderProjectsList();
+    // The person may have moved on while the sync ran: refresh the list in
+    // view and leave any other view, a recording and its capture included.
+    refreshActiveProjectViews();
   } catch (err) {
     alert(`Sync failed: ${err.message}`);
   } finally {

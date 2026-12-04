@@ -1,7 +1,8 @@
 /**
  * Desktop Panel — Advanced Flow Tests
  *
- * Tests dispatch send with mocked fetch, sync flow, inline rename,
+ * Tests dispatch send with mocked fetch, sync flow, a sync that ends while a
+ * recording or a re-record is open, inline rename,
  * recording selector (multi-recording dispatch), re-record cancel, project and
  * recording creation by the Enter key, and cancelling the new-project and
  * new-recording forms.
@@ -11,7 +12,9 @@
 import { test, expect } from './coverage-fixture.js';
 import {
   createProject,
+  fireCaptureActions,
   installTauriMockServer,
+  invokesOf,
   openPanel,
   seedRecordedStep,
   SUBMIT_CLICK,
@@ -143,6 +146,137 @@ test.describe('Desktop Panel — Sync Flow', () => {
 
     // Button should return to "Sync" text (not "Syncing…")
     await expect(page.locator('#btn-sync')).toHaveText('Sync');
+  });
+});
+
+/**
+ * Configure a sync endpoint, then stub the transport so every sync request
+ * waits until `release` is called: the sync started on the projects list is
+ * still running while the person opens a recording, as when the network is slow.
+ */
+async function holdSync(page) {
+  await page.click('#btn-settings');
+  await page.waitForSelector('#view-settings:not(.hidden)', { timeout: 5000 });
+  await page.fill('#settings-sync-url', 'https://sync.example.com');
+  await page.fill('#settings-sync-api-key', 'sync-key');
+  await page.click('#btn-settings-sync-save');
+  await page.waitForTimeout(200);
+  await page.click('#btn-settings-back');
+  await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 5000 });
+  await page.evaluate(() => {
+    const held = new Promise((resolve) => {
+      window.__releaseSync = resolve;
+    });
+    window.fetch = async (url, opts) => {
+      await held;
+      if (url.endsWith('/projects') && (!opts || opts.method === 'GET'))
+        return { ok: true, status: 200, json: async () => [] };
+      return { ok: true, status: 200, json: async () => ({}) };
+    };
+  });
+  return {
+    async start() {
+      await page.click('#btn-sync');
+      await expect(page.locator('#btn-sync')).toHaveText('Syncing…');
+    },
+    /** Let the sync end, and accept its summary. */
+    async release() {
+      const summary = page.waitForEvent('dialog');
+      await page.evaluate(() => window.__releaseSync());
+      await (await summary).accept();
+      await expect(page.locator('#btn-sync')).toHaveText('Sync');
+    },
+  };
+}
+
+/** Open project `project` and, when named, its recording `recording`. */
+async function openFromList(page, project, recording) {
+  await page
+    .locator('#project-list li', { hasText: project })
+    .locator('[data-action="open"]')
+    .click();
+  await page.waitForSelector('#view-project:not(.hidden)', { timeout: 5000 });
+  if (recording) {
+    await page
+      .locator('#recording-list li', { hasText: recording })
+      .locator('[data-action="open"]')
+      .click();
+    await page.waitForSelector('#view-recording:not(.hidden)', { timeout: 5000 });
+  }
+}
+
+/** The narrations of recording `recording` of project `project` in the saved blob. */
+async function savedNarrations(page, project, recording) {
+  const saved = await page.evaluate(() => JSON.parse(window.__TAURI__._getSavedState()));
+  return saved.projects
+    .find((p) => p.name === project)
+    .recordings.find((r) => r.name === recording)
+    .steps.map((s) => s.narration);
+}
+
+// Regression: #879 — a sync that ended while a recording was open showed the
+// projects list, which left that recording (and ended a re-record) without
+// stopping its capture. A sync that ends leaves the view the person is in.
+test.describe('Desktop Panel — A sync that ends leaves the view alone', () => {
+  test('regression_879_sync_end_keeps_rerecord_and_its_capture', async ({ page }) => {
+    await openPanel(page, server);
+    await seedRecordedStep(page, {
+      project: 'P',
+      recording: 'R',
+      actions: [SUBMIT_CLICK],
+      narration: 'a1',
+    });
+    await page.click('#bc-projects');
+    await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 5000 });
+    const sync = await holdSync(page);
+    await sync.start();
+
+    await openFromList(page, 'P', 'R');
+    await page.locator('[data-action="edit"]').first().click();
+    await expect(page.locator('#rerecord-banner')).toBeVisible();
+    const stops = (await invokesOf(page, 'stop_capture')).length;
+
+    await sync.release();
+
+    await expect(page.locator('#view-recording')).toBeVisible();
+    await expect(page.locator('#rerecord-banner')).toBeVisible();
+    expect(await invokesOf(page, 'stop_capture')).toHaveLength(stops);
+
+    await fireCaptureActions(page, [{ ...SUBMIT_CLICK, timestamp: Date.now() }]);
+    await page.waitForTimeout(300);
+    await page.fill('#narration-input', 'a2');
+    await page.click('#btn-commit-step');
+    await expect(page.locator('#rerecord-banner')).toBeHidden();
+    await page.waitForTimeout(500);
+    expect(await savedNarrations(page, 'P', 'R')).toContain('a2');
+  });
+
+  test('regression_879_sync_end_keeps_plain_recording_and_its_capture', async ({ page }) => {
+    await openPanel(page, server);
+    await createProject(page, 'P');
+    await page.click('#bc-projects');
+    await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 5000 });
+    const sync = await holdSync(page);
+    await sync.start();
+
+    await openFromList(page, 'P');
+    await seedRecordedStep(page, { project: null, recording: 'R', actions: null, narration: null });
+    await expect(page.locator('#recording-badge')).toContainText('Recording');
+    const stops = (await invokesOf(page, 'stop_capture')).length;
+
+    await sync.release();
+
+    await expect(page.locator('#view-recording')).toBeVisible();
+    await expect(page.locator('#recording-badge')).toContainText('Recording');
+    expect(await invokesOf(page, 'stop_capture')).toHaveLength(stops);
+
+    await seedRecordedStep(page, {
+      project: null,
+      recording: null,
+      actions: [SUBMIT_CLICK],
+      narration: 'b1',
+    });
+    expect(await savedNarrations(page, 'P', 'R')).toEqual(['b1']);
   });
 });
 
