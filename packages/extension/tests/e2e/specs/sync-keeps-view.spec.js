@@ -1,17 +1,22 @@
 /**
- * sync-keeps-view.spec.js — what the panel shows when a manual sync ends while
- * the person was working elsewhere in it.
+ * sync-keeps-view.spec.js — what the panel shows when a sync ends while the
+ * person was working elsewhere in it.
  *
- * The sync is started on the projects list and held at its first request to
- * the real Reference Sync Server. While it is held the person opens a
- * recording and records in it, opens a re-record of its step, or opens a
- * review of an incoming change. Then the request is let through and the sync
- * ends. Expected: what the person opened is still showing and still capturing,
- * and a step committed afterwards is saved; where the sync removed what was
- * open, the panel leaves it as leaving does, shows the nearest list and tells
- * the person; an open review shows the version the sync brought or closes
- * with a notice.
+ * A manual sync is started on the projects list, or a background auto-sync
+ * cycle is started by a data event, and held at its first request to the real
+ * Reference Sync Server. While it is held the person opens a recording and
+ * records in it, opens a re-record of its step, or opens a review of an
+ * incoming change. Then the request is let through and the sync ends.
+ * Expected: what the person opened is still showing and still capturing, and a
+ * step committed afterwards is saved; where the sync removed what was open
+ * (the recording, or its whole project), the panel leaves it as leaving does,
+ * shows the nearest list and tells the person; an open review shows the
+ * version the sync brought or closes with a notice; and a panel whose
+ * recording is paused keeps it paused while another panel records.
  */
+
+// Regression: #879 — a sync ending while the person worked elsewhere in the
+// panel jumped to the projects list, with capture left running behind it.
 
 import { test as base, expect, chromium } from '@playwright/test';
 import path from 'path';
@@ -190,6 +195,38 @@ async function openAndRecord(page) {
   await expect(page.locator('#recording-badge')).not.toHaveText('Paused');
 }
 
+/**
+ * Open a recording "Elsewhere" in a project "Other" and leave it for the list:
+ * the recording last opened stays the sync lock after it is left (docent#912),
+ * so this keeps the lock off "Flow".
+ */
+async function openElsewhere(page, serviceWorker) {
+  await page.click('#btn-new-project');
+  await page.fill('#new-project-name', 'Other');
+  await page.click('#btn-new-project-create');
+  await page.waitForSelector('#view-project:not(.hidden)');
+  await page.click('#btn-new-recording');
+  await page.fill('#new-recording-name', 'Elsewhere');
+  await page.click('#btn-new-recording-create');
+  await page.waitForSelector('#view-recording:not(.hidden)');
+  await page.click('#bc-projects');
+  await page.waitForSelector('#view-projects:not(.hidden)');
+  await expect.poll(() => capturing(serviceWorker)).toBe(false);
+}
+
+/** Open "Flow" in "Synced" from the projects list and resume it so it records. */
+async function openSyncedFlowAndRecord(page) {
+  await page
+    .locator('#view-projects .card-item', { hasText: 'Synced' })
+    .locator('[data-action="open"]')
+    .click();
+  await page.waitForSelector('#view-project:not(.hidden)');
+  await page.locator('#view-project [data-action="open"]').click();
+  await page.waitForSelector('#view-recording:not(.hidden)');
+  await page.click('#btn-toggle-recording');
+  await expect(page.locator('#recording-badge')).not.toHaveText('Paused');
+}
+
 test.describe('regression_879: what the panel shows when a manual sync ends', () => {
   // A server per test: a server shared across tests hands the second test the
   // first test's pushed project, and its pull then judges data this spec wrote.
@@ -259,7 +296,7 @@ test.describe('regression_879: what the panel shows when a manual sync ends', ()
       .toEqual(['Recorded again']);
     expect(dialogs.filter((m) => /failed|halted|paused|error/i.test(m))).toEqual([]);
   });
-  test('regression_879_sync_removing_the_open_recording_leaves_it_and_says_so', async ({
+  test('regression_879_sync_removing_the_open_recordings_project_leaves_it_and_says_so', async ({
     panelPage,
     serviceWorker,
   }) => {
@@ -292,6 +329,40 @@ test.describe('regression_879: what the panel shows when a manual sync ends', ()
     expect(dialogs.slice(before).some((m) => /Synced|Flow/.test(m))).toBe(true);
   });
 
+  test('regression_879_sync_removing_only_the_open_recording_shows_its_project_and_says_so', async ({
+    panelPage,
+    serviceWorker,
+  }) => {
+    const dialogs = [];
+    panelPage.on('dialog', (d) => {
+      dialogs.push(d.message());
+      d.accept();
+    });
+    await prepare(panelPage, serviceWorker, server.baseUrl, { autoAcceptDeletions: true });
+    await openElsewhere(panelPage, serviceWorker);
+    await converge(panelPage);
+    // Only the recording is removed on the server; its project stays.
+    await editOnServer(server.baseUrl, (payload) => {
+      payload.recordings = payload.recordings.filter((r) => r.name !== 'Flow');
+    });
+    const release = await startHeldSync(panelPage, server.baseUrl);
+
+    await openSyncedFlowAndRecord(panelPage);
+    expect(await capturing(serviceWorker)).toBe(true);
+    const before = dialogs.length;
+
+    release();
+    await expect(panelPage.locator('#btn-sync')).toHaveText('Sync', { timeout: 15000 });
+
+    await expect(panelPage.locator('#view-recording')).toBeHidden();
+    await expect(panelPage.locator('#view-project')).toBeVisible();
+    await expect(panelPage.locator('#view-project [data-action="open"]')).toHaveCount(0);
+    await expect.poll(() => capturing(serviceWorker)).toBe(false);
+    expect(await storedNarrations(serviceWorker, 'Synced', 'Flow')).toBeNull();
+    // Told: a message of its own that names the recording, beside the summary.
+    expect(dialogs.slice(before).some((m) => /Flow/.test(m))).toBe(true);
+  });
+
   /**
    * A review of "Flow" made by one sync, opened while the next sync is held,
    * which brings a newer version of the same step. Returns what the case reads.
@@ -303,18 +374,7 @@ test.describe('regression_879: what the panel shows when a manual sync ends', ()
       d.accept();
     });
     await prepare(page, serviceWorker, server.baseUrl);
-    // The recording last opened stays the active one, which a sync leaves
-    // alone (docent#912); open another so "Flow" takes part in the sync.
-    await page.click('#btn-new-project');
-    await page.fill('#new-project-name', 'Other');
-    await page.click('#btn-new-project-create');
-    await page.waitForSelector('#view-project:not(.hidden)');
-    await page.click('#btn-new-recording');
-    await page.fill('#new-recording-name', 'Elsewhere');
-    await page.click('#btn-new-recording-create');
-    await page.waitForSelector('#view-recording:not(.hidden)');
-    await page.click('#bc-projects');
-    await page.waitForSelector('#view-projects:not(.hidden)');
+    await openElsewhere(page, serviceWorker);
     await converge(page);
     // Another client edits the step: the next sync holds it for review.
     await editOnServer(server.baseUrl, (payload) => {
@@ -412,7 +472,7 @@ test.describe('regression_879: what the panel shows when a background sync ends'
     return { reached, release: () => release() };
   }
 
-  test('regression_879_background_sync_removing_the_open_recording_leaves_it_and_says_so', async ({
+  test('regression_879_background_sync_removing_the_open_recordings_project_leaves_it_and_says_so', async ({
     context,
     panelPage,
     serviceWorker,
@@ -423,19 +483,7 @@ test.describe('regression_879: what the panel shows when a background sync ends'
       d.accept();
     });
     await prepare(panelPage, serviceWorker, server.baseUrl, { autoAcceptDeletions: true });
-    // The recording last opened stays locked after it is left (docent#912):
-    // open another, so the background cycle is free to remove "Flow".
-    await panelPage.click('#btn-new-project');
-    await panelPage.fill('#new-project-name', 'Other');
-    await panelPage.click('#btn-new-project-create');
-    await panelPage.waitForSelector('#view-project:not(.hidden)');
-    await panelPage.click('#btn-new-recording');
-    await panelPage.fill('#new-recording-name', 'Elsewhere');
-    await panelPage.click('#btn-new-recording-create');
-    await panelPage.waitForSelector('#view-recording:not(.hidden)');
-    await panelPage.click('#bc-projects');
-    await panelPage.waitForSelector('#view-projects:not(.hidden)');
-    await expect.poll(() => capturing(serviceWorker)).toBe(false);
+    await openElsewhere(panelPage, serviceWorker);
     await converge(panelPage);
 
     // Auto-sync on: a passing connection test, then the toggle.
@@ -461,15 +509,7 @@ test.describe('regression_879: what the panel shows when a background sync ends'
     await panelPage.click('#bc-projects');
     await panelPage.waitForSelector('#view-projects:not(.hidden)');
 
-    await panelPage
-      .locator('#view-projects .card-item', { hasText: 'Synced' })
-      .locator('[data-action="open"]')
-      .click();
-    await panelPage.waitForSelector('#view-project:not(.hidden)');
-    await panelPage.locator('#view-project [data-action="open"]').click();
-    await panelPage.waitForSelector('#view-recording:not(.hidden)');
-    await panelPage.click('#btn-toggle-recording');
-    await expect(panelPage.locator('#recording-badge')).not.toHaveText('Paused');
+    await openSyncedFlowAndRecord(panelPage);
     expect(await capturing(serviceWorker)).toBe(true);
     const before = dialogs.length;
 
@@ -486,5 +526,63 @@ test.describe('regression_879: what the panel shows when a background sync ends'
     );
     await expect.poll(() => capturing(serviceWorker)).toBe(false);
     expect(dialogs.slice(before).some((m) => /Synced|Flow/.test(m))).toBe(true);
+  });
+});
+
+test.describe('regression_879: a sync ending in one panel while another records', () => {
+  let server;
+  test.beforeEach(async () => {
+    server = await startReferenceServer();
+  });
+  test.afterEach(async () => {
+    await server?.stop();
+  });
+
+  test('regression_879_sync_ending_keeps_this_panels_paused_recording_paused', async ({
+    context,
+    panelPage,
+    serviceWorker,
+  }) => {
+    panelPage.on('dialog', (d) => d.accept());
+    await prepare(panelPage, serviceWorker, server.baseUrl);
+    // A second recording, in its own project, for the other panel to record in.
+    await openElsewhere(panelPage, serviceWorker);
+    await converge(panelPage);
+
+    // This panel starts a sync and, while it is held, opens "Flow" and leaves it paused.
+    const release = await startHeldSync(panelPage, server.baseUrl);
+    await panelPage
+      .locator('#view-projects .card-item', { hasText: 'Synced' })
+      .locator('[data-action="open"]')
+      .click();
+    await panelPage.waitForSelector('#view-project:not(.hidden)');
+    await panelPage.locator('#view-project [data-action="open"]').click();
+    await panelPage.waitForSelector('#view-recording:not(.hidden)');
+    await expect(panelPage.locator('#recording-badge')).toHaveText('Paused');
+
+    // A second panel, as in another window, opens "Elsewhere" and records.
+    const other = await context.newPage();
+    await other.goto(panelPage.url());
+    await other.waitForSelector('#view-projects:not(.hidden)');
+    await other
+      .locator('#view-projects .card-item', { hasText: 'Other' })
+      .locator('[data-action="open"]')
+      .click();
+    await other.waitForSelector('#view-project:not(.hidden)');
+    await other.locator('#view-project [data-action="open"]').click();
+    await other.waitForSelector('#view-recording:not(.hidden)');
+    await other.click('#btn-toggle-recording');
+    await expect(other.locator('#recording-badge')).not.toHaveText('Paused');
+    expect(await capturing(serviceWorker)).toBe(true);
+
+    release();
+    await expect
+      .poll(() => panelPage.locator('#btn-sync').textContent(), { timeout: 15000 })
+      .toBe('Sync');
+
+    // This panel still shows "Flow", paused: the recording is the other panel's.
+    await expect(panelPage.locator('#view-recording')).toBeVisible();
+    await expect(panelPage.locator('#recording-badge')).toHaveText('Paused');
+    await other.close();
   });
 });

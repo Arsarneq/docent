@@ -425,6 +425,53 @@ test.describe('Desktop Panel — A sync that ends looks up again what the view s
     await expect(page.locator('#project-list li', { hasText: 'P' })).toHaveCount(0);
   });
 
+  test('regression_879_sync_end_leaves_a_recording_it_removed_for_its_project', async ({
+    page,
+  }) => {
+    const syncServer = await syncedProject(page, ['deletions']);
+    // Another client deleted R and kept P.
+    await syncServer.edit((stored) => {
+      for (const payload of stored.values()) payload.recordings = [];
+    });
+    let stops;
+    const messages = await syncServer.syncWhile(async () => {
+      await openFromList(page, 'P', 'R');
+      await page.click('#btn-toggle-recording');
+      await expect(page.locator('#recording-badge')).toContainText('Recording');
+      stops = (await invokesOf(page, 'stop_capture')).length;
+    });
+
+    await expect(page.locator('#view-project')).toBeVisible();
+    expect(messages).toContain('Recording "R" was removed by the sync.');
+    expect(await invokesOf(page, 'stop_capture')).toHaveLength(stops + 1);
+    await expect(page.locator('#recording-list li', { hasText: 'R' })).toHaveCount(0);
+  });
+
+  test('regression_879_sync_end_closes_an_open_resolution_item_whose_project_it_removed', async ({
+    page,
+  }) => {
+    const syncServer = await syncedProject(page, ['deletions']);
+    // Another client renamed R: held for the person's review.
+    await syncServer.edit((stored) => {
+      for (const p of stored.values()) p.recordings[0].name = 'Renamed';
+    });
+    await syncServer.sync();
+    // It then deleted P while the person has the review open.
+    await syncServer.edit(deleteP);
+    const messages = await syncServer.syncWhile(async () => {
+      await openFromList(page, 'P');
+      await page.locator('#recording-list [data-action="open-workflow"]').first().click();
+      await expect(page.locator('#sync-workflow-overlay')).toBeVisible();
+    });
+
+    await expect(page.locator('#view-projects')).toBeVisible();
+    await expect(page.locator('#sync-workflow-overlay')).toBeHidden();
+    // One notice of its own, naming what is gone, beside the summary.
+    expect(messages.filter((m) => /removed by the sync|nothing to resolve/.test(m))).toEqual([
+      'Project "P" was removed by the sync.',
+    ]);
+  });
+
   test('regression_879_sync_end_leaves_a_project_detail_it_removed', async ({ page }) => {
     const syncServer = await syncedProject(page, ['deletions']);
     await syncServer.edit(deleteP);

@@ -590,22 +590,25 @@ async function refreshViewAfterSync() {
       renderProjectsList();
     }
     if (wasRecordingOpen) notifyDataEvent(); // recording close
+    // An open resolution item goes with what it was in: one notice says so.
+    closeWorkflow();
     alert(gone);
-  } else {
-    activeProject = project;
-    if (recording && recording !== activeRecording) {
-      activeRecording = recording;
-      activeSteps = resolveActiveSteps(recording);
-      // Redrawn even while another view covers it, so going back shows it.
-      recordingTitle.textContent = activeRecording.name;
-      renderStepList();
-      if (!views.recording.classList.contains('hidden')) updateBreadcrumb('recording');
-    }
-    if (activeProject && !views.project.classList.contains('hidden')) {
-      renderProjectDetail();
-    } else if (!views.projects.classList.contains('hidden')) {
-      renderProjectsList();
-    }
+    return;
+  }
+
+  activeProject = project;
+  if (recording && recording !== activeRecording) {
+    activeRecording = recording;
+    activeSteps = resolveActiveSteps(recording);
+    // Redrawn even while another view covers it, so going back shows it.
+    recordingTitle.textContent = activeRecording.name;
+    renderStepList();
+    if (!views.recording.classList.contains('hidden')) updateBreadcrumb('recording');
+  }
+  if (activeProject && !views.project.classList.contains('hidden')) {
+    renderProjectDetail();
+  } else if (!views.projects.classList.contains('hidden')) {
+    renderProjectsList();
   }
   refreshOpenWorkflow();
 }
