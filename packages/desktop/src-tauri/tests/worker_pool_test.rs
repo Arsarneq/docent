@@ -1665,6 +1665,7 @@ fn locator_rich_element() -> ElementDescription {
         described_after_ms: None,
         value: None,
         place_in_window: None,
+        identity: Default::default(),
     }
 }
 
@@ -5175,6 +5176,9 @@ struct MovingFocusBackend {
     scene: Arc<Mutex<FocusScene>>,
     queries: Arc<AtomicU64>,
     marked: Mutex<Option<String>>,
+    /// The element marked by the call to `focused_element_marked` before the
+    /// last.
+    marked_before: Mutex<Option<String>>,
     /// The focused-element query fails.
     fails: bool,
     /// The backend cannot say whether the focused element is the marked one.
@@ -5241,6 +5245,7 @@ impl MovingFocusBackend {
                 scene: Arc::clone(&scene),
                 queries: Arc::clone(&queries),
                 marked: Mutex::new(None),
+                marked_before: Mutex::new(None),
                 fails: false,
                 no_marks: false,
                 controls: Arc::default(),
@@ -5279,9 +5284,21 @@ impl AccessibilityBackend for MovingFocusBackend {
     }
 
     fn focused_element_marked(&self) -> Option<ElementDescription> {
+        // Nothing is marked unless this call describes an element.
+        let before = self.marked.lock().unwrap().take();
+        *self.marked_before.lock().unwrap() = before;
         let element = self.focused_element()?;
         *self.marked.lock().unwrap() = element.id.clone();
         Some(element)
+    }
+
+    fn same_as_marked_before(&self) -> Option<bool> {
+        if self.no_marks {
+            return None;
+        }
+        let marked = self.marked.lock().unwrap().clone()?;
+        let before = self.marked_before.lock().unwrap().clone()?;
+        Some(marked == before)
     }
 
     /// The focused element is in the window in front.
@@ -5809,6 +5826,344 @@ fn regression_734_typing_across_a_change_of_the_window_title_is_one_type() {
         vec!["type hi! on Window:Untitled - Editor > Edit:Text"],
         "got {events:?}"
     );
+}
+
+/// A page that writes the field's value into its own title while the person
+/// types (docent#899): in a Chromium-engine window the page's title also
+/// names elements below the window's root (a pane and the document), so the
+/// field's place under the window changes with every key. The focused element
+/// stays the one typed into, so the typing is one `type`, and no letter is a
+/// `key`.
+#[test]
+fn regression_899_typing_under_a_page_title_that_names_elements_below_the_window_is_one_type() {
+    let (backend, scene, _) = MovingFocusBackend::new(field_under_title(""));
+    let harness = WorkerTestHarness::new(backend);
+
+    type_under_changing_title(&harness, &scene, "hi!", false);
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+    assert_eq!(
+        typed_actions_of(&events),
+        vec!["type hi! on Dialog > Edit:File name"],
+        "got {events:?}"
+    );
+}
+
+/// The same page, typed faster (docent#899): the values of the first keys are
+/// read after a later key was dispatched, and the last is read in time. The
+/// value read in time supersedes the keys kept after the late reads (desktop
+/// capture DCP-18), so the field has one `type` and no letter is also a key.
+#[test]
+fn regression_899_late_reads_under_a_changing_page_title_leave_one_type() {
+    type_with_late_reads(true);
+}
+
+/// A field described by focus, whose first values are read after a later key
+/// was dispatched and whose last value is read in time: that value supersedes
+/// the keys kept after the late reads, and the field has one `type` and no
+/// `key` (desktop capture DCP-18).
+#[test]
+fn late_reads_of_a_field_described_by_focus_then_one_read_in_time_leave_one_type() {
+    type_with_late_reads(false);
+}
+
+/// Type "abc" into a field described by focus: the values of `a` and `b` are
+/// read after the next key was dispatched, that of `c` in time. Where
+/// `title_changes`, the page title below the window shows each value.
+fn type_with_late_reads(title_changes: bool) {
+    let (backend, scene, _, controls) =
+        MovingFocusBackend::with_controls(field_under_title(""), Controls::default());
+    let harness = WorkerTestHarness::new(backend);
+
+    let mut seq = 0;
+    // (value after the key, the latest key dispatched when it is read)
+    for (number, (text, latest)) in [("a", 2), ("ab", 3), ("abc", 3)].into_iter().enumerate() {
+        seq += 1;
+        let mut key = in_dialog(packet_key(
+            seq,
+            now_ms(),
+            u16::from(*text.as_bytes().last().unwrap()),
+        ));
+        key.callback_params[3] |= key_number_param(number as u64 + 1);
+        harness.send_event(key);
+        thread::sleep(Duration::from_millis(150));
+        show_under_title(&scene, if title_changes { text } else { "" }, Some(text));
+        controls.lock().unwrap().latest_keys.insert(DIALOG, latest);
+        seq += 1;
+        harness.send_event(in_dialog(value_change(seq, now_ms(), DIALOG)));
+        thread::sleep(Duration::from_millis(150));
+    }
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+    assert_eq!(
+        typed_actions_of(&events),
+        vec!["type abc on Dialog > Edit:File name"],
+        "got {events:?}"
+    );
+}
+
+/// A field's place under its window, with a title held below the window's
+/// root (a page's title in a browser) that shows `title`.
+fn place_under_title(title: &str) -> String {
+    format!("Pane:{title} - Browser\u{1f}Document:{title}\u{1f}Edit:field")
+}
+
+/// A field in a window whose page title, held below the window's root,
+/// starts as `title`.
+fn field_under_title(title: &str) -> FocusScene {
+    let mut field = file_name_field("");
+    field.element.place_in_window = Some(place_under_title(title));
+    field
+}
+
+/// Show `value` in the scene's field, under the page title `title`.
+fn show_under_title(scene: &Mutex<FocusScene>, title: &str, value: Option<&str>) {
+    let mut scene = scene.lock().unwrap();
+    scene.element.place_in_window = Some(place_under_title(title));
+    scene.element.text = value.map(str::to_string);
+    scene.element.value = value.map(str::to_string);
+}
+
+/// Type `text` one character at a time, each key followed by its value
+/// change, the page title changing with every value.
+fn type_under_changing_title(
+    harness: &WorkerTestHarness,
+    scene: &Mutex<FocusScene>,
+    text: &str,
+    masked: bool,
+) {
+    let mut seq = 0;
+    for (i, c) in text.char_indices() {
+        let typed = &text[..i + c.len_utf8()];
+        seq += 1;
+        harness.send_event(in_dialog(packet_key(seq, now_ms(), c as u16)));
+        thread::sleep(Duration::from_millis(150));
+        show_under_title(scene, typed, (!masked).then_some(typed));
+        seq += 1;
+        harness.send_event(in_dialog(value_change(seq, now_ms(), DIALOG)));
+        thread::sleep(Duration::from_millis(150));
+    }
+}
+
+/// Typing in a password field under a title that changes below the window is
+/// one masked `type`: the field is the same element throughout.
+#[test]
+fn typing_in_a_password_field_under_a_title_that_changes_below_the_window_is_one_masked_type() {
+    let mut field = field_under_title("");
+    field.element.element_type = Some("password".to_string());
+    field.element.text = None;
+    field.element.value = None;
+    let (backend, scene, _) = MovingFocusBackend::new(field);
+    let harness = WorkerTestHarness::new(backend);
+
+    type_under_changing_title(&harness, &scene, "abc", true);
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+    assert_eq!(type_values_of(&events).len(), 1, "got {events:?}");
+    assert_eq!(
+        key_names_of(&events),
+        Vec::<String>::new(),
+        "got {events:?}"
+    );
+}
+
+/// Where the platform cannot say whether the element is the one described
+/// before, the place is all there is, and a title that changes below the
+/// window changes it: no value read under the new title is taken for the keys
+/// described under the old one, and they are `key` actions (desktop capture
+/// DCP-9, One field or two).
+#[test]
+fn with_no_identity_answer_a_title_that_changes_below_the_window_parts_the_field() {
+    let (mut backend, scene, _) = MovingFocusBackend::new(field_under_title(""));
+    backend.no_marks = true;
+    let harness = WorkerTestHarness::new(backend);
+
+    type_under_changing_title(&harness, &scene, "hi!", false);
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+    assert_eq!(
+        typed_actions_of(&events),
+        vec![
+            "key h on Dialog > Edit:File name",
+            "key i on Dialog > Edit:File name",
+            "key ! on Dialog > Edit:File name",
+        ],
+        "got {events:?}"
+    );
+}
+
+/// Where the platform cannot say whether the element is the one typed into
+/// before and the field's place under the window is not known, the selector
+/// is all there is, and it holds the window's title: the value read under the
+/// new title is not the `type` of the key before it, which stays a `key`
+/// (desktop capture DCP-9, One field or two).
+#[test]
+fn with_no_identity_answer_and_no_place_a_change_of_the_window_title_parts_the_field() {
+    let mut field = file_name_field("");
+    field.element.selector = "Window:Untitled - Editor > Edit:Text".to_string();
+    let (mut backend, scene, _) = MovingFocusBackend::new(field);
+    backend.no_marks = true;
+    let harness = WorkerTestHarness::new(backend);
+
+    let mut seq = 0;
+    for (text, selector) in [
+        ("h", "Window:Untitled - Editor > Edit:Text"),
+        ("hi", "Window:*Untitled - Editor > Edit:Text"),
+    ] {
+        seq += 1;
+        let unit = u16::from(*text.as_bytes().last().unwrap());
+        harness.send_event(in_dialog(packet_key(seq, now_ms(), unit)));
+        thread::sleep(Duration::from_millis(150));
+        {
+            let mut scene = scene.lock().unwrap();
+            scene.element.selector = selector.to_string();
+            scene.element.text = Some(text.to_string());
+            scene.element.value = Some(text.to_string());
+        }
+        seq += 1;
+        harness.send_event(in_dialog(value_change(seq, now_ms(), DIALOG)));
+        thread::sleep(Duration::from_millis(150));
+    }
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+    assert_eq!(
+        typed_actions_of(&events),
+        vec![
+            "type h on Window:Untitled - Editor > Edit:Text",
+            "key i on Window:Untitled - Editor > Edit:Text",
+        ],
+        "got {events:?}"
+    );
+}
+
+/// Where the platform cannot say whether the element is the one typed into
+/// before, typing in a password field under a title that changes below the
+/// window is still written only as the field's masked `type`, and no key is
+/// written as a `key`.
+#[test]
+fn with_no_identity_answer_typing_in_a_password_field_under_a_changing_title_is_only_masked_types()
+{
+    let mut field = field_under_title("");
+    field.element.element_type = Some("password".to_string());
+    field.element.text = None;
+    field.element.value = None;
+    let (mut backend, scene, _) = MovingFocusBackend::new(field);
+    backend.no_marks = true;
+    let harness = WorkerTestHarness::new(backend);
+
+    type_under_changing_title(&harness, &scene, "abc", true);
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+    let values = type_values_of(&events);
+    assert!(!values.is_empty(), "got {events:?}");
+    assert!(values.iter().all(|v| v == "••••••••"), "got {events:?}");
+    assert_eq!(
+        key_names_of(&events),
+        Vec::<String>::new(),
+        "got {events:?}"
+    );
+}
+
+/// The field's text pasted over itself with Ctrl+V while the page title below
+/// the window changes: the paste key was pressed in the same element, so the
+/// value is the pasted text and is written again (desktop capture DCP-13).
+#[test]
+fn the_same_text_pasted_over_itself_under_a_changing_title_is_written_again() {
+    let (backend, scene, _) = MovingFocusBackend::new(field_under_title(""));
+    let harness = WorkerTestHarness::new(backend);
+
+    harness.send_event(in_dialog(packet_key(1, now_ms(), u16::from(b'h'))));
+    thread::sleep(Duration::from_millis(150));
+    show_under_title(&scene, "h", Some("h"));
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    let mut paste = layout_key(3, now_ms(), 0x56);
+    paste.modifiers = (true, false, false, false);
+    harness.send_event(in_dialog(paste));
+    thread::sleep(Duration::from_millis(150));
+    show_under_title(&scene, "h - pasted", Some("h"));
+    harness.send_event(in_dialog(value_change(4, now_ms(), DIALOG)));
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+    assert_eq!(type_values_of(&events), vec!["h", "h"], "got {events:?}");
+}
+
+/// Another element at the same place, with the same description, is another
+/// field: the platform says it is not the element described before.
+#[test]
+fn another_element_at_the_same_place_is_another_field() {
+    let (backend, scene, _) = MovingFocusBackend::new(field_under_title(""));
+    let harness = WorkerTestHarness::new(backend);
+
+    harness.send_event(in_dialog(packet_key(1, now_ms(), u16::from(b'h'))));
+    thread::sleep(Duration::from_millis(150));
+    show_under_title(&scene, "", Some("h"));
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    // The program puts another element in the field's place, focused.
+    {
+        let mut scene = scene.lock().unwrap();
+        scene.element.id = Some("another".to_string());
+    }
+    show_under_title(&scene, "", Some(""));
+    harness.send_event(in_dialog(packet_key(3, now_ms(), u16::from(b'x'))));
+    thread::sleep(Duration::from_millis(150));
+    show_under_title(&scene, "", Some("x"));
+    harness.send_event(in_dialog(value_change(4, now_ms(), DIALOG)));
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+    assert_eq!(type_values_of(&events), vec!["h", "x"], "got {events:?}");
+}
+
+/// A value change reported again, with no key, after the page title below the
+/// window changed, is the same change of the same field and adds nothing
+/// (desktop capture DCP-13).
+#[test]
+fn a_value_reported_again_under_a_title_that_changed_below_the_window_is_written_once() {
+    let (backend, scene, _) = MovingFocusBackend::new(field_under_title(""));
+    let harness = WorkerTestHarness::new(backend);
+
+    harness.send_event(in_dialog(packet_key(1, now_ms(), u16::from(b'h'))));
+    thread::sleep(Duration::from_millis(150));
+    show_under_title(&scene, "h", Some("h"));
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    show_under_title(&scene, "h - saved", Some("h"));
+    harness.send_event(in_dialog(value_change(3, now_ms(), DIALOG)));
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+    assert_eq!(type_values_of(&events), vec!["h"], "got {events:?}");
+}
+
+/// A dead key, then Tab, and the program enters the bare accent with the tab,
+/// the page title below the window changing at the value: the dead key is
+/// part of the text the program entered, and Tab is a `key` (desktop capture
+/// DCP-17).
+#[test]
+fn a_dead_key_under_a_title_that_changes_below_the_window_is_part_of_the_text() {
+    let (backend, scene, _) = MovingFocusBackend::new(field_under_title(""));
+    let harness = WorkerTestHarness::new(backend);
+
+    harness.send_event(dead_key(1));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(in_dialog(layout_key(2, now_ms(), 0x09)));
+    thread::sleep(Duration::from_millis(150));
+    show_under_title(&scene, "\u{b4}\t", Some("\u{b4}\t"));
+    harness.send_event(in_dialog(value_change(3, now_ms(), DIALOG)));
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+    assert_eq!(type_values_of(&events), vec!["\u{b4}\t"], "got {events:?}");
+    assert_eq!(key_names_of(&events), vec!["Tab"], "got {events:?}");
 }
 
 /// Where the backend cannot say whether the focused element is still the

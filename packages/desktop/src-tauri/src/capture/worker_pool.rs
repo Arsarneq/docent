@@ -23,8 +23,8 @@ use super::scroll::{RawScrollEvent, ScrollAccumulator};
 use super::timing_lines::{Look, Step, Subject, Timing, Timings};
 use super::waiting_accents::{NamedPresses, WaitingAccents};
 use super::{
-    ActionEvent, ActionPayload, CaptureError, CaptureMode, ElementDescription, HeldKeysAtAction,
-    Modifiers, WindowRect,
+    ActionEvent, ActionPayload, CaptureError, CaptureMode, ElementDescription, FieldIdentity,
+    HeldKeysAtAction, Modifiers, WindowRect,
 };
 
 /// Maximum total time [`WorkerPool::shutdown`] waits for all worker threads to
@@ -1585,6 +1585,15 @@ pub trait AccessibilityBackend: Send + 'static {
         None
     }
 
+    /// Whether the element the last
+    /// [`focused_element_marked`](Self::focused_element_marked) marked is the
+    /// element the call before it marked: the same element, not an equal
+    /// description. `None` when the platform cannot tell, or when either call
+    /// marked nothing.
+    fn same_as_marked_before(&self) -> Option<bool> {
+        None
+    }
+
     /// The window handle of the control that holds the keyboard focus right
     /// now, `0` when there is none or the platform has no such handle. A cheap
     /// read of the window system's own state, no accessibility call.
@@ -2800,6 +2809,9 @@ struct WorkerState {
     /// Counts the typing descriptions made (each marks its element on the
     /// backend), so an element knows whether it is still the marked one.
     mark_seq: u64,
+    /// The identity of the element the last typing description marked
+    /// ([`FieldIdentity`]): what the next description is set against.
+    marked_identity: FieldIdentity,
     /// The element the last keystroke was recorded on, per window.
     last_key: Option<LastKey>,
     /// What is known of the controls keys were pressed in, by window handle
@@ -2829,6 +2841,7 @@ impl WorkerState {
             file_pick: None,
             typing_focus: None,
             mark_seq: 0,
+            marked_identity: FieldIdentity::default(),
             last_key: None,
             controls: HashMap::new(),
             timings: Timings::off(),
@@ -2863,6 +2876,8 @@ struct LastKey {
     /// The element's place under its window (see [`same_field`]), where the
     /// description knew it.
     place: Option<String>,
+    /// The element's identity ([`FieldIdentity`]), where a description gave it.
+    identity: FieldIdentity,
     /// `WorkerState::mark_seq` of the description the element came from;
     /// `None` when the key named no element, or was recorded on its control.
     mark: Option<u64>,
@@ -3605,13 +3620,21 @@ fn describe_focused_for<B: AccessibilityBackend>(
     raw: &RawEvent,
     backend: &B,
     mark_seq: &mut u64,
+    marked_identity: &mut FieldIdentity,
 ) -> Option<FocusedNow> {
     let epoch_before = backend.focus_epoch();
     if !backend.is_foreground_window(raw.window_handle) {
         return None;
     }
-    let element = backend.focused_element_marked();
+    let element = backend.focused_element_marked().map(|mut element| {
+        element.identity = FieldIdentity::after(*marked_identity, backend.same_as_marked_before());
+        element
+    });
     *mark_seq += 1;
+    *marked_identity = element
+        .as_ref()
+        .map(|element| element.identity)
+        .unwrap_or_default();
     let epoch_after = backend.focus_epoch();
     if !backend.is_foreground_window(raw.window_handle) {
         return None;
@@ -4305,9 +4328,14 @@ fn handle_value_change<B: AccessibilityBackend>(
         });
         return false;
     }
-    let key_field = last_key.map(|k| (k.selector.clone(), k.place.clone()));
+    let key_field = last_key.map(|k| (k.selector.clone(), k.place.clone(), k.identity));
     let started = state.timing.mark();
-    let described = describe_focused_for(raw, backend, &mut state.mark_seq);
+    let described = describe_focused_for(
+        raw,
+        backend,
+        &mut state.mark_seq,
+        &mut state.marked_identity,
+    );
     state.timing.took(Step::Describe, started);
     let Some(FocusedNow {
         element: Some(element),
@@ -4325,8 +4353,9 @@ fn handle_value_change<B: AccessibilityBackend>(
         return false;
     };
     if same_as_key.is_none()
-        && key_field
-            .is_some_and(|(selector, place)| !same_field_as(&selector, place.as_deref(), &element))
+        && key_field.is_some_and(|(selector, place, identity)| {
+            !same_field_as(&selector, place.as_deref(), &identity, &element)
+        })
     {
         if let Some(k) = state.last_key.as_mut() {
             k.mark = None;
@@ -4346,6 +4375,7 @@ fn handle_value_change<B: AccessibilityBackend>(
         k.mark = Some(state.mark_seq);
         k.selector = element.selector.clone();
         k.place = element.place_in_window.clone();
+        k.identity = element.identity;
     }
     if focus_stands {
         state.typing_focus = Some(TypingFocus {
@@ -4551,6 +4581,7 @@ struct LastValue {
     context_id: Option<i64>,
     selector: String,
     place: Option<String>,
+    identity: FieldIdentity,
     value: String,
 }
 
@@ -4560,6 +4591,7 @@ impl LastValue {
             context_id,
             selector: element.selector.clone(),
             place: element.place_in_window.clone(),
+            identity: element.identity,
             value: value.to_string(),
         }
     }
@@ -4569,22 +4601,38 @@ impl LastValue {
     /// of one application), and they are two fields.
     fn is_of(&self, context_id: Option<i64>, element: &ElementDescription) -> bool {
         self.context_id == context_id
-            && same_field_as(&self.selector, self.place.as_deref(), element)
+            && same_field_as(
+                &self.selector,
+                self.place.as_deref(),
+                &self.identity,
+                element,
+            )
     }
 }
 
 /// Whether two descriptions read in one window are of the same element.
 ///
-/// The selector holds the window's title, and a title changes while the
-/// element stays (an editor adds or drops its "modified" mark while the
-/// person types), so where both descriptions know their place under the
-/// window, the place decides. Where one does not, the selectors do.
+/// Where the platform's answers say whether they are one element (their
+/// [`FieldIdentity`]), that decides. Otherwise: the selector holds the
+/// window's title, and a title changes while the element stays (an editor
+/// adds or drops its "modified" mark while the person types), so where both
+/// descriptions know their place under the window, the place decides. Where
+/// one does not, the selectors do.
 fn same_field(a: &ElementDescription, b: &ElementDescription) -> bool {
-    same_field_as(&a.selector, a.place_in_window.as_deref(), b)
+    same_field_as(&a.selector, a.place_in_window.as_deref(), &a.identity, b)
 }
 
-/// [`same_field`], for an element remembered by its selector and its place.
-fn same_field_as(selector: &str, place: Option<&str>, element: &ElementDescription) -> bool {
+/// [`same_field`], for an element remembered by its selector, its place and
+/// its identity.
+fn same_field_as(
+    selector: &str,
+    place: Option<&str>,
+    identity: &FieldIdentity,
+    element: &ElementDescription,
+) -> bool {
+    if let Some(same) = identity.same_element(&element.identity) {
+        return same;
+    }
     match (place, element.place_in_window.as_deref()) {
         (Some(a_place), Some(b_place)) => a_place == b_place,
         _ => selector == element.selector,
@@ -4861,7 +4909,12 @@ fn handle_keyboard<B: AccessibilityBackend>(
         (None, Some((element, mark))) => (element, Some(mark), false),
         (None, None) => {
             let started = state.timing.mark();
-            let found = match describe_focused_for(raw, backend, &mut state.mark_seq) {
+            let found = match describe_focused_for(
+                raw,
+                backend,
+                &mut state.mark_seq,
+                &mut state.marked_identity,
+            ) {
                 Some(FocusedNow {
                     element: Some(element),
                     focus_stands,
@@ -4902,6 +4955,7 @@ fn handle_keyboard<B: AccessibilityBackend>(
         context_id,
         selector: element.selector.clone(),
         place: element.place_in_window.clone(),
+        identity: element.identity,
         mark,
         control,
         window: raw.window_handle,
