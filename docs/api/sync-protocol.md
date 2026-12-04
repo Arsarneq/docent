@@ -817,15 +817,17 @@ assembles each project's payload **per recording**. "The pull" here is this
 cycle's pull: a project it did not return (one the user kept by resolving its
 server deletion) has no pulled version, and no older copy stands in for one.
 
-| Recording                                                                                                                                           | Here | In the pull | The payload holds  |
-| --------------------------------------------------------------------------------------------------------------------------------------------------- | ---- | ----------- | ------------------ |
-| Pushable: clean brand-new-local, changed-local-outgoing, already-converged, or an auto-applied incoming version                                     | yes  | either      | its local version  |
-| Deferred (a review, a conflict, or a pulled version the user declined with the local copy unchanged, SP-18) or locked                               | yes  | yes         | its pulled version |
-| Locked, never agreed with the server, and with no stored conflict or review (new here)                                                              | yes  | no          | its local version  |
-| Deleted here, in a delete-vs-change conflict ([SP-11](#reconcile-phase))                                                                            | no   | yes         | its pulled version |
-| New on the server, its adoption here failed ([SP-19](#cycle-atomicity-and-halt-outcomes))                                                           | no   | yes         | its pulled version |
-| Deleted here outside a conflict                                                                                                                     | no   | yes         | left out           |
-| Deleted on the server and kept here: its deletion waits for review or was declined, it is in a conflict, or it is locked (SP-7) and in the baseline | yes  | no          | left out           |
+| Recording                                                                                                                                                                           | Here | In the pull | The payload holds  |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- | ----------- | ------------------ |
+| Neither deferred nor locked: clean brand-new-local, changed-local-outgoing, already-converged, or an auto-applied incoming version                                                  | yes  | either      | its local version  |
+| Deferred (a stored review or conflict, or a pulled version the user declined with the local copy unchanged, SP-18) or locked                                                        | yes  | yes         | its pulled version |
+| Deferred, or locked with a baseline entry: the server deleted it and this client keeps it                                                                                           | yes  | no          | left out           |
+| Locked, with no baseline entry and not deferred                                                                                                                                     | yes  | no          | its local version  |
+| Deleted here outside a conflict                                                                                                                                                     | no   | yes         | left out           |
+| Any other: deleted here in a delete-vs-change conflict ([SP-11](#reconcile-phase)), or new on the server and its adoption here failed ([SP-19](#cycle-atomicity-and-halt-outcomes)) | no   | yes         | its pulled version |
+
+The table is closed: each recording here or in the pull falls in exactly one
+row.
 
 The reasons for the table:
 
@@ -844,7 +846,9 @@ The reasons for the table:
 A project the server deleted is not pushed in a cycle that classifies it as
 absent on the server and does not apply the deletion. A project the user kept
 by resolving its deletion is no longer classified that way, and is pushed as
-local work (SP-16).
+local work (SP-16). It has no pulled version and no baseline, so within it a
+deferred recording stays out until its review or conflict is decided, and a
+locked recording goes at its local version.
 
 A project with **nothing to write** is skipped rather than re-sending an
 unchanged payload: its payload holds exactly the pulled version's recordings,
@@ -860,10 +864,10 @@ include, for example:
 - a fully converged project;
 - a project whose only change is a deferred unit, or a recording absent here
   and sent at its pulled version;
-- a project whose only non-converged unit is a **locked** recording: its live
-  local edits are held back at its pulled version this cycle and reach the
-  server only on a later cycle, after the recording is unlocked and reconciled
-  (no authored work is lost).
+- a project whose only non-converged unit is a **locked** recording with a
+  pulled version: its live local edits are held back at that version this cycle
+  and reach the server only on a later cycle, after the recording is unlocked
+  and reconciled (no authored work is lost).
 
 Push reads only committed `recording.steps`; uncommitted captured actions live
 in a separate store and never enter the payload.

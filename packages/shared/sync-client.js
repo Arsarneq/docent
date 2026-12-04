@@ -164,7 +164,7 @@ export function buildPayloadForProject(project, schema, assembly = null) {
  *   - a deferred or locked recording the pull does not hold is left out when
  *     it is deferred (a stored review or conflict means the server has held
  *     it) or held in the baseline: the server has deleted it and this client
- *     keeps it. Only a locked recording with neither (one new here) falls back
+ *     keeps it. Only a locked recording with neither falls back
  *     to its local version;
  *   - every other recording (clean-local-new, `changed-local-outgoing`,
  *     `already-converged`, or an auto-applied incoming version) carries its
@@ -253,8 +253,8 @@ function buildProjectPushAssembly(
     let wire;
     if (held) {
       // Deferred or locked: its pulled version, so the write cannot clobber a
-      // server change this client has not adopted. A locked recording new here
-      // (no pulled version, no baseline entry, no deferral) falls back to its
+      // server change this client has not adopted. A locked recording with no
+      // pulled version, no baseline entry and no deferral falls back to its
       // local version.
       wire = recordingProjection(agreed ?? rec);
     } else {

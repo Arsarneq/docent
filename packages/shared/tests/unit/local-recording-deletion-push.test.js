@@ -120,8 +120,35 @@ function agreedStore() {
   return makeStore(state);
 }
 
-function cycle(projects, store) {
-  return sync('https://srv.test', null, projects, STUB_SCHEMA, passValidator, store, liveState);
+function cycle(projects, store, locked = []) {
+  const live = { ...liveState, getLockedRecordingIds: () => new Set(locked) };
+  return sync('https://srv.test', null, projects, STUB_SCHEMA, passValidator, store, live);
+}
+
+/**
+ * Agrees P with the server, has another client delete P on the server, applies
+ * `change` here, and keeps the local version of the resulting conflict on P.
+ * Returns the store and the projects after the resolution.
+ */
+async function keepProjectTheServerDeleted(change, beforeDeletion = async () => {}) {
+  const store = makeStore(createEmptySyncState());
+  let agreed = await cycle([structuredClone(PROJECT)], store);
+  agreed = (await beforeDeletion(agreed, store)) ?? agreed;
+  kept.clear();
+  const local = structuredClone(agreed.projects);
+  change(local[0]);
+  const conflicted = await cycle(local, store);
+  assert.deepEqual(conflicted.result.conflicts, [PROJECT_ID], 'the deletion meets the change');
+  const state = store.getState();
+  const resolved = resolveConflict(
+    state,
+    conflicted.projects,
+    PROJECT_ID,
+    structuredClone(local[0]),
+  );
+  assert.equal(resolved.ok, true, 'the person keeps their version');
+  await store.save(state);
+  return { store, projects: resolved.projects };
 }
 
 /** Each recording the server holds for P, as [id, name]. */
@@ -199,6 +226,54 @@ describe('a project kept here after the server deleted it', () => {
       localRecordingIds(next.projects),
       [OTHER_ID],
       'the deleted recording stays deleted',
+    );
+  });
+
+  it('leaves out a recording whose review of a server change is still waiting', async () => {
+    installAgreedServer();
+    const reviewRef = `${PROJECT_ID}:${DELETED_ID}`;
+    const { store, projects } = await keepProjectTheServerDeleted(
+      (p) => {
+        p.recordings[0].name = 'Other, edited here';
+      },
+      async (agreed, st) => {
+        const changed = structuredClone(PROJECT);
+        changed.recordings[1].name = 'Changed on the server';
+        kept.set(PROJECT_ID, buildPayloadForProject(changed, STUB_SCHEMA));
+        const offered = await cycle(agreed.projects, st);
+        assert.deepEqual(offered.result.review, [reviewRef], 'the server change waits for review');
+        return offered;
+      },
+    );
+    const pushed = await cycle(projects, store);
+
+    assert.deepEqual(
+      serverRecordings(),
+      [[OTHER_ID, 'Other, edited here']],
+      'the reviewed recording stays out until its review is decided',
+    );
+    assert.ok(
+      pushed.projects[0].recordings.some((r) => r.recording_id === DELETED_ID),
+      'it stays here',
+    );
+    assert.ok(store.getState().reviews[reviewRef], 'its review still waits');
+  });
+
+  it('sends a recording that is open here at its local version', async () => {
+    installAgreedServer();
+    const { store, projects } = await keepProjectTheServerDeleted((p) => {
+      p.recordings[0].name = 'Other, edited here';
+      p.recordings[1].name = 'Edited here while open';
+    });
+    await cycle(projects, store, [DELETED_ID]);
+
+    assert.deepEqual(
+      serverRecordings(),
+      [
+        [OTHER_ID, 'Other, edited here'],
+        [DELETED_ID, 'Edited here while open'],
+      ],
+      'with no pulled version and no baseline entry, the open recording goes as it is here',
     );
   });
 });
