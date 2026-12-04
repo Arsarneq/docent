@@ -80,8 +80,8 @@ describe('lcovRecord()', () => {
   // The report named the src/ file but measured the served dist text against
   // it, so every range after a rewritten import landed one character earlier
   // per rewrite: the function's header was reported on a line above it and
-  // its closing brace counted as run.
-  it('regression_noissue_dist_offsets_reported_on_src_lines', async () => {
+  // its closing brace counted as run (issue #909).
+  it('regression_909_dist_offsets_reported_on_src_lines', async () => {
     const filename = 'panel.js';
     const served = fs.readFileSync(path.join(distPath, filename), 'utf8');
     const reported = fs.readFileSync(path.join(srcPath, filename), 'utf8');
