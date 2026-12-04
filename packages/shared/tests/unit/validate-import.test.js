@@ -9,7 +9,12 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { validatePayload, MAX_IMPORT_BYTES, MAX_IMPORT_DEPTH } from '../../lib/validate-import.js';
+import {
+  validatePayload,
+  checkImportFile,
+  MAX_IMPORT_BYTES,
+  MAX_IMPORT_DEPTH,
+} from '../../lib/validate-import.js';
 
 /** A stub validator that always passes. */
 function passValidator() {
@@ -115,5 +120,148 @@ describe('validatePayload — depth bound', () => {
     const shallow = { a: { b: { c: 1 } } };
     const r = validatePayload(passValidator, shallow, { maxDepth: MAX_IMPORT_DEPTH });
     assert.equal(r.valid, true);
+  });
+});
+
+/** A validator that records every value it was handed, then passes. */
+function recordingValidator() {
+  const seen = [];
+  const validate = (data) => {
+    seen.push(data);
+    return true;
+  };
+  validate.errors = [];
+  validate.seen = seen;
+  return validate;
+}
+
+// session-format SF-13: the stamp rule has judged the version, so the schema's
+// version const is checked against the client's own; nothing else changes.
+describe("validatePayload — the stamp's version read as the client's own", () => {
+  const OWN = { platform: 'extension', schema_version: '3.4.2' };
+  const LOWER = {
+    docent_format: { platform: 'extension', schema_version: '3.1.0' },
+    project: { name: 'P' },
+    recordings: [{ name: 'R' }],
+  };
+
+  it("hands the validator the payload with the client's own version and every other field as sent", () => {
+    const validate = recordingValidator();
+    const r = validatePayload(validate, LOWER, { localStamp: OWN });
+    assert.deepEqual(r, { valid: true, errors: [] });
+    const [handed] = validate.seen;
+    assert.deepEqual(handed.docent_format, OWN);
+    assert.equal(handed.project, LOWER.project, 'the project is the one sent, not a copy');
+    assert.equal(handed.recordings, LOWER.recordings, 'the recordings are the ones sent');
+  });
+
+  it('leaves the payload it was given unchanged', () => {
+    const before = structuredClone(LOWER);
+    validatePayload(recordingValidator(), LOWER, { localStamp: OWN });
+    assert.deepEqual(LOWER, before);
+  });
+
+  it('keeps any other stamp field for the validator to judge', () => {
+    const validate = recordingValidator();
+    const extra = { ...LOWER, docent_format: { ...LOWER.docent_format, sneaky: true } };
+    validatePayload(validate, extra, { localStamp: OWN });
+    assert.equal(validate.seen[0].docent_format.sneaky, true);
+  });
+
+  it('measures the size bound on the payload as given, not on the re-stamped value', () => {
+    // The given stamp is one character longer than the client's own, so the
+    // given payload is one over the bound and the re-stamped one would fit.
+    const given = { ...LOWER, docent_format: { platform: 'extension', schema_version: '3.10.0' } };
+    const own = { platform: 'extension', schema_version: '3.4.2' };
+    const maxBytes = JSON.stringify(given).length - 1;
+    const validate = recordingValidator();
+    const r = validatePayload(validate, given, { localStamp: own, maxBytes });
+    assert.equal(r.valid, false);
+    assert.match(r.errors[0], /exceeds/);
+    assert.equal(validate.seen.length, 0);
+  });
+
+  it('hands the payload over as it stands when no client stamp is given', () => {
+    const validate = recordingValidator();
+    validatePayload(validate, LOWER);
+    assert.equal(validate.seen[0], LOWER);
+  });
+});
+
+/** The smallest schema stampFromSchema reads the client's own stamp off. */
+const schemaAt = (platform, schema_version) => ({
+  $defs: {
+    docent_format: {
+      properties: { platform: { const: platform }, schema_version: { const: schema_version } },
+    },
+  },
+});
+
+describe('checkImportFile — the stamp rule, then validation (session-format SF-13)', () => {
+  const SCHEMA = schemaAt('extension', '3.4.2');
+  const file = (schema_version, platform = 'extension') => ({
+    docent_format: { platform, schema_version },
+    project: { name: 'P' },
+    recordings: [],
+  });
+
+  it("imports a lower same-major file after validating it as the client's own version", () => {
+    const validate = recordingValidator();
+    const r = checkImportFile(file('3.1.0'), { validator: validate, schema: SCHEMA });
+    assert.deepEqual(r, { accepted: true, reasons: [], warnings: [] });
+    assert.equal(validate.seen[0].docent_format.schema_version, '3.4.2');
+  });
+
+  it('refuses a higher version with the stamp reason and never runs the validator', () => {
+    const validate = recordingValidator();
+    const r = checkImportFile(file('3.4.3'), { validator: validate, schema: SCHEMA });
+    assert.equal(r.accepted, false);
+    assert.deepEqual(r.reasons, [
+      "schema version 3.4.3 is newer than this client's 3.4.2 — update Docent",
+    ]);
+    assert.equal(validate.seen.length, 0);
+  });
+
+  it('refuses a lower same-major file that fails validation with the validation errors, not a stamp reason', () => {
+    const r = checkImportFile(file('3.1.0'), { validator: failValidator, schema: SCHEMA });
+    assert.equal(r.accepted, false);
+    assert.deepEqual(r.reasons, ['/project must have required property name']);
+  });
+
+  it('refuses a file over the bounds with the bound as its reason', () => {
+    const r = checkImportFile(file('3.1.0'), {
+      validator: passValidator,
+      schema: SCHEMA,
+      maxBytes: 4,
+    });
+    assert.equal(r.accepted, false);
+    assert.match(r.reasons[0], /exceeds 4 bytes/);
+  });
+
+  it('still runs the stamp rule when the validator is unavailable, and says the rest was skipped', () => {
+    const refused = checkImportFile(file('4.0.0'), { validator: null, schema: SCHEMA });
+    assert.equal(refused.accepted, false);
+    assert.match(refused.reasons[0], /newer/);
+
+    const passed = checkImportFile(file('3.1.0'), { validator: null, schema: SCHEMA });
+    assert.equal(passed.accepted, true);
+    assert.equal(passed.warnings.length, 1);
+    assert.match(passed.warnings[0], /validator unavailable/);
+  });
+
+  it("validates the file as it stands when the client's own stamp cannot be read off its schema", () => {
+    const validate = recordingValidator();
+    const given = file('3.1.0');
+    const r = checkImportFile(given, { validator: validate, schema: {} });
+    assert.equal(r.accepted, true);
+    assert.equal(validate.seen[0], given, 'the validator judges the stamp it was sent');
+    assert.equal(r.warnings.length, 1);
+    assert.match(r.warnings[0], /own stamp/);
+  });
+
+  it('imports unchecked, saying so twice, when neither the validator nor the stamp is available', () => {
+    const r = checkImportFile(file('9.9.9'), { validator: null, schema: null });
+    assert.equal(r.accepted, true);
+    assert.equal(r.warnings.length, 2);
   });
 });

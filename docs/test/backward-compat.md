@@ -28,7 +28,8 @@ Discovery is by the `.docent.json` suffix. `backward-compat.test.js` globs `<pla
 
 1. **The frozen-export corpus:** `<platform>/v<version>.docent.json`, real exports frozen at a known schema version (see [Adding a fixture](#adding-a-fixture)).
 2. **`sufficiency-baseline.json`:** the committed lint baseline (see [Sufficiency baseline](#sufficiency-baseline)). Its plain `.json` suffix keeps it out of both discovery sweeps.
-3. **`stub-schema.js`:** the one resident unrelated to the corpus, a minimal schema stub carrying just the `docent_format` consts that `buildPayload`/`buildExport` require. The shared unit tests that exercise payload/export projection logic import it; they need `payload.schema` to stay tiny (size- and timing-sensitive assertions). It lives here because it is shared test-fixture data rather than a test. As a `.js` file, it is invisible to both discovery sweeps. Tests asserting real schema content use `composePlatform()` instead.
+3. **`stub-schema.js`:** a resident unrelated to the corpus, a minimal schema stub carrying just the `docent_format` consts that `buildPayload`/`buildExport` require. The shared unit tests that exercise payload/export projection logic import it; they need `payload.schema` to stay tiny (size- and timing-sensitive assertions). It lives here because it is shared test-fixture data rather than a test. As a `.js` file, it is invisible to both discovery sweeps. Tests asserting real schema content use `composePlatform()` instead.
+4. **`platform-at-version.js`:** a helper that sets a platform's composed schema to a chosen version and compiles a validator from it, so a test of the [stamp rule](../technical/session-format.md#import-acceptance) can stand a client between lower and higher versions of its own major. As a `.js` file, it is invisible to both discovery sweeps.
 
 ## Adding a fixture
 
