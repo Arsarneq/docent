@@ -115,10 +115,9 @@ export function buildHeaders(apiKey) {
  * ── Per-unit assembly mode ─────────────────────────────────────
  * The push is a whole-project write that REPLACES the stored copy (sync-protocol
  * SP-4), so two rules govern what the payload may contain:
- *   - it emits every recording present here but the one set SP-13 names, and a
- *     recording deleted here in a delete-vs-change conflict at its pulled
- *     version, because the replacing write would read an omission as a
- *     deliberate deletion; and
+ *   - it never drops a recording the server holds unless this client deleted
+ *     it outside a conflict (sync-protocol SP-13), because the replacing write
+ *     would read an omission as a deliberate deletion; and
  *   - it must not OVERWRITE the server's copy of a recording that this client has
  *     not adopted — a deferred (Review, Conflict or declined) or Locked recording must be
  *     sent at the version most recently agreed-or-pulled for it, not at the
@@ -196,14 +195,18 @@ function agreedOrPulledSource(state, project_id) {
  * sends the agreed-or-pulled metadata; an unconflicted project sends its local
  * metadata.
  *
- * The assembly emits every recording present in the merged project but one
- * set (sync-protocol SP-13). A recording deleted here in a delete-vs-change
- * conflict is absent from the merged project but present in the pull, and is
- * emitted too, at its pulled version. The one set left out is a deferred or
- * locked recording the server has already deleted (absent from the pulled
- * version, held in the baseline), and leaving it out is not a reason to write. A recording the user has intentionally removed (a propagated
- * or auto-applied deletion) is already absent from the merged project and is
- * therefore not re-sent.
+ * What the payload holds is SP-13's rule: it never drops a recording the
+ * server holds unless this client deleted it outside a conflict.
+ *   - A recording in the pull and absent from the merged project is sent at its
+ *     pulled version (a deletion here in a delete-vs-change conflict, or a
+ *     server addition whose adoption failed), and that is not a reason to write.
+ *   - A recording this client deleted outside a conflict (`deletedHere`) is
+ *     left out, and that IS a reason to write, so the deletion reaches the
+ *     server even when it is the project's only change.
+ *   - The one set left out of the recordings present here: one the server has
+ *     already deleted (absent from the pulled version) that this client keeps
+ *     as a deferred unit, or as a locked one held in the baseline. Leaving it
+ *     out is not a reason to write.
  *
  * ── `writeNeeded` (the "nothing to write" signal) ─────────────────────
  *
@@ -243,9 +246,17 @@ function agreedOrPulledSource(state, project_id) {
  * @param {Set<string>} lockedRecordingIds - the Locked_Recording set
  * @param {Set<string>} [declined] - unitRefs whose pulled version this cycle is
  *   one the person declined (sync-protocol SP-18): treated as deferred
+ * @param {Set<string>} [deletedHere] - unitRefs of recordings this client
+ *   deleted outside a conflict this cycle: left out, and a reason to write
  * @returns {{ projectMeta: object, recordings: import('./sync-types.js').RecordingCopy[], writeNeeded: boolean }}
  */
-function buildProjectPushAssembly(state, project, lockedRecordingIds, declined = new Set()) {
+function buildProjectPushAssembly(
+  state,
+  project,
+  lockedRecordingIds,
+  declined = new Set(),
+  deletedHere = new Set(),
+) {
   const project_id = project.project_id;
   const locked = lockedRecordingIds instanceof Set ? lockedRecordingIds : new Set();
   const source = agreedOrPulledSource(state, project_id);
@@ -283,13 +294,19 @@ function buildProjectPushAssembly(state, project, lockedRecordingIds, declined =
     const held = locked.has(rec.recording_id) || isDeferred(unitRef);
 
     // The one set left out (SP-13): a recording the server has already deleted
-    // (absent from the version just pulled, held in the baseline) that this
-    // client keeps as a deferred or locked unit. Leaving it out
-    // is not by itself a reason to write. A project pushed this cycle was
-    // pulled this cycle whenever it holds a baseline (one the server deleted
-    // is held back, one the pull did not read is left out), so `source` is
-    // the version just pulled.
-    if (held && !agreed && baselineUnitCopy(baseline, rec.recording_id) != null) {
+    // (absent from the version just pulled) that this client keeps as a
+    // deferred unit, or as a locked one held in the baseline. A stored review
+    // or conflict means the server held it when that was recorded, so a
+    // deferred recording is held, not new. Leaving it out is not by itself a
+    // reason to write. A project pushed this cycle was pulled this cycle
+    // whenever it holds a baseline (one the server deleted is held back, one
+    // the pull did not read is left out), so `source` is the version just
+    // pulled.
+    if (
+      held &&
+      !agreed &&
+      (isDeferred(unitRef) || baselineUnitCopy(baseline, rec.recording_id) != null)
+    ) {
       continue;
     }
 
@@ -315,15 +332,20 @@ function buildProjectPushAssembly(state, project, lockedRecordingIds, declined =
     recordings.push(wire);
   }
 
-  // A deferred recording in the version just pulled that is absent here (a
-  // deletion here in a delete-vs-change conflict) is sent at its pulled
-  // version, so a push for other local work does not delete it on the server
-  // (SP-13). It equals the server's version, so it is not by itself a reason
-  // to write.
+  // A recording in the version just pulled that is absent here (SP-13): one
+  // this client deleted outside a conflict is left out, and that is a reason
+  // to write, so the deletion reaches the server. Every other one (a deletion
+  // here in a delete-vs-change conflict, or a server addition whose adoption
+  // failed) is sent at its pulled version, so the push does not delete it on
+  // the server; it equals the server's version, so it is not by itself a
+  // reason to write.
   const localIds = new Set((project.recordings ?? []).map((rec) => rec.recording_id));
   for (const pulled of source?.recordings ?? []) {
     if (localIds.has(pulled.recording_id)) continue;
-    if (!isDeferred(`${project_id}:${pulled.recording_id}`)) continue;
+    if (deletedHere.has(`${project_id}:${pulled.recording_id}`)) {
+      writeNeeded = true;
+      continue;
+    }
     recordings.push(recordingProjection(pulled));
   }
 
@@ -1088,8 +1110,10 @@ function baselineUnitCopy(baseline, recording_id) {
  * server without applying the deletion; the push leaves them out this cycle
  * (sync-protocol SP-13). `declined` names the units whose pulled version is
  * one the person declined (SP-18); the push assembly treats them as deferred.
+ * `deletedHere` names the recordings this client deleted outside a conflict;
+ * the push leaves them out, and that is a reason to write (SP-13).
  *
- * @returns {{ mergedProjects: object[], review: import('./sync-types.js').UnitRef[], conflicts: import('./sync-types.js').UnitRef[], autoAppliedUpdates: import('./sync-types.js').UnitRef[], autoAppliedDeletions: import('./sync-types.js').UnitRef[], heldBack: Set<string>, unread: Set<string>, declined: Set<string> }}
+ * @returns {{ mergedProjects: object[], review: import('./sync-types.js').UnitRef[], conflicts: import('./sync-types.js').UnitRef[], autoAppliedUpdates: import('./sync-types.js').UnitRef[], autoAppliedDeletions: import('./sync-types.js').UnitRef[], heldBack: Set<string>, unread: Set<string>, declined: Set<string>, deletedHere: Set<string> }}
  */
 function applyAutomaticOutcomes(
   state,
@@ -1112,6 +1136,9 @@ function applyAutomaticOutcomes(
   // Units whose pulled version the person declined (SP-18): sent at that pulled
   // version, never at the local one, while the dismissal stands.
   const declined = new Set();
+  // Recordings this client deleted outside a conflict (SP-13): left out of the
+  // push, and a reason to write.
+  const deletedHere = new Set();
   const listedButUnread = new Set(pullCoverage.unread);
 
   // The ORCHESTRATOR reads the client-local reconciliation-policy settings here
@@ -1249,6 +1276,7 @@ function applyAutomaticOutcomes(
             if (state.baselines) delete state.baselines[project_id];
           } else {
             clearRecordingFromBaseline(state, project_id, recording_id);
+            deletedHere.add(unitRef);
           }
           break;
         }
@@ -1433,6 +1461,7 @@ function applyAutomaticOutcomes(
     heldBack,
     unread,
     declined,
+    deletedHere,
   };
 }
 
@@ -1667,7 +1696,7 @@ export async function sync(serverUrl, apiKey, localProjects, schema, validator, 
       conflicts = outcome.conflicts;
       autoAppliedUpdates = outcome.autoAppliedUpdates;
       autoAppliedDeletions = outcome.autoAppliedDeletions;
-      const { heldBack, unread, declined } = outcome;
+      const { heldBack, unread, declined, deletedHere } = outcome;
       // 3c. Persist ONLY on success. Reached only when detection completed
       // without a throw, so the store transitions atomically from its prior
       // state to the fully-reconciled state — never a partial write.
@@ -1694,7 +1723,13 @@ export async function sync(serverUrl, apiKey, localProjects, schema, validator, 
       const localProjectIds = new Set(localProjects.map((p) => p.project_id));
       projectsToPush = [];
       for (const project of mergedProjects) {
-        const assembly = buildProjectPushAssembly(state, project, lockedRecordingIds, declined);
+        const assembly = buildProjectPushAssembly(
+          state,
+          project,
+          lockedRecordingIds,
+          declined,
+          deletedHere,
+        );
         // Skip a project that was auto-added from the server (nothing local to
         // send) or whose assembly is a pure agreed-or-pulled re-send.
         if (!localProjectIds.has(project.project_id) || !assembly.writeNeeded) continue;
@@ -1761,10 +1796,8 @@ export async function sync(serverUrl, apiKey, localProjects, schema, validator, 
   //     Sync_Snapshot version, else its Sync_Baseline version), NOT its un-reconciled
   //     local edits — so the whole-project write cannot clobber a concurrent
   //     server change this client has not reconciled.
-  // Every recording present in a pushed project is emitted but the one set
-  // SP-13 names (a deferred or locked recording the server has already
-  // deleted), and a recording deleted here in a delete-vs-change conflict is
-  // emitted at its pulled version. The lock excludes the *inbound* merge (the
+  // Which recordings the payload leaves out is SP-13's rule (see
+  // buildProjectPushAssembly). The lock excludes the *inbound* merge (the
   // reconcile phase above), not a locked recording's *outbound* presence while
   // the server holds it.
   //
