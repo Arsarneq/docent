@@ -486,24 +486,17 @@ const shaped = (section = 'Unit', rowShape = true) => ({
 });
 
 /**
- * One inventory section in the row shape: the marker, the compact table, then
- * each detail section after it. `rows` are written as given, so a case states
- * every line it breaks; `details` are the file names, one detail section each.
+ * The "Unit" inventory section in the row shape: the marker, then the compact table.
+ * `rows` are written as given, so a case states every line it breaks.
  */
-function shapedSection(section, rows, details = [], { header, delimiter } = {}) {
+function shapedSection(rows, { header, delimiter } = {}) {
   return [
-    `## ${section}`,
+    '## Unit',
     '',
     '<!-- prettier-ignore -->',
     header ?? '| Test file | Covers |',
     delimiter ?? '| --- | --- |',
     ...rows,
-    ...details.flatMap((name) => [
-      '',
-      `### \`${name}\``,
-      '',
-      `- what \`${name}\` covers in detail`,
-    ]),
     '',
   ];
 }
@@ -757,31 +750,30 @@ describe('growthSummary — the grown cells as the job summary shows them', () =
 
 describe('auditInventories — the row shape of an opted-in inventory', () => {
   const ok = '| `b.test.js` | The b module. |';
-  const linked = '| `a.test.js` | The a module. [Detail](#atestjs) |';
 
   it('passes a Covers cell of any length: a long cell is no row-shape problem', () => {
     const cell = 'x'.repeat(5000);
-    const result = auditShape(shapedSection('Unit', [`| \`b.test.js\` | ${cell} |`]), [
+    const result = auditShape(shapedSection([`| \`b.test.js\` | ${cell} |`]), [
       'tests/unit/b.test.js',
     ]);
     assert.deepEqual(formatProblems(result), []);
   });
 
   it('flags a padded row', () => {
-    const result = auditShape(shapedSection('Unit', ['| `b.test.js` | The b module.    |']), [
+    const result = auditShape(shapedSection(['| `b.test.js` | The b module.    |']), [
       'tests/unit/b.test.js',
     ]);
     assertOneRowShape(result, /row for `b\.test\.js` is not in the compact form/);
   });
 
   it('flags a padded header', () => {
-    const lines = shapedSection('Unit', [ok], [], { header: '| Test file   | Covers |' });
+    const lines = shapedSection([ok], { header: '| Test file   | Covers |' });
     const result = auditShape(lines, ['tests/unit/b.test.js']);
     assertOneRowShape(result, /header line is not in the compact form/);
   });
 
   it('flags a delimiter padded with dashes', () => {
-    const lines = shapedSection('Unit', [ok], [], { delimiter: '| ----------- | --- |' });
+    const lines = shapedSection([ok], { delimiter: '| ----------- | --- |' });
     const result = auditShape(lines, ['tests/unit/b.test.js']);
     assertOneRowShape(result, /delimiter line is not in the compact form.*\| --- \| --- \|/);
   });
@@ -800,108 +792,30 @@ describe('auditInventories — the row shape of an opted-in inventory', () => {
   });
 
   it('passes a cell holding an escaped pipe', () => {
-    const result = auditShape(
-      shapedSection('Unit', ['| `b.test.js` | Reads `a \\| b` as one cell. |']),
-      ['tests/unit/b.test.js'],
-    );
+    const result = auditShape(shapedSection(['| `b.test.js` | Reads `a \\| b` as one cell. |']), [
+      'tests/unit/b.test.js',
+    ]);
     assert.deepEqual(formatProblems(result), []);
   });
 
-  it("flags a link, whatever its text, to another file's detail heading", () => {
-    const rows = [linked, '| `b.test.js` | The b module. [Detail](#btestjs) [see a](#atestjs) |'];
-    const result = auditShape(shapedSection('Unit', rows, ['a.test.js', 'b.test.js']), [
-      'tests/unit/a.test.js',
-      'tests/unit/b.test.js',
-    ]);
-    assertOneRowShape(result, /`b\.test\.js`'s Covers cell links "#atestjs", which is not its own/);
-  });
-
-  it('flags a detail heading whose row no longer links it', () => {
-    const rows = ['| `a.test.js` | The a module. |', ok];
-    const result = auditShape(shapedSection('Unit', rows, ['a.test.js']), [
-      'tests/unit/a.test.js',
-      'tests/unit/b.test.js',
-    ]);
-    assertOneRowShape(
-      result,
-      /"### `a\.test\.js`" heading \(#atestjs\).*no link to it from its row.*or fold its bullets into the cell and remove the heading$/,
-    );
-  });
-
-  it('flags a detail heading with no row in its section', () => {
-    const result = auditShape(shapedSection('Unit', [ok], ['c.test.js']), ['tests/unit/b.test.js']);
-    assertOneRowShape(
-      result,
-      /"### `c\.test\.js`" heading \(#ctestjs\).*has no row in its section/,
-    );
-  });
-
-  it('flags a second detail heading for one file', () => {
-    const result = auditShape(shapedSection('Unit', [linked], ['a.test.js', 'a.test.js']), [
-      'tests/unit/a.test.js',
-    ]);
-    assertOneRowShape(result, /second "### `a\.test\.js`" heading \(#atestjs-1\)/);
-  });
-
-  it("passes one file in two trees, each row linking its own section's heading", () => {
-    // The document-order slug: the second tree's heading takes `-1`.
+  it('passes a link inside the page in a Covers cell and a heading naming a file after the table', () => {
     const lines = [
-      ...shapedSection(
-        'Desktop',
-        ['| `a.test.js` | The desktop a. [Detail](#atestjs) |'],
-        ['a.test.js'],
-      ),
-      ...shapedSection(
-        'Extension',
-        ['| `a.test.js` | The extension a. [Detail](#atestjs-1) |'],
-        ['a.test.js'],
-      ),
-    ];
-    const result = auditShape(
-      lines,
-      ['tests/desktop/a.test.js', 'tests/extension/a.test.js'],
-      [shaped('Desktop'), shaped('Extension')],
-    );
-    assert.deepEqual(formatProblems(result), []);
-  });
-
-  it('passes a heading-shaped line inside a fenced block in the section', () => {
-    const lines = [
-      ...shapedSection('Unit', [linked], ['a.test.js']),
-      '```text',
-      '### `a.test.js`',
-      '### `no-such.test.js`',
-      '```',
+      ...shapedSection(['| `a.test.js` | The a module. [More](#unit) |']),
+      '### `b.test.js`',
       '',
     ];
     const result = auditShape(lines, ['tests/unit/a.test.js']);
     assert.deepEqual(formatProblems(result), []);
   });
 
-  it('flags a link to a detail heading its file does not have, and says to add one', () => {
-    const result = auditShape(shapedSection('Unit', [linked]), ['tests/unit/a.test.js']);
-    assertOneRowShape(
-      result,
-      /`a\.test\.js`'s Covers cell links "#atestjs", but `a\.test\.js` has no detail heading in the section — add "### `a\.test\.js`" after the table, or drop the link/,
-    );
-  });
-
   it('flags a row written with leading indentation', () => {
-    const result = auditShape(shapedSection('Unit', [`  ${ok}`]), ['tests/unit/b.test.js']);
+    const result = auditShape(shapedSection([`  ${ok}`]), ['tests/unit/b.test.js']);
     assertOneRowShape(result, /row for `b\.test\.js` is not in the compact form/);
   });
 
-  it("passes a mixed-case file name whose row links its heading's lower-cased anchor", () => {
-    const rows = ['| `aB.test.js` | The aB module. [Detail](#abtestjs) |'];
-    const result = auditShape(shapedSection('Unit', rows, ['aB.test.js']), [
-      'tests/unit/aB.test.js',
-    ]);
-    assert.deepEqual(formatProblems(result), []);
-  });
-
   it('leaves a row with no backticked file name to the unparsed class alone', () => {
-    const rows = [`| the smoke test | ${'x'.repeat(301)} [Detail](#atestjs) |`];
-    const result = auditShape(shapedSection('Unit', rows), []);
+    const rows = ['| the smoke test | prose |'];
+    const result = auditShape(shapedSection(rows), []);
     assert.equal(result.unparsed.length, 1);
     assert.deepEqual(result.rowShape, []);
   });
