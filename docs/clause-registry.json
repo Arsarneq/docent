@@ -1071,7 +1071,7 @@
       "doc": "docs/api/sync-protocol.md",
       "clause": "SP-7",
       "tag": "check-exists",
-      "check-ref": "The capture halt by packages/shared/tests/unit/capture-active-halt.property.test.js, the pending-actions halt by packages/shared/tests/unit/pending-action-protection.property.test.js, and the inbound locked exclusion by packages/shared/tests/unit/locked-recording-exclusion.property.test.js (npm run test:shared) — each over a simulated live-state view; neither platform's own answer (capture active, locked, pending) is pinned."
+      "check-ref": "The capture halt by packages/shared/tests/unit/capture-active-halt.property.test.js, the pending-actions halt by packages/shared/tests/unit/pending-action-protection.property.test.js, the inbound locked exclusion by packages/shared/tests/unit/locked-recording-exclusion.property.test.js, and a project the server deleted while it holds a locked recording held whole by packages/shared/tests/unit/locked-project-deletion.test.js (npm run test:shared) — each over a simulated live-state view; neither platform's own answer (capture active, locked, pending) is pinned."
     },
     {
       "doc": "docs/api/sync-protocol.md",
@@ -1111,7 +1111,7 @@
       "doc": "docs/api/sync-protocol.md",
       "clause": "SP-13",
       "tag": "check-exists",
-      "check-ref": "Per-recording assembly, the no-omission rule, deferred/locked version selection, and the content-decided skip are pinned by packages/shared/tests/unit/per-unit-push-assembly.property.test.js, packages/shared/tests/unit/locked-recording-push-preservation.property.test.js, and packages/shared/tests/unit/changed-local-outgoing-push.property.test.js (npm run test:shared), over simulated live-state views — the shipped platform views are not driven."
+      "check-ref": "Per-recording assembly, the no-omission rule, deferred/locked version selection, and the content-decided skip are pinned by packages/shared/tests/unit/per-unit-push-assembly.property.test.js, packages/shared/tests/unit/locked-recording-push-preservation.property.test.js, and packages/shared/tests/unit/changed-local-outgoing-push.property.test.js, and that a project the server deleted that the client keeps because a locked recording holds it, or because its delete-vs-change conflict waits, is not pushed by packages/shared/tests/unit/locked-project-deletion.test.js (npm run test:shared), over simulated live-state views — the shipped platform views are not driven."
     },
     {
       "doc": "docs/api/sync-protocol.md",

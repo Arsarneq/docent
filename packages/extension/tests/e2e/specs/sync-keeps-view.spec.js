@@ -318,13 +318,16 @@ test.describe('regression_879: what the panel shows when a manual sync ends', ()
       d.accept();
     });
     await prepare(panelPage, serviceWorker, server.baseUrl, { autoAcceptDeletions: true });
+    // "Flow" is opened only once the sync runs, so no lock holds its project
+    // (#914); the lock left by #912 is kept off it too.
+    await openElsewhere(panelPage, serviceWorker);
     await converge(panelPage);
     // The project is removed on the server after the two sides converged.
     const reset = await fetch(`${server.baseUrl}/__debug/reset`, { method: 'POST' });
     expect(reset.ok).toBe(true);
     const release = await startHeldSync(panelPage, server.baseUrl);
 
-    await openAndRecord(panelPage);
+    await openSyncedFlowAndRecord(panelPage);
     expect(await capturing(serviceWorker)).toBe(true);
     const before = dialogs.length;
 
@@ -333,7 +336,7 @@ test.describe('regression_879: what the panel shows when a manual sync ends', ()
 
     await expect(panelPage.locator('#view-recording')).toBeHidden();
     await expect(panelPage.locator('#view-projects')).toBeVisible();
-    await expect(panelPage.locator('#view-projects [data-action="open"]')).toHaveCount(0);
+    await expect(panelPage.locator('#view-projects li', { hasText: 'Synced' })).toHaveCount(0);
     await expect.poll(() => capturing(serviceWorker)).toBe(false);
     const badge = panelPage.locator('#recording-badge');
     expect((await badge.isVisible()) && (await badge.textContent()) === 'Recording').toBe(false);
@@ -538,6 +541,63 @@ test.describe('regression_879: what the panel shows when a background sync ends'
     );
     await expect.poll(() => capturing(serviceWorker)).toBe(false);
     expect(dialogs.slice(before).some((m) => /Synced|Flow/.test(m))).toBe(true);
+  });
+
+  // Regression: #914 — a project deleted on the server was removed while one
+  // of its recordings was open.
+  test('regression_914_background_cycle_holds_the_deleted_project_of_the_recording_open_and_paused', async ({
+    panelPage,
+    serviceWorker,
+  }) => {
+    const dialogs = [];
+    panelPage.on('dialog', (d) => {
+      dialogs.push(d.message());
+      d.accept();
+    });
+    await prepare(panelPage, serviceWorker, server.baseUrl, { autoAcceptDeletions: true });
+    await converge(panelPage);
+    await panelPage.click('#btn-settings');
+    await panelPage.waitForSelector('#view-settings:not(.hidden)');
+    await panelPage.click('#btn-test-connection');
+    await expect(panelPage.locator('#toggle-auto-sync')).toBeEnabled({ timeout: 10000 });
+    await panelPage.check('#toggle-auto-sync');
+    await panelPage.click('#btn-settings-back');
+    await panelPage.waitForSelector('#view-projects:not(.hidden)');
+
+    // "Flow" is open in the recording view and records.
+    await openSyncedFlowAndRecord(panelPage);
+    // The project is deleted on the server meanwhile.
+    const reset = await fetch(`${server.baseUrl}/__debug/reset`, { method: 'POST' });
+    expect(reset.ok).toBe(true);
+    // Note when the worker's cycle ends.
+    await panelPage.evaluate(() => {
+      window.__cycleEnded = false;
+      chrome.runtime.onMessage.addListener((m) => {
+        if (m?.type === 'SYNC_CYCLE_ENDED') window.__cycleEnded = true;
+      });
+    });
+    const before = dialogs.length;
+    // Pausing stops capture, and its stop is a data event: the worker runs a
+    // cycle while "Flow" is open.
+    await panelPage.click('#btn-toggle-recording');
+    await expect(panelPage.locator('#recording-badge')).toHaveText('Paused');
+    await expect
+      .poll(() => panelPage.evaluate(() => window.__cycleEnded), { timeout: 15000 })
+      .toBe(true);
+
+    // The open recording locks its project (SP-7): the deletion is neither
+    // applied nor offered, and the project is not pushed back.
+    await expect(panelPage.locator('#view-recording')).toBeVisible();
+    await expect(panelPage.locator('#recording-badge')).toHaveText('Paused');
+    expect(await storedNarrations(serviceWorker, 'Synced', 'Flow')).toEqual(['Before the sync']);
+    expect(dialogs.slice(before)).toEqual([]);
+    const manifest = await (await fetch(`${server.baseUrl}/projects`)).json();
+    expect(manifest.map((p) => p.name)).not.toContain('Synced');
+    await panelPage.click('#bc-projects');
+    await panelPage.waitForSelector('#view-projects:not(.hidden)');
+    await expect(
+      panelPage.locator('#view-projects li', { hasText: 'Synced' }).locator('.attention-badge'),
+    ).toHaveCount(0);
   });
 });
 

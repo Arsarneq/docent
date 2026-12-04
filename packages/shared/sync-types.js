@@ -221,7 +221,7 @@
  * are applied by the orchestrator, not here, so classification stays pure and
  * settings-independent.
  *
- *   - `'locked-skipped'`            recording open in the Recording_View; excluded this cycle
+ *   - `'locked-skipped'`            a recording open in the Recording_View, or a project absent on a side that holds one; excluded this cycle
  *   - `'already-converged'`         local and incoming present and equal, regardless of baseline
  *   - `'deleted-local-clean'`       absent locally, present in baseline, incoming == baseline → propagate deletion
  *   - `'deleted-both'`              absent locally and on server, present in baseline → agreed deletion

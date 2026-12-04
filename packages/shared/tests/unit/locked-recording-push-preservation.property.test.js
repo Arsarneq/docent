@@ -32,9 +32,10 @@
  * `SyncStore` is seeded with the baselines; a `LiveState` reports the locked set
  * (capture inactive, nothing pending).
  *
- * Deterministic regression examples additionally cover the BASELINE branch (a
- * locked recording whose project is NOT pulled this cycle is pushed at its
- * Sync_Baseline version) and the FALLBACK case (a locked recording with neither
+ * Deterministic regression examples additionally cover a locked recording whose
+ * project the server no longer lists, though it has a Sync_Baseline: the server
+ * deleted the project, so it is held whole and not pushed at any version
+ * (#914), and the FALLBACK case (a locked recording with neither
  * a snapshot nor a baseline is pushed at its local version — there is nothing on
  * the server to clobber — and is still never omitted).
  *
@@ -526,7 +527,7 @@ describe('A locked recording is preserved in the outbound push at its agreed-or-
     assert.notEqual(lockedPushed.name, 'local-edits', 'the live local edits never reach the wire');
   });
 
-  it('baseline branch: a locked recording whose project is not pulled this cycle is pushed at its Sync_Baseline version, not the local edits', async () => {
+  it('regression_914_a_locked_recording_whose_project_the_server_deleted_is_held_and_not_pushed_at_any_version', async () => {
     const pid = '018f4e2a-0000-7000-8000-000000000002';
     const lockedId = 'r-open';
     const cloId = 'r-clo';
@@ -554,8 +555,9 @@ describe('A locked recording is preserved in the outbound push at its agreed-or-
         recordings: [rec(lockedId, 'local-edits', steps), rec(cloId, 'clo-local', [])],
       },
     ];
-    // Project P is NOT in the manifest ⇒ no Sync_Snapshot is retained this cycle,
-    // so the agreed-or-pulled source falls back to the Sync_Baseline.
+    // Project P is NOT in the manifest while it has a baseline: the server
+    // deleted it. It holds the locked recording, so the deletion is held and the
+    // project is not pushed back, whatever its sibling's local change.
     const manifest = [];
     const payloadById = new Map();
     installMockFetch(manifest, payloadById);
@@ -571,24 +573,9 @@ describe('A locked recording is preserved in the outbound push at its agreed-or-
     );
 
     assert.equal(result.halted, false);
-    const puts = capturedPuts();
-    assert.equal(
-      puts.length,
-      1,
-      'the project is pushed (its clo sibling differs from the baseline)',
-    );
-    const pushed = puts[0].body.recordings;
-    assert.ok(
-      pushed.some((r) => r.recording_id === lockedId),
-      'the locked recording is preserved, not dropped',
-    );
-    const lockedPushed = pushed.find((r) => r.recording_id === lockedId);
-    assert.equal(
-      lockedPushed.name,
-      'baseline-version',
-      'with no snapshot this cycle, the locked recording is pushed at its Sync_Baseline version',
-    );
-    assert.notEqual(lockedPushed.name, 'local-edits', 'the live local edits never reach the wire');
+    assert.equal(capturedPuts().length, 0, 'the project the server deleted is not pushed back');
+    assert.deepEqual(result.review, [], 'the deletion is not offered while the lock holds');
+    assert.deepEqual(result.conflicts, [], 'nor recorded as a conflict');
   });
 
   it('fallback: a locked recording with neither a snapshot nor a baseline is pushed at its local version and never omitted', async () => {

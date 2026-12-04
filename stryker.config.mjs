@@ -18,6 +18,7 @@ export default {
       'packages/shared/tests/unit/generated-validators.test.js',
       'packages/shared/tests/unit/http-transport.test.js',
       'packages/shared/tests/unit/import-project.test.js',
+      'packages/shared/tests/unit/locked-project-deletion.test.js',
       'packages/shared/tests/unit/placement-contract.test.js',
       'packages/shared/tests/unit/regression.test.js',
       'packages/shared/tests/unit/render.test.js',
