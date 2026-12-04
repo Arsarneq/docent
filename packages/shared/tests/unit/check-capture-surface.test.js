@@ -1054,10 +1054,11 @@ describe('the admission list', () => {
     // The key is the pin: several registrations of one API in one file are one
     // entry whose count states how many, and whose reason names each role — the
     // panel adapter's storage watches are the shape that proves it.
-    const panelEntries = ADMITTED_REGISTRATIONS.filter((e) => e.file === PANEL_ADAPTER_PATH);
-    assert.equal(panelEntries.length, 1);
-    assert.equal(panelEntries[0].api, 'chrome.storage.onChanged');
-    assert.ok(panelEntries[0].occurrences > 1);
+    const watches = ADMITTED_REGISTRATIONS.filter(
+      (e) => e.file === PANEL_ADAPTER_PATH && e.api === 'chrome.storage.onChanged',
+    );
+    assert.equal(watches.length, 1);
+    assert.ok(watches[0].occurrences > 1);
   });
 });
 

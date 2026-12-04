@@ -651,6 +651,37 @@ function recordingShell(chosenRec, steps) {
 }
 
 /**
+ * The notice a panel shows when a sync that ends removed the project or the
+ * recording its view showed, which the panel has then left.
+ *
+ * @param {('project'|'recording')} kind
+ * @param {string} name - the removed project's or recording's name
+ * @returns {string}
+ */
+export function syncRemovedNotice(kind, name) {
+  return `${kind === 'project' ? 'Project' : 'Recording'} "${name}" was removed by the sync.`;
+}
+
+/**
+ * The notice a panel shows when a sync that ends left nothing to resolve for the
+ * resolution item it had open, which the panel has then closed. Names the
+ * item's recording, or its project for a project Unit, as `projects` holds it.
+ *
+ * @param {string} unitRef - `"<project_id>"` or `"<project_id>:<recording_id>"`
+ * @param {object[]} projects - the projects the sync left
+ * @returns {string}
+ */
+export function syncSettledNotice(unitRef, projects) {
+  const [project_id, recording_id] = String(unitRef).split(':');
+  const project = (projects ?? []).find((p) => p && p.project_id === project_id);
+  const unit = recording_id
+    ? (project?.recordings ?? []).find((r) => r && r.recording_id === recording_id)
+    : project;
+  const what = unit?.name ? `"${unit.name}"` : 'the item you had open';
+  return `The sync left nothing to resolve for ${what}.`;
+}
+
+/**
  * Build the explicit `resolvedState` for a Conflict from the user's keep-local /
  * keep-incoming choice, suitable to pass straight to `resolveConflict`.
  *
