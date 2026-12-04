@@ -74,6 +74,9 @@ test.describe('File Upload', () => {
     expect(types).toEqual(['click']);
   });
 
+  // Regression: #905 — a file picked through an input inside a label, a
+  // button, a link or a button-role element was not written.
+  // https://github.com/Arsarneq/docent/issues/905
   // A file input wrapped in a label, a button, a link or an element with the
   // button role, and one with a label set apart from it: the person's click on
   // the label, or on the input inside the other wrappers, opens the chooser,
@@ -106,7 +109,7 @@ test.describe('File Upload', () => {
       '#w',
     ],
   ]) {
-    test(`a file picked through an input ${wrapper} is written as file_upload`, async ({
+    test(`regression_905_a_file_picked_through_an_input_${wrapper.replaceAll(' ', '_')}_is_written_as_file_upload`, async ({
       testPage,
       serviceWorker,
     }) => {
@@ -350,6 +353,9 @@ test.describe('Drag and Drop', () => {
     expect(types).toEqual(['click']);
   });
 
+  // Regression: #906 — after a drag whose source the page removed, a drop a
+  // script sent was written as if the drag were still in flight.
+  // https://github.com/Arsarneq/docent/issues/906
   // A drag the person started has ended once it is released in another
   // document, even when its source was removed during it and the end of the
   // drag reaches no document. A drop a script sends afterwards is no drop in a
@@ -359,7 +365,7 @@ test.describe('Drag and Drop', () => {
     ['its source kept', false],
     ['its source removed during the drag', true],
   ]) {
-    test(`after a drag released in another document with ${name}, a drop a script sends is not written`, async ({
+    test(`regression_906_after_a_drag_released_in_another_document_with_${name.replaceAll(' ', '_')}_a_script_drop_is_not_written`, async ({
       testPage,
       serviceWorker,
     }) => {
@@ -411,7 +417,7 @@ test.describe('Drag and Drop', () => {
     ],
     ['inside an open shadow root', '<div id="host"></div>'],
   ]) {
-    test(`after a drag released over no drop target with its source removed ${name}, a drop a script sends is not written`, async ({
+    test(`regression_906_after_a_drag_released_over_no_drop_target_with_its_source_removed_${name.replaceAll(' ', '_')}_a_script_drop_is_not_written`, async ({
       testPage,
       serviceWorker,
     }) => {
