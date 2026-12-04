@@ -211,11 +211,11 @@ function run() {
       readJson(join(DIST_DIR, `${platform}.schema.json`)).version,
     ).major;
   }
-  const { entries, problems } = loadEntries();
+  const { entries: listed, problems } = loadEntries();
   if (problems.length > 0) throw new Error(problems.join(' '));
-  const kept = pruneEntries(entries, majorsAfter);
+  const kept = pruneEntries(listed, majorsAfter);
   writeEntries(kept);
-  console.log(`✓ schema-change-exceptions.json: ${entries.length} → ${kept.length} entr(ies)`);
+  console.log(`✓ schema-change-exceptions.json: ${listed.length} → ${kept.length} entr(ies)`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
