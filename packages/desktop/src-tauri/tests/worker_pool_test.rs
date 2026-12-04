@@ -6528,8 +6528,9 @@ fn regression_751_a_click_on_a_menu_item_that_changed_nothing_writes_no_type() {
     assert_eq!(type_values_of(&events), vec!["h"], "got {events:?}");
 }
 
-/// Other text set after a click on a menu item changes the value, so it is
-/// written; the program's second report of it is not (DCP-13).
+/// Other text set after a click on a menu item, behind a key pressed in its
+/// window in the second before it, changes the value, so it is written; the
+/// program's second report of it is not (DCP-13).
 #[test]
 fn regression_751_other_text_set_after_a_click_on_a_menu_item_is_one_type() {
     let (mut pool, scene, action_rx) = one_worker_pool(file_name_field(""));
