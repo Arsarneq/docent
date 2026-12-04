@@ -232,13 +232,18 @@ async function openElsewhere(page, serviceWorker) {
   await expect.poll(() => capturing(serviceWorker)).toBe(false);
 }
 
-/** Open "Flow" in "Synced" from the projects list and resume it so it records. */
-async function openSyncedFlowAndRecord(page) {
+/** Open the project "Synced" from the projects list. */
+async function openSynced(page) {
   await page
-    .locator('#view-projects .card-item', { hasText: 'Synced' })
+    .locator('#view-projects li', { hasText: 'Synced' })
     .locator('[data-action="open"]')
     .click();
   await page.waitForSelector('#view-project:not(.hidden)');
+}
+
+/** Open "Flow" in "Synced" from the projects list and resume it so it records. */
+async function openSyncedFlowAndRecord(page) {
+  await openSynced(page);
   await page.locator('#view-project [data-action="open"]').click();
   await page.waitForSelector('#view-recording:not(.hidden)');
   await page.click('#btn-toggle-recording');
@@ -266,6 +271,46 @@ async function holdWorkerRequest(context, baseUrl) {
     await route.continue();
   });
   return { reached, release: () => release() };
+}
+
+/** Remove every project stored on the server, as other clients deleting them would. */
+async function resetServer(baseUrl) {
+  const reset = await fetch(`${baseUrl}/__debug/reset`, { method: 'POST' });
+  expect(reset.ok).toBe(true);
+}
+
+/** The panel's dialogs, collected and accepted. */
+function collectDialogs(page) {
+  const dialogs = [];
+  page.on('dialog', (d) => {
+    dialogs.push(d.message());
+    d.accept();
+  });
+  return dialogs;
+}
+
+/**
+ * "Synced" agreed with the server, then another client edits the step of
+ * "Flow": a sync leaves the edit pending for review.
+ */
+async function leaveReviewPending(page, serviceWorker, baseUrl, dialogs, options = {}) {
+  await prepare(page, serviceWorker, baseUrl, options);
+  await openElsewhere(page, serviceWorker);
+  await converge(page);
+  await editOnServer(baseUrl, (payload) => {
+    payload.recordings[0].steps.push(editedStep(payload.recordings[0].steps[0], 'Edited second'));
+  });
+  await syncNow(page);
+  expect(dialogs.at(-1)).toMatch(/to review/);
+}
+
+/** Open the pending review of "Flow" from the projects list; returns the workflow view. */
+async function openSyncedReview(page) {
+  await openSynced(page);
+  await page.locator('#view-project .attention-badge').first().click();
+  const workflow = page.locator('#view-sync-workflow');
+  await expect(workflow).toBeVisible();
+  return workflow;
 }
 
 /** Auto-sync on: a passing connection test, then the toggle. */
@@ -440,21 +485,9 @@ test.describe('regression_879: what the panel shows when a manual sync ends', ()
    * which brings a newer version of the same step. Returns what the case reads.
    */
   async function openReviewDuringHeldSync(page, serviceWorker, { autoAcceptUpdates = false } = {}) {
-    const dialogs = [];
-    page.on('dialog', (d) => {
-      dialogs.push(d.message());
-      d.accept();
-    });
-    await prepare(page, serviceWorker, server.baseUrl);
-    await openElsewhere(page, serviceWorker);
-    await converge(page);
-    // Another client edits the step: the next sync holds it for review.
-    await editOnServer(server.baseUrl, (payload) => {
-      payload.recordings[0].steps.push(editedStep(payload.recordings[0].steps[0], 'Edited second'));
-    });
-    await syncNow(page);
-    expect(dialogs.at(-1)).toMatch(/to review/);
-    // And edits it again before the next sync ends.
+    const dialogs = collectDialogs(page);
+    await leaveReviewPending(page, serviceWorker, server.baseUrl, dialogs);
+    // Another client edits it again before the next sync ends.
     await editOnServer(server.baseUrl, (payload) => {
       payload.recordings[0].steps.push(editedStep(payload.recordings[0].steps[0], 'Edited third'));
     });
@@ -467,14 +500,7 @@ test.describe('regression_879: what the panel shows when a manual sync ends', ()
     }
     const release = await startHeldSync(page, server.baseUrl);
 
-    await page
-      .locator('#view-projects li', { hasText: 'Synced' })
-      .locator('[data-action="open"]')
-      .click();
-    await page.waitForSelector('#view-project:not(.hidden)');
-    await page.locator('#view-project .attention-badge').first().click();
-    const workflow = page.locator('#view-sync-workflow');
-    await expect(workflow).toBeVisible();
+    const workflow = await openSyncedReview(page);
     await expect(workflow).toContainText('Edited second');
     const before = dialogs.length;
 
@@ -526,16 +552,13 @@ test.describe('regression_879: what the panel shows when a manual sync ends', ()
         ...flow,
         recording_id: uuidv7(),
         name: 'Added',
+        // The copied steps take ids of their own.
         steps: flow.steps.map((step) => editedStep(step, step.narration)),
       });
     });
     const release = await startHeldSync(panelPage, server.baseUrl);
 
-    await panelPage
-      .locator('#view-projects .card-item', { hasText: 'Synced' })
-      .locator('[data-action="open"]')
-      .click();
-    await panelPage.waitForSelector('#view-project:not(.hidden)');
+    await openSynced(panelPage);
     await expect(panelPage.locator('#view-project')).not.toContainText('Added');
 
     release();
@@ -549,14 +572,11 @@ test.describe('regression_879: what the panel shows when a manual sync ends', ()
     panelPage,
     serviceWorker,
   }) => {
-    const dialogs = [];
-    panelPage.on('dialog', (d) => {
-      dialogs.push(d.message());
-      d.accept();
-    });
+    const dialogs = collectDialogs(panelPage);
     await prepare(panelPage, serviceWorker, server.baseUrl, { autoAcceptDeletions: true });
     await openElsewhere(panelPage, serviceWorker);
     await converge(panelPage);
+    // Only the recording is removed on the server; its project stays.
     await editOnServer(server.baseUrl, (payload) => {
       payload.recordings = payload.recordings.filter((r) => r.name !== 'Flow');
     });
@@ -582,33 +602,15 @@ test.describe('regression_879: what the panel shows when a manual sync ends', ()
     panelPage,
     serviceWorker,
   }) => {
-    const dialogs = [];
-    panelPage.on('dialog', (d) => {
-      dialogs.push(d.message());
-      d.accept();
+    const dialogs = collectDialogs(panelPage);
+    await leaveReviewPending(panelPage, serviceWorker, server.baseUrl, dialogs, {
+      autoAcceptDeletions: true,
     });
-    await prepare(panelPage, serviceWorker, server.baseUrl, { autoAcceptDeletions: true });
-    await openElsewhere(panelPage, serviceWorker);
-    await converge(panelPage);
-    // Another client edits the step: the next sync holds it for review.
-    await editOnServer(server.baseUrl, (payload) => {
-      payload.recordings[0].steps.push(editedStep(payload.recordings[0].steps[0], 'Edited second'));
-    });
-    await syncNow(panelPage);
-    expect(dialogs.at(-1)).toMatch(/to review/);
     // Then the project is removed on the server.
-    const reset = await fetch(`${server.baseUrl}/__debug/reset`, { method: 'POST' });
-    expect(reset.ok).toBe(true);
+    await resetServer(server.baseUrl);
     const release = await startHeldSync(panelPage, server.baseUrl);
 
-    await panelPage
-      .locator('#view-projects li', { hasText: 'Synced' })
-      .locator('[data-action="open"]')
-      .click();
-    await panelPage.waitForSelector('#view-project:not(.hidden)');
-    await panelPage.locator('#view-project .attention-badge').first().click();
-    const workflow = panelPage.locator('#view-sync-workflow');
-    await expect(workflow).toBeVisible();
+    const workflow = await openSyncedReview(panelPage);
     const before = dialogs.length;
 
     release();
@@ -630,31 +632,30 @@ test.describe('regression_879: what the panel shows when a background sync ends'
     await server?.stop();
   });
 
+  /**
+   * Auto-sync on with the projects removed on the server, a cycle held, and
+   * "Flow" open and recording in the panel. Returns the release.
+   */
+  async function recordWhileCycleHeld(context, panelPage, serviceWorker) {
+    await prepare(panelPage, serviceWorker, server.baseUrl, { autoAcceptDeletions: true });
+    await openElsewhere(panelPage, serviceWorker);
+    await converge(panelPage);
+    await turnAutoSyncOn(panelPage);
+    await resetServer(server.baseUrl);
+    const { reached, release } = await holdWorkerRequest(context, server.baseUrl);
+    await startCycleByDataEvent(panelPage, reached);
+    await openSyncedFlowAndRecord(panelPage);
+    expect(await capturing(serviceWorker)).toBe(true);
+    return release;
+  }
+
   test('regression_879_background_sync_removing_the_open_recordings_project_leaves_it_and_says_so', async ({
     context,
     panelPage,
     serviceWorker,
   }) => {
-    const dialogs = [];
-    panelPage.on('dialog', (d) => {
-      dialogs.push(d.message());
-      d.accept();
-    });
-    await prepare(panelPage, serviceWorker, server.baseUrl, { autoAcceptDeletions: true });
-    await openElsewhere(panelPage, serviceWorker);
-    await converge(panelPage);
-
-    await turnAutoSyncOn(panelPage);
-
-    // The projects are removed on the server after the two sides converged.
-    const reset = await fetch(`${server.baseUrl}/__debug/reset`, { method: 'POST' });
-    expect(reset.ok).toBe(true);
-    const { reached, release } = await holdWorkerRequest(context, server.baseUrl);
-
-    await startCycleByDataEvent(panelPage, reached);
-
-    await openSyncedFlowAndRecord(panelPage);
-    expect(await capturing(serviceWorker)).toBe(true);
+    const dialogs = collectDialogs(panelPage);
+    const release = await recordWhileCycleHeld(context, panelPage, serviceWorker);
     const before = dialogs.length;
 
     release();
@@ -665,40 +666,21 @@ test.describe('regression_879: what the panel shows when a background sync ends'
 
     await expect(panelPage.locator('#view-recording')).toBeHidden();
     await expect(panelPage.locator('#view-projects')).toBeVisible();
-    await expect(panelPage.locator('#view-projects .card-item', { hasText: 'Synced' })).toHaveCount(
-      0,
-    );
+    await expect(panelPage.locator('#view-projects li', { hasText: 'Synced' })).toHaveCount(0);
     await expect.poll(() => capturing(serviceWorker)).toBe(false);
     expect(dialogs.slice(before).some((m) => /Synced|Flow/.test(m))).toBe(true);
   });
 
-  /**
-   * Auto-sync on with the projects removed on the server, a cycle held, and
-   * "Flow" open and recording in the panel. Returns the release.
-   */
-  async function recordWhileCycleHeld(context, panelPage, serviceWorker) {
-    await prepare(panelPage, serviceWorker, server.baseUrl, { autoAcceptDeletions: true });
-    await openElsewhere(panelPage, serviceWorker);
-    await converge(panelPage);
-    await turnAutoSyncOn(panelPage);
-    const reset = await fetch(`${server.baseUrl}/__debug/reset`, { method: 'POST' });
-    expect(reset.ok).toBe(true);
-    const { reached, release } = await holdWorkerRequest(context, server.baseUrl);
-    await startCycleByDataEvent(panelPage, reached);
-    await openSyncedFlowAndRecord(panelPage);
-    expect(await capturing(serviceWorker)).toBe(true);
-    return release;
-  }
-
-  test('regression_879_background_sync_removing_the_recording_with_no_panel_open_stops_capture', async ({
+  test('regression_879_background_sync_removing_the_open_recordings_project_with_no_panel_open_stops_capture', async ({
     context,
     panelPage,
     serviceWorker,
   }) => {
     panelPage.on('dialog', (d) => d.accept());
     const release = await recordWhileCycleHeld(context, panelPage, serviceWorker);
-    // The person closes the panel while it records.
+    // The person closes the panel while it records; closing it leaves capture on.
     await panelPage.close();
+    expect(await capturing(serviceWorker)).toBe(true);
 
     release();
     await expect
@@ -712,11 +694,7 @@ test.describe('regression_879: what the panel shows when a background sync ends'
     panelPage,
     serviceWorker,
   }) => {
-    const dialogs = [];
-    panelPage.on('dialog', (d) => {
-      dialogs.push(d.message());
-      d.accept();
-    });
+    const dialogs = collectDialogs(panelPage);
     const release = await recordWhileCycleHeld(context, panelPage, serviceWorker);
     // The worker's own end message is held back, so the two ends below reach
     // the panel together, whatever time the cycle's own one would take.
