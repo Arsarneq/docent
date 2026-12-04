@@ -342,8 +342,8 @@ function advice({ platform, pointer }, today) {
 }
 
 /** The raw text of the list, for the checks that read its other fields. */
-export function readListText(listPath = EXCEPTIONS_PATH) {
-  return readFileSync(join(ROOT, listPath), 'utf8');
+export function readListText(listPath = EXCEPTIONS_PATH, root = ROOT) {
+  return readFileSync(join(root, listPath), 'utf8');
 }
 
 /**
@@ -352,10 +352,10 @@ export function readListText(listPath = EXCEPTIONS_PATH) {
  * @param {string} [listPath] repo-relative path of the list
  * @returns {{ entries: unknown[], problems: string[] }}
  */
-export function loadEntries(listPath = EXCEPTIONS_PATH) {
+export function loadEntries(listPath = EXCEPTIONS_PATH, root = ROOT) {
   let parsed;
   try {
-    parsed = JSON.parse(readListText(listPath));
+    parsed = JSON.parse(readListText(listPath, root));
   } catch (error) {
     return { entries: [], problems: [`${listPath} cannot be read as JSON: ${message(error)}.`] };
   }
@@ -366,18 +366,34 @@ export function loadEntries(listPath = EXCEPTIONS_PATH) {
 }
 
 /**
- * Write the list with `entries`, keeping its other fields.
+ * The one prune both release write paths call after they rebuild
+ * `schemas/dist/` (auto-version-schemas.js and bump-schema.js): read the major
+ * each platform's released schema now carries, and rewrite the list with
+ * {@link pruneEntries} applied, keeping its other fields.
  *
- * @param {unknown[]} entries
- * @param {string} [listPath]
+ * @param {object} [options]
+ * @param {string} [options.root] the repository root
+ * @param {string} [options.listPath] repo-relative path of the list
+ * @returns {{ before: number, after: number }}
  */
-export function writeEntries(entries, listPath = EXCEPTIONS_PATH) {
-  const parsed = JSON.parse(readListText(listPath));
+export function pruneExceptionList({ root = ROOT, listPath = EXCEPTIONS_PATH } = {}) {
+  const majorsAfter = {};
+  for (const platform of Object.keys(PLATFORMS)) {
+    const dist = JSON.parse(
+      readFileSync(join(root, 'schemas', 'dist', `${platform}.schema.json`), 'utf8'),
+    );
+    majorsAfter[platform] = majorOf(dist) ?? 0;
+  }
+  const { entries, problems } = loadEntries(listPath, root);
+  if (problems.length > 0) throw new Error(problems.join(' '));
+  const kept = pruneEntries(entries, majorsAfter);
+  const parsed = JSON.parse(readListText(listPath, root));
   writeFileSync(
-    join(ROOT, listPath),
-    JSON.stringify({ ...parsed, entries }, null, 2) + '\n',
+    join(root, listPath),
+    JSON.stringify({ ...parsed, entries: kept }, null, 2) + '\n',
     'utf8',
   );
+  return { before: entries.length, after: kept.length };
 }
 
 /**

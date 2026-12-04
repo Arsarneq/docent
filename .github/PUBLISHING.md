@@ -87,7 +87,7 @@ It follows [semantic versioning](https://semver.org/): a breaking change (`!` / 
 
 ### Schema changes and the exception list
 
-Nothing is done by hand. The release run empties [`scripts/schema-change-exceptions.json`](../scripts/schema-change-exceptions.json) in the version PR, keeping an entry with `until_major` until its platform reaches that major (the two entries that cover each platform's whole schema go with the schema major, [#208](https://github.com/Arsarneq/docent/issues/208)). What the `lint` job fails on is in [CI gates](../docs/guides/ci.md#the-lint-and-freshness-gates), the Schema changes row.
+Nothing is done by hand. The release run (the pipeline's auto-version, and `bump-schema.js` where a level is forced) empties [`scripts/schema-change-exceptions.json`](../scripts/schema-change-exceptions.json) in the version PR, keeping an entry with `until_major` until its platform reaches that major (the two entries that cover each platform's whole schema go with the schema major, [#208](https://github.com/Arsarneq/docent/issues/208)). What the `lint` job fails on is in [CI gates](../docs/guides/ci.md#the-lint-and-freshness-gates), the Schema changes row.
 
 ## Release checklist
 

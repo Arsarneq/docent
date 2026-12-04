@@ -38,6 +38,7 @@ import { resolve, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { assertReleaseContext } from './release-context.js';
 import { PLATFORMS } from './build-schemas.js';
+import { pruneExceptionList } from './check-schema-guard.js';
 
 const ROOT = resolve(import.meta.dirname, '..');
 
@@ -128,3 +129,8 @@ execFileSync(process.execPath, [join(ROOT, 'scripts', 'build-schemas.js')], {
 execFileSync(process.execPath, [join(ROOT, 'scripts', 'update-version-table.js')], {
   stdio: 'inherit',
 });
+
+// ─── Empty the schema exception list, as the pipeline's run does ─────────────
+
+const { before, after } = pruneExceptionList();
+console.log(`✓ schema-change-exceptions.json: ${before} → ${after} entr(ies)`);

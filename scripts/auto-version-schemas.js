@@ -33,7 +33,7 @@ import { pathToFileURL } from 'node:url';
 import { PLATFORMS, composePlatform } from './build-schemas.js';
 import { classifyChange } from './classify-schema-change.js';
 import { assertReleaseContext } from './release-context.js';
-import { loadEntries, pruneEntries, writeEntries } from './check-schema-guard.js';
+import { pruneExceptionList } from './check-schema-guard.js';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const SCHEMAS_DIR = join(ROOT, 'schemas');
@@ -202,20 +202,9 @@ function run() {
     stdio: 'inherit',
   });
 
-  // The release this run prepares ships what the exception list covers: empty
-  // the list, keeping an entry with `until_major` whose platform has not
-  // reached that major (scripts/check-schema-guard.js).
-  const majorsAfter = {};
-  for (const platform of Object.keys(PLATFORMS)) {
-    majorsAfter[platform] = parseSemver(
-      readJson(join(DIST_DIR, `${platform}.schema.json`)).version,
-    ).major;
-  }
-  const { entries: listed, problems } = loadEntries();
-  if (problems.length > 0) throw new Error(problems.join(' '));
-  const kept = pruneEntries(listed, majorsAfter);
-  writeEntries(kept);
-  console.log(`✓ schema-change-exceptions.json: ${listed.length} → ${kept.length} entr(ies)`);
+  // The release this run prepares ships what the exception list covers.
+  const { before, after } = pruneExceptionList();
+  console.log(`✓ schema-change-exceptions.json: ${before} → ${after} entr(ies)`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
