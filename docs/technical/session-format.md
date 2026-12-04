@@ -584,7 +584,7 @@ Ctrl and Alt held without AltGr are written as Ctrl and Alt, also where the layo
 
 On Windows the right Alt key is AltGr only while the Ctrl that Windows holds for it is down. A key Windows took as AltGr when it was pressed stays AltGr while that holds, also where the layout changes under it. Where that Ctrl has gone up with the key still held (a left Ctrl pressed and let go within AltGr takes it along), the program is given the key as an Alt, and so it is written: `alt` `true`, `alt_graph` `false`. Where AltGr is let go with a Ctrl still held, `ctrl` is written as Windows then holds it.
 
-Both platforms write the same for the same input, save where the browser gives the extension less with AltGr held; the extension capture document states what it then writes, as a departure (ECP-12, [#862](https://github.com/Arsarneq/docent/issues/862)). The desktop capture document states the cases where the desktop cannot know AltGr, or a left Ctrl held with it (DCP-13).
+Both platforms write the same for the same input, save where the browser gives the extension less with AltGr held, as Chrome on Windows does; the extension capture document states what it then writes, as a departure (ECP-12, [#862](https://github.com/Arsarneq/docent/issues/862)). The desktop capture document states the cases where the desktop cannot know AltGr, or a left Ctrl held with it (DCP-13).
 
 A recording made before `alt_graph` existed carries none, and its `ctrl` and `alt` are not by this rule: for AltGr the desktop wrote both `true`, the same as for Ctrl and Alt held together, and the extension wrote what that departure states.
 

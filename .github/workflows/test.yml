@@ -768,16 +768,26 @@ jobs:
           path: ~/.cache/ms-playwright
           key: ${{ runner.os }}-playwright-${{ hashFiles('packages/extension/tests/e2e/package-lock.json') }}
 
+      # altgr.spec.js sends real key and pointer input through the X server
+      # and sets its keyboard layout (docs/test/e2e.md, Running the suite).
+      # The index refresh retries as the Linux system dependencies step's
+      # does; the bound ends a mirror that stops answering here, inside what
+      # the job's bound leaves beside the browser install and the specs.
+      - name: Install X input tools
+        timeout-minutes: 4
+        run: |
+          for i in 1 2 3; do
+            sudo apt-get update && break
+            if [ "$i" = 3 ]; then echo "::error::apt-get update failed after 3 attempts"; exit 1; fi
+            echo "apt-get update failed (attempt $i) — retrying in 5s…"; sleep 5
+          done
+          sudo apt-get install -y --no-install-recommends xdotool x11-xkb-utils
+
       # This step spends most of the job's budget, so it carries a bound of its
       # own: inside the job bound alone, a browser that stops responding
       # mid-suite is indistinguishable from a suite that is merely slow. Sized
       # against this step's own observed maximum, whose run-to-run spread the
       # margin has to leave room above.
-      # altgr.spec.js sends real key and pointer input through the X server
-      # and sets its keyboard layout (docs/test/e2e.md, Running the suite).
-      - name: Install X input tools
-        run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends xdotool x11-xkb-utils
-
       - name: Run Playwright tests
         working-directory: packages/extension/tests/e2e
         timeout-minutes: 25

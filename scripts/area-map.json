@@ -994,8 +994,13 @@
     },
     {
       "path": "packages/extension/tests/e2e/helpers/x11-input.js",
-      "reason": "Real key and pointer input through the X server, and the X keyboard layout, for the AltGr spec: the end-to-end suite doc states the tools it needs and where it may run; the session format's Modifiers table is what the input it sends is checked against.",
-      "governed-by": ["docs/test/e2e.md", "docs/technical/session-format.md"]
+      "reason": "Real key and pointer input through the X server, and the X keyboard layout: the end-to-end suite doc states the tools it needs and where it may run.",
+      "governed-by": ["docs/test/e2e.md"]
+    },
+    {
+      "path": "packages/extension/tests/e2e/specs/altgr.spec.js",
+      "reason": "AltGr with real X input: it asserts the session format's Modifiers table, and the extension capture doctrine's AltGr entry (ECP-12) is scoped by it.",
+      "governed-by": ["area:extension/tests", "docs/technical/session-format.md"]
     },
     {
       "path": "packages/extension/tests/e2e/playwright.config.js",

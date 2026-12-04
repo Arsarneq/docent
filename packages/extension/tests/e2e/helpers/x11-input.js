@@ -46,6 +46,14 @@ export function keyUp(keysym) {
   xdotool('keyup', keysym);
 }
 
+/**
+ * Let go of the modifier keys these specs hold, whatever a failed test left
+ * down: a key up for a key that is not down changes nothing.
+ */
+export function releaseModifiers() {
+  xdotool('keyup', 'ISO_Level3_Shift', 'Control_L', 'Alt_L', 'Alt_R');
+}
+
 /** Press and release a key by its X keysym name. */
 export function press(keysym) {
   xdotool('key', keysym);
@@ -67,12 +75,17 @@ export async function click(page, selector) {
           (e) => resolve({ dx: e.screenX - e.clientX, dy: e.screenY - e.clientY }),
           { once: true, capture: true },
         );
+        // A point that lands on the browser's own bars sends the page no
+        // mousemove: fail with that, not with the test's timeout.
+        setTimeout(() => resolve(null), 5000);
       }),
   );
   const win = await page.evaluate(() => ({ x: window.screenX, y: window.screenY }));
   xdotool('mousemove', '--sync', String(win.x + 200), String(win.y + 200));
   xdotool('mousemove', '--sync', String(win.x + 201), String(win.y + 201));
-  const { dx, dy } = await seen;
+  const offset = await seen;
+  if (!offset) throw new Error('the X pointer moved onto the page sent it no mousemove within 5 s');
+  const { dx, dy } = offset;
   const box = await page.locator(selector).boundingBox();
   xdotool(
     'mousemove',
