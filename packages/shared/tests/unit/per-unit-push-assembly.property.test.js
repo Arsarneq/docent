@@ -6,11 +6,10 @@
  * (sync-protocol SP-4). That makes the payload's per-recording contents
  * load-bearing in two opposite directions at once:
  *
- *   - **No accidental deletion.** A recording the server still holds that the
- *     payload omits would read to other clients as a deliberate recording
- *     deletion. So the pushed body never drops one, unless this client deleted
- *     it outside a conflict (no generated category here deletes a recording,
- *     so every recording present on any side must appear).
+ *   - **No accidental deletion.** A recording the payload omits would read to
+ *     other clients as a deliberate recording deletion. No generated category
+ *     here deletes a recording on either side, so every recording present on
+ *     any side must appear in the pushed body.
  *   - **No clobber of an un-reconciled server change.** A recording this
  *     client has NOT reconciled — a deferred (Review/Conflict) unit or a Locked
  *     recording — must be sent at the version most recently *agreed-or-pulled* for
@@ -23,8 +22,8 @@
  * changed-local-outgoing, already-converged, or an auto-applied incoming
  * version) is sent at its local version; a deferred (review or conflict) or
  * locked recording is sent at the version most recently agreed-or-pulled for
- * it; and no recording the server still holds is dropped unless this client
- * deleted it outside a conflict.
+ * it; and every recording present here is emitted but the one set SP-13
+ * names, none of which this file generates.
  *
  * ── How the invariant is pinned ──────────────────────────────────────────────
  * The test drives the REAL `sync()` (pull → reconcile → per-unit push) with a

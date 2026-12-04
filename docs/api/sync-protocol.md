@@ -831,23 +831,22 @@ being either pushable or deferred-or-locked:
   - the project-metadata unit: a project-level deferral sends the pulled
     metadata.
 
-  A deferred or locked recording the server does not hold and never held (one
-  new here) is sent at its local version, as there is no server version to
-  overwrite.
+  A deferred or locked recording absent from the pull that was never agreed
+  with the server (one new here) is sent at its local version.
 
-- **No recording the server still holds is dropped, unless this client deleted
-  it outside a conflict.** Omitting a recording would read to other clients as
-  a deliberate deletion (the data model has no recording-level tombstone).
-  Beyond this client's own deletions, the one set left out is the recordings
-  the server has already deleted: a recording absent from the version just
-  pulled and held in the baseline, that the client keeps because:
+- **Every recording present here is emitted, but for one set.** A recording
+  deleted here in a delete-vs-change conflict is emitted too, at its pulled
+  version (above). Omitting a recording would read to other clients as a
+  deliberate deletion (the data model has no recording-level tombstone). The
+  one set left out is the recordings the server has already deleted: a
+  recording absent from the version just pulled and held in the baseline, that
+  the client keeps because:
 
   - its deletion waits for review or was declined (SP-18);
   - it is in a delete-vs-change conflict (SP-11); or
   - it is locked (SP-7).
 
-  Every other recording present here is emitted. Leaving out a recording the
-  server has already deleted is not by itself something to write.
+  Leaving such a recording out is not by itself something to write.
 
 - A propagated or auto-applied **deletion** is already absent from the assembled
   project, so it is correctly not re-sent — the deletion propagates rather than
@@ -859,15 +858,14 @@ being either pushable or deferred-or-locked:
 A project with **nothing to write** is skipped rather than re-sending an
 unchanged payload. "Nothing to write" is decided by **content**: a project is
 skipped when every assembled unit's wire-version is content-identical (by
-canonical digest) to the server's agreed-or-pulled version of that unit, so the
-`PUT` would only re-send the server's own bytes. This covers, for example:
+canonical digest) to that unit's pulled version, so the `PUT` would only
+re-send the server's own bytes. This covers, for example:
 
 - a project auto-added from the server this cycle;
 - a fully converged project;
-- a project whose only change is a deferred unit, sent at the agreed-or-pulled
-  version;
+- a project whose only change is a deferred unit, sent at its pulled version;
 - a project whose only non-converged unit is a **locked** recording: its live
-  local edits are held back at the agreed-or-pulled version this cycle and reach
+  local edits are held back at its pulled version this cycle and reach
   the server only on a later cycle, after the recording is unlocked and
   reconciled (no authored work is lost).
 

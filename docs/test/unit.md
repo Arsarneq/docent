@@ -122,7 +122,7 @@ machinery under `scripts/`.
 | `no-permanent-loss.property.test.js` | Across cycles interleaved with resolutions, no committed local step record is ever permanently lost. |
 | `no-resolution-execution.test.js` | A repository-level guard that the resolution procedure is implemented in no shipped runtime path. |
 | `pending-action-protection.property.test.js` | The pre-flight gate halts before any transport when a recording holding pending actions is unprotected. |
-| `per-unit-push-assembly.property.test.js` | The outbound payload is assembled per unit: no recording the server still holds is dropped unless this client deleted it outside a conflict, and no un-reconciled version clobbers the server. |
+| `per-unit-push-assembly.property.test.js` | The outbound payload is assembled per unit: with nothing deleted on either side, no recording present on any side is dropped, and no un-reconciled version clobbers the server. |
 | `performance.test.js` | Time budgets for the data layer's core operations on large sessions — a guard against accidental quadratic work. |
 | `placement-contract.test.js` | Placement and protocol contracts: where the shared logic lives, that both panels import it, the endpoints a cycle uses, the connection probe's use of the read endpoint alone, and the trigger's addition of no request of its own. |
 | `policy-settings-scope.property.test.js` | The reconciliation-policy settings move only the local-unchanged cases and never auto-resolve a divergence. |

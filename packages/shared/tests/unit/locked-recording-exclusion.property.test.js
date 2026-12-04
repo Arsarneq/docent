@@ -15,8 +15,8 @@
  * — a hard exclusion, not an advisory check.
  *
  * The exclusion is INBOUND-ONLY. A locked recording is STILL PRESENT in the
- * outbound push at its agreed-or-pulled version — it is
- * never dropped — but it receives no inbound change. This test pins the inbound
+ * outbound push at its agreed-or-pulled version while the server holds it, but
+ * it receives no inbound change. This test pins the inbound
  * half of that contract: the locked recording gets no Review, no Conflict, no
  * auto-apply, and its LOCAL data is left untouched in the merged-projects list,
  * while the outbound presence is covered by `locked-recording-push-preservation`.

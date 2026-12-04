@@ -115,9 +115,10 @@ export function buildHeaders(apiKey) {
  * ── Per-unit assembly mode ─────────────────────────────────────
  * The push is a whole-project write that REPLACES the stored copy (sync-protocol
  * SP-4), so two rules govern what the payload may contain:
- *   - it must never OMIT a recording the server still holds, unless this client
- *     deleted it outside a conflict, because the replacing write would read the
- *     omission as a deliberate deletion; and
+ *   - it emits every recording present here but the one set SP-13 names, and a
+ *     recording deleted here in a delete-vs-change conflict at its pulled
+ *     version, because the replacing write would read an omission as a
+ *     deliberate deletion; and
  *   - it must not OVERWRITE the server's copy of a recording that this client has
  *     not adopted — a deferred (Review, Conflict or declined) or Locked recording must be
  *     sent at the version most recently agreed-or-pulled for it, not at the
@@ -195,13 +196,12 @@ function agreedOrPulledSource(state, project_id) {
  * sends the agreed-or-pulled metadata; an unconflicted project sends its local
  * metadata.
  *
- * The assembly never drops a recording the server still holds, unless this
- * client deleted it outside a conflict (sync-protocol SP-13): a recording
- * deleted here in a delete-vs-change conflict is absent from the merged project
- * but present in the pull, and is sent at its pulled version. One set is left
- * out: a deferred or locked recording the server has already deleted (absent
- * from the pulled version, held in the baseline), and leaving it out is not a
- * reason to write. A recording the user has intentionally removed (a propagated
+ * The assembly emits every recording present in the merged project but one
+ * set (sync-protocol SP-13). A recording deleted here in a delete-vs-change
+ * conflict is absent from the merged project but present in the pull, and is
+ * emitted too, at its pulled version. The one set left out is a deferred or
+ * locked recording the server has already deleted (absent from the pulled
+ * version, held in the baseline), and leaving it out is not a reason to write. A recording the user has intentionally removed (a propagated
  * or auto-applied deletion) is already absent from the merged project and is
  * therefore not re-sent.
  *
@@ -1760,13 +1760,13 @@ export async function sync(serverUrl, apiKey, localProjects, schema, validator, 
   //     the version most recently AGREED-OR-PULLED for it (its last pulled
   //     Sync_Snapshot version, else its Sync_Baseline version), NOT its un-reconciled
   //     local edits — so the whole-project write cannot clobber a concurrent
-  //     server change this client has not reconciled, and a Locked_Recording is
-  //     never dropped (which the replacing write would read as a deletion).
-  // The push never drops a recording the server still holds, unless this client
-  // deleted it outside a conflict; SP-13 names the one set left out besides (a
-  // deferred or locked recording the server has already deleted). The lock
-  // excludes the *inbound* merge (the reconcile phase above), never the
-  // recording's *outbound* presence.
+  //     server change this client has not reconciled.
+  // Every recording present in a pushed project is emitted but the one set
+  // SP-13 names (a deferred or locked recording the server has already
+  // deleted), and a recording deleted here in a delete-vs-change conflict is
+  // emitted at its pulled version. The lock excludes the *inbound* merge (the
+  // reconcile phase above), not a locked recording's *outbound* presence while
+  // the server holds it.
   //
   // Only projects with something to write are pushed: a project
   // auto-added from the server this cycle, or one whose assembled payload would

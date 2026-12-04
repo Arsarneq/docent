@@ -10,7 +10,7 @@
  * *outbound* payload, and crucially at the version most recently AGREED-OR-PULLED
  * for it: its Sync_Snapshot version when one was pulled this cycle, otherwise its
  * Sync_Baseline version, NEVER its un-reconciled live local edits and never
- * omitted while the server still holds it. The lock excludes the inbound merge, not the
+ * omitted while the server holds it. The lock excludes the inbound merge, not the
  * outbound presence, and the per-unit push assembly selects the
  * version: a locked recording is sent like any deferred unit — at the server's
  * agreed-or-pulled copy — so the whole-project write cannot clobber a concurrent
