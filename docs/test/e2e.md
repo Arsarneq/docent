@@ -76,6 +76,7 @@ Specs that need a different server shape define local fixtures in-file: two orig
 The suite is also the e2e coverage source:
 
 - The `testPage` fixture profiles the page's extension scripts via CDP.
+- `sidepanel-flows.spec.js` and `sync-keeps-view.spec.js` add `page.coverage` for the panel page their fixture opens.
 - `sidepanel-coverage.spec.js` adds `page.coverage` for the panel and a raw-CDP connection for the service worker (`helpers/cdp-sw-coverage.js`). That connection uses the ephemeral debug port the launched browser reports (`helpers/devtools-port.js`), never a fixed one.
 - `global-teardown.js` merges the run's raw dumps into `coverage/lcov.info`.
 

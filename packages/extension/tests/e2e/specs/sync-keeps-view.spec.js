@@ -24,9 +24,12 @@ import { fileURLToPath } from 'url';
 import { startReferenceServer } from '../helpers/reference-server.js';
 import { resolveActiveSteps } from '../../../shared/lib/session.js';
 import { uuidv7 } from '../../../shared/lib/uuid-v7.js';
+import { writeRawDump } from '../../../../shared/tests/support/coverage-run.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const extensionPath = path.resolve(__dirname, '../../..');
+const rawDir = path.resolve(__dirname, '../coverage/raw');
+let coverageCounter = 0;
 
 const test = base.extend({
   context: async ({}, use) => {
@@ -47,12 +50,21 @@ const test = base.extend({
     await use(context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker')));
   },
 
+  // The panel's scripts are profiled for the suite's e2e coverage (the
+  // teardown merges the `sync-keeps-view` dumps).
   panelPage: async ({ context, serviceWorker }, use) => {
     const id = serviceWorker.url().match(/chrome-extension:\/\/([^/]+)/)?.[1];
     const page = await context.newPage();
+    await page.coverage.startJSCoverage({ resetOnNavigation: false });
     await page.goto(`chrome-extension://${id}/sidepanel/index.html`);
     await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 10000 });
     await use(page);
+    writeRawDump(
+      rawDir,
+      'sync-keeps-view',
+      coverageCounter++,
+      await page.coverage.stopJSCoverage(),
+    );
     await page.close();
   },
 });

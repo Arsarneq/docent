@@ -63,9 +63,9 @@ export default async function globalTeardown() {
 
   // This suite's writer families — every dump-writing site's prefix: the
   // shared fixture's `content` (helpers/extension-fixture.js), the panel
-  // flows spec's `panel-flows`, the sidepanel coverage spec's
-  // `sidepanel-page` and `sidepanel-sw`, and the service-worker coverage
-  // spec's `sw-coverage`. A new writer family joins this list in the same
+  // flows spec's `panel-flows`, the sync-keeps-view spec's `sync-keeps-view`,
+  // the sidepanel coverage spec's `sidepanel-page` and `sidepanel-sw`, and the
+  // service-worker coverage spec's `sw-coverage`. A new writer family joins this list in the same
   // change that adds it: an omitted family is never merged, and its dumps
   // are aged out unmerged an hour later.
   const isOwn = ownDumpMatcher([
@@ -74,6 +74,7 @@ export default async function globalTeardown() {
     'sidepanel-page',
     'sidepanel-sw',
     'sw-coverage',
+    'sync-keeps-view',
   ]);
   ageOutForeignDumps(rawDir, allFiles, isOwn);
 
