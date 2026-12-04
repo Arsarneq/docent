@@ -27,7 +27,7 @@ Every runner invocation the root and extension manifests' scripts state (`node`,
 
 ESLint reads every JavaScript file under each package's `tests` directory, through `npm run lint:js` and the pre-push hook alike, with each runtime's globals declared in `eslint.config.js`. The commands that run each suite live in the [contributing guide](../../.github/CONTRIBUTING.md#running-tests). How this layer sits beneath the others is in [the test pyramid](strategy/test-pyramid.md), and how its coverage reaches Codecov is in [coverage reporting](strategy/coverage.md).
 
-The tables below enumerate each tree. [`check-test-inventory.js`](../../scripts/check-test-inventory.js) holds them to the directories they describe on every pull request: a test file with no row, or a row naming something the tree's discovery does not select, fails the build. Each row is one line. A Covers cell has no length limit; a cell that grows is answered in review ([Writing docs](../guides/docs-governance.md#writing-docs-pick-the-form-before-the-sentence)). The tables are written unpadded under a `<!-- prettier-ignore -->` marker, so editing a row changes that line alone. The same check holds this shape. It refuses an in-page link (`](#…)`) in a Covers cell to anything but a section headed by the file's name after its tree's table.
+The tables below enumerate each tree. [`check-test-inventory.js`](../../scripts/check-test-inventory.js) holds them to the directories they describe on every pull request: a test file with no row, or a row naming something the tree's discovery does not select, fails the build. Each row is one line. A Covers cell has no length limit; a cell that grows is answered in review ([Writing docs](../guides/docs-governance.md#writing-docs-pick-the-form-before-the-sentence)). The tables are written unpadded under a `<!-- prettier-ignore -->` marker, so editing a row changes that line alone. The same check holds this shape.
 
 ## Shared modules
 
@@ -76,7 +76,7 @@ machinery under `scripts/`.
 | `check-proptest-seeds.test.js` | The proptest seed-file check over injected reads: each committed seed file keeps proptest's header and a dated review note on every seed line. |
 | `check-release-tag.test.js` | A release tag's pre-release suffix and the release's pre-release flag agree in both directions. |
 | `check-schema-echo.test.js` | The schema-echo admission test: the session-format and sync-protocol tables held to the composed schemas in both directions. |
-| `check-test-inventory.test.js` | The test-inventory lint: these tables, the coverage lists, suite registration and the mutation kill sets held to the tree, with the row shape this page states. |
+| `check-test-inventory.test.js` | The test-inventory lint: these tables, the coverage lists (held to the scripts their suites load), suite registration and the mutation kill sets held to the tree, with the row shape this page states. |
 | `check-tracked-ignored.test.js` | The tracked-but-ignored lint: no tracked file matches a `.gitignore` rule and no tracked entry is a symbolic link. |
 | `check-verification-inventory.test.js` | The verification-inventory admission test: the documented inventories, the strict-flip watch, and the suite each named CI job is held to run. |
 | `check-version-sync.test.js` | The version-table check, and the platform roster that `update-version-table.js` and `bump-schema.js`, which have no suite of their own, read from `build-schemas.js`. |
