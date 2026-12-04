@@ -416,18 +416,8 @@ jobs:
       - name: Validate schema echoes
         run: npm run lint:schema-echo
 
-      # A release that changes a schema is the exception. The composed schema
-      # of each platform is compared with the last released one
-      # (schemas/dist/, which this checkout holds; no tag is read), and a
-      # difference that is not a description fails unless a dated entry of
-      # scripts/schema-change-exceptions.json covers it; an entry that covers
-      # nothing fails too. This step runs everywhere but on a pull request: a
-      # push to main and the release's test gate. The pull request runs the
-      # same check in the release-output step below, which holds the one
-      # forwarding of the head branch the check needs.
-      # scripts/check-schema-guard.js holds the rules.
+      # A schema change needs a dated entry in the exception list (docs/guides/ci.md, Schema changes).
       - name: Validate schema changes against the exception list
-        if: github.event_name != 'pull_request'
         run: npm run lint:schema-guard
 
       # An ignore rule has no effect on an already-tracked file, so the tracked
@@ -503,11 +493,6 @@ jobs:
         run: |
           git fetch --no-tags origin "$GITHUB_BASE_REF"
           node scripts/check-no-release-outputs.js "origin/$GITHUB_BASE_REF"
-          # The schema-change guard, with the same head-branch inputs: on the
-          # automation branch the regenerated dist equals the composed schema,
-          # and the guard skips only its check that an entry covers a difference
-          # there (scripts/check-schema-guard.js).
-          npm run lint:schema-guard
 
       - name: Run the documented extension setup on a fresh clone
         timeout-minutes: 5
