@@ -338,13 +338,80 @@ pub struct ElementDescription {
     /// The element's place under its top-level window: the path from the
     /// window's root down to the element, the root itself left out. `None`
     /// where the window's root was not found on the path. Internal to the
-    /// capture layer and never written: it tells whether two descriptions of
-    /// one window are of the same element, which `selector` cannot, since
-    /// the selector holds the window's title and a title changes while the
-    /// element stays (an editor's unsaved mark).
+    /// capture layer and never written: where UI Automation gives no answer
+    /// whether two descriptions of one window are of the same element, it
+    /// tells it, which `selector` cannot, since the selector holds the
+    /// window's title and a title changes while the element stays (an
+    /// editor's unsaved mark).
     #[serde(skip)]
     pub place_in_window: Option<String>,
+    /// Which element this is, as far as the platform said while the typing
+    /// worker described it (see [`FieldIdentity`]). Internal to the capture
+    /// layer and never written.
+    #[serde(skip)]
+    pub identity: FieldIdentity,
 }
+
+/// Which element a description is of, as the platform told it. At each
+/// description it makes, the typing worker asks whether the element is the one
+/// it described before. Descriptions linked by a run of "the same element"
+/// answers share an id. A description the platform called another element
+/// records the id of the one described just before it.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct FieldIdentity(Option<IdentityMark>);
+
+#[derive(Debug, Clone, Copy)]
+struct IdentityMark {
+    /// Unique in the process.
+    id: u64,
+    /// The id of the element described just before this one, where the
+    /// platform said this is another element.
+    differs_from: Option<u64>,
+}
+
+/// The next identity id. Ids are unique in the process, so two workers never
+/// give the same id to different elements.
+static NEXT_IDENTITY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+impl FieldIdentity {
+    /// The identity of an element just described, from the identity of the
+    /// element described before it and the platform's answer whether the
+    /// two are one element (`None`: no answer).
+    pub fn after(before: FieldIdentity, same_element: Option<bool>) -> FieldIdentity {
+        match (before.0, same_element) {
+            (Some(mark), Some(true)) => FieldIdentity(Some(mark)),
+            (before, answer) => FieldIdentity(Some(IdentityMark {
+                id: NEXT_IDENTITY.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+                differs_from: before.filter(|_| answer == Some(false)).map(|mark| mark.id),
+            })),
+        }
+    }
+
+    /// Whether two descriptions are of one element, as far as the platform's
+    /// answers say: `Some(true)` where they share an id, `Some(false)` where
+    /// the platform said one is another element than the other, `None` where
+    /// nothing it said decides.
+    pub fn same_element(&self, other: &FieldIdentity) -> Option<bool> {
+        let (a, b) = (self.0?, other.0?);
+        if a.id == b.id {
+            Some(true)
+        } else if a.differs_from == Some(b.id) || b.differs_from == Some(a.id) {
+            Some(false)
+        } else {
+            None
+        }
+    }
+}
+
+// Always equal, so `ElementDescription`'s derived equality stays about how an
+// element looks; a hand-written one listing every field would go stale.
+impl PartialEq for FieldIdentity {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for FieldIdentity {}
 
 // ---------------------------------------------------------------------------
 // Keyboard modifiers
