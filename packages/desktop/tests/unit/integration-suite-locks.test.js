@@ -4,8 +4,9 @@
  * The desktop integration suite's shared fixture states the shapes its specs
  * share; these locks hold the specs to reading them from there, the fixture's
  * prose homes to naming what it exports, the suite guide's configuration
- * sentence to the values the Playwright config sets, and the tree to the
- * encoding the reported titles rely on.
+ * sentence to the values the Playwright config sets, the tree to the
+ * encoding the reported titles rely on, and the coverage report to converting
+ * only through coverage-lcov.js.
  *
  * The walk is over TRACKED files only, so the dependencies and run artefacts
  * the integration directory holds after its own install never enter it.
@@ -252,5 +253,29 @@ describe('desktop integration-suite locks', () => {
       }
     }
     assert.deepStrictEqual(offences, []);
+  });
+
+  // A source lock, not a behavioural one: the fixture imports @playwright/test,
+  // which only the suite's own install provides, so the unit run cannot load
+  // it. The conversion's behaviour is held by coverage-lcov.test.js; this lock
+  // holds the fixture to reaching it. Read through the comment-stripped view
+  // with literals kept, so a commented-out import is not counted and the
+  // specifier is. A specifier assembled at run time is unseen.
+  it('the coverage report converts only through coverage-lcov.js', () => {
+    const CONVERSION = INT + '/coverage-lcov.js';
+    const importsConverter =
+      /\bfrom\s*['"]v8-to-istanbul['"]|\bimport\s*\(\s*['"]v8-to-istanbul['"]|\brequire\s*\(\s*['"]v8-to-istanbul['"]/;
+    const importers = FILES.filter((file) => file.endsWith('.js')).filter((file) =>
+      importsConverter.test(blankJsLiterals(read(file), { literals: false })),
+    );
+    assert.deepStrictEqual(importers, [CONVERSION], 'the files that load v8-to-istanbul');
+
+    const fixture = blankJsLiterals(read(INT + '/coverage-fixture.js'), { literals: false });
+    assert.match(
+      fixture,
+      /import\s*\{\s*lcovRecord\s*\}\s*from\s*'\.\/coverage-lcov\.js'/,
+      'coverage-fixture.js imports lcovRecord from ./coverage-lcov.js',
+    );
+    assert.match(fixture, /\blcovRecord\s*\(/, 'coverage-fixture.js calls lcovRecord');
   });
 });
