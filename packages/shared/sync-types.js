@@ -188,14 +188,16 @@
  * The single source of truth for all conflict-handling state, persisted as one
  * object through the {@link SyncStore} adapter. Keeping every part in one shape
  * is what lets both platforms persist identically. All maps are keyed
- * by stable ids: `baselines` and `snapshots` by `project_id`; `reviews`,
- * `conflicts`, and `dismissedIncoming` by {@link UnitRef}. `reviews` and
- * `conflicts` are mutually exclusive for any given `unitRef`.
+ * by stable ids: `baselines`, `snapshots` and `sentVersions` by `project_id`
+ * (`sentVersions` then by `recording_id`); `reviews`, `conflicts`, and
+ * `dismissedIncoming` by {@link UnitRef}. `reviews` and `conflicts` are
+ * mutually exclusive for any given `unitRef`.
  *
- * `dismissedIncoming` and `settings` were added in a later revision and are
- * forward-compatible: a legacy persisted blob omits them, so the shared
- * `loadSyncState` wrapper normalizes both to their empty defaults on load. `settings` is
- * client-local and is never placed in a `Full_Project_Payload`.
+ * `dismissedIncoming`, `settings` and `sentVersions` were added in later
+ * revisions and are forward-compatible: a legacy persisted blob omits them, so
+ * the shared `loadSyncState` wrapper normalizes each to its empty default on
+ * load. `settings` is client-local and is never placed in a
+ * `Full_Project_Payload`; neither is `sentVersions`.
  *
  * @typedef {Object} SyncState
  * @property {number} schema - state-shape version, for forward migration (starts at 1)
@@ -205,6 +207,7 @@
  * @property {Object<UnitRef, ConflictItem>} conflicts - per-`unitRef` Conflict items
  * @property {Object<UnitRef, string>} dismissedIncoming - per-`unitRef` digest of the last declined incoming version, so the same incoming version is not re-offered as a Review
  * @property {ReconciliationSettings} settings - client-local reconciliation-policy and Auto-Sync settings; never transmitted to the server
+ * @property {Object<string, Object<string, string[]>>} sentVersions - per-`project_id`, per-`recording_id` digests of the versions this client sent of a recording with no baseline entry, kept until the recording enters the baseline or a pull shows the server does not hold it; read only for a recording deleted here (sync-protocol SP-10)
  */
 
 // ─── Classification (Conflict_Detector output) ───────────────────────────────
