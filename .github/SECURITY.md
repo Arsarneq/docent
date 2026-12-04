@@ -51,7 +51,7 @@ Docent has several capabilities with distinct attack surfaces:
 ### Interaction capture
 
 - The Chrome extension runs with `<all_urls>` host permissions; the recorder is injected by the service worker only during an active recording, rather than running as a persistent content script. The desktop application captures native application interactions via OS-level accessibility APIs and input hooks.
-- Sensitive field values and credentials are redacted at capture time on both platforms before data is persisted.
+- Sensitive field values and credentials are redacted at capture time on both platforms before data is persisted. [Sensitive Values](../docs/architecture/system/capture-principles.md#sensitive-values) says what the masking covers and where it ends.
 - Vulnerabilities that allow exfiltration of captured data, bypassing or weakening sensitive-value redaction, injection of arbitrary actions into a session, or privilege escalation are in scope.
 
 ### Data transmission

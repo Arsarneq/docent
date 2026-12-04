@@ -34,7 +34,7 @@ Each `.docent.json` file describes what happened, in order, with full context.
 
 Both platforms follow the same principle: every captured action is a real user action, never programmatic, synthetic, or inferred. Docent filters out programmatic side-effects (value changes from code, focus moves from scripts). A context the captured application opens during a user action belongs in the recording as its lifecycle entry. The entry marks that the context exists; it does not stand for a user action. A small amount of observed context is recorded alongside the actions to describe them faithfully, always kept distinct from the actions.
 
-Both platforms redact sensitive values at capture time. They mask passwords, credit-card / SSN / secret field values, and auth tokens in captured URLs before anything is stored.
+Both platforms redact sensitive values at capture time. They mask passwords, credit-card / SSN / secret field values, and auth tokens in captured URLs before anything is stored. [Sensitive Values](docs/architecture/system/capture-principles.md#sensitive-values) says what the masking covers and where it ends.
 
 Either platform can dispatch a recording directly to a configured HTTP endpoint, with no terminal or Node.js required.
 
