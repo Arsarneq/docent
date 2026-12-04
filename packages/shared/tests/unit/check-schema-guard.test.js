@@ -494,3 +494,115 @@ describe('check-schema-guard: the committed list', () => {
     assert.match(errors.join('\n'), /does-not-exist/);
   });
 });
+
+describe('check-schema-guard: a difference next to a covered one is still seen', () => {
+  const covering = [entry({ covers: '/$defs/step' })];
+  const unplaced = (mutate) => {
+    const c = withNewStepField();
+    mutate(c);
+    return run({ ...alphaChanged(c), entries: covering });
+  };
+
+  it('fails closed on a changed $id, $schema or title beside a covered difference', () => {
+    for (const key of ['$id', '$schema', 'title']) {
+      const { problems } = unplaced((c) => {
+        c[key] = 'changed';
+      });
+      assert.ok(
+        problems.some((p) => /alpha/.test(p) && /could not be placed/.test(p)),
+        key,
+      );
+    }
+  });
+
+  it('fails closed on a repeated member of an allOf, anyOf or oneOf the classifier reads as a set', () => {
+    for (const keyword of ['allOf', 'anyOf', 'oneOf']) {
+      const member = { type: 'string' };
+      const released = schema({ [keyword]: [member, { type: 'number' }] });
+      const composed = {
+        ...released,
+        [keyword]: [member, { type: 'number' }, member],
+        $defs: withNewStepField().$defs,
+      };
+      const { problems } = run({
+        released,
+        composed: { alpha: composed, beta: released },
+        entries: covering,
+      });
+      assert.ok(
+        problems.some((p) => /could not be placed/.test(p)),
+        keyword,
+      );
+    }
+  });
+
+  it('fails when a description stops being a string', () => {
+    for (const value of [{ text: 'x' }, 7, null]) {
+      const c = schema();
+      c.properties.name.description = value;
+      const { problems } = run(alphaChanged(c));
+      assert.ok(problems.length > 0, JSON.stringify(value));
+    }
+  });
+
+  it('names a changed description inside a data value, which is not an annotation', () => {
+    const base = (text) =>
+      schema({ properties: { name: { type: 'string', default: { description: text } } } });
+    const released = base('a');
+    const composed = base('b');
+    composed.$defs = withNewStepField().$defs;
+    const { problems } = run({
+      released,
+      composed: { alpha: composed, beta: released },
+      entries: covering,
+    });
+    assert.ok(problems.some((p) => /\/properties\/name\/default\/description/.test(p)));
+  });
+
+  it('passes when everything that differs is covered', () => {
+    const c = withNewStepField();
+    c.title = 'changed';
+    assert.deepEqual(
+      run({ ...alphaChanged(c), entries: [entry({ covers: '' })] }).problems.filter(
+        (p) => !/covers no/.test(p),
+      ),
+      [],
+    );
+  });
+});
+
+describe('check-schema-guard: until_major is bounded', () => {
+  it('refuses an until_major that is not the released major plus one', () => {
+    for (const until of [5, 99]) {
+      const { problems } = run({
+        released: schema({ version: '3.1.0' }),
+        entries: [entry({ until_major: until })],
+      });
+      assert.ok(
+        problems.some((p) => /until_major/.test(p) && /4/.test(p)),
+        String(until),
+      );
+    }
+  });
+
+  it('accepts the released major plus one', () => {
+    const { problems } = run({
+      released: schema({ version: '3.1.0' }),
+      entries: [entry({ until_major: 4 })],
+    });
+    assert.deepEqual(problems, []);
+  });
+});
+
+describe('check-schema-guard: the advice for the whole schema', () => {
+  it('says a whole-schema entry is the way when a platform has no released schema', () => {
+    const { closing } = run({ distPlatforms: ['alpha'] });
+    assert.match(closing, /whole-schema entry/);
+    assert.ok(!/do not add a whole-schema entry/i.test(closing));
+  });
+
+  it('says not to add one for an ordinary pointer', () => {
+    const { closing } = run(alphaChanged(withNewStepField()));
+    assert.match(closing, /do not add a whole-schema entry/i);
+  });
+});
