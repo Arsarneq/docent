@@ -26,7 +26,7 @@ describe('checkStampCompatibility', () => {
     const r = checkStampCompatibility({ project: {}, recordings: [] }, LOCAL);
     assert.equal(r.compatible, false);
     assert.equal(r.reason, 'missing');
-    assert.match(r.message, /missing or malformed/);
+    assert.equal(r.message, 'It is not a Docent export, or its format stamp is damaged.');
   });
 
   it('rejects a malformed stamp (non-string fields)', () => {
@@ -45,17 +45,10 @@ describe('checkStampCompatibility', () => {
     );
     assert.equal(r.compatible, false);
     assert.equal(r.reason, 'platform');
-    assert.match(r.message, /different Docent platform/);
-    assert.match(r.message, /desktop-windows/);
-    assert.match(r.message, /extension/);
-  });
-
-  it('checks platform before version (platform mismatch dominates)', () => {
-    const r = checkStampCompatibility(
-      { docent_format: { platform: 'desktop-windows', schema_version: '9.9.9' } },
-      LOCAL,
+    assert.equal(
+      r.message,
+      'It was made by the Docent desktop app for Windows, not the Docent Chrome extension; open it there.',
     );
-    assert.equal(r.reason, 'platform');
   });
 
   it('handles a null payload', () => {
@@ -92,36 +85,36 @@ describe('checkStampCompatibility — the stamp rule (session-format SF-13)', ()
   it('refuses a higher patch of the same major and minor, with an update reason', () => {
     const r = check('3.4.3');
     assert.equal(r.compatible, false);
-    assert.equal(r.reason, 'newer');
+    assert.equal(r.reason, 'higher');
     assert.equal(
       r.message,
-      "schema version 3.4.3 is newer than this client's 3.4.2 — update Docent",
+      "It uses schema version 3.4.3, newer than this Docent's 3.4.2; update Docent.",
     );
   });
 
   it('refuses a higher minor of the same major', () => {
     const r = check('3.5.0');
-    assert.equal(r.reason, 'newer');
+    assert.equal(r.reason, 'higher');
   });
 
   it('refuses a higher major', () => {
     const r = check('4.0.0');
     assert.equal(r.compatible, false);
-    assert.equal(r.reason, 'newer');
+    assert.equal(r.reason, 'higher');
   });
 
   it('refuses a lower major, naming the major to open it in', () => {
     const r = check('2.9.9');
     assert.equal(r.compatible, false);
-    assert.equal(r.reason, 'older-major');
+    assert.equal(r.reason, 'lower-major');
     assert.equal(
       r.message,
-      "schema version 2.9.9 is from a lower major version than this client's 3.4.2 — open it in a Docent version of major 2",
+      "It uses schema version 2.9.9, an older major version than this Docent's 3.4.2; open it in a Docent release whose schema version is 2.x.",
     );
   });
 
   it('compares numerically, never as text (3.10.0 is higher than 3.4.2)', () => {
-    assert.equal(check('3.10.0').reason, 'newer');
+    assert.equal(check('3.10.0').reason, 'higher');
     assert.equal(
       checkStampCompatibility(
         { docent_format: { platform: 'extension', schema_version: '3.9.0' } },
@@ -164,7 +157,7 @@ describe('checkStampCompatibility — the stamp rule (session-format SF-13)', ()
       const r = check(malformed);
       assert.equal(r.compatible, false);
       assert.equal(r.reason, 'missing');
-      assert.match(r.message, /missing or malformed/);
+      assert.equal(r.message, 'It is not a Docent export, or its format stamp is damaged.');
     });
   }
 
@@ -180,7 +173,7 @@ describe('checkStampCompatibility — the stamp rule (session-format SF-13)', ()
 
   it('refuses another platform before judging the version', () => {
     const r = checkStampCompatibility(
-      { docent_format: { platform: 'desktop-windows', schema_version: '3.4.2' } },
+      { docent_format: { platform: 'desktop-windows', schema_version: '2.9.9' } },
       HERE,
     );
     assert.equal(r.reason, 'platform');
@@ -192,7 +185,7 @@ describe('checkStampCompatibility — the stamp rule (session-format SF-13)', ()
       HERE,
     );
     assert.equal(r.reason, 'platform');
-    assert.match(r.message, /different Docent platform \(desktop-windows/);
+    assert.match(r.message, /^It was made by the Docent desktop app for Windows/);
   });
 
   it('names another platform even when its stamp has no version', () => {
@@ -208,12 +201,25 @@ describe('checkStampCompatibility — the stamp rule (session-format SF-13)', ()
     assert.equal(r.reason, 'missing');
   });
 
-  it("matches only an identical stamp when the client's own version is not of the form", () => {
-    const own = { platform: 'extension', schema_version: '0.0.0-stub' };
-    const at = (schema_version) =>
-      checkStampCompatibility({ docent_format: { platform: 'extension', schema_version } }, own);
-    assert.equal(at('0.0.0-stub').compatible, true);
-    assert.equal(at('0.0.0').reason, 'version');
-    assert.equal(at('0.0.0').compatible, false);
+  it("throws when the client's own version is not of the form (the composer refuses one)", () => {
+    assert.throws(
+      () =>
+        checkStampCompatibility(
+          { docent_format: { platform: 'extension', schema_version: '3.4.2' } },
+          { platform: 'extension', schema_version: '0.0.0-stub' },
+        ),
+      /own schema_version/,
+    );
+  });
+
+  it('names an app it does not know without its internal key', () => {
+    const r = checkStampCompatibility(
+      { docent_format: { platform: 'desktop-linux', schema_version: '3.4.2' } },
+      HERE,
+    );
+    assert.equal(
+      r.message,
+      'It was made by another Docent app, not the Docent Chrome extension; open it there.',
+    );
   });
 });

@@ -710,7 +710,7 @@ describe('sync', () => {
       },
     ];
     const serverPayload = {
-      docent_format: { platform: 'stub', schema_version: '0.0.0-stub' },
+      docent_format: { platform: 'stub', schema_version: '0.0.0' },
       project: {
         project_id: SHARED,
         name: 'Server Version',
@@ -757,7 +757,7 @@ describe('sync', () => {
       },
     ];
     const serverPayload = {
-      docent_format: { platform: 'stub', schema_version: '0.0.0-stub' },
+      docent_format: { platform: 'stub', schema_version: '0.0.0' },
       project: {
         project_id: SERVER_NEW,
         name: 'New From Server',
@@ -932,7 +932,7 @@ describe('sync', () => {
       { project_id: SRV_META, name: 'Srv', last_modified: '2026-06-01T00:00:00.000Z' },
     ];
     const serverPayload = {
-      docent_format: { platform: 'stub', schema_version: '0.0.0-stub' },
+      docent_format: { platform: 'stub', schema_version: '0.0.0' },
       project: {
         project_id: SRV_META,
         name: 'Srv',
@@ -974,7 +974,7 @@ describe('sync', () => {
 
 describe('sync — pull stamp mismatch handling', () => {
   // The local client's stamp comes from STUB_SCHEMA: platform "stub",
-  // schema_version "0.0.0-stub". A pulled payload whose stamp differs is
+  // schema_version "0.0.0". A pulled payload whose stamp differs is
   // rejected per-project, reported in result.mismatched (not errors), and never
   // merged into local state.
   const LOCAL_ID = '0190a1b2-0000-7000-8000-0000000000c1';
@@ -993,7 +993,7 @@ describe('sync — pull stamp mismatch handling', () => {
 
   it('skips a project from a different platform and reports it in mismatched', async () => {
     mockPull({
-      docent_format: { platform: 'desktop-windows', schema_version: '0.0.0-stub' },
+      docent_format: { platform: 'desktop-windows', schema_version: '0.0.0' },
       project: { project_id: LOCAL_ID, name: 'Server', created_at: '2026-01-01T00:00:00.000Z' },
       recordings: [],
     });
@@ -1009,7 +1009,10 @@ describe('sync — pull stamp mismatch handling', () => {
     assert.equal(projects.length, 0, 'mismatched project is not merged');
     assert.equal(result.pulled.length, 0);
     assert.equal(result.mismatched.length, 1);
-    assert.match(result.mismatched[0].message, /different Docent platform/);
+    assert.match(
+      result.mismatched[0].message,
+      /: It was made by the Docent desktop app for Windows, /,
+    );
     assert.equal(result.errors.length, 0, 'a mismatch is not a generic error');
     assert.equal(result.halted, false);
   });
@@ -1050,12 +1053,15 @@ describe('sync — pull stamp mismatch handling', () => {
 
     assert.equal(projects.length, 0);
     assert.equal(result.mismatched.length, 1);
-    assert.match(result.mismatched[0].message, /missing or malformed/);
+    assert.match(
+      result.mismatched[0].message,
+      /: It is not a Docent export, or its format stamp is damaged\.$/,
+    );
   });
 
   it('accepts a project whose stamp matches the local client', async () => {
     mockPull({
-      docent_format: { platform: 'stub', schema_version: '0.0.0-stub' },
+      docent_format: { platform: 'stub', schema_version: '0.0.0' },
       project: { project_id: LOCAL_ID, name: 'Server', created_at: '2026-01-01T00:00:00.000Z' },
       recordings: [],
     });
@@ -1085,13 +1091,13 @@ describe('sync — pull stamp mismatch handling', () => {
       if (url.endsWith('/projects') && opts.method === 'GET') return makeResponse(200, manifest);
       if (url.endsWith(`/projects/${GOOD}`))
         return makeResponse(200, {
-          docent_format: { platform: 'stub', schema_version: '0.0.0-stub' },
+          docent_format: { platform: 'stub', schema_version: '0.0.0' },
           project: { project_id: GOOD, name: 'Good', created_at: '2026-01-01T00:00:00.000Z' },
           recordings: [],
         });
       if (url.endsWith(`/projects/${BAD}`))
         return makeResponse(200, {
-          docent_format: { platform: 'desktop-windows', schema_version: '0.0.0-stub' },
+          docent_format: { platform: 'desktop-windows', schema_version: '0.0.0' },
           project: { project_id: BAD, name: 'Bad', created_at: '2026-01-01T00:00:00.000Z' },
           recordings: [],
         });
@@ -1398,7 +1404,10 @@ describe('pullProjects — docent#429 the gates the projection keeps', () => {
       'each non-object body is its own compatibility skip',
     );
     for (const skipped of result.mismatched) {
-      assert.match(skipped.message, /missing or malformed docent_format stamp/);
+      assert.match(
+        skipped.message,
+        /: It is not a Docent export, or its format stamp is damaged\.$/,
+      );
     }
     assert.deepEqual(
       result.errors.map((e) => e.message),
@@ -1651,9 +1660,9 @@ for (const { key, fixture } of REGRESSION_429_PLATFORMS) {
     const CASES = [
       { n: 1, stamp: { platform: key, schema_version: own }, outcome: 'accepted' },
       { n: 2, stamp: frozen.docent_format, outcome: 'accepted' },
-      { n: 3, stamp: { platform: key, schema_version: `${major}.4.3` }, outcome: 'newer' },
-      { n: 4, stamp: { platform: key, schema_version: `${major}.5.0` }, outcome: 'newer' },
-      { n: 5, stamp: { platform: key, schema_version: `${major + 1}.0.0` }, outcome: 'newer' },
+      { n: 3, stamp: { platform: key, schema_version: `${major}.4.3` }, outcome: 'higher' },
+      { n: 4, stamp: { platform: key, schema_version: `${major}.5.0` }, outcome: 'higher' },
+      { n: 5, stamp: { platform: key, schema_version: `${major + 1}.0.0` }, outcome: 'higher' },
       {
         n: 6,
         stamp: { platform: key, schema_version: `${major - 1}.9.9` },
@@ -1679,10 +1688,13 @@ for (const { key, fixture } of REGRESSION_429_PLATFORMS) {
       for (const { n, outcome } of CASES.filter((c) => c.outcome !== 'accepted')) {
         assert.ok(skipped(n), `project ${n} (${outcome}) is a stamp mismatch`);
       }
-      assert.match(skipped(3).message, /is newer than this client's/);
-      assert.match(skipped(6).message, /from a lower major version/);
-      assert.match(skipped(7).message, /different Docent platform/);
-      assert.match(skipped(8).message, /missing or malformed/);
+      assert.match(skipped(3).message, /newer than this Docent's/);
+      assert.match(skipped(6).message, /an older major version/);
+      assert.match(skipped(7).message, /: It was made by the Docent .*; open it there\.$/);
+      assert.match(
+        skipped(8).message,
+        /: It is not a Docent export, or its format stamp is damaged\.$/,
+      );
       assert.equal(result.mismatched.length, 7);
       assert.equal(result.errors.length, 1, 'the schema-refused lower version is an error');
       assert.match(result.errors[0].message, /held_keys must be array/);

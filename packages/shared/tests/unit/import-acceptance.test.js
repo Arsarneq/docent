@@ -67,32 +67,40 @@ for (const { key, other, fixture } of PLATFORMS) {
       const r = check(stamped(`${major}.4.3`));
       assert.equal(r.accepted, false);
       assert.deepEqual(r.reasons, [
-        `schema version ${major}.4.3 is newer than this client's ${own} — update Docent`,
+        `It uses schema version ${major}.4.3, newer than this Docent's ${own}; update Docent.`,
       ]);
     });
 
     it('refuses a higher major', () => {
-      assert.match(check(stamped(`${major + 1}.0.0`)).reasons[0], /is newer than/);
+      assert.match(check(stamped(`${major + 1}.0.0`)).reasons[0], /newer than this Docent's/);
     });
 
-    it('refuses a lower major with the pinning reason', () => {
+    it('refuses a lower major with the older-release reason', () => {
       const r = check(stamped(`${major - 1}.9.9`));
       assert.equal(r.accepted, false);
-      assert.match(r.reasons[0], new RegExp(`open it in a Docent version of major ${major - 1}$`));
+      assert.deepEqual(r.reasons, [
+        `It uses schema version ${major - 1}.9.9, an older major version than this Docent's ${own}; ` +
+          `open it in a Docent release whose schema version is ${major - 1}.x.`,
+      ]);
     });
 
     it('refuses a file of the other platform', () => {
-      assert.match(check(stamped(own, other)).reasons[0], /different Docent platform/);
+      assert.match(
+        check(stamped(own, other)).reasons[0],
+        /^It was made by the Docent .*; open it there\.$/,
+      );
     });
 
     it('refuses a file with no stamp', () => {
       const { docent_format: _omit, ...stampless } = structuredClone(frozen);
-      assert.deepEqual(check(stampless).reasons, ['missing or malformed docent_format stamp']);
+      assert.deepEqual(check(stampless).reasons, [
+        'It is not a Docent export, or its format stamp is damaged.',
+      ]);
     });
 
     it('refuses a schema_version not of the version form', () => {
       assert.deepEqual(check(stamped(`${major}.4`)).reasons, [
-        'missing or malformed docent_format stamp',
+        'It is not a Docent export, or its format stamp is damaged.',
       ]);
     });
 

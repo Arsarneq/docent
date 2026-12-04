@@ -180,6 +180,23 @@
  *     keys it names as held and what moves the focus, and the worker keeps
  *     which of them an action in another frame may name, asking a frame for
  *     its last report before it names one of its keys; no new dependency.
+ *   - Raised to 891KB for import and the sync pull accepting a file of the
+ *     same schema major: measured 885,505 B (`node_modules` linked inside
+ *     the checkout); margin 26,879 B; growth since 859,045 B (the header's
+ *     recorded size): `shared/sync-client.js` +7,612 B (+3,295 B in this
+ *     change, +4,317 B before it), `shared/lib/validate-import.js` +4,716 B,
+ *     `shared/lib/format-stamp.js` +3,791 B, `sidepanel/panel.js` +3,405 B
+ *     (-58 B in this change, +3,463 B before it), `content/recorder.js`
+ *     +1,841 B, the generated validator +1,350 B, `shared/sync-conflict-ui.js`
+ *     +1,296 B, `content/recorder-logic.js` +676 B,
+ *     `shared/conflict-detector.js` +677 B, `sidepanel/adapter-chrome.js`
+ *     +505 B, `background/service-worker.js` +445 B, `lib/redaction-logic.js`
+ *     +113 B, `shared/sync-types.js` +48 B, `lib/held-keys-relay.js` -15 B
+ *     (each with no delta named for this change landed before it).
+ *     Deliberate: the shared stamp rule, which compares versions and words
+ *     each refusal for the person, and the import check both panels run; the
+ *     growth before this change landed inside the previous budget; no new
+ *     dependency.
  *
  * Requires `npm run sync-shared` to have been run first.
  */
@@ -230,7 +247,7 @@ function formatSize(bytes) {
 
 const extensionExcludes = ['node_modules', 'tests', '.git', 'coverage'];
 
-const JS_BUDGET_KB = 864;
+const JS_BUDGET_KB = 891;
 
 /** The headroom rule's figures for a measured size: the next budget and its margin. */
 function nextBudget(bytes) {

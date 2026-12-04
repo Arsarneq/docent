@@ -753,11 +753,9 @@ export async function pullProjects(serverUrl, apiKey, validator, localStamp) {
     // required one left out — still fails here.
     // The stamp rule has judged the version, so the validator checks it as this
     // client's own (session-format SF-13); the bounds measure the projection.
-    const { valid, errors: validationErrors } = validatePayload(
-      validator,
-      envelope,
-      localStamp ? { localStamp } : {},
-    );
+    const { valid, errors: validationErrors } = validatePayload(validator, envelope, {
+      localStamp,
+    });
     if (!valid) {
       errors.push(
         new SyncError(

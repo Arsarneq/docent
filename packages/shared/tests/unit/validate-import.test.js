@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 import {
   validatePayload,
   checkImportFile,
+  importFailureMessage,
   MAX_IMPORT_BYTES,
   MAX_IMPORT_DEPTH,
 } from '../../lib/validate-import.js';
@@ -182,17 +183,17 @@ describe("validatePayload — the stamp's version read as the client's own", () 
   });
 
   for (const [label, stamp, reason] of [
-    ['a higher version', { platform: 'extension', schema_version: '99.0.0' }, /is newer than/],
-    ['a lower major', { platform: 'extension', schema_version: '2.9.9' }, /lower major/],
+    ['a higher version', { platform: 'extension', schema_version: '99.0.0' }, /newer than/],
+    ['a lower major', { platform: 'extension', schema_version: '2.9.9' }, /older major/],
     [
       'another platform',
       { platform: 'desktop-windows', schema_version: '3.4.2' },
-      /different Docent platform/,
+      /^It was made by the Docent desktop app for Windows/,
     ],
     [
       'a malformed version',
       { platform: 'extension', schema_version: '3.4' },
-      /missing or malformed/,
+      /^It is not a Docent export/,
     ],
   ]) {
     it(`refuses ${label} by the stamp rule and never re-stamps it for the validator`, () => {
@@ -241,7 +242,7 @@ describe('checkImportFile — the stamp rule, then validation (session-format SF
     const r = checkImportFile(file('3.4.3'), { validator: validate, schema: SCHEMA });
     assert.equal(r.accepted, false);
     assert.deepEqual(r.reasons, [
-      "schema version 3.4.3 is newer than this client's 3.4.2 — update Docent",
+      "It uses schema version 3.4.3, newer than this Docent's 3.4.2; update Docent.",
     ]);
     assert.equal(validate.seen.length, 0);
   });
@@ -283,9 +284,37 @@ describe('checkImportFile — the stamp rule, then validation (session-format SF
     assert.match(r.warnings[0], /own stamp/);
   });
 
+  it("treats a client's own version not of the form as an unreadable own stamp", () => {
+    const validate = recordingValidator();
+    const given = file('3.1.0');
+    const r = checkImportFile(given, { validator: validate, schema: schemaAt('extension', '3.4') });
+    assert.equal(r.accepted, true);
+    assert.equal(validate.seen[0], given, 'the validator judges the stamp it was sent');
+    assert.equal(r.warnings.length, 1);
+    assert.match(r.warnings[0], /own stamp/);
+  });
+
+  it('refuses a file that is not an object as no Docent export', () => {
+    for (const data of [null, 42, 'text', [file('3.4.2')]]) {
+      const r = checkImportFile(data, { validator: passValidator, schema: SCHEMA });
+      assert.equal(r.accepted, false);
+      assert.deepEqual(r.reasons, ['It is not a Docent export, or its format stamp is damaged.']);
+    }
+  });
+
   it('imports unchecked, saying so twice, when neither the validator nor the stamp is available', () => {
     const r = checkImportFile(file('9.9.9'), { validator: null, schema: null });
     assert.equal(r.accepted, true);
     assert.equal(r.warnings.length, 2);
+  });
+});
+
+describe('importFailureMessage — the import refusal both panels show', () => {
+  it('puts the reasons under one headline, the first five only', () => {
+    const reasons = ['one', 'two', 'three', 'four', 'five', 'six'];
+    assert.equal(
+      importFailureMessage(reasons),
+      'Import failed: file does not match the Docent format.\n\none\ntwo\nthree\nfour\nfive',
+    );
   });
 });

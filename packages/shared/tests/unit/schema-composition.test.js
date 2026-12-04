@@ -67,11 +67,15 @@ describe("Schema composition: a leaf version is of the stamp rule's form", () =>
     assert.equal(schema.$defs.docent_format.properties.schema_version.const, '3.10.0');
   });
 
-  for (const version of ['3.1', '3.01.0', '3.1.0-rc.1', ' 3.1.0', '1000000000.0.0', 3]) {
-    it(`refuses to compose a leaf whose version is ${JSON.stringify(version)}`, () => {
-      assert.throws(() => compose([base, leafAt(version)]), /not MAJOR\.MINOR\.PATCH/);
-    });
-  }
+  it('refuses to compose a leaf whose version is not of the form', () => {
+    for (const version of ['3.1', '3.01.0', '3.1.0-rc.1', ' 3.1.0', '1000000000.0.0', 3]) {
+      assert.throws(
+        () => compose([base, leafAt(version)]),
+        /not MAJOR\.MINOR\.PATCH/,
+        `version ${JSON.stringify(version)}`,
+      );
+    }
+  });
 });
 
 describe('Schema composition: base is platform-agnostic', () => {

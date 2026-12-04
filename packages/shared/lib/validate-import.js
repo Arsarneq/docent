@@ -5,7 +5,7 @@
  * files and pulled sync payloads are untrusted input; before any of it is
  * written into stored state it must validate against the published platform
  * schema. What each caller hands in differs by design: an import validates the
- * file as it stands, while the sync pull path validates each payload's
+ * whole file, while the sync pull path validates each payload's
  * known-field projection — the transport layer where the sync protocol's
  * forward-compatibility rule is delivered (see packages/shared/sync-client.js).
  * The actual validator is generated (Ajv standalone, eval-free — see
@@ -34,7 +34,7 @@
  * See LICENSE in the project root for license information.
  */
 
-import { stampFromSchema, checkStampCompatibility } from './format-stamp.js';
+import { stampFromSchema, checkStampCompatibility, isSchemaVersion } from './format-stamp.js';
 
 /** Max serialized size of a single ingested payload (10MB). */
 export const MAX_IMPORT_BYTES = 10 * 1024 * 1024;
@@ -103,15 +103,17 @@ function formatAjvErrors(ajvErrors) {
 export function validatePayload(validator, data, opts = {}) {
   const { maxBytes = MAX_IMPORT_BYTES, maxDepth = MAX_IMPORT_DEPTH, localStamp } = opts;
 
-  if (data === null || typeof data !== 'object') {
-    return { valid: false, errors: ['payload is not an object'] };
-  }
-
   // The stamp rule judges the version before the validator sees the client's
-  // own in its place (session-format SF-13), so no stamp it refuses is re-stamped.
+  // own in its place (session-format SF-13), so no stamp it refuses is
+  // re-stamped. It runs first, so a value that is not an object is refused
+  // with its plain reason.
   if (localStamp) {
     const stamp = checkStampCompatibility(data, localStamp);
     if (!stamp.compatible) return { valid: false, errors: [stamp.message] };
+  }
+
+  if (data === null || typeof data !== 'object') {
+    return { valid: false, errors: ['payload is not an object'] };
   }
 
   // Cheap bounds before the full schema walk.
@@ -162,11 +164,12 @@ function withOwnVersion(data, localStamp) {
 
 /**
  * Import acceptance (session-format SF-13), the one implementation both
- * panels run: the stamp rule against the client's own stamp read off its
- * schema, then the bounds and the schema validation. Its two declared
- * exceptions: without the validator the stamp rule still runs and the rest
- * does not; without the client's own stamp the validator judges the file as it
- * stands, so only the platform's exact version passes. Each is a warning.
+ * panels run: validatePayload with the client's own stamp read off its schema,
+ * which runs the stamp rule, then the bounds and the schema validation. Its
+ * two declared exceptions, each a warning: without the validator only the
+ * stamp rule runs; without a readable own stamp (none on the schema, or a
+ * version not of the version form) the validator judges the file with the
+ * stamp it carries, so only the platform's exact version passes.
  *
  * @param {unknown} data - the parsed file (untrusted)
  * @param {object} deps
@@ -177,21 +180,50 @@ function withOwnVersion(data, localStamp) {
  */
 export function checkImportFile(data, { validator, schema, maxBytes }) {
   const warnings = [];
-  let localStamp = null;
-  try {
-    localStamp = stampFromSchema(schema);
-  } catch {
-    warnings.push('own stamp unavailable — the validator judges the file as it stands');
-  }
-  if (localStamp) {
-    const stamp = checkStampCompatibility(data, localStamp);
-    if (!stamp.compatible) return { accepted: false, reasons: [stamp.message], warnings };
+  const localStamp = readOwnStamp(schema);
+  if (!localStamp) {
+    warnings.push(
+      'own stamp unavailable — the validator judges the file with the stamp it carries',
+    );
   }
   if (!validator) {
     warnings.push('validator unavailable — the bounds and schema validation did not run');
-    return { accepted: true, reasons: [], warnings };
+    const stamp = localStamp ? checkStampCompatibility(data, localStamp) : { compatible: true };
+    return stamp.compatible
+      ? { accepted: true, reasons: [], warnings }
+      : { accepted: false, reasons: [stamp.message], warnings };
   }
   const opts = { ...(localStamp && { localStamp }), ...(maxBytes !== undefined && { maxBytes }) };
   const { valid, errors } = validatePayload(validator, data, opts);
   return { accepted: valid, reasons: valid ? [] : errors, warnings };
+}
+
+/**
+ * The client's own stamp read off its schema, or null when the schema carries
+ * none or its version is not of the version form.
+ *
+ * @param {object|null} schema
+ * @returns {{ platform: string, schema_version: string } | null}
+ */
+function readOwnStamp(schema) {
+  try {
+    const stamp = stampFromSchema(schema);
+    return isSchemaVersion(stamp.schema_version) ? stamp : null;
+  } catch {
+    return null;
+  }
+}
+
+/** How many refusal reasons the import message lists. */
+const SHOWN_REASONS = 5;
+
+/**
+ * The message both panels show when checkImportFile refuses a file: one
+ * headline, then the first reasons, one per line.
+ *
+ * @param {string[]} reasons - ImportCheck.reasons
+ * @returns {string}
+ */
+export function importFailureMessage(reasons) {
+  return `Import failed: file does not match the Docent format.\n\n${reasons.slice(0, SHOWN_REASONS).join('\n')}`;
 }

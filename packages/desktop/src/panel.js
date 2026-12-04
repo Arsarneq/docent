@@ -32,7 +32,7 @@ import {
   DispatchError,
 } from '../shared/dispatch-core.js';
 import { createDispatchCooldown } from '../shared/dispatch-cooldown.js';
-import { checkImportFile } from '../shared/lib/validate-import.js';
+import { checkImportFile, importFailureMessage } from '../shared/lib/validate-import.js';
 import { sync } from '../shared/sync-client.js';
 import { saveSyncState, loadSyncState, getSettings, setSettings } from '../shared/sync-store.js';
 import { testConnection, settingsFingerprint } from '../shared/connection-test.js';
@@ -830,9 +830,7 @@ async function handleImportData(exportData) {
   for (const warning of warnings) console.warn(`[Docent] Import check degraded: ${warning}`);
   if (!accepted) {
     console.warn('[Docent] Import rejected:', reasons);
-    alert(
-      `Import failed: file does not match the Docent format.\n\n${reasons.slice(0, 5).join('\n')}`,
-    );
+    alert(importFailureMessage(reasons));
     return;
   }
 
