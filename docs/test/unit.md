@@ -91,7 +91,7 @@ machinery under `scripts/`.
 | `decline-review.property.test.js` | Declining a Review keeps local, dismisses exactly that incoming version, pushes nothing, and advances no baseline. |
 | `declined-review-push.test.js` | A server change the person declined is never pushed over: later syncs send its pulled version, a project whose deletion waits for review or was declined is not pushed back, and a newer server version or a local edit is classified afresh. |
 | `delete-vs-change-conflict.property.test.js` | A Unit deleted on one side and changed on the other is deferred as a Conflict retaining the changed side, at both granularities; a project held in the baseline whose own fields hold no agreement counts as changed, so its deletion on one side is a Conflict too. |
-| `deletion-propagation.property.test.js` | A cycle never silently resurrects a deletion and never silently applies one; a recording deleted here leaves the server and does not come back on the next cycle. |
+| `deletion-propagation.property.test.js` | A cycle never silently resurrects a deletion and never silently applies one; a recording deleted here is pushed, and when that push succeeds it does not come back on the next cycle. |
 | `digest-unrecognized-fields.property.test.js` | The digest projection admits no unlisted field and invents no listed one. |
 | `dispatch-cooldown.test.js` | The post-send cooldown that guards a rapid resend, driven by an injectable clock. |
 | `dispatch-core.test.js` | Endpoint-URL validation, the send path's error and retry handling, and the payload builder's edge cases. |
@@ -112,7 +112,7 @@ machinery under `scripts/`.
 | `internal-failure-blocking.property.test.js` | An internal detection or resolution failure blocks the cycle and leaves the durable store exactly as it was. |
 | `item-type-routing-guard.property.test.js` | The routing guard rejects the other type's interface for a deferred item, without mutating any state. |
 | `lint-glob-quoting.test.js` | Every root `lint:*` script hands its arguments to the underlying tool in a form both shells deliver intact; the pre-push hook's ESLint and rustfmt calls are held to what `lint:js` and rustfmt read, and every tracked JavaScript file under `packages/` to `lint:js` or the ignores. |
-| `local-recording-deletion-push.test.js` | A recording deleted here as the project's only change is deleted on the server and does not come back on the next sync. |
+| `local-recording-deletion-push.test.js` | A recording deleted here is pushed even when it is the project's only change, and a project kept here after the server deleted it is pushed without it; when the push succeeds from an agreed state, it does not come back on the next sync. |
 | `lock-unlock-round-trip.property.test.js` | Closing a lock makes the recording eligible again on the very next cycle, and with it a server deletion of the project that holds it. |
 | `locked-project-deletion.test.js` | A server deletion of a project that holds a locked recording is neither applied nor offered, nor undone by a push, while the lock holds, whether or not the project changed here, and is classified again once the lock is gone; a server deletion of a project changed here is a conflict and the project is not pushed back, and keeping the local version brings it back on the next sync. |
 | `locked-recording-exclusion.property.test.js` | A locked recording is excluded from the inbound merge while every other Unit in the same cycle still reconciles. |

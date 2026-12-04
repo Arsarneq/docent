@@ -813,69 +813,57 @@ begins with a fresh pull, so a concurrent server change is re-detected rather th
 overwritten).
 
 **SP-13.** Because the server only offers a whole-project `PUT`, the client
-assembles each project's payload **per recording**, every recording present
-being either pushable or deferred-or-locked:
+assembles each project's payload **per recording**. "The pull" here is this
+cycle's pull: a project it did not return (one the user kept by resolving its
+server deletion) has no pulled version, and no older copy stands in for one.
 
-- A recording that is **pushable** — one of clean brand-new-local,
-  changed-local-outgoing, already-converged, or an auto-applied incoming version
-  — is sent at its **local** version, so the local edit reaches the server.
-- A recording that is **deferred** (a review, a conflict, or a pulled version
-  the user declined, [SP-18](#declining-a-review), with the local copy
-  unchanged) or **locked** is sent at its **pulled** version, **not** its
+| Recording                                                                                                                                           | Here | In the pull | The payload holds  |
+| --------------------------------------------------------------------------------------------------------------------------------------------------- | ---- | ----------- | ------------------ |
+| Pushable: clean brand-new-local, changed-local-outgoing, already-converged, or an auto-applied incoming version                                     | yes  | either      | its local version  |
+| Deferred (a review, a conflict, or a pulled version the user declined with the local copy unchanged, SP-18) or locked                               | yes  | yes         | its pulled version |
+| Locked, never agreed with the server, and with no stored conflict or review (new here)                                                              | yes  | no          | its local version  |
+| Deleted here, in a delete-vs-change conflict ([SP-11](#reconcile-phase))                                                                            | no   | yes         | its pulled version |
+| New on the server, its adoption here failed ([SP-19](#cycle-atomicity-and-halt-outcomes))                                                           | no   | yes         | its pulled version |
+| Deleted here outside a conflict                                                                                                                     | no   | yes         | left out           |
+| Deleted on the server and kept here: its deletion waits for review or was declined, it is in a conflict, or it is locked (SP-7) and in the baseline | yes  | no          | left out           |
+
+The reasons for the table:
+
+- A deferred or locked recording goes at its pulled version, not its
   un-reconciled local edits, so the whole-project write does not clobber a
-  server change the client has not adopted. The project-metadata unit is
-  treated the same way: a project-level deferral sends the pulled metadata.
-- A locked recording absent from the pull that was never agreed with the
-  server and has no stored conflict or review (one new here) is sent at its
-  local version.
+  server change the client has not adopted. A project-level deferral likewise
+  sends the pulled project metadata.
+- Omitting a recording reads to other clients as a deliberate deletion (the
+  data model has no recording-level tombstone), so **a push never drops a
+  recording the server holds, unless this client deleted it outside a
+  conflict**.
+- A recording with a stored conflict or review is kept, not new: the server
+  has held it.
+- An auto-applied server deletion is absent on both sides and is not sent.
 
-- **A push never drops a recording the server holds, unless this client
-  deleted it outside a conflict.** Omitting a recording would read to other
-  clients as a deliberate deletion (the data model has no recording-level
-  tombstone). A recording present in the pull and absent here is sent at its
-  pulled version, and sending it is not by itself something to write. This
-  covers:
-
-  - a recording deleted here in a delete-vs-change conflict
-    ([SP-11](#reconcile-phase)), until the person chooses;
-  - a recording new on the server whose adoption here failed
-    ([SP-19](#cycle-atomicity-and-halt-outcomes)), until a later cycle adopts
-    it.
-
-- A recording this client deleted outside a conflict is left out, and leaving
-  it out is something to write, so the deletion reaches the server even when it
-  is the project's only change. An auto-applied server deletion is absent on
-  both sides and is not re-sent.
-- **Every recording present here is emitted, but for one set:** the recordings
-  the server has already deleted, absent from the version just pulled, that
-  the client keeps because:
-
-  - its deletion waits for review or was declined (SP-18);
-  - it is in a conflict (SP-11); or
-  - it is locked (SP-7) and held in the baseline.
-
-  A recording with a stored conflict or review is held, not new: the server
-  held it when that conflict or review was recorded. Leaving such a recording
-  out is not by itself something to write.
-
-- A project the server deleted is not pushed in a cycle that classifies it as
-  absent on the server and does not apply the deletion. A project the user kept
-  by resolving its deletion is no longer classified that way, and is pushed as
-  local work (SP-16).
+A project the server deleted is not pushed in a cycle that classifies it as
+absent on the server and does not apply the deletion. A project the user kept
+by resolving its deletion is no longer classified that way, and is pushed as
+local work (SP-16).
 
 A project with **nothing to write** is skipped rather than re-sending an
-unchanged payload. "Nothing to write" is decided by **content**: a project is
-skipped when every assembled unit's wire-version is content-identical (by
-canonical digest) to that unit's pulled version, so the `PUT` would only
-re-send the server's own bytes. This covers, for example:
+unchanged payload: its payload holds exactly the pulled version's recordings,
+each content-identical (by canonical digest) to its pulled version, with the
+same project metadata, so the `PUT` would only re-send the server's own bytes.
+
+A project with no pulled version always has something to write. A recording
+left out because it was deleted here makes the payload differ, so that
+deletion is pushed even when it is the project's only change. Skipped projects
+include, for example:
 
 - a project auto-added from the server this cycle;
 - a fully converged project;
-- a project whose only change is a deferred unit, sent at its pulled version;
+- a project whose only change is a deferred unit, or a recording absent here
+  and sent at its pulled version;
 - a project whose only non-converged unit is a **locked** recording: its live
-  local edits are held back at its pulled version this cycle and reach
-  the server only on a later cycle, after the recording is unlocked and
-  reconciled (no authored work is lost).
+  local edits are held back at its pulled version this cycle and reach the
+  server only on a later cycle, after the recording is unlocked and reconciled
+  (no authored work is lost).
 
 Push reads only committed `recording.steps`; uncommitted captured actions live
 in a separate store and never enter the payload.

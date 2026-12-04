@@ -3,9 +3,9 @@
  * otherwise agreed with the server, is deleted on the server.
  *
  * A deletion here of a recording the server did not change is local work, and
- * leaving that recording out of the push is something to write (SP-13), even
- * when it is the project's only change. So the server no longer holds the
- * recording after the sync, and the next sync does not bring it back here.
+ * it is pushed even when it is the project's only change (SP-13). Here that
+ * push succeeds from a state agreed with the server, so the server no longer
+ * holds the recording and the next sync does not bring it back here.
  *
  * The same holds after the person keeps their version of a project another
  * client deleted on the server: the push writes the project as it is here,
