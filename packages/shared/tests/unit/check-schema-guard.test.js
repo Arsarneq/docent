@@ -325,9 +325,7 @@ describe('check-schema-guard: a difference the classifier does not place', () =>
     const c = schema();
     c.title = 'changed';
     assert.deepEqual(
-      run({ ...alphaChanged(c), entries: [entry({ until_major: 4 })] }).problems.filter(
-        (p) => !/expired/.test(p),
-      ),
+      run({ ...alphaChanged(c), entries: [entry({ until_major: 2 })] }).problems,
       [],
     );
   });

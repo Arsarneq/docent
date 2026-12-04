@@ -6,14 +6,17 @@
  * release pipeline writes) through the classifier the release versioning uses
  * (classify-schema-change.js), sets aside the differences that are an
  * annotation `description` and nothing else, and fails on every other
- * difference that no entry of the exception list covers. A difference the
- * classifier gives no reason for (a changed `$schema`, `$id` or `title`) fails
- * the same way, as one at the whole schema.
+ * difference that no entry of the exception list covers. What is left after
+ * every placed difference, every covered pointer and the annotation descriptions
+ * are set aside (a changed `$schema`, `$id` or `title`, the version, a repeated
+ * member of an allOf, anyOf or oneOf) fails as a difference at the whole schema.
  *
  * The exception list is `scripts/schema-change-exceptions.json`: dated entries,
  * each with the ruling it rests on and a JSON pointer prefix it covers. The
- * release run (auto-version-schemas.js) empties it with {@link pruneEntries},
- * except an entry with `until_major` whose platform has not reached that major.
+ * release run (auto-version-schemas.js, and bump-schema.js for a forced level)
+ * empties it with {@link pruneExceptionList}, except an entry with `until_major`
+ * whose platform has not reached that major; `until_major` must be the
+ * platform's released major plus one.
  * The guard refuses a malformed entry, one with no date or ruling, one that
  * covers no current difference and an `until_major` entry once its major is
  * released. A platform with no released schema, and a released schema with no
@@ -106,6 +109,20 @@ function stripAnnotations(node, pointer, onAnnotation) {
     }
   }
   return out;
+}
+
+/** Delete the node a pointer names from `tree`, where it is there. */
+function removeAt(tree, pointer) {
+  const parts = pointer
+    .split('/')
+    .slice(1)
+    .map((p) => p.replace(/~1/g, '/').replace(/~0/g, '~'));
+  let node = tree;
+  for (const part of parts.slice(0, -1)) {
+    if (node === null || typeof node !== 'object' || !(part in node)) return;
+    node = node[part];
+  }
+  if (node !== null && typeof node === 'object') delete node[parts.at(-1)];
 }
 
 /** A stable text of a stripped schema: sorted keys, and set-like arrays sorted. */
@@ -236,7 +253,7 @@ export function checkSchemaGuard({
   const majors = {};
   const unread = new Set(); // platforms whose schemas could not be compared
   const uncovered = (platform, pointer, text) => {
-    first ??= { platform, pointer };
+    first ??= { platform, pointer, major: majors[platform] ?? 0 };
     problems.push(`${platform}: ${pointer === '' ? '(whole schema)' : pointer} — ${text}`);
   };
 
@@ -246,7 +263,7 @@ export function checkSchemaGuard({
       const whole = own.filter((e) => e.covers === '');
       if (whole.length === 0) {
         unread.add(platform);
-        first ??= { platform, pointer: '' };
+        first ??= { platform, pointer: '', major: 0 };
         problems.push(
           `${platform}: no released schema (schemas/dist/${platform}.schema.json); a new platform is a schema change, and no whole-schema entry covers it.`,
         );
@@ -287,11 +304,23 @@ export function checkSchemaGuard({
       if (isDescriptionOnly(reason) && annotations.has(pointer)) counts.descriptionOnly += 1;
       else differences.push({ pointer, text: reason.message.slice(reason.path.length + 2) });
     }
-    if (differences.length === 0 && canonical(strippedReleased) !== canonical(strippedComposed)) {
-      differences.push({
-        pointer: '',
-        text: 'a difference that could not be placed: it is in an identity key such as $schema, $id or title, or in the version, which the classifier skips',
+    // What is left once every placed difference and every pointer an entry
+    // covers is set aside, and the annotation descriptions with it, is a
+    // difference the classifier gave no reason for: a changed $schema, $id or
+    // title, the version, a repeated member of an allOf, anyOf or oneOf.
+    const cuts = [...differences.map((d) => d.pointer), ...own.map((e) => e.covers)];
+    if (!cuts.includes('')) {
+      const left = [strippedReleased, strippedComposed].map((tree) => {
+        const copy = structuredClone(tree);
+        for (const cut of cuts) removeAt(copy, cut);
+        return canonical(copy);
       });
+      if (left[0] !== left[1]) {
+        differences.push({
+          pointer: '',
+          text: 'a difference that could not be placed to a pointer: it is in an identity key ($schema, $id, title), the version, a repeated member of an allOf, anyOf or oneOf, or another change the classifier gives no reason for',
+        });
+      }
     }
     for (const { pointer, text } of differences) {
       const hits = own.filter((e) => covered(e.covers, pointer));
@@ -316,6 +345,10 @@ export function checkSchemaGuard({
         problems.push(
           `${EXCEPTIONS_PATH}: the entry for ${entry.platform} (${entry.date}) expired: the released schema is major ${major} and the entry ran until major ${entry.until_major}. The version PR of that release removes it; remove it.`,
         );
+      } else if (entry.until_major !== major + 1) {
+        problems.push(
+          `${EXCEPTIONS_PATH}: the entry for ${entry.platform} has until_major ${entry.until_major}; it must be the released major plus one, ${major + 1}.`,
+        );
       }
       continue; // exempt from staleness while the released major is below it
     }
@@ -330,11 +363,22 @@ export function checkSchemaGuard({
 }
 
 /** The one closing paragraph of a failure: what to do, with an entry to fill in. */
-function advice({ platform, pointer }, today) {
+function advice({ platform, pointer, major }, today) {
+  const entry = `{ "platform": "${platform}", "date": "${today}", "ruling": "#<number>", "covers": ${JSON.stringify(pointer)}`;
+  if (pointer === '') {
+    return [
+      `This difference has no narrower pointer: a platform with no released schema, or a change the classifier cannot place. A whole-schema entry is the way, because nothing smaller names it. Add a dated entry to ${EXCEPTIONS_PATH} that names the issue or pull request where the change was agreed (open one first if there is none), ending with the next major so it cannot outlive the release:`,
+      '',
+      `  ${entry}, "until_major": ${major + 1} }`,
+      '',
+      'Do not edit schemas/dist/ (the release pipeline writes it).',
+      `More: ${DOCS}.`,
+    ].join('\n');
+  }
   return [
     `A schema may change only where the change was agreed. Add a dated entry to ${EXCEPTIONS_PATH} that names the issue or pull request where it was agreed (open one first if there is none), for example:`,
     '',
-    `  { "platform": "${platform}", "date": "${today}", "ruling": "#<number>", "covers": ${JSON.stringify(pointer)} }`,
+    `  ${entry} }`,
     '',
     'An entry on a parent pointer covers everything below it. Do not edit schemas/dist/ (the release pipeline writes it), and do not add a whole-schema entry ("covers": "") to get past this. The version PR of the release empties the list.',
     `More: ${DOCS}.`,
