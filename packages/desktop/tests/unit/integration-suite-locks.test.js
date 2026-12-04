@@ -4,8 +4,9 @@
  * The desktop integration suite's shared fixture states the shapes its specs
  * share; these locks hold the specs to reading them from there, the fixture's
  * prose homes to naming what it exports, the suite guide's configuration
- * sentence to the values the Playwright config sets, and the tree to the
- * encoding the reported titles rely on.
+ * sentence to the values the Playwright config sets, the tree to the
+ * encoding the reported titles rely on, and the coverage report to converting
+ * only through coverage-lcov.js.
  *
  * The walk is over TRACKED files only, so the dependencies and run artefacts
  * the integration directory holds after its own install never enter it.

@@ -5,9 +5,10 @@
  * The integration suite serves the built `packages/desktop/dist/` files, so the
  * offsets V8 reports index into the served text. The dist build rewrites each
  * `'../shared/` import to `'./shared/` (scripts/build-desktop-dist.js), which
- * makes the served text shorter than the `src/` file it is reported under. These
- * cases feed a known V8 range through the conversion and read where the report
- * puts it. Run `npm run dev:desktop` first: they read the built dist.
+ * makes the served text shorter than the `src/` file it is reported under. One
+ * case feeds a known V8 range through the conversion and reads where the report
+ * puts it; the other holds every tracked file to the same number of lines in
+ * dist as in src. Run `npm run dev:desktop` first: they read the built dist.
  *
  * This file is part of Docent.
  * Licensed under the GNU General Public License v3.0
