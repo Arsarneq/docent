@@ -10,6 +10,8 @@
  * its pulled version (SP-13): the server keeps it and the conflict is still
  * there on the next sync, until the person chooses. A recording deleted here
  * that the server did not change is local work, and is left out of that push.
+ * A recording new on the server whose adoption here failed (SP-19) is absent
+ * here too, and the same push carries it at its pulled version.
  *
  * The server here keeps what is pushed, so a push that leaves the recording out
  * deletes it on the server.
@@ -132,6 +134,11 @@ function serverRecordings() {
   return kept.get(PROJECT_ID).recordings.map((r) => [r.recording_id, r.name]);
 }
 
+/** The local copy of P the cycle returns. */
+function localProject(projects) {
+  return projects.find((p) => p.project_id === PROJECT_ID);
+}
+
 /** Deletes the held recording here and edits the other one. */
 function deleteHeldAndEditOther(projects) {
   const local = structuredClone(projects);
@@ -209,5 +216,66 @@ describe('a recording deleted here that the server did not change', () => {
       [[OTHER_ID, 'Other, edited here']],
       'the deletion reaches the server with the other edit',
     );
+  });
+});
+
+/**
+ * P agreed with the server without the held recording, in a store whose
+ * baseline write for P fails while `failing.on` is set (the failure the
+ * failed-add isolation suite uses).
+ */
+function storeThatFailsToAdopt(failing) {
+  const state = createEmptySyncState();
+  const agreed = structuredClone(PROJECT);
+  agreed.recordings = agreed.recordings.filter((r) => r.recording_id !== HELD_ID);
+  advanceBaseline(state, PROJECT_ID, agreed);
+  let saved = JSON.parse(JSON.stringify(state));
+  return {
+    async load() {
+      const loaded = JSON.parse(JSON.stringify(saved));
+      loaded.baselines = new Proxy(loaded.baselines, {
+        set(target, key, value) {
+          if (failing.on && key === PROJECT_ID) throw new Error('simulated storage failure');
+          target[key] = value;
+          return true;
+        },
+      });
+      return loaded;
+    },
+    async save(next) {
+      saved = JSON.parse(JSON.stringify(next));
+    },
+  };
+}
+
+// Regression: #924 — a push for other local work deleted a new server recording whose adoption here failed.
+describe('a recording new on the server whose adoption here failed', () => {
+  it('regression_924_a_push_for_other_local_work_keeps_it_on_the_server_until_it_is_adopted', async () => {
+    installServerWithAChangedRecording();
+    kept.set(PROJECT_ID, buildPayloadForProject(structuredClone(PROJECT), STUB_SCHEMA));
+    const failing = { on: true };
+    const store = storeThatFailsToAdopt(failing);
+    const local = structuredClone(PROJECT);
+    local.recordings = local.recordings.filter((r) => r.recording_id !== HELD_ID);
+    local.recordings[0].name = 'Other, edited here';
+    const first = await cycle([local], store);
+
+    assert.ok(
+      !localProject(first.projects).recordings.some((r) => r.recording_id === HELD_ID),
+      'first sync: the adoption failed, so it is not here',
+    );
+    const expected = [
+      [OTHER_ID, 'Other, edited here'],
+      [HELD_ID, 'Held'],
+    ];
+    assert.deepEqual(serverRecordings(), expected, 'first sync: the server keeps it');
+
+    failing.on = false;
+    const second = await cycle(first.projects, store);
+    assert.ok(
+      localProject(second.projects).recordings.some((r) => r.recording_id === HELD_ID),
+      'second sync: it is adopted here',
+    );
+    assert.deepEqual(serverRecordings(), expected, 'second sync: the server still holds it');
   });
 });

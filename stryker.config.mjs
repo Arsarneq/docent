@@ -21,6 +21,7 @@ export default {
       'packages/shared/tests/unit/held-recording-absent-here-push.test.js',
       'packages/shared/tests/unit/http-transport.test.js',
       'packages/shared/tests/unit/import-project.test.js',
+      'packages/shared/tests/unit/local-recording-deletion-push.test.js',
       'packages/shared/tests/unit/locked-project-deletion.test.js',
       'packages/shared/tests/unit/placement-contract.test.js',
       'packages/shared/tests/unit/regression.test.js',

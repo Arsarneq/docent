@@ -9,7 +9,10 @@
  * is open (SP-7). In each case the client keeps the recording locally. A unit
  * in an unresolved conflict or pending review is never pushed, and a locked
  * recording is never sent at its un-reconciled local edits (SP-13), so the
- * server still holds the project without that recording after the cycle.
+ * server still holds the project without that recording after the cycle. The
+ * same holds for a recording in a conflict that was never agreed with the
+ * server: the server held it when the conflict was recorded, so it is held, not
+ * new.
  *
  * The server here keeps what is pushed, so a push that carries the recording
  * puts it back.
@@ -332,5 +335,43 @@ describe('a recording the server deleted, in a project the server kept', () => {
       [KEPT_ID, DELETED_ID],
       'the new recording reaches the server',
     );
+  });
+});
+
+// Regression: #926 — a recording in a conflict that was never agreed with the server was pushed back after the server deleted it.
+describe('a recording in a conflict that was never agreed with the server', () => {
+  it('regression_926_is_not_pushed_back_after_another_client_deletes_it', async () => {
+    installServerWithoutTheDeletedRecording();
+    kept.clear();
+    // Two clients hold P under the same ids (the same export imported on both)
+    // and each changed the recording the server will delete.
+    const onA = structuredClone(PROJECT);
+    onA.recordings[1].name = 'A version';
+    const onB = structuredClone(PROJECT);
+    onB.recordings[1].name = 'B version';
+    const storeA = makeStore(createEmptySyncState());
+    const storeB = makeStore(createEmptySyncState());
+    const unitRef = `${PROJECT_ID}:${DELETED_ID}`;
+
+    let a = await cycle([onA], storeA);
+    const b = await cycle([onB], storeB);
+    assert.deepEqual(b.result.conflicts, [unitRef], 'the two versions are a conflict on B');
+
+    a = await cycle(a.projects, storeA);
+    const deletedOnA = structuredClone(a.projects);
+    deletedOnA[0].recordings = deletedOnA[0].recordings.filter(
+      (r) => r.recording_id !== DELETED_ID,
+    );
+    deletedOnA[0].recordings[0].name = 'Kept, edited on A';
+    await cycle(deletedOnA, storeA);
+    assert.deepEqual(serverRecordingIds(), [KEPT_ID], 'A deleted it on the server');
+
+    const later = await cycle(b.projects, storeB);
+    assert.ok(storeB.getState().conflicts[unitRef], 'its conflict still waits on B');
+    assert.ok(
+      localProject(later.projects).recordings.some((r) => r.recording_id === DELETED_ID),
+      'B keeps its version until the person decides',
+    );
+    assert.deepEqual(serverRecordingIds(), [KEPT_ID], 'the server keeps the deletion');
   });
 });

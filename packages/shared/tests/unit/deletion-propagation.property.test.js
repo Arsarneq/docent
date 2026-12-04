@@ -80,7 +80,9 @@ afterEach(() => {
 /**
  * Installs a mock `fetch` that serves a manifest plus per-project payloads keyed
  * by project_id:
- *   - PUT (push)        → 200 (the push phase always succeeds).
+ *   - PUT (push)        → 200 (the push phase always succeeds), and the pushed
+ *                         payload becomes the server's copy, so a later cycle
+ *                         pulls what this one pushed.
  *   - GET /projects     → the manifest array (the server-present projects only).
  *   - GET /projects/:id → the project's Full_Project_Payload.
  *
@@ -93,9 +95,12 @@ afterEach(() => {
 function installMockFetch(manifest, payloadById) {
   globalThis.fetch = async (url, options) => {
     const method = (options && options.method) || 'GET';
-    if (method === 'PUT') return makeResponse(200, { ok: true });
-    if (url.endsWith('/projects')) return makeResponse(200, manifest);
     const id = decodeURIComponent(url.split('/').pop());
+    if (method === 'PUT') {
+      payloadById.set(id, JSON.parse(options.body));
+      return makeResponse(200, { ok: true });
+    }
+    if (url.endsWith('/projects')) return makeResponse(200, manifest);
     const payload = payloadById.get(id);
     return payload ? makeResponse(200, payload) : makeResponse(404);
   };
@@ -487,6 +492,32 @@ describe('Deletions are never silently resurrected or silently applied', () => {
           }
           for (const keptId of keptIds) {
             assert.ok(baselineRecIds.has(keptId), `kept recording ${keptId} must stay in baseline`);
+          }
+        }
+
+        // The deletion reaches the server, so the next cycle does not bring it
+        // back: a resurrection shows only on the cycle after the push.
+        const next = await sync(
+          'https://srv.test',
+          null,
+          projects,
+          STUB_SCHEMA,
+          passValidator,
+          store,
+          makeLiveState(),
+        );
+        const nextById = new Map(next.projects.map((p) => [p.project_id, p]));
+        for (const { project_id, deletedIds } of expectations) {
+          const onServer = new Set(
+            payloadById.get(project_id).recordings.map((r) => r.recording_id),
+          );
+          const here = new Set(nextById.get(project_id).recordings.map((r) => r.recording_id));
+          for (const deletedId of deletedIds) {
+            assert.ok(
+              !onServer.has(deletedId),
+              `deleted recording ${deletedId} must leave the server`,
+            );
+            assert.ok(!here.has(deletedId), `deleted recording ${deletedId} must not come back`);
           }
         }
       }),
