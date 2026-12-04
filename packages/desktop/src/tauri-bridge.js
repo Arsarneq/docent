@@ -17,7 +17,7 @@
  *      into a self-contained `tauri-bridge.js`. Every other source file imports
  *      `invoke`/`listen` from here as a plain relative module, so the rest of the
  *      dist stays unbundled — keeping the per-file Playwright V8-coverage mapping
- *      (`tests/integration/coverage-fixture.js`) intact.
+ *      (`tests/integration/coverage-lcov.js`) intact.
  *
  *   2. **Tests need no rewrite.** The unit + integration suites inject a fake
  *      `window.__TAURI__`. This bridge PREFERS that injected global when present,
