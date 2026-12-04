@@ -1286,6 +1286,18 @@ describe('auditInventories — the coverage lists hold every loaded script (COV-
     assert.deepEqual(empty.unreadableLoads, []);
   });
 
+  it('refuses a content_scripts or sandbox.pages of the wrong shape instead of throwing', () => {
+    for (const extra of [
+      { content_scripts: {} },
+      { content_scripts: 'a.js' },
+      { sandbox: { pages: 'side.html' } },
+    ]) {
+      const result = ext({ 'packages/ext/manifest.json': manifestOf(extra) });
+      assert.equal(result.unreadableLoads.length, 1, JSON.stringify(extra));
+      assert.match(result.unreadableLoads[0], /as something other than an array/);
+    }
+  });
+
   it('refuses an invalid manifest, one without a worker, and one without a side panel', () => {
     const bad = ext({ 'packages/ext/manifest.json': '{ not json' });
     assert.match(bad.unreadableLoads.join('\n'), /is not valid JSON/);

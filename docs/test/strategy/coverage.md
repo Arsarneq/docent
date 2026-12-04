@@ -65,5 +65,5 @@ relative imports. A loaded script stays out of a list only through a reasoned
 exclusion in that registration (`TRACKED_LISTS` in the same script); the check
 holds each one, its reasons included, and the registration's synced `shared/`
 copies and computed `import()` calls the same way. It refuses a load form it does
-not read rather than passing it. A script chosen by a computed `import()` is
-unseen except where the registration states it.
+not read rather than passing it; only a computed `import()` can be stated in the
+registration, and the script it chooses stays unseen.

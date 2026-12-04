@@ -407,6 +407,15 @@ export const DOC_INVENTORIES = [
 ];
 
 /**
+ * Why a synced `shared/` copy is not a list entry or an `excluded` file: stated
+ * once here, held by the audit as each list's `syncedShared`.
+ */
+const SYNCED_SHARED = {
+  reason:
+    'a synced `shared/` copy is untracked (`packages/<package>/shared/**`, ignored by .github/codecov.yml), so no list entry can name one, and its source, `packages/shared/`, is reported by the unit layer',
+};
+
+/**
  * The hand-maintained coverage file lists. `root` is the directory each entry
  * is written relative to. A list whose entries are objects names the property
  * carrying the source path (`pathField`) and, where the entry also carries the
@@ -414,20 +423,17 @@ export const DOC_INVENTORIES = [
  * (`matchField`); a list of plain strings names neither.
  *
  * `loads` states where the suite's scripts start, read by {@link loadedScripts}:
- * `html` pages whose `<script src>` tags are roots, a `manifest` whose
- * `background.service_worker` and `side_panel.default_path` page are roots, and
- * `injectedBy` source files whose `files: [...]` literals name scripts the
- * suite injects (paths relative to the manifest's directory). `excluded` holds
- * the loaded files the list deliberately omits, each with the reason it stays
- * out. `syncedShared` states why the package's synced `shared/` copies are held
- * out, and `computedImports` the computed `import()` calls the walk cannot
- * follow (`path` and `count` per file); each needs a reason and is held live.
+ * `html` pages whose `<script src>` tags are roots, and a `manifest` whose
+ * script-bearing keys (worker, side panel, other pages, `background.scripts`,
+ * `content_scripts[].js`) are roots. The scripts any reached file injects are
+ * roots too; `injectedBy` names files that must inject at least one, so that
+ * read cannot pass finding nothing. `excluded` holds the loaded files the list
+ * deliberately omits, each with the reason it stays out; `syncedShared` the
+ * reason the package's synced `shared/` copies are held out (see
+ * {@link SYNCED_SHARED}); `computedImports` the computed `import()` calls the
+ * walk counts but cannot follow (`path` and `count` per file). Each carries a
+ * reason and is held live.
  */
-const SYNCED_SHARED = {
-  reason:
-    'a synced `shared/` copy is not a tracked file: the lists report an entry at its own package path, `packages/<package>/shared/**` is untracked and ignored by .github/codecov.yml, and the copies are byte-for-byte `packages/shared/`, whose coverage the unit layer reports',
-};
-
 export const TRACKED_LISTS = [
   {
     file: 'packages/desktop/tests/integration/coverage-fixture.js',
@@ -2370,6 +2376,14 @@ export function loadedScripts(list, { tracked, readFile }) {
       if (typeof m.side_panel?.default_path !== 'string')
         problems.push(`${where}: manifest ${loads.manifest} names no \`side_panel.default_path\``); // prettier-ignore
       else addHtml(inBase(m.side_panel.default_path));
+      const shaped = (key, value) => {
+        if (value === undefined) return [];
+        if (Array.isArray(value)) return value;
+        at(key, 'as something other than an array');
+        return [];
+      };
+      const contentScripts = shaped('content_scripts', m.content_scripts);
+      const sandboxPages = shaped('sandbox.pages', m.sandbox?.pages);
       const pages = [
         ['action.default_popup', m.action?.default_popup],
         ['browser_action.default_popup', m.browser_action?.default_popup],
@@ -2379,7 +2393,7 @@ export function loadedScripts(list, { tracked, readFile }) {
         ['devtools_page', m.devtools_page],
         ['background.page', m.background?.page],
         ...Object.entries(m.chrome_url_overrides ?? {}).map(([k, v]) => [`chrome_url_overrides.${k}`, v]), // prettier-ignore
-        ...(m.sandbox?.pages ?? []).map((v) => ['sandbox.pages', v]),
+        ...sandboxPages.map((v) => ['sandbox.pages', v]),
       ];
       for (const [key, value] of pages) {
         if (value === undefined) continue;
@@ -2388,16 +2402,13 @@ export function loadedScripts(list, { tracked, readFile }) {
       }
       const lists = [
         ['background.scripts', m.background?.scripts],
-        ...(m.content_scripts ?? []).map((c) => ['content_scripts[].js', c?.js]),
+        ...contentScripts.map((c) => ['content_scripts[].js', c?.js]),
       ];
       for (const [key, value] of lists) {
         if (value === undefined) continue;
         if (Array.isArray(value) && value.every((v) => typeof v === 'string'))
           value.forEach((v) => addRoot(inBase(v))); // prettier-ignore
         else at(key, 'as something other than an array of script paths');
-      }
-      if (!Array.isArray(m.content_scripts ?? []) || !Array.isArray(m.sandbox?.pages ?? [])) {
-        at('content_scripts or sandbox.pages', 'as something other than an array');
       }
       if (m.user_scripts !== undefined) at('user_scripts', 'which names scripts this derivation does not read'); // prettier-ignore
       const war = m.web_accessible_resources;
@@ -5003,16 +5014,22 @@ const PROBLEM_BLOCKS = {
   staleExclusion: {
     heading: (n) => `${n} coverage exclusion(s) are unreasoned, repeated, or excuse nothing`,
     fix:
-      `give each exclusion in TRACKED_LISTS (${SELF_PATH}) a stated reason, and remove one\n` +
-      `  whose file is listed already or is no longer loaded.`,
+      `give each exclusion, the synced \`shared/\` one and each computed-import entry in\n` +
+      `  TRACKED_LISTS (${SELF_PATH}) a stated reason, and remove an entry that is repeated,\n` +
+      `  whose file is listed already or is no longer loaded, or that the walk no longer needs.`,
   },
   unreadableLoads: {
     heading: (n) => `${n} load-set refusal(s): the scripts a suite loads could not be read`,
     fix:
-      `restore the shape the derivation reads — the \`loads\` sources each registered list\n` +
-      `  states (a page with script tags, a manifest naming a service worker and side panel,\n` +
-      `  an injecting source with a \`files: [...]\` literal), and relative imports that resolve\n` +
-      `  — or update ${SELF_PATH} to the new shape.`,
+      `by kind: a source or manifest key it cannot read, or an import that does not resolve —\n` +
+      `  restore the shape the derivation reads (script tags in a page, a manifest naming a\n` +
+      `  worker and side panel with script-bearing keys as path lists, relative imports that\n` +
+      `  resolve); a \`files:\` or \`js:\` injection that is not an array of string literals —\n` +
+      `  write it as one; a loader the derivation does not read (an offscreen document,\n` +
+      `  \`importScripts\`, a worker, a side-panel path) or an unread manifest key\n` +
+      `  (\`user_scripts\`, a non-empty \`web_accessible_resources\`) — load the script by a form\n` +
+      `  it reads, or extend ${SELF_PATH}; a computed \`import()\` — state its file, count and\n` +
+      `  reason in \`computedImports\` in TRACKED_LISTS.`,
   },
   suffixCollision: {
     heading: (n) => `${n} coverage list entr(ies) match a synced copy the suite also loads`,
