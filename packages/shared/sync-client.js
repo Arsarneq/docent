@@ -1000,8 +1000,9 @@ function baselineUnitCopy(baseline, recording_id) {
  * `heldBack` names the projects the server has deleted that this cycle keeps
  * locally without the person deciding: a project held whole by a lock, and a
  * project whose deletion meets a local change (a delete-vs-change conflict).
- * The push leaves them out, so the deletion stays on the server until it is
- * resolved or the lock is gone.
+ * The push leaves them out this cycle (sync-protocol SP-13). Once the lock is
+ * gone, the project is classified like any other, and none of those outcomes
+ * pushes it.
  *
  * @returns {{ mergedProjects: object[], review: import('./sync-types.js').UnitRef[], conflicts: import('./sync-types.js').UnitRef[], autoAppliedUpdates: import('./sync-types.js').UnitRef[], autoAppliedDeletions: import('./sync-types.js').UnitRef[], heldBack: Set<string> }}
  */
@@ -1152,8 +1153,8 @@ function applyAutomaticOutcomes(state, localProjects, pulledProjects, lockedReco
           // Excluded from the merge this cycle: a locked recording, or a whole
           // project that holds one and is absent on a side. No change is
           // applied or offered; the Unit becomes eligible next cycle once the
-          // lock is gone. A project the server deleted is held back from the
-          // push too.
+          // lock is gone. A project the server deleted is held back from this
+          // cycle's push (SP-13).
           if (recording_id == null && incoming == null) heldBack.add(project_id);
           break;
 
@@ -1299,7 +1300,7 @@ function applyAutomaticOutcomes(state, localProjects, pulledProjects, lockedReco
           upsertConflict(state, unitRef, localCopy, incomingCopy);
           conflicts.push(unitRef);
           // A project the server deleted, kept here while the conflict waits,
-          // is not pushed back (a deferred unit is never pushed).
+          // is not pushed back (SP-13's deletion rule).
           if (recording_id == null && incoming == null) heldBack.add(project_id);
           break;
         }

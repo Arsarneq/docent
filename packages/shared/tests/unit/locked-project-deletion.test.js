@@ -11,8 +11,8 @@
  * any other project.
  *
  * A server deletion of a project changed locally is a delete-vs-change
- * conflict (SP-11), and a deferred unit is never pushed (SP-13): the project is
- * kept locally and not pushed back while the conflict waits.
+ * conflict (SP-11), and the project kept while that conflict waits is not
+ * pushed (SP-13's deletion rule).
  *
  * The server here keeps what is pushed, so a push would bring the deleted
  * project back into its manifest.
