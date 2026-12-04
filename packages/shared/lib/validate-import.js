@@ -94,9 +94,10 @@ function formatAjvErrors(ajvErrors) {
  * @param {number} [opts.maxBytes=MAX_IMPORT_BYTES]
  * @param {number} [opts.maxDepth=MAX_IMPORT_DEPTH]
  * @param {{ platform: string, schema_version: string }} [opts.localStamp] - the
- *   client's own stamp, when the stamp rule has already passed the payload's:
- *   the validator then sees this version in place of the payload's, and every
- *   other field as sent. The bounds are measured on the payload as given.
+ *   client's own stamp: the stamp rule judges the payload's stamp against it
+ *   first, and a stamp it passes is shown to the validator with this version
+ *   in place of the payload's, every other field as sent. The bounds are
+ *   measured on the payload as given.
  * @returns {ValidationResult}
  */
 export function validatePayload(validator, data, opts = {}) {
@@ -104,6 +105,13 @@ export function validatePayload(validator, data, opts = {}) {
 
   if (data === null || typeof data !== 'object') {
     return { valid: false, errors: ['payload is not an object'] };
+  }
+
+  // The stamp rule judges the version before the validator sees the client's
+  // own in its place (session-format SF-13), so no stamp it refuses is re-stamped.
+  if (localStamp) {
+    const stamp = checkStampCompatibility(data, localStamp);
+    if (!stamp.compatible) return { valid: false, errors: [stamp.message] };
   }
 
   // Cheap bounds before the full schema walk.

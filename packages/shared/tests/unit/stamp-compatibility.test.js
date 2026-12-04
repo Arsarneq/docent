@@ -186,6 +186,28 @@ describe('checkStampCompatibility — the stamp rule (session-format SF-13)', ()
     assert.equal(r.reason, 'platform');
   });
 
+  it('names another platform even when its version is not of the form', () => {
+    const r = checkStampCompatibility(
+      { docent_format: { platform: 'desktop-windows', schema_version: '2.0' } },
+      HERE,
+    );
+    assert.equal(r.reason, 'platform');
+    assert.match(r.message, /different Docent platform \(desktop-windows/);
+  });
+
+  it('names another platform even when its stamp has no version', () => {
+    const r = checkStampCompatibility({ docent_format: { platform: 'desktop-windows' } }, HERE);
+    assert.equal(r.reason, 'platform');
+  });
+
+  it('calls a stamp malformed when its platform is not a string, whatever its version', () => {
+    const r = checkStampCompatibility(
+      { docent_format: { platform: 7, schema_version: '3.4.2' } },
+      HERE,
+    );
+    assert.equal(r.reason, 'missing');
+  });
+
   it("matches only an identical stamp when the client's own version is not of the form", () => {
     const own = { platform: 'extension', schema_version: '0.0.0-stub' };
     const at = (schema_version) =>

@@ -60,6 +60,18 @@ function parseVersion(version) {
 }
 
 /**
+ * Whether a value is a `schema_version` of the stamp rule's version form. The
+ * schema composer refuses a leaf version that is not, so a built client's own
+ * stamp is always one the rule can read.
+ *
+ * @param {unknown} version
+ * @returns {boolean}
+ */
+export function isSchemaVersion(version) {
+  return parseVersion(version) !== null;
+}
+
+/**
  * Compare two parsed versions by major, then minor, then patch.
  *
  * @param {[number, number, number]} a
@@ -102,8 +114,10 @@ function ownField(stamp, key) {
  *   - `older-major` — this platform, a lower major
  *   - `platform`    — another Docent platform
  *   - `missing`     — no stamp, or a `schema_version` not of the version form
- * The platform is judged before the version. A client's own version not of
- * the version form matches only an identical stamp (`version` otherwise).
+ * Where rows overlap, the platform decides first: a readable platform other
+ * than the client's is `platform` whatever the version, then a version not of
+ * the form is `missing`, then the comparison decides. A client's own version
+ * not of the form (a test stub's) takes {@link exactMatch}.
  *
  * @param {unknown} payload - the incoming payload (its `.docent_format` is read)
  * @param {{ platform: string, schema_version: string }} localStamp - from stampFromSchema(localSchema)
@@ -113,35 +127,17 @@ export function checkStampCompatibility(payload, localStamp) {
   const stamp = ownField(payload, 'docent_format');
   const platform = ownField(stamp, 'platform');
   const schemaVersion = ownField(stamp, 'schema_version');
-  const local = parseVersion(localStamp?.schema_version);
-  // The client's own version comes from its composed schema, where the release
-  // tooling sets it. One not of the version form (a test stub's) is compared as
-  // it stands, so nothing but an identical stamp passes.
-  const version = local ? parseVersion(schemaVersion) : schemaVersion;
-  if (typeof platform !== 'string' || typeof schemaVersion !== 'string' || !version) {
-    return {
-      compatible: false,
-      reason: 'missing',
-      message: 'missing or malformed docent_format stamp',
-    };
-  }
-  if (platform !== localStamp.platform) {
+  if (typeof platform === 'string' && platform !== localStamp.platform) {
     return {
       compatible: false,
       reason: 'platform',
       message: `from a different Docent platform (${platform}; this client is ${localStamp.platform})`,
     };
   }
-  if (!local) {
-    if (schemaVersion === localStamp.schema_version) {
-      return { compatible: true, reason: 'ok', message: null };
-    }
-    return {
-      compatible: false,
-      reason: 'version',
-      message: `schema version ${schemaVersion} does not match this client's ${localStamp.schema_version} — update Docent or pin the producing version`,
-    };
-  }
+  const local = parseVersion(localStamp.schema_version);
+  if (!local) return exactMatch(platform, schemaVersion, localStamp);
+  const version = parseVersion(schemaVersion);
+  if (typeof platform !== 'string' || !version) return MALFORMED;
   if (compareVersions(version, local) > 0) {
     return {
       compatible: false,
@@ -157,4 +153,34 @@ export function checkStampCompatibility(payload, localStamp) {
     };
   }
   return { compatible: true, reason: 'ok', message: null };
+}
+
+/** The `missing` outcome: no stamp, or a version not of the form. */
+const MALFORMED = Object.freeze({
+  compatible: false,
+  reason: 'missing',
+  message: 'missing or malformed docent_format stamp',
+});
+
+/**
+ * For a client whose own version is not of the version form, which only a test
+ * stub's is: the schema composer refuses such a version in a build (SF-13's
+ * form), so this path never runs in a built client. Only an identical stamp
+ * passes.
+ *
+ * @param {unknown} platform - the stamp's platform (already this client's, or not a string)
+ * @param {unknown} schemaVersion
+ * @param {{ platform: string, schema_version: string }} localStamp
+ * @returns {StampCheck}
+ */
+function exactMatch(platform, schemaVersion, localStamp) {
+  if (typeof platform !== 'string' || typeof schemaVersion !== 'string') return MALFORMED;
+  if (schemaVersion === localStamp.schema_version) {
+    return { compatible: true, reason: 'ok', message: null };
+  }
+  return {
+    compatible: false,
+    reason: 'version',
+    message: `schema version ${schemaVersion} does not match this client's ${localStamp.schema_version} — update Docent or pin the producing version`,
+  };
 }

@@ -171,8 +171,8 @@ describe("validatePayload — the stamp's version read as the client's own", () 
   it('measures the size bound on the payload as given, not on the re-stamped value', () => {
     // The given stamp is one character longer than the client's own, so the
     // given payload is one over the bound and the re-stamped one would fit.
-    const given = { ...LOWER, docent_format: { platform: 'extension', schema_version: '3.10.0' } };
-    const own = { platform: 'extension', schema_version: '3.4.2' };
+    const given = { ...LOWER, docent_format: { platform: 'extension', schema_version: '3.10.10' } };
+    const own = { platform: 'extension', schema_version: '3.11.0' };
     const maxBytes = JSON.stringify(given).length - 1;
     const validate = recordingValidator();
     const r = validatePayload(validate, given, { localStamp: own, maxBytes });
@@ -180,6 +180,30 @@ describe("validatePayload — the stamp's version read as the client's own", () 
     assert.match(r.errors[0], /exceeds/);
     assert.equal(validate.seen.length, 0);
   });
+
+  for (const [label, stamp, reason] of [
+    ['a higher version', { platform: 'extension', schema_version: '99.0.0' }, /is newer than/],
+    ['a lower major', { platform: 'extension', schema_version: '2.9.9' }, /lower major/],
+    [
+      'another platform',
+      { platform: 'desktop-windows', schema_version: '3.4.2' },
+      /different Docent platform/,
+    ],
+    [
+      'a malformed version',
+      { platform: 'extension', schema_version: '3.4' },
+      /missing or malformed/,
+    ],
+  ]) {
+    it(`refuses ${label} by the stamp rule and never re-stamps it for the validator`, () => {
+      const validate = recordingValidator();
+      const r = validatePayload(validate, { ...LOWER, docent_format: stamp }, { localStamp: OWN });
+      assert.equal(r.valid, false);
+      assert.equal(r.errors.length, 1);
+      assert.match(r.errors[0], reason);
+      assert.equal(validate.seen.length, 0);
+    });
+  }
 
   it('hands the payload over as it stands when no client stamp is given', () => {
     const validate = recordingValidator();
