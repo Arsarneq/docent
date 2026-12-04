@@ -1015,6 +1015,20 @@ async function persist() {
   await evaluateStoragePressure();
 }
 
+/**
+ * Take in a whole new project list, from a panel's PROJECTS_SET or a background
+ * sync cycle. Capture is on only while its recording exists: a list without it
+ * (a resolution or a sync that took in its deletion) stops capture.
+ */
+async function adoptProjects(next) {
+  projects = next;
+  if (!getActiveRecording()) await setRecording(false);
+  await persist();
+}
+
+/** The notice each open panel takes as its cue to look again at what it shows. */
+const SYNC_CYCLE_ENDED = 'SYNC_CYCLE_ENDED';
+
 async function setRecording(value) {
   // Update the in-memory capture mirror eagerly so the Auto-Sync scheduler sees
   // the new value immediately — in particular, a RECORDING_STOP must clear the
@@ -1242,10 +1256,11 @@ async function runAutoSyncCycle() {
     liveState,
   );
 
-  // Persist the merged projects into the SW's own state + storage, mirroring the
-  // panel's PROJECTS_SET. `sync()` already persisted the SyncState blob.
-  projects = mergedProjects;
-  await persist();
+  // Take the merged projects in by the same rule as the panel's PROJECTS_SET,
+  // then tell every open panel. `sync()` already persisted the SyncState blob.
+  await adoptProjects(mergedProjects);
+  // With no panel open there is no receiver and the send rejects; nothing waits on it.
+  chrome.runtime.sendMessage({ type: SYNC_CYCLE_ENDED }).catch(() => {});
 
   // an auth failure disables Auto-Sync and invalidates the
   // Connection_Test so the panel surfaces a needs-attention state and requires a
@@ -1390,11 +1405,7 @@ async function handle(msg) {
     }
 
     case 'PROJECTS_SET': {
-      projects = msg.projects;
-      // Capture is on only while its recording exists: a set without it (a
-      // resolution that accepted its deletion) stops capture.
-      if (!getActiveRecording()) await setRecording(false);
-      await persist();
+      await adoptProjects(msg.projects);
       return { ok: true };
     }
 

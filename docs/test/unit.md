@@ -148,7 +148,7 @@ machinery under `scripts/`.
 | `sync-baseline.test.js` | The baseline read and advance helpers, including the recoverable deep copy each advance records. |
 | `sync-capture-toggle.test.js` | Capture beginning while a cycle is in progress: the work in flight completes and no new work starts. |
 | `sync-client.test.js` | The shared sync client: its push, pull, and cycle functions against a stubbed `fetch`, and the payload builders and pull projection called directly — held to the composed schemas and to each other. |
-| `sync-conflict-ui.test.js` | The shared resolution-workflow renderer: each item's controls, the wrong-interface redirect, and the indicators that open it. |
+| `sync-conflict-ui.test.js` | The shared resolution-workflow renderer: each item's controls, the wrong-interface redirect, the indicators that open it, and the notices a sync that ends gives for what it removed or settled. |
 | `sync-interruption.test.js` | Interruption and concurrency edges: partial failures reported accurately, and no duplicated projects. |
 | `sync-large-payload.test.js` | Large projects round-trip through push and pull without truncation, corruption, or shape loss. |
 | `sync-scheduler.property.test.js` | The cooldown-debounced scheduler's invariants over arbitrary interleavings of triggers, settles, and restarts. |
@@ -198,8 +198,8 @@ half of the extension is documented in
 <!-- prettier-ignore -->
 | Test file | Covers |
 | --- | --- |
-| `adapter-chrome.test.js` | The Chrome adapter: settings, theme, recording mode, schema loading, the pending-count and action-event subscriptions, and send. |
-| `auto-sync-host.test.js` | The background sync host wired in the service worker: one shared cycle, run headless, with its state persisted for the panel, and a cycle requested by a stop the panel sends while capture is off. |
+| `adapter-chrome.test.js` | The Chrome adapter: settings, theme, recording mode, schema loading, the pending-count, action-event and background-sync-end subscriptions, and send. |
+| `auto-sync-host.test.js` | The background sync host wired in the service worker: one shared cycle, run headless, with its state persisted for the panel, a cycle requested by a stop the panel sends while capture is off, and a cycle that drops the active recording stopping capture and sending the panels its notice. |
 | `build-size.test.js` | Size tripwires over the extension bundle, per type and in total. |
 | `capture-timing.test.js` | The capture-timing constants' validity and relative ordering, and the recent-user-action decision they drive. |
 | `control-channel-host.test.js` | The local control channel's host, run against the shipped module with a fake socket: off by default, one code per turn-on, the export grant fixed at turn-on and the trace of each export, redialling and its cap, and every route that turns the channel off. |
