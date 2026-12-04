@@ -12,6 +12,7 @@ export default {
       'node --test',
       'packages/shared/tests/unit/connection-test.test.js',
       'packages/shared/tests/unit/contract.test.js',
+      'packages/shared/tests/unit/declined-review-push.test.js',
       'packages/shared/tests/unit/dispatch-core.test.js',
       'packages/shared/tests/unit/dispatch-payload.test.js',
       'packages/shared/tests/unit/failed-pull-not-a-deletion.test.js',

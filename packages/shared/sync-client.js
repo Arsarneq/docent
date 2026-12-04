@@ -178,7 +178,7 @@ function agreedOrPulledSource(state, project_id) {
  * each Unit, chooses which version goes on the wire:
  *
  *   - a recording that is DEFERRED (an active Review or Conflict for its
- *     `unitRef`) or LOCKED (open in the Recording_View) carries the version most
+ *     `unitRef`, or a pulled version the person declined this cycle) or LOCKED (open in the Recording_View) carries the version most
  *     recently agreed-or-pulled for it ({@link agreedOrPulledSource}), NOT its
  *     un-reconciled local edits — so the whole-project write cannot overwrite a
  *     concurrent server change this client has not reconciled. When
@@ -189,8 +189,9 @@ function agreedOrPulledSource(state, project_id) {
  *     local/merged version, so the local edit reaches the wire.
  *
  * The project metadata Unit is treated the same way: a project-level deferral
- * (a project-metadata Review/Conflict) sends the agreed-or-pulled metadata; an
- * unconflicted project sends its local metadata.
+ * (a project-metadata Review/Conflict, or a declined project-metadata change)
+ * sends the agreed-or-pulled metadata; an unconflicted project sends its local
+ * metadata.
  *
  * No recording present in the merged project is omitted: every recording
  * is emitted, only its VERSION is swapped for the deferred/locked ones. A
@@ -234,15 +235,19 @@ function agreedOrPulledSource(state, project_id) {
  *   SyncState (read-only): baselines, snapshots, reviews, and conflicts
  * @param {object} project - the reconciled (merged) project to assemble for
  * @param {Set<string>} lockedRecordingIds - the Locked_Recording set
+ * @param {Set<string>} [declined] - unitRefs whose pulled version this cycle is
+ *   one the person declined (sync-protocol SP-18): treated as deferred
  * @returns {{ projectMeta: object, recordings: import('./sync-types.js').RecordingCopy[], writeNeeded: boolean }}
  */
-function buildProjectPushAssembly(state, project, lockedRecordingIds) {
+function buildProjectPushAssembly(state, project, lockedRecordingIds, declined = new Set()) {
   const project_id = project.project_id;
   const locked = lockedRecordingIds instanceof Set ? lockedRecordingIds : new Set();
   const source = agreedOrPulledSource(state, project_id);
 
   const isDeferred = (unitRef) =>
-    Boolean(state?.reviews?.[unitRef]) || Boolean(state?.conflicts?.[unitRef]);
+    Boolean(state?.reviews?.[unitRef]) ||
+    Boolean(state?.conflicts?.[unitRef]) ||
+    declined.has(unitRef);
 
   // True once any unit's wire-version differs (by canonical digest) from the
   // server's agreed-or-pulled version of that same unit — i.e. the assembly is
@@ -1046,12 +1051,14 @@ function baselineUnitCopy(baseline, recording_id) {
  *   so the push leaves it out.
  *
  * `heldBack` names the projects the server has deleted that this cycle keeps
- * locally without the person deciding: a project held whole by a lock, and a
- * project whose deletion meets a local change (a delete-vs-change conflict).
- * The push leaves them out this cycle (sync-protocol SP-13). Once the lock is
- * gone, the project is classified like any other.
+ * locally: a project held whole by a lock, a project whose deletion meets a
+ * local change (a delete-vs-change conflict), and a project whose deletion
+ * waits for review or was declined. The push leaves them out this cycle
+ * (sync-protocol SP-13). Once the lock is gone, the project is classified like
+ * any other. `declined` names the units whose pulled version is one the person
+ * declined (SP-18); the push assembly treats them as deferred.
  *
- * @returns {{ mergedProjects: object[], review: import('./sync-types.js').UnitRef[], conflicts: import('./sync-types.js').UnitRef[], autoAppliedUpdates: import('./sync-types.js').UnitRef[], autoAppliedDeletions: import('./sync-types.js').UnitRef[], heldBack: Set<string>, unread: Set<string> }}
+ * @returns {{ mergedProjects: object[], review: import('./sync-types.js').UnitRef[], conflicts: import('./sync-types.js').UnitRef[], autoAppliedUpdates: import('./sync-types.js').UnitRef[], autoAppliedDeletions: import('./sync-types.js').UnitRef[], heldBack: Set<string>, unread: Set<string>, declined: Set<string> }}
  */
 function applyAutomaticOutcomes(
   state,
@@ -1071,6 +1078,9 @@ function applyAutomaticOutcomes(
   const heldBack = new Set();
   // Projects the pull did not read this cycle; left unclassified, never pushed.
   const unread = new Set();
+  // Units whose pulled version the person declined (SP-18): sent at that pulled
+  // version, never at the local one, while the dismissal stands.
+  const declined = new Set();
   const listedButUnread = new Set(pullCoverage.unread);
 
   // The ORCHESTRATOR reads the client-local reconciliation-policy settings here
@@ -1262,6 +1272,8 @@ function applyAutomaticOutcomes(
             // The user already declined this exact incoming version — keep local
             // unchanged and do not re-offer. A DIFFERENT incoming version
             // would not match the recorded digest and would be classified afresh.
+            // The push sends the declined version, never local over it (SP-13).
+            declined.add(unitRef);
             break;
           }
 
@@ -1312,7 +1324,8 @@ function applyAutomaticOutcomes(
           const deletionDigest = incomingDismissalDigest(null, recording_id);
           if (isDismissedIncoming(state, unitRef, deletionDigest)) {
             // The user already declined this server deletion — keep local and do
-            // not re-offer.
+            // not re-offer. A project kept this way is not pushed back (SP-13).
+            if (recording_id == null) heldBack.add(project_id);
             break;
           }
 
@@ -1345,6 +1358,8 @@ function applyAutomaticOutcomes(
             // represent a null version as "deleted".
             upsertReview(state, unitRef, null);
             review.push(unitRef);
+            // A project kept while its deletion waits is not pushed back (SP-13).
+            if (recording_id == null) heldBack.add(project_id);
           }
           break;
         }
@@ -1383,6 +1398,7 @@ function applyAutomaticOutcomes(
     autoAppliedDeletions,
     heldBack,
     unread,
+    declined,
   };
 }
 
@@ -1616,7 +1632,7 @@ export async function sync(serverUrl, apiKey, localProjects, schema, validator, 
       conflicts = outcome.conflicts;
       autoAppliedUpdates = outcome.autoAppliedUpdates;
       autoAppliedDeletions = outcome.autoAppliedDeletions;
-      const { heldBack, unread } = outcome;
+      const { heldBack, unread, declined } = outcome;
       // 3c. Persist ONLY on success. Reached only when detection completed
       // without a throw, so the store transitions atomically from its prior
       // state to the fully-reconciled state — never a partial write.
@@ -1643,7 +1659,7 @@ export async function sync(serverUrl, apiKey, localProjects, schema, validator, 
       const localProjectIds = new Set(localProjects.map((p) => p.project_id));
       projectsToPush = [];
       for (const project of mergedProjects) {
-        const assembly = buildProjectPushAssembly(state, project, lockedRecordingIds);
+        const assembly = buildProjectPushAssembly(state, project, lockedRecordingIds, declined);
         // Skip a project that was auto-added from the server (nothing local to
         // send) or whose assembly is a pure agreed-or-pulled re-send.
         if (!localProjectIds.has(project.project_id) || !assembly.writeNeeded) continue;

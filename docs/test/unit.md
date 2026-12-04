@@ -89,6 +89,7 @@ machinery under `scripts/`.
 | `contract.test.js` | Built payloads and export data validate against the platform schemas, which are the source of truth for the shapes. |
 | `corpus-compare.test.js` | The corpus comparator: normalization classes, action alignment, relaxations, baseline mechanics, the session walk over an already-parsed catalogue, and its exit-code contract. |
 | `decline-review.property.test.js` | Declining a Review keeps local, dismisses exactly that incoming version, pushes nothing, and advances no baseline. |
+| `declined-review-push.test.js` | A server change the person declined is never pushed over: later syncs send its pulled version, a project whose deletion waits for review or was declined is not pushed back, and a newer server version or a local edit is classified afresh. |
 | `delete-vs-change-conflict.property.test.js` | A Unit deleted on one side and changed on the other is deferred as a Conflict retaining the changed side, at both granularities; a project held in the baseline whose own fields hold no agreement counts as changed, so its deletion on one side is a Conflict too. |
 | `deletion-propagation.property.test.js` | A cycle never silently resurrects a deletion and never silently applies one. |
 | `digest-unrecognized-fields.property.test.js` | The digest projection admits no unlisted field and invents no listed one. |

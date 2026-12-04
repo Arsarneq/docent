@@ -814,21 +814,24 @@ being either pushable or deferred-or-locked:
 - A recording that is **pushable** — one of clean brand-new-local,
   changed-local-outgoing, already-converged, or an auto-applied incoming version
   — is sent at its **local** version, so the local edit reaches the server.
-- A recording that is **deferred** (review or conflict) or **locked** is sent at
-  the version most recently **agreed-or-pulled** for it (its snapshot version when
-  it was pulled this cycle, otherwise its baseline version) — **not** its
-  un-reconciled local edits. This keeps the whole-project write from clobbering a
-  concurrent server change the client has not reconciled.
+- A recording that is **deferred** (review or conflict), **declined** (its
+  pulled version is one the user declined, [SP-18](#declining-a-review), and its
+  local copy is unchanged) or **locked** is sent at the version most recently
+  **agreed-or-pulled** for it (its snapshot version when it was pulled this
+  cycle, otherwise its baseline version) — **not** its un-reconciled local edits.
+  This keeps the whole-project write from clobbering a concurrent server change
+  the client has not reconciled or has declined to adopt.
 - **No recording is ever omitted.** Every recording present in the project is
   emitted; only its _version_ is swapped for the deferred/locked ones. Omitting a
   recording would read to other clients as a deliberate deletion (the data model
   has no recording-level tombstone). The project-metadata unit is treated the same
-  way: a project-level deferral sends the agreed-or-pulled metadata.
+  way: a project-level deferral or decline sends the agreed-or-pulled metadata.
 - A propagated or auto-applied **deletion** is already absent from the assembled
   project, so it is correctly not re-sent — the deletion propagates rather than
   being resurrected. A project the server deleted that the client keeps because
-  a locked recording holds it (SP-7), or because its delete-vs-change conflict
-  waits (SP-11), is not pushed. When the lock goes, the hold ends and the
+  a locked recording holds it (SP-7), because its delete-vs-change conflict
+  waits (SP-11), or because its deletion waits for review or was declined
+  (SP-18), is not pushed. When the lock goes, the hold ends and the
   project is classified like any other.
 
 A project with **nothing to write** is skipped rather than re-sending an
@@ -837,8 +840,8 @@ skipped when every assembled unit's wire-version is content-identical (by
 canonical digest) to the server's agreed-or-pulled version of that unit, so the
 `PUT` would only re-send the server's own bytes. This covers, for example, a
 project auto-added from the server this cycle, a fully-converged project, a
-project whose only change is a deferred Review/Conflict (sent at the
-agreed-or-pulled version), and a project whose only non-converged unit is a
+project whose only change is a deferred Review/Conflict or a declined server
+change (sent at the agreed-or-pulled version), and a project whose only non-converged unit is a
 **locked** recording — its live local edits are held back at the
 agreed-or-pulled version this cycle and reach the server only on a later cycle,
 after the recording is unlocked and reconciled (no authored work is lost). Push
