@@ -114,6 +114,7 @@ const FIELDS = {
   up: ['scan'],
   chars: ['scan'],
   text: [],
+  layout: [],
 };
 
 // A mouse target, as README.md section Steps file gives it.
@@ -228,6 +229,21 @@ export function plan(steps) {
       const count = step.count ?? 1;
       if (count !== 1 && count !== 2) throw new Error(`${at}: count is 1 or 2`);
       events.push({ type: 'click', target, button, count, ...where });
+      return;
+    }
+    if ('layout' in step) {
+      const id = step.layout;
+      if (typeof id !== 'string' || !/^[0-9a-fA-F]{8}$/.test(id))
+        throw new Error(`${at}: layout takes a layout id of eight hex digits, such as "00000406"`);
+      if (!guard) throw new Error(`${at}: no window guard before this input`);
+      if (guard.any) throw new Error(`${at}: layout needs a guard that names a process or a title`);
+      events.push({ ...guard });
+      events.push({
+        type: 'layout',
+        id: id.toUpperCase(),
+        process: guard.process,
+        title: guard.title,
+      });
       return;
     }
     if ('scan' in step && typeof step.scan !== 'boolean')

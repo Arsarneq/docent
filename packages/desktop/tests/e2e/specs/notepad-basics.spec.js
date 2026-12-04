@@ -349,3 +349,69 @@ test('clicks, Unicode typing, a long repeat and the Format menu in Notepad expor
   );
   expect(fails).toEqual([]);
 });
+
+test('a dead key and AltGr on the Danish layout in Notepad export exactly those actions', async ({
+  app,
+  notepad,
+}, testInfo) => {
+  const { panel } = app;
+  await startRecording(panel, notepad, 'Layout');
+
+  // The runner's own layout is US. The driver's layout step gives Notepad's
+  // window the Danish layout for this one call and puts it back after it
+  // (driver README, Steps file). On it `oem_4` is the dead acute, AltGr with
+  // E gives the euro sign, and AltGr is the right Alt key, for which Windows
+  // also holds a left Ctrl.
+  const EDITOR = { click: { id: '15', control: 'Edit' } };
+  sendInput([
+    NOTEPAD,
+    { layout: '00000406' },
+    EDITOR,
+    { key: 'oem_4', scan: true },
+    { chars: 'e', scan: true },
+    { down: 'altgr', scan: true },
+    { key: 'e', scan: true },
+    { key: 'home', scan: true },
+    EDITOR,
+    { up: 'altgr', scan: true },
+    { down: 'ctrl', scan: true },
+    { down: 'altgr', scan: true },
+    { key: 'end', scan: true },
+    { up: 'altgr', scan: true },
+    { up: 'ctrl', scan: true },
+  ]);
+
+  const { doc, file, actions } = await commitAndExport(
+    app,
+    'Type an accented letter and the euro sign, and press keys and click with AltGr held',
+    testInfo,
+  );
+  expect(doc.project.name).toBe('Layout');
+
+  // The dead key and the letter after it enter one character, and AltGr with
+  // E another: both are text, one `type` of the field's value (DCP-9). A key
+  // or a click with AltGr held states `alt_graph`, and not the Ctrl and the
+  // Alt Windows holds for AltGr itself; a Ctrl of the person's own held with
+  // it is `ctrl` (session-format, Modifiers).
+  expect(actions).toHaveLength(5);
+  const [a1, a2, a3, a4, a5] = actions;
+  const ctxA = a1.context_id;
+  expect(Number.isInteger(ctxA)).toBe(true);
+  expectClick(a1, { name: 'Text Editor', tag: 'Edit', context: ctxA });
+  expectType(a2, 'é€', ctxA);
+  expectKey(a3, { key: 'Home', code: 'Home', on: ['alt_graph'], context: ctxA });
+  expect(a4.type).toBe('click');
+  expect(a4.element.name).toBe('Text Editor');
+  expectModifiers(a4, 'alt_graph');
+  expect(a4.held_keys).toEqual([]);
+  expect(a4.context_id).toBe(ctxA);
+  expectKey(a5, { key: 'End', code: 'End', on: ['ctrl', 'alt_graph'], context: ctxA });
+
+  // The schema and the sufficiency lint (SL-1): the start point is a stated
+  // gap for a recording that starts in a window already in front.
+  const { platform, findings } = lintFile(file);
+  expect(platform).toBe('desktop-windows');
+  console.log(`[lint] ${JSON.stringify(findings)}`);
+  expect(findings.some((f) => f.id === 'start-point' && f.class === 'gap')).toBe(true);
+  expect(findings.filter((f) => f.class === 'fail')).toEqual([]);
+});
