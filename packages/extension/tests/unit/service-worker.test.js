@@ -2092,4 +2092,55 @@ describe('SERVICE WORKER: messages from a panel that is not the last to open a p
       assert.deepEqual(asked, []);
     });
   });
+
+  // ── A drop's dragged element, where the shipped worker stores it ──
+  //
+  // The masking itself is the shared field-sensitivity util's, tested there;
+  // this case holds that the worker's append path applies it to a drop's
+  // dragged element (core CP-11).
+
+  describe('the dragged element of a drop', () => {
+    const frame = { id: 'test-extension', tab: { id: 7 }, frameId: 0 };
+
+    beforeEach(() => {
+      workerOnMessage({ type: 'FRAME_READY' }, frame, () => {});
+      workerStorage.pendingActions = [];
+    });
+
+    // Regression: no issue. A drop's dragged element is judged on its own; a
+    // flagged one is stored masked.
+    it('regression_noissue_a_flagged_dragged_element_is_masked_where_the_drop_is_stored', async () => {
+      const target = { tag: 'DIV', id: 'bin', text: 'Drop here', selector: '#bin' };
+      const dragged = {
+        tag: 'SPAN',
+        id: 'api_key',
+        text: 'sk-live-0123456789',
+        selector: '#api_key',
+        locators: [{ strategy: 'text', value: 'sk-live-0123456789' }],
+      };
+      const action = {
+        type: 'drop',
+        timestamp: Date.now(),
+        element: { ...target },
+        source_element: dragged,
+        x: 10,
+        y: 20,
+        capture_mode: 'dom',
+      };
+      await new Promise((resolve) =>
+        workerOnMessage({ type: 'APPEND_ACTION', action }, frame, resolve),
+      );
+
+      assert.equal(workerStorage.pendingActions.length, 1);
+      const stored = workerStorage.pendingActions[0];
+      assert.equal(stored.type, 'drop');
+      assert.equal(stored.source_element.text, null);
+      assert.equal(stored.source_element.redacted, true);
+      assert.deepEqual(stored.source_element.locators, [
+        { strategy: 'text', value: SENSITIVE_MASK, masked: true },
+      ]);
+      // The element dropped on keeps its own judgment.
+      assert.deepEqual(stored.element, target);
+    });
+  });
 });

@@ -226,7 +226,7 @@
         },
         "value": {
           "type": "string",
-          "description": "The entered value, whole. Sensitive values are masked at capture — passwords, fields whose autocomplete value carries a payment, password or one-time-code token, and fields whose name/id matches the shared financial/secret/SSN pattern or names a card's expiry or a one-time code — and the element is flagged redacted."
+          "description": "The entered value, whole. Masked at capture when the element is flagged redacted."
         },
         "context_id": {
           "$ref": "#/$defs/context_id"
@@ -403,7 +403,7 @@
               "type": "null"
             }
           ],
-          "description": "The dragged element. Null when no drag start was observed for it: a drag begun before recording, or one whose start the capturing side did not observe."
+          "description": "The dragged element. Null when no drag start was observed for it: a drag begun before recording, or one whose start the capturing side did not observe. Judged on its own: a sensitive dragged element is masked and flagged redacted as an action's element is."
         },
         "context_id": {
           "$ref": "#/$defs/context_id"
@@ -608,7 +608,7 @@
         },
         "text": {
           "type": ["string", "null"],
-          "description": "Visible text, cut at 100 characters; the session-format document states each platform's source and cut. Never text a person entered: a field's entered value is the type or select action's value; the session-format document states, per platform, which elements therefore carry null. Null for sensitive fields (password fields, and fields the shared sensitivity detection recognises) or when empty."
+          "description": "Visible text, cut at 100 characters; the session-format document states each platform's source and cut. Never text a person entered: a field's entered value is the type or select action's value; the session-format document states, per platform, which elements therefore carry null. Null when empty, and on an element flagged redacted."
         },
         "text_truncated": {
           "const": true,
@@ -625,7 +625,7 @@
         },
         "redacted": {
           "type": "boolean",
-          "description": "True when the captured value and/or text was redacted because the field was sensitive (a password, payment, or other PII field). Absent when nothing was redacted."
+          "description": "True when the element is sensitive: a password field, an element whose autocomplete value carries a payment, password or one-time-code token, or an element whose name or id matches the shared financial, tax-id, SSN, password-name or secret pattern, or names a card's number, security code or expiry, or a one-time code. Its text is then null, and the action's value, where it has one, is masked. Absent otherwise."
         },
         "locators": {
           "type": "array",

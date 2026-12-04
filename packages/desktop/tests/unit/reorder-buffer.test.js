@@ -233,7 +233,7 @@ describe('Ordered insertion unit tests', () => {
 // natively; this covers cc/ssn/secret fields named in the accessibility tree and
 // sets the `redacted` marker (single-sourced with the extension).
 
-describe('_insertOrdered redacts sensitive field values', () => {
+describe('_insertOrdered redacts sensitive elements', () => {
   beforeEach(() => {
     resetReorderState();
     adapter.clearPendingActions();
@@ -260,6 +260,40 @@ describe('_insertOrdered redacts sensitive field values', () => {
       value: SENSITIVE_MASK, // Rust already masked the value
     });
     assert.equal(adapter.getPendingActions()[0].element.redacted, true);
+  });
+
+  // The masking itself is the shared field-sensitivity util's, tested there;
+  // this case holds that ordered insertion applies it to a drop's dragged
+  // element (core CP-11). Regression: no issue. A drop's dragged element is
+  // judged on its own; a flagged one is stored masked.
+  it('regression_noissue_a_flagged_dragged_element_is_masked_where_the_drop_is_stored', () => {
+    const target = { tag: 'List', name: 'Done', selector: 'Window > List:Done', text: 'Done' };
+    insertOrdered({
+      type: 'drop',
+      timestamp: 1,
+      sequence_id: 1,
+      x: 10,
+      y: 20,
+      modifiers: { ctrl: false, shift: false, alt: false, meta: false },
+      held_keys: [],
+      element: { ...target },
+      source_element: {
+        tag: 'Text',
+        id: 'apiKeyLabel',
+        name: 'API secret',
+        selector: 'Window > Text:API secret',
+        text: 'sk-live-0123456789',
+      },
+      context_id: 7,
+      capture_mode: 'accessibility',
+    });
+    const actions = adapter.getPendingActions();
+    assert.equal(actions.length, 1);
+    assert.equal(actions[0].type, 'drop');
+    assert.equal(actions[0].source_element.text, null);
+    assert.equal(actions[0].source_element.redacted, true);
+    // The element dropped on keeps its own judgment.
+    assert.deepEqual(actions[0].element, target);
   });
 
   // A `key` names the character it carries, so on a sensitive field a

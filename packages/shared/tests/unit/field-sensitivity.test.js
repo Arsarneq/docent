@@ -11,7 +11,12 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { isSensitiveField, redactUrl, SENSITIVE_MASK } from '../../lib/field-sensitivity.js';
+import {
+  isSensitiveField,
+  maskSensitiveElements,
+  redactUrl,
+  SENSITIVE_MASK,
+} from '../../lib/field-sensitivity.js';
 
 describe('isSensitiveField — masks on strong signals', () => {
   it('password type is sensitive', () => {
@@ -738,5 +743,131 @@ describe('redactUrl — masks sensitive query params, preserves the rest', () =>
     // The mask is URL-encoded in the query string; the raw token is gone.
     assert.ok(!out.includes('abc'));
     assert.ok(out.includes(encodeURIComponent(SENSITIVE_MASK)) || out.includes(SENSITIVE_MASK));
+  });
+});
+
+// The masking both platforms' storage chokepoints apply (core CP-11): every
+// element description of an action is judged on its own, the action's element
+// and a drop's dragged element alike.
+describe('maskSensitiveElements — each element of an action is judged on its own', () => {
+  const plain = () => ({
+    tag: 'DIV',
+    id: 'bin',
+    name: null,
+    type: null,
+    text: 'Drop here',
+    selector: '#bin',
+    locators: [
+      { strategy: 'id', value: 'bin' },
+      { strategy: 'text', value: 'Drop here' },
+    ],
+  });
+  // Flagged by its id, its secret shown as its text.
+  const secret = () => ({
+    tag: 'SPAN',
+    id: 'api_key',
+    name: null,
+    type: null,
+    text: 'sk-live-0123456789',
+    selector: '#api_key',
+    locators: [
+      { strategy: 'id', value: 'api_key' },
+      { strategy: 'text', value: 'sk-live-0123456789', match_count: 1, match_index: 0 },
+    ],
+  });
+  const maskedSecret = () => ({
+    ...secret(),
+    text: null,
+    redacted: true,
+    locators: [
+      { strategy: 'id', value: 'api_key' },
+      { strategy: 'text', value: SENSITIVE_MASK, masked: true, match_count: 1, match_index: 0 },
+    ],
+  });
+  const drop = (element, sourceElement) => ({
+    type: 'drop',
+    element,
+    source_element: sourceElement,
+  });
+
+  it('masks a flagged element and the value the action carries', () => {
+    const out = maskSensitiveElements({
+      type: 'type',
+      element: secret(),
+      value: 'sk-live-0123456789',
+    });
+    assert.deepEqual(out, { type: 'type', element: maskedSecret(), value: SENSITIVE_MASK });
+  });
+
+  it('masks a flagged element that is no field', () => {
+    const button = { ...secret(), tag: 'BUTTON', type: 'button' };
+    const out = maskSensitiveElements({ type: 'click', element: button });
+    assert.deepEqual(out.element, { ...maskedSecret(), tag: 'BUTTON', type: 'button' });
+  });
+
+  it('leaves an element the detection does not flag as described', () => {
+    const out = maskSensitiveElements({ type: 'type', element: plain(), value: 'kept' });
+    assert.deepEqual(out, { type: 'type', element: plain(), value: 'kept' });
+  });
+
+  it('leaves an element already flagged redacted, and the value beside it, as they are', () => {
+    const field = { tag: 'INPUT', id: 'pw', type: 'password', text: null, redacted: true };
+    const out = maskSensitiveElements({ type: 'type', element: { ...field }, value: 'as sent' });
+    assert.deepEqual(out, { type: 'type', element: field, value: 'as sent' });
+  });
+
+  it("masks a drop's flagged dragged element and keeps the drop target's own judgment", () => {
+    const out = maskSensitiveElements(drop(plain(), secret()));
+    assert.deepEqual(out, drop(plain(), maskedSecret()));
+  });
+
+  it("masks a drop's flagged target and keeps the dragged element's own judgment", () => {
+    const out = maskSensitiveElements(drop(secret(), plain()));
+    assert.deepEqual(out, drop(maskedSecret(), plain()));
+  });
+
+  it("drops the length marks of a masked element's text, the dragged element's too", () => {
+    const cut = () => ({ ...secret(), text_truncated: true, text_original_length: 4096 });
+    const out = maskSensitiveElements(drop(cut(), cut()));
+    assert.deepEqual(out, drop(maskedSecret(), maskedSecret()));
+  });
+
+  it('flags a dragged password field redacted', () => {
+    const field = { tag: 'Edit', name: 'pw', type: 'password', text: null };
+    const out = maskSensitiveElements(drop(plain(), field));
+    assert.deepEqual(out.source_element, { ...field, redacted: true });
+  });
+
+  it('keeps a drop with no dragged element, and an action with no element, as they are', () => {
+    assert.deepEqual(maskSensitiveElements(drop(plain(), null)), drop(plain(), null));
+    assert.deepEqual(maskSensitiveElements({ type: 'navigate', url: 'u' }), {
+      type: 'navigate',
+      url: 'u',
+    });
+    assert.equal(maskSensitiveElements(null), null);
+  });
+
+  it('masks each element in place and returns the same action', () => {
+    const action = drop(secret(), secret());
+    assert.equal(maskSensitiveElements(action), action);
+    assert.deepEqual(action, drop(maskedSecret(), maskedSecret()));
+  });
+
+  it("masks a dragged element's role_name by its own text, and leaves one named by a label", () => {
+    const roleName = (name_from) => ({
+      strategy: 'role_name',
+      role: 'button',
+      role_source: 'implicit',
+      name: 'sk-live-0123456789',
+      name_from,
+      match_count: 1,
+      match_index: 0,
+    });
+    const source = { ...secret(), locators: [roleName('content'), roleName('aria-label')] };
+    const out = maskSensitiveElements(drop(plain(), source));
+    assert.deepEqual(out.source_element.locators, [
+      { ...roleName('content'), name: SENSITIVE_MASK, masked: true },
+      roleName('aria-label'),
+    ]);
   });
 });

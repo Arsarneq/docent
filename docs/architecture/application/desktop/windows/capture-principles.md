@@ -527,7 +527,7 @@ the middle button's, and the proxy reads only left clicks.
 
 ## Sensitive-value redaction
 
-**DCP-11.** The desktop masks sensitive values as [core CP-11](../../../../architecture/system/capture-principles.md#sensitive-values) rules. That clause holds the classes, the shared detection and the redaction shape. This clause states what is this platform's own. Tokened-URL redaction is extension-only, since the desktop app has no captured URLs.
+**DCP-11.** The desktop masks sensitive values as [core CP-11](../../../../architecture/system/capture-principles.md#sensitive-values) rules. That clause holds which elements are masked and how, and the session format's [`redacted`](../../../../technical/session-format.md#element) field lists the signals the shared detection reads. This clause states what is this platform's own. Tokened-URL redaction is extension-only, since the desktop app has no captured URLs.
 
 The native capture layer masks password fields directly from the UIA `IsPassword` property, read by the type of its answer. The property has exactly these three readings:
 
@@ -547,7 +547,7 @@ A password field's own value-change event can carry a value: measured in Chrome 
 
 A key whose description reads as a password field, or one that types no text into the field, ends the field's watch (DCP-18), so no value an event carries after it is taken. The person types `abc` into a password field, and the file holds the field's masked `type`, and no action and no log holds `abc`.
 
-The other sensitive values (the classes CP-11 names, recognized from the accessibility name or automation id) are masked at the **adapter chokepoint**, which processes each action's `element` and its `value` before the action enters the pending list.
+Every other element the shared detection flags, read from its accessibility name or automation id, is masked at the **adapter chokepoint**, a `drop`'s dragged element as well as the element acted on, as core CP-11 states.
 
 No key name carries a character typed into a sensitive field. Exactly these three rules hold it:
 

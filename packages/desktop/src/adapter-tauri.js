@@ -56,7 +56,7 @@
 
 import { validateEndpointUrl as _validateEndpointUrl } from '../shared/dispatch-core.js';
 import { setHttpTransport } from '../shared/lib/http-transport.js';
-import { isSensitiveField, SENSITIVE_MASK } from '../shared/lib/field-sensitivity.js';
+import { maskSensitiveElements, SENSITIVE_MASK } from '../shared/lib/field-sensitivity.js';
 import { invoke, listen } from './tauri-bridge.js';
 import { loadErrorText } from './persistence.js';
 
@@ -173,11 +173,13 @@ function _resetReorderState() {
 
 // Sensitive-data redaction at the desktop storage chokepoint. The Rust
 // capture layer masks passwords (native UIA `IsPassword` signal); this catches
-// the rest with the SHARED field-sensitivity util — a cc/ssn/secret field named
-// in the accessibility tree — before the action enters the pending list (and so
-// the stored/exported recording). `isSensitiveField` also matches the
-// password element_type, so this is also where the desktop `redacted` marker is
-// set, keeping the marker single-sourced with the extension. Mutates in place.
+// the rest with the SHARED field-sensitivity util, `maskSensitiveElements`,
+// which judges each element description of the action on its own (the
+// action's element and a `drop`'s dragged element) before the action enters
+// the pending list, and so the stored and exported recording.
+// `isSensitiveField` also matches the password element_type, so this is also
+// where the desktop `redacted` marker is set, keeping the marker
+// single-sourced with the extension. Mutates in place.
 //
 // `element.locators` passes through UNTOUCHED by design: every desktop locator
 // strategy is identity-derived (ids, control types, labels, tree paths — the
@@ -185,18 +187,10 @@ function _resetReorderState() {
 // `action.value` and is masked here. `element.text` never holds the typed
 // value, but a read-only value or a name shown there can still be sensitive,
 // so it is nulled too. Masking a label would both destroy the locator and mask
-// a non-secret — redaction stays conservative.
+// a non-secret — redaction stays conservative. The shared masking changes only
+// the value-derived strategy, which no desktop locator uses.
 function _redactSensitive(action) {
-  const el = action && action.element;
-  if (el && typeof el === 'object' && !el.redacted && isSensitiveField(el)) {
-    if (typeof action.value === 'string') action.value = SENSITIVE_MASK;
-    // The length of a masked text is no part of the file.
-    delete el.text_truncated;
-    delete el.text_original_length;
-    el.text = null;
-    el.redacted = true;
-  }
-  return action;
+  return maskSensitiveElements(action);
 }
 
 // A `key` action names the character it carries, which the masking above does

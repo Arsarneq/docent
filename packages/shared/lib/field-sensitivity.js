@@ -355,6 +355,67 @@ function decodeParamName(name) {
 }
 
 /**
+ * The locator strategy whose value is derived from what the element shows,
+ * one of the two the schema annotates `x-value-derived` (locator-resolution
+ * LR-24); the other is `role_name`, value-derived in its `name` only where
+ * its `name_from` is one of {@link OWN_TEXT_NAME_RULES}. Only the extension
+ * writes either; no desktop strategy is value-derived.
+ */
+const VALUE_DERIVED_STRATEGY = 'text';
+
+/**
+ * Mask one element description that {@link isSensitiveField} flags, in place:
+ * its text nulled, the `redacted` flag set and its value-derived locator
+ * entries (a `text` entry's value, a `role_name` entry's name where it is the
+ * element's own text) masked with `masked: true`, kept with their match
+ * statistics. An
+ * element already flagged `redacted` is left as it is.
+ *
+ * @param {unknown} el
+ * @returns {boolean} whether this call masked it
+ */
+function maskSensitiveElement(el) {
+  if (!el || typeof el !== 'object' || el.redacted || !isSensitiveField(el)) return false;
+  // The length of a masked text is no part of the file.
+  delete el.text_truncated;
+  delete el.text_original_length;
+  el.text = null;
+  el.redacted = true;
+  if (Array.isArray(el.locators)) {
+    for (const loc of el.locators) {
+      if (loc && loc.strategy === VALUE_DERIVED_STRATEGY && typeof loc.value === 'string') {
+        loc.value = SENSITIVE_MASK;
+        loc.masked = true;
+      }
+      if (loc && loc.strategy === 'role_name' && OWN_TEXT_NAME_RULES.includes(loc.name_from)) {
+        loc.name = SENSITIVE_MASK;
+        loc.masked = true;
+      }
+    }
+  }
+  return true;
+}
+
+/**
+ * The masking both platforms' storage chokepoints apply to an action, in
+ * place (core CP-11): each of its element descriptions is judged on its own,
+ * the action's `element` and a `drop`'s dragged element (`source_element`).
+ * Where the action's element is masked, a `value` the action carries is
+ * masked with it.
+ *
+ * @param {object} action - the action about to be stored; mutated in place
+ * @returns {object} the same action
+ */
+export function maskSensitiveElements(action) {
+  if (!action || typeof action !== 'object') return action;
+  if (maskSensitiveElement(action.element) && typeof action.value === 'string') {
+    action.value = SENSITIVE_MASK;
+  }
+  maskSensitiveElement(action.source_element);
+  return action;
+}
+
+/**
  * Return `url` with the VALUES of known-sensitive query parameters replaced by
  * {@link SENSITIVE_MASK} (URL-encoded), keeping every other byte of the URL as
  * given: only the value text of a matching `name=value` pair changes. A
