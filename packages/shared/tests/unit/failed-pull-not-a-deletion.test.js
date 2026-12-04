@@ -10,7 +10,7 @@
  * this cycle is neither deleted, offered as a deletion, recorded as a
  * delete-vs-change conflict, nor pushed, and its whole sync state stays as it
  * was. When the manifest does not name every project (a failed request, a
- * body that is not a list, or an entry that names no project id), no project
+ * body that is not a list, or an entry the pull skips for its id), no project
  * absent from it is classified or pushed. Every other project still syncs, and the next cycle that reads
  * the project classifies it as usual.
  *
@@ -323,6 +323,15 @@ describe('a project agreed with the server that the pull did not bring back', ()
     assert.deepEqual(outcome.result.autoAppliedDeletions, [OTHER_ID], "Q's deletion is applied");
     outcome.result.autoAppliedDeletions = [];
     assertNotADeletion(outcome, store, local);
+  });
+
+  it('regression_916_is_not_deleted_when_the_manifest_names_it_in_a_form_the_pull_skips_auto_accept_deletions_on', async () => {
+    installServer({
+      manifest: () => makeResponse(200, [{ project_id: `urn:uuid:${PROJECT_ID}`, name: 'P' }]),
+    });
+    const store = agreedStore(true);
+    const local = structuredClone(PROJECT);
+    assertNotADeletion(await cycle([local], store), store, local);
   });
 
   it('regression_916_is_not_deleted_when_the_manifest_lists_bare_ids_auto_accept_deletions_on', async () => {

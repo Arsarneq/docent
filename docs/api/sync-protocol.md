@@ -549,12 +549,17 @@ exclude, they do not merely warn):
      halt (a `404` included; [Response Codes](#response-codes) separates the
      responses that skip a project from those that halt the sync), is not read
      as deleted on the server and is not classified in that cycle. Neither is
-     any project absent from a manifest that does not name every project: a
-     failed request, a body that is not a list, or a list with an entry that
-     names no project id (the projects such a list does name are read as
-     usual). Such a project's
-     sync state (the set [SP-19](#cycle-atomicity-and-halt-outcomes) names)
-     stays as it was, and the next cycle that reads it classifies it as usual.
+     any project absent from a manifest that does not name every project. Such
+     a project's sync state (the set
+     [SP-19](#cycle-atomicity-and-halt-outcomes) names) stays as it was, and the
+     next cycle that reads it classifies it as usual. A manifest does not name
+     every project when:
+     - its request fails;
+     - its body is not a list;
+     - it holds an entry the pull skips for its id. The entries the pull reads
+       are read as usual. While the server keeps listing such an entry, none of
+       its deletions is applied and no project absent from its list is pushed;
+       that loses nothing, and each sync reports the skipped entry.
 4. Each accepted payload is landed into a retained **snapshot** rather than
    overwriting local data directly, so both the local version and the incoming
    version stay recoverable through reconciliation.
@@ -848,8 +853,8 @@ after the recording is unlocked and reconciled (no authored work is lost). Push
 reads only committed `recording.steps`; uncommitted captured actions live in a
 separate store and never enter the payload.
 
-A project the pull did not read ([SP-8](#pull-phase)), and every project absent
-from a manifest that does not name every project, is not pushed in that cycle.
+A project [SP-8](#pull-phase) leaves unclassified in a cycle is not pushed in
+that cycle.
 
 Push never advances the baseline.
 

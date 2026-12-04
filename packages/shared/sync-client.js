@@ -576,12 +576,11 @@ export async function pushProjects(
  * of the pull continues.
  *
  * `unread` names every project the manifest lists that the pull did not
- * accept (a failed read, a 404 or a body that does not parse included, an
- * entry skipped for its id, or either check), and `manifestComplete` is false
- * unless the manifest was read as a list whose every entry names a project id:
- * a failed request, a body that is not a list, or an entry that names none
- * leaves it false. Neither says the server deleted anything (sync-protocol
- * SP-8), so reconcile leaves those projects unclassified.
+ * accept, and `manifestComplete` is true only when the manifest was read as a
+ * list whose every entry the pull reads, so that it names every project the
+ * server holds. Neither an unread project nor one absent from an incomplete
+ * manifest is one the server deleted (sync-protocol SP-8), so reconcile leaves
+ * those projects unclassified.
  *
  * @param {string} serverUrl - base URL of the sync server
  * @param {string|null} apiKey - Bearer token, or null for unauthenticated
@@ -596,9 +595,10 @@ export async function pullProjects(serverUrl, apiKey, validator, localStamp) {
   const projects = [];
   const errors = [];
   const mismatched = [];
-  // Every id the manifest lists, and whether the manifest was read: reconcile
-  // must not read a project as deleted when the manifest listed it but the
-  // pull did not accept it, or when there was no manifest to say.
+  // Every id the manifest lists, and whether it names every project the server
+  // holds: reconcile must not read a project as deleted when the manifest
+  // listed it but the pull did not accept it, or when the manifest is not
+  // complete enough to say.
   const listed = [];
   let manifestComplete = false;
   const unread = () => {
@@ -652,9 +652,11 @@ export async function pullProjects(serverUrl, apiKey, validator, localStamp) {
   }
 
   // The manifest says which projects exist only when it is a list whose every
-  // entry names a project id. An entry without one could be any project: the
-  // projects the manifest does name are still read, but no project's absence
-  // from it says the server deleted it.
+  // entry the pull reads. An entry it skips for its id could be any project:
+  // the entries it reads are still fetched, but no project's absence from the
+  // manifest says the server deleted it. One predicate decides both.
+  const readsEntry = (entry) =>
+    Boolean(entry) && typeof entry === 'object' && isValidUuidv7(entry.project_id);
   let manifest;
   try {
     manifest = await manifestResponse.json();
@@ -665,21 +667,21 @@ export async function pullProjects(serverUrl, apiKey, validator, localStamp) {
     errors.push(new SyncError('The project manifest could not be read', null, null));
     return { projects, errors, mismatched, halted: false, unread: unread(), manifestComplete };
   }
-  manifestComplete = manifest.every((entry) => typeof entry?.project_id === 'string');
+  manifestComplete = manifest.every(readsEntry);
 
   // Fetch each project by id
   for (const entry of manifest) {
-    if (typeof entry?.project_id === 'string') listed.push(entry.project_id);
     // The manifest comes from the server (untrusted). Validate the id shape
     // before interpolating it into the request path — a malformed or hostile
     // id must not be able to reshape the authenticated request URL (the Bearer
     // token rides along).
-    if (!entry || typeof entry !== 'object' || !isValidUuidv7(entry.project_id)) {
+    if (!readsEntry(entry)) {
       errors.push(
         new SyncError(`Skipped manifest entry with invalid project_id`, null, entry?.name ?? null),
       );
       continue;
     }
+    listed.push(entry.project_id);
     const url = `${serverUrl}/projects/${encodeURIComponent(entry.project_id)}`;
 
     let response;
@@ -1571,11 +1573,12 @@ export async function sync(serverUrl, apiKey, localProjects, schema, validator, 
   //     The store is touched ONLY here, after a successful pull and before any
   //     push, so an auth halt on the pull returns before this point and
   //     preserves all existing baselines/conflicts/reviews.
-  //     A project the pull did not accept (a failed read, a stamp or schema
-  //     skip) never reaches `pullResult.projects`, so it is never snapshotted;
-  //     reconcile is told which listed projects those are, and whether the
-  //     manifest names every project, so it leaves them unclassified instead of
-  //     reading their absence as a server deletion (SP-8).
+  //     A project the pull did not accept never reaches `pullResult.projects`,
+  //     so it is never snapshotted; reconcile is told which listed projects
+  //     those are, and whether the manifest names every project the server
+  //     holds, so it leaves them, and any project absent from an incomplete
+  //     manifest, unclassified instead of reading their absence as a server
+  //     deletion (SP-8).
   const pulled = pullResult.projects.map((p) => p.project_id);
 
   let mergedProjects;
