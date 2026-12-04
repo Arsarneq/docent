@@ -352,7 +352,11 @@
       "doc": "docs/technical/session-format.md",
       "clause": "SF-7",
       "tag": "check-exists",
-      "check-ref": "Composition and validator tests derive stamps via stampFromSchema(composePlatform(...)) and pin the const behaviour; every harness relaxation goes through the single clone-only chokepoint relaxVersionStamp (scripts/build-schemas.js), which the backward-compat suite exercises (packages/shared/tests/unit/backward-compat.test.js; run via npm run test:shared); its harness-locality and clone-only behaviour are asserted by no case and stay review-held."
+      "check-ref": "Composition and validator tests derive stamps via stampFromSchema(composePlatform(...)) and pin the const behaviour; every harness relaxation goes through the single clone-only chokepoint relaxVersionStamp (scripts/build-schemas.js), which the backward-compat suite exercises (packages/shared/tests/unit/backward-compat.test.js; run via npm run test:shared); its harness-locality and clone-only behaviour are asserted by no case and stay review-held. That every export and every sync push carries the sending client's own stamp, whatever version the content was imported or pulled at, is pinned for export by the import-then-export case in packages/shared/tests/unit/import-acceptance.test.js and for push by the lower same-major push case in packages/shared/tests/unit/sync-client.test.js, both named in this row's test-cases (npm run test:shared).",
+      "test-cases": [
+        "exports an imported lower same-major file under the client's own stamp (session-format SF-7)",
+        "pushes a local edit of a lower same-major project under the client's own stamp, and leaves an unchanged one on the server as it was"
+      ]
     },
     {
       "doc": "docs/technical/session-format.md",
@@ -388,7 +392,7 @@
       "doc": "docs/technical/session-format.md",
       "clause": "SF-13",
       "tag": "checkable",
-      "check-ref": "Each row of the stamp rule's outcome table, the version form and each refusal's reason are pinned by packages/shared/tests/unit/stamp-compatibility.test.js; the same rows on import with each platform's real schema, and a lower same-major file the schema refuses with the validation errors as its reason, by packages/shared/tests/unit/import-acceptance.test.js; the validator seeing the client's own version, the bounds measured on the file as given, and the two declared exceptions by the checkImportFile and validatePayload cases in packages/shared/tests/unit/validate-import.test.js; the sync-pull half's known-field-projection scope by the regression_429_ cases named in this row's test-cases, in packages/shared/tests/unit/sync-client.test.js; all run via npm run test:shared. Intended: a test that each panel runs checkImportFile before it persists (not built; both panels call it, held by review).",
+      "check-ref": "Each row of the stamp rule's outcome table, the version form and each refusal's reason are pinned by packages/shared/tests/unit/stamp-compatibility.test.js; the same rows on import with each platform's real schema, and a lower same-major file the schema refuses with the validation errors as its reason, by packages/shared/tests/unit/import-acceptance.test.js; the validator seeing the client's own version only for a stamp the rule passes, the bounds measured on the file as given, and the two declared exceptions by the checkImportFile and validatePayload cases in packages/shared/tests/unit/validate-import.test.js; the sync-pull half's known-field-projection scope by the regression_429_ cases named in this row's test-cases, in packages/shared/tests/unit/sync-client.test.js; all run via npm run test:shared. Intended: a test that each panel runs checkImportFile before it persists (not built; both panels call it, held by review).",
       "test-cases": [
         "rejects a payload over maxBytes before validating",
         "accepts a payload within maxBytes",
@@ -410,7 +414,8 @@
         "refuses a lower same-major file that fails validation with the validation errors, not a stamp reason",
         "still runs the stamp rule when the validator is unavailable, and says the rest was skipped",
         "validates the file as it stands when the client's own stamp cannot be read off its schema",
-        "refuses a lower same-major file the schema refuses, with the validation errors as the reason"
+        "refuses a lower same-major file the schema refuses, with the validation errors as the reason",
+        "names another platform even when its version is not of the form"
       ]
     },
     {

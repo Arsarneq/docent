@@ -21,6 +21,8 @@ import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { checkImportFile } from '../../lib/validate-import.js';
+import { buildImportedProject } from '../../lib/import-project.js';
+import { buildExport } from '../../lib/export-project.js';
 import { platformAtVersion } from '../fixtures/platform-at-version.js';
 
 const FIXTURES_DIR = resolve(fileURLToPath(new URL('.', import.meta.url)), '../fixtures');
@@ -52,6 +54,13 @@ for (const { key, other, fixture } of PLATFORMS) {
         reasons: [],
         warnings: [],
       });
+    });
+
+    it("exports an imported lower same-major file under the client's own stamp (session-format SF-7)", () => {
+      assert.equal(check(structuredClone(frozen)).accepted, true);
+      const exported = buildExport(buildImportedProject([], structuredClone(frozen)), schema);
+      assert.deepEqual(exported.docent_format, { platform: key, schema_version: own });
+      assert.equal(validate(exported), true, JSON.stringify(validate.errors));
     });
 
     it('refuses a higher patch of the same major with the update reason', () => {

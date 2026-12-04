@@ -538,12 +538,8 @@ exclude, they do not merely warn):
      stamp rule of [session-format §SF-13](../technical/session-format.md#import-acceptance).
      A project whose stamp fails it is **skipped and reported to the user**
      (not merged), with the rule's reason, and is never turned into a
-     conflict. Because a push carries the pushing client's own stamp
-     ([session-format §SF-7](../technical/session-format.md#format-stamp)), a
-     project a client writes after reading it at a lower version then carries
-     a stamp that a client following this clause at that lower version
-     refuses; that client keeps the project unread, as the per-project rule below
-     states.
+     conflict. A push carries the pushing client's own stamp
+     ([session-format §SF-7](../technical/session-format.md#format-stamp)).
    - **Schema validation** — the payload's known-field projection
      ([SP-5](#full_project_payload)) MUST validate against the client's platform
      schema in every part but the stamp's version, which the stamp rule has

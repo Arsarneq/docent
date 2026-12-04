@@ -832,17 +832,15 @@ in the same change:
 **SF-13.** A `.docent.json` file is accepted for import only when its stamp
 passes the stamp rule below and the file then validates against the importing
 platform's schema in every part but the stamp's `schema_version` `const`, which
-the stamp rule has already judged. A file that passes the stamp rule is held to
-that validation like any other file, and one that fails it is refused with the
-validation errors as its reason.
+the stamp rule has already judged. A file that fails validation is refused
+with the validation errors as its reason.
 
 The stamp rule compares the file's stamp with the importing platform's own,
-read off that platform's schema. A version is three non-negative decimal
-integers, `MAJOR.MINOR.PATCH`, separated by single dots and with nothing else
-in the string: each integer is `0` or starts with a digit other than `0`, and
-has at most nine digits. Versions are compared by major, then minor, then
-patch. The rule's outcomes are exactly these, and each refusal gives its row as
-the reason:
+read off that platform's schema. A version is the whole string
+`MAJOR.MINOR.PATCH`, each part `0|[1-9][0-9]{0,8}`, and nothing else.
+Versions are compared by major, then minor, then patch. The rule's outcomes
+are exactly these, and each refusal gives its row as the reason; where rows
+overlap, the row for another platform wins:
 
 | The file's stamp                                                   | Outcome                                                                                                      |
 | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------ |
