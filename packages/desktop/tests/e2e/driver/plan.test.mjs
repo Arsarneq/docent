@@ -498,3 +498,31 @@ test('two keys that share a virtual key are still two keys', () => {
   const ev = plan([W, { down: 'numpad_enter', scan: true }, { key: 'enter', scan: true }]);
   assert.equal(ev.filter((e) => e.type === 'vk').length, 4);
 });
+
+test('a layout step asks the guarded window to take a keyboard layout by its id', () => {
+  const ev = plan([W, { layout: '00000406' }, { key: 'altgr' }]);
+  assert.deepEqual(ev.slice(0, 2), [
+    { type: 'assert', process: 'notepad.exe', title: null },
+    { type: 'layout', id: '00000406' },
+  ]);
+  assert.deepEqual(
+    plan([W, { layout: '0000040a' }]).find((e) => e.type === 'layout').id,
+    '0000040A',
+    'the id is written in capitals, as Windows names it',
+  );
+});
+
+test('a layout step is refused without a guard that names its window, or with a malformed id', () => {
+  assert.throws(() => plan([{ layout: '00000406' }]), /no window guard/);
+  assert.throws(
+    () => plan([{ window: { any: true } }, { layout: '00000406' }]),
+    /layout needs a guard that names a process or a title/,
+  );
+  for (const bad of ['406', '0000040G', 406, '', '000004061'])
+    assert.throws(
+      () => plan([W, { layout: bad }]),
+      /layout takes a layout id of eight hex digits/,
+      JSON.stringify(bad),
+    );
+  assert.throws(() => plan([W, { layout: '00000406', scan: true }]), /layout does not take scan/);
+});

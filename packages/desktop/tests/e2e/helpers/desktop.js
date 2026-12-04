@@ -32,6 +32,7 @@ import {
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { startValueWindow } from './value-window.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const DEVTOOLS_PORT = 9333;
@@ -290,14 +291,26 @@ function reportScreenOnFailure(testInfo) {
 
 /**
  * The suite's test. `app` is the built app, started fresh for the test with
- * the capture timings on; `notepad` is Notepad, started for the test. Both
- * end after it, a failed test reports the screen first, and a capture still
+ * the capture timings on; `notepad` is Notepad, started for the test;
+ * `valueWindow` is the suite's value window, started for the test with the
+ * delay `valueWindowDelayMs`. Each ends after the test, a failed test reports the screen first, and a capture still
  * recording is paused before the app ends.
  */
 export const test = base.extend({
   // eslint-disable-next-line no-empty-pattern
   notepad: async ({}, use, testInfo) => {
     const child = spawn('notepad.exe', [], { stdio: 'ignore' });
+    try {
+      await use(child);
+    } finally {
+      reportScreenOnFailure(testInfo);
+      killTree(child.pid);
+    }
+  },
+  // The value window's delay, set by a spec with test.use (helpers/value-window.js).
+  valueWindowDelayMs: [1000, { option: true }],
+  valueWindow: async ({ valueWindowDelayMs }, use, testInfo) => {
+    const child = startValueWindow(valueWindowDelayMs);
     try {
       await use(child);
     } finally {
