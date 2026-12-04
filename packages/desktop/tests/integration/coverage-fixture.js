@@ -3,7 +3,7 @@
  * and writes a combined lcov report after all tests complete.
  *
  * Coverage is collected via Chromium's built-in page.coverage API and
- * converted to lcov format using v8-to-istanbul.
+ * converted to lcov format by `coverage-lcov.js` (v8-to-istanbul).
  *
  * Simultaneous suite runs share the raw-dump directory: every dump carries
  * the run id `global-setup.js` mints, and the report step merges and sweeps
@@ -19,7 +19,7 @@ import { test as base } from '@playwright/test';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import v8toIstanbul from 'v8-to-istanbul';
+import { lcovRecord } from './coverage-lcov.js';
 import {
   writeRawDump,
   ownDumpMatcher,
@@ -33,9 +33,8 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const coverageDir = path.resolve(__dirname, 'coverage');
 const rawDir = path.resolve(coverageDir, 'raw');
 const distPath = path.resolve(__dirname, '../../dist');
-const srcPath = path.resolve(__dirname, '../../src');
 
-// Source files we want coverage for (served from dist/, mapped back to src/).
+// Source files we want coverage for (served from dist/, reported under src/).
 // A loaded script left out must be a reasoned exclusion: see TRACKED_LISTS in
 // scripts/check-test-inventory.js (COV-3).
 const TRACKED_FILES = ['panel.js', 'persistence.js', 'adapter-tauri.js', 'auto-sync-host.js'];
@@ -109,104 +108,8 @@ export async function generateLcovReport() {
 
   // Convert each file's coverage to lcov
   let lcovOutput = '';
-
   for (const [filename, entries] of mergedByUrl) {
-    const srcFile = path.resolve(srcPath, filename);
-    const distFile = path.resolve(distPath, filename);
-
-    // v8-to-istanbul needs the actual source file to map against
-    const sourceFile = fs.existsSync(srcFile) ? srcFile : distFile;
-    if (!fs.existsSync(sourceFile)) continue;
-
-    // Merge coverage from multiple test runs by processing each entry
-    // with its own converter and taking the max hit count per line.
-    // v8-to-istanbul's applyCoverage replaces rather than merges.
-    const mergedLineHits = {};
-    const mergedFnHits = {};
-    let fnMap = null;
-    let branchMap = null;
-    const mergedBranchHits = {};
-
-    for (const entry of entries) {
-      const converter = v8toIstanbul(sourceFile);
-      await converter.load();
-      converter.applyCoverage(entry.functions);
-      const istanbulCoverage = converter.toIstanbul();
-      converter.destroy();
-
-      for (const fileCoverage of Object.values(istanbulCoverage)) {
-        if (fileCoverage.statementMap) {
-          for (const [id, count] of Object.entries(fileCoverage.s)) {
-            const line = fileCoverage.statementMap[id].start.line;
-            mergedLineHits[line] = Math.max(mergedLineHits[line] || 0, count);
-          }
-        }
-        if (fileCoverage.fnMap) {
-          if (!fnMap) fnMap = fileCoverage.fnMap;
-          for (const [id, count] of Object.entries(fileCoverage.f)) {
-            mergedFnHits[id] = Math.max(mergedFnHits[id] || 0, count);
-          }
-        }
-        if (fileCoverage.branchMap) {
-          if (!branchMap) branchMap = fileCoverage.branchMap;
-          for (const [id, counts] of Object.entries(fileCoverage.b)) {
-            if (!mergedBranchHits[id]) mergedBranchHits[id] = [];
-            for (let i = 0; i < counts.length; i++) {
-              mergedBranchHits[id][i] = Math.max(mergedBranchHits[id][i] || 0, counts[i]);
-            }
-          }
-        }
-      }
-    }
-
-    // Generate lcov from merged data
-    // Use path relative to repo root so Codecov can merge with unit test coverage
-    const reportPath = `packages/desktop/src/${filename}`;
-
-    lcovOutput += `TN:\n`;
-    lcovOutput += `SF:${reportPath}\n`;
-
-    if (fnMap) {
-      for (const fn of Object.values(fnMap)) {
-        lcovOutput += `FN:${fn.loc.start.line},${fn.name || '(anonymous)'}\n`;
-      }
-      lcovOutput += `FNF:${Object.keys(fnMap).length}\n`;
-      let fnHit = 0;
-      for (const [id, count] of Object.entries(mergedFnHits)) {
-        lcovOutput += `FNDA:${count},${fnMap[id]?.name || '(anonymous)'}\n`;
-        if (count > 0) fnHit++;
-      }
-      lcovOutput += `FNH:${fnHit}\n`;
-    }
-
-    if (branchMap) {
-      let branchFound = 0;
-      let branchHit = 0;
-      for (const [id, branch] of Object.entries(branchMap)) {
-        const counts = mergedBranchHits[id] || [];
-        for (let i = 0; i < counts.length; i++) {
-          lcovOutput += `BRDA:${branch.loc.start.line},${id},${i},${counts[i] || 0}\n`;
-          branchFound++;
-          if ((counts[i] || 0) > 0) branchHit++;
-        }
-      }
-      lcovOutput += `BRF:${branchFound}\n`;
-      lcovOutput += `BRH:${branchHit}\n`;
-    }
-
-    if (Object.keys(mergedLineHits).length > 0) {
-      let linesFound = 0;
-      let linesHit = 0;
-      for (const [line, count] of Object.entries(mergedLineHits)) {
-        lcovOutput += `DA:${line},${count}\n`;
-        linesFound++;
-        if (count > 0) linesHit++;
-      }
-      lcovOutput += `LF:${linesFound}\n`;
-      lcovOutput += `LH:${linesHit}\n`;
-    }
-
-    lcovOutput += `end_of_record\n`;
+    lcovOutput += await lcovRecord({ filename, entries, distPath });
   }
 
   // Write the final lcov report

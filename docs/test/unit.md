@@ -172,6 +172,7 @@ application has its own suite, documented in
 | `adapter-tauri.test.js` | The Tauri adapter: settings, theme, recording mode, schema loading, send, the completeness-barrier wrappers, redaction, and the panel's mirror-back beside a seam save over one shared session store — the interleave between the adapter's round-trip and the panel's whole-blob save. |
 | `auto-sync-host.test.js` | The desktop background sync host: one shared cycle, coalesced triggers, triggers dropped while capture runs, and the failure policy. |
 | `build-size.test.js` | Size tripwires over the built desktop bundle: the JavaScript budget and the total. |
+| `coverage-lcov.test.js` | The desktop integration suite's coverage conversion: a V8 range in the served `dist/` text is reported on the same lines of the `src/` file the record names. |
 | `dispatch.test.js` | The desktop dispatch service: settings loaded and saved through the backend, the reading guidance, and schema loading. |
 | `export.test.js` | A built export validates against the desktop schema contract and carries every recording, full step history, and project metadata. |
 | `import.test.js` | A duplicate import produces a distinct copy, and a non-conforming file is rejected with the local list unchanged. |
