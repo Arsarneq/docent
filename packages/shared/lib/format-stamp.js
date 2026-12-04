@@ -110,10 +110,7 @@ function ownField(stamp, key) {
  * @returns {StampCheck}
  */
 export function checkStampCompatibility(payload, localStamp) {
-  const stamp =
-    payload !== null && typeof payload === 'object'
-      ? ownField(payload, 'docent_format')
-      : undefined;
+  const stamp = ownField(payload, 'docent_format');
   const platform = ownField(stamp, 'platform');
   const schemaVersion = ownField(stamp, 'schema_version');
   const local = parseVersion(localStamp?.schema_version);

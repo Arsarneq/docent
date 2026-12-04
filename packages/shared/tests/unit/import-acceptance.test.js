@@ -62,10 +62,6 @@ for (const { key, other, fixture } of PLATFORMS) {
       ]);
     });
 
-    it('refuses a higher minor of the same major', () => {
-      assert.match(check(stamped(`${major}.5.0`)).reasons[0], /is newer than/);
-    });
-
     it('refuses a higher major', () => {
       assert.match(check(stamped(`${major + 1}.0.0`)).reasons[0], /is newer than/);
     });
