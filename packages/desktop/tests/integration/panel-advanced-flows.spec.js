@@ -205,8 +205,18 @@ async function installSyncServer(page) {
     sync: () => run(null),
     /** One sync held at its first request while `meanwhile` runs, then let through. */
     syncWhile: (meanwhile) => run(meanwhile),
-    /** Change the server's copy of every project with `edit`, run in the page. */
-    edit: (edit) => page.evaluate(`(${edit})(window.__syncServer.stored)`),
+    /**
+     * Change the server's copy of every project: `edit(stored, arg)` runs in
+     * the page, handed the stored map and `arg` as data.
+     */
+    edit: async (edit, arg) => {
+      const stored = await page.evaluateHandle(() => window.__syncServer.stored);
+      try {
+        await stored.evaluate(edit, arg);
+      } finally {
+        await stored.dispose();
+      }
+    },
   };
 }
 
@@ -498,14 +508,15 @@ test.describe('Desktop Panel — A sync that ends looks up again what the view s
 
   test('regression_879_sync_end_redraws_an_open_resolution_item', async ({ page }) => {
     const syncServer = await syncedProject(page, []);
-    const rename = (name) =>
-      `(stored) => { for (const p of stored.values()) p.recordings[0].name = ${JSON.stringify(name)}; }`;
+    const rename = (stored, name) => {
+      for (const p of stored.values()) p.recordings[0].name = name;
+    };
     // Another client renamed R: held for the person's review.
-    await syncServer.edit(rename('Renamed once'));
+    await syncServer.edit(rename, 'Renamed once');
     await syncServer.sync();
     await openFromList(page, 'P');
     // It renames R again while the person has the review open.
-    await syncServer.edit(rename('Renamed twice'));
+    await syncServer.edit(rename, 'Renamed twice');
     await page.click('#bc-projects');
     await syncServer.syncWhile(async () => {
       await openFromList(page, 'P');
