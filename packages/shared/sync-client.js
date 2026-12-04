@@ -919,11 +919,13 @@ function baselineUnitCopy(baseline, recording_id) {
  * (it has nothing inbound to reconcile and no agreed state marking a deletion).
  *
  * Automatic outcomes applied here:
- *   - `locked-skipped`        — excluded from the merge entirely; the recording's
- *                               incoming change is neither applied nor offered.
- * Because the lock
- *                               is only consulted this cycle, the recording
- *                               becomes eligible again next cycle.
+ *   - `locked-skipped`        — excluded from the merge entirely: a locked
+ *                               recording's incoming change, or the deletion of
+ *                               a project that holds one, is neither applied
+ *                               nor offered, and such a project is not pushed
+ *                               back. Because the lock is only consulted this
+ *                               cycle, the Unit becomes eligible again next
+ *                               cycle.
  *   - `already-converged`     — advance/repair the per-project baseline to the
  *                               confirmed-agreed state; local is kept (it
  *                               is content-identical to incoming).
@@ -995,7 +997,13 @@ function baselineUnitCopy(baseline, recording_id) {
  * @param {object[]} localProjects - the local projects (never mutated)
  * @param {object[]} pulledProjects - the accepted pulled projects (incoming side)
  * @param {Set<string>} lockedRecordingIds - Locked_Recording ids to exclude
- * @returns {{ mergedProjects: object[], review: import('./sync-types.js').UnitRef[], conflicts: import('./sync-types.js').UnitRef[], autoAppliedUpdates: import('./sync-types.js').UnitRef[], autoAppliedDeletions: import('./sync-types.js').UnitRef[] }}
+ * `heldBack` names the projects the server has deleted that this cycle keeps
+ * locally without the person deciding: a project held whole by a lock, and a
+ * project whose deletion meets a local change (a delete-vs-change conflict).
+ * The push leaves them out, so the deletion stays on the server until it is
+ * resolved or the lock is gone.
+ *
+ * @returns {{ mergedProjects: object[], review: import('./sync-types.js').UnitRef[], conflicts: import('./sync-types.js').UnitRef[], autoAppliedUpdates: import('./sync-types.js').UnitRef[], autoAppliedDeletions: import('./sync-types.js').UnitRef[], heldBack: Set<string> }}
  */
 function applyAutomaticOutcomes(state, localProjects, pulledProjects, lockedRecordingIds) {
   // Deferral sets returned to the orchestrator so the SyncResult counts reflect
@@ -1005,6 +1013,8 @@ function applyAutomaticOutcomes(state, localProjects, pulledProjects, lockedReco
   // Settings-gated auto-apply sets (updates and deletions).
   const autoAppliedUpdates = [];
   const autoAppliedDeletions = [];
+  // Projects deleted on the server and kept here without a decision; never pushed.
+  const heldBack = new Set();
 
   // The ORCHESTRATOR reads the client-local reconciliation-policy settings here
   // and applies the policy; the classifier stayed settings-independent.
@@ -1139,9 +1149,12 @@ function applyAutomaticOutcomes(state, localProjects, pulledProjects, lockedReco
         }
 
         case 'locked-skipped':
-          // Excluded from the merge this cycle. No change
-          // is applied or offered; the recording becomes eligible next cycle once
-          // the lock is gone.
+          // Excluded from the merge this cycle: a locked recording, or a whole
+          // project that holds one and is absent on a side. No change is
+          // applied or offered; the Unit becomes eligible next cycle once the
+          // lock is gone. A project the server deleted is held back from the
+          // push too.
+          if (recording_id == null && incoming == null) heldBack.add(project_id);
           break;
 
         case 'changed-local-outgoing': {
@@ -1285,6 +1298,9 @@ function applyAutomaticOutcomes(state, localProjects, pulledProjects, lockedReco
           const incomingCopy = unitCopyForSide(incoming, recording_id);
           upsertConflict(state, unitRef, localCopy, incomingCopy);
           conflicts.push(unitRef);
+          // A project the server deleted, kept here while the conflict waits,
+          // is not pushed back (a deferred unit is never pushed).
+          if (recording_id == null && incoming == null) heldBack.add(project_id);
           break;
         }
 
@@ -1295,7 +1311,7 @@ function applyAutomaticOutcomes(state, localProjects, pulledProjects, lockedReco
   }
 
   const mergedProjects = order.map((id) => mergedById.get(id));
-  return { mergedProjects, review, conflicts, autoAppliedUpdates, autoAppliedDeletions };
+  return { mergedProjects, review, conflicts, autoAppliedUpdates, autoAppliedDeletions, heldBack };
 }
 
 /**
@@ -1525,6 +1541,7 @@ export async function sync(serverUrl, apiKey, localProjects, schema, validator, 
       conflicts = outcome.conflicts;
       autoAppliedUpdates = outcome.autoAppliedUpdates;
       autoAppliedDeletions = outcome.autoAppliedDeletions;
+      const { heldBack } = outcome;
       // 3c. Persist ONLY on success. Reached only when detection completed
       // without a throw, so the store transitions atomically from its prior
       // state to the fully-reconciled state — never a partial write.
@@ -1555,6 +1572,8 @@ export async function sync(serverUrl, apiKey, localProjects, schema, validator, 
         // Skip a project that was auto-added from the server (nothing local to
         // send) or whose assembly is a pure agreed-or-pulled re-send.
         if (!localProjectIds.has(project.project_id) || !assembly.writeNeeded) continue;
+        // A project the server deleted and this cycle kept without a decision.
+        if (heldBack.has(project.project_id)) continue;
         assemblyByProjectId.set(project.project_id, {
           projectMeta: assembly.projectMeta,
           recordings: assembly.recordings,

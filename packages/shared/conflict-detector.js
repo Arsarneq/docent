@@ -48,7 +48,9 @@
  * ── Precedence ───────────────────────────────────────────────────────
  * For every Unit the decision table in {@link classifyUnit} applies the most
  * specific match in this order, encoded by evaluation order:
- *   1. `locked-skipped`            — a locked recording is never touched
+ *   1. `locked-skipped`            — a locked Unit is never touched: a locked
+ *                                    recording, or a project absent on a side
+ *                                    that holds one
  *   2. `already-converged`         — local and incoming present and equal,
  *                                    regardless of baseline
  *   3. deletion cases              — a side absent but the Unit is present in the
@@ -96,11 +98,12 @@ import { getRecordingBaselineDigest } from './sync-baseline.js';
  * @param {string|null} digestLocal - digest of the local version, or null if absent
  * @param {string|null} digestIncoming - digest of the incoming version, or null if absent
  * @param {string|null} digestBaseline - digest from the baseline, or null if none
- * @param {boolean} [locked=false] - true when this Unit is a Locked_Recording
+ * @param {boolean} [locked=false] - true when this Unit is locked: a
+ *   Locked_Recording, or a project absent on a side whose local copy holds one
  * @returns {import('./sync-types.js').ClassKind}
  */
 export function classifyUnit(digestLocal, digestIncoming, digestBaseline, locked = false) {
-  // 1. A locked recording is excluded from the merge regardless of any other
+  // 1. A locked Unit is excluded from the merge regardless of any other
   //    signal — highest precedence.
   if (locked) return 'locked-skipped';
 

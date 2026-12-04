@@ -65,11 +65,12 @@ const VALID_KINDS = new Set([
  * @param {string|null} dl - local digest, or null if absent
  * @param {string|null} di - incoming digest, or null if absent
  * @param {string|null} db - baseline digest, or null if none
- * @param {boolean} locked - true when this Unit is a Locked_Recording
+ * @param {boolean} locked - true when this Unit is locked: a Locked_Recording,
+ *   or a project absent on a side whose local copy holds one
  * @returns {string}
  */
 function referenceClassify(dl, di, db, locked) {
-  // a locked recording is excluded from the merge regardless of any
+  // a locked Unit is excluded from the merge regardless of any
   //        other signal (highest precedence).
   if (locked) return 'locked-skipped';
 
