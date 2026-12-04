@@ -1037,6 +1037,398 @@ describe('auditInventories — the coverage lists', () => {
   });
 });
 
+describe('auditInventories — the coverage lists hold every loaded script (COV-3)', () => {
+  // A page, a module graph, and a list: `panel.js` imports `./a.js` and the
+  // synced `../shared/s.js`; `./b.js` sits beside them and nothing imports it.
+  const LIST = {
+    file: 'tests/fixture.js',
+    name: 'TRACKED_FILES',
+    root: 'packages/p/src',
+    loads: { html: ['packages/p/src/index.html'] },
+    excluded: [],
+    syncedShared: { reason: 'the synced copy reports at an untracked path' },
+  };
+  const TREE = {
+    'tests/fixture.js': "const TRACKED_FILES = ['panel.js', 'a.js'];",
+    'packages/p/src/index.html': '<body><script type="module" src="panel.js"></script></body>',
+    'packages/p/src/panel.js': "import { a } from './a.js';\nimport { s } from '../shared/s.js';\n",
+    'packages/p/src/a.js': 'export const a = 1;\n',
+    'packages/p/src/b.js': 'export const b = 1;\n',
+  };
+  const run = (tree, list = LIST, files = Object.keys(tree)) =>
+    audit(tree, { files, inventories: [], lists: [list] });
+
+  it('reports nothing when every loaded script is listed and the synced copy is not asked for', () => {
+    const result = run(TREE);
+    assert.deepEqual(result.loadedUnlisted, []);
+    assert.deepEqual(result.listedNotLoaded, []);
+    assert.deepEqual(result.staleExclusion, []);
+    assert.deepEqual(result.unreadableLoads, []);
+  });
+
+  it('fails a script the page reaches that is in neither the list nor an exclusion', () => {
+    const tree = {
+      ...TREE,
+      'tests/fixture.js': "const TRACKED_FILES = ['panel.js'];",
+    };
+    assert.deepEqual(run(tree).loadedUnlisted, [
+      "tests/fixture.js: packages/p/src/a.js is loaded by the suite but is in neither `TRACKED_FILES` nor the list's reasoned exclusions — it reports no coverage",
+    ]);
+  });
+
+  it('follows a script through a chain of imports, a re-export and a literal dynamic import', () => {
+    const tree = {
+      ...TREE,
+      'tests/fixture.js': "const TRACKED_FILES = ['panel.js'];",
+      'packages/p/src/panel.js':
+        "import './a.js';\nexport * from './c.js';\nawait import('./d.js');\n",
+      'packages/p/src/a.js': "import { e } from './e.js';\n",
+      'packages/p/src/c.js': '',
+      'packages/p/src/d.js': '',
+      'packages/p/src/e.js': '',
+    };
+    const found = run(tree).loadedUnlisted.map((m) => m.match(/packages\/p\/src\/\w\.js/)[0]);
+    assert.deepEqual(found.sort(), [
+      'packages/p/src/a.js',
+      'packages/p/src/c.js',
+      'packages/p/src/d.js',
+      'packages/p/src/e.js',
+    ]);
+  });
+
+  it('does not ask for a script nothing loads', () => {
+    // b.js is tracked beside the others and imported by nothing.
+    assert.deepEqual(run(TREE).loadedUnlisted, []);
+  });
+
+  it('accepts a loaded script held out by an exclusion that states its reason', () => {
+    const tree = { ...TREE, 'tests/fixture.js': "const TRACKED_FILES = ['panel.js'];" };
+    const list = {
+      ...LIST,
+      excluded: [{ path: 'packages/p/src/a.js', reason: 'served as a bundle' }],
+    };
+    const result = run(tree, list);
+    assert.deepEqual(result.loadedUnlisted, []);
+    assert.deepEqual(result.staleExclusion, []);
+  });
+
+  it('fails an exclusion with no reason, one for a file nothing loads, and one already listed', () => {
+    const list = {
+      ...LIST,
+      excluded: [
+        { path: 'packages/p/src/a.js', reason: 'listed already' },
+        { path: 'packages/p/src/b.js', reason: 'never loaded' },
+        { path: 'packages/p/src/panel.js', reason: '  ' },
+      ],
+    };
+    const result = run(TREE, list).staleExclusion;
+    assert.equal(result.length, 3);
+    assert.match(result[0], /packages\/p\/src\/a\.js.*already in `TRACKED_FILES`/);
+    assert.match(result[1], /packages\/p\/src\/b\.js.*nothing the suite loads reaches it/);
+    assert.match(result[2], /packages\/p\/src\/panel\.js.*states no reason/);
+  });
+
+  it('fails a listed script the suite does not load (the entry collects nothing)', () => {
+    const tree = {
+      ...TREE,
+      'tests/fixture.js': "const TRACKED_FILES = ['panel.js', 'a.js', 'b.js'];",
+    };
+    assert.deepEqual(run(tree).listedNotLoaded, [
+      'tests/fixture.js: `TRACKED_FILES` entry "b.js" names packages/p/src/b.js, which nothing the suite loads reaches — the entry collects nothing',
+    ]);
+  });
+
+  it('refuses to pass having read nothing: no load source, no script tag, an unreadable page', () => {
+    const noLoads = run(TREE, { ...LIST, loads: undefined });
+    assert.equal(noLoads.unreadableLoads.length, 1);
+    assert.match(noLoads.unreadableLoads[0], /states no `loads`/);
+    const noTag = run({ ...TREE, 'packages/p/src/index.html': '<body></body>' });
+    assert.match(
+      noTag.unreadableLoads.join('\n'),
+      /packages\/p\/src\/index\.html.*names no script/,
+    );
+    const gone = run(
+      TREE,
+      LIST,
+      Object.keys(TREE).filter((f) => f !== 'packages/p/src/index.html'),
+    );
+    assert.match(
+      gone.unreadableLoads.join('\n'),
+      /packages\/p\/src\/index\.html.*not a tracked file/,
+    );
+    assert.deepEqual(gone.loadedUnlisted, []);
+  });
+
+  it('refuses an import it cannot resolve rather than skipping it', () => {
+    const tree = { ...TREE, 'packages/p/src/panel.js': "import './missing.js';\n" };
+    assert.match(run(tree).unreadableLoads.join('\n'), /missing\.js/);
+  });
+
+  it('reads the extension shape: manifest worker and side panel, and injected files', () => {
+    const list = {
+      file: 'tests/teardown.js',
+      name: 'TRACKED_FILES',
+      root: 'packages/ext',
+      pathField: 'src',
+      matchField: 'match',
+      loads: { manifest: 'packages/ext/manifest.json', injectedBy: ['packages/ext/sw.js'] },
+      excluded: [],
+      syncedShared: { reason: 'the synced copy reports at an untracked path' },
+    };
+    const tree = {
+      'tests/teardown.js': "const TRACKED_FILES = [{ match: 'sw.js', src: 'sw.js' }];",
+      'packages/ext/manifest.json': JSON.stringify({
+        background: { service_worker: 'sw.js' },
+        side_panel: { default_path: 'side/index.html' },
+      }),
+      'packages/ext/side/index.html': '<script type="module" src="panel.js"></script>',
+      'packages/ext/side/panel.js': '',
+      'packages/ext/sw.js':
+        "import './lib/x.js';\nimport './shared/s.js';\nawait chrome.scripting.executeScript({ target: t, files: ['content/rec.js'] });\n",
+      'packages/ext/lib/x.js': '',
+      'packages/ext/content/rec.js': '',
+    };
+    const found = run(tree, list).loadedUnlisted.map(
+      (m) => m.match(/packages\/ext\/[\w/.]+\.js/)[0],
+    );
+    assert.deepEqual(found.sort(), [
+      'packages/ext/content/rec.js',
+      'packages/ext/lib/x.js',
+      'packages/ext/side/panel.js',
+    ]);
+  });
+
+  it('holds the shipped lists to the tree: no loaded script left out, none unreasoned', () => {
+    const result = auditInventories({
+      files: trackedFiles(),
+      readFile: readRepoFile,
+      inventories: [],
+    });
+    for (const key of ['loadedUnlisted', 'listedNotLoaded', 'staleExclusion', 'unreadableLoads']) {
+      assert.deepEqual(result[key], [], key);
+    }
+  });
+
+  // ── the extension shape, for the cases below ──
+  const EXT = {
+    file: 'tests/teardown.js',
+    name: 'TRACKED_FILES',
+    root: 'packages/ext',
+    pathField: 'src',
+    matchField: 'match',
+    loads: { manifest: 'packages/ext/manifest.json', injectedBy: ['packages/ext/sw.js'] },
+    excluded: [],
+    syncedShared: { reason: 'the synced copy reports at an untracked path' },
+  };
+  const manifestOf = (extra = {}) =>
+    JSON.stringify({
+      background: { service_worker: 'sw.js' },
+      side_panel: { default_path: 'side/index.html' },
+      ...extra,
+    });
+  const EXT_TREE = {
+    'tests/teardown.js':
+      "const TRACKED_FILES = [{ match: 'sw.js', src: 'sw.js' }, { match: 'side/panel.js', src: 'side/panel.js' }, { match: 'content/rec.js', src: 'content/rec.js' }];", // prettier-ignore
+    'packages/ext/manifest.json': manifestOf(),
+    'packages/ext/side/index.html': '<script type="module" src="panel.js"></script>',
+    'packages/ext/side/panel.js': '',
+    'packages/ext/sw.js':
+      "import './shared/s.js';\nawait chrome.scripting.executeScript({ files: ['content/rec.js'] });\n",
+    'packages/ext/content/rec.js': '',
+    'packages/ext/pages/popup.html': '<script src="popup.js"></script>',
+    'packages/ext/pages/popup.js': '',
+    'packages/ext/pages/opts.html': '<script src="opts.js"></script>',
+    'packages/ext/pages/opts.js': '',
+    'packages/ext/inject/extra.js': '',
+    'packages/ext/inject/more.js': '',
+  };
+  const ext = (tree, list = EXT) => run({ ...EXT_TREE, ...tree }, list);
+
+  it('reads every manifest key that names a script, and the manifest base for a leading slash', () => {
+    const cases = {
+      'content_scripts js': [{ content_scripts: [{ matches: ['<all_urls>'], js: ['inject/extra.js'] }] }, 'packages/ext/inject/extra.js'], // prettier-ignore
+      'action popup': [{ action: { default_popup: 'pages/popup.html' } }, 'packages/ext/pages/popup.js'], // prettier-ignore
+      'options page': [{ options_page: '/pages/opts.html' }, 'packages/ext/pages/opts.js'],
+      'options_ui page': [{ options_ui: { page: 'pages/opts.html' } }, 'packages/ext/pages/opts.js'], // prettier-ignore
+      'devtools page': [{ devtools_page: 'pages/popup.html' }, 'packages/ext/pages/popup.js'],
+      'url override': [{ chrome_url_overrides: { newtab: 'pages/popup.html' } }, 'packages/ext/pages/popup.js'], // prettier-ignore
+      'background scripts': [{ background: { service_worker: 'sw.js', scripts: ['inject/more.js'] } }, 'packages/ext/inject/more.js'], // prettier-ignore
+    };
+    for (const [name, [extra, expected]] of Object.entries(cases)) {
+      const result = ext({ 'packages/ext/manifest.json': manifestOf(extra) });
+      assert.deepEqual(result.unreadableLoads, [], name);
+      assert.ok(
+        result.loadedUnlisted.some((m) => m.includes(expected)),
+        `${name}: ${expected} is a loaded script\n${result.loadedUnlisted.join('\n')}`,
+      );
+    }
+  });
+
+  it('refuses a manifest key it cannot read as a script list, rather than ignoring it', () => {
+    const cases = {
+      'web_accessible_resources': { web_accessible_resources: [{ resources: ['x.js'], matches: ['<all_urls>'] }] }, // prettier-ignore
+      user_scripts: { user_scripts: { api_script: 'x.js' } },
+      'content_scripts js not an array': { content_scripts: [{ js: 'inject/extra.js' }] },
+      'popup that is not a string': { action: { default_popup: 3 } },
+    };
+    for (const [name, extra] of Object.entries(cases)) {
+      const result = ext({ 'packages/ext/manifest.json': manifestOf(extra) });
+      assert.equal(
+        result.unreadableLoads.length,
+        1,
+        `${name}: ${result.unreadableLoads.join('|')}`,
+      );
+    }
+    // An empty list states nothing to read.
+    const empty = ext({
+      'packages/ext/manifest.json': manifestOf({ web_accessible_resources: [] }),
+    });
+    assert.deepEqual(empty.unreadableLoads, []);
+  });
+
+  it('refuses a content_scripts or sandbox.pages of the wrong shape instead of throwing', () => {
+    for (const extra of [
+      { content_scripts: {} },
+      { content_scripts: 'a.js' },
+      { sandbox: { pages: 'side.html' } },
+    ]) {
+      const result = ext({ 'packages/ext/manifest.json': manifestOf(extra) });
+      assert.equal(result.unreadableLoads.length, 1, JSON.stringify(extra));
+      assert.match(result.unreadableLoads[0], /as something other than an array/);
+    }
+  });
+
+  it('refuses an invalid manifest, one without a worker, and one without a side panel', () => {
+    const bad = ext({ 'packages/ext/manifest.json': '{ not json' });
+    assert.match(bad.unreadableLoads.join('\n'), /is not valid JSON/);
+    const noWorker = ext({ 'packages/ext/manifest.json': JSON.stringify({ side_panel: { default_path: 'side/index.html' } }) }); // prettier-ignore
+    assert.match(noWorker.unreadableLoads.join('\n'), /no `background\.service_worker`/);
+    const noPanel = ext({ 'packages/ext/manifest.json': JSON.stringify({ background: { service_worker: 'sw.js' } }) }); // prettier-ignore
+    assert.match(noPanel.unreadableLoads.join('\n'), /no `side_panel\.default_path`/);
+  });
+
+  it('scans every reached file for injection, not a fixed list of injectors', () => {
+    const viaRegister = ext({
+      'packages/ext/side/panel.js': "chrome.scripting.registerContentScripts([{ id: 'a', js: ['inject/extra.js'] }]);", // prettier-ignore
+    });
+    assert.ok(viaRegister.loadedUnlisted.some((m) => m.includes('packages/ext/inject/extra.js')));
+    const viaExecute = ext({
+      'packages/ext/side/panel.js':
+        "chrome.scripting.executeScript({ files: ['inject/more.js'] });",
+    });
+    assert.ok(viaExecute.loadedUnlisted.some((m) => m.includes('packages/ext/inject/more.js')));
+  });
+
+  it('refuses an injection array element or value that is not a string literal', () => {
+    for (const source of [
+      "chrome.scripting.executeScript({ files: ['content/rec.js', name] });",
+      'chrome.scripting.executeScript({ files: names });',
+      'chrome.scripting.registerContentScripts([{ js: [`a-${v}.js`] }]);',
+      'chrome.scripting.executeScript({ files: [...names] });',
+    ]) {
+      const result = ext({ 'packages/ext/side/panel.js': source });
+      assert.equal(result.unreadableLoads.length, 1, source);
+      assert.match(result.unreadableLoads[0], /packages\/ext\/side\/panel\.js/);
+    }
+  });
+
+  it('refuses a page or script loader it does not read', () => {
+    for (const source of [
+      "chrome.offscreen.createDocument({ url: 'o.html' });",
+      "importScripts('x.js');",
+      "new Worker('w.js');",
+      "chrome.sidePanel.setOptions({ path: 'p.html' });",
+    ]) {
+      const result = ext({ 'packages/ext/side/panel.js': source });
+      assert.equal(result.unreadableLoads.length, 1, source);
+    }
+  });
+
+  it('ignores an injection call that is commented out', () => {
+    const result = ext({
+      'packages/ext/side/panel.js':
+        "// chrome.scripting.executeScript({ files: ['inject/extra.js'] });\n/* importScripts('x.js'); */\n", // prettier-ignore
+    });
+    assert.deepEqual(result.unreadableLoads, []);
+    assert.ok(!result.loadedUnlisted.some((m) => m.includes('inject/extra.js')));
+  });
+
+  it('refuses an injector that injects nothing, and a root that is not tracked', () => {
+    const none = ext({ 'packages/ext/sw.js': "import './shared/s.js';\n" });
+    assert.match(none.unreadableLoads.join('\n'), /packages\/ext\/sw\.js injects no/);
+    const gone = ext({ 'packages/ext/manifest.json': manifestOf({ background: { service_worker: 'nowhere.js' } }) }); // prettier-ignore
+    assert.match(gone.unreadableLoads.join('\n'), /load root packages\/ext\/nowhere\.js is not a tracked file/); // prettier-ignore
+  });
+
+  it('refuses a load set that came out empty', () => {
+    const tree = { ...TREE, 'packages/p/src/index.html': '<script src="panel.mjs"></script>', 'packages/p/src/panel.mjs': '' }; // prettier-ignore
+    assert.match(run(tree).unreadableLoads.join('\n'), /loaded set is empty/);
+  });
+
+  it("reads only the page's own script tags: an external URL is not a root", () => {
+    const tree = {
+      ...TREE,
+      'packages/p/src/index.html':
+        '<script src="https://cdn.example/x.js"></script><script src="//cdn.example/y.js"></script><script src="panel.js"></script>', // prettier-ignore
+    };
+    const result = run(tree);
+    assert.deepEqual(result.unreadableLoads, []);
+    assert.deepEqual(result.loadedUnlisted, []);
+  });
+
+  it('fails a repeated exclusion', () => {
+    const tree = { ...TREE, 'tests/fixture.js': "const TRACKED_FILES = ['panel.js'];" };
+    const list = {
+      ...LIST,
+      excluded: [
+        { path: 'packages/p/src/a.js', reason: 'bundled' },
+        { path: 'packages/p/src/a.js', reason: 'bundled again' },
+      ],
+    };
+    assert.match(run(tree, list).staleExclusion.join('\n'), /exclusion packages\/p\/src\/a\.js is stated more than once/); // prettier-ignore
+  });
+
+  it('holds the computed imports of walked files to a reasoned list', () => {
+    const tree = { ...TREE, 'packages/p/src/a.js': 'export const a = () => import(url);\n' };
+    const red = run(tree).unreadableLoads.join('\n');
+    assert.match(red, /packages\/p\/src\/a\.js states 1 computed `import\(\)`/);
+    const held = { ...LIST, computedImports: [{ path: 'packages/p/src/a.js', count: 1, reason: 'the validator load, which targets a synced file' }] }; // prettier-ignore
+    const green = run(tree, held);
+    assert.deepEqual(green.unreadableLoads, []);
+    assert.deepEqual(green.staleExclusion, []);
+    // A second one in the same file, an unreasoned entry, and an entry for a file with none.
+    const two = { ...tree, 'packages/p/src/a.js': 'import(u); import(v);\n' };
+    assert.match(run(two, held).unreadableLoads.join('\n'), /states 2 computed .* holds 1/);
+    const unreasoned = { ...LIST, computedImports: [{ path: 'packages/p/src/a.js', count: 1, reason: ' ' }] }; // prettier-ignore
+    assert.match(run(tree, unreasoned).staleExclusion.join('\n'), /computed-import entry .* states no reason/); // prettier-ignore
+    const stale = { ...LIST, computedImports: [{ path: 'packages/p/src/a.js', count: 1, reason: 'x' }] }; // prettier-ignore
+    assert.match(run(TREE, stale).staleExclusion.join('\n'), /computed-import entry packages\/p\/src\/a\.js .* states none/); // prettier-ignore
+  });
+
+  it('holds the synced-copy exclusion to a reason, and to a copy the walk reached', () => {
+    const unreasoned = { ...LIST, syncedShared: { reason: ' ' } };
+    assert.match(run(TREE, unreasoned).staleExclusion.join('\n'), /synced `shared\/` exclusion states no reason/); // prettier-ignore
+    const absent = { ...LIST, syncedShared: undefined };
+    assert.match(run(TREE, absent).staleExclusion.join('\n'), /states no synced `shared\/` exclusion/); // prettier-ignore
+    const tree = { ...TREE, 'packages/p/src/panel.js': "import './a.js';\n" };
+    assert.match(run(tree).staleExclusion.join('\n'), /reaches no synced `shared\/` file/);
+  });
+
+  it('refuses an entry whose URL suffix also ends a synced path the walk reached', () => {
+    const tree = {
+      ...TREE,
+      'tests/fixture.js': "const TRACKED_FILES = ['panel.js', 'a.js', 'lib/x.js'];",
+      'packages/p/src/lib/x.js': '',
+      'packages/p/src/panel.js':
+        "import './a.js';\nimport './lib/x.js';\nimport '../shared/lib/x.js';\n",
+    };
+    assert.deepEqual(run(tree).suffixCollision, [
+      'tests/fixture.js: `TRACKED_FILES` entry "lib/x.js" matches URLs ending "/lib/x.js", which the synced copy packages/p/shared/lib/x.js the suite loads also ends — the entry would collect that copy\'s coverage under this file', // prettier-ignore
+    ]);
+    assert.deepEqual(run(TREE).suffixCollision, []);
+  });
+});
+
 describe('parseTables / splitRow / backtickedName', () => {
   it('parses a table into its section, header and rows', () => {
     const [table] = parseTables('## Covers\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |\n');

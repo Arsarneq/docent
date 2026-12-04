@@ -42,31 +42,28 @@ and convert it to lcov afterwards. Each conversion filters the raw entries
 against a **hard-coded, closed list** of source files and drops everything else:
 
 - **Extension e2e** — `TRACKED_FILES` in
-  `packages/extension/tests/e2e/global-teardown.js` (a hand-maintained subset
-  of the scripts the suite loads, drawn from exactly the sidepanel, background
-  and content trees).
+  `packages/extension/tests/e2e/global-teardown.js` (every script the suite
+  loads from the extension's own sidepanel, background, content and `lib/`
+  trees).
 - **Desktop integration** — `TRACKED_FILES` in
-  `packages/desktop/tests/integration/coverage-fixture.js` (a hand-maintained
-  subset of the desktop frontend scripts, served from `dist/` and reported
-  against `src/`).
+  `packages/desktop/tests/integration/coverage-fixture.js` (the desktop
+  frontend scripts, served from `dist/` and reported against `src/`).
 
 The lists are closed worlds on purpose: page coverage sees every script a page
 loads (test pages, injected mocks and third-party fixtures among them), and the
-list is what
-keeps the report to Docent's own source. The cost is a maintenance rule —
-**a Docent source file the suites load reports no e2e/integration coverage
-until it is added to the matching `TRACKED_FILES` list** in the same change.
-It still executes under the suites; its lines are silently absent from the
-lcov, so the gap shows up only as missing file entries on Codecov, never as a
-red check. The gap is live today, and larger than the lists suggest: the
-loaded-but-untracked set includes the desktop `auto-sync-host.js` and
-`tauri-bridge.js`, the sidepanel `secret-crypto.js`, the extension `lib/`
-modules the pages and service worker load, and both platforms' synced
-`shared/` layer — the last structurally so, since the served copies cannot
-map back to their `packages/shared/` sources.
+list is what keeps the report to Docent's own source. The cost is a maintenance
+rule — **a Docent source file a suite loads reports no e2e/integration coverage
+until it is added to the matching `TRACKED_FILES` list** in the same change; an
+omitted file still executes, and nothing on the coverage side reds.
 
-What each list _says_ is machine-checked, even though what it omits is not:
-`scripts/check-test-inventory.js` (the `lint` job's test-inventory gate) holds
-every entry of each registered list to a tracked source file, and an entry that
-carries both a served-URL match and a source path to one and the same file — so
-an entry left behind by a rename reds instead of quietly collecting nothing.
+`scripts/check-test-inventory.js` (the `lint` job) holds the rule in both
+directions: a loaded first-party script that no list names fails, and so does a
+listed script nothing loads. It derives what a suite loads from the roots the
+list's registration states (the page's script tags, the extension manifest's
+script-bearing keys, and the scripts any reached file injects) and their literal
+relative imports. A loaded script stays out of a list only through a reasoned
+exclusion in that registration (`TRACKED_LISTS` in the same script); the check
+holds each one, its reasons included, and the registration's synced `shared/`
+copies and computed `import()` calls the same way. It refuses a load form it does
+not read rather than passing it; only a computed `import()` can be stated in the
+registration, and the script it chooses stays unseen.

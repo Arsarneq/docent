@@ -29,7 +29,9 @@ const coverageDir = path.resolve(__dirname, 'coverage');
 const rawDir = path.resolve(coverageDir, 'raw');
 const extensionPath = path.resolve(__dirname, '../..');
 
-// All extension source files we want coverage for
+// Extension source files we want coverage for. A loaded script left out must
+// be a reasoned exclusion: see TRACKED_LISTS in scripts/check-test-inventory.js
+// (COV-3).
 const TRACKED_FILES = [
   { match: 'sidepanel/panel.js', src: 'sidepanel/panel.js' },
   { match: 'sidepanel/adapter-chrome.js', src: 'sidepanel/adapter-chrome.js' },
@@ -37,7 +39,18 @@ const TRACKED_FILES = [
   { match: 'sidepanel/send-gate.js', src: 'sidepanel/send-gate.js' },
   { match: 'background/service-worker.js', src: 'background/service-worker.js' },
   { match: 'content/recorder.js', src: 'content/recorder.js' },
-  { match: 'content/recorder-logic.js', src: 'content/recorder-logic.js' },
+  { match: 'lib/active-recording.js', src: 'lib/active-recording.js' },
+  { match: 'lib/capture-timing.js', src: 'lib/capture-timing.js' },
+  { match: 'lib/frame-trust.js', src: 'lib/frame-trust.js' },
+  { match: 'lib/held-keys-relay.js', src: 'lib/held-keys-relay.js' },
+  { match: 'lib/navigation-logic.js', src: 'lib/navigation-logic.js' },
+  { match: 'lib/redaction-logic.js', src: 'lib/redaction-logic.js' },
+  { match: 'lib/storage-quota.js', src: 'lib/storage-quota.js' },
+  { match: 'sidepanel/control-channel-host.js', src: 'sidepanel/control-channel-host.js' },
+  { match: 'sidepanel/control-channel.js', src: 'sidepanel/control-channel.js' },
+  { match: 'sidepanel/control-commands.js', src: 'sidepanel/control-commands.js' },
+  { match: 'sidepanel/project-export.js', src: 'sidepanel/project-export.js' },
+  { match: 'sidepanel/secret-crypto.js', src: 'sidepanel/secret-crypto.js' },
 ];
 
 export default async function globalTeardown() {
