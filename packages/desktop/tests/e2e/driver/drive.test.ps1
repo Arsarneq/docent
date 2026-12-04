@@ -8,8 +8,8 @@
 # writes M into the box), for the menu case, and a button, "click-me", that writes L into
 # the box on a left click and R on a right click, for the mouse case. Takes
 # over the keyboard and the mouse for about half a minute: run it only
-# on a machine nobody is using. The AltGr and layout-key cases need the Danish
-# layout; other layouts skip those cases.
+# on a machine nobody is using. Cases 1 and 4 add their AltGr and layout-key
+# parts on a Danish layout only; case 12 sets the Danish layout itself.
 # Exit 0 when every case passes, 1 otherwise.
 
 $ErrorActionPreference = 'Stop'
@@ -268,6 +268,33 @@ $p.WaitForExit(10000) | Out-Null
 $got = if (Test-Path $out) { [IO.File]::ReadAllText($out) } else { '<no output>' }
 Say (($rc1 -eq 3) -and ($rc2 -eq 3) -and ($rc3 -eq 4) -and ($rc4 -eq 0) -and ($rc5 -eq 0)) 'runs end with exit 3, 3, 4, 0 and 0' "(rc=$rc1,$rc2,$rc3,$rc4,$rc5)"
 Say ($got -ceq 'ADFGbc') 'Caps Lock and a held Shift were put back however each run ended' "(got '$got', wanted 'ADFGbc')"
+
+# Case 12: a layout step makes the window take the Danish layout, whatever the
+# machine's own: on it oem_plus types '+', '@' is AltGr+2, the key oem_4 is
+# the dead acute that puts an accent on the next letter, and AltGr held with
+# e gives the euro sign. After the run a window opened later still types with
+# the machine's own layout: a second window, with no layout step, types its
+# oem_plus ('=' on the US layout, checked there only). Where each thread has
+# a layout of its own this holds anyway; it fails where the run left the
+# Danish layout on for the whole session.
+$out = Join-Path $work 'case12.txt'
+$p = Start-Target $out
+$rc = Invoke-Drive @($guard, @{ layout = '00000406' }, @{ key = 'oem_plus'; scan = $true }, @{ chars = 'a@b'; scan = $true },
+  @{ key = 'oem_4'; scan = $true }, @{ chars = 'e'; scan = $true },
+  @{ down = 'altgr'; scan = $true }, @{ key = 'e'; scan = $true }, @{ up = 'altgr'; scan = $true }, $close)
+$p.WaitForExit(10000) | Out-Null
+$got = if (Test-Path $out) { [IO.File]::ReadAllText($out) } else { '<no output>' }
+$want12 = '+a@b' + [char]0xE9 + [char]0x20AC
+Say ($rc -eq 0) 'a run with a layout step exits 0' "(rc=$rc)"
+Say ($got -ceq $want12) 'under the Danish layout the keys typed the Danish characters' "(got '$got', wanted '$want12')"
+Say (@(Get-Content $script:lastLog | Where-Object { $_ -match 'layout 00000406 taken' }).Count -eq 1) 'the log says the window took the layout' ''
+$out = Join-Path $work 'case12b.txt'
+$p = Start-Target $out
+$rc = Invoke-Drive @($guard, @{ key = 'oem_plus' }, $close)
+$p.WaitForExit(10000) | Out-Null
+$got = if (Test-Path $out) { [IO.File]::ReadAllText($out) } else { '<no output>' }
+if ($layout -eq 'US') { Say ($got -ceq '=') 'a window opened after the run types with the machine''s own layout' "(got '$got', wanted '=')" }
+else { Write-Host "SKIP: the layout put back is checked on the US layout only (the keyboard layout is '$layout')" }
 
 # Case 3: the planner's refusal stops the run with exit 2 and no input, and
 # the refusal is the missing guard, not a malformed steps file.

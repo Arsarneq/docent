@@ -993,6 +993,16 @@
       "governed-by": ["docs/test/e2e.md"]
     },
     {
+      "path": "packages/extension/tests/e2e/helpers/x11-input.js",
+      "reason": "Real key and pointer input through the X server, and the X keyboard layout: the end-to-end suite doc states the tools it needs and where it may run.",
+      "governed-by": ["docs/test/e2e.md"]
+    },
+    {
+      "path": "packages/extension/tests/e2e/specs/altgr.spec.js",
+      "reason": "AltGr with real X input: it asserts the session format's Modifiers table, and the extension capture doctrine's AltGr entry (ECP-12) is scoped by it.",
+      "governed-by": ["area:extension/tests", "docs/technical/session-format.md"]
+    },
+    {
       "path": "packages/extension/tests/e2e/playwright.config.js",
       "reason": "The end-to-end run's configuration — the single worker, the retry budget, the shared teardown, and the trace policy. The end-to-end suite document states that harness contract; the specs the run collects carry their own governing set — declared per spec where its inherited governance reaches past what the extension test area supplies, and that area's own doc set otherwise.",
       "governed-by": ["docs/test/e2e.md"]

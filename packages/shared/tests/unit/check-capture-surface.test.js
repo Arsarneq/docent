@@ -90,6 +90,8 @@ function makeSurface(overrides = {}) {
     extensionUnreadable: [],
     recorderDomEvents: ['click', 'change'],
     recorderWindowEvents: [],
+    docDragSourceEvents: [],
+    recorderDragSourceEvents: [],
     workerDomEvents: [],
     docHooks: ['WH_MOUSE_LL'],
     docCorrelationClasses: ['EVENT_OBJECT_CREATE', 'EVENT_OBJECT_DESTROY'],
@@ -169,6 +171,27 @@ describe('evaluateCaptureSurface — the DOM leg (both ways)', () => {
     assert.equal(moved.length, 2);
     assert.ok(moved.some((p) => /`blur` is registered/.test(p)));
     assert.ok(moved.some((p) => /`blur` is enumerated .* on `window`/.test(p)));
+  });
+});
+
+describe('evaluateCaptureSurface — the drag-source leg (both ways)', () => {
+  it('holds the drag-source listeners to the clause both ways', () => {
+    // An event the clause enumerates on the drag source is the recorder's to
+    // register on that element, and only there.
+    const stated = { docDragSourceEvents: ['dragend'] };
+    assert.deepEqual(
+      evaluateCaptureSurface(makeSurface({ ...stated, recorderDragSourceEvents: ['dragend'] })),
+      [],
+    );
+    const unregistered = evaluateCaptureSurface(makeSurface(stated));
+    assert.equal(unregistered.length, 1);
+    assert.match(
+      unregistered[0],
+      /`dragend` is enumerated .* on the drag source .* registers no listener/,
+    );
+    const unstated = evaluateCaptureSurface(makeSurface({ recorderDragSourceEvents: ['dragend'] }));
+    assert.equal(unstated.length, 1);
+    assert.match(unstated[0], /registers `dragend` on the drag source/);
   });
 });
 
@@ -605,6 +628,20 @@ describe('extractDomEnumeration', () => {
     assert.deepEqual(extractDomEnumeration(doc).windowEvents, []);
   });
 
+  it('reads an item stated on the drag source as a drag-source event, apart from the others', () => {
+    const withSource = doc.replace(
+      '- `change` — a committed value',
+      '- `change` — a committed value\n- `dragend` on the drag source — the end of its drag',
+    );
+    const { events, windowEvents, dragSourceEvents, unreadable } =
+      extractDomEnumeration(withSource);
+    assert.deepEqual(events, ['click', 'change']);
+    assert.deepEqual(windowEvents, []);
+    assert.deepEqual(dragSourceEvents, ['dragend']);
+    assert.deepEqual(unreadable, []);
+    assert.deepEqual(extractDomEnumeration(doc).dragSourceEvents, []);
+  });
+
   it('returns an item whose lead is not a lone backticked name as unreadable', () => {
     const broken = doc.replace('- `click` — activation', '- click — activation');
     const { events, unreadable } = extractDomEnumeration(broken);
@@ -731,6 +768,17 @@ describe('extractRegistrations', () => {
     assert.deepEqual(windowEvents, []);
     assert.equal(problems.length, 1);
     assert.match(problems[0], /not a string literal standing alone as the first argument/);
+  });
+
+  it('reads a listener on the drag source in the capture pair, and passes it over beyond', () => {
+    const source = "dragSource.addEventListener('dragend', h, true);";
+    const capture = extractRegistrations(source, 'f.js');
+    assert.deepEqual(capture.dragSourceEvents, ['dragend']);
+    assert.deepEqual(capture.domEvents, []);
+    assert.deepEqual(capture.problems, []);
+    const beyond = extractRegistrations(source, 'lib/x.js', REGISTRATION_LEGS.beyondPair);
+    assert.deepEqual(beyond.dragSourceEvents, []);
+    assert.deepEqual(beyond.problems, []);
   });
 
   it('refuses a DOM listener on a receiver outside the model', () => {

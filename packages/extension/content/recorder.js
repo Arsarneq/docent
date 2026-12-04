@@ -1551,12 +1551,15 @@
       if (el === document.body || el === document.documentElement) return;
       lastClickedEl = e.target; // track raw target for focus deduplication
       lastClickTime = Date.now();
-      noteFileInputClick(el);
+      // The file input the click opens is the one it landed on, whatever
+      // control holds it; a label's click reaches its input as the click the
+      // label sends on.
+      const path = e.composedPath();
+      noteFileInputClick(path[0]);
       // A label's activation sends a second click on to its control before the
       // next task: the person made one click, recorded as the first (#670). The
       // composed path finds a label in an open shadow root and one holding an
       // interactive child; a closed shadow root hides its label (ECP-12).
-      const path = e.composedPath();
       if (labelForwardedTo !== null && path[0] === labelForwardedTo) {
         labelForwardedTo = null;
         return;
@@ -2072,7 +2075,28 @@
 
   // ─── Drag and drop capture ────────────────────────────────────────────────────
 
+  // The node the drag started from, which its end reaches even where the page
+  // removed it (inside an open shadow root too), and the element a document
+  // listener saw start it, which the actions describe.
   let dragSource = null;
+  let dragSourceElement = null;
+
+  /** The drag in flight has ended. */
+  function endDrag() {
+    dragSource = null;
+    dragSourceElement = null;
+  }
+
+  /**
+   * The end of a drag, heard on its source: it releases the source.
+   *
+   * @param {DragEvent} e
+   */
+  function onDragSourceEnd(e) {
+    if (!e.isTrusted) return;
+    e.currentTarget.removeEventListener('dragend', onDragSourceEnd, { capture: true });
+    if (dragSource === e.currentTarget) endDrag();
+  }
 
   document.addEventListener(
     'dragstart',
@@ -2086,7 +2110,14 @@
       keysDown.clear();
       repeatedFromElsewhere.clear();
       if (!active) return;
-      dragSource = e.target;
+      dragSource = e.composedPath()[0];
+      dragSourceElement = e.target;
+      // The drag's end reaches its source even where the page removed the
+      // source during the drag, and the document then hears nothing of it.
+      dragSource.addEventListener('dragend', onDragSourceEnd, {
+        capture: true,
+        passive: true,
+      });
       appendAction({
         type: 'drag_start',
         timestamp: Date.now(),
@@ -2102,26 +2133,13 @@
     { capture: true, passive: true },
   );
 
-  // Allow drop on any element when we have an active drag source.
-  // Without this, the browser won't fire the 'drop' event (HTML5 DnD spec
-  // requires dragover to be cancelled for drop to fire).
-  document.addEventListener(
-    'dragover',
-    (e) => {
-      if (!active) return;
-      if (!dragSource) return;
-      e.preventDefault();
-    },
-    { capture: true },
-  );
-
   document.addEventListener(
     'drop',
     (e) => {
       if (!active) return;
       // Allow drop if we have an active drag source from a trusted dragstart,
       // even if the drop event itself is untrusted (Playwright simulation).
-      if (!e.isTrusted && !dragSource) return;
+      if (!e.isTrusted && !dragSourceElement) return;
       // No key is known to be down at the end of a drag, wherever it started:
       // the page was sent no key events while it lasted.
       keysDown.clear();
@@ -2134,11 +2152,11 @@
         modifiers: modifiersOf(e),
         held_keys: heldKeys(),
         element: describeElement(e.target),
-        source_element: dragSource ? describeElement(dragSource) : null,
+        source_element: dragSourceElement ? describeElement(dragSourceElement) : null,
         x: e.clientX,
         y: e.clientY,
       });
-      dragSource = null;
+      endDrag();
     },
     { capture: true, passive: true },
   );
@@ -2146,7 +2164,7 @@
   document.addEventListener(
     'dragend',
     () => {
-      dragSource = null;
+      endDrag();
     },
     { capture: true, passive: true },
   );
