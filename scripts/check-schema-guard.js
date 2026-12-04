@@ -111,6 +111,17 @@ function stripAnnotations(node, pointer, onAnnotation) {
   return out;
 }
 
+/** The node a pointer names in `tree`, or undefined where it is not there. */
+function getAt(tree, pointer) {
+  let node = tree;
+  for (const raw of pointer.split('/').slice(1)) {
+    const part = raw.replace(/~1/g, '/').replace(/~0/g, '~');
+    if (node === null || typeof node !== 'object' || !(part in node)) return undefined;
+    node = node[part];
+  }
+  return node;
+}
+
 /** Delete the node a pointer names from `tree`, where it is there; "" names no node to delete. */
 function removeAt(tree, pointer) {
   const parts = pointer
@@ -327,6 +338,16 @@ export function checkSchemaGuard({
       } else {
         counts.covered += 1;
         for (const hit of hits) used.add(hit);
+      }
+    }
+    // An entry is also used when what it covers differs from the released
+    // schema in anything but a description, whether or not a reason places it.
+    for (const e of own) {
+      if (
+        canonical(getAt(strippedReleased, e.covers)) !==
+        canonical(getAt(strippedComposed, e.covers))
+      ) {
+        used.add(e);
       }
     }
     summary.push(counts);
