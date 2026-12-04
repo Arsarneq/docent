@@ -662,8 +662,8 @@ describe('check-schema-guard: a difference that is the only one, and unplaced', 
       composed: { alpha: changed(kinds.$id) },
     });
     assert.match(closing, /whole-schema entry/);
-    assert.ok(!/until_major/.test(closing));
-    assert.ok(!/no narrower pointer/.test(closing));
+    assert.ok(!/"until_major"/.test(closing));
+    assert.ok(!/has no narrower pointer/.test(closing));
   });
 });
 

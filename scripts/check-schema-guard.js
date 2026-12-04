@@ -111,7 +111,7 @@ function stripAnnotations(node, pointer, onAnnotation) {
   return out;
 }
 
-/** Delete the node a pointer names from `tree`, where it is there. */
+/** Delete the node a pointer names from `tree`, where it is there; "" names no node to delete. */
 function removeAt(tree, pointer) {
   const parts = pointer
     .split('/')
@@ -253,7 +253,7 @@ export function checkSchemaGuard({
   const majors = {};
   const unread = new Set(); // platforms whose schemas could not be compared
   const uncovered = (platform, pointer, text) => {
-    first ??= { platform, pointer, major: majors[platform] ?? 0 };
+    first ??= { platform, pointer };
     problems.push(`${platform}: ${pointer === '' ? '(whole schema)' : pointer} — ${text}`);
   };
 
@@ -263,7 +263,7 @@ export function checkSchemaGuard({
       const whole = own.filter((e) => e.covers === '');
       if (whole.length === 0) {
         unread.add(platform);
-        first ??= { platform, pointer: '', major: 0 };
+        first ??= { platform, pointer: '' };
         problems.push(
           `${platform}: no released schema (schemas/dist/${platform}.schema.json); a new platform is a schema change, and no whole-schema entry covers it.`,
         );
@@ -309,18 +309,16 @@ export function checkSchemaGuard({
     // difference the classifier gave no reason for: a changed $schema, $id or
     // title, the version, a repeated member of an allOf, anyOf or oneOf.
     const cuts = [...differences.map((d) => d.pointer), ...own.map((e) => e.covers)];
-    if (!cuts.includes('')) {
-      const left = [strippedReleased, strippedComposed].map((tree) => {
-        const copy = structuredClone(tree);
-        for (const cut of cuts) removeAt(copy, cut);
-        return canonical(copy);
+    const left = [strippedReleased, strippedComposed].map((tree) => {
+      const copy = structuredClone(tree);
+      for (const cut of cuts) removeAt(copy, cut);
+      return canonical(copy);
+    });
+    if (left[0] !== left[1]) {
+      differences.push({
+        pointer: '',
+        text: 'a difference that could not be placed to a pointer: it is in an identity key ($schema, $id, title), the version, a repeated member of an allOf, anyOf or oneOf, or another change the classifier gives no reason for',
       });
-      if (left[0] !== left[1]) {
-        differences.push({
-          pointer: '',
-          text: 'a difference that could not be placed to a pointer: it is in an identity key ($schema, $id, title), the version, a repeated member of an allOf, anyOf or oneOf, or another change the classifier gives no reason for',
-        });
-      }
     }
     for (const { pointer, text } of differences) {
       const hits = own.filter((e) => covered(e.covers, pointer));
@@ -354,7 +352,7 @@ export function checkSchemaGuard({
     }
     if (used.has(entry) || unread.has(entry.platform)) continue;
     problems.push(
-      `${EXCEPTIONS_PATH}: the entry for ${entry.platform} covering ${JSON.stringify(entry.covers)} (${entry.date}, ${entry.ruling}) covers no current difference: the release that shipped it is in schemas/dist/ now. Remove it.`,
+      `${EXCEPTIONS_PATH}: the entry for ${entry.platform} covering ${JSON.stringify(entry.covers)} (${entry.date}, ${entry.ruling}) covers no current difference: nothing it covers differs from schemas/dist/ any more. Remove it.`,
     );
   }
 
@@ -363,15 +361,15 @@ export function checkSchemaGuard({
 }
 
 /** The one closing paragraph of a failure: what to do, with an entry to fill in. */
-function advice({ platform, pointer, major }, today) {
+function advice({ platform, pointer }, today) {
   const entry = `{ "platform": "${platform}", "date": "${today}", "ruling": "#<number>", "covers": ${JSON.stringify(pointer)}`;
   if (pointer === '') {
     return [
-      `This difference has no narrower pointer: a platform with no released schema, or a change the classifier cannot place. A whole-schema entry is the way, because nothing smaller names it. Add a dated entry to ${EXCEPTIONS_PATH} that names the issue or pull request where the change was agreed (open one first if there is none), ending with the next major so it cannot outlive the release:`,
+      `This difference is in the whole schema: a platform with no released schema, or a change no narrower pointer names (an identity key such as $schema, $id or a title, the version, a repeated member of an allOf, anyOf or oneOf). A dated whole-schema entry is the way. Add one to ${EXCEPTIONS_PATH} that names the issue or pull request where the change was agreed (open one first if there is none), without until_major:`,
       '',
-      `  ${entry}, "until_major": ${major + 1} }`,
+      `  ${entry} }`,
       '',
-      'Do not edit schemas/dist/ (the release pipeline writes it).',
+      'It covers the difference until the next release, whose version PR removes it. Do not edit schemas/dist/ (the release pipeline writes it).',
       `More: ${DOCS}.`,
     ].join('\n');
   }
@@ -410,8 +408,8 @@ export function loadEntries(listPath = EXCEPTIONS_PATH, root = ROOT) {
 }
 
 /**
- * The one prune both release write paths call after they rebuild
- * `schemas/dist/` (auto-version-schemas.js and bump-schema.js): read the major
+ * The one prune both release write paths call (auto-version-schemas.js on every
+ * release run, bump-schema.js after it rebuilds `schemas/dist/`): read the major
  * each platform's released schema now carries, and rewrite the list with
  * {@link pruneEntries} applied, keeping its other fields.
  *
@@ -423,10 +421,14 @@ export function loadEntries(listPath = EXCEPTIONS_PATH, root = ROOT) {
 export function pruneExceptionList({ root = ROOT, listPath = EXCEPTIONS_PATH } = {}) {
   const majorsAfter = {};
   for (const platform of Object.keys(PLATFORMS)) {
-    const dist = JSON.parse(
-      readFileSync(join(root, 'schemas', 'dist', `${platform}.schema.json`), 'utf8'),
-    );
-    majorsAfter[platform] = majorOf(dist) ?? 0;
+    let text;
+    try {
+      text = readFileSync(join(root, 'schemas', 'dist', `${platform}.schema.json`), 'utf8');
+    } catch (error) {
+      if (error.code === 'ENOENT') continue; // no released schema yet: no major
+      throw error;
+    }
+    majorsAfter[platform] = majorOf(JSON.parse(text)) ?? 0;
   }
   const { entries, problems } = loadEntries(listPath, root);
   if (problems.length > 0) throw new Error(problems.join(' '));

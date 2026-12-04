@@ -2,8 +2,9 @@
  * schema-release-prune.test.js — The exception list is emptied by the release's
  * own write paths. Each case runs the real script over a throwaway copy of the
  * tracked tree, in a release context, and reads the list it leaves:
- * auto-version-schemas.js (the pipeline) and bump-schema.js (a forced level)
- * both rebuild `schemas/dist/`, and both call the one `pruneExceptionList` of
+ * auto-version-schemas.js (the pipeline, on every run; it rebuilds
+ * `schemas/dist/` only when a bump is needed) and bump-schema.js (a forced
+ * level, which always rebuilds it) both call the one `pruneExceptionList` of
  * scripts/check-schema-guard.js. A case sets its own state in the copy — the
  * released versions and whether an unreleased difference exists — so it does
  * not depend on what the tree being tested holds.
