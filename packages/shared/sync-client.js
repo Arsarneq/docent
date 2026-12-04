@@ -575,8 +575,8 @@ export async function pushProjects(
  * reported (mismatches in `mismatched`, other failures in `errors`); the rest
  * of the pull continues.
  *
- * `unread` names every project the manifest lists that the pull did not
- * accept, and `manifestComplete` is true only when the manifest was read as a
+ * `unread` names every project whose manifest entry the pull reads but whose
+ * payload it did not accept, and `manifestComplete` is true only when the manifest was read as a
  * list whose every entry the pull reads, so that it names every project the
  * server holds. Neither an unread project nor one absent from an incomplete
  * manifest is one the server deleted (sync-protocol SP-8), so reconcile leaves
@@ -595,8 +595,8 @@ export async function pullProjects(serverUrl, apiKey, validator, localStamp) {
   const projects = [];
   const errors = [];
   const mismatched = [];
-  // Every id the manifest lists, and whether it names every project the server
-  // holds: reconcile must not read a project as deleted when the manifest
+  // Every id the pull reads from the manifest, and whether the manifest names
+  // every project the server holds: reconcile must not read a project as deleted when the manifest
   // listed it but the pull did not accept it, or when the manifest is not
   // complete enough to say.
   const listed = [];
@@ -1046,7 +1046,7 @@ function baselineUnitCopy(baseline, recording_id) {
  * @param {Set<string>} lockedRecordingIds - Locked_Recording ids to exclude
  * @param {{ manifestComplete: boolean, unread: string[] }} pullCoverage - what the
  *   pull could say: whether the manifest names every project the server
- *   holds, and the listed projects the pull did not accept. A project absent
+ *   holds, and the projects whose entry it read but did not accept. A project absent
  *   from `pulledProjects` for either reason is not one the server deleted
  *   (sync-protocol SP-8): it is left unclassified, its whole sync state
  *   untouched and its local version kept, and named in the returned `unread`
