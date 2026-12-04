@@ -28,6 +28,7 @@ import assert from 'node:assert/strict';
 import { sync } from '../../sync-client.js';
 import { createEmptySyncState } from '../../sync-store.js';
 import { advanceBaseline } from '../../sync-baseline.js';
+import { resolveConflict } from '../../conflict-resolution.js';
 import { STUB_SCHEMA } from '../fixtures/stub-schema.js';
 
 const PROJECT_ID = '01900000-0000-7000-8000-000000000001';
@@ -279,5 +280,22 @@ describe('a server deletion of a project that was changed locally', () => {
 
     assert.deepEqual(second.result.conflicts, [PROJECT_ID], 'the conflict still waits');
     assert.deepEqual(pushes, [], 'and the project is still not pushed');
+  });
+
+  it('keeping the local version brings the project back to the server on the next sync', async () => {
+    installEmptyServer();
+    const store = agreedStore(false);
+    const local = LOCAL_CHANGES[1].project();
+    const first = await cycle([local], store, []);
+
+    const state = store.getState();
+    const resolved = resolveConflict(state, first.projects, PROJECT_ID, structuredClone(local));
+    assert.equal(resolved.ok, true, 'the conflict is resolved by keeping the local version');
+    await store.save(state);
+
+    const { result } = await cycle(resolved.projects, store, []);
+
+    assert.deepEqual(result.pushed, [PROJECT_ID], 'the kept project is pushed');
+    assert.equal(pushes.length, 1, 'once');
   });
 });
