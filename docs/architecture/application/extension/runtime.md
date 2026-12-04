@@ -176,7 +176,7 @@ Once all its listeners are wired, each injected recorder sends the worker a `FRA
 
 ## Message protocol
 
-Transport is `chrome.runtime.sendMessage` into the worker's single `onMessage` dispatcher. Two requests go the other way: `END_TYPING` and `HELD_KEY_REPORTS`, which the worker sends by `chrome.tabs.sendMessage` to one frame at a time and the recorder's own `onMessage` listener answers ([capture path](#capture-path)). Message types are `UPPER_SNAKE_CASE` string constants declared at their call sites. The panel↔worker surface has exactly two channels: the request/response messages below, and the watched storage keys listed under [Storage keys](#storage-keys-and-write-ownership).
+Transport is `chrome.runtime.sendMessage` into the worker's single `onMessage` dispatcher. Two requests go the other way: `END_TYPING` and `HELD_KEY_REPORTS`, which the worker sends by `chrome.tabs.sendMessage` to one frame at a time and the recorder's own `onMessage` listener answers ([capture path](#capture-path)). Message types are `UPPER_SNAKE_CASE` string constants declared at their call sites. The panel↔worker surface has exactly three channels: the request/response messages below, the watched storage keys listed under [Storage keys](#storage-keys-and-write-ownership), and one notice the worker sends to every open panel, `SYNC_CYCLE_ENDED`, once a background sync cycle has taken its merged projects in. Each panel then looks again at what it shows, as after a sync it ran itself.
 
 **ERT-4.** The dispatcher's serviced surface is exactly the two enumerations
 this section states — the capture-path table's message types, serviced by the
@@ -261,7 +261,7 @@ The closed set of request types the panel sends, by group:
 
 Each open panel shows a project of its own and, in the recording view, a recording. Capture, by contrast, is one per browser. Captured actions go to the worker's active project and recording (`activeProjectId`, `activeRecordingId`). These follow whichever panel last opened or created a project or a recording: `PROJECT_CREATE`, `PROJECT_OPEN`, `RECORDING_CREATE` and `RECORDING_OPEN` make the project or recording they create or open the active one.
 
-Capture runs only while there is an active recording. `PROJECT_CREATE` and `PROJECT_OPEN` stop it. So do `PROJECT_DELETE` of the active project, `RECORDING_DELETE` of the active recording, and a `PROJECTS_SET` that leaves the active recording out. None of them changes the pending buffer.
+Capture runs only while there is an active recording. `PROJECT_CREATE` and `PROJECT_OPEN` stop it. So do `PROJECT_DELETE` of the active project, `RECORDING_DELETE` of the active recording, and a `PROJECTS_SET` or a background sync cycle whose projects leave the active recording out. None of them changes the pending buffer.
 
 Every other message about one project or recording names it by ids. The `project_id` is that of the project the sending panel shows (for `PROJECT_DELETE`, the project it deletes). For a recording or its steps, the `recording_id` is that of the recording the action is for: the one the recording view shows, or a row of the project view's recording list. The worker reads its target from those ids alone:
 

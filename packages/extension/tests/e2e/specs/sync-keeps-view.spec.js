@@ -292,7 +292,128 @@ test.describe('regression_879: what the panel shows when a manual sync ends', ()
     expect(dialogs.slice(before).some((m) => /Synced|Flow/.test(m))).toBe(true);
   });
 
-  test('regression_879_sync_bringing_a_newer_version_updates_or_closes_the_open_review', async ({
+  /**
+   * A review of "Flow" made by one sync, opened while the next sync is held,
+   * which brings a newer version of the same step. Returns what the case reads.
+   */
+  async function openReviewDuringHeldSync(page, serviceWorker, { autoAcceptUpdates = false } = {}) {
+    const dialogs = [];
+    page.on('dialog', (d) => {
+      dialogs.push(d.message());
+      d.accept();
+    });
+    await prepare(page, serviceWorker, server.baseUrl);
+    // The recording last opened stays the active one, which a sync leaves
+    // alone (docent#912); open another so "Flow" takes part in the sync.
+    await page.click('#btn-new-project');
+    await page.fill('#new-project-name', 'Other');
+    await page.click('#btn-new-project-create');
+    await page.waitForSelector('#view-project:not(.hidden)');
+    await page.click('#btn-new-recording');
+    await page.fill('#new-recording-name', 'Elsewhere');
+    await page.click('#btn-new-recording-create');
+    await page.waitForSelector('#view-recording:not(.hidden)');
+    await page.click('#bc-projects');
+    await page.waitForSelector('#view-projects:not(.hidden)');
+    await converge(page);
+    // Another client edits the step: the next sync holds it for review.
+    await editOnServer(server.baseUrl, (payload) => {
+      payload.recordings[0].steps.push(editedStep(payload.recordings[0].steps[0], 'Edited second'));
+    });
+    await syncNow(page);
+    expect(dialogs.at(-1)).toMatch(/to review/);
+    // And edits it again before the next sync ends.
+    await editOnServer(server.baseUrl, (payload) => {
+      payload.recordings[0].steps.push(editedStep(payload.recordings[0].steps[0], 'Edited third'));
+    });
+    if (autoAcceptUpdates) {
+      await page.click('#btn-settings');
+      await page.waitForSelector('#view-settings:not(.hidden)');
+      await page.check('#toggle-auto-accept-updates');
+      await page.click('#btn-settings-back');
+      await page.waitForSelector('#view-projects:not(.hidden)');
+    }
+    const release = await startHeldSync(page, server.baseUrl);
+
+    await page
+      .locator('#view-projects li', { hasText: 'Synced' })
+      .locator('[data-action="open"]')
+      .click();
+    await page.waitForSelector('#view-project:not(.hidden)');
+    await page.locator('#view-project .attention-badge').first().click();
+    const workflow = page.locator('#view-sync-workflow');
+    await expect(workflow).toBeVisible();
+    await expect(workflow).toContainText('Edited second');
+    const before = dialogs.length;
+
+    release();
+    await expect(page.locator('#btn-sync')).toHaveText('Sync', { timeout: 15000 });
+    return { workflow, after: () => dialogs.slice(before) };
+  }
+
+  test('regression_879_sync_bringing_a_newer_version_redraws_the_open_review', async ({
+    panelPage,
+    serviceWorker,
+  }) => {
+    // Local unchanged and auto-accept off: the item still needs resolving.
+    const { workflow } = await openReviewDuringHeldSync(panelPage, serviceWorker);
+    await expect(workflow).toBeVisible();
+    await expect(workflow).toContainText('Edited third');
+    await expect(workflow).not.toContainText('Edited second');
+  });
+
+  test('regression_879_sync_settling_the_open_review_closes_it_and_says_so', async ({
+    panelPage,
+    serviceWorker,
+  }) => {
+    // Auto-accept updates on: the sync applies the newer version, so nothing
+    // is left to resolve.
+    const { workflow, after } = await openReviewDuringHeldSync(panelPage, serviceWorker, {
+      autoAcceptUpdates: true,
+    });
+    await expect(workflow).toBeHidden();
+    // A message of its own that names the item, beside the summary.
+    expect(after().some((m) => /Flow/.test(m))).toBe(true);
+    await expect
+      .poll(() => storedNarrations(serviceWorker, 'Synced', 'Flow'))
+      .toEqual(['Edited third']);
+  });
+});
+
+test.describe('regression_879: what the panel shows when a background sync ends', () => {
+  let server;
+  test.beforeEach(async () => {
+    server = await startReferenceServer();
+  });
+  test.afterEach(async () => {
+    await server?.stop();
+  });
+
+  /**
+   * Hold the service worker's first request to the server; the panel's own
+   * requests pass. Returns when it is held and the release.
+   */
+  async function holdWorkerRequest(context, baseUrl) {
+    let release;
+    const released = new Promise((r) => (release = r));
+    let held;
+    const reached = new Promise((r) => (held = r));
+    let holding = false;
+    await context.route(`${baseUrl}/**`, async (route) => {
+      if (holding || !route.request().serviceWorker()) {
+        await route.continue();
+        return;
+      }
+      holding = true;
+      held();
+      await released;
+      await route.continue();
+    });
+    return { reached, release: () => release() };
+  }
+
+  test('regression_879_background_sync_removing_the_open_recording_leaves_it_and_says_so', async ({
+    context,
     panelPage,
     serviceWorker,
   }) => {
@@ -301,9 +422,9 @@ test.describe('regression_879: what the panel shows when a manual sync ends', ()
       dialogs.push(d.message());
       d.accept();
     });
-    await prepare(panelPage, serviceWorker, server.baseUrl);
-    // The recording last opened stays the active one, which a sync leaves
-    // alone; open another so "Flow" takes part in the sync.
+    await prepare(panelPage, serviceWorker, server.baseUrl, { autoAcceptDeletions: true });
+    // The recording last opened stays locked after it is left (docent#912):
+    // open another, so the background cycle is free to remove "Flow".
     await panelPage.click('#btn-new-project');
     await panelPage.fill('#new-project-name', 'Other');
     await panelPage.click('#btn-new-project-create');
@@ -314,39 +435,56 @@ test.describe('regression_879: what the panel shows when a manual sync ends', ()
     await panelPage.waitForSelector('#view-recording:not(.hidden)');
     await panelPage.click('#bc-projects');
     await panelPage.waitForSelector('#view-projects:not(.hidden)');
+    await expect.poll(() => capturing(serviceWorker)).toBe(false);
     await converge(panelPage);
-    // Another client edits the step: the next sync holds it for review.
-    await editOnServer(server.baseUrl, (payload) => {
-      payload.recordings[0].steps.push(editedStep(payload.recordings[0].steps[0], 'Edited second'));
-    });
-    await syncNow(panelPage);
-    expect(dialogs.at(-1)).toMatch(/to review/);
-    // And edits it again before the next sync ends.
-    await editOnServer(server.baseUrl, (payload) => {
-      payload.recordings[0].steps.push(editedStep(payload.recordings[0].steps[0], 'Edited third'));
-    });
-    const release = await startHeldSync(panelPage, server.baseUrl);
+
+    // Auto-sync on: a passing connection test, then the toggle.
+    await panelPage.click('#btn-settings');
+    await panelPage.waitForSelector('#view-settings:not(.hidden)');
+    await panelPage.click('#btn-test-connection');
+    await expect(panelPage.locator('#toggle-auto-sync')).toBeEnabled({ timeout: 10000 });
+    await panelPage.check('#toggle-auto-sync');
+    await panelPage.click('#btn-settings-back');
+    await panelPage.waitForSelector('#view-projects:not(.hidden)');
+
+    // The projects are removed on the server after the two sides converged.
+    const reset = await fetch(`${server.baseUrl}/__debug/reset`, { method: 'POST' });
+    expect(reset.ok).toBe(true);
+    const { reached, release } = await holdWorkerRequest(context, server.baseUrl);
+
+    // A new project is a data event: the worker starts a cycle, held here.
+    await panelPage.click('#btn-new-project');
+    await panelPage.fill('#new-project-name', 'Third');
+    await panelPage.click('#btn-new-project-create');
+    await panelPage.waitForSelector('#view-project:not(.hidden)');
+    await reached;
+    await panelPage.click('#bc-projects');
+    await panelPage.waitForSelector('#view-projects:not(.hidden)');
 
     await panelPage
-      .locator('#view-projects li', { hasText: 'Synced' })
+      .locator('#view-projects .card-item', { hasText: 'Synced' })
       .locator('[data-action="open"]')
       .click();
     await panelPage.waitForSelector('#view-project:not(.hidden)');
-    await panelPage.locator('#view-project .attention-badge').first().click();
-    const workflow = panelPage.locator('#view-sync-workflow');
-    await expect(workflow).toBeVisible();
-    await expect(workflow).toContainText('Edited second');
+    await panelPage.locator('#view-project [data-action="open"]').click();
+    await panelPage.waitForSelector('#view-recording:not(.hidden)');
+    await panelPage.click('#btn-toggle-recording');
+    await expect(panelPage.locator('#recording-badge')).not.toHaveText('Paused');
+    expect(await capturing(serviceWorker)).toBe(true);
     const before = dialogs.length;
 
     release();
-    await expect(panelPage.locator('#btn-sync')).toHaveText('Sync', { timeout: 15000 });
+    // The cycle has ended when the worker's stored projects no longer hold "Synced".
+    await expect
+      .poll(() => storedNarrations(serviceWorker, 'Synced', 'Flow'), { timeout: 15000 })
+      .toBeNull();
 
-    if (await workflow.isVisible()) {
-      await expect(workflow).toContainText('Edited third');
-      await expect(workflow).not.toContainText('Edited second');
-    } else {
-      // Closed: a message of its own that names the item, beside the summary.
-      expect(dialogs.slice(before).some((m) => /Flow/.test(m))).toBe(true);
-    }
+    await expect(panelPage.locator('#view-recording')).toBeHidden();
+    await expect(panelPage.locator('#view-projects')).toBeVisible();
+    await expect(panelPage.locator('#view-projects .card-item', { hasText: 'Synced' })).toHaveCount(
+      0,
+    );
+    await expect.poll(() => capturing(serviceWorker)).toBe(false);
+    expect(dialogs.slice(before).some((m) => /Synced|Flow/.test(m))).toBe(true);
   });
 });

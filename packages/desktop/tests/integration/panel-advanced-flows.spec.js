@@ -470,23 +470,25 @@ test.describe('Desktop Panel — A sync that ends looks up again what the view s
     await expect(page.locator('#sync-workflow-overlay')).toContainText('Renamed twice');
   });
 
+  // Another client appended a step to R: a fast-forward the merge adopts.
+  const appendServerStep = (stored) => {
+    for (const payload of stored.values()) {
+      const steps = payload.recordings[0].steps;
+      const [first] = steps;
+      const bump = (id) => id.slice(0, -1) + (id.endsWith('f') ? 'e' : 'f');
+      steps.push({
+        ...first,
+        uuid: bump(first.uuid),
+        logical_id: bump(first.logical_id),
+        step_number: 2,
+        narration: 'from the server',
+      });
+    }
+  };
+
   test('regression_879_sync_end_records_into_the_recording_it_replaced', async ({ page }) => {
     const syncServer = await syncedProject(page, ['updates']);
-    // Another client appended a step to R: a fast-forward the merge adopts.
-    await syncServer.edit((stored) => {
-      for (const payload of stored.values()) {
-        const steps = payload.recordings[0].steps;
-        const [first] = steps;
-        const bump = (id) => id.slice(0, -1) + (id.endsWith('f') ? 'e' : 'f');
-        steps.push({
-          ...first,
-          uuid: bump(first.uuid),
-          logical_id: bump(first.logical_id),
-          step_number: 2,
-          narration: 'from the server',
-        });
-      }
-    });
+    await syncServer.edit(appendServerStep);
     await syncServer.syncWhile(() => openFromList(page, 'P', 'R'));
 
     await expect(page.locator('#view-recording')).toBeVisible();
@@ -495,6 +497,23 @@ test.describe('Desktop Panel — A sync that ends looks up again what the view s
     await expect
       .poll(() => savedNarrations(page, 'P', 'R'))
       .toEqual(['a1', 'from the server', 'after the sync']);
+  });
+
+  test('regression_879_sync_end_redraws_the_recording_it_replaced_under_another_view', async ({
+    page,
+  }) => {
+    const syncServer = await syncedProject(page, ['updates']);
+    await syncServer.edit(appendServerStep);
+    await syncServer.syncWhile(async () => {
+      await openFromList(page, 'P', 'R');
+      await page.locator('.step-item [data-action="history"]').first().click();
+      await page.waitForSelector('#view-history:not(.hidden)', { timeout: 5000 });
+    });
+
+    await page.click('#btn-history-back');
+    await expect(page.locator('#view-recording')).toBeVisible();
+    await expect(page.locator('.step-item')).toHaveCount(2);
+    await expect(page.locator('#step-list')).toContainText('from the server');
   });
 });
 

@@ -596,11 +596,10 @@ async function refreshViewAfterSync() {
     if (recording && recording !== activeRecording) {
       activeRecording = recording;
       activeSteps = resolveActiveSteps(recording);
-      if (!views.recording.classList.contains('hidden')) {
-        recordingTitle.textContent = activeRecording.name;
-        renderStepList();
-        updateBreadcrumb('recording');
-      }
+      // Redrawn even while another view covers it, so going back shows it.
+      recordingTitle.textContent = activeRecording.name;
+      renderStepList();
+      if (!views.recording.classList.contains('hidden')) updateBreadcrumb('recording');
     }
     if (activeProject && !views.project.classList.contains('hidden')) {
       renderProjectDetail();

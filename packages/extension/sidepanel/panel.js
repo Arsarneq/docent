@@ -1728,6 +1728,21 @@ adapter.onSyncStateChange(async () => {
   }
 });
 
+// A background sync cycle the worker ran has ended: look again at what this
+// panel shows, as after a sync it ran itself. A sync of its own in flight does
+// that when it ends. Notices are taken one at a time.
+let backgroundSyncEnd = Promise.resolve();
+adapter.onBackgroundSyncEnd(() => {
+  backgroundSyncEnd = backgroundSyncEnd
+    .then(async () => {
+      if (isSyncing) return;
+      syncState = await loadSyncState(adapterSyncStore);
+      updateSyncButton();
+      await refreshViewAfterSync();
+    })
+    .catch((err) => console.error('[Docent] Refresh after a background sync failed', err));
+});
+
 btnSync.addEventListener('click', () => handleSync());
 
 async function handleSync() {
@@ -2104,13 +2119,14 @@ async function refreshViewAfterSync() {
   activeProject = project;
   if (recording) {
     activeRecording = recording;
-    isRecording = (await adapter.loadLiveState()).recording === true;
+    // The badge says Recording only while capture goes to this recording.
+    const live = await adapter.loadLiveState();
+    isRecording = live.recording === true && live.activeRecordingId === recording.recording_id;
     updateRecordingUI();
-    if (!views.recording.classList.contains('hidden')) {
-      activeSteps = resolveActiveSteps(recording);
-      recordingTitle.textContent = recording.name;
-      renderStepList();
-    }
+    // Redrawn even while another view covers it, so going back shows it.
+    activeSteps = resolveActiveSteps(recording);
+    recordingTitle.textContent = recording.name;
+    renderStepList();
   }
   if (!views.projects.classList.contains('hidden')) {
     await loadProjectsList();

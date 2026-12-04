@@ -280,6 +280,20 @@ const chromeAdapter = {
     }
   },
 
+  /**
+   * Subscribe to the notice the service worker sends every open panel once a
+   * background sync cycle has taken its merged projects in (extension runtime,
+   * the panel-worker surface). The callback takes no arguments; the listener
+   * returns nothing, so no reply channel stays open.
+   *
+   * @param {() => void} callback
+   */
+  onBackgroundSyncEnd(callback) {
+    chrome.runtime.onMessage.addListener((message) => {
+      if (message?.type === 'SYNC_CYCLE_ENDED') callback();
+    });
+  },
+
   // ── Pending action count ──────────────────────────────────────────────────
 
   onPendingCountChange(callback) {
