@@ -19,7 +19,7 @@
  *
  * ── What this property pins (and how it differs from per-unit-push-assembly) ──
  * (`per-unit-push-assembly`) pins the COMPLETENESS of the assembled
- * payload (no recording present on any side is omitted; no clobber). THIS
+ * payload (with nothing deleted, no recording on any side is dropped; no clobber). THIS
  * property pins the OUTBOUND-ELIGIBILITY rule and the
  * skip-rule:
  *

@@ -9,8 +9,8 @@
  * locked — its *inbound* merge is excluded — but it must still be present in the
  * *outbound* payload, and crucially at the version most recently AGREED-OR-PULLED
  * for it: its Sync_Snapshot version when one was pulled this cycle, otherwise its
- * Sync_Baseline version, NEVER its un-reconciled live local edits and NEVER
- * omitted. The lock excludes the inbound merge, not the
+ * Sync_Baseline version, NEVER its un-reconciled live local edits and never
+ * omitted while the server holds it. The lock excludes the inbound merge, not the
  * outbound presence, and the per-unit push assembly selects the
  * version: a locked recording is sent like any deferred unit — at the server's
  * agreed-or-pulled copy — so the whole-project write cannot clobber a concurrent
@@ -21,7 +21,8 @@
  * no unprotected Pending Actions, so the pre-flight gate lets the cycle proceed),
  * every locked recording appears in its project's pushed PUT body at the SERVER
  * (Sync_Snapshot) version — distinct from both its local edits and its baseline —
- * and no recording present on any side is ever omitted. Non-locked siblings are
+ * and, as nothing here is deleted on either side, no recording present on any
+ * side is omitted. Non-locked siblings are
  * `already-converged` (identical on both sides) so the only version-swapped units
  * are the locked ones, isolating the property.
  *
@@ -36,8 +37,8 @@
  * project the server no longer lists, though it has a Sync_Baseline: the server
  * deleted the project, so it is held whole and not pushed at any version
  * (#914), and the FALLBACK case (a locked recording with neither
- * a snapshot nor a baseline is pushed at its local version — there is nothing on
- * the server to clobber — and is still never omitted).
+ * a snapshot nor a baseline is pushed at its local version, as there is nothing
+ * on the server to clobber, and is still not omitted).
  *
  * Uses the Node.js built-in test runner + fast-check v4
  * (`fc.uuid({ version: 7 })` supplies project ids that pass the manifest's
@@ -411,8 +412,9 @@ describe('A locked recording is preserved in the outbound push at its agreed-or-
           const pushedById = new Map(body.recordings.map((r) => [r.recording_id, r]));
 
           // ── No accidental deletion ──────────────────────────────────
-          // Every recording present on any side appears in the pushed payload —
-          // locked recordings included — so the whole-project write that
+          // Nothing is deleted on either side, so every recording present on any
+          // side appears in the pushed payload, locked recordings included, and
+          // the whole-project write that
           // replaces the stored copy (sync-protocol SP-4) never reads as a
           // deletion.
           assert.equal(

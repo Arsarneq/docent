@@ -6,10 +6,10 @@
  * (sync-protocol SP-4). That makes the payload's per-recording contents
  * load-bearing in two opposite directions at once:
  *
- *   - **No accidental deletion.** A recording present on ANY side (local,
- *     server, or baseline) that the payload omits would read to other clients as
- *     a deliberate recording deletion. So every such recording must appear in the
- *     pushed body.
+ *   - **No accidental deletion.** A recording the payload omits would read to
+ *     other clients as a deliberate recording deletion. No generated category
+ *     here deletes a recording on either side, so every recording present on
+ *     any side must appear in the pushed body.
  *   - **No clobber of an un-reconciled server change.** A recording this
  *     client has NOT reconciled — a deferred (Review/Conflict) unit or a Locked
  *     recording — must be sent at the version most recently *agreed-or-pulled* for
@@ -22,7 +22,8 @@
  * changed-local-outgoing, already-converged, or an auto-applied incoming
  * version) is sent at its local version; a deferred (review or conflict) or
  * locked recording is sent at the version most recently agreed-or-pulled for
- * it; and no recording is ever omitted — only its version is swapped.
+ * it; and every recording present here is emitted but the one set SP-13
+ * names, none of which this file generates.
  *
  * ── How the invariant is pinned ──────────────────────────────────────────────
  * The test drives the REAL `sync()` (pull → reconcile → per-unit push) with a
@@ -49,7 +50,7 @@
  * digest) so each category settles into its intended classification. For
  * EVERY pushed recording the test asserts the pushed projection deep-equals the
  * EXPECTED source version (local for clean/outgoing/converged/new/auto-added,
- * server for deferred/locked), that no recording present on any side is omitted,
+ * server for deferred/locked), that no recording present on any side is omitted (none is deleted),
  * and — the teeth of the rule — that a deferred or locked recording's pushed version
  * is the server's (agreed-or-pulled) one, never the divergent local edits.
  *
@@ -506,10 +507,10 @@ describe('The push payload is assembled per-unit (no clobber, no accidental dele
           const pushedById = new Map(body.recordings.map((r) => [r.recording_id, r]));
 
           // ── No accidental deletion ──────────────────────────────────
-          // Every recording present on ANY side (local, server, or baseline) is
-          // present in the pushed payload, so the whole-project write that
-          // replaces the stored copy (sync-protocol SP-4) never reads as a
-          // deletion.
+          // No generated category deletes a recording, so every recording
+          // present on ANY side (local, server, or baseline) is present in the
+          // pushed payload, and the whole-project write that replaces the
+          // stored copy (sync-protocol SP-4) never reads as a deletion.
           assert.equal(
             pushedById.size,
             allRecIds.size,
