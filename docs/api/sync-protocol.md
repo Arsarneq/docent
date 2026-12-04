@@ -823,37 +823,45 @@ being either pushable or deferred-or-locked:
   the user declined, [SP-18](#declining-a-review), with the local copy
   unchanged) or **locked** is sent at its **pulled** version, **not** its
   un-reconciled local edits, so the whole-project write does not clobber a
-  server change the client has not adopted. The same rule covers:
+  server change the client has not adopted. The project-metadata unit is
+  treated the same way: a project-level deferral sends the pulled metadata.
+- A locked recording absent from the pull that was never agreed with the
+  server and has no stored conflict or review (one new here) is sent at its
+  local version.
 
-  - a recording present in the pull and deleted here, in a delete-vs-change
-    conflict ([SP-11](#reconcile-phase)): it is sent at its pulled version until
-    the person chooses;
-  - the project-metadata unit: a project-level deferral sends the pulled
-    metadata.
+- **A push never drops a recording the server holds, unless this client
+  deleted it outside a conflict.** Omitting a recording would read to other
+  clients as a deliberate deletion (the data model has no recording-level
+  tombstone). A recording present in the pull and absent here is sent at its
+  pulled version, and sending it is not by itself something to write. This
+  covers:
 
-  A deferred or locked recording absent from the pull that was never agreed
-  with the server (one new here) is sent at its local version.
+  - a recording deleted here in a delete-vs-change conflict
+    ([SP-11](#reconcile-phase)), until the person chooses;
+  - a recording new on the server whose adoption here failed
+    ([SP-19](#cycle-atomicity-and-halt-outcomes)), until a later cycle adopts
+    it.
 
-- **Every recording present here is emitted, but for one set.** A recording
-  deleted here in a delete-vs-change conflict is emitted too, at its pulled
-  version (above). Omitting a recording would read to other clients as a
-  deliberate deletion (the data model has no recording-level tombstone). The
-  one set left out is the recordings the server has already deleted: a
-  recording absent from the version just pulled and held in the baseline, that
+- A recording this client deleted outside a conflict is left out, and leaving
+  it out is something to write, so the deletion reaches the server even when it
+  is the project's only change. An auto-applied server deletion is absent on
+  both sides and is not re-sent.
+- **Every recording present here is emitted, but for one set:** the recordings
+  the server has already deleted, absent from the version just pulled, that
   the client keeps because:
 
   - its deletion waits for review or was declined (SP-18);
-  - it is in a delete-vs-change conflict (SP-11); or
-  - it is locked (SP-7).
+  - it is in a conflict (SP-11); or
+  - it is locked (SP-7) and held in the baseline.
 
-  Leaving such a recording out is not by itself something to write.
+  A recording with a stored conflict or review is held, not new: the server
+  held it when that conflict or review was recorded. Leaving such a recording
+  out is not by itself something to write.
 
-- A propagated or auto-applied **deletion** is already absent from the assembled
-  project, so it is correctly not re-sent — the deletion propagates rather than
-  being resurrected. A project the server deleted is not pushed in a cycle that
-  classifies it as absent on the server and does not apply the deletion. A
-  project the user kept by resolving its deletion is no longer classified that
-  way, and is pushed as local work (SP-16).
+- A project the server deleted is not pushed in a cycle that classifies it as
+  absent on the server and does not apply the deletion. A project the user kept
+  by resolving its deletion is no longer classified that way, and is pushed as
+  local work (SP-16).
 
 A project with **nothing to write** is skipped rather than re-sending an
 unchanged payload. "Nothing to write" is decided by **content**: a project is
