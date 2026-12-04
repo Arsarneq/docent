@@ -1792,9 +1792,9 @@ async function handleSync() {
     // Show summary
     showSyncSummary(result);
 
-    // Refresh the projects list UI to reflect pulled/updated projects and any
-    // newly-derived attention indicators.
-    await loadProjectsList();
+    // The person may have moved on while the sync ran: refresh the list in
+    // view and leave any other view, a recording and its capture included.
+    await refreshListInView();
   } catch (err) {
     alert(`Sync failed: ${err.message}`);
   } finally {
@@ -2049,6 +2049,28 @@ async function refreshSyncViews() {
     activeProject = null;
     activeRecording = null;
   }
+  await loadProjectsList();
+}
+
+/**
+ * Re-render whichever list is currently shown, the projects list or the open
+ * project's detail, so a sync's pulled data and attention indicators appear.
+ * Any other view, a recording and its capture included, is left as it is.
+ */
+async function refreshListInView() {
+  if (!views.projects.classList.contains('hidden')) {
+    await loadProjectsList();
+    return;
+  }
+  if (!activeProject || views.project.classList.contains('hidden')) return;
+  const response = await send({ type: 'PROJECT_GET', project_id: activeProject.project_id });
+  if (response?.ok) {
+    activeProject = response.project;
+    renderProjectDetail();
+    return;
+  }
+  // The project is gone (deleted in another panel or by the sync).
+  activeProject = null;
   await loadProjectsList();
 }
 

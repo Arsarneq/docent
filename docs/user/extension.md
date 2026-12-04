@@ -147,7 +147,7 @@ With Auto-sync off, the **Sync** button in the Projects list header runs one syn
 
 ### What a sync does
 
-A sync pulls the server's projects, reconciles them with yours, and pushes your changes back. It ends with "Everything up to date" or a summary with counts of pushed and pulled projects, skipped incompatible projects (each with its reason), auto-applied updates and deletions, changes to review, conflicts, and errors. When anything needs your attention, the summary says so and the affected rows are marked in the list.
+A sync pulls the server's projects, reconciles them with yours, and pushes your changes back. It ends with "Everything up to date" or a summary with counts of pushed and pulled projects, skipped incompatible projects (each with its reason), auto-applied updates and deletions, changes to review, conflicts, and errors. When anything needs your attention, the summary says so and the affected rows are marked in the list. A sync that ends leaves you where you are; the list in view is refreshed.
 
 A sync can instead halt:
 
