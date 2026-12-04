@@ -238,12 +238,7 @@ export function plan(steps) {
       if (!guard) throw new Error(`${at}: no window guard before this input`);
       if (guard.any) throw new Error(`${at}: layout needs a guard that names a process or a title`);
       events.push({ ...guard });
-      events.push({
-        type: 'layout',
-        id: id.toUpperCase(),
-        process: guard.process,
-        title: guard.title,
-      });
+      events.push({ type: 'layout', id: id.toUpperCase() });
       return;
     }
     if ('scan' in step && typeof step.scan !== 'boolean')

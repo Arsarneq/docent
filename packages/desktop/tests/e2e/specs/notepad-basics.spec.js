@@ -1,12 +1,12 @@
 /**
  * Notepad basics: a person types in Notepad, clicks into it, uses its
- * Format menu and closes it without saving, and the built app's export says
- * exactly that.
+ * Format menu and closes it without saving, and types a dead key and AltGr
+ * on the Danish layout, and the built app's export says exactly that.
  *
  * The expected recording was written from the specs before the code was read
  * (capture-principles DCP-6, DCP-7, DCP-9, DCP-10, DCP-11, DCP-13, DCP-14,
- * DCP-20, DCP-21;
- * session-format;
+ * DCP-17, DCP-20, DCP-21;
+ * session-format, Modifiers among it;
  * sufficiency-lint SL-1). Where the specs fix a value the test asserts it;
  * where they bound it the test checks the bound; where they leave it to timing
  * or to Notepad (timestamps, element identity, the dialog's focus, whether a
@@ -19,122 +19,18 @@
  * stays on Notepad.
  */
 
-import { copyFileSync, mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { lintFile } from '../../../../../scripts/sufficiency-lint.js';
+import { test, expect, bringToFront, sendInput } from '../helpers/desktop.js';
 import {
-  test,
-  expect,
-  bringToFront,
-  sendInput,
-  exportProject,
-  pauseCapture,
-} from '../helpers/desktop.js';
+  expectModifiers,
+  expectKey,
+  expectType,
+  expectClick,
+  startRecording,
+  commitAndExport,
+  expectLintClean,
+} from '../helpers/recording.js';
 
 const NOTEPAD = { window: { process: 'notepad.exe' } };
-
-/** The modifiers object with exactly `on` set and every other key false. */
-function expectModifiers(action, ...on) {
-  for (const [name, value] of Object.entries(action.modifiers)) {
-    expect(value, `${action.key} modifier ${name}`).toBe(on.includes(name));
-  }
-  for (const name of on) expect(action.modifiers).toHaveProperty(name, true);
-}
-
-/** A key action as DCP-9 writes one for a single press and release. */
-function expectKey(action, { key, code, on = [], context }) {
-  expect(action.type).toBe('key');
-  if (key !== undefined) expect(action.key).toBe(key);
-  else expect(typeof action.key === 'string' && action.key.length > 0).toBe(true);
-  expect(action.code).toBe(code);
-  expectModifiers(action, ...on);
-  expect(action.repeat).toBe(false);
-  expect(action.held_keys).toEqual([]);
-  expect(action.context_id).toBe(context);
-}
-
-/** A `type` action with exactly this value, in this context. */
-function expectType(action, value, context) {
-  expect(action.type).toBe('type');
-  expect(action.value).toBe(value);
-  expect(action.context_id).toBe(context);
-}
-
-/** A left click with no modifiers on the element named `name` (DCP-6, DCP-10). */
-function expectClick(action, { name, tag, context }) {
-  expect(action.type).toBe('click');
-  expect(action.element.name).toBe(name);
-  if (tag !== undefined) expect(action.element.tag).toBe(tag);
-  expectModifiers(action);
-  expect(action.held_keys).toEqual([]);
-  if (context !== undefined) expect(action.context_id).toBe(context);
-}
-
-/**
- * A project with Notepad as the target application, so a window of another
- * process is not recorded, and a recording started with Notepad in front:
- * capture follows the foreground process it starts with (DCP-14).
- */
-async function startRecording(panel, notepad, projectName) {
-  await panel.click('#btn-new-project');
-  await panel.fill('#new-project-name', projectName);
-  await panel.click('#btn-new-project-create');
-  await expect(panel.locator('#view-project')).toBeVisible();
-  await panel.click('#btn-refresh-apps');
-  await expect(panel.locator(`#target-app-select option[value="${notepad.pid}"]`)).toHaveCount(1);
-  await panel.selectOption('#target-app-select', String(notepad.pid));
-  bringToFront('notepad');
-  await panel.click('#btn-new-recording');
-  await panel.click('#btn-new-recording-create');
-  await expect(panel.locator('#btn-toggle-recording')).toContainText('Pause');
-}
-
-/**
- * Pauses (which drains every held action into the step, DCP-12, and writes
- * the capture timings block, which must show the keys measured), commits the
- * step, exports the project and returns the export and the step's actions.
- * The export goes with the test's results, so a red run carries the file.
- */
-async function commitAndExport(app, narration, testInfo) {
-  const { panel } = app;
-  const file = join(mkdtempSync(join(tmpdir(), 'docent-e2e-')), 'smoke.docent.json');
-  // The fixture turns the capture timings on: the stop writes their block,
-  // and the keys typed were measured.
-  const timings = await pauseCapture(app);
-  expect(timings).toContainEqual(expect.stringMatching(/^capture-timings key total \d/));
-  await panel.fill('#narration-input', narration);
-  await expect(panel.locator('#btn-commit-step')).toBeEnabled();
-  await panel.click('#btn-commit-step');
-  // The commit empties the pending list, which disables the button again;
-  // Export sits in the project view, one breadcrumb up.
-  await expect(panel.locator('#btn-commit-step')).toBeDisabled();
-  await panel.click('#bc-project');
-  await expect(panel.locator('#view-project')).toBeVisible();
-  const doc = await exportProject(app, file);
-  copyFileSync(file, testInfo.outputPath('export.docent.json'));
-
-  // The envelope (session-format).
-  expect(doc.docent_format.platform).toBe('desktop-windows');
-  expect(Object.keys(doc).sort()).toEqual(['docent_format', 'project', 'recordings']);
-  expect(doc.recordings).toHaveLength(1);
-  const steps = doc.recordings[0].steps;
-  expect(steps).toHaveLength(1);
-  expect(steps[0].step_number).toBe(1);
-  expect(steps[0].deleted).toBe(false);
-  expect(steps[0].narration_source).toBe('typed');
-
-  const actions = steps[0].actions;
-  const summary = actions.map(
-    (a) => `${a.type}:${a.value ?? a.key ?? a.title ?? a.element?.name ?? ''}@${a.context_id}`,
-  );
-  console.log(`[actions] ${JSON.stringify(summary)}`);
-  // The whole list, without the locator arrays, for a red run's log.
-  console.log(
-    `[actions:full] ${JSON.stringify(actions.map(({ element, ...rest }) => ({ ...rest, element: element && { ...element, locators: undefined } })))}`,
-  );
-  return { doc, file, actions };
-}
 
 test('typing in Notepad and closing it unsaved exports exactly those actions', async ({
   app,
@@ -216,15 +112,10 @@ test('typing in Notepad and closing it unsaved exports exactly those actions', a
   // gap for a recording that starts in a window already in front; a key that
   // closes its window may get the stand-in element (docent#713), so
   // element-locators may fail on Alt+F4 or Alt+N and nowhere else.
-  const { platform, findings } = lintFile(file);
-  expect(platform).toBe('desktop-windows');
-  console.log(`[lint] ${JSON.stringify(findings)}`);
-  expect(findings.some((f) => f.id === 'start-point' && f.class === 'gap')).toBe(true);
-  const allowed = new Set([`rec[0].step[0].action[4]:key`, `rec[0].step[0].action[${answer}]:key`]);
-  const fails = findings.filter(
-    (f) => f.class === 'fail' && !(f.id === 'element-locators' && allowed.has(f.pointer)),
+  expectLintClean(
+    file,
+    new Set([`rec[0].step[0].action[4]:key`, `rec[0].step[0].action[${answer}]:key`]),
   );
-  expect(fails).toEqual([]);
 });
 
 test('clicks, Unicode typing, a long repeat and the Format menu in Notepad export exactly those actions', async ({
@@ -339,15 +230,7 @@ test('clicks, Unicode typing, a long repeat and the Format menu in Notepad expor
   // gap for a recording that starts in a window already in front. A Word Wrap
   // click described after its menu closed may carry an element with no
   // locators, so element-locators may fail there and nowhere else.
-  const { platform, findings } = lintFile(file);
-  expect(platform).toBe('desktop-windows');
-  console.log(`[lint] ${JSON.stringify(findings)}`);
-  expect(findings.some((f) => f.id === 'start-point' && f.class === 'gap')).toBe(true);
-  const allowed = new Set([...late].map((k) => `rec[0].step[0].action[${k}]:click`));
-  const fails = findings.filter(
-    (f) => f.class === 'fail' && !(f.id === 'element-locators' && allowed.has(f.pointer)),
-  );
-  expect(fails).toEqual([]);
+  expectLintClean(file, new Set([...late].map((k) => `rec[0].step[0].action[${k}]:click`)));
 });
 
 test('a dead key and AltGr on the Danish layout in Notepad export exactly those actions', async ({
@@ -400,18 +283,10 @@ test('a dead key and AltGr on the Danish layout in Notepad export exactly those 
   expectClick(a1, { name: 'Text Editor', tag: 'Edit', context: ctxA });
   expectType(a2, 'é€', ctxA);
   expectKey(a3, { key: 'Home', code: 'Home', on: ['alt_graph'], context: ctxA });
-  expect(a4.type).toBe('click');
-  expect(a4.element.name).toBe('Text Editor');
-  expectModifiers(a4, 'alt_graph');
-  expect(a4.held_keys).toEqual([]);
-  expect(a4.context_id).toBe(ctxA);
+  expectClick(a4, { name: 'Text Editor', on: ['alt_graph'], context: ctxA });
   expectKey(a5, { key: 'End', code: 'End', on: ['ctrl', 'alt_graph'], context: ctxA });
 
   // The schema and the sufficiency lint (SL-1): the start point is a stated
   // gap for a recording that starts in a window already in front.
-  const { platform, findings } = lintFile(file);
-  expect(platform).toBe('desktop-windows');
-  console.log(`[lint] ${JSON.stringify(findings)}`);
-  expect(findings.some((f) => f.id === 'start-point' && f.class === 'gap')).toBe(true);
-  expect(findings.filter((f) => f.class === 'fail')).toEqual([]);
+  expectLintClean(file);
 });

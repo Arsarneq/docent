@@ -272,9 +272,11 @@ Say ($got -ceq 'ADFGbc') 'Caps Lock and a held Shift were put back however each 
 # Case 12: a layout step makes the window take the Danish layout, whatever the
 # machine's own: on it oem_plus types '+', '@' is AltGr+2, the key oem_4 is
 # the dead acute that puts an accent on the next letter, and AltGr held with
-# e gives the euro sign. When the run ends the layout is put back: a second
-# window, with no layout step, types the machine's own oem_plus ('=' on the
-# US layout, checked there only).
+# e gives the euro sign. After the run a window opened later still types with
+# the machine's own layout: a second window, with no layout step, types its
+# oem_plus ('=' on the US layout, checked there only). Where each thread has
+# a layout of its own this holds anyway; it fails where the run left the
+# Danish layout on for the whole session.
 $out = Join-Path $work 'case12.txt'
 $p = Start-Target $out
 $rc = Invoke-Drive @($guard, @{ layout = '00000406' }, @{ key = 'oem_plus'; scan = $true }, @{ chars = 'a@b'; scan = $true },
@@ -291,7 +293,7 @@ $p = Start-Target $out
 $rc = Invoke-Drive @($guard, @{ key = 'oem_plus' }, $close)
 $p.WaitForExit(10000) | Out-Null
 $got = if (Test-Path $out) { [IO.File]::ReadAllText($out) } else { '<no output>' }
-if ($layout -eq 'US') { Say ($got -ceq '=') 'after the run the machine types with its own layout again' "(got '$got', wanted '=')" }
+if ($layout -eq 'US') { Say ($got -ceq '=') 'a window opened after the run types with the machine''s own layout' "(got '$got', wanted '=')" }
 else { Write-Host "SKIP: the layout put back is checked on the US layout only (the keyboard layout is '$layout')" }
 
 # Case 3: the planner's refusal stops the run with exit 2 and no input, and

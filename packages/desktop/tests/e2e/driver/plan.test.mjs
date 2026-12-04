@@ -503,7 +503,7 @@ test('a layout step asks the guarded window to take a keyboard layout by its id'
   const ev = plan([W, { layout: '00000406' }, { key: 'altgr' }]);
   assert.deepEqual(ev.slice(0, 2), [
     { type: 'assert', process: 'notepad.exe', title: null },
-    { type: 'layout', id: '00000406', process: 'notepad.exe', title: null },
+    { type: 'layout', id: '00000406' },
   ]);
   assert.deepEqual(
     plan([W, { layout: '0000040a' }]).find((e) => e.type === 'layout').id,
