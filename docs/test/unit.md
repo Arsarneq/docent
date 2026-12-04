@@ -17,7 +17,7 @@ Where a suite does not run the shipped code it describes, it drives an extracted
 
 - In the extension tree: the worker's replicated handlers beyond its append chokepoint, its frame-registration fixture, the panel suite's simulated send, cancel and export handlers, and the capture-timing suite's recent-action decision.
 - In the shared tree: the settings state-machine suite's panel settings logic and, as fixture seeds, the sync suites' allowlisted projections (their baseline and payload builders).
-- In the desktop tree: the settings suite's save and load, and the import suite's stand-in validator.
+- In the desktop tree: the import suite's stand-in validator.
 
 Where a suite holds the module's output to one of those projections, the projection serves as an oracle there, and a drift fails the comparison.
 
@@ -173,7 +173,6 @@ application has its own suite, documented in
 | `auto-sync-host.test.js` | The desktop background sync host: one shared cycle, coalesced triggers, triggers dropped while capture runs, and the failure policy. |
 | `build-size.test.js` | Size tripwires over the built desktop bundle: the JavaScript budget and the total. |
 | `coverage-lcov.test.js` | The desktop integration suite's coverage conversion: a V8 range in the served `dist/` text is reported on the same lines of the `src/` file the record names. |
-| `dispatch.test.js` | The desktop dispatch service: settings loaded and saved through the backend, the reading guidance, and schema loading. |
 | `export.test.js` | A built export validates against the desktop schema contract and carries every recording, full step history, and project metadata. |
 | `import.test.js` | A duplicate import produces a distinct copy, and a non-conforming file is rejected with the local list unchanged. |
 | `integration-suite-locks.test.js` | Locks over the desktop integration suite: specs read the fixture's shared shapes and its invoke record only where allowed, the helper lists, the guide's config sentence, and plain UTF-8. |
@@ -182,7 +181,6 @@ application has its own suite, documented in
 | `reorder-buffer.test.js` | Ordered insertion over the adapter: sequence ordering, immediate delivery, completeness, id stripping, in-place redaction, and the held keys an action names once its step is complete. |
 | `rust-action-types-lock.test.js` | The Rust action-mapping test's `VALID_ACTION_TYPES` list equals, as a set, the action types the composed desktop schema declares. |
 | `schema-validation.test.js` | Desktop export data validates against the desktop schema composed from its source layers, negative cases included. |
-| `settings.test.js` | Dispatch settings survive a save and load round trip. |
 
 ## Chrome extension
 

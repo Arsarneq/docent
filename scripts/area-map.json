@@ -95,7 +95,7 @@
         "packages/desktop/src-tauri/*",
         "packages/desktop/src-tauri/{capabilities,icons,.cargo,tools}/**",
         "packages/desktop/src-tauri/tests/commands_test.rs",
-        "packages/desktop/tests/unit/{persistence,persistence-unit,auto-sync-host,dispatch,export}.test.js",
+        "packages/desktop/tests/unit/{persistence,persistence-unit,auto-sync-host,export}.test.js",
         "packages/desktop/tests/integration/panel-dispatch-sync.spec.js"
       ],
       "docs": [
@@ -1194,11 +1194,6 @@
         "docs/architecture/system/shared-core.md",
         "docs/test/unit.md"
       ]
-    },
-    {
-      "path": "packages/desktop/tests/unit/dispatch.test.js",
-      "reason": "The desktop dispatch service's unit suite — dispatch settings loaded and saved through the backend, the reading guidance carried with a payload, and schema loading. The dispatch protocol defines the endpoint policy and the payload wrapper they serve, and the unit-suite orientation lists it.",
-      "governed-by": ["docs/api/dispatch.md", "docs/test/unit.md"]
     },
     {
       "path": "packages/desktop/tests/unit/export.test.js",

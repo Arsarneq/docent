@@ -147,6 +147,20 @@ describe('adapter.saveSettings()', () => {
     assert.equal(saved.settings.apiKey, 'secret');
   });
 
+  it('keeps the rest of the session state it saves over', async () => {
+    mockInvoke.mock.mockImplementation(async (cmd) => {
+      if (cmd === 'load_state') {
+        return JSON.stringify({ projects: [{ project_id: 'p1' }], settings: { theme: 'dark' } });
+      }
+      return undefined;
+    });
+    await adapter.saveSettings('https://api.test', 'secret');
+    const saveCall = mockInvoke.mock.calls.find((c) => c.arguments[0] === 'save_state');
+    const saved = JSON.parse(saveCall.arguments[1].data);
+    assert.deepEqual(saved.projects, [{ project_id: 'p1' }]);
+    assert.equal(saved.settings.theme, 'dark');
+  });
+
   it('throws for invalid URL', async () => {
     await assert.rejects(() => adapter.saveSettings('ftp://bad', 'key'), /http/);
   });
