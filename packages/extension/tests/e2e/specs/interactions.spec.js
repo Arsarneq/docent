@@ -73,6 +73,63 @@ test.describe('File Upload', () => {
     const types = actions.map((a) => a.type);
     expect(types).toEqual(['click']);
   });
+
+  // A file input wrapped in a label, a button, a link or an element with the
+  // button role, and one with a label set apart from it: the person's click on
+  // the label, or on the input inside the other wrappers, opens the chooser,
+  // and the file the person picks is written (ECP-12, the input saw a click
+  // the person made). The bare input above is the control.
+  for (const [wrapper, html, clickOn] of [
+    [
+      'inside a label',
+      '<label id="w">Upload <input id="f" type="file" style="display:none"></label>',
+      '#w',
+    ],
+    [
+      'inside a button',
+      '<button id="w" style="width:300px;height:60px"><input id="f" type="file"></button>',
+      '#f',
+    ],
+    [
+      'inside a link',
+      '<a id="w" href="#" style="display:block;width:300px;height:60px"><input id="f" type="file"></a>',
+      '#f',
+    ],
+    [
+      'inside an element with the button role',
+      '<div id="w" role="button" style="width:300px;height:60px"><input id="f" type="file"></div>',
+      '#f',
+    ],
+    [
+      'with a label set apart from it',
+      '<label id="w" for="f">Upload</label><p>Between</p><input id="f" type="file" style="display:none">',
+      '#w',
+    ],
+  ]) {
+    test(`a file picked through an input ${wrapper} is written as file_upload`, async ({
+      testPage,
+      serviceWorker,
+    }) => {
+      await setTestContent(testPage, `<!DOCTYPE html><html><body>${html}</body></html>`);
+      await clearPendingActions(serviceWorker);
+      const [fileChooser] = await Promise.all([
+        testPage.waitForEvent('filechooser'),
+        testPage.click(clickOn),
+      ]);
+      await fileChooser.setFiles({
+        name: 'test.txt',
+        mimeType: 'text/plain',
+        buffer: Buffer.from('hello'),
+      });
+      await waitForActionsToSettle(serviceWorker, testPage);
+
+      const actions = await getPendingActions(serviceWorker);
+      expect(actions.map((a) => [a.type, a.files?.map((f) => f.name) ?? null])).toEqual([
+        ['click', null],
+        ['file_upload', ['test.txt']],
+      ]);
+    });
+  }
 });
 
 test.describe('Drag and Drop', () => {
@@ -80,11 +137,20 @@ test.describe('Drag and Drop', () => {
   <html><body>
     <div id="source" draggable="true" style="width:100px;height:100px;background:#ccc;">Drag</div>
     <div id="target" style="width:200px;height:200px;background:#eee;margin-top:20px;">Drop here</div>
+    <div id="plain" style="width:200px;height:100px;background:#ddd;">No drop target</div>
     <button id="btn">Button</button>
   </body></html>`;
 
+  // The page makes #target a drop target by cancelling its dragover, as a
+  // page does in HTML drag and drop; #plain is no drop target. Each drop the
+  // page gets is kept, by its target's id.
   test.beforeEach(async ({ testPage, serviceWorker }) => {
     await setTestContent(testPage, PAGE_HTML);
+    await testPage.evaluate(() => {
+      window.pageDrops = [];
+      document.getElementById('target').addEventListener('dragover', (e) => e.preventDefault());
+      document.addEventListener('drop', (e) => window.pageDrops.push(e.target.id));
+    });
     await testPage.waitForTimeout(200);
     await clearPendingActions(serviceWorker);
   });
@@ -99,6 +165,26 @@ test.describe('Drag and Drop', () => {
     const actions = await getPendingActions(serviceWorker);
     const types = actions.map((a) => a.type);
     expect(types).toEqual(['drag_start', 'drop']);
+    expect(await testPage.evaluate(() => window.pageDrops)).toEqual(['target']);
+  });
+
+  // Regression: #881 — the recorder cancelled every dragover while a drag was
+  // in flight, so the page got a drop on an element it never made a drop
+  // target. The page gets a drop only on a drop target, as with no recording
+  // (core CP-20), and a drag released elsewhere writes its drag_start alone: the
+  // browser tells the drag's end the same way for a release there and for an
+  // Escape (ECP-12).
+  // https://github.com/Arsarneq/docent/issues/881
+  test('regression_881_a_drag_released_over_no_drop_target_gives_the_page_no_drop', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await testPage.dragAndDrop('#source', '#plain');
+    await waitForActionsToSettle(serviceWorker, testPage);
+
+    expect(await testPage.evaluate(() => window.pageDrops)).toEqual([]);
+    const actions = await getPendingActions(serviceWorker);
+    expect(actions.map((a) => a.type)).toEqual(['drag_start']);
   });
 
   // Regression: #715 — a right-click was written at the browser's menu
@@ -263,6 +349,111 @@ test.describe('Drag and Drop', () => {
     const types = actions.map((a) => a.type);
     expect(types).toEqual(['click']);
   });
+
+  // A drag the person started has ended once it is released in another
+  // document, even when its source was removed during it and the end of the
+  // drag reaches no document. A drop a script sends afterwards is no drop in a
+  // drag the person started, and is not written (ECP-12). The control keeps
+  // the source in the page.
+  for (const [name, removeSource] of [
+    ['its source kept', false],
+    ['its source removed during the drag', true],
+  ]) {
+    test(`after a drag released in another document with ${name}, a drop a script sends is not written`, async ({
+      testPage,
+      serviceWorker,
+    }) => {
+      await setTestContent(
+        testPage,
+        `<!DOCTYPE html><html><body>
+        <div id="source" draggable="true" style="width:100px;height:100px;background:#ccc;">Drag</div>
+        <iframe id="other" srcdoc="<div style='width:300px;height:200px;background:#eee'>other document</div>"
+          style="width:320px;height:220px"></iframe>
+        <div id="later" style="width:100px;height:50px;">Later</div>
+        </body></html>`,
+      );
+      if (removeSource) {
+        await testPage.evaluate(() => {
+          document
+            .getElementById('source')
+            .addEventListener('dragstart', (e) => setTimeout(() => e.target.remove(), 0));
+        });
+      }
+      await clearPendingActions(serviceWorker);
+      const source = await testPage.locator('#source').boundingBox();
+      const other = await testPage.locator('#other').boundingBox();
+      await testPage.mouse.move(source.x + 50, source.y + 50);
+      await testPage.mouse.down();
+      await testPage.mouse.move(source.x + 60, source.y + 60, { steps: 3 });
+      await testPage.mouse.move(other.x + 100, other.y + 100, { steps: 5 });
+      await testPage.mouse.up();
+      await waitForActionsToSettle(serviceWorker, testPage);
+      expect(await testPage.locator('#source').count()).toBe(removeSource ? 0 : 1);
+
+      await testPage.evaluate(() => {
+        document
+          .getElementById('later')
+          .dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true }));
+      });
+      await waitForActionsToSettle(serviceWorker, testPage);
+
+      const actions = await getPendingActions(serviceWorker);
+      expect(actions.map((a) => a.type)).toEqual(['drag_start']);
+    });
+  }
+  // The same, released in the page itself over no drop target, with the
+  // source removed during the drag: in the document, and inside an open
+  // shadow root, where the document hears the drag start from the root's host.
+  for (const [name, html] of [
+    [
+      'in the document',
+      '<div id="source" draggable="true" style="width:100px;height:100px;background:#ccc;">Drag</div>',
+    ],
+    ['inside an open shadow root', '<div id="host"></div>'],
+  ]) {
+    test(`after a drag released over no drop target with its source removed ${name}, a drop a script sends is not written`, async ({
+      testPage,
+      serviceWorker,
+    }) => {
+      await setTestContent(
+        testPage,
+        `<!DOCTYPE html><html><body>
+        ${html}
+        <div id="plain" style="width:200px;height:100px;background:#ddd;">No drop target</div>
+        <div id="later" style="width:100px;height:50px;">Later</div>
+        </body></html>`,
+      );
+      await testPage.evaluate(() => {
+        const host = document.getElementById('host');
+        if (host) {
+          host.attachShadow({ mode: 'open' }).innerHTML =
+            '<div id="source" draggable="true" style="width:100px;height:100px;background:#ccc;">Drag</div>';
+        }
+        const source = (host ? host.shadowRoot : document).getElementById('source');
+        source.addEventListener('dragstart', () => setTimeout(() => source.remove(), 0));
+      });
+      await clearPendingActions(serviceWorker);
+      const box = await testPage.locator('#source').boundingBox();
+      const plain = await testPage.locator('#plain').boundingBox();
+      await testPage.mouse.move(box.x + 50, box.y + 50);
+      await testPage.mouse.down();
+      await testPage.mouse.move(box.x + 60, box.y + 60, { steps: 3 });
+      await testPage.mouse.move(plain.x + 50, plain.y + 50, { steps: 5 });
+      await testPage.mouse.up();
+      await waitForActionsToSettle(serviceWorker, testPage);
+      expect(await testPage.locator('#source').count()).toBe(0);
+
+      await testPage.evaluate(() => {
+        document
+          .getElementById('later')
+          .dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true }));
+      });
+      await waitForActionsToSettle(serviceWorker, testPage);
+
+      const actions = await getPendingActions(serviceWorker);
+      expect(actions.map((a) => a.type)).toEqual(['drag_start']);
+    });
+  }
 });
 
 test.describe('Iframe', () => {

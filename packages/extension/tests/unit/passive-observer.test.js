@@ -4,10 +4,9 @@
  *
  * Reads the extension's own source. The scripts the extension places in a
  * page are a closed list, and so are the calls in them that cancel or stop a
- * page's event or write to the page: the one that stands today is the
- * `dragover` cancellation the extension capture document lists as a defect
- * (ECP-12; docent#881). A new one fails here. The lists name what is looked
- * for; an act they do not name is judged at review.
+ * page's event or write to the page: there is none, and one written fails
+ * here. The lists name what is looked for; an act they do not name is judged
+ * at review.
  */
 
 import { describe, it } from 'node:test';
@@ -103,17 +102,6 @@ function actsOnThePage(source) {
   return found;
 }
 
-/** The lines of the listener `source` adds for the event `type`, as `[first, last]`. */
-function listenerLines(source, type) {
-  const lines = source.split('\n');
-  const opening = lines.findIndex(
-    (text, index) => text.trim() === `'${type}',` && lines[index - 1].includes('addEventListener('),
-  );
-  assert.notStrictEqual(opening, -1, `no listener for ${type}`);
-  const closing = lines.findIndex((text, index) => index > opening && text.startsWith('  );'));
-  return [opening + 1, closing + 1];
-}
-
 describe('the recorder takes no part in the page (core CP-20)', () => {
   it('the extension places only the recorder in a page, by file', () => {
     const placed = [];
@@ -148,20 +136,10 @@ describe('the recorder takes no part in the page (core CP-20)', () => {
     assert.deepEqual(placing, []);
   });
 
-  it('the recorder cancels, stops and writes nothing but the dragover of docent#881', () => {
+  it('the recorder cancels, stops and writes nothing', () => {
     for (const file of PLACED_IN_A_PAGE) {
       const source = readFileSync(resolve(EXTENSION, file), 'utf8');
-      const found = actsOnThePage(source);
-      assert.deepEqual(
-        found.map((act) => act.name),
-        ['preventDefault'],
-        `${file}: ${JSON.stringify(found)}`,
-      );
-      const [first, last] = listenerLines(source, 'dragover');
-      assert.ok(
-        found[0].line > first && found[0].line < last,
-        `${file}:${found[0].line}: outside the dragover listener (${first}-${last})`,
-      );
+      assert.deepEqual(actsOnThePage(source), [], file);
     }
   });
 
