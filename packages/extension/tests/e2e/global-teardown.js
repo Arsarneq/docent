@@ -29,8 +29,9 @@ const coverageDir = path.resolve(__dirname, 'coverage');
 const rawDir = path.resolve(coverageDir, 'raw');
 const extensionPath = path.resolve(__dirname, '../..');
 
-// Every extension source file the suite loads: the lint (COV-3,
-// scripts/check-test-inventory.js) fails a loaded script that is not here.
+// Extension source files we want coverage for. A loaded script left out must
+// be a reasoned exclusion: see TRACKED_LISTS in scripts/check-test-inventory.js
+// (COV-3).
 const TRACKED_FILES = [
   { match: 'sidepanel/panel.js', src: 'sidepanel/panel.js' },
   { match: 'sidepanel/adapter-chrome.js', src: 'sidepanel/adapter-chrome.js' },

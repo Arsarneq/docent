@@ -52,29 +52,18 @@ against a **hard-coded, closed list** of source files and drops everything else:
 The lists are closed worlds on purpose: page coverage sees every script a page
 loads (test pages, injected mocks and third-party fixtures among them), and the
 list is what keeps the report to Docent's own source. The cost is a maintenance
-rule — **a Docent source file the suites load reports no e2e/integration
-coverage until it is added to the matching `TRACKED_FILES` list** in the same
-change. An omitted file still executes under the suites; its lines are silently
-absent from the lcov and never a red check on the coverage side, which is why
-the lint below holds the rule.
+rule — **a Docent source file a suite loads reports no e2e/integration coverage
+until it is added to the matching `TRACKED_FILES` list** in the same change; an
+omitted file still executes, and nothing on the coverage side reds.
 
-`scripts/check-test-inventory.js` (the `lint` job's test-inventory gate) holds
-both directions. Every entry of each registered list names a tracked source
-file, an entry that carries both a served-URL match and a source path names one
-and the same file, and no file is stated twice. Each suite's loaded scripts are
-derived statically — the page's `<script src>` tags, the extension manifest's
-service worker and side panel, the scripts the service worker injects, and
-everything those reach through literal relative imports within the package — and
-a loaded first-party script that is in neither the list nor the registration's
-reasoned `excluded` entries reds, as does a listed script nothing loads and an
-exclusion with no reason, a repeated one, or one excusing a file already listed
-or not loaded. A derivation that reads nothing (no script tag, an unreadable
-page, an import it cannot resolve) reds too. Two kinds of loaded file are
-outside the lists, and each has its stated reason: the synced `shared/` layer
-of both platforms, structurally, since the served copies cannot map back to
-their `packages/shared/` sources; and the desktop `tauri-bridge.js`, the one
-excluded file, which is served as an esbuild bundle that inlines
-`@tauri-apps/api` (`scripts/build-desktop-dist.js`), so its V8 offsets do not
-map onto `src/tauri-bridge.js`. What the derivation cannot see is a script
-chosen by a computed `import()`; the only one, the extension's validator load,
-targets a `shared/` file.
+`scripts/check-test-inventory.js` (the `lint` job) holds the rule in both
+directions: a loaded first-party script that no list names fails, and so does a
+listed script nothing loads. It derives what a suite loads from the roots the
+list's registration states (the page's script tags, the extension manifest's
+script-bearing keys, and the scripts any reached file injects) and their literal
+relative imports. A loaded script stays out of a list only through a reasoned
+exclusion in that registration (`TRACKED_LISTS` in the same script); the check
+holds each one, its reasons included, and the registration's synced `shared/`
+copies and computed `import()` calls the same way. It refuses a load form it does
+not read rather than passing it. A script chosen by a computed `import()` is
+unseen except where the registration states it.

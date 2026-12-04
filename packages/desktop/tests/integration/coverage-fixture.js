@@ -36,10 +36,8 @@ const distPath = path.resolve(__dirname, '../../dist');
 const srcPath = path.resolve(__dirname, '../../src');
 
 // Source files we want coverage for (served from dist/, mapped back to src/).
-// Every script the page loads is here or in the reasoned exclusions of
-// TRACKED_LISTS in scripts/check-test-inventory.js, which the lint holds
-// (COV-3); `tauri-bridge.js` is the one exclusion — served as an esbuild
-// bundle, so its V8 offsets cannot map onto its source.
+// A loaded script left out must be a reasoned exclusion: see TRACKED_LISTS in
+// scripts/check-test-inventory.js (COV-3).
 const TRACKED_FILES = ['panel.js', 'persistence.js', 'adapter-tauri.js', 'auto-sync-host.js'];
 
 // Ensure coverage directories exist
