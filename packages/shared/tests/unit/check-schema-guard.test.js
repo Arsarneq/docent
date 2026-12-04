@@ -4,22 +4,15 @@
  * compared with the last released one, a difference that is only a description
  * passes, and any other difference fails unless a dated entry of the exception
  * list covers it. The suite drives the verdicts through `checkSchemaGuard` over
- * injected schemas and an injected list — a covered difference passes, an
- * uncovered one is named by platform and pointer, a malformed entry, one with no
- * date or ruling, and one that covers no current difference each fail, and a
- * released schema that cannot be read fails rather than passes — and a real-tree
- * case holds the committed list and the committed schemas to passing.
+ * injected schemas and an injected list, the pruning the release run does
+ * through `pruneEntries`, and the committed list through `loadEntries`.
  */
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  EXCEPTIONS_PATH,
-  checkSchemaGuard,
-  loadEntries,
-  main,
-} from '../../../../scripts/check-schema-guard.js';
+import * as guard from '../../../../scripts/check-schema-guard.js';
 
+const { EXCEPTIONS_PATH, checkSchemaGuard, loadEntries } = guard;
 const PLATFORMS = ['alpha', 'beta'];
 
 function schema(overrides = {}) {
@@ -48,18 +41,27 @@ const entry = (over = {}) => ({
   ...over,
 });
 
-/** Run the guard with the same released schema for both platforms. */
-function run({ released = schema(), composed = {}, entries = [], skipStale = false } = {}) {
+/** Run the guard; the same released schema for every platform unless given. */
+function run({
+  released = schema(),
+  composed = {},
+  entries = [],
+  distPlatforms = PLATFORMS,
+  platforms = PLATFORMS,
+} = {}) {
   return checkSchemaGuard({
-    platforms: PLATFORMS,
+    platforms,
+    distPlatforms,
     readReleased: typeof released === 'function' ? released : () => released,
-    compose: (p) => composed[p] ?? released,
+    compose: (p) => composed[p] ?? (typeof released === 'function' ? schema() : released),
     entries,
-    skipStale,
+    today: '2026-12-05',
   });
 }
 
-describe('check-schema-guard', () => {
+const alphaChanged = (c) => ({ composed: { alpha: c } });
+
+describe('check-schema-guard: the verdicts', () => {
   it('passes when the composed schema equals the released one', () => {
     assert.deepEqual(run().problems, []);
   });
@@ -67,105 +69,44 @@ describe('check-schema-guard', () => {
   it('passes a difference that is only a description', () => {
     const changed = schema();
     changed.properties.name.description = 'the name, reworded';
-    assert.deepEqual(run({ composed: { alpha: changed } }).problems, []);
+    assert.deepEqual(run(alphaChanged(changed)).problems, []);
   });
 
   it('fails a shape difference no entry covers, naming the platform and the pointer', () => {
-    const { problems } = run({ composed: { alpha: withNewStepField() } });
+    const { problems } = run(alphaChanged(withNewStepField()));
     assert.equal(problems.length, 1);
     assert.match(problems[0], /alpha/);
     assert.match(problems[0], /\/\$defs\/step\/properties\/note/);
-    assert.match(problems[0], new RegExp(EXCEPTIONS_PATH.replace(/\./g, '\\.')));
   });
 
-  it('passes a difference an entry of the same platform covers', () => {
-    const entries = [entry({ covers: '/$defs/step' })];
-    assert.deepEqual(run({ composed: { alpha: withNewStepField() }, entries }).problems, []);
-  });
-
-  it('passes a difference an entry covering the whole schema covers, by "" and by "/"', () => {
-    for (const covers of ['', '/']) {
+  it('passes a difference an entry of the same platform covers, and a parent covers what is below', () => {
+    for (const covers of ['/$defs/step/properties/note', '/$defs/step', '']) {
       const entries = [entry({ covers })];
-      assert.deepEqual(run({ composed: { alpha: withNewStepField() }, entries }).problems, []);
+      assert.deepEqual(run({ ...alphaChanged(withNewStepField()), entries }).problems, []);
     }
   });
 
   it('does not let an entry of another platform cover the difference', () => {
-    const entries = [entry({ platform: 'beta' })];
-    const { problems } = run({ composed: { alpha: withNewStepField() }, entries });
+    const { problems } = run({
+      ...alphaChanged(withNewStepField()),
+      entries: [entry({ platform: 'beta' })],
+    });
     assert.ok(problems.some((p) => /alpha/.test(p) && /\/\$defs\/step\/properties\/note/.test(p)));
   });
 
   it('matches a pointer prefix on whole segments only', () => {
     const entries = [entry({ covers: '/$defs/ste' })];
-    const { problems } = run({ composed: { alpha: withNewStepField() }, entries });
+    const { problems } = run({ ...alphaChanged(withNewStepField()), entries });
     assert.ok(problems.some((p) => /\/\$defs\/step\/properties\/note/.test(p)));
   });
 
-  it('fails an entry that carries no date', () => {
-    const { problems } = run({ entries: [entry({ date: undefined })] });
-    assert.ok(problems.some((p) => /date/.test(p)));
-  });
-
-  it('fails an entry whose date is not a calendar date', () => {
-    const { problems } = run({ entries: [entry({ date: '2026-13-45' })] });
-    assert.ok(problems.some((p) => /date/.test(p)));
-  });
-
-  it('fails an entry that carries no ruling, or one that names none', () => {
-    for (const ruling of [undefined, '', 'because we said so']) {
-      const { problems } = run({ entries: [entry({ ruling })] });
-      assert.ok(
-        problems.some((p) => /ruling/.test(p)),
-        `ruling ${JSON.stringify(ruling)}`,
-      );
-    }
-  });
-
-  it('accepts a ruling that names an issue or a pull request number', () => {
-    const entries = [entry({ ruling: 'docent#208', covers: '/$defs/step' })];
-    const composed = { alpha: withNewStepField() };
-    assert.deepEqual(run({ composed, entries }).problems, []);
-  });
-
-  it('fails an entry of a malformed shape', () => {
-    for (const bad of [
-      null,
-      'text',
-      entry({ platform: 'gamma' }),
-      entry({ covers: 'properties/name' }),
-      entry({ covers: 7 }),
-      { ...entry(), extra: 1 },
-    ]) {
-      const { problems } = run({ entries: [bad] });
-      assert.ok(problems.length > 0, JSON.stringify(bad));
-    }
-  });
-
-  it('fails a stale entry that covers no current difference', () => {
-    const entries = [entry({ covers: '/$defs/other' })];
-    const { problems } = run({ composed: { alpha: withNewStepField() }, entries });
-    assert.ok(
-      problems.some((p) => /covers no current difference/.test(p) && /\/\$defs\/other/.test(p)),
-    );
-  });
-
-  it('fails an entry when its platform has only description differences', () => {
+  it('fails a patch-level reason that is not a description (an annotation added)', () => {
     const changed = schema();
-    changed.properties.name.description = 'reworded';
-    const { problems } = run({ composed: { alpha: changed }, entries: [entry()] });
-    assert.ok(problems.some((p) => /covers no current difference/.test(p)));
-  });
-
-  it('skips the staleness check on the release automation run, and only that check', () => {
-    const stale = [entry()];
-    assert.deepEqual(run({ entries: stale, skipStale: true }).problems, []);
-    const { problems } = run({
-      composed: { alpha: withNewStepField() },
-      entries: [],
-      skipStale: true,
-    });
-    assert.equal(problems.length, 1);
+    changed.properties.name['x-value-derived'] = true;
+    const { problems } = run(alphaChanged(changed));
+    assert.ok(
+      problems.some((p) => /alpha/.test(p) && /\/properties\/name\/x-value-derived/.test(p)),
+    );
   });
 
   it('fails when the released schema cannot be read, and says so plainly', () => {
@@ -180,13 +121,13 @@ describe('check-schema-guard', () => {
   });
 
   it('fails when the released schema is not an object', () => {
-    const { problems } = run({ released: () => null });
-    assert.ok(problems.some((p) => /released schema/.test(p)));
+    assert.ok(run({ released: () => null }).problems.some((p) => /released schema/.test(p)));
   });
 
   it('fails when the composed schema cannot be built', () => {
     const { problems } = checkSchemaGuard({
       platforms: ['alpha'],
+      distPlatforms: ['alpha'],
       readReleased: () => schema(),
       compose: () => {
         throw new Error('layer missing');
@@ -195,23 +136,361 @@ describe('check-schema-guard', () => {
     });
     assert.ok(problems.some((p) => /layer missing/.test(p)));
   });
+});
 
-  describe('the committed tree', () => {
-    it('holds a list of entries that loads and a guard that passes on the tree', () => {
-      assert.deepEqual(loadEntries().problems, []);
-      assert.equal(main({ env: {}, log: () => {}, error: () => {} }), 0);
-    });
+describe('check-schema-guard: the entries', () => {
+  // Each entry below covers a real difference, so staleness cannot mask the refusal.
+  const changed = alphaChanged(withNewStepField());
+  const refused = (over, pattern) => {
+    const { problems } = run({ ...changed, entries: [entry({ covers: '/$defs/step', ...over })] });
+    assert.ok(
+      problems.some((p) => pattern.test(p)),
+      JSON.stringify(over),
+    );
+  };
 
-    it('fails closed when the list file is missing', () => {
-      const errors = [];
-      const code = main({
-        env: {},
-        listPath: 'scripts/does-not-exist.json',
-        log: () => {},
-        error: (m) => errors.push(m),
+  it('fails an entry that carries no date, or a date that is not a calendar date', () => {
+    refused({ date: undefined }, /date/);
+    refused({ date: '2026-13-45' }, /date/);
+  });
+
+  it('fails an entry that carries no ruling, or one that names none', () => {
+    for (const ruling of [undefined, '', 'because we said so']) refused({ ruling }, /ruling/);
+  });
+
+  it('accepts a ruling that names an issue or a pull request number', () => {
+    const entries = [entry({ ruling: 'docent#208', covers: '/$defs/step' })];
+    assert.deepEqual(run({ ...changed, entries }).problems, []);
+  });
+
+  it('fails an entry that names a platform the roster lacks', () => {
+    refused({ platform: 'gamma' }, /platform/);
+  });
+
+  it('fails a covers value that is not a pointer prefix, and "/" as the whole schema', () => {
+    for (const covers of ['properties/name', 7, '/', '/a~2b']) refused({ covers }, /covers/);
+  });
+
+  it('fails an entry with an unknown key', () => {
+    refused({ extra: 1 }, /unknown key "extra"/);
+  });
+
+  it('fails an entry that is not an object', () => {
+    for (const bad of [null, 'text', 7]) {
+      assert.ok(run({ entries: [bad] }).problems.length > 0);
+    }
+  });
+
+  it('fails a stale entry that covers no current difference, and says why', () => {
+    const entries = [entry({ covers: '/$defs/other' })];
+    const { problems } = run({ ...changed, entries });
+    assert.ok(
+      problems.some((p) => /covers no current difference/.test(p) && /schemas\/dist/.test(p)),
+    );
+  });
+
+  it('fails an entry when its platform has only description differences', () => {
+    const c = schema();
+    c.properties.name.description = 'reworded';
+    const { problems } = run({ ...alphaChanged(c), entries: [entry()] });
+    assert.ok(problems.some((p) => /covers no current difference/.test(p)));
+  });
+});
+
+describe('check-schema-guard: until_major', () => {
+  const versioned = (v) => schema({ version: v });
+  const withEntry = (over) => [entry({ until_major: 4, ...over })];
+
+  it('exempts a whole-schema entry from staleness while the released major is below it', () => {
+    assert.deepEqual(run({ released: versioned('3.0.0'), entries: withEntry() }).problems, []);
+  });
+
+  it('fails the entry as expired once the released major reaches it', () => {
+    for (const v of ['4.0.0', '5.1.0']) {
+      const { problems } = run({ released: versioned(v), entries: withEntry() });
+      assert.ok(
+        problems.some((p) => /expired/.test(p)),
+        v,
+      );
+    }
+  });
+
+  it('refuses until_major on an entry that does not cover the whole schema, or not an integer', () => {
+    for (const over of [{ covers: '/$defs/step' }, { until_major: 1.5 }, { until_major: '4' }]) {
+      const { problems } = run({
+        released: versioned('3.0.0'),
+        ...alphaChanged(withNewStepField()),
+        entries: withEntry(over),
       });
-      assert.equal(code, 1);
-      assert.match(errors.join('\n'), /does-not-exist/);
+      assert.ok(
+        problems.some((p) => /until_major/.test(p)),
+        JSON.stringify(over),
+      );
+    }
+  });
+
+  it('does not exempt an entry without until_major', () => {
+    const { problems } = run({ released: versioned('3.0.0'), entries: [entry()] });
+    assert.ok(problems.some((p) => /covers no current difference/.test(p)));
+  });
+});
+
+describe('check-schema-guard: pruneEntries, run by the release pipeline', () => {
+  const seeds = [entry({ until_major: 4 }), entry({ platform: 'beta', until_major: 3 })];
+
+  it('removes every entry that carries no until_major', () => {
+    assert.deepEqual(
+      guard.pruneEntries([entry(), entry({ covers: '/$defs/step' })], { alpha: 1 }),
+      [],
+    );
+  });
+
+  it('keeps an until_major entry while the released major after the run is below it', () => {
+    assert.deepEqual(guard.pruneEntries(seeds, { alpha: 3, beta: 2 }), seeds);
+  });
+
+  it('drops an until_major entry once its platform reaches the major, and only that one', () => {
+    assert.deepEqual(guard.pruneEntries(seeds, { alpha: 4, beta: 2 }), [seeds[1]]);
+    assert.deepEqual(guard.pruneEntries(seeds, { alpha: 4, beta: 3 }), []);
+  });
+});
+
+describe('check-schema-guard: the lifetime of the list, as the release run leaves it', () => {
+  const seeds = [entry({ until_major: 4 }), entry({ platform: 'beta', until_major: 3 })];
+  const at = (alpha, beta) => (p) => schema({ version: p === 'alpha' ? alpha : beta });
+  const state = (alpha, beta, entries) =>
+    checkSchemaGuard({
+      platforms: PLATFORMS,
+      distPlatforms: PLATFORMS,
+      readReleased: at(alpha, beta),
+      compose: at(alpha, beta),
+      entries,
+    }).problems;
+
+  it('(i) released equal to composed, with the pruned list, passes', () => {
+    assert.deepEqual(state('3.1.0', '2.1.0', guard.pruneEntries(seeds, { alpha: 3, beta: 2 })), []);
+  });
+
+  it('(ii) the version PR of a minor release keeps the seeds and passes', () => {
+    const kept = guard.pruneEntries(seeds, { alpha: 3, beta: 2 });
+    assert.equal(kept.length, 2);
+    assert.deepEqual(state('3.1.0', '2.1.0', kept), []);
+  });
+
+  it('(iii) the version PR of the major drops the seeds and passes', () => {
+    const kept = guard.pruneEntries(seeds, { alpha: 4, beta: 3 });
+    assert.deepEqual(kept, []);
+    assert.deepEqual(state('4.0.0', '3.0.0', kept), []);
+  });
+
+  it('(iii) the unpruned list at the major is red, so the prune is what keeps main green', () => {
+    assert.ok(state('4.0.0', '3.0.0', seeds).some((p) => /expired/.test(p)));
+  });
+
+  it('(iv) an unpruned ordinary entry fails as stale', () => {
+    const ordinary = entry({ covers: '/$defs/step' });
+    assert.ok(
+      state('3.1.0', '2.1.0', [ordinary]).some((p) => /covers no current difference/.test(p)),
+    );
+  });
+});
+
+describe('check-schema-guard: a difference the classifier does not place', () => {
+  const unplaced = (mutate) => {
+    const c = schema();
+    mutate(c);
+    return run(alphaChanged(c));
+  };
+
+  it('fails closed on a changed $schema, $id or title, which the classifier skips', () => {
+    for (const key of ['$schema', '$id', 'title']) {
+      const { problems } = unplaced((c) => {
+        c[key] = 'changed';
+      });
+      assert.ok(
+        problems.some((p) => /alpha/.test(p) && /not placed|could not be placed/.test(p)),
+        key,
+      );
+    }
+  });
+
+  it('fails closed on a title changed below the root', () => {
+    const { problems } = unplaced((c) => {
+      c.properties.name.title = 'Name';
     });
+    assert.ok(problems.some((p) => /could not be placed/.test(p)));
+  });
+
+  it('lets a whole-schema entry cover it', () => {
+    const c = schema();
+    c.title = 'changed';
+    assert.deepEqual(
+      run({ ...alphaChanged(c), entries: [entry({ until_major: 4 })] }).problems.filter(
+        (p) => !/expired/.test(p),
+      ),
+      [],
+    );
+  });
+
+  it('does not fail on a reordering the classifier reads as no change', () => {
+    const c = schema({ required: ['name'] });
+    const a = schema({ required: ['a', 'b'] });
+    const b = schema({ required: ['b', 'a'] });
+    assert.deepEqual(run({ released: a, composed: { alpha: b, beta: a } }).problems, []);
+    assert.ok(c);
+  });
+
+  it('does not fail on the stamp value that follows the version by design', () => {
+    const stamped = (v) =>
+      schema({
+        $defs: {
+          docent_format: { properties: { schema_version: { const: v } } },
+        },
+      });
+    assert.deepEqual(
+      run({ released: stamped('1.0.0'), composed: { alpha: stamped('1.1.0') } }).problems,
+      [],
+    );
+  });
+});
+
+describe('check-schema-guard: description is an annotation only where its value is a string in a schema object', () => {
+  it('fails a change to a property that is named description', () => {
+    const base = (extra) =>
+      schema({
+        properties: { name: { type: 'string' }, description: { type: 'string', ...extra } },
+      });
+    const { problems } = run({
+      released: base({}),
+      composed: { alpha: base({ maxLength: 5 }), beta: base({}) },
+    });
+    assert.ok(problems.some((p) => /\/properties\/description/.test(p)));
+  });
+
+  it('fails a property named description that is added', () => {
+    const c = schema();
+    c.properties.description = { type: 'string' };
+    assert.ok(run(alphaChanged(c)).problems.some((p) => /\/properties\/description/.test(p)));
+  });
+
+  it('fails a changed description inside a const, which is data and not an annotation', () => {
+    const base = (d) => schema({ properties: { kind: { const: { description: d } } } });
+    const { problems } = run({
+      released: base('a'),
+      composed: { alpha: base('b'), beta: base('a') },
+    });
+    assert.ok(problems.length > 0);
+  });
+});
+
+describe('check-schema-guard: pointer segments are escaped per RFC 6901', () => {
+  it('names a property with a slash or a tilde in the escaped form', () => {
+    const c = schema();
+    c.properties['a/b'] = { type: 'string' };
+    c.properties['c~d'] = { type: 'string' };
+    const { problems } = run(alphaChanged(c));
+    assert.ok(problems.some((p) => p.includes('/properties/a~1b')));
+    assert.ok(problems.some((p) => p.includes('/properties/c~0d')));
+  });
+
+  it('matches an entry written in the escaped form', () => {
+    const c = schema();
+    c.properties['a/b'] = { type: 'string' };
+    const entries = [entry({ covers: '/properties/a~1b' })];
+    assert.deepEqual(run({ ...alphaChanged(c), entries }).problems, []);
+  });
+
+  it('does not let an entry for a/b cover a property a with a child b', () => {
+    const c = schema();
+    c.properties.a = { type: 'object', properties: { b: { type: 'string' } } };
+    const entries = [entry({ covers: '/properties/a~1b' })];
+    assert.ok(run({ ...alphaChanged(c), entries }).problems.length > 0);
+  });
+});
+
+describe('check-schema-guard: the platform set', () => {
+  it('fails a dist schema with no platform in the roster', () => {
+    const { problems } = run({ distPlatforms: [...PLATFORMS, 'gamma'] });
+    assert.ok(problems.some((p) => /gamma/.test(p) && /roster|platform/.test(p)));
+  });
+
+  it('fails a platform with no dist file, closed', () => {
+    const { problems } = run({ distPlatforms: ['alpha'] });
+    assert.ok(problems.some((p) => /beta/.test(p) && /no released schema/.test(p)));
+  });
+
+  it('passes a platform with no dist file when a whole-schema entry covers it', () => {
+    const { problems } = run({
+      distPlatforms: ['alpha'],
+      entries: [entry({ platform: 'beta' })],
+    });
+    assert.deepEqual(problems, []);
+  });
+
+  it('does not let an entry below the whole schema cover a platform with no dist file', () => {
+    const { problems } = run({
+      distPlatforms: ['alpha'],
+      entries: [entry({ platform: 'beta', covers: '/$defs/step' })],
+    });
+    assert.ok(problems.some((p) => /beta/.test(p) && /no released schema/.test(p)));
+  });
+});
+
+describe('check-schema-guard: the failure output', () => {
+  const failing = () => run(alphaChanged(withNewStepField()));
+
+  it('puts each difference on one short line and the advice once, with a filled-in entry', () => {
+    const result = failing();
+    assert.equal(result.problems.length, 1);
+    assert.ok(!/\n/.test(result.problems[0]));
+    assert.ok(result.problems[0].length < 200);
+    const text = result.closing;
+    assert.match(text, /"platform": "alpha"/);
+    assert.match(text, /"covers": "\/\$defs\/step\/properties\/note"/);
+    assert.match(text, /"date": "2026-12-05"/);
+    assert.match(text, /parent/);
+    assert.match(text, /schemas\/dist/);
+    assert.match(text, /whole-schema/);
+    assert.match(text, /docs\/guides\/ci\.md/);
+  });
+
+  it('prints the advice once however many differences there are', () => {
+    const c = withNewStepField();
+    c.$defs.step.properties.other = { type: 'string' };
+    const result = run(alphaChanged(c));
+    assert.equal(result.problems.length, 2);
+    assert.equal(result.closing.split('"platform"').length - 1, 1);
+  });
+
+  it('has no advice when nothing is uncovered', () => {
+    assert.equal(run().closing ?? '', '');
+  });
+
+  it('names the exception list path', () => {
+    assert.match(failing().closing, new RegExp(EXCEPTIONS_PATH.replace(/\./g, '\\.')));
+  });
+});
+
+describe('check-schema-guard: the committed list', () => {
+  it('loads and is well formed', () => {
+    const loaded = loadEntries();
+    assert.deepEqual(loaded.problems, []);
+    assert.ok(Array.isArray(loaded.entries));
+  });
+
+  it('carries an "about" string that points to the docs row', () => {
+    const raw = JSON.parse(guard.readListText ? guard.readListText() : '{}');
+    assert.match(raw.about, /docs\/guides\/ci\.md/);
+  });
+
+  it('fails closed when the list file is missing', () => {
+    const errors = [];
+    const code = guard.main({
+      listPath: 'scripts/does-not-exist.json',
+      log: () => {},
+      error: (m) => errors.push(m),
+    });
+    assert.equal(code, 1);
+    assert.match(errors.join('\n'), /does-not-exist/);
   });
 });

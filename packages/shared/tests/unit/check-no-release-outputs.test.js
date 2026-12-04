@@ -570,3 +570,19 @@ describe('driftedDistPaths — the drift reading over the records git writes', (
     }
   });
 });
+
+describe('the exception list of the schema guard', () => {
+  const LIST = 'scripts/schema-change-exceptions.json';
+
+  it('is a release output, so the version PR may empty it', () => {
+    assert.equal(isAllowedReleaseOutput(LIST), true);
+    assert.deepEqual(automatedBranchViolations({ files: [LIST] }), []);
+  });
+
+  it('is not forbidden on a feature branch, where entries are added', () => {
+    assert.deepEqual(
+      featureBranchViolations({ files: [LIST], baseRef: 'origin/main', versionAt: () => null }),
+      [],
+    );
+  });
+});

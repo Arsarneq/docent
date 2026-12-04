@@ -398,3 +398,25 @@ describe('reason helpers read by the schema-change guard', () => {
     );
   });
 });
+
+describe('reason pointers are escaped per RFC 6901', () => {
+  it('writes a slash as ~1 and a tilde as ~0, and carries the path on the reason', () => {
+    const a = baseSchema();
+    const b = baseSchema();
+    b.$defs.project.properties['x/y'] = { type: 'string' };
+    b.$defs.project.properties['p~q'] = { type: 'string' };
+    const { reasons } = classifyChange(a, b);
+    assert.deepEqual(reasons.map(reasonPointer), [
+      '/$defs/project/properties/x~1y',
+      '/$defs/project/properties/p~0q',
+    ]);
+  });
+
+  it('reads the pointer from the reason, so a name holding ": " does not cut it short', () => {
+    const a = baseSchema();
+    const b = baseSchema();
+    b.$defs.project.properties['a: b'] = { type: 'string' };
+    const { reasons } = classifyChange(a, b);
+    assert.deepEqual(reasons.map(reasonPointer), ['/$defs/project/properties/a: b']);
+  });
+});
