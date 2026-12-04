@@ -103,7 +103,7 @@
       "doc": "docs/architecture/system/capture-principles.md",
       "clause": "CP-11",
       "tag": "check-exists",
-      "check-ref": "Scripted-truth corpus redaction sessions ext-redaction and d-redaction (scripts/corpus-compare.js via npm run corpus:check and corpus:check:desktop) verify mask + redacted flag end-to-end on both platforms; the shared detection util packages/shared/lib/field-sensitivity.js is unit-tested; scripts/sufficiency-lint.js enforces the locator masking the contract promises."
+      "check-ref": "Scripted-truth corpus redaction sessions ext-redaction and d-redaction (scripts/corpus-compare.js via npm run corpus:check and corpus:check:desktop) verify mask + redacted flag end-to-end on both platforms; the shared detection util packages/shared/lib/field-sensitivity.js is unit-tested; scripts/sufficiency-lint.js enforces the locator masking the contract promises. That shown text beside the masking is recorded as shown is checked on the desktop by the d-redaction session, compared by npm run corpus:check:desktop; its context_switch holds the window title, and the masked password field's selector and tree_path candidate hold that title too. On the extension no case checks it beside masking: the ext-redaction session records no page title and its masked fields show no text beyond what is masked; a page title, or a placeholder on a masked field, in that session would check it. That it is so even where the text repeats a value typed into a masked field is checked by no case: a redaction corpus page or window whose title repeats the masked value would check it."
     },
     {
       "doc": "docs/architecture/system/capture-principles.md",
