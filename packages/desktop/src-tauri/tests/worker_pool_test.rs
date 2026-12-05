@@ -11191,11 +11191,11 @@ fn numbered_in_dialog(raw: RawEvent, number: u64) -> RawEvent {
 /// `b` (see [`type_ab_then_by_focus`]).
 enum AfterB {
     /// Still in the field typed into.
-    InTheField,
+    Stays,
     /// In the dialog's next field.
-    InTheNextField,
+    NextField,
     /// In another window, brought to the front.
-    InAnotherWindow,
+    OtherWindow,
 }
 
 /// `a` and `b` typed into a field described by focus, then `ender`. The value
@@ -11227,9 +11227,9 @@ fn type_ab_then_by_focus(ender: u32, after_b: AfterB) -> Vec<ActionEvent> {
     thread::sleep(Duration::from_millis(150));
     controls.lock().unwrap().latest_keys.insert(DIALOG, 3);
     match after_b {
-        AfterB::InTheField => show_value(&scene, "ab"),
-        AfterB::InTheNextField => *scene.lock().unwrap() = next_field_focused(),
-        AfterB::InAnotherWindow => {
+        AfterB::Stays => show_value(&scene, "ab"),
+        AfterB::NextField => *scene.lock().unwrap() = next_field_focused(),
+        AfterB::OtherWindow => {
             *scene.lock().unwrap() = FocusScene {
                 epoch: 2,
                 foreground: OTHER_WINDOW,
@@ -11250,7 +11250,7 @@ fn type_ab_then_by_focus(ender: u32, after_b: AfterB) -> Vec<ActionEvent> {
 /// last letter's value was read. The value the event carried is the `type`.
 #[test]
 fn a_value_carried_before_enter_in_a_field_described_by_focus_is_the_type() {
-    let events = type_ab_then_by_focus(0x0D, AfterB::InTheField);
+    let events = type_ab_then_by_focus(0x0D, AfterB::Stays);
     assert_eq!(
         typed_actions_of(&events),
         on_field(&["type ab", "key Enter"]),
@@ -11263,7 +11263,7 @@ fn a_value_carried_before_enter_in_a_field_described_by_focus_is_the_type() {
 /// recorded on, and `b` is no `key`.
 #[test]
 fn a_value_carried_before_tab_moved_the_focus_is_the_type_of_the_field_typed_into() {
-    let events = type_ab_then_by_focus(0x09, AfterB::InTheNextField);
+    let events = type_ab_then_by_focus(0x09, AfterB::NextField);
     let actions = typed_actions_of(&events);
     assert!(
         actions.contains(&format!("type ab {IN_FIELD}")),
@@ -11280,7 +11280,7 @@ fn a_value_carried_before_tab_moved_the_focus_is_the_type_of_the_field_typed_int
 /// recorded on, and `b` is no `key`.
 #[test]
 fn a_value_carried_before_another_window_came_to_the_front_is_the_type_of_the_field_typed_into() {
-    let events = type_ab_then_by_focus(0x0D, AfterB::InAnotherWindow);
+    let events = type_ab_then_by_focus(0x0D, AfterB::OtherWindow);
     let actions = typed_actions_of(&events);
     assert!(
         actions.contains(&format!("type ab {IN_FIELD}")),
