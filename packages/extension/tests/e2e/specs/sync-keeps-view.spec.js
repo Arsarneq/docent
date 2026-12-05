@@ -16,6 +16,16 @@
  * recording stops; an open review shows the version the sync brought or closes
  * with a notice; and a panel whose recording is paused keeps it paused while
  * another panel records.
+ *
+ * Work done while a sync runs (sync-protocol SP-6, SP-19): a step committed, a
+ * project created, or an incoming change accepted while a cycle is held is
+ * still there when the cycle ends, and the next sync pushes it. The sync lock
+ * (SP-7): a recording is locked only while a recording view in some open panel
+ * shows it, so one left for the list is offered for review, while one another
+ * panel still shows stays locked.
+ *
+ * The manual hold takes the first request to the server from either side of
+ * the extension, so it holds a manual sync wherever the extension runs it.
  */
 
 // Regression: #879 — a sync ending while the person worked elsewhere in the
@@ -27,6 +37,7 @@ import { fileURLToPath } from 'url';
 import { startReferenceServer } from '../helpers/reference-server.js';
 import { resolveActiveSteps } from '../../../shared/lib/session.js';
 import { uuidv7 } from '../../../shared/lib/uuid-v7.js';
+import { DISPATCH_COOLDOWN_MS } from '../../../shared/dispatch-cooldown.js';
 import { writeRawDump } from '../../../../shared/tests/support/coverage-run.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -185,22 +196,77 @@ function editedStep(step, narration) {
   return { ...step, uuid: uuidv7(), narration, created_at: new Date().toISOString() };
 }
 
-/** Start a sync and hold its first request to the server; returns the release. */
-async function startHeldSync(page, baseUrl) {
+/**
+ * Hold the first request to the server, whichever of the panel and the
+ * service worker makes it; later requests pass. Returns when it is held and
+ * the release.
+ */
+async function holdFirstRequest(context, baseUrl) {
   let release;
   const released = new Promise((r) => (release = r));
   let held;
   const reached = new Promise((r) => (held = r));
-  const hold = async (route) => {
+  let holding = false;
+  await context.route(`${baseUrl}/**`, async (route) => {
+    if (holding) {
+      await route.continue();
+      return;
+    }
+    holding = true;
     held();
     await released;
     await route.continue();
-  };
-  await page.route(`${baseUrl}/**`, hold, { times: 1 });
+  });
+  return { reached, release: () => release() };
+}
+
+/**
+ * Start a manual sync and hold its first request to the server; returns the
+ * release. The hold does not depend on which side of the extension runs the
+ * cycle.
+ */
+async function startHeldSync(page, baseUrl) {
+  const { reached, release } = await holdFirstRequest(page.context(), baseUrl);
   await expect(page.locator('#btn-sync')).toBeEnabled();
   await page.click('#btn-sync');
   await reached;
   return release;
+}
+
+/**
+ * Count the notices the worker sends every open panel when a cycle it ran
+ * ends; returns a wait for the next one after this call.
+ */
+async function nextCycleEnd(page) {
+  const before = await page.evaluate(() => {
+    if (window.__cycleEnds === undefined) {
+      window.__cycleEnds = 0;
+      chrome.runtime.onMessage.addListener((m) => {
+        if (m?.type === 'SYNC_CYCLE_ENDED') window.__cycleEnds += 1;
+      });
+    }
+    return window.__cycleEnds;
+  });
+  return () =>
+    expect
+      .poll(() => page.evaluate(() => window.__cycleEnds), { timeout: 15000 })
+      .toBeGreaterThan(before);
+}
+
+/** Active step narrations of a recording in "Synced" as the server stores it. */
+async function serverNarrations(baseUrl, recordingName) {
+  const manifest = await (await fetch(`${baseUrl}/projects`)).json();
+  const entry = manifest.find((p) => p.name === 'Synced');
+  const payload = await (
+    await fetch(`${baseUrl}/projects/${encodeURIComponent(entry.project_id)}`)
+  ).json();
+  const recording = payload.recordings.find((r) => r.name === recordingName);
+  return recording && resolveActiveSteps(recording).map((step) => step.narration);
+}
+
+/** The project names the server stores. */
+async function serverProjectNames(baseUrl) {
+  return (await (await fetch(`${baseUrl}/projects`)).json()).map((p) => p.name);
 }
 
 /** Open the stored recording and resume it so it records. */
@@ -828,5 +894,278 @@ test.describe('regression_879: a sync ending in one panel while another records'
     await expect(panelPage.locator('#view-recording')).toBeVisible();
     await expect(panelPage.locator('#recording-badge')).toHaveText('Paused');
     await other.close();
+  });
+});
+
+/**
+ * A cycle started and held at its first request to the server: a manual sync
+ * from the projects list, or an automatic cycle started by a data event (a new
+ * project "Third", after which the panel is back on the list). Returns the
+ * release and a wait for the cycle's end.
+ */
+async function startHeldCycle(mode, context, page, baseUrl) {
+  if (mode === 'manual') {
+    const release = await startHeldSync(page, baseUrl);
+    return {
+      release,
+      ended: () => expect(page.locator('#btn-sync')).toHaveText('Sync', { timeout: 15000 }),
+    };
+  }
+  const { reached, release } = await holdFirstRequest(context, baseUrl);
+  await startCycleByDataEvent(page, reached);
+  const ended = await nextCycleEnd(page);
+  return { release, ended };
+}
+
+/**
+ * The next sync, from the projects list: a manual sync, or, with auto-sync on
+ * (which hides the manual button), the cycle a new project "Later" starts. A
+ * data event inside the scheduler's cooldown after a cycle waits for the next
+ * trigger or the ~60 s backstop (sync-scheduler.js), so the automatic one
+ * waits out that cooldown first: the product's own rule, with nothing in the
+ * panel to wait on.
+ */
+async function syncAgain(mode, page) {
+  if (mode === 'manual') {
+    await syncNow(page);
+    return;
+  }
+  await page.waitForTimeout(DISPATCH_COOLDOWN_MS);
+  const ended = await nextCycleEnd(page);
+  await page.click('#btn-new-project');
+  await page.fill('#new-project-name', 'Later');
+  await page.click('#btn-new-project-create');
+  await page.waitForSelector('#view-project:not(.hidden)');
+  await ended();
+  await page.click('#bc-projects');
+  await page.waitForSelector('#view-projects:not(.hidden)');
+}
+
+/** "Synced" agreed with the server, with auto-sync on for an automatic cycle. */
+async function agreed(mode, page, serviceWorker, baseUrl) {
+  await prepare(page, serviceWorker, baseUrl);
+  await converge(page);
+  if (mode === 'automatic') await turnAutoSyncOn(page);
+}
+
+for (const mode of ['manual', 'automatic']) {
+  test.describe(`regression_910: work done while a ${mode} sync runs is kept`, () => {
+    let server;
+    test.beforeEach(async () => {
+      server = await startReferenceServer();
+    });
+    test.afterEach(async () => {
+      await server?.stop();
+    });
+
+    test(`regression_910_${mode}_sync_keeps_a_step_committed_while_it_runs`, async ({
+      context,
+      panelPage,
+      serviceWorker,
+    }) => {
+      const dialogs = collectDialogs(panelPage);
+      await agreed(mode, panelPage, serviceWorker, server.baseUrl);
+      const { release, ended } = await startHeldCycle(mode, context, panelPage, server.baseUrl);
+
+      // While it is held the person records a step in "Flow" and pauses.
+      await openSyncedFlowAndRecord(panelPage);
+      await commitStep(panelPage, serviceWorker, 'During the sync');
+      await expect(panelPage.locator('#step-count')).toHaveText('2');
+      await panelPage.click('#btn-toggle-recording');
+      await expect(panelPage.locator('#recording-badge')).toHaveText('Paused');
+
+      release();
+      await ended();
+
+      await expect(panelPage.locator('#view-recording')).toBeVisible();
+      await expect(panelPage.locator('#step-count')).toHaveText('2');
+      expect(await storedNarrations(serviceWorker, 'Synced', 'Flow')).toEqual([
+        'Before the sync',
+        'During the sync',
+      ]);
+      // Left for the list, the next sync pushes it.
+      await panelPage.click('#bc-projects');
+      await panelPage.waitForSelector('#view-projects:not(.hidden)');
+      await syncAgain(mode, panelPage);
+      await expect
+        .poll(() => serverNarrations(server.baseUrl, 'Flow'))
+        .toEqual(['Before the sync', 'During the sync']);
+      expect(dialogs.filter((m) => /failed|halted|conflict|error/i.test(m))).toEqual([]);
+    });
+
+    test(`regression_910_${mode}_sync_keeps_a_project_created_while_it_runs`, async ({
+      context,
+      panelPage,
+      serviceWorker,
+    }) => {
+      const dialogs = collectDialogs(panelPage);
+      await agreed(mode, panelPage, serviceWorker, server.baseUrl);
+      const { release, ended } = await startHeldCycle(mode, context, panelPage, server.baseUrl);
+
+      await panelPage.click('#btn-new-project');
+      await panelPage.fill('#new-project-name', 'Made meanwhile');
+      await panelPage.click('#btn-new-project-create');
+      await panelPage.waitForSelector('#view-project:not(.hidden)');
+
+      release();
+      await ended();
+
+      await expect(panelPage.locator('#view-project')).toBeVisible();
+      expect(await storedProjectNames(serviceWorker)).toContain('Made meanwhile');
+      await panelPage.click('#bc-projects');
+      await panelPage.waitForSelector('#view-projects:not(.hidden)');
+      await expect(
+        panelPage.locator('#view-projects li', { hasText: 'Made meanwhile' }),
+      ).toHaveCount(1);
+      await syncAgain(mode, panelPage);
+      await expect.poll(() => serverProjectNames(server.baseUrl)).toContain('Made meanwhile');
+      expect(dialogs.filter((m) => /failed|halted|conflict|error/i.test(m))).toEqual([]);
+    });
+  });
+}
+
+test.describe('regression_912: the sync lock is the recordings a recording view shows', () => {
+  let server;
+  test.beforeEach(async () => {
+    server = await startReferenceServer();
+  });
+  test.afterEach(async () => {
+    await server?.stop();
+  });
+
+  /** "Synced" agreed with the server, then another client edits the step of "Flow". */
+  async function changedElsewhere(page, serviceWorker, { auto = false } = {}) {
+    await prepare(page, serviceWorker, server.baseUrl);
+    await converge(page);
+    if (auto) await turnAutoSyncOn(page);
+    await editOnServer(server.baseUrl, (payload) => {
+      payload.recordings[0].steps.push(
+        editedStep(payload.recordings[0].steps[0], 'Edited elsewhere'),
+      );
+    });
+  }
+
+  const syncedBadge = (page) =>
+    page.locator('#view-projects li', { hasText: 'Synced' }).locator('.attention-badge');
+
+  test('regression_912_manual_sync_offers_the_recording_last_opened_once_left', async ({
+    panelPage,
+    serviceWorker,
+  }) => {
+    const dialogs = collectDialogs(panelPage);
+    // "Flow" is the recording last opened; prepare leaves it for the list.
+    await changedElsewhere(panelPage, serviceWorker);
+
+    await syncNow(panelPage);
+
+    // Nothing is open in a recording view, so nothing is locked (SP-7). With
+    // auto-accept off, the change is held for review and local stays as it was.
+    expect(dialogs.at(-1)).toMatch(/1 change to review/);
+    expect(await storedNarrations(serviceWorker, 'Synced', 'Flow')).toEqual(['Before the sync']);
+    await expect(syncedBadge(panelPage)).toHaveCount(1);
+  });
+
+  test('regression_912_automatic_sync_offers_the_recording_last_opened_once_left', async ({
+    panelPage,
+    serviceWorker,
+  }) => {
+    collectDialogs(panelPage);
+    await changedElsewhere(panelPage, serviceWorker, { auto: true });
+
+    // The person opens "Flow" and leaves it for the list: leaving starts a cycle.
+    await openSynced(panelPage);
+    await panelPage.locator('#view-project [data-action="open"]').click();
+    await panelPage.waitForSelector('#view-recording:not(.hidden)');
+    const ended = await nextCycleEnd(panelPage);
+    await panelPage.click('#bc-projects');
+    await panelPage.waitForSelector('#view-projects:not(.hidden)');
+    await ended();
+
+    expect(await storedNarrations(serviceWorker, 'Synced', 'Flow')).toEqual(['Before the sync']);
+    await expect(syncedBadge(panelPage)).toHaveCount(1);
+  });
+
+  test('regression_912_the_lock_holds_while_another_panel_shows_the_recording', async ({
+    context,
+    panelPage,
+    serviceWorker,
+  }) => {
+    collectDialogs(panelPage);
+    await changedElsewhere(panelPage, serviceWorker);
+
+    // This panel shows "Flow", as in one window.
+    await openSynced(panelPage);
+    await panelPage.locator('#view-project [data-action="open"]').click();
+    await panelPage.waitForSelector('#view-recording:not(.hidden)');
+
+    // A second panel, as in another window, opens "Flow" too and leaves it for the list.
+    const other = await context.newPage();
+    const otherDialogs = collectDialogs(other);
+    await other.goto(panelPage.url());
+    await other.waitForSelector('#view-projects:not(.hidden)');
+    await openSynced(other);
+    await other.locator('#view-project [data-action="open"]').click();
+    await other.waitForSelector('#view-recording:not(.hidden)');
+    await other.click('#bc-projects');
+    await other.waitForSelector('#view-projects:not(.hidden)');
+
+    // A sync from the second panel: "Flow" is still shown in the first, so it
+    // is locked: the change is neither applied nor offered.
+    await syncNow(other);
+    expect(otherDialogs.at(-1)).not.toMatch(/to review/);
+    expect(await storedNarrations(serviceWorker, 'Synced', 'Flow')).toEqual(['Before the sync']);
+    await expect(syncedBadge(other)).toHaveCount(0);
+
+    // Once the first panel leaves it too, the next sync offers it.
+    await panelPage.click('#bc-projects');
+    await panelPage.waitForSelector('#view-projects:not(.hidden)');
+    await syncNow(other);
+    expect(otherDialogs.at(-1)).toMatch(/1 change to review/);
+    expect(await storedNarrations(serviceWorker, 'Synced', 'Flow')).toEqual(['Before the sync']);
+    await expect(syncedBadge(other)).toHaveCount(1);
+    await other.close();
+  });
+});
+
+test.describe('regression_910: a decision taken while an automatic cycle runs is kept', () => {
+  let server;
+  test.beforeEach(async () => {
+    server = await startReferenceServer();
+  });
+  test.afterEach(async () => {
+    await server?.stop();
+  });
+
+  test('regression_910_automatic_sync_keeps_a_review_accepted_while_it_runs', async ({
+    context,
+    panelPage,
+    serviceWorker,
+  }) => {
+    const dialogs = collectDialogs(panelPage);
+    await leaveReviewPending(panelPage, serviceWorker, server.baseUrl, dialogs);
+    await turnAutoSyncOn(panelPage);
+    const { release, ended } = await startHeldCycle(
+      'automatic',
+      context,
+      panelPage,
+      server.baseUrl,
+    );
+
+    // While the cycle is held the person accepts the incoming change.
+    const workflow = await openSyncedReview(panelPage);
+    await workflow.locator('[data-action="accept-review"]').first().click();
+    await expect
+      .poll(() => storedNarrations(serviceWorker, 'Synced', 'Flow'))
+      .toEqual(['Edited second']);
+
+    release();
+    await ended();
+
+    expect(await storedNarrations(serviceWorker, 'Synced', 'Flow')).toEqual(['Edited second']);
+    await panelPage.click('#bc-projects');
+    await panelPage.waitForSelector('#view-projects:not(.hidden)');
+    await expect(
+      panelPage.locator('#view-projects li', { hasText: 'Synced' }).locator('.attention-badge'),
+    ).toHaveCount(0);
   });
 });
