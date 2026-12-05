@@ -577,9 +577,19 @@ test.describe('Delete Project', () => {
     await expect(panelPage.locator('.card-item')).toHaveCount(1);
 
     // Accept confirm dialog and delete
-    panelPage.on('dialog', (dialog) => dialog.accept());
+    const asked = [];
+    panelPage.on('dialog', (dialog) => {
+      asked.push(dialog.message());
+      dialog.accept();
+    });
     await panelPage.locator('[data-action="delete"]').first().click();
     await panelPage.waitForTimeout(500);
+
+    // The question both panels ask, from the shared text: what happens here,
+    // and what the sync server does with its copy.
+    expect(asked).toEqual([
+      'Delete project "To Delete" from this device? If a sync server holds it, a later sync adds back the server\'s copy, and changes here not yet synced are lost. Otherwise this cannot be undone.',
+    ]);
 
     // Should have 0 projects
     await expect(panelPage.locator('.card-item')).toHaveCount(0);

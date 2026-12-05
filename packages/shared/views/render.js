@@ -1,9 +1,10 @@
 /**
  * render.js — Shared View Rendering Functions
  *
- * Pure rendering functions extracted from the extension's panel.js.
- * Each function takes data and returns an HTML string — no DOM
- * manipulation, no platform API calls, no side-effects.
+ * Pure rendering functions extracted from the extension's panel.js: no DOM
+ * manipulation, no platform API calls, no side-effects. Each takes data and
+ * returns an HTML string, except `deleteProjectQuestionText`, which returns
+ * plain text for a native confirm dialog.
  *
  * Both the Chrome extension and the Tauri desktop app import these
  * functions and insert the returned HTML into their own DOM.
@@ -32,6 +33,25 @@ export function escapeHtml(str = '') {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+/**
+ * The question that confirms deleting a project. A deletion here is local: a
+ * sync server that holds the project keeps it, and a later sync adds back the
+ * server's copy (sync-protocol SP-13).
+ *
+ * The result is plain text for a native confirm dialog, which shows text as
+ * given, so the name is not escaped (unlike {@link escapeHtml}'s output).
+ *
+ * @param {string} name — the project's name, as the person gave it
+ * @returns {string} plain text, not HTML
+ */
+export function deleteProjectQuestionText(name) {
+  return (
+    `Delete project "${name}" from this device? If a sync server holds it, a later sync ` +
+    "adds back the server's copy, and changes here not yet synced are lost. Otherwise " +
+    'this cannot be undone.'
+  );
 }
 
 /**
