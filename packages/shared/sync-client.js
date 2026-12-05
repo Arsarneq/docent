@@ -1353,10 +1353,15 @@ function kindFromSentVersions(state, classification) {
 }
 
 /**
- * The kinds whose reconcile outcome neither reads nor writes the project's
- * Sync_Baseline (an agreement on a unit of a project that differs elsewhere is
- * gathered, not written, under `already-converged`). Agreements gathered so far
- * are written before any other kind is reconciled.
+ * The kinds before which the agreements gathered so far for a project need not
+ * be written. Every kind but one neither reads nor writes the project's
+ * Sync_Baseline in a project that differs elsewhere, where an agreement on one
+ * unit is gathered, not written, under `already-converged`. The exception is
+ * `already-converged` for a project equal as a whole, which writes the
+ * baseline directly (recordEqualProject); it is safe here only because the
+ * detector returns that project-level unit alone (classifyProject, case 1), so
+ * nothing has been gathered when it runs. Agreements gathered so far are
+ * written before any other kind is reconciled.
  */
 const LEAVES_BASELINE_ALONE = new Set([
   'already-converged',
