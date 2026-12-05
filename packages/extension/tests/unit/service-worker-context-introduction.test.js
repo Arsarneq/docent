@@ -95,8 +95,9 @@ globalThis.chrome = {
 };
 
 const from = (tab) => ({ id: RUNTIME_ID, frameId: TOP, tab: { id: tab } });
-const fromPanel = (message) =>
-  new Promise((resolve) => listeners.message(message, { id: RUNTIME_ID }, resolve));
+// A panel's requests come from the extension's own page (runtime ERT-7).
+const PANEL = { id: RUNTIME_ID, url: `chrome-extension://${RUNTIME_ID}/sidepanel/index.html` };
+const fromPanel = (message) => new Promise((resolve) => listeners.message(message, PANEL, resolve));
 /** A click in the top frame of `tab`, as its recorder sends it. */
 const clickIn = (tab, name) =>
   new Promise((resolve) => {

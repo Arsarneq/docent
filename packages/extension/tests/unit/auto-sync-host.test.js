@@ -87,8 +87,12 @@ function getFrom(store, keys) {
   return result;
 }
 
+// A panel's requests come from the extension's own page (runtime ERT-7).
+const PANEL = { id: 'test-id', url: 'chrome-extension://test-id/sidepanel/index.html' };
+
 globalThis.chrome = {
   runtime: {
+    id: 'test-id',
     onInstalled: { addListener() {} },
     onMessage: {
       addListener: (fn) => {
@@ -395,7 +399,7 @@ describe('extension background Auto-Sync host (service worker)', () => {
       const response = await new Promise((resolve) =>
         messageListener(
           { type: 'RECORDING_STOP', project_id: 'shown', recording_id: 'shown-recording' },
-          {},
+          PANEL,
           resolve,
         ),
       );
@@ -477,6 +481,32 @@ describe('extension background Auto-Sync host (service worker)', () => {
     }
   });
 
+  it('a data event from a sender that is not an extension page is refused and requests no cycle (runtime ERT-7)', async () => {
+    const origin = 'https://sync-refused.test';
+    storageData[SYNC_URL_KEY] = origin;
+    await setAutoSync(true);
+    try {
+      // A data event that changes nothing here: no project has this id.
+      const event = { type: 'PROJECT_DELETE', project_id: 'no-such-project' };
+      const recorder = {
+        id: 'test-id',
+        url: 'https://example.test/form',
+        tab: { id: 7 },
+        frameId: 0,
+      };
+      const refused = await new Promise((resolve) => messageListener(event, recorder, resolve));
+      assert.deepEqual(refused, { ok: false, error: 'Not sent from an extension page' });
+      for (let i = 0; i < 100; i++) await tick();
+      assert.equal(fetchedManifestFrom(origin), false, 'a refused data event requests no cycle');
+
+      // The same message from the panel does, so the wait above was long enough.
+      await new Promise((resolve) => messageListener(event, PANEL, resolve));
+      await waitFor(() => fetchedManifestFrom(origin));
+    } finally {
+      await setAutoSync(false);
+    }
+  });
+
   it('runs the cycle headless with the UI/panel closed', async () => {
     // The host lives in the service worker, independent of the panel: there is no
     // DOM and no panel surface in this context, yet a background alarm still
@@ -505,7 +535,7 @@ describe('extension background Auto-Sync host (service worker)', () => {
   // started while a cycle runs now halts the cycle in its reconcile step, so
   // no merge drops the recording it records into; the panels are still told.
   it('regression_879_a_capture_started_while_a_cycle_is_held_halts_it_and_the_panels_are_told', async () => {
-    const ask = (message) => new Promise((resolve) => messageListener(message, {}, resolve));
+    const ask = (message) => new Promise((resolve) => messageListener(message, PANEL, resolve));
     const stored = new Map();
     let held = null;
     syncServer = async (pathname, opts) => {
@@ -617,6 +647,7 @@ function connectPanel(panelId) {
   const disconnectListeners = [];
   const port = {
     name: 'docent-panel',
+    sender: PANEL,
     onMessage: { addListener: (fn) => messageListeners.push(fn) },
     onDisconnect: { addListener: (fn) => disconnectListeners.push(fn) },
     postMessage() {},
@@ -639,7 +670,7 @@ function connectPanel(panelId) {
 // recording the person has left is locked only while pending actions wait
 // for it (sync protocol SP-7; these cases have none).
 describe('the recordings a sync locks', () => {
-  const ask = (message) => new Promise((resolve) => messageListener(message, {}, resolve));
+  const ask = (message) => new Promise((resolve) => messageListener(message, PANEL, resolve));
   let stored;
 
   /** One whole cycle, the trigger re-armed first so its cooldown lets it run now. */
@@ -821,7 +852,7 @@ describe('the recordings a sync locks', () => {
 // takes decisions and sync-setting changes there too, so the worker is the one
 // writer of the projects and the sync state (extension runtime).
 describe('a sync, a decision or a setting a panel asks the worker for', () => {
-  const ask = (message) => new Promise((resolve) => messageListener(message, {}, resolve));
+  const ask = (message) => new Promise((resolve) => messageListener(message, PANEL, resolve));
 
   beforeEach(() => {
     storageData[SYNC_URL_KEY] = 'https://sync.test';

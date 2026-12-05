@@ -80,7 +80,12 @@ describe('SERVICE WORKER: a stored list holding null where a project was', () =>
     pendingCount: 0,
   };
   let workerOnMessage = null;
-  const send = (message) => new Promise((resolve) => workerOnMessage(message, {}, resolve));
+  // A panel's requests come from the extension's own page (runtime ERT-7).
+  const PANEL = {
+    id: 'test-extension',
+    url: 'chrome-extension://test-extension/sidepanel/index.html',
+  };
+  const send = (message) => new Promise((resolve) => workerOnMessage(message, PANEL, resolve));
 
   let listed;
   let deleted;

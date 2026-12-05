@@ -226,6 +226,18 @@ describe('buildImportedProject', () => {
     assert.notEqual(project.project_id, file.project.project_id);
     assert.equal(project.name, `${file.project.name} (copy)`);
     assert.match(project.project_id, UUIDV7_RE);
+    // A copy keeps the file's creation time, as the original does.
+    assert.equal(project.created_at, file.project.created_at);
+  });
+
+  it('keeps no key the format does not define, on the project, a recording or a step', () => {
+    const file = importFileWith({ ...SIMPLE_STEP, extra: 'not a step field' });
+    file.project.extra = 'not a project field';
+    file.recordings[0].extra = 'not a recording field';
+    const project = buildImportedProject([], file);
+    assert.equal('extra' in project, false, 'project');
+    assert.equal('extra' in project.recordings[0], false, 'recording');
+    assert.equal('extra' in project.recordings[0].steps[0], false, 'step');
   });
 
   it('regression_noissue_a_copy_gets_new_recording_ids_so_no_two_stored_recordings_share_one', () => {

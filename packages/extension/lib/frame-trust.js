@@ -1,5 +1,6 @@
 /**
- * frame-trust.js — Pure sender-trust decision for captured actions.
+ * frame-trust.js — Pure sender-trust decisions: for captured actions, and for
+ * the panel protocol's requests.
  *
  * The service worker tracks the frames of recorded tabs in an active-frame
  * registry, populated and cleared along the routes extension capture-principles
@@ -72,4 +73,28 @@ export function isCurrentDocumentOf(sender, frame) {
   if (typeof sender.url === 'string' && sender.url.startsWith('chrome-extension:')) return false;
   if (frame.documentLifecycle !== 'active') return false;
   return frame.documentId === sender.documentId;
+}
+
+/**
+ * Decide whether a sender is one of the extension's own pages, the only
+ * senders a panel-protocol request is carried out for (extension runtime
+ * ERT-7). The browser sets `sender.url` from the frame that sent the message,
+ * so a recorder in a web page carries that page's URL, and the extension's
+ * own page carries the extension's origin whether it is shown in the side
+ * panel or in a tab.
+ *
+ * @param {object} params
+ * @param {object} params.sender — chrome.runtime message sender
+ * @param {string} [params.sender.id] — sending extension's id
+ * @param {string} [params.sender.url] — URL of the page or frame that sent it
+ * @param {string} params.runtimeId — our own chrome.runtime.id
+ * @returns {boolean} true only if the message is from our own extension and
+ *   from a page of the extension's own origin.
+ */
+export function isExtensionPageSender({ sender, runtimeId }) {
+  if (typeof runtimeId !== 'string' || runtimeId === '') return false;
+  if (!sender || sender.id !== runtimeId || typeof sender.url !== 'string') return false;
+  // The origin is the scheme and the id; the slash after it ends the host, so
+  // an id that only starts with ours is not ours.
+  return sender.url.startsWith(`chrome-extension://${runtimeId}/`);
 }

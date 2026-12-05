@@ -13,6 +13,7 @@
 import { validateEndpointUrl as _validateEndpointUrl } from '../shared/dispatch-core.js';
 import { encryptSecret, decryptSecret } from './secret-crypto.js';
 import { STORAGE_QUOTA_KEY } from '../lib/storage-quota.js';
+import { isExtensionPageSender } from '../lib/frame-trust.js';
 
 // ─── Settings keys ────────────────────────────────────────────────────────────
 
@@ -402,12 +403,18 @@ const chromeAdapter = {
     const change = () => changed();
     chrome.runtime.onConnect.addListener((port) => {
       if (port.name !== PANEL_PORT) return;
+      // A panel's port is the extension's own pages' surface (runtime ERT-7):
+      // one from any other sender is cut off before its view is heard.
+      if (!isExtensionPageSender({ sender: port.sender, runtimeId: chrome.runtime.id })) {
+        port.disconnect();
+        return;
+      }
       port.onMessage.addListener((message) => {
         if (message?.type !== 'PANEL_VIEW') return;
-        const panelId = message.panel_id;
+        const panelId = typeof message.panel_id === 'string' ? message.panel_id : null;
         const recordingId = typeof message.recording_id === 'string' ? message.recording_id : null;
         views.set(port, { panelId, recordingId });
-        justOpened.delete(panelId);
+        if (panelId !== null) justOpened.delete(panelId);
         const panel = panelId ?? port;
         const left = lastShown.get(panel) ?? null;
         lastShown.set(panel, recordingId);
@@ -446,7 +453,9 @@ const chromeAdapter = {
             Boolean,
           ),
         ),
-      opened: (panelId, recordingId) => justOpened.set(panelId, recordingId),
+      opened: (panelId, recordingId) => {
+        if (typeof panelId === 'string') justOpened.set(panelId, recordingId);
+      },
       allReported,
     };
   },

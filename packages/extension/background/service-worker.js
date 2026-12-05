@@ -57,7 +57,11 @@ import {
   HELD_KEYS_ASK_BOUND,
 } from '../lib/capture-timing.js';
 import { STORAGE_QUOTA_KEY, classifyStoragePressure } from '../lib/storage-quota.js';
-import { isTrustedActionSender, isCurrentDocumentOf } from '../lib/frame-trust.js';
+import {
+  isCurrentDocumentOf,
+  isExtensionPageSender,
+  isTrustedActionSender,
+} from '../lib/frame-trust.js';
 import { createHeldKeysRelay } from '../lib/held-keys-relay.js';
 import { createPageOpenedTabs } from '../lib/page-opened-tabs.js';
 import { NOT_ACTIVE_RECORDING, namesActiveRecording } from '../lib/active-recording.js';
@@ -1712,6 +1716,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         sendResponse({ ok: false, error: err?.message });
       });
     return true;
+  }
+
+  // Every other message is a panel-protocol request, carried out only for a
+  // page of the extension's own (runtime ERT-7). A request from any other
+  // sender is answered with a refusal at once, before the restore, and fires
+  // no Auto-Sync trigger.
+  if (!isExtensionPageSender({ sender, runtimeId: chrome.runtime.id })) {
+    sendResponse({ ok: false, error: 'Not sent from an extension page' });
+    return false;
   }
 
   // A message that woke the worker is read before the stored state is: it

@@ -166,7 +166,7 @@ The worker's startup surface is exactly two blocks:
   - reconciles the background Auto-Sync trigger with the persisted setting, keeping the backstop alarm the browser already holds;
   - re-evaluates storage pressure against actual usage.
 
-The message that woke the worker is delivered before the restore block has read storage. Every panel request waits for the restore before it is handled, and so does a background Auto-Sync cycle: a request handled on the empty working copy would act on no projects, and the restore would then replace what the request did. Where the read of the stored state fails, the worker does not know its projects: it answers every panel request with the error `Stored state could not be read`, runs no sync cycle, and writes nothing over the stored model.
+The message that woke the worker is delivered before the restore block has read storage. Every panel request the worker carries out ([ERT-7](#panel-protocol) states which senders it carries out requests for) waits for the restore before it is handled, and so does a background Auto-Sync cycle: a request handled on the empty working copy would act on no projects, and the restore would then replace what the request did. Where the read of the stored state fails, the worker does not know its projects: it answers each of those requests with the error `Stored state could not be read`, runs no sync cycle, and writes nothing over the stored model.
 
 The worker never writes the `recording` flag at startup. The user controls capture, so a recording in progress continues across a suspension or a browser restart. The browser persists the Auto-Sync backstop alarm (`chrome.alarms`, ~60 s), which re-wakes the worker. A start sets the alarm only where the browser holds none: setting it again would push its next firing back, and with a panel open the worker starts more often than the alarm fires. So background sync also continues with the panel closed ([Sync Protocol — Automatic sync](../../../api/sync-protocol.md#automatic-sync-auto-sync)).
 
@@ -312,6 +312,23 @@ The panel reads `ok` on every answer before it uses the answer's fields. When th
 A stop that an action sends first, as creating a recording does, stands when the action then fails.
 
 A successful response to a message in the worker's data-event set (`STEP_COMMIT`, `PROJECT_CREATE`, `PROJECT_DELETE`, `RECORDING_CREATE`, `RECORDING_DELETE`) also fires a background Auto-Sync trigger. The sixth event [SP-21](../../../api/sync-protocol.md#automatic-sync-auto-sync) enumerates, the recording close, comes from the panels' ports: a panel whose reported view leaves the recording it showed, for another view or another recording, fires the trigger. A panel that reports the same recording again on a new port has not left it, and a `RECORDING_STOP` requests no cycle. A panel that closes reports no view and requests no cycle, as SP-21 states.
+
+`PROJECT_IMPORT` builds the project it stores with the shared import builder, as the desktop app does, so the stored project holds what that builder keeps of the file and nothing else.
+
+**ERT-7.** The panel protocol is the surface of the extension's own pages. The
+worker MUST carry out a panel-protocol request only when its sender is this
+extension and the page that sent it has the extension's own origin, whether
+that page is shown in the side panel or in a tab. A request from any other
+sender, the recorder in a web page among them, is answered
+`{ ok: false, error: 'Not sent from an extension page' }` at once: it waits for
+no restore, changes nothing and fires no Auto-Sync trigger. The
+`docent-panel` port is part of the same surface: the worker MUST disconnect a
+port of that name whose sender is not such a page before it takes any message
+on it. A view is therefore heard only from a page of the extension's own, and
+a `panel_id` counts only when such a page gave it, on a request carried out or
+on a view on a port the worker kept. The capture-path
+messages are outside this clause: the [capture path](#capture-path) states how
+the worker handles each.
 
 ### Response contract
 

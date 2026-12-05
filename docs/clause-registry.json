@@ -859,6 +859,25 @@
       "justification": "Judgment at review, on two facts no scan decides: that the handle ships follows from releasing the package directory as it stands (packages/extension/manifest.json naming the worker), a later release step judged at its own review; that it widens no boundary is a claim about the worker's own scope. The member surface and its reach are held under ERT-5."
     },
     {
+      "doc": "docs/architecture/application/extension/runtime.md",
+      "clause": "ERT-7",
+      "tag": "check-exists",
+      "check-ref": "The extension unit suite runs the shipped worker behind a fake chrome global and sends each message through the onMessage listener it registers (npm run test:extension). In packages/extension/tests/unit/service-worker.test.js a panel-protocol request from the extension's recorder in a web page, from another extension's page and from a sender with no URL is answered with the refusal and changes no stored project and no sync state, a sync settings change and a sync run among them, while the same request from the extension's page shown in a tab is carried out. In packages/extension/tests/unit/service-worker-wake.test.js, behind a storage that answers late, the refusal comes before the stored state is read. In packages/extension/tests/unit/sync-step-worker.test.js, with the reconcile step's panel watch, a docent-panel port from a web page is disconnected, its view locks no recording, does not stand for a side panel that has not reported and does not end the showing of a recording a panel opened, a RECORDING_OPEN or RECORDING_CREATE carrying a panel_id from a web page is refused and counts as shown for no panel, and a side panel's port, whose sender names only the extension's id, url and origin, is kept. In packages/extension/tests/unit/auto-sync-host.test.js a refused data event (a project deletion) requests no cycle, while the same message from the panel does. The sender predicate the listener calls is pinned on its own, a lookalike host and an unreadable URL included (packages/extension/tests/unit/frame-trust.test.js). Which senders the browser gives an extension-origin URL is the browser's; the specs that drive the panel protocol from an extension page in a tab exercise it end to end (npm run test:e2e).",
+      "test-cases": [
+        "regression_noissue_a_recorder_in_a_page_cannot_run_a_panel_request",
+        "carries out a panel request from the extension page shown in a tab",
+        "answers a panel request from a sender that is not an extension page before the stored state is read (runtime ERT-7)",
+        "a data event from a sender that is not an extension page is refused and requests no cycle (runtime ERT-7)",
+        "rejects the extension's own recorder in a web page",
+        "rejects another extension's page and a host that only starts with the id",
+        "a side panel's port, whose sender names only the extension's id, url and origin, is kept",
+        "a port from a web page is cut off, and the view it reports locks nothing",
+        "a port from a web page that names no document does not stand for a side panel that has not reported",
+        "a view from a web page naming a panel's id leaves the recording that panel opened shown",
+        "a recording opened or made from a web page with a panel id is refused, and counts as shown for no panel"
+      ]
+    },
+    {
       "doc": "docs/architecture/application/extension/permissions.md",
       "clause": "EPM-1",
       "tag": "check-exists",

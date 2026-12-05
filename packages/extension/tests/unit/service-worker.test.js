@@ -13,7 +13,8 @@
  * panel sends while another panel holds the worker's active project. That
  * block holds how the worker resolves each project- and recording-scoped
  * message; the replica's cases send those messages only as the panel showing
- * the active project and recording sends them.
+ * the active project and recording sends them. The same block holds who may
+ * send a panel request and what an import stores, on the shipped listener.
  *
  * Uses Node.js built-in test runner.
  */
@@ -1287,7 +1288,14 @@ describe('SERVICE WORKER: messages from a panel that is not the last to open a p
   let workerOnMessage = null;
 
   let workerOnTabRemoved;
-  const send = (message) => new Promise((resolve) => workerOnMessage(message, {}, resolve));
+  // A panel's requests come from the extension's own page.
+  const PANEL = {
+    id: 'test-extension',
+    url: 'chrome-extension://test-extension/sidepanel/index.html',
+  };
+  const sendFrom = (sender, message) =>
+    new Promise((resolve) => workerOnMessage(message, sender, resolve));
+  const send = (message) => sendFrom(PANEL, message);
   const stored = (projectId) => workerStorage.projects.find((p) => p.project_id === projectId);
   const storedRecording = (projectId, recordingId) =>
     findRecording(stored(projectId), recordingId) ?? null;
@@ -2141,6 +2149,71 @@ describe('SERVICE WORKER: messages from a panel that is not the last to open a p
       ]);
       // The element dropped on keeps its own judgment.
       assert.deepEqual(stored.element, target);
+    });
+  });
+
+  // ── Who may send a panel request (runtime ERT-7) ──
+  //
+  // The panel protocol is the extension's own pages' surface: the worker carries
+  // a request out only when its sender is this extension and the sending page
+  // has the extension's own origin, in the side panel or in a tab.
+
+  describe('the sender of a panel request', () => {
+    const RECORDER = {
+      id: 'test-extension',
+      url: 'https://example.test/form',
+      origin: 'https://example.test',
+      tab: { id: 7 },
+      frameId: 0,
+    };
+    const OTHER_EXTENSION = {
+      id: 'other-extension',
+      url: 'chrome-extension://other-extension/page.html',
+    };
+    const REFUSED = { ok: false, error: 'Not sent from an extension page' };
+    const exportFile = (projectId) => ({
+      project: {
+        project_id: projectId,
+        name: 'From a file',
+        created_at: '2026-01-01T00:00:00.000Z',
+      },
+      recordings: [],
+    });
+
+    // Regression: no issue. A panel request is carried out only for a page of
+    // the extension's own.
+    it('regression_noissue_a_recorder_in_a_page_cannot_run_a_panel_request', async () => {
+      const before = structuredClone(workerStorage.projects);
+      const syncBefore = structuredClone(workerStorage.docentSyncState);
+      const requests = [
+        { type: 'PROJECTS_GET_ALL' },
+        { type: 'SYNC_SETTINGS_SET', patch: { autoSync: true } },
+        { type: 'SYNC_RUN' },
+        {
+          type: 'RECORDING_CREATE',
+          project_id: shown.project_id,
+          name: 'From a page',
+          panel_id: 'panel-x',
+        },
+        { type: 'PROJECT_DELETE', project_id: shown.project_id },
+        { type: 'PROJECT_IMPORT', exportData: exportFile('019e0000-0000-7000-8000-000000000001') },
+      ];
+      for (const message of requests) {
+        for (const sender of [RECORDER, OTHER_EXTENSION, {}]) {
+          assert.deepEqual(await sendFrom(sender, message), REFUSED, message.type);
+        }
+      }
+      assert.deepEqual(workerStorage.projects, before);
+      assert.deepEqual(workerStorage.docentSyncState, syncBefore, 'the sync state');
+      const listed = await send({ type: 'PROJECTS_GET_ALL' });
+      assert.deepEqual(listed.projects, before);
+    });
+
+    it('carries out a panel request from the extension page shown in a tab', async () => {
+      const inTab = { ...PANEL, tab: { id: 3 }, frameId: 0 };
+      const response = await sendFrom(inTab, { type: 'PROJECTS_GET_ALL' });
+      assert.equal(response.ok, true);
+      assert.equal(response.projects.length, 2);
     });
   });
 });
