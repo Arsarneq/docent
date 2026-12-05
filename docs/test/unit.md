@@ -210,7 +210,7 @@ half of the extension is documented in
 | --- | --- |
 | `adapter-chrome.test.js` | The Chrome adapter: settings, theme, recording mode, schema loading, the pending-count, action-event and background-sync-end subscriptions, and send. |
 | `auto-sync-host.test.js` | The background sync host wired in the service worker: one shared cycle, run headless, with its state persisted for the panel, a cycle requested by a stop the panel sends while capture is off, and a cycle that drops the active recording stopping capture and sending the panels its notice. |
-| `build-size.test.js` | Size tripwires over the extension bundle, per type and in total. |
+| `build-size.test.js` | Size tripwires over the extension bundle: a budget each for its JS, CSS and HTML and one for every other shipped file, and a ceiling on the four budgets together that keeps the package far below the store's cap. |
 | `capture-timing.test.js` | The capture-timing constants' validity and relative ordering, and the recent-user-action decision they drive. |
 | `control-channel-host.test.js` | The local control channel's host, run against the shipped module with a fake socket: off by default, one code per turn-on, the export grant fixed at turn-on and the trace of each export, redialling and its cap, and every route that turns the channel off. |
 | `control-channel.test.js` | The local control channel's pure core: the loopback address, the pairing code and the labelled proof in each direction, the indicator's export line, frame parsing, the closed command set and its bounds, and the session's pairing and command handling. |
