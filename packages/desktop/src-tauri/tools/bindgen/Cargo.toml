@@ -16,4 +16,4 @@ description = "Generates the desktop crate's Win32 bindings from filter.txt with
 # Pinned exactly: the committed bindings are the output of this version, and
 # `cargo run -- --check` holds this pin and the desktop crate's windows-core
 # pin on one 0.<minor> version line.
-windows-bindgen = "=0.100.0"
+windows-bindgen = "=0.101.0"

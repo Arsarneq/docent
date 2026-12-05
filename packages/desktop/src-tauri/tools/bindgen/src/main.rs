@@ -2,7 +2,7 @@
 //!
 //! `cargo run --locked` (from this directory, or with `--manifest-path` from
 //! anywhere) writes `../../src/capture/win32_bindings.rs` from `filter.txt`
-//! with windows-bindgen: the flat layout, and `_Impl` traits for the provider
+//! with windows-bindgen: the flat layout (windows-bindgen 0.101 defaults to it), and `_Impl` traits for the provider
 //! interfaces the corpus fixture implements.
 //!
 //! `cargo run --locked -- --check` regenerates into a temporary file, compares
@@ -135,7 +135,7 @@ fn generate(filter: &Path, out: &Path) {
         out.to_string_lossy().into_owned(),
         "--filter-file".into(),
         filter.to_string_lossy().into_owned(),
-        "--flat".into(),
+        "--full".into(),
         "--implement".into(),
     ];
     args.extend(IMPLEMENT.iter().map(|s| s.to_string()));

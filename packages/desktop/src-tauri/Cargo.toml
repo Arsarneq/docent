@@ -33,7 +33,7 @@ keyring = { version = "3", features = ["windows-native"] }
 # Win32 and UI Automation name the capture backend and the Windows test binaries
 # use. Pinned exactly; the generator's `--check` holds this pin and the
 # generator's windows-bindgen pin on one 0.<minor> version line.
-windows-core = "=0.100.0"
+windows-core = "=0.101.0"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
