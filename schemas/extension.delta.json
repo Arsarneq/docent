@@ -358,7 +358,7 @@
         },
         "value": {
           "type": "string",
-          "description": "The element's rendered (visible) text, whitespace-normalized (leading/trailing whitespace removed, internal runs collapsed to single spaces). The candidate is omitted when the element has no rendered text (a form control's value is not rendered text) or when the normalized text exceeds 100 characters — a truncated value would not be an exact observed value. Match statistics count the same-tag-name elements in the stated scope whose rendered text, under this same normalization, equals this value; the pair is absent when more than 100 same-tag elements would be compared."
+          "description": "The element's rendered (visible) text, whitespace-normalized (leading/trailing whitespace removed, internal runs collapsed to single spaces). The candidate is omitted when the element has no rendered text (a form control's value is not rendered text), when its text is or sits among what a person entered (the session-format document lists those elements), or when the normalized text exceeds 100 characters — a truncated value would not be an exact observed value. Match statistics count the same-tag-name elements in the stated scope whose rendered text, under this same normalization, equals this value; the pair is absent when more than 100 same-tag elements would be compared."
         },
         "match_count": {
           "$ref": "#/$defs/locator_match_count"
