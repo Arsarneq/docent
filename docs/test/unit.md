@@ -85,7 +85,7 @@ machinery under `scripts/`.
 | `check-workflow-bounds.test.js` | The workflow-bounds and cache-claims admission test: each job's `timeout-minutes` bound, and the CI guide's cache-key and pinned-tool tables held to the workflows. |
 | `classify-decision-table.property.test.js` | The graded classification decision table is total and correct against an independently re-derived oracle. |
 | `classify-deterministic.property.test.js` | Classification is deterministic, settings-independent, and free of user-input or I/O interaction. |
-| `classify-schema-change.test.js` | The mechanical schema-change classifier behind auto-versioning, one case per rule and its escalate-when-ambiguous bias, and the pointer and description helpers the schema-change guard reads. |
+| `classify-schema-change.test.js` | The mechanical schema-change classifier behind auto-versioning, one case per rule and its escalate-when-ambiguous bias, the identity keys (`title` patch, `$schema` and `$id` major), and the pointer and wording helpers the schema-change guard reads. |
 | `conformance-vectors.test.js` | Hygiene locks over the committed conformance vectors: six locks per vector (match counts and committed-field equalities), the snapshot walker and the per-strategy coverage ledger. |
 | `connection-test.test.js` | The connection probe's outcome classification and the settings fingerprint that invalidates a prior pass. |
 | `contract.test.js` | Built payloads and export data validate against the platform schemas, which are the source of truth for the shapes. |

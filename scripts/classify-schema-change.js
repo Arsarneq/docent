@@ -17,8 +17,9 @@
  * annoying. So anything this code cannot confidently classify as patch/minor is
  * escalated to MAJOR. Every decision is recorded in `reasons` for transparency.
  *
- * Identity/meta keys ($schema, $id, title, version) are ignored — they are not
- * part of the validation contract and `version` is the very thing we compute.
+ * `version` is ignored at every depth: it is the very thing we compute. `title`
+ * is wording, like `description` (patch); `$schema` (the dialect) and `$id` are
+ * major, which the classifier cannot judge further.
  *
  * Pure and dependency-free so it is trivially unit-testable.
  */
@@ -26,10 +27,8 @@
 export const LEVELS = ['none', 'patch', 'minor', 'major'];
 const RANK = { none: 0, patch: 1, minor: 2, major: 3 };
 
-// Keys that carry identity/metadata, not contract. Differences here never drive
-// a version bump on their own (a description change is handled explicitly as
-// patch; the rest are ignored).
-const IGNORED_KEYS = new Set(['$schema', '$id', 'title', 'version']);
+// The key the tool itself computes: a difference here never drives a bump.
+const IGNORED_KEYS = new Set(['version']);
 
 // `x-`-prefixed annotations whose INTRODUCTION is known to document behaviour
 // that already ships, verified outside this classifier (for `x-value-derived`,
@@ -88,13 +87,17 @@ export function reasonPointer(reason) {
 }
 
 /**
- * Whether a reason records a wording change in a `description` and nothing else.
+ * Whether a reason records a wording change, in a `description` or a `title`, and nothing else.
  *
  * @param {{ level: string, message: string }} reason
  * @returns {boolean}
  */
 export function isWordingOnly(reason) {
-  return reason.level === 'patch' && reason.message.endsWith('/description: description changed');
+  return (
+    reason.level === 'patch' &&
+    (reason.message.endsWith('/description: description changed') ||
+      reason.message.endsWith('/title: title changed'))
+  );
 }
 
 /**
@@ -163,9 +166,18 @@ function walk(oldNode, newNode, path, add) {
     }
 
     switch (key) {
-      case 'description': {
+      case 'description':
+      case 'title': {
         // Wording-only change anywhere → patch (per docs: description clarifications).
-        if (!inOld || !inNew || ov !== nv) add('patch', childPath, `description changed`);
+        if (!inOld || !inNew || ov !== nv) add('patch', childPath, `${key} changed`);
+        break;
+      }
+      case '$schema': {
+        add('major', childPath, 'dialect changed');
+        break;
+      }
+      case '$id': {
+        add('major', childPath, '$id changed');
         break;
       }
       case 'required': {

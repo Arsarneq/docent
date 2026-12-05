@@ -5,10 +5,10 @@
  * the last released one (`schemas/dist/<platform>.schema.json`, which only the
  * release pipeline writes) through the classifier the release versioning uses
  * (classify-schema-change.js), sets aside the differences that are an
- * annotation `description` and nothing else, and fails on every other
+ * annotation `description` or `title` and nothing else, and fails on every other
  * difference that no entry of the exception list covers. What is left after
- * every placed difference, every covered pointer and the annotation descriptions
- * are set aside (a changed `$schema`, `$id` or `title`, the version, a repeated
+ * every placed difference, every covered pointer and the annotation wording
+ * (descriptions and titles) are set aside (the version, a repeated
  * member of an allOf, anyOf or oneOf) fails as a difference at the whole schema.
  *
  * The exception list is `scripts/schema-change-exceptions.json`: dated entries,
@@ -67,6 +67,8 @@ const SCHEMA_ONE = [
 const SCHEMA_LISTS = ['allOf', 'anyOf', 'oneOf', 'prefixItems'];
 // Arrays the classifier reads as sets, so an order change is no change.
 const SET_ARRAYS = new Set(['enum', 'required', 'type', 'allOf', 'anyOf', 'oneOf']);
+// Keys whose string value is wording, not contract, in a schema object.
+const WORDING_KEYS = ['description', 'title'];
 const STAMP_SUFFIX = '/docent_format/properties/schema_version';
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -75,7 +77,7 @@ const message = (error) => (error instanceof Error ? error.message : String(erro
 /**
  * Walk a schema where it holds schemas, never into data (`enum`, `const`,
  * `default`, `examples`) and never into a map's own keys. Returns a copy with
- * every annotation `description` (a string, in a schema object) removed and the
+ * every annotation `description` or `title` (a string, in a schema object) removed and the
  * stamp's `const`, which follows the version by design, removed; `onAnnotation`
  * is called with the pointer of each description removed.
  */
@@ -84,7 +86,7 @@ function stripAnnotations(node, pointer, onAnnotation) {
   const out = {};
   for (const [key, value] of Object.entries(node)) {
     const at = `${pointer}/${segment(key)}`;
-    if (key === 'description' && typeof value === 'string') {
+    if (WORDING_KEYS.includes(key) && typeof value === 'string') {
       onAnnotation(at);
     } else if (key === 'const' && pointer.endsWith(STAMP_SUFFIX)) {
       // neutralised: the stamp's value is the schema version
@@ -311,9 +313,8 @@ export function checkSchemaGuard({
       else differences.push({ pointer, text: reason.message.slice(reason.path.length + 2) });
     }
     // What is left once every placed difference and every pointer an entry
-    // covers is set aside, and the annotation descriptions with it, is a
-    // difference the classifier gave no reason for: a changed $schema, $id or
-    // title, the version, a repeated member of an allOf, anyOf or oneOf.
+    // covers is set aside, and the annotation wording with it, is a
+    // difference the classifier gave no reason for: the version, a repeated member of an allOf, anyOf or oneOf.
     const cuts = [...differences.map((d) => d.pointer), ...own.map((e) => e.covers)];
     const left = [strippedReleased, strippedComposed].map((tree) => {
       const copy = structuredClone(tree);
@@ -323,7 +324,7 @@ export function checkSchemaGuard({
     if (left[0] !== left[1]) {
       differences.push({
         pointer: '',
-        text: 'a difference that could not be placed to a pointer: it is in an identity key ($schema, $id, title), the version, a repeated member of an allOf, anyOf or oneOf, or another change the classifier gives no reason for',
+        text: 'a difference that could not be placed to a pointer: it is in the version, a repeated member of an allOf, anyOf or oneOf, or another change the classifier gives no reason for',
       });
     }
     for (const { pointer, text } of differences) {
@@ -381,7 +382,7 @@ function advice({ platform, pointer }, today) {
   const entry = `{ "platform": "${platform}", "date": "${today}", "ruling": "#<number>", "covers": ${JSON.stringify(pointer)}`;
   if (pointer === '') {
     return [
-      `This difference is in the whole schema: a platform with no released schema, or a change no narrower pointer names (an identity key such as $schema, $id or a title, the version, a repeated member of an allOf, anyOf or oneOf). A dated whole-schema entry is the way. Add one to ${EXCEPTIONS_PATH} that names the issue or pull request where the change was agreed (open one first if there is none), without until_major:`,
+      `This difference is in the whole schema: a platform with no released schema, or a change no narrower pointer names (the version, a repeated member of an allOf, anyOf or oneOf). A dated whole-schema entry is the way. Add one to ${EXCEPTIONS_PATH} that names the issue or pull request where the change was agreed (open one first if there is none), without until_major:`,
       '',
       `  ${entry} }`,
       '',
