@@ -256,7 +256,8 @@ seam defaults to the environment's `fetch`. The contract is a strict subset of
 `fetch`: `(url, { method, headers, body, signal, cache })` returning
 `{ ok, status, headers.get(name), json(), text() }` — `cache` carries the
 sync client's `no-store` (SP-15), which a native transport without a browser
-cache ignores, as the desktop's ignores `signal`.
+cache ignores, as the desktop's ignores `signal`. A request that cannot be sent
+rejects with an `Error` whose message gives the reason, as `fetch` does.
 
 - **Extension** — leaves the seam unbound: requests go through the webview's
   `fetch`, and the extension's `<all_urls>` host permissions bypass the

@@ -434,3 +434,123 @@ test.describe('Desktop Panel — Dispatch Flow', () => {
     await expect(page.locator('#btn-dispatch-project')).toBeEnabled();
   });
 });
+
+/** The native save_state's rejection text when the session file cannot be written. */
+const SAVE_FAILURE = 'Failed to write state file: disk full';
+
+/**
+ * Make every save_state reject with the native command's plain string, as when
+ * the disk is full, until `savesWork(page)`.
+ */
+async function failEverySave(page) {
+  await page.evaluate((reason) => {
+    window.__failSaves = true;
+    if (window.__saveFailureInstalled) return;
+    window.__saveFailureInstalled = true;
+    const invoke = window.__TAURI__.core.invoke;
+    window.__TAURI__.core.invoke = async (cmd, args) => {
+      if (cmd === 'save_state' && window.__failSaves) throw reason;
+      return invoke(cmd, args);
+    };
+  }, SAVE_FAILURE);
+}
+
+/** Let save_state write again. */
+async function savesWork(page) {
+  await page.evaluate(() => {
+    window.__failSaves = false;
+  });
+}
+
+/** The settings the mock's session file holds now. */
+async function savedSettings(page) {
+  return page.evaluate(
+    () => JSON.parse(window.sessionStorage.getItem('__docent_mock_saved_state')).settings,
+  );
+}
+
+// Regression (no issue): the desktop's session save caught a failed save_state
+// and only logged it, so a failed dispatch settings save read as saved and a sync whose
+// sync-state persist failed pushed on as if it held (sync-protocol SP-19).
+test.describe('Desktop Panel — A session save that fails', () => {
+  test('regression_noissue_a_failed_dispatch_settings_save_shows_its_error', async ({ page }) => {
+    await openPanel(page, server);
+    await page.click('#btn-settings');
+    await page.waitForSelector('#view-settings:not(.hidden)', { timeout: 5000 });
+    await failEverySave(page);
+
+    await page.fill('#settings-endpoint-url', 'https://api.test.com/dispatch');
+    await page.click('#btn-settings-dispatch-save');
+
+    await expect(page.locator('#settings-endpoint-error')).toBeVisible();
+    await expect(page.locator('#settings-endpoint-error')).toHaveText(
+      `Failed to save settings: ${SAVE_FAILURE}`,
+    );
+
+    // Not saved, so a later save of something else does not write it either.
+    await savesWork(page);
+    await page.fill('#settings-sync-url', HTTPS_SYNC_URL);
+    await page.fill('#settings-sync-api-key', 'sync-key');
+    await page.click('#btn-settings-sync-save');
+    await expect(page.locator('#btn-sync')).toBeEnabled();
+    await expect.poll(async () => (await savedSettings(page)).syncUrl).toBe(HTTPS_SYNC_URL);
+    expect((await savedSettings(page)).endpointUrl ?? null).toBeNull();
+  });
+
+  test('regression_noissue_a_sync_whose_state_save_fails_stops_and_pushes_nothing', async ({
+    page,
+  }) => {
+    await openPanel(page, server);
+    await createProject(page, 'P');
+    await page.click('#bc-projects');
+    await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 5000 });
+    await page.click('#btn-settings');
+    await page.waitForSelector('#view-settings:not(.hidden)', { timeout: 5000 });
+    await page.fill('#settings-sync-url', HTTPS_SYNC_URL);
+    await page.fill('#settings-sync-api-key', 'sync-key');
+    await page.click('#btn-settings-sync-save');
+    await expect(page.locator('#btn-sync')).toBeEnabled();
+    await page.click('#btn-settings-back');
+    await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 5000 });
+
+    // An empty server that counts the pushes it is sent.
+    await page.evaluate(() => {
+      const original = window.fetch;
+      window.__pushes = 0;
+      window.fetch = async (url, opts) => {
+        if (typeof url === 'string' && url.includes('session.schema.json'))
+          return original(url, opts);
+        if ((opts?.method ?? 'GET') === 'PUT') {
+          window.__pushes += 1;
+          return { ok: true, status: 200, json: async () => ({}) };
+        }
+        if (/\/projects$/.test(url)) return { ok: true, status: 200, json: async () => [] };
+        return { ok: false, status: 404, json: async () => ({}) };
+      };
+    });
+    await failEverySave(page);
+
+    let messages = [];
+    page.on('dialog', (dialog) => {
+      messages.push(dialog.message());
+      dialog.accept();
+    });
+    const sync = async () => {
+      messages = [];
+      await page.click('#btn-sync');
+      await expect(page.locator('#btn-sync')).toHaveText('Sync');
+      await expect.poll(() => messages.length).toBeGreaterThan(0);
+      return messages;
+    };
+
+    expect(await sync()).toEqual([
+      'Sync stopped to protect your data and made no changes. Your work and any pending items are preserved.',
+    ]);
+    expect(await page.evaluate(() => window.__pushes)).toBe(0);
+
+    // The same sync with saves that work pushes P.
+    await savesWork(page);
+    expect(await sync()).toEqual(['Pushed 1 project.']);
+    expect(await page.evaluate(() => window.__pushes)).toBe(1);
+  });
+});
