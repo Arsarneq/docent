@@ -180,6 +180,18 @@
  *     keys it names as held and what moves the focus, and the worker keeps
  *     which of them an action in another frame may name, asking a frame for
  *     its last report before it names one of its keys; no new dependency.
+ *   - Raised to 892KB for the sync client's reading of the versions it sent
+ *     (docent#930, docent#935, docent#937): measured 885,946 B
+ *     (`node_modules` inside the checkout); margin 27,462 B; growth since
+ *     859,045 B (the header's recorded size): the shared sync files synced
+ *     into the extension +12,185 B (`sync-client.js` +8,653 B,
+ *     `sync-store.js` +1,335 B, `sync-types.js` +887 B,
+ *     `conflict-resolution.js` +851 B, `conflict-detector.js` +459 B), the
+ *     rest landed before, inside the previous budget. Deliberate: the client
+ *     keeps at most two versions it sent of each unit and reads a pulled
+ *     version equal to one of them as its own change, so an edit made before
+ *     a pull brought its push back is pushed instead of becoming a conflict;
+ *     no new dependency.
  *
  * Requires `npm run sync-shared` to have been run first.
  */
@@ -230,7 +242,7 @@ function formatSize(bytes) {
 
 const extensionExcludes = ['node_modules', 'tests', '.git', 'coverage'];
 
-const JS_BUDGET_KB = 864;
+const JS_BUDGET_KB = 892;
 
 /** The headroom rule's figures for a measured size: the next budget and its margin. */
 function nextBudget(bytes) {
