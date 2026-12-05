@@ -4,9 +4,10 @@
  *
  * Every other spec opens the panel's page in a tab. Chrome lists a real side
  * panel as a SIDE_PANEL document, and the cycle's reconcile step waits for
- * every open panel document to report its view (sync protocol SP-19). These
- * tests open the side panel through `helpers/real-side-panel.js` and ask for a
- * manual sync the way the panel does (SYNC_RUN to the service worker).
+ * every open panel document to report its view (extension runtime, Panel
+ * protocol). These tests open the side panel through
+ * `helpers/real-side-panel.js` and ask for a manual sync the way the panel
+ * does (SYNC_RUN to the service worker).
  * Expected: the cycle runs and pushes, with the side panel alone, with the
  * side panel beside the panel page in a tab, and with two side panels in two
  * windows; and an automatic cycle with only the side panel open runs and
