@@ -182,7 +182,9 @@ not validate against it. (Docent's own test and verification harnesses relax the
 `schema_version` `const` to validate recordings by _shape_ across schema versions
 — a harness-local convenience that never weakens the published contract a
 consumer receives.) The values are sourced from the schema itself (the single
-source of truth), never hand-written.
+source of truth), never hand-written. Every export and every sync push carries
+the stamp of the client that sends it, whatever version the project's content
+was recorded, imported or pulled at.
 
 ---
 
@@ -776,7 +778,10 @@ layer set:
   **identity-only by default** — carrying those four, the `platform` const the
   stamp is pinned from, and anything genuinely unique to that one surface (the extension leaf, having no family layer, also
   carries its browser-only defs). Versions are set by the release tooling (see
-  [Versioning](#versioning)), never edited in a leaf by hand.
+  [Versioning](#versioning)), never edited in a leaf by hand. The composer
+  refuses a leaf whose `version` is not of the stamp rule's version form
+  ([Import acceptance](#import-acceptance)), so every built platform's own
+  stamp is one the rule can read.
 - **The per-action context field is injected once.** Each chain names its
   per-action context property — `frame_src` on the extension, `window_rect` on
   desktop — a single time via `actionContextProperty`, and `build-schemas.js`
@@ -827,21 +832,42 @@ in the same change:
 
 ## Import acceptance
 
-**SF-13.** Whenever the validator packaged with the importing platform is
-available, a `.docent.json` file is accepted for import only after validating
-against the importing platform's schema — including the stamp's `const`
-version gate, so after a schema version bump previously exported files stop
-importing by design (pin the producing version — see
-[Schema version pinning](#schema-version-pinning) — or re-export). Two bounds run before validation:
+**SF-13.** A `.docent.json` file is accepted for import only when its stamp
+passes the stamp rule below and the file then validates against the importing
+platform's schema in every part but the stamp's `schema_version` `const`, which
+the stamp rule has already judged. A file that fails validation is refused
+with the validation errors as its reason.
+
+The stamp rule compares the file's stamp with the importing platform's own,
+read off that platform's schema. A version is the whole string
+`MAJOR.MINOR.PATCH`, each part `0|[1-9][0-9]{0,8}`, and nothing else.
+Versions are compared by major, then minor, then patch. The rule's outcomes
+are exactly these, and each refusal gives its row as the reason; where rows
+overlap, the row for another platform wins:
+
+| The file's stamp                                                   | Outcome                                                                                                                            |
+| ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- |
+| This platform, the same major, the same version or a lower one     | Passes                                                                                                                             |
+| This platform, a higher version (of the same major or a later one) | Refused: update Docent                                                                                                             |
+| This platform, a lower major                                       | Refused: open the file in a Docent release whose schema version has that major ([Schema version pinning](#schema-version-pinning)) |
+| Another platform                                                   | Refused: open the file in the Docent app that made it                                                                              |
+| No stamp, or a `schema_version` not of the form above              | Refused: the file is not a Docent export, or its stamp is damaged                                                                  |
+
+Two bounds run before validation:
 payloads whose compact serialization exceeds the 10 MiB bound — the extension
 platform's local-storage quota, which the importer applies to the re-serialized
 form's length counted in UTF-16 code units, as DI-9 counts its outbound bound —
 and JSON
 nested deeper than 64 levels are rejected
-outright. One declared exception: when that packaged validator itself is
-unavailable, the import proceeds unvalidated and the degradation is logged.
-Pulled sync payloads run those same bounds and that same schema validation,
-applied to each payload's known-field projection — the transport layer where
+outright, measured on the file as given. Two declared exceptions, each logged:
+when the packaged validator is unavailable, the stamp rule still runs and the
+bounds and validation do not; when the platform's own stamp cannot be read off
+its schema, or its version is not of the form above, the validator checks the
+file with the stamp it carries, so only a file of the platform's own exact
+version passes. When neither is available, the import
+proceeds unchecked.
+Pulled sync payloads run those same bounds, the same stamp rule and that same
+schema validation, applied to each payload's known-field projection — the transport layer where
 the [Sync Protocol](../api/sync-protocol.md)'s pull phase delivers its
 forward-compatibility rule, so identical bytes can be accepted on pull and
 refused on import.

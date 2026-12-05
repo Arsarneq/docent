@@ -16,7 +16,7 @@ export const STUB_SCHEMA = {
     docent_format: {
       properties: {
         platform: { const: 'stub' },
-        schema_version: { const: '0.0.0-stub' },
+        schema_version: { const: '0.0.0' },
       },
     },
   },

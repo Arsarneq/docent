@@ -109,6 +109,7 @@ machinery under `scripts/`.
 | `held-recording-absent-here-push.test.js` | A recording deleted here that the server changed is a conflict and stays on the server at its pulled version through a push for other local work, across syncs; one the server did not change is deleted on the server; a new server recording whose adoption here failed stays on the server until it is adopted. |
 | `http-transport.test.js` | The platform HTTP seam: the default global transport, a bound one, the lazy read, and the reset. |
 | `idempotent-detection.property.test.js` | Repeated cycles over unchanging inputs neither duplicate a deferred record nor flip a Unit between Review and Conflict. |
+| `import-acceptance.test.js` | Import acceptance on each platform's real schema: every row of the stamp rule's outcome table, and a lower same-major file the schema refuses. |
 | `import-project.test.js` | The shared import builder: a reconstructed project re-exports to a file that still validates. |
 | `interaction-free-automatic.property.test.js` | The automatic half of a cycle completes with no user interaction and adopts no deferred incoming change. |
 | `internal-failure-blocking.property.test.js` | An internal detection or resolution failure blocks the cycle and leaves the durable store exactly as it was. |
@@ -149,7 +150,7 @@ machinery under `scripts/`.
 | `server-recording-deletion-push.test.js` | A recording the server deleted that the client keeps (deletion under review or declined, delete-vs-change conflict, or open) is left out of every push until the person decides, an edit after a declined deletion is a conflict, keeping it brings it back, a recording in a conflict with no baseline entry is not pushed back after another client deletes it, and an open recording with no baseline entry and no stored review or conflict is still pushed. |
 | `session.test.js` | The session model: project, recording, and step creation, step versioning, active-view resolution, deletion, and reordering. |
 | `simple-mode.test.js` | Simple-mode step creation and rendering, from creation through deletion and reordering. |
-| `stamp-compatibility.test.js` | The stamp check that classifies an incoming payload's format mismatch with an actionable reason. |
+| `stamp-compatibility.test.js` | The stamp rule: each outcome row, the version form, and the reason each refusal gives. |
 | `sufficiency-lint.test.js` | The replay-sufficiency baseline lock over the lint's standing corpus, in both directions, plus a pin per predicate. |
 | `sync-baseline.test.js` | The baseline read and advance helpers, including the recoverable deep copy each advance records. |
 | `sync-capture-toggle.test.js` | Capture beginning while a cycle is in progress: the work in flight completes and no new work starts. |
@@ -163,7 +164,7 @@ machinery under `scripts/`.
 | `sync-store-roundtrip.property.test.js` | A sync state survives a save and load round trip through the store adapter. |
 | `sync-store.test.js` | The deferred-item record helpers: idempotence, mutual exclusion, the none state, and the client-local settings. |
 | `uuid-v7.test.js` | UUID v7 generation: format, monotonic ordering, uniqueness, and the comparison helpers around it. |
-| `validate-import.test.js` | The shared ingestion validator wrapper: its bounds checks and its delegation to an injected schema validator. |
+| `validate-import.test.js` | The shared ingestion validator wrapper and import check: its bounds checks, its delegation to an injected schema validator with the client's own version, and the import check's two degraded paths. |
 | `vector-meta-schema.test.js` | The conformance-vector meta-schema module, whose committed-vector walk (`committedVectorFiles`, each vector parsed) the suite reads the committed vectors through. |
 
 ## Desktop application

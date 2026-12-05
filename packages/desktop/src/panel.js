@@ -32,7 +32,7 @@ import {
   DispatchError,
 } from '../shared/dispatch-core.js';
 import { createDispatchCooldown } from '../shared/dispatch-cooldown.js';
-import { validatePayload } from '../shared/lib/validate-import.js';
+import { checkImportFile, importFailureMessage } from '../shared/lib/validate-import.js';
 import { sync } from '../shared/sync-client.js';
 import { saveSyncState, loadSyncState, getSettings, setSettings } from '../shared/sync-store.js';
 import { testConnection, settingsFingerprint } from '../shared/connection-test.js';
@@ -824,19 +824,14 @@ async function handleImportData(exportData) {
     return;
   }
 
-  // Validate against the platform schema before persisting. Reject-but-log.
-  const validator = await adapter.loadValidator();
-  if (validator) {
-    const { valid, errors } = validatePayload(validator, exportData);
-    if (!valid) {
-      console.warn('[Docent] Import rejected — schema validation failed:', errors);
-      alert(
-        `Import failed: file does not match the Docent format.\n\n${errors.slice(0, 5).join('\n')}`,
-      );
-      return;
-    }
-  } else {
-    console.warn('[Docent] Import validator unavailable — proceeding without schema validation.');
+  // Import acceptance (session-format SF-13) before persisting. Reject-but-log.
+  const [validator, schema] = await Promise.all([adapter.loadValidator(), adapter.loadSchema()]);
+  const { accepted, reasons, warnings } = checkImportFile(exportData, { validator, schema });
+  for (const warning of warnings) console.warn(`[Docent] Import check degraded: ${warning}`);
+  if (!accepted) {
+    console.warn('[Docent] Import rejected:', reasons);
+    alert(importFailureMessage(reasons));
+    return;
   }
 
   const newProject = buildImportedProject(sessionState.projects, exportData);
