@@ -1315,3 +1315,93 @@ describe('a recording equal on both sides while another unit of its project diff
     }
   });
 });
+
+// ─── The project's own unit equal on both sides while a recording differs ────
+
+// Regression: #969 — a project's name and metadata equal on both sides kept the old agreed name when a recording of the project differed, so a later rename on the server alone was reported as a conflict instead of a review.
+describe("a project's own name and metadata equal on both sides while a recording differs", () => {
+  const ID = '018f0000-0000-7000-8000-000000000969';
+  const R = '018f0000-0000-7000-8000-0000000009c1';
+  const R2 = '018f0000-0000-7000-8000-0000000009c2';
+  const s = (n) => ({ uuid: `u${n}`, logical_id: `l${n}`, step_number: n, deleted: false });
+  const r0 = recOf(R, 'r', [s(1)]);
+  const sib0 = recOf(R2, 's', [s(11)]);
+  const sib1 = recOf(R2, 's', [s(11), s(12)]);
+  const agreed = () => getBaseline(store_.getState(), ID).agreedState;
+  let store_;
+
+  /** One cycle of `local` against `server`. */
+  async function cycle(local, server) {
+    const putLog = [];
+    installMockFetch(
+      [{ project_id: ID, name: server.name }],
+      new Map([[ID, buildPayload(server)]]),
+      putLog,
+    );
+    const { result } = await sync(
+      SERVER,
+      null,
+      [local],
+      STUB_SCHEMA,
+      () => true,
+      store_,
+      makeLiveState(),
+    );
+    return { result, putLog };
+  }
+
+  /** Agreed on the project's first name, R at r0 and R2 at sib0. */
+  function agreedStore() {
+    const seed = createEmptySyncState();
+    advanceBaseline(seed, ID, projOf(ID, [r0, sib0]), FIXED_NOW);
+    return makeStore(seed);
+  }
+
+  it('regression_969_a_later_server_rename_is_a_review_not_a_conflict', async () => {
+    store_ = agreedStore();
+    const pushed = await cycle(projOf(ID, [r0, sib0], '-renamed'), projOf(ID, [r0, sib0]));
+    assert.equal(pushed.putLog.length, 1, 'the rename was pushed');
+    const confirmed = await cycle(
+      projOf(ID, [r0, sib0], '-renamed'),
+      projOf(ID, [r0, sib1], '-renamed'),
+    );
+    assert.deepEqual(confirmed.result.review, [`${ID}:${R2}`]);
+
+    const later = await cycle(
+      projOf(ID, [r0, sib0], '-renamed'),
+      projOf(ID, [r0, sib1], '-renamed-elsewhere'),
+    );
+
+    assert.deepEqual(later.result.conflicts, [], 'no conflict on the project');
+    assert.ok(later.result.review.includes(ID), 'the rename is a review');
+  });
+
+  it('advances the agreed name and metadata, with the recording entries untouched', async () => {
+    store_ = agreedStore();
+
+    await cycle(projOf(ID, [r0, sib0], '-renamed'), projOf(ID, [r0, sib1], '-renamed'));
+
+    assert.equal(agreed().name, `proj-${ID}-renamed`);
+    const recordings = getBaseline(store_.getState(), ID);
+    assert.equal(getRecordingBaselineDigest(recordings, R), digestRecording(r0));
+    assert.equal(getRecordingBaselineDigest(recordings, R2), digestRecording(sib0));
+  });
+
+  it("drops the versions this client kept of the project's own unit", async () => {
+    store_ = agreedStore();
+    await cycle(projOf(ID, [r0, sib0], '-renamed'), projOf(ID, [r0, sib0]));
+    assert.ok(store_.getState().sentVersions?.[ID], 'the rename sent is kept');
+
+    await cycle(projOf(ID, [r0, sib0], '-renamed'), projOf(ID, [r0, sib1], '-renamed'));
+
+    assert.equal(store_.getState().sentVersions?.[ID], undefined);
+  });
+
+  it('records no agreement on them in a project that has no baseline', async () => {
+    store_ = makeStore(createEmptySyncState());
+
+    await cycle(projOf(ID, [r0, sib0]), projOf(ID, [r0, sib1]));
+
+    assert.deepEqual(Object.keys(agreed()).sort(), ['project_id', 'recordings']);
+  });
+});

@@ -34,7 +34,7 @@ import {
   incomingDismissalDigest,
   projectMetaSkeleton,
 } from './conflict-resolution.js';
-import { digestRecording, digestProjectMetadata } from './sync-digest.js';
+import { digestProject, digestRecording, digestProjectMetadata } from './sync-digest.js';
 
 /**
  * Error thrown by sync operations for HTTP or network failures.
@@ -986,6 +986,25 @@ function recordRecordingInBaseline(state, project_id, recordingCopy) {
 }
 
 /**
+ * Record the project's own name and metadata in its Sync_Baseline as agreed
+ * state, every agreed recording kept as it is (sync-protocol SP-10). Called
+ * only for a project whose baseline already holds an agreement on those
+ * fields.
+ *
+ * @param {import('./sync-types.js').SyncState} state - mutated in place
+ * @param {string} project_id
+ * @param {object} agreedProject - a project whose own fields are agreed
+ * @returns {void}
+ */
+function recordProjectMetaInBaseline(state, project_id, agreedProject) {
+  const existing = getBaseline(state, project_id);
+  advanceBaseline(state, project_id, {
+    ...projectMetaSkeleton(agreedProject),
+    recordings: existing?.agreedState?.recordings ?? [],
+  });
+}
+
+/**
  * Clear a single recording from a project's Sync_Baseline. Used
  * to propagate a deletion: the recording is removed from the agreed state so it
  * is no longer considered last-agreed. A no-op when the project has no baseline.
@@ -1435,7 +1454,18 @@ function applyAutomaticOutcomes(
       switch (kind) {
         case 'already-converged': {
           // Local is kept unchanged: it is content-identical to incoming.
-          if (recording_id == null) {
+          if (
+            recording_id == null &&
+            local &&
+            incoming &&
+            digestProject(local) !== digestProject(incoming)
+          ) {
+            // The project's own name and metadata equal on both sides in a
+            // project that differs elsewhere: record the agreement on that unit
+            // alone, every recording's entry untouched (SP-10). Its kept
+            // versions settle below, against this entry.
+            recordProjectMetaInBaseline(state, project_id, incoming);
+          } else if (recording_id == null) {
             // Project-level agreement (both sides fully equal). Advance/repair
             // the baseline to the confirmed-agreed state.
             advanceBaseline(state, project_id, projectProjection(incoming ?? local));

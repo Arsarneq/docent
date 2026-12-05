@@ -256,10 +256,12 @@ function makeClassification(
  *     remove the open recording, so it is neither applied nor offered while the
  *     lock holds. A project present only locally with no baseline is
  *     purely local-new work and yields NO classification (it is just pushed).
- *   - Project present on both sides but differing ⇒ a project-metadata Unit
- *     (emitted only when the metadata itself changed, so the project's own
- *     name and metadata are repaired only when the WHOLE project converges)
- *     plus one Unit per recording present on a side or in the baseline: a
+ *   - Project present on both sides but differing ⇒ a project-metadata Unit,
+ *     emitted when the metadata differs between the sides, or, equal on both
+ *     sides, as `already-converged` where the baseline holds an agreement on
+ *     the project's own fields that differs (a baseline recorded through a
+ *     recording's agreement alone holds none, so those fields agree only when
+ *     the WHOLE project converges); plus one Unit per recording present on a side or in the baseline: a
  *     locked recording is `locked-skipped`, so the orchestrator can record that
  *     it was excluded; a recording equal on both sides whose baseline entry
  *     differs or is missing is `already-converged`, so the orchestrator records
@@ -330,15 +332,18 @@ export function classifyProject(local, incoming, baseline, lockedRecordingIds) {
   }
 
   // ── (3) Project present on both sides but differing ⇒ descend ───────────────
-  // (a) Project-metadata Unit (recordings excluded). Emitted only when the
-  //     metadata changed, so an unchanged project is never reported as converged
-  //     here — whole-project convergence (and its baseline repair) is owned by
-  //     case (1) above.
+  // (a) Project-metadata Unit (recordings excluded). Equal on both sides, it
+  //     is `already-converged` only where the baseline holds an agreement on
+  //     the project's own fields that differs, so the orchestrator records the
+  //     agreement on that unit alone (sync-protocol SP-9, SP-10); a baseline
+  //     recorded through a recording's agreement alone holds none, and the
+  //     project's own fields then agree only when the whole project does.
   const metaLocal = digestProjectMetadata(local);
   const metaIncoming = digestProjectMetadata(incoming);
   const metaBaseline = hasBaseline ? digestProjectMetadata(baseline.agreedState) : null;
+  const metaAgreed = hasBaseline && baseline.agreedState?.created_at != null;
   const metaKind = classifyUnit(metaLocal, metaIncoming, metaBaseline, false);
-  if (metaKind !== 'already-converged') {
+  if (metaKind !== 'already-converged' || (metaAgreed && metaBaseline !== metaIncoming)) {
     results.push(
       makeClassification(project_id, null, metaKind, metaLocal, metaIncoming, metaBaseline),
     );
