@@ -140,7 +140,7 @@ Two Settings toggles, both off by default, let a sync apply safe incoming change
 - **Auto-accept updates** applies an incoming change to a recording you have not changed, when the change only extends that recording (same name and metadata).
 - **Auto-accept deletions** applies a server-side deletion of a recording or project you have not changed. A project whose name and metadata this client and the server have not yet agreed on counts as changed.
 
-Neither toggle ever resolves a conflict. A change to a recording you have open, or a deletion of the project that holds it, waits until you close the recording. A toggle change takes effect from the next sync. It also covers items already waiting for your review: turn a toggle on and the next sync applies the matching undecided items. The exact rules are in the [Sync Protocol's reconcile phase](../api/sync-protocol.md#reconcile-phase).
+Neither toggle ever resolves a conflict. A change to a recording you have open in a recording view, or a deletion of the project that holds it, waits until you leave the recording. A toggle change takes effect from the next sync. It also covers items already waiting for your review: turn a toggle on and the next sync applies the matching undecided items. The exact rules are in the [Sync Protocol's reconcile phase](../api/sync-protocol.md#reconcile-phase).
 
 ### Manual sync
 
@@ -155,7 +155,7 @@ Deleting a project removes it from this device only: a sync cannot delete a proj
 - To take a project's recordings off the server, delete the recordings and sync. If the sync shows a conflict on one of them, keep its deleted side and sync again. Then sync once more, and only then delete the project; each of these syncs must end without an error. A later sync brings the project back empty.
 - To remove a project from every device, remove it on the sync server itself, which Docent cannot do. How you do that depends on the server. After that, each device offers the deletion as a [review](#resolve-a-review), unless **Auto-accept deletions** is on; a device where the project was changed shows a [conflict](#resolve-a-conflict) instead.
 
-When any sync ends, manual or automatic, you stay where you are and the view is refreshed. If it removed the project or recording you had open, capture stops, you are taken to the nearest list that is still there, and you are told what was removed. A review or conflict you had open is shown again as the sync left it, or closed with a message when nothing is left to resolve.
+You can keep working while a sync runs, manual or automatic: what you record, create, change or delete meanwhile is kept. A change you make while the sync is sending your changes to the server reaches it with the next sync. When any sync ends, you stay where you are and the view is refreshed. If it removed the project or recording you had open, capture stops, you are taken to the nearest list that is still there, and you are told what was removed. A review or conflict you had open is shown again as the sync left it, or closed with a message when nothing is left to resolve.
 
 A sync can instead halt:
 

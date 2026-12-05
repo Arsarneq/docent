@@ -87,9 +87,13 @@ sync-state store (`sync-store.js`'s `load`/`save` interface — the extension
 folds it into its platform adapter; the desktop panel binds it to the
 `syncState` member of its session blob); the two further seams
 `sync-types.js` declares beside the store (the live-state view `sync()` is
-handed — by the panel's manual sync and the auto-sync host alike — answering
-whether capture is active, which recordings are locked and which hold pending
-actions, and the sync trigger — the start/stop handle `createSyncTrigger` builds around
+handed — by the manual sync and the auto-sync host alike, both of which run
+where the platform's model lives (the extension's service worker, the desktop's
+panel) — answering whether capture is active, which recordings
+are locked and which hold pending actions, and through which the cycle reads
+the local projects and puts the reconciled ones in place in its reconcile step
+([sync protocol SP-6](../../api/sync-protocol.md#sync-behavior)); and the sync
+trigger — the start/stop handle `createSyncTrigger` builds around
 the platform's own `wire` function, through which each platform's auto-sync
 host asks for a cycle); and
 the HTTP transport
