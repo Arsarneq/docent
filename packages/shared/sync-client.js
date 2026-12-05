@@ -28,13 +28,18 @@ import {
   isDismissedIncoming,
 } from './sync-store.js';
 import { classifyProject } from './conflict-detector.js';
-import { getBaseline, advanceBaseline, getRecordingBaselineDigests } from './sync-baseline.js';
+import {
+  getBaseline,
+  advanceBaseline,
+  getRecordingBaselineDigests,
+  holdsProjectAgreement,
+} from './sync-baseline.js';
 import {
   isContentFastForward,
   incomingDismissalDigest,
   projectMetaSkeleton,
 } from './conflict-resolution.js';
-import { digestRecording, digestProjectMetadata } from './sync-digest.js';
+import { digestProject, digestRecording, digestProjectMetadata } from './sync-digest.js';
 
 /**
  * Error thrown by sync operations for HTTP or network failures.
@@ -962,13 +967,39 @@ function findRecordingById(project, recording_id) {
 }
 
 /**
+ * Record agreed units of one project in its Sync_Baseline with one write: the
+ * project's own name and metadata when `agreements.meta` is given, otherwise
+ * kept as they are, and each agreed recording spliced into the agreed
+ * project's recordings in order, replacing its entry or appended, the other
+ * agreed recordings preserved. The baseline is per-project and every write
+ * re-digests and deep-clones it, so a reconcile step gathers a project's
+ * agreements and writes them once. When the project has no baseline yet, the
+ * agreed project carries only its `project_id` beside its recordings, so the
+ * project's own name and metadata stay without agreement (sync-protocol SP-10).
+ *
+ * @param {import('./sync-types.js').SyncState} state - mutated in place
+ * @param {string} project_id
+ * @param {{ meta: object|null, recordings: import('./sync-types.js').RecordingCopy[] }} agreements
+ *   - `meta`: a project whose own fields are agreed, or null
+ * @returns {void}
+ */
+function recordAgreements(state, project_id, agreements) {
+  const existing = getBaseline(state, project_id);
+  const recordings = existing?.agreedState?.recordings ? [...existing.agreedState.recordings] : [];
+  for (const recordingCopy of agreements.recordings) {
+    const idx = recordings.findIndex((r) => r && r.recording_id === recordingCopy.recording_id);
+    if (idx >= 0) recordings[idx] = recordingCopy;
+    else recordings.push(recordingCopy);
+  }
+  let meta = { project_id };
+  if (agreements.meta) meta = projectMetaSkeleton(agreements.meta);
+  else if (existing) meta = projectMetaSkeleton(existing.agreedState);
+  advanceBaseline(state, project_id, { ...meta, recordings });
+}
+
+/**
  * Record (or refresh) a single recording in a project's Sync_Baseline as agreed
- * state. The baseline is per-project, so a recording is recorded by
- * splicing it into the agreed project's recordings — preserving the other agreed
- * recordings — and re-advancing the baseline (which re-digests and deep-clones).
- * When the project has no baseline yet, the agreed project carries only its
- * `project_id`, so the project's own name and metadata stay without agreement
- * (sync-protocol SP-10).
+ * state ({@link recordAgreements} with that recording alone).
  *
  * @param {import('./sync-types.js').SyncState} state - mutated in place
  * @param {string} project_id
@@ -976,13 +1007,21 @@ function findRecordingById(project, recording_id) {
  * @returns {void}
  */
 function recordRecordingInBaseline(state, project_id, recordingCopy) {
-  const existing = getBaseline(state, project_id);
-  const recordings = existing?.agreedState?.recordings ? [...existing.agreedState.recordings] : [];
-  const idx = recordings.findIndex((r) => r && r.recording_id === recordingCopy.recording_id);
-  if (idx >= 0) recordings[idx] = recordingCopy;
-  else recordings.push(recordingCopy);
-  const meta = existing ? projectMetaSkeleton(existing.agreedState) : { project_id };
-  advanceBaseline(state, project_id, { ...meta, recordings });
+  recordAgreements(state, project_id, { meta: null, recordings: [recordingCopy] });
+}
+
+/**
+ * Whether a unit awaits the person's decision: a review or a conflict is
+ * stored for it. A pull that finds such a unit equal on both sides, in a
+ * project that differs elsewhere, leaves it as it was (sync-protocol SP-10).
+ * A dismissal is a decision already made, so it does not count here.
+ *
+ * @param {import('./sync-types.js').SyncState} state
+ * @param {import('./sync-types.js').UnitRef} unitRef
+ * @returns {boolean}
+ */
+function awaitsDecision(state, unitRef) {
+  return Boolean(state.reviews?.[unitRef] || state.conflicts?.[unitRef]);
 }
 
 /**
@@ -1034,7 +1073,7 @@ function asVersionList(stored) {
 function baselineDigestsOf(baseline) {
   const digests = getRecordingBaselineDigests(baseline);
   const agreed = baseline?.agreedState;
-  if (agreed?.created_at != null) digests.set(PROJECT_UNIT_KEY, digestProjectMetadata(agreed));
+  if (holdsProjectAgreement(baseline)) digests.set(PROJECT_UNIT_KEY, digestProjectMetadata(agreed));
   return digests;
 }
 
@@ -1200,6 +1239,20 @@ function kindFromSentVersions(state, classification) {
 }
 
 /**
+ * The kinds whose reconcile outcome neither reads nor writes the project's
+ * Sync_Baseline (an agreement on a unit of a project that differs elsewhere is
+ * gathered, not written, under `already-converged`). Agreements gathered so far
+ * are written before any other kind is reconciled.
+ */
+const LEAVES_BASELINE_ALONE = new Set([
+  'already-converged',
+  'changed-local-outgoing',
+  'locked-skipped',
+  'diverged',
+  'conflict-delete-vs-change',
+]);
+
+/**
  * Run the Conflict_Detector over every Unit and apply ONLY the AUTOMATIC
  * outcomes, producing the merged-projects list. This replaces the legacy
  * server-wins merge whenever a durable `store` is supplied: instead of
@@ -1222,9 +1275,15 @@ function kindFromSentVersions(state, classification) {
  *                               back. Because the lock is only consulted this
  *                               cycle, the Unit becomes eligible again next
  *                               cycle.
- *   - `already-converged`     — advance/repair the per-project baseline to the
- *                               confirmed-agreed state; local is kept (it
- *                               is content-identical to incoming).
+ *   - `already-converged`     — advance/repair the baseline to the
+ *                               confirmed-agreed state at the unit's grain: the
+ *                               whole project's when it is equal on both sides;
+ *                               otherwise one recording's own entry, or the
+ *                               project's own name and metadata where the
+ *                               baseline holds an agreement on them, unless a
+ *                               review or conflict is stored for that unit,
+ *                               which leaves it as it was. Local is
+ *                               kept (it is content-identical to incoming).
  *   - `brand-new`             — auto-add the Unit (a project appended whole, a
  *                               recording appended as a new sibling) and record
  *                               it in the baseline; a
@@ -1425,16 +1484,54 @@ function applyAutomaticOutcomes(
 
     const classifications = classifyProject(local, incoming, baseline, lockedRecordingIds);
 
+    // Units this project agrees on in a project that differs elsewhere,
+    // written with one baseline write (recordAgreements). They are written
+    // before any outcome that reads or writes the baseline, so each lands in
+    // the order the per-unit writes would give.
+    let agreements = null;
+    const writeAgreements = () => {
+      if (agreements) recordAgreements(state, project_id, agreements);
+      agreements = null;
+    };
+    const agreed = () => (agreements ??= { meta: null, recordings: [] });
+
     for (const classification of classifications) {
       const { recording_id, unitRef } = classification;
       const kind = kindFromSentVersions(state, classification) ?? classification.kind;
+      if (!LEAVES_BASELINE_ALONE.has(kind)) writeAgreements();
 
       switch (kind) {
         case 'already-converged': {
-          // Project-level agreement (both sides fully equal). Advance/repair the
-          // baseline to the confirmed-agreed state; local is kept unchanged since
-          // it is content-identical to incoming.
-          advanceBaseline(state, project_id, projectProjection(incoming ?? local));
+          // Local is kept unchanged: it is content-identical to incoming.
+          if (
+            recording_id == null &&
+            local &&
+            incoming &&
+            digestProject(local) === digestProject(incoming)
+          ) {
+            // Project-level agreement (both sides fully equal). Advance/repair
+            // the baseline to the confirmed-agreed state.
+            advanceBaseline(state, project_id, projectProjection(incoming ?? local));
+          } else if (awaitsDecision(state, unitRef)) {
+            // A unit equal on both sides in a project that differs elsewhere,
+            // with a stored review or conflict: left as it was, entry and item;
+            // the person's decision on it settles them (SP-10).
+          } else if (recording_id == null) {
+            // The project's own name and metadata equal on both sides in a
+            // project that differs elsewhere: record the agreement on that unit
+            // alone, every recording's entry untouched (SP-10). Its kept
+            // versions settle below, against this entry.
+            agreed().meta = incoming;
+          } else {
+            // One recording equal on both sides in a project that differs
+            // elsewhere: record the agreement on that recording alone, its
+            // siblings' entries untouched (SP-10). Its kept versions settle
+            // below, against this entry.
+            const agreedRecording = findRecordingById(incoming, recording_id);
+            if (agreedRecording) {
+              agreed().recordings.push(recordingProjection(agreedRecording));
+            }
+          }
           break;
         }
 
@@ -1661,6 +1758,8 @@ function applyAutomaticOutcomes(
           break;
       }
     }
+
+    writeAgreements();
 
     // A project this cycle classifies as absent on the server (a project-level
     // outcome with nothing incoming) is not pushed by this cycle (SP-13). One

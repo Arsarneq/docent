@@ -90,7 +90,7 @@
  */
 
 import { digestProject, digestRecording, digestProjectMetadata } from './sync-digest.js';
-import { getRecordingBaselineDigests } from './sync-baseline.js';
+import { getRecordingBaselineDigests, holdsProjectAgreement } from './sync-baseline.js';
 
 /**
  * The pure decision table over a Unit's three content digests. Returns the one
@@ -256,15 +256,19 @@ function makeClassification(
  *     remove the open recording, so it is neither applied nor offered while the
  *     lock holds. A project present only locally with no baseline is
  *     purely local-new work and yields NO classification (it is just pushed).
- *   - Project present on both sides but differing ⇒ a project-metadata Unit
- *     (emitted only when the metadata itself changed, so an unchanged project is
- *     never spuriously treated as converged — the per-project baseline is
- *     repaired only when the WHOLE project converges) plus one Unit per
- *     recording that needs an outcome. A locked recording is always surfaced as
- *     `locked-skipped` so the orchestrator can record that it was excluded;
- * a non-locked recording that needs no action (`already-converged`)
- *     and a recording that exists only locally with no baseline (local-new work)
- *     are omitted.
+ *   - Project present on both sides but differing ⇒ a project-metadata Unit,
+ *     emitted when the metadata differs between the sides, or, equal on both
+ *     sides, as `already-converged` where the baseline holds an agreement on
+ *     the project's own fields that differs (a baseline recorded through a
+ *     recording's agreement alone holds none, so those fields agree only when
+ *     the WHOLE project converges); plus one Unit per recording present on a side or in the baseline: a
+ *     locked recording is `locked-skipped`, so the orchestrator can record that
+ *     it was excluded; a recording equal on both sides whose baseline entry
+ *     differs or is missing is `already-converged`, so the orchestrator can
+ *     record the agreement on that recording alone (it leaves the unit as it
+ *     was while a review or conflict is stored for it); a recording equal on both sides
+ *     and to its baseline entry, and a recording that exists only locally with
+ *     no baseline (local-new work), are omitted.
  *
  * @param {import('./sync-types.js').ProjectCopy | object | null} local - the
  *   local project, or null when there is no local counterpart
@@ -329,15 +333,19 @@ export function classifyProject(local, incoming, baseline, lockedRecordingIds) {
   }
 
   // ── (3) Project present on both sides but differing ⇒ descend ───────────────
-  // (a) Project-metadata Unit (recordings excluded). Emitted only when the
-  //     metadata changed, so an unchanged project is never reported as converged
-  //     here — whole-project convergence (and its baseline repair) is owned by
-  //     case (1) above.
+  // (a) Project-metadata Unit (recordings excluded). Equal on both sides, it
+  //     is `already-converged` only where the baseline holds an agreement on
+  //     the project's own fields that differs, so the orchestrator can record
+  //     the agreement on that unit alone, unless a review or conflict is stored
+  //     for it (sync-protocol SP-9, SP-10); a baseline
+  //     recorded through a recording's agreement alone holds none, and the
+  //     project's own fields then agree only when the whole project does.
   const metaLocal = digestProjectMetadata(local);
   const metaIncoming = digestProjectMetadata(incoming);
   const metaBaseline = hasBaseline ? digestProjectMetadata(baseline.agreedState) : null;
+  const metaAgreed = holdsProjectAgreement(baseline);
   const metaKind = classifyUnit(metaLocal, metaIncoming, metaBaseline, false);
-  if (metaKind !== 'already-converged') {
+  if (metaKind !== 'already-converged' || (metaAgreed && metaBaseline !== metaIncoming)) {
     results.push(
       makeClassification(project_id, null, metaKind, metaLocal, metaIncoming, metaBaseline),
     );
@@ -359,14 +367,15 @@ export function classifyProject(local, incoming, baseline, lockedRecordingIds) {
     // is simply pushed on the outbound phase and not classified here.
     if (di == null && db == null) continue;
 
+    // A locked recording is `locked-skipped` (never `already-converged`), so
+    // the orchestrator records its exclusion. A recording equal on both sides
+    // is `already-converged`, so the orchestrator can record the agreement on
+    // it (sync-protocol SP-9, SP-10) whatever its siblings' outcomes are,
+    // unless a review or conflict is stored for it; one
+    // whose baseline entry already holds that agreement needs no action.
     const isLocked = locked.has(recording_id);
     const kind = classifyUnit(dl, di, db, isLocked);
-
-    // Omit a recording that needs no action; a locked recording is `locked-skipped`
-    // (not `already-converged`) and is always surfaced so the orchestrator records
-    // its exclusion.
-    if (kind === 'already-converged') continue;
-
+    if (kind === 'already-converged' && db === di) continue;
     results.push(makeClassification(project_id, recording_id, kind, dl, di, db));
   }
 

@@ -327,8 +327,10 @@ capture-path messages answer as their [table rows](#capture-path) state:
 `POINTER_PRESSED` with no response at all. `APPEND_ACTION` acknowledges a trust-gate drop with `{ ok: true }`:
 the acknowledgment confirms delivery, not acceptance
 (the drop itself is stated at
-[ECP-3](capture-principles.md#frame-trust-and-readiness)), and `{ ok: false }`
-is reserved for storage failures.
+[ECP-3](capture-principles.md#frame-trust-and-readiness)). `{ ok: false }`
+answers an action dropped while capture is paused for storage pressure or
+refused by a full quota ([ECP-11](capture-principles.md#storage-pressure)),
+and one whose write failed; the appends after a failed write are stored.
 
 ---
 

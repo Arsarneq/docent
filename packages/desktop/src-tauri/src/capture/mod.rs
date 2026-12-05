@@ -18,6 +18,7 @@ pub mod layout_file;
 pub mod physical_key;
 pub mod pre_capture;
 pub mod scroll;
+pub mod selection_input;
 pub mod timing;
 pub mod timing_lines;
 pub mod waiting_accents;
