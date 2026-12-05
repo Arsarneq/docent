@@ -88,7 +88,8 @@ function _headersToRecord(headers) {
  * `fetch`-shaped transport backed by the native `sync_http_request` command.
  * Returns the strict response subset the shared HTTP code uses
  * (`ok`/`status`/`headers.get`/`json`/`text`). The webview `signal` is not
- * plumbed through `invoke`; the native command enforces its own timeout.
+ * plumbed through `invoke`; the native command enforces its own timeout. A
+ * request that cannot be sent rejects with an Error carrying the native reason.
  *
  * @param {string} url
  * @param {{method?: string, headers?: object, body?: string|null}} [options]
@@ -96,12 +97,19 @@ function _headersToRecord(headers) {
  */
 async function tauriRequest(url, options = {}) {
   const { method = 'GET', headers = {}, body = null } = options;
-  const result = await invoke('sync_http_request', {
-    method,
-    url,
-    headers: _headersToRecord(headers),
-    body: body ?? null,
-  });
+  let result;
+  try {
+    result = await invoke('sync_http_request', {
+      method,
+      url,
+      headers: _headersToRecord(headers),
+      body: body ?? null,
+    });
+  } catch (err) {
+    // The native command rejects with its reason as a plain string; the seam's
+    // callers read a rejection as an Error, as `fetch`'s (dispatch DI-12).
+    throw err instanceof Error ? err : new Error(String(err), { cause: err });
+  }
   const headerMap = result?.headers ?? {};
   const status = result?.status ?? 0;
   const bodyText = result?.body ?? '';

@@ -289,10 +289,19 @@ async function loadState() {
   };
 }
 
-async function saveState() {
+/**
+ * Write the session state; rejects with the reason when the save fails. While
+ * saving is stopped (application-shell DSH-3) it writes nothing and resolves.
+ */
+async function persistState() {
   if (loadProblem?.savingStopped) return;
+  await saveSessionState(invoke, sessionState);
+}
+
+/** Write the session state, logging a save that fails. */
+async function saveState() {
   try {
-    await saveSessionState(invoke, sessionState);
+    await persistState();
   } catch (err) {
     console.error('[Docent] Failed to save state:', err);
   }
@@ -315,11 +324,22 @@ async function saveState() {
  * hands out a copy of the persisted value (or `{}` when nothing is stored yet —
  * the shared `loadSyncState` normalizes that into a complete empty state), so a
  * cycle that stops leaves the session's sync state as it was; `save(state)`
- * stores it back into `sessionState` and flushes via `saveState()`.
+ * stores it back into `sessionState` and flushes via `persistState()`, so a
+ * failed write halts the cycle (sync-protocol SP-19).
  *
  * @type {import('../shared/sync-types.js').SyncStore}
  */
-const syncStore = createSessionSyncStore(() => sessionState, saveState);
+const syncStore = createSessionSyncStore(() => sessionState, persistState);
+
+/**
+ * The same sync state written through `saveState()`, for the panel's own
+ * changes to it outside a cycle (the policy toggles, the Auto-Sync and
+ * connection-test outcomes, a resolution): a failed write is logged, as for
+ * the panel's other session saves.
+ *
+ * @type {import('../shared/sync-types.js').SyncStore}
+ */
+const panelSyncStore = createSessionSyncStore(() => sessionState, saveState);
 
 /**
  * LiveState adapter — synchronous answers about what the user is
@@ -552,14 +572,14 @@ function stopAutoSyncHost() {
  * @returns {Promise<void>}
  */
 async function disableAutoSync({ invalidateTest = false } = {}) {
-  const state = (await loadSyncState(syncStore)) ?? {};
+  const state = (await loadSyncState(panelSyncStore)) ?? {};
   const patch = { autoSync: false };
   if (invalidateTest) {
     patch.connectionTest = invalidateTest === 'auth' ? 'auth' : null;
     patch.testedSettingsFingerprint = null;
   }
   setSettings(state, patch);
-  await saveSyncState(syncStore, state);
+  await saveSyncState(panelSyncStore, state);
   stopAutoSyncHost();
 }
 
@@ -761,6 +781,8 @@ async function deleteProject(project_id, name) {
 btnNewProject.addEventListener('click', () => {
   newProjectName.value = '';
   showView('newProject');
+  // The name field takes typing at once (docent#973).
+  newProjectName.focus();
 });
 
 btnNewProjectCancel.addEventListener('click', () => renderProjectsList());
@@ -894,6 +916,8 @@ projectTitle.addEventListener('keydown', (e) => {
 btnNewRecording.addEventListener('click', () => {
   newRecordingName.value = '';
   showView('newRecording');
+  // The name field takes typing at once (docent#973).
+  newRecordingName.focus();
 });
 
 btnNewRecordingCancel.addEventListener('click', () => showView('project'));
@@ -1238,6 +1262,7 @@ async function commitStepSimple(logicalId) {
 
     // The commit replaced the re-recorded step: the re-record is over.
     endRerecord();
+    focusNextStepStart(btnCommitStepSimple);
 
     if (wasRecording) {
       await startPlainCapture();
@@ -1274,6 +1299,22 @@ recordingModeRadios.forEach((radio) => {
     await saveState();
   });
 });
+
+/**
+ * After a step commit from Done this step, put focus where the next step
+ * starts: the description box, or the step type in simple mode (docent#973).
+ * The commit disables the button that had focus, which left focus nowhere.
+ * Focus the person moved elsewhere while the commit ran stays where it is.
+ */
+function focusNextStepStart(commitButton) {
+  const active = document.activeElement;
+  if (active && active !== document.body && active !== commitButton) return;
+  if (recordingMode === 'simple') {
+    document.querySelector('input[name="step-type"]:checked')?.focus();
+  } else {
+    narrationInput.focus();
+  }
+}
 
 async function commitStep(inputEl, source, logicalId) {
   if (commitInProgress) return;
@@ -1321,6 +1362,7 @@ async function commitStep(inputEl, source, logicalId) {
 
     // The commit replaced the re-recorded step: the re-record is over.
     endRerecord();
+    focusNextStepStart(btnCommitStep);
 
     if (wasRecording) {
       await startPlainCapture();
@@ -1626,13 +1668,27 @@ btnSettingsDispatchSave.addEventListener('click', async () => {
   settingsEndpointError.textContent = '';
   settingsEndpointError.classList.add('hidden');
 
+  const held = {
+    endpointUrl: sessionState.settings.endpointUrl,
+    apiKey: sessionState.settings.apiKey,
+  };
   sessionState.settings.endpointUrl = url || null;
   sessionState.settings.apiKey = apiKey || null;
+  try {
+    await persistState();
+  } catch (err) {
+    // Not saved: the model keeps what it held, so no later save writes it, and
+    // the error line says why, as the seam's own settings save words it.
+    sessionState.settings.endpointUrl = held.endpointUrl;
+    sessionState.settings.apiKey = held.apiKey;
+    settingsEndpointError.textContent = `Failed to save settings: ${err.message}`;
+    settingsEndpointError.classList.remove('hidden');
+    return;
+  }
   dispatchSettings = {
     endpointUrl: sessionState.settings.endpointUrl,
     apiKey: sessionState.settings.apiKey,
   };
-  await saveState();
   updateDispatchButton();
 });
 
@@ -1786,9 +1842,9 @@ function loadAndPopulateReconciliationSettings() {
  * @returns {Promise<void>}
  */
 async function persistPolicySetting(key, value) {
-  const state = (await loadSyncState(syncStore)) ?? {};
+  const state = (await loadSyncState(panelSyncStore)) ?? {};
   setSettings(state, { [key]: value });
-  await saveSyncState(syncStore, state);
+  await saveSyncState(panelSyncStore, state);
 }
 
 toggleAutoAcceptUpdates.addEventListener('change', async () => {
@@ -1888,7 +1944,7 @@ btnTestConnection.addEventListener('click', async () => {
   showConnectionStatus('Testing…');
   try {
     const { ok, reason } = await testConnection(syncSettings.serverUrl, syncSettings.apiKey);
-    const state = (await loadSyncState(syncStore)) ?? {};
+    const state = (await loadSyncState(panelSyncStore)) ?? {};
     if (ok) {
       // Record the pass against the CURRENT plaintext fingerprint so a later
       // endpoint/key change invalidates it.
@@ -1896,12 +1952,12 @@ btnTestConnection.addEventListener('click', async () => {
         connectionTest: 'pass',
         testedSettingsFingerprint: settingsFingerprint(syncSettings.serverUrl, syncSettings.apiKey),
       });
-      await saveSyncState(syncStore, state);
+      await saveSyncState(panelSyncStore, state);
       showConnectionStatus('Connection OK — Auto-sync can be enabled.', 'is-ok');
     } else {
       // A failing test clears any prior pass so Auto-Sync stays not-enableable.
       setSettings(state, { connectionTest: reason, testedSettingsFingerprint: null });
-      await saveSyncState(syncStore, state);
+      await saveSyncState(panelSyncStore, state);
       showConnectionStatus(
         reason === 'auth'
           ? 'Authentication failed — check your API key.'
@@ -1927,9 +1983,9 @@ toggleAutoSync.addEventListener('change', async () => {
       updateAutoSyncControls();
       return;
     }
-    const state = (await loadSyncState(syncStore)) ?? {};
+    const state = (await loadSyncState(panelSyncStore)) ?? {};
     setSettings(state, { autoSync: true });
-    await saveSyncState(syncStore, state);
+    await saveSyncState(panelSyncStore, state);
     // Start the background host for the now-enabled setting.
     syncAutoSyncHostState();
   } else {
@@ -2193,11 +2249,11 @@ function openConflictWorkflow(unitRef, requestedKind = null) {
 async function persistResolution(result) {
   // The shared resolution functions return the updated projects array and mutate
   // the in-memory SyncState in place. Persisting through the SyncStore adapter
-  // (saveSyncState → syncStore.save) writes the SyncState back into sessionState
+  // (saveSyncState → panelSyncStore.save) writes the SyncState back into sessionState
   // AND flushes the whole Tauri blob, so the durable conflict state and the
   // local projects are persisted together in one write.
   sessionState.projects = result.projects;
-  await saveSyncState(syncStore, getSyncState() ?? {});
+  await saveSyncState(panelSyncStore, getSyncState() ?? {});
   // Refresh whichever list is in view so the now-cleared indicator disappears.
   if (activeProject) {
     activeProject =

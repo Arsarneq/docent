@@ -398,4 +398,23 @@ describe('saveSessionState()', () => {
       (err) => err.message === 'Disk full',
     );
   });
+
+  // Regression (no issue): the native save_state rejects with a plain string,
+  // and the panel's callers read a rejection's message, so a failed save had
+  // no reason to show.
+  it('regression_noissue_a_native_save_rejection_carries_its_text_as_an_error', async () => {
+    await assert.rejects(
+      saveSessionState(
+        async () => {
+          throw 'Failed to write state file: disk full';
+        },
+        { projects: [], settings: {} },
+      ),
+      (err) => {
+        assert.ok(err instanceof Error);
+        assert.equal(err.message, 'Failed to write state file: disk full');
+        return true;
+      },
+    );
+  });
 });
