@@ -314,6 +314,18 @@ describe('declining a review of a project’s own name and metadata', () => {
     assert.ok(out.result.review.includes(ID), 'the rename is offered again');
   });
 
+  it('offers a rename declined as a whole-project version again once the server holds a third name', async () => {
+    const offered = proj([rec('m1', [1])], 'p-n');
+    start(proj([rec('m1', [1])]), (seed) => {
+      recordDismissedIncoming(seed, ID, digestProject(offered));
+    });
+    onServer = proj([rec('m1', [1])], 'p-third');
+
+    const out = await cycle(proj([rec('m1', [1])]));
+
+    assert.ok(out.result.review.includes(ID), 'the third name is offered');
+  });
+
   it('keeps the deletion marker of a declined server deletion of the project', async () => {
     start(proj([rec('h1', [1])]));
     globalThis.fetch = async (url) => {
