@@ -796,7 +796,7 @@
       "governed-by": ["docs/architecture/system/shared-core.md"]
     },
     {
-      "path": "packages/shared/tests/unit/{connection-test,declined-review-push,dispatch-cooldown,dispatch-core,dispatch-payload,failed-pull-not-a-deletion,held-recording-absent-here-push,http-transport,local-recording-deletion-push,locked-project-deletion,new-project-edit-push,new-recording-edit-push,placement-contract,resolve-conflict-fixtures,revision-r1-scenarios,server-recording-deletion-push,sync-baseline,sync-capture-toggle,sync-interruption,sync-large-payload,sync-scheduler,sync-settings-state-machine,sync-store}.test.js",
+      "path": "packages/shared/tests/unit/{agreed-unit-edit-push,connection-test,declined-review-push,dispatch-cooldown,dispatch-core,dispatch-payload,failed-pull-not-a-deletion,held-recording-absent-here-push,http-transport,local-recording-deletion-push,locked-project-deletion,new-project-edit-push,new-recording-edit-push,placement-contract,resolve-conflict-fixtures,revision-r1-scenarios,server-recording-deletion-push,sync-baseline,sync-capture-toggle,sync-interruption,sync-large-payload,sync-scheduler,sync-settings-state-machine,sync-store}.test.js",
       "reason": "Sync-subject example and contract suites — they drive the sync client and its transport, scheduler, store, baseline, and resolution fixtures against a stubbed server; their contract is the sync area's doctrine as a unit — the protocol and dispatch specifications and the user-facing sync guides — and the unit-suite orientation lists them.",
       "governed-by": ["area:sync", "docs/test/unit.md"]
     },
@@ -999,8 +999,8 @@
       "governed-by": ["docs/test/e2e.md", "docs/test/strategy/coverage.md"]
     },
     {
-      "path": "packages/extension/tests/e2e/helpers/{coverage-launch,deadline-poll,devtools-port,mcp-stdio,reference-server,reference-server-launcher}.js",
-      "reason": "The harness mechanics: the debug-port browser launch, bounded polling, the devtools port discovery, the reference server launch and its starter, and the stdio client for the Reference MCP Server, which the end-to-end suite doc states.",
+      "path": "packages/extension/tests/e2e/helpers/{coverage-launch,deadline-poll,devtools-port,extension-at-version,mcp-stdio,reference-server,reference-server-launcher}.js",
+      "reason": "The harness mechanics: the debug-port browser launch, bounded polling, the devtools port discovery, the reference server launch and its starter, a copy of the extension at another schema version, and the stdio client for the Reference MCP Server, which the end-to-end suite doc states.",
       "governed-by": ["docs/test/e2e.md"]
     },
     {
@@ -1012,6 +1012,15 @@
       "path": "packages/extension/tests/e2e/specs/altgr.spec.js",
       "reason": "AltGr with real X input: it asserts the session format's Modifiers table, and the extension capture doctrine's AltGr entry (ECP-12) is scoped by it.",
       "governed-by": ["area:extension/tests", "docs/technical/session-format.md"]
+    },
+    {
+      "path": "packages/extension/tests/e2e/specs/stamp-acceptance.spec.js",
+      "reason": "Import and the sync pull by format stamp, end to end: it asserts the session format's stamp rule (SF-13) and the stamp a push carries (SF-7), and the sync protocol's pull-side stamp check (SP-8), and SF-13's registry row cites it.",
+      "governed-by": [
+        "area:extension/tests",
+        "docs/technical/session-format.md",
+        "docs/api/sync-protocol.md"
+      ]
     },
     {
       "path": "packages/extension/tests/e2e/playwright.config.js",
@@ -1158,6 +1167,15 @@
       "path": "packages/desktop/tests/integration/playwright.config.js",
       "reason": "The desktop integration run's configuration — the single worker, the retry budget, headless mode, and the shared teardown that merges the run's coverage. The integration-suite document states that harness contract; the specs the run collects carry their own governing set — declared per spec where its inherited governance reaches past what the desktop test area supplies, and that area's own doc set otherwise.",
       "governed-by": ["docs/test/integration/desktop.md"]
+    },
+    {
+      "path": "packages/desktop/tests/e2e/specs/stamp-acceptance.spec.js",
+      "reason": "Import and the sync pull by format stamp in the desktop app, end to end: it asserts the session format's stamp rule (SF-13) and the sync protocol's pull-side stamp check (SP-8), and SF-13's registry row cites it.",
+      "governed-by": [
+        "area:desktop-windows/tests",
+        "area:desktop-windows/e2e",
+        "docs/api/sync-protocol.md"
+      ]
     },
     {
       "path": "packages/desktop/tests/e2e/playwright.config.js",

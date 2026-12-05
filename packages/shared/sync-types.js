@@ -208,7 +208,7 @@
  * @property {Object<UnitRef, ConflictItem>} conflicts - per-`unitRef` Conflict items
  * @property {Object<UnitRef, string>} dismissedIncoming - per-`unitRef` digest of the last declined incoming version, so the same incoming version is not re-offered as a Review
  * @property {ReconciliationSettings} settings - client-local reconciliation-policy and Auto-Sync settings; never transmitted to the server
- * @property {Object<string, Object<string, string[]>>} sentVersions - per-`project_id`, per-unit digests of the versions this client keeps of each unit with no baseline entry, oldest first (sync-protocol SP-10)
+ * @property {Object<string, Object<string, string[]>>} sentVersions - per-`project_id`, per-unit digests of the versions this client keeps of each unit it sent at its version here other than its baseline entry, oldest first (sync-protocol SP-10)
  */
 
 // ─── Classification (Conflict_Detector output) ───────────────────────────────
@@ -236,11 +236,12 @@
  *   - `'diverged'`                  local and incoming differ and both differ from baseline, or differ with no baseline → Conflict
  *   - `'brand-new'`                 no local counterpart and no baseline counterpart → auto-add
  *
- * For a unit with no baseline entry, the orchestrator, not the detector, reads
- * a `diverged` one whose pulled version is a kept version as
- * `changed-local-outgoing`, and a `brand-new` recording it keeps versions of
- * as a deletion here (`deleted-local-clean`, or `conflict-delete-vs-change`)
- * (sync-protocol SP-10).
+ * Where the pulled version is a kept version (sync-protocol SP-10), the
+ * orchestrator, not the detector, reads a `diverged` unit as
+ * `changed-local-outgoing`, and a recording deleted here that the
+ * detector reads as `brand-new` or `conflict-delete-vs-change` as
+ * `deleted-local-clean`; a `brand-new` recording deleted here with any other
+ * pulled version as `conflict-delete-vs-change`.
  *
  * @typedef {('already-converged'|'brand-new'|'changed-local-outgoing'|'changed-incoming'|'diverged'|'locked-skipped'|'deleted-local-clean'|'deleted-remote-review'|'deleted-both'|'conflict-delete-vs-change')} ClassKind
  */

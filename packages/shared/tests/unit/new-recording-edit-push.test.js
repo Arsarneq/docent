@@ -341,7 +341,7 @@ describe('a recording with no baseline entry whose pulled version this client di
     assert.deepEqual(conflicted.result.conflicts, [ref]);
 
     // Keeping this side's version gives the recording a baseline entry at the
-    // other device's version; the versions this client sent are still kept.
+    // other device's version and drops the versions this client sent.
     const state = store.getState();
     const kept_ = local[0].recordings.find((r) => r.recording_id === NEW_ID);
     const resolved = resolveConflict(state, conflicted.projects, ref, structuredClone(kept_));

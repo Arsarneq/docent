@@ -9,14 +9,16 @@
  *
  * This module is pure logic over the single durable {@link SyncState} object
  * (its `baselines` map); persistence is the platform `SyncStore` adapter's job
- * (see sync-store.js). It exposes three helpers:
+ * (see sync-store.js). It exposes these helpers:
  *
  *   - `getBaseline`               — read the per-project BaselineRecord, or null.
  *   - `advanceBaseline`           — record agreement: store a content digest plus
  *                                   a recoverable copy of the agreed project.
- *   - `getRecordingBaselineDigest`— derive a recording-level agreed digest from
- *                                   the per-project baseline (baseline is stored
- *                                   per project; recording agreement is derived).
+ *   - `getRecordingBaselineDigests`— derive every recording's agreed digest
+ *                                   from the per-project baseline, by recording
+ *                                   id (baseline is stored per project;
+ *                                   recording agreement is derived), and
+ *     `getRecordingBaselineDigest` — one recording's, read from them.
  *
  * Design invariants:
  *   - A baseline stores a content digest PLUS a recoverable copy of the agreed
@@ -119,10 +121,27 @@ export function advanceBaseline(state, project_id, agreedState, now = Date.now) 
  * @returns {string | null} the recording's agreed digest, or null
  */
 export function getRecordingBaselineDigest(baseline, recording_id) {
-  if (!baseline || !baseline.agreedState) return null;
-  const recordings = baseline.agreedState.recordings;
-  if (!Array.isArray(recordings)) return null;
-  const recording = recordings.find((r) => r && r.recording_id === recording_id);
-  if (!recording) return null;
-  return digestRecording(recording);
+  return getRecordingBaselineDigests(baseline).get(recording_id) ?? null;
+}
+
+/**
+ * Derive the agreed content digest of every recording of a per-project
+ * Sync_Baseline, by recording id: the one derivation of recording-level
+ * agreement, read once per project. Where an id repeats, its first recording
+ * counts. Empty when there is no baseline or it carries no agreed recordings.
+ *
+ * @param {import('./sync-types.js').BaselineRecord | null} baseline - a
+ *   per-project baseline record (typically from {@link getBaseline}), or null
+ * @returns {Map<string, string>} each agreed recording's digest by its id
+ */
+export function getRecordingBaselineDigests(baseline) {
+  const digests = new Map();
+  const recordings = baseline?.agreedState?.recordings;
+  if (!Array.isArray(recordings)) return digests;
+  for (const recording of recordings) {
+    if (recording && !digests.has(recording.recording_id)) {
+      digests.set(recording.recording_id, digestRecording(recording));
+    }
+  }
+  return digests;
 }
