@@ -37,12 +37,7 @@ import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { PLATFORMS, composePlatform } from './build-schemas.js';
-import {
-  classifyChange,
-  isDescriptionOnly,
-  reasonPointer,
-  segment,
-} from './classify-schema-change.js';
+import { classifyChange, isWordingOnly, reasonPointer, segment } from './classify-schema-change.js';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const DIST_DIR = join(ROOT, 'schemas', 'dist');
@@ -312,7 +307,7 @@ export function checkSchemaGuard({
     const differences = [];
     for (const reason of classifyChange(released, composed).reasons) {
       const pointer = reasonPointer(reason);
-      if (isDescriptionOnly(reason) && annotations.has(pointer)) counts.descriptionOnly += 1;
+      if (isWordingOnly(reason) && annotations.has(pointer)) counts.descriptionOnly += 1;
       else differences.push({ pointer, text: reason.message.slice(reason.path.length + 2) });
     }
     // What is left once every placed difference and every pointer an entry

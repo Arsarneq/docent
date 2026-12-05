@@ -93,7 +93,7 @@ export function reasonPointer(reason) {
  * @param {{ level: string, message: string }} reason
  * @returns {boolean}
  */
-export function isDescriptionOnly(reason) {
+export function isWordingOnly(reason) {
   return reason.level === 'patch' && reason.message.endsWith('/description: description changed');
 }
 

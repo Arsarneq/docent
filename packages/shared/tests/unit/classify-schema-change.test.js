@@ -9,7 +9,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   classifyChange,
-  isDescriptionOnly,
+  isWordingOnly,
   reasonPointer,
 } from '../../../../scripts/classify-schema-change.js';
 import { bumpVersion } from '../../../../scripts/auto-version-schemas.js';
@@ -55,13 +55,10 @@ describe('classifyChange: none', () => {
     assert.equal(classifyChange(baseSchema(), baseSchema()).level, 'none');
   });
 
-  it('ignores $id / title / version / $schema differences → none', () => {
+  it('ignores a changed root version → none', () => {
     const a = baseSchema();
     const b = baseSchema();
-    b.$id = 'https://example/other.json';
-    b.title = 'Renamed';
     b.version = '9.9.9';
-    b.$schema = 'https://json-schema.org/draft/2019-09/schema';
     assert.equal(classifyChange(a, b).level, 'none');
   });
 });
@@ -387,13 +384,10 @@ describe('reason helpers read by the schema-change guard', () => {
     const a = baseSchema();
     const b = baseSchema();
     b.$defs.project.properties.metadata.description = 'reworded';
-    assert.deepEqual(classifyChange(a, b).reasons.map(isDescriptionOnly), [true]);
+    assert.deepEqual(classifyChange(a, b).reasons.map(isWordingOnly), [true]);
+    assert.equal(isWordingOnly({ level: 'patch', message: '(root)/x: annotation added' }), false);
     assert.equal(
-      isDescriptionOnly({ level: 'patch', message: '(root)/x: annotation added' }),
-      false,
-    );
-    assert.equal(
-      isDescriptionOnly({ level: 'minor', message: '(root)/x: new optional property' }),
+      isWordingOnly({ level: 'minor', message: '(root)/x: new optional property' }),
       false,
     );
   });
@@ -418,5 +412,81 @@ describe('reason pointers are escaped per RFC 6901', () => {
     b.$defs.project.properties['a: b'] = { type: 'string' };
     const { reasons } = classifyChange(a, b);
     assert.deepEqual(reasons.map(reasonPointer), ['/$defs/project/properties/a: b']);
+  });
+});
+
+describe('classifyChange: identity keys', () => {
+  const changed = (mutate) => {
+    const a = baseSchema();
+    const b = baseSchema();
+    mutate(b);
+    return classifyChange(a, b);
+  };
+
+  it('a changed, added or removed title at any depth → patch, with a reason and pointer', () => {
+    const root = changed((b) => {
+      b.title = 'Renamed';
+    });
+    assert.equal(root.level, 'patch');
+    assert.deepEqual(root.reasons.map(reasonPointer), ['/title']);
+    assert.ok(isWordingOnly(root.reasons[0]));
+    const nested = changed((b) => {
+      b.$defs.project.title = 'Project';
+    });
+    assert.equal(nested.level, 'patch');
+    assert.deepEqual(nested.reasons.map(reasonPointer), ['/$defs/project/title']);
+    const removed = changed((b) => {
+      delete b.title;
+    });
+    assert.equal(removed.level, 'patch');
+  });
+
+  it('a changed, added or removed $schema → major, "dialect changed"', () => {
+    for (const mutate of [
+      (b) => {
+        b.$schema = 'https://json-schema.org/draft/2019-09/schema';
+      },
+      (b) => {
+        delete b.$schema;
+      },
+    ]) {
+      const { level, reasons } = changed(mutate);
+      assert.equal(level, 'major');
+      assert.match(reasons[0].message, /dialect changed/);
+      assert.deepEqual(reasons.map(reasonPointer), ['/$schema']);
+    }
+    const a = baseSchema();
+    delete a.$schema;
+    assert.equal(classifyChange(a, baseSchema()).level, 'major');
+  });
+
+  it('a changed $id → major, which the classifier cannot judge', () => {
+    const { level, reasons } = changed((b) => {
+      b.$id = 'https://example/other.json';
+    });
+    assert.equal(level, 'major');
+    assert.deepEqual(reasons.map(reasonPointer), ['/$id']);
+  });
+
+  it('a property or definition named title or version is classified as any other', () => {
+    const added = changed((b) => {
+      b.$defs.project.properties.title = { type: 'string' };
+      b.$defs.project.properties.version = { type: 'string' };
+    });
+    assert.equal(added.level, 'minor');
+    assert.deepEqual(added.reasons.map(reasonPointer), [
+      '/$defs/project/properties/title',
+      '/$defs/project/properties/version',
+    ]);
+    const narrowed = changed((b) => {
+      b.$defs.project.properties.metadata = { type: 'object' };
+      b.$defs.title = { type: 'string' };
+    });
+    assert.equal(narrowed.level, 'minor');
+    const a = baseSchema();
+    a.$defs.version = { type: 'string' };
+    const b = baseSchema();
+    b.$defs.version = { type: 'integer' };
+    assert.equal(classifyChange(a, b).level, 'major');
   });
 });
