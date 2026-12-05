@@ -3421,12 +3421,10 @@ impl AccessibilityBackend for TypingBackend {
             name: Some("Field".to_string()),
             role: Some("editable text".to_string()),
             element_type: self.element_type.clone(),
-            // As the mapping gives them: the text is the value, or the name
-            // where the value is empty; the value is the value.
+            // As the mapping gives them: the text of a field a person types in
+            // is its name, never its value; the value is the value.
             text: match &self.live_text {
-                Some(live) => Some(live.lock().unwrap().clone())
-                    .filter(|text| !text.is_empty())
-                    .or(Some("Field".to_string())),
+                Some(_) => Some("Field".to_string()),
                 None => self.text.clone(),
             },
             value: match &self.live_text {
@@ -6993,6 +6991,37 @@ fn regression_751_a_paste_chosen_from_a_menu_with_keys_is_one_type() {
         "got {events:?}"
     );
     assert_eq!(key_names_of(&events), vec!["e"], "got {events:?}");
+}
+
+// Regression: a `type` read from its control wrote the value it read as the
+// element's text, so the element's identity carried what the person entered;
+// the element keeps the text it was described with (session format, `text`).
+#[test]
+fn regression_noissue_a_type_on_its_control_keeps_the_entered_value_out_of_the_element_text() {
+    let (backend, _scene, _queries, controls) =
+        MovingFocusBackend::with_controls(save_button_focused(), field_controls(""));
+    let harness = WorkerTestHarness::new(backend);
+
+    // The control was described with its name as its text; its value is read
+    // apart from that description.
+    controls.lock().unwrap().own.get_mut(&FIELD).unwrap().text = Some("File name".to_string());
+    harness.send_event(in_field(packet_key(1, now_ms(), u16::from(b'x'))));
+    thread::sleep(Duration::from_millis(150));
+    controls.lock().unwrap().reads.push_back(("alpha one", 0));
+    harness.send_event(control_value_change(2, now_ms(), FIELD));
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+
+    let texts: Vec<Option<String>> = events
+        .iter()
+        .filter_map(|e| match &e.payload {
+            ActionPayload::Type { element, .. } => Some(element.text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(type_values_of(&events), vec!["alpha one"], "got {events:?}");
+    assert_eq!(texts, vec![Some("File name".to_string())], "got {events:?}");
 }
 
 /// A program that reports one change twice writes one `type`: the second
@@ -12245,6 +12274,18 @@ mod element_found {
         assert_eq!(element.name.as_deref(), Some("Fruit"));
         assert_eq!(value, "Banana");
         assert_eq!(mode, CaptureMode::Accessibility);
+    }
+
+    /// A select on a control that is no container (an editable combo box's
+    /// field) gives its value, which its text no longer carries.
+    #[test]
+    fn a_select_on_a_field_gives_its_value() {
+        let mut field = described("Edit", "Country");
+        field.text = Some("Country".to_string());
+        field.value = Some("Norway".to_string());
+        let (element, value, _) = select_with(Some(field), None);
+        assert_eq!(element.tag, "Edit");
+        assert_eq!(value, "Norway");
     }
 
     /// With the control undescribed, an item still read gives the value, and

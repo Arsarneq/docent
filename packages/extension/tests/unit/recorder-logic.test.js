@@ -593,6 +593,33 @@ describe('describeElement', () => {
     assert.equal(desc.language, null);
   });
 
+  // Regression: a textarea's or an editable region's text was the text in it,
+  // which is what the person entered; an element's text never carries an
+  // entered value, as an input's does not (session format, element `text`).
+  it('regression_noissue_text_of_a_textarea_or_editable_region_is_null', () => {
+    const area = createElement('textarea', { text: 'hello you', value: 'hello you' });
+    assert.equal(describeElement(area).text, null);
+    const region = createElement('div', { text: 'hello you' });
+    region.isContentEditable = true;
+    assert.equal(describeElement(region).text, null);
+  });
+
+  // Regression: an editable region's text locator held what the person typed
+  // in it, the entered value the element's text leaves out.
+  it('regression_noissue_an_editable_region_has_no_text_locator', () => {
+    const region = createElement('div', { text: 'hello you' });
+    region.isContentEditable = true;
+    withDoc(region, makeDoc({ div: [region] }));
+    const strategies = (describeElement(region).locators ?? []).map((l) => l.strategy);
+    assert.ok(!strategies.includes('text'), `got ${strategies}`);
+  });
+
+  it('keeps the text of an element that takes no entry', () => {
+    const el = createElement('div', { text: 'Total: 42' });
+    el.isContentEditable = false;
+    assert.equal(describeElement(el).text, 'Total: 42');
+  });
+
   it('returns null for empty optional fields', () => {
     const el = createElement('div');
     const desc = describeElement(el);

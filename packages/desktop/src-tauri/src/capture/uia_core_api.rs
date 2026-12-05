@@ -121,6 +121,8 @@ pub const UIA_NativeWindowHandlePropertyId: PROPERTYID = PROPERTYID(30020);
 pub const UIA_FrameworkIdPropertyId: PROPERTYID = PROPERTYID(30024);
 /// `UIAutomationClient.h` line 950.
 pub const UIA_ValueValuePropertyId: PROPERTYID = PROPERTYID(30045);
+/// `UIAutomationClient.h` line 952.
+pub const UIA_ValueIsReadOnlyPropertyId: PROPERTYID = PROPERTYID(30046);
 /// `UIAutomationClient.h` line 1164.
 pub const UIA_PositionInSetPropertyId: PROPERTYID = PROPERTYID(30152);
 /// `UIAutomationClient.h` line 1166.

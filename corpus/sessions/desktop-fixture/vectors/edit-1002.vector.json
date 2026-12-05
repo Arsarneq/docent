@@ -12,7 +12,7 @@
     "name": "Amount",
     "role": "edit",
     "type": null,
-    "text": "x",
+    "text": "Amount",
     "selector": "Pane:Desktop 1 > Window:Docent Vector Fixture > Edit:Amount",
     "framework_id": "Win32",
     "language": "da-DK",
@@ -57,7 +57,7 @@
     "name": "Docent Vector Fixture",
     "automation_id": null,
     "class_name": "DocentVectorFixture",
-    "text": null,
+    "text": "Docent Vector Fixture",
     "labeled_by": null,
     "children": [
       {
@@ -66,7 +66,7 @@
         "name": "Amount",
         "automation_id": "1001",
         "class_name": "Static",
-        "text": null,
+        "text": "Amount",
         "labeled_by": null,
         "children": []
       },
@@ -76,7 +76,7 @@
         "name": "Amount",
         "automation_id": "1002",
         "class_name": "Edit",
-        "text": "x",
+        "text": "Amount",
         "labeled_by": {
           "target_name": "Amount"
         },

@@ -138,11 +138,12 @@ test.describe('Locator emission — unique id fast path', () => {
   });
 });
 
-test.describe('Locator masking — sensitive contenteditable', () => {
+test.describe('Locator masking — sensitive elements', () => {
   const PAGE_HTML = /* html */ `<!DOCTYPE html>
   <html><body>
     <label for="ssn-box">Social security number</label>
     <div id="ssn-box" name="ssn" contenteditable="true" style="border:1px solid #999;min-height:1.5em;"></div>
+    <button id="ssn-reveal" type="button">Show 123-45-6789</button>
   </body></html>`;
 
   test.beforeEach(async ({ testPage, serviceWorker }) => {
@@ -151,7 +152,7 @@ test.describe('Locator masking — sensitive contenteditable', () => {
     await clearPendingActions(serviceWorker);
   });
 
-  test('the text entry is masked in place; identity entries and the pair survive', async ({
+  test('an editable region carries no text entry; identity entries and the pair survive', async ({
     testPage,
     serviceWorker,
   }) => {
@@ -169,11 +170,9 @@ test.describe('Locator masking — sensitive contenteditable', () => {
     expect(typed, 'contenteditable type action captured').toBeTruthy();
     expect(typed.element.redacted).toBe(true);
 
-    const text = locatorOf(typed, 'text');
-    expect(text, 'text locator entry present (masked, never omitted)').toBeTruthy();
-    expect(text.value).toBe('••••••••');
-    expect(text.masked).toBe(true);
-    expect(typeof text.match_count).toBe('number');
+    // An editable region's shown text is what the person entered, so it
+    // carries no text entry at all (session format, text locator row).
+    expect(locatorOf(typed, 'text'), 'no text entry on an editable region').toBeUndefined();
 
     const id = locatorOf(typed, 'id');
     expect(id.value).toBe('ssn-box');
@@ -182,5 +181,25 @@ test.describe('Locator masking — sensitive contenteditable', () => {
     // The raw typed value must appear NOWHERE in stored actions.
     const json = JSON.stringify(actions);
     expect(json).not.toContain('123-45-6789');
+  });
+
+  test('a sensitive element that takes no entry keeps its text entry, masked in place', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await testPage.click('#ssn-reveal');
+    await waitForActionsToSettle(serviceWorker, testPage);
+
+    const actions = await getPendingActions(serviceWorker);
+    const click = actions.find((a) => a.type === 'click' && a.element?.id === 'ssn-reveal');
+    expect(click, 'click on the sensitive button captured').toBeTruthy();
+
+    const text = locatorOf(click, 'text');
+    expect(text, 'text locator entry present (masked, never omitted)').toBeTruthy();
+    expect(text.value).toBe('••••••••');
+    expect(text.masked).toBe(true);
+    expect(typeof text.match_count).toBe('number');
+
+    expect(JSON.stringify(actions)).not.toContain('123-45-6789');
   });
 });

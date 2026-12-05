@@ -51,10 +51,20 @@ fn arb_native_properties() -> impl Strategy<Value = NativeElementProperties> {
         arb_optional_string(),
         any::<bool>(),
         arb_optional_string(),
+        any::<bool>(),
         arb_tree_path(),
     )
         .prop_map(
-            |(tag, automation_id, name, localized_control_type, is_password, value, tree_path)| {
+            |(
+                tag,
+                automation_id,
+                name,
+                localized_control_type,
+                is_password,
+                value,
+                value_read_only,
+                tree_path,
+            )| {
                 NativeElementProperties {
                     tag,
                     automation_id,
@@ -62,6 +72,7 @@ fn arb_native_properties() -> impl Strategy<Value = NativeElementProperties> {
                     localized_control_type,
                     is_password,
                     value: Some(value),
+                    value_read_only,
                     tree_path,
                     ..Default::default()
                 }
@@ -84,8 +95,9 @@ proptest! {
     /// - `selector` is always a String (may be empty for empty tree_path)
     /// - When `is_password` is true, `element_type` is `Some("password")` and
     ///   `text` is `None`
-    /// - When `is_password` is false and value/name are non-empty, `text` is
-    ///   `Some(...)` with length ≤ 101 chars (100 + ellipsis)
+    /// - When `is_password` is false and a read-only value or the name is
+    ///   non-empty, `text` is `Some(...)` with length ≤ 101 chars (100 +
+    ///   ellipsis); a value a person can enter is never the text
     /// - `id` is `Some(...)` iff `automation_id` is non-empty
     /// - `name` is `Some(...)` iff `name` is non-empty
     /// - `role` is `Some(...)` iff `localized_control_type` is non-empty
@@ -134,7 +146,13 @@ proptest! {
 
         // -- text truncation ------------------------------------------------
         if !props.is_password {
-            let value = props.value.as_deref().unwrap_or("");
+            // A value a person can enter is never the text (only a
+            // read-only one is), so its source is the name then.
+            let value = props
+                .value
+                .as_deref()
+                .filter(|_| props.value_read_only)
+                .unwrap_or("");
             let has_text_source = !value.is_empty() || !props.name.is_empty();
             if has_text_source {
                 prop_assert!(

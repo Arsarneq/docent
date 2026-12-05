@@ -100,6 +100,10 @@ pub struct NativeElementProperties {
     /// The value the element holds: `Some("")` for a field that holds
     /// nothing, `None` for an element that has no value to hold.
     pub value: Option<String>,
+    /// Whether the provider reports the value read-only (Windows UIA
+    /// `ValueIsReadOnly`). A value not known to be read-only is taken for
+    /// one a person can enter, and is never the element's text.
+    pub value_read_only: bool,
     /// The accessibility tree path segments leading to this element.
     /// Each entry is `"Tag:Name"` (or just `"Tag"` when the name is empty).
     /// The last entry is the element itself.
@@ -168,8 +172,9 @@ pub(crate) fn truncate_text(s: &str) -> String {
 /// - `name` is the accessible `name` when non-empty, otherwise `None`.
 /// - `role` is `localized_control_type` when non-empty, otherwise `None`.
 /// - `element_type` is `Some("password")` when `is_password` is true.
-/// - `text` is `None` for password fields; otherwise the `value` (or `name`
-///   as fallback) truncated to 100 characters, or `None` if both are empty.
+/// - `text` is `None` for password fields; otherwise a read-only `value` (or
+///   `name` as fallback, and always `name` for a value a person can enter)
+///   truncated to 100 characters, or `None` if both are empty.
 /// - `value` (internal, never written) is the value truncated alike, empty
 ///   for a field that holds nothing; `None` for a password field and for an
 ///   element that has no value.
@@ -191,8 +196,13 @@ pub fn map_element(props: &NativeElementProperties) -> ElementDescription {
         // Never expose password text.
         None
     } else {
-        // Prefer the value; fall back to the name.
-        let held = props.value.as_deref().unwrap_or("");
+        // A read-only value, else the name: a value a person can enter is
+        // never the element's text (session format, element `text`).
+        let held = props
+            .value
+            .as_deref()
+            .filter(|_| props.value_read_only)
+            .unwrap_or("");
         let raw = if !held.is_empty() {
             held
         } else if !props.name.is_empty() {
@@ -663,7 +673,7 @@ mod tests {
     }
 
     #[test]
-    fn edit_field_with_value() {
+    fn a_read_only_fields_value_is_its_text() {
         let props = NativeElementProperties {
             tag: "Edit".into(),
             automation_id: "txtSearch".into(),
@@ -671,6 +681,7 @@ mod tests {
             localized_control_type: "edit".into(),
             is_password: false,
             value: Some("hello world".into()),
+            value_read_only: true,
             tree_path: vec!["Window:App".into(), "Edit:Search".into()],
             ..Default::default()
         };
@@ -690,6 +701,27 @@ mod tests {
         });
         assert_eq!(el.value, Some(String::new()));
         assert_eq!(el.text, Some("Search".into()));
+    }
+
+    // Regression: a field's text was its value, the text the person entered
+    // (a `type` action's element read "h" for "hello you"); an element's text
+    // never carries an editable field's entered value, on either platform.
+    #[test]
+    fn regression_noissue_an_editable_fields_text_is_its_name_not_its_value() {
+        let named = map_element(&NativeElementProperties {
+            tag: "Edit".into(),
+            name: "Search".into(),
+            value: Some("hello you".into()),
+            ..Default::default()
+        });
+        assert_eq!(named.text, Some("Search".into()));
+        assert_eq!(named.value, Some("hello you".into()));
+        let unnamed = map_element(&NativeElementProperties {
+            tag: "Edit".into(),
+            value: Some("hello you".into()),
+            ..Default::default()
+        });
+        assert_eq!(unnamed.text, None);
     }
 
     #[test]
@@ -729,6 +761,7 @@ mod tests {
         let el = map_element(&NativeElementProperties {
             tag: "Edit".into(),
             value: Some("a".repeat(150)),
+            value_read_only: true,
             ..Default::default()
         });
         assert_eq!(el.value, el.text);
@@ -785,6 +818,7 @@ mod tests {
             localized_control_type: "edit".into(),
             is_password: false,
             value: Some(long_value),
+            value_read_only: true,
             tree_path: vec!["Window:App".into(), "Edit".into()],
             ..Default::default()
         };
@@ -828,6 +862,7 @@ mod tests {
             localized_control_type: "combo box".into(),
             is_password: false,
             value: Some("Norway".into()),
+            value_read_only: true,
             tree_path: vec![
                 "Window:Settings".into(),
                 "Group:Region".into(),

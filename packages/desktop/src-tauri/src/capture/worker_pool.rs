@@ -4281,7 +4281,9 @@ fn handle_value_change<B: AccessibilityBackend>(
                     return false;
                 }
                 Some(value) => {
-                    element.text = Some(value.clone());
+                    // The value read is the field's value, never its text: the
+                    // element keeps the text it was described with.
+                    element.value = Some(value.clone());
                     value
                 }
                 None => {
@@ -4725,7 +4727,12 @@ fn handle_selection<B: AccessibilityBackend>(
             (el, value)
         }
         Some(el) => {
-            let value = el.text.clone().unwrap_or_default();
+            // Its value where it holds one, else its text.
+            let value = el
+                .value
+                .clone()
+                .or_else(|| el.text.clone())
+                .unwrap_or_default();
             (el, value)
         }
         None => {
