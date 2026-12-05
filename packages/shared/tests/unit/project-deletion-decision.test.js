@@ -24,6 +24,7 @@ import {
   loadSyncState,
   saveSyncState,
   setSettings,
+  recordDismissedIncoming,
 } from '../../sync-store.js';
 import {
   acceptReview,
@@ -267,11 +268,17 @@ async function itemsOf(store, id) {
 }
 const NONE = { reviews: [], conflicts: [], dismissedIncoming: [], sentVersions: [] };
 
-/** Another client renames R on the server: a review of R, left pending here. */
+/**
+ * Another client renames R on the server: a review of R, left pending here,
+ * beside the dismissal of a version of R declined earlier.
+ */
 async function pendingRecordingReview(host, store) {
   kept.get(P_ID).recordings[0].name = 'Renamed elsewhere';
   const result = await runCycle(host, store);
   assert.deepEqual(result.review, [`${P_ID}:${R_ID}`]);
+  const state = await loadSyncState(store);
+  recordDismissedIncoming(state, `${P_ID}:${R_ID}`, 'a version declined earlier');
+  await saveSyncState(store, state);
   return structuredClone(kept.get(P_ID));
 }
 
