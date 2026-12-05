@@ -27,7 +27,7 @@ import {
   isDismissedIncoming,
 } from './sync-store.js';
 import { classifyProject } from './conflict-detector.js';
-import { getBaseline, advanceBaseline } from './sync-baseline.js';
+import { getBaseline, advanceBaseline, getRecordingBaselineDigests } from './sync-baseline.js';
 import {
   isContentFastForward,
   incomingDismissalDigest,
@@ -905,7 +905,8 @@ function asVersionList(stored) {
 /**
  * The digests of a project's baseline entries (sync-protocol SP-10), by unit
  * key ({@link unitKeyOf}); a unit with no entry has none. A recording's entry
- * is its copy in the project's agreed state; the project's own unit has one
+ * is its copy in the project's agreed state, read through
+ * {@link getRecordingBaselineDigests}; the project's own unit has one
  * when the agreed state carries the project's own fields, which a baseline
  * recorded through a recording's agreement alone does not.
  *
@@ -913,13 +914,9 @@ function asVersionList(stored) {
  * @returns {Map<string, string>}
  */
 function baselineDigestsOf(baseline) {
-  const digests = new Map();
+  const digests = getRecordingBaselineDigests(baseline);
   const agreed = baseline?.agreedState;
-  if (agreed == null) return digests;
-  if (agreed.created_at != null) digests.set(PROJECT_UNIT_KEY, digestProjectMetadata(agreed));
-  for (const recording of Array.isArray(agreed.recordings) ? agreed.recordings : []) {
-    if (recording) digests.set(recording.recording_id, digestRecording(recording));
-  }
+  if (agreed?.created_at != null) digests.set(PROJECT_UNIT_KEY, digestProjectMetadata(agreed));
   return digests;
 }
 
@@ -1053,8 +1050,8 @@ function baselineUnitCopy(baseline, recording_id) {
  * against those versions; a pulled version equal to a kept one means the
  * server holds a version this client sent, unless the unit's review or
  * conflict is stored:
- *   - one here that the classifier reads as diverged or as changed-incoming
- *     differs here from that version, so it is local work;
+ *   - one here that the classifier reads as diverged moved here from its
+ *     baseline entry, or has none, so it is local work;
  *   - a recording absent here that the classifier reads as brand-new, or as a
  *     delete-vs-change conflict, was deleted here: it is a deletion still to
  *     propagate, and with any other pulled version a delete-vs-change
@@ -1070,7 +1067,7 @@ function baselineUnitCopy(baseline, recording_id) {
  */
 function kindFromSentVersions(state, classification) {
   const { kind, project_id, recording_id, unitRef, digestLocal, digestIncoming } = classification;
-  const here = kind === 'diverged' || kind === 'changed-incoming';
+  const here = kind === 'diverged';
   const deletedHere =
     recording_id != null &&
     digestLocal == null &&

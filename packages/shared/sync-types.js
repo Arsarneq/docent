@@ -237,8 +237,8 @@
  *   - `'brand-new'`                 no local counterpart and no baseline counterpart → auto-add
  *
  * Where the pulled version is a kept version (sync-protocol SP-10), the
- * orchestrator, not the detector, reads a `diverged` or `changed-incoming`
- * unit as `changed-local-outgoing`, and a recording deleted here that the
+ * orchestrator, not the detector, reads a `diverged` unit as
+ * `changed-local-outgoing`, and a recording deleted here that the
  * detector reads as `brand-new` or `conflict-delete-vs-change` as
  * `deleted-local-clean`; a `brand-new` recording deleted here with any other
  * pulled version as `conflict-delete-vs-change`.

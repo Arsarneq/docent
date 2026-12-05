@@ -398,8 +398,10 @@ export function unitKeyOf(recording_id) {
 }
 
 /**
- * Drop every version this client keeps of one unit, as the user's decision on
- * it does (sync-protocol SP-10).
+ * Drop the versions this client keeps that the user's decision on one unit
+ * settles (sync-protocol SP-10): a decision on a recording settles its own; a
+ * decision on the project's own unit adopts the whole project, so it settles
+ * those of every unit of the project.
  *
  * @param {import('./sync-types.js').SyncState} state - its `sentVersions` map
  *   is mutated in place
@@ -410,8 +412,10 @@ export function unitKeyOf(recording_id) {
 export function forgetKeptVersions(state, project_id, recording_id) {
   const byUnit = state.sentVersions?.[project_id];
   if (!byUnit) return;
-  delete byUnit[unitKeyOf(recording_id)];
-  if (Object.keys(byUnit).length === 0) delete state.sentVersions[project_id];
+  if (recording_id != null) delete byUnit[recording_id];
+  if (recording_id == null || Object.keys(byUnit).length === 0) {
+    delete state.sentVersions[project_id];
+  }
 }
 
 /**

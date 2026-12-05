@@ -407,7 +407,7 @@ describe('an agreed unit after the user decided it', () => {
 
   it('a project-level resolution drops the kept versions of its recordings', async () => {
     const { store, projects } = await agreed();
-    const first = await cycle(recordingRenamed(projects, 'First edit'), store);
+    await cycle(recordingRenamed(projects, 'First edit'), store);
     const sentFirst = structuredClone(kept.get(PROJECT_ID));
     changeOnServer((payload) => {
       payload.recordings[0].name = 'Changed elsewhere';

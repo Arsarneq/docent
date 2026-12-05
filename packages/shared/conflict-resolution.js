@@ -358,9 +358,10 @@ export function isContentFastForward(base, candidate) {
 }
 
 /**
- * Clear the user's decided item and drop the versions this client keeps of its
- * unit: a version sent before the decision that the server holds again is
- * another device's change (sync-protocol SP-10).
+ * Clear the user's decided item and drop the versions this client keeps that
+ * the decision settles, every unit's for a decision on the project's own unit:
+ * a version sent before the decision that the server holds again is another
+ * device's change (sync-protocol SP-10).
  *
  * @param {import('./sync-types.js').SyncState} state - mutated in place
  * @param {import('./sync-types.js').UnitRef} unitRef
