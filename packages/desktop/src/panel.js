@@ -303,6 +303,7 @@ async function saveState() {
     await persistState();
   } catch (err) {
     console.error('[Docent] Failed to save state:', err);
+    alert(`Save failed: ${err.message}`);
   }
 }
 
