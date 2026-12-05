@@ -1366,6 +1366,12 @@ function plainSyncResult(result) {
 // One cycle at a time, whichever its origin.
 let cycleChain = Promise.resolve();
 
+// The browser stops a worker it finds idle for 30 seconds, and a request under
+// way does not count as activity; a call of an extension API does. A running
+// cycle calls one this often, so a long pull or push is not cut off between
+// its requests.
+const KEEP_BUSY_MS = 20000;
+
 /**
  * One sync cycle: the shared `sync()` over the worker's model, its sync-state
  * store and its live state. When it ends, every open panel is told, with the
@@ -1376,32 +1382,42 @@ let cycleChain = Promise.resolve();
  */
 function runSyncCycle(cycle) {
   const run = cycleChain.then(async () => {
-    const { serverUrl, apiKey } = await chromeAdapter.loadSyncSettings();
-    if (!serverUrl) return { ok: false, error: 'No sync server is set' };
-    // Schema (push-side docent_format stamp), loaded by URL exactly as the
-    // panel does. The generated validator is imported STATICALLY at module
-    // scope (see the import) because a Manifest V3 service worker cannot use
-    // the dynamic import() that the panel's adapter.loadValidator() relies on.
-    const schema = await chromeAdapter.loadSchema();
+    const busy = setInterval(() => chrome.runtime.getPlatformInfo().catch(() => {}), KEEP_BUSY_MS);
     try {
-      const { result } = await sync(
-        serverUrl,
-        apiKey,
-        projects,
-        schema,
-        validateExtensionPayload,
-        adapterSyncStore,
-        workerLiveState,
-      );
-      return { ok: true, result: plainSyncResult(result) };
+      return await runCycleBody(cycle);
     } finally {
-      // With no panel open there is no receiver and the send rejects; nothing
-      // waits on it.
-      chrome.runtime.sendMessage({ type: SYNC_CYCLE_ENDED, cycle }).catch(() => {});
+      clearInterval(busy);
     }
   });
   cycleChain = run.catch(() => {});
   return run;
+}
+
+/** The body of {@link runSyncCycle}: one cycle, its end told to the panels. */
+async function runCycleBody(cycle) {
+  const { serverUrl, apiKey } = await chromeAdapter.loadSyncSettings();
+  if (!serverUrl) return { ok: false, error: 'No sync server is set' };
+  // Schema (push-side docent_format stamp), loaded by URL exactly as the
+  // panel does. The generated validator is imported STATICALLY at module
+  // scope (see the import) because a Manifest V3 service worker cannot use
+  // the dynamic import() that the panel's adapter.loadValidator() relies on.
+  const schema = await chromeAdapter.loadSchema();
+  try {
+    const { result } = await sync(
+      serverUrl,
+      apiKey,
+      projects,
+      schema,
+      validateExtensionPayload,
+      adapterSyncStore,
+      workerLiveState,
+    );
+    return { ok: true, result: plainSyncResult(result) };
+  } finally {
+    // With no panel open there is no receiver and the send rejects; nothing
+    // waits on it.
+    chrome.runtime.sendMessage({ type: SYNC_CYCLE_ENDED, cycle }).catch(() => {});
+  }
 }
 
 /**

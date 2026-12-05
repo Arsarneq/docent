@@ -19,8 +19,10 @@
  * step's bound with nothing written, and the panels' messages are answered
  * again; a recording counts as shown from the answer that opened it until its
  * panel reports its view; a start keeps the backstop alarm it finds; a
- * conflict resolved while a cycle is held stays resolved; and side panels and
- * panels in tabs are each found among the panels that reported.
+ * conflict resolved while a cycle is held stays resolved; side panels and
+ * panels in tabs are each found among the panels that reported; a cycle the
+ * browser cuts off leaves a state the next cycle pushes from; and a running
+ * cycle keeps the worker busy.
  *
  * Uses the Node.js built-in test runner.
  */
@@ -35,6 +37,9 @@ const AUTO_SYNC_ALARM = 'docent-auto-sync-backstop';
 // The longest the worker waits, in the reconcile step, for the panels'
 // messages to end and for each open panel to report its view.
 const STEP_BOUND_MS = 5000;
+// How often a running cycle calls an extension API, below the browser's
+// 30-second idle bound for a worker.
+const KEEP_BUSY_MS = 20000;
 const PANEL_URL = 'chrome-extension://test-id/sidepanel/index.html';
 
 const STAMP = JSON.parse(
@@ -68,6 +73,8 @@ let alarmCreates = [];
 let openDocuments = [];
 let panelKinds = new Map();
 let contextQueries = 0;
+/** How often the worker called an extension API that only marks it busy. */
+let platformInfoCalls = 0;
 /** A storage write that a case stalls: `{ key, release }`. */
 let stalledWrite = null;
 
@@ -87,6 +94,10 @@ globalThis.chrome = {
     onConnect: { addListener: (fn) => (connectListener = fn) },
     getURL: (path) => `chrome-extension://test-id/${path}`,
     sendMessage: async () => ({}),
+    getPlatformInfo: async () => {
+      platformInfoCalls += 1;
+      return { os: 'linux' };
+    },
     getContexts: async () => {
       contextQueries += 1;
       return openDocuments.map((documentId, i) => contextOf(documentId, i));
@@ -157,7 +168,7 @@ const reply = (body, status = 200) => ({
 globalThis.fetch = async (url, opts) => {
   const { pathname } = new URL(String(url), 'http://localhost');
   if (pathname.endsWith('/session.schema.json')) return reply(SCHEMA);
-  if (held) {
+  if (held && (!held.method || held.method === (opts?.method ?? 'GET'))) {
     const { gate, reached } = held;
     held = null;
     reached();
@@ -281,13 +292,16 @@ function openPanel(documentId, { connect = true, in: where = 'side-panel' } = {}
   return panel;
 }
 
-/** Hold the next request to the server until `release`; `reached` resolves when it arrives. */
-function holdServer() {
+/**
+ * Hold the next request to the server, or the next with `method`, until
+ * `release`; `reached` resolves when it arrives.
+ */
+function holdServer(method) {
   let release;
   let reached;
   const gate = new Promise((resolve) => (release = resolve));
   const arrived = new Promise((resolve) => (reached = resolve));
-  held = { gate, reached };
+  held = { gate, reached, method };
   return { release, arrived };
 }
 
@@ -335,6 +349,7 @@ beforeEach(async () => {
   openDocuments = [];
   panelKinds = new Map();
   contextQueries = 0;
+  platformInfoCalls = 0;
   stalledWrite = null;
   await startWorker();
 });
@@ -558,6 +573,112 @@ describe('panels open as a side panel or in a tab', () => {
     panel.show(null);
     assert.equal((await ask({ type: 'SYNC_RUN' }, 'side')).result.halted, false);
     assert.ok(reviewed(ids), 'once the side panel says it left, the change is offered');
+  });
+});
+
+describe('a cycle the browser cuts off', () => {
+  // The browser stops a worker it finds idle, also in the middle of a cycle:
+  // the cycle's requests then never answer, and a new worker starts at the
+  // next event. Whatever point the cycle had reached, the next full cycle
+  // pushes the work made here. The cut cycle never ends, so its timer that
+  // keeps the worker busy is a mocked one, gone with the case.
+  beforeEach(() => mock.timers.enable({ apis: ['setInterval'] }));
+
+  async function stepsCommittedThenCut(method) {
+    const ids = await agreedRecording();
+    const panel = openPanel('side');
+    await ask({ type: 'RECORDING_OPEN', ...ids }, 'side');
+    panel.show(ids.recording_id);
+    storageData.pendingActions = [{ type: 'click', timestamp: 1 }];
+    storageData.pendingCount = 1;
+    const committed = await ask({ type: 'STEP_COMMIT', ...ids, narration: 'Added here' }, 'side');
+    assert.equal(committed.ok, true, 'the step is committed');
+    // The person leaves the recording for the list.
+    panel.show(null);
+
+    const cut = holdServer(method);
+    ask({ type: 'SYNC_RUN' }, 'side');
+    await cut.arrived;
+    // The browser stops the worker; the cycle's request never answers.
+    await startWorker();
+    panel.reconnect();
+    panel.show(null);
+    return ids;
+  }
+  const serverNarrations = ({ project_id }) =>
+    (server.get(project_id)?.recordings?.[0]?.steps ?? []).map((step) => step.narration);
+
+  it(
+    'steps committed while the pull of a cycle runs, which is then cut off, are pushed by the next cycle',
+    { timeout: 8000 },
+    async () => {
+      const ids = await agreedRecording();
+      const panel = openPanel('side');
+      await ask({ type: 'RECORDING_OPEN', ...ids }, 'side');
+      panel.show(ids.recording_id);
+      const cut = holdServer('GET');
+      ask({ type: 'SYNC_RUN' }, 'side');
+      await cut.arrived;
+      storageData.pendingActions = [{ type: 'click', timestamp: 1 }];
+      storageData.pendingCount = 1;
+      const committed = await ask({ type: 'STEP_COMMIT', ...ids, narration: 'Added here' }, 'side');
+      assert.equal(committed.ok, true, 'the step is committed while the pull runs');
+      await startWorker();
+      panel.reconnect();
+      panel.show(ids.recording_id);
+      panel.show(null);
+
+      const { result } = await ask({ type: 'SYNC_RUN' }, 'side');
+
+      assert.equal(result.halted, false);
+      assert.ok(serverNarrations(ids).includes('Added here'), 'the step reached the server');
+    },
+  );
+
+  for (const [where, method] of [
+    ['during the pull', 'GET'],
+    ['during the push, after its state was saved', 'PUT'],
+  ]) {
+    it(
+      `a cycle cut off ${where} leaves a state from which the next cycle pushes the step`,
+      { timeout: 8000 },
+      async () => {
+        const ids = await stepsCommittedThenCut(method);
+
+        const { result } = await ask({ type: 'SYNC_RUN' }, 'side');
+
+        assert.equal(result.halted, false);
+        assert.ok(serverNarrations(ids).includes('Added here'), 'the step reached the server');
+      },
+    );
+  }
+});
+
+describe('a long cycle', () => {
+  // The browser stops a worker it finds idle for 30 seconds, and a request
+  // under way does not count as activity, but a call of an extension API does.
+  it('keeps the worker busy while the cycle runs, and stops once it ends', async () => {
+    await agreedRecording();
+    const slow = holdServer('GET');
+    mock.timers.enable({ apis: ['setInterval'] });
+    try {
+      const run = ask({ type: 'SYNC_RUN' });
+      await slow.arrived;
+      mock.timers.tick(KEEP_BUSY_MS);
+      await settle();
+      assert.equal(platformInfoCalls, 1, 'an extension API is called within the idle bound');
+      mock.timers.tick(KEEP_BUSY_MS);
+      await settle();
+      assert.equal(platformInfoCalls, 2, 'and again while the cycle still runs');
+
+      slow.release();
+      assert.equal((await run).result.halted, false);
+      mock.timers.tick(KEEP_BUSY_MS * 3);
+      await settle();
+      assert.equal(platformInfoCalls, 2, 'no call once the cycle has ended');
+    } finally {
+      mock.timers.reset();
+    }
   });
 });
 
