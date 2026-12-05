@@ -297,18 +297,63 @@ function buildProjectPushAssembly(
 
 /**
  * The projects of a host's list, in order. A list written by an earlier
- * version can hold null where a decision removed a project; it is no project
- * and is left out, so no stored list keeps a cycle from running. A list that
- * holds projects only, and a value that is no list, are handed back as they
- * are, so a cycle that halts hands back what it was given.
+ * version can hold null where a decision removed a project, or among a
+ * project's recordings; neither is a project or a recording, and each is left
+ * out, so no stored list keeps a cycle from running. A list that holds
+ * projects and recordings only, and a value that is no list, are handed back
+ * as they are, so a cycle that halts hands back what it was given.
  *
  * @param {unknown} list
  * @returns {unknown}
  */
 function projectsOf(list) {
   if (!Array.isArray(list)) return list;
-  const isProject = (project) => project !== null && typeof project === 'object';
-  return list.every(isProject) ? list : list.filter(isProject);
+  const isEntry = (value) => value !== null && typeof value === 'object';
+  const clean = (project) =>
+    Array.isArray(project.recordings) && !project.recordings.every(isEntry)
+      ? { ...project, recordings: project.recordings.filter(isEntry) }
+      : project;
+  const projects = list.filter(isEntry);
+  const cleaned = projects.map(clean);
+  const unchanged =
+    projects.length === list.length && cleaned.every((project, i) => project === projects[i]);
+  return unchanged ? list : cleaned;
+}
+
+/**
+ * Message shapes an error from the cycle's own code or the browser's storage
+ * carries that name no content: a read of a missing value, a value that is not
+ * a function or not iterable, and a storage quota. Any other message is
+ * withheld, as it could name what the person wrote.
+ */
+const CONTENT_FREE_MESSAGES = [
+  /^Cannot read properties of (null|undefined) \(reading '[\w$]*'\)$/,
+  /^[\w$.]+ is not (a function|iterable)$/,
+  /quota/i,
+];
+
+/**
+ * Write to the console why a cycle stopped in its reconcile step, which
+ * changed nothing (SP-19): the error's kind, its message where it is one of
+ * {@link CONTENT_FREE_MESSAGES}, and the code locations of its stack.
+ *
+ * @param {unknown} err
+ * @returns {void}
+ */
+function logStoppedCycle(err) {
+  const name = err instanceof Error ? err.name : typeof err;
+  const message = err instanceof Error ? String(err.message) : '';
+  const shown = CONTENT_FREE_MESSAGES.some((shape) => shape.test(message))
+    ? `${name}: ${message}`
+    : `${name} (message withheld)`;
+  const frames =
+    err instanceof Error && typeof err.stack === 'string'
+      ? err.stack
+          .split('\n')
+          .filter((line) => /^\s+at /.test(line))
+          .slice(0, 8)
+      : [];
+  console.error(['[Docent] The sync stopped and changed nothing:', shown, ...frames].join('\n'));
 }
 
 /**
@@ -1808,7 +1853,8 @@ export async function sync(serverUrl, apiKey, localProjects, schema, validator, 
     let releaseStep;
     try {
       releaseStep = liveState?.holdStep ? await liveState.holdStep() : null;
-    } catch {
+    } catch (err) {
+      logStoppedCycle(err);
       return haltedCycle('internal-error', allErrors, allMismatched, localProjects);
     }
     let adopted = false;
@@ -1901,7 +1947,8 @@ export async function sync(serverUrl, apiKey, localProjects, schema, validator, 
         adopted = true;
       }
       await saveSyncState(store, state);
-    } catch {
+    } catch (err) {
+      logStoppedCycle(err);
       // Nothing was written and nothing pushed: put back what the step read.
       if (adopted) liveState.adopt(localProjects);
       return haltedCycle('internal-error', allErrors, allMismatched, localProjects);

@@ -350,3 +350,68 @@ describe('removing a whole project settles every unit of it', () => {
     assert.deepEqual(await itemsOf(store, P_ID), NONE);
   });
 });
+
+// A cycle that stops in its reconcile step changes nothing (SP-19) and writes
+// to the console what stopped it: the error's kind, its message where the
+// message is one that names no content, and where in the code it was thrown.
+describe('a cycle that stops says why on the console', () => {
+  async function stoppedCycle(failure) {
+    installServer();
+    const store = makeStore();
+    const host = makeHost([
+      project(P_ID, 'Secret project', [
+        recording(R_ID, 'Secret recording', [step('01900000-0000-7000-8000-0000000003a1')]),
+      ]),
+    ]);
+    host.live.holdStep = async () => {
+      throw failure;
+    };
+    const logged = [];
+    const original = console.error;
+    console.error = (...args) => logged.push(args.map(String).join(' '));
+    try {
+      const result = await runCycle(host, store);
+      assert.equal(result.haltReason, 'internal-error');
+    } finally {
+      console.error = original;
+    }
+    return logged.join('\n');
+  }
+
+  it('logs_a_storage_quota_failure_with_its_message_and_where_it_was_thrown', async () => {
+    const text = await stoppedCycle(new Error('Resource::kQuotaBytes quota exceeded'));
+    assert.match(text, /\[Docent\] The sync stopped and changed nothing/);
+    assert.match(text, /Error: Resource::kQuotaBytes quota exceeded/);
+    assert.match(text, /\n\s+at /);
+  });
+
+  it('logs_a_read_of_a_missing_value_with_its_message', async () => {
+    const text = await stoppedCycle(
+      new TypeError("Cannot read properties of null (reading 'recordings')"),
+    );
+    assert.match(text, /TypeError: Cannot read properties of null \(reading 'recordings'\)/);
+  });
+
+  it('withholds_any_other_message_as_it_could_name_what_the_person_wrote', async () => {
+    const text = await stoppedCycle(new Error('Secret project'));
+    assert.match(text, /\[Docent\] The sync stopped and changed nothing/);
+    assert.match(text, /Error \(message withheld\)/);
+    assert.doesNotMatch(text, /Secret/);
+  });
+});
+
+// A list an earlier version stored can hold null among a project's
+// recordings too; it is no recording, and the cycle runs over the rest.
+describe('a project whose recordings hold something other than a recording', () => {
+  it('a_cycle_runs_over_a_project_whose_recordings_hold_null', async () => {
+    const { host, store } = await agreedHost();
+    host.projects[0].recordings.push(null);
+
+    const result = await runCycle(host, store);
+    assert.equal(result.halted, false);
+    assert.deepEqual(
+      host.projects[0].recordings.map((r) => r.recording_id),
+      [R_ID],
+    );
+  });
+});
