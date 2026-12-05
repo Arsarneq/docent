@@ -1,0 +1,429 @@
+// The value listener (desktop capture DCP-1, DCP-18, docent#762).
+//
+// A field's own UI Automation value-change event can carry the field's value
+// as of the change. The listener watches one field at a time, the field being
+// typed into, and keeps the newest value its events carried, stamped with the
+// number of the latest key of the field's window when the event came. The
+// typing worker takes that value in place of a read where the stamp is its
+// last key: the program had then received no later key.
+//
+// Registering a watch and removing it can wait on the watched program, so they
+// run on the listener's own thread, never on the hook or a worker, and a stop
+// waits on neither. What an event leaves is decided by `carried_of`, in this
+// order: an event of no current watch is dropped before anything of it is
+// looked at; one whose password answer reads a password field is kept as
+// `Carried::Password`, its value never looked at; one that carried no text
+// leaves nothing. Nothing here writes a value to a log.
+//
+// Platform-agnostic: the platform's side of a watch is injected (`Registrar`),
+// so the bounds are unit-tested without Windows.
+
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use super::element_mapping::truncate_text;
+
+/// What a watched field's value-change event brought.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Carried {
+    /// The field's value as of the change, cut as a description's text is.
+    Value(String),
+    /// The event's password answer read a password field; its value was not
+    /// looked at.
+    Password,
+}
+
+/// The newest value-change event of a watch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CarriedValue {
+    /// The watch it came through.
+    pub watch: u64,
+    /// The number of the latest key of the field's window when the event came
+    /// (see [`super::worker_pool::KeyNumbers`]).
+    pub stamp: u64,
+    pub carried: Carried,
+}
+
+/// What is kept of one event. `watched`: the event came through the current
+/// watch. `password`: the event's password answer, asked only for an event of
+/// the current watch. `text`: the text the event carried, asked only where
+/// the answer read no password field; `None` where it carried none.
+pub fn carried_of(
+    watched: bool,
+    password: impl FnOnce() -> bool,
+    text: impl FnOnce() -> Option<String>,
+) -> Option<Carried> {
+    // Not yet the rule: stands in until the code lands.
+    let _ = (watched, password());
+    let _ = truncate_text;
+    Some(Carried::Value(text().unwrap_or_default()))
+}
+
+/// The current watch and the newest event kept of it, shared by the listener,
+/// the platform's event handler and the typing worker.
+#[derive(Debug, Default)]
+pub struct Slot {
+    current: AtomicU64,
+    newest: Mutex<Option<CarriedValue>>,
+}
+
+impl Slot {
+    /// Make `watch` the current one (`0`: none), letting go of what was kept.
+    fn begin(&self, watch: u64) {
+        // Not yet the rule: what was kept is not let go.
+        self.current.store(watch, Ordering::SeqCst);
+    }
+
+    /// Whether `watch` is the current watch.
+    pub fn is_current(&self, watch: u64) -> bool {
+        watch != 0 && self.current.load(Ordering::SeqCst) == watch
+    }
+
+    /// Keep `carried`, an event of `watch` stamped `stamp`, as the newest, where
+    /// `watch` is still the current one.
+    pub fn keep(&self, watch: u64, stamp: u64, carried: Carried) {
+        let mut newest = self.lock();
+        if self.is_current(watch) {
+            *newest = Some(CarriedValue {
+                watch,
+                stamp,
+                carried,
+            });
+        }
+    }
+
+    /// The newest event kept of `watch`, while it is the current watch.
+    pub fn newest(&self, watch: u64) -> Option<CarriedValue> {
+        let newest = self.lock();
+        newest
+            .as_ref()
+            .filter(|kept| kept.watch == watch && self.is_current(watch))
+            .cloned()
+    }
+
+    /// The lock, also where a holder panicked: what it guards is one plain
+    /// value, whole at every point.
+    fn lock(&self) -> MutexGuard<'_, Option<CarriedValue>> {
+        self.newest.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// The platform's side of a watch, called on the listener's thread only.
+pub trait Registrar {
+    /// The field to watch, as the platform names it.
+    type Field: Send + 'static;
+
+    /// Watch `field`, typed into in window `window`, as watch `watch`: each of
+    /// its value-change events goes to `slot` through [`carried_of`]. `false`
+    /// where the platform could not watch it; its value is then read.
+    fn watch(&mut self, field: Self::Field, watch: u64, window: i64, slot: &Arc<Slot>) -> bool;
+
+    /// Stop watching the field last watched, if any.
+    fn unwatch(&mut self);
+}
+
+enum Order<F> {
+    Watch { watch: u64, window: i64, field: F },
+    Unwatch,
+    Stop,
+}
+
+/// The listener: its own thread, holding at most one watch.
+pub struct ValueListener<F> {
+    orders: Sender<Order<F>>,
+    slot: Arc<Slot>,
+    last: AtomicU64,
+}
+
+impl<F: Send + 'static> ValueListener<F> {
+    /// Start the listener's thread, named `name`, whose registrar `make`
+    /// builds there. `None` where the thread could not be started; a
+    /// registrar that could not be built watches nothing.
+    pub fn start<R, M>(name: &str, make: M) -> Option<Self>
+    where
+        R: Registrar<Field = F>,
+        M: FnOnce() -> Option<R> + Send + 'static,
+    {
+        let (orders, inbox) = mpsc::channel();
+        let slot = Arc::new(Slot::default());
+        let held = Arc::clone(&slot);
+        std::thread::Builder::new()
+            .name(name.to_string())
+            .spawn(move || {
+                if let Some(registrar) = make() {
+                    listen(registrar, &inbox, &held);
+                }
+            })
+            .ok()?;
+        Some(Self {
+            orders,
+            slot,
+            last: AtomicU64::new(0),
+        })
+    }
+
+    /// Watch `field`, typed into in window `window`, in place of the field
+    /// watched before. Returns at once with the watch's number, never `0`.
+    pub fn watch(&self, field: F, window: i64) -> u64 {
+        let watch = self
+            .last
+            .fetch_add(1, Ordering::SeqCst)
+            .wrapping_add(1)
+            .max(1);
+        self.slot.begin(watch);
+        if self
+            .orders
+            .send(Order::Watch {
+                watch,
+                window,
+                field,
+            })
+            .is_err()
+        {
+            self.slot.begin(0);
+        }
+        watch
+    }
+
+    /// Watch no field. Returns at once.
+    pub fn unwatch(&self) {
+        self.slot.begin(0);
+        let _ = self.orders.send(Order::Unwatch);
+    }
+
+    /// The newest event of `watch`, while it is the current watch.
+    pub fn newest(&self, watch: u64) -> Option<CarriedValue> {
+        self.slot.newest(watch)
+    }
+
+    /// Stop: nothing is kept from here on. Returns at once; the thread ends
+    /// once the platform has let go of the watch it holds.
+    pub fn stop(&self) {
+        // Not yet the rule: the slot keeps what it holds.
+        let _ = self.orders.send(Order::Stop);
+    }
+}
+
+impl<F> Drop for ValueListener<F> {
+    fn drop(&mut self) {
+        self.slot.begin(0);
+        let _ = self.orders.send(Order::Stop);
+    }
+}
+
+/// The listener's thread: one order at a time. A watch already let go by the
+/// time its order is taken (a later watch, an unwatch or a stop came first) is
+/// not registered.
+fn listen<R: Registrar>(mut registrar: R, inbox: &Receiver<Order<R::Field>>, slot: &Arc<Slot>) {
+    while let Ok(order) = inbox.recv() {
+        match order {
+            Order::Watch {
+                watch,
+                window,
+                field,
+            } => {
+                // Not yet the rule: the field watched before stays watched.
+                if slot.is_current(watch) {
+                    // A field the platform cannot watch is read as before.
+                    let _ = registrar.watch(field, watch, window, slot);
+                }
+            }
+            Order::Unwatch => registrar.unwatch(),
+            Order::Stop => break,
+        }
+    }
+    registrar.unwatch();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::time::Duration;
+
+    #[test]
+    fn an_event_of_no_current_watch_is_dropped_before_anything_of_it_is_looked_at() {
+        let asked = Cell::new(false);
+        let read = Cell::new(false);
+        let kept = carried_of(
+            false,
+            || {
+                asked.set(true);
+                false
+            },
+            || {
+                read.set(true);
+                Some("typed".to_string())
+            },
+        );
+        assert_eq!(kept, None);
+        assert!(!asked.get(), "the password answer was asked");
+        assert!(!read.get(), "the value was looked at");
+    }
+
+    #[test]
+    fn a_password_answer_keeps_the_event_as_a_password_its_value_not_looked_at() {
+        let read = Cell::new(false);
+        let kept = carried_of(
+            true,
+            || true,
+            || {
+                read.set(true);
+                Some("secret".to_string())
+            },
+        );
+        assert_eq!(kept, Some(Carried::Password));
+        assert!(!read.get(), "the value was looked at");
+    }
+
+    #[test]
+    fn an_event_that_carried_no_text_leaves_nothing() {
+        assert_eq!(carried_of(true, || false, || None), None);
+    }
+
+    #[test]
+    fn a_carried_text_is_cut_as_a_descriptions_text_is() {
+        let long = "x".repeat(150);
+        assert_eq!(
+            carried_of(true, || false, || Some(long.clone())),
+            Some(Carried::Value(truncate_text(&long)))
+        );
+        assert_eq!(
+            carried_of(true, || false, || Some("ab".to_string())),
+            Some(Carried::Value("ab".to_string()))
+        );
+    }
+
+    /// What a stand-in platform was asked, in order.
+    type Asked = Arc<Mutex<Vec<String>>>;
+
+    /// A stand-in platform: it notes each watch and unwatch, and where `held`
+    /// is given, the first watch waits until the test lets it go.
+    struct Recorder {
+        asked: Asked,
+        watching: Option<String>,
+        held: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
+    }
+
+    impl Registrar for Recorder {
+        type Field = String;
+
+        fn watch(&mut self, field: String, watch: u64, _window: i64, _slot: &Arc<Slot>) -> bool {
+            if let Some((entered, release)) = self.held.take() {
+                let _ = entered.send(());
+                let _ = release.recv();
+            }
+            self.asked
+                .lock()
+                .unwrap()
+                .push(format!("watch {field} as {watch}"));
+            self.watching = Some(field);
+            true
+        }
+
+        fn unwatch(&mut self) {
+            if let Some(field) = self.watching.take() {
+                self.asked.lock().unwrap().push(format!("unwatch {field}"));
+            }
+        }
+    }
+
+    fn asked_until(asked: &Asked, count: usize) -> Vec<String> {
+        for _ in 0..200 {
+            if asked.lock().unwrap().len() >= count {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        asked.lock().unwrap().clone()
+    }
+
+    #[test]
+    fn a_new_watch_ends_the_last_and_lets_its_value_go() {
+        let asked: Asked = Arc::default();
+        let recorder = Recorder {
+            asked: Arc::clone(&asked),
+            watching: None,
+            held: None,
+        };
+        let listener = ValueListener::start("test-value-listener", move || Some(recorder))
+            .expect("the thread starts");
+        let first = listener.watch("a".to_string(), 7);
+        assert_eq!(asked_until(&asked, 1), vec![format!("watch a as {first}")]);
+        listener
+            .slot
+            .keep(first, 3, Carried::Value("ab".to_string()));
+        assert_eq!(
+            listener.newest(first).map(|kept| kept.carried),
+            Some(Carried::Value("ab".to_string()))
+        );
+
+        let second = listener.watch("b".to_string(), 7);
+        assert_ne!(first, second);
+        assert_eq!(
+            listener.newest(first),
+            None,
+            "the last watch's value let go"
+        );
+        listener
+            .slot
+            .keep(first, 4, Carried::Value("abc".to_string()));
+        assert_eq!(
+            listener.newest(second),
+            None,
+            "nothing of the last watch kept"
+        );
+        assert_eq!(
+            asked_until(&asked, 3),
+            vec![
+                format!("watch a as {first}"),
+                "unwatch a".to_string(),
+                format!("watch b as {second}"),
+            ]
+        );
+
+        listener.unwatch();
+        assert_eq!(
+            asked_until(&asked, 4).last().map(String::as_str),
+            Some("unwatch b")
+        );
+        listener.stop();
+    }
+
+    #[test]
+    fn a_stop_does_not_wait_on_a_watch_the_platform_holds() {
+        let (entered_tx, entered) = mpsc::channel();
+        let (release, release_rx) = mpsc::channel();
+        let recorder = Recorder {
+            asked: Arc::default(),
+            watching: None,
+            held: Some((entered_tx, release_rx)),
+        };
+        let listener = ValueListener::start("test-value-listener", move || Some(recorder))
+            .expect("the thread starts");
+        let watch = listener.watch("a".to_string(), 7);
+        entered
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the platform was asked to watch");
+        listener
+            .slot
+            .keep(watch, 1, Carried::Value("a".to_string()));
+
+        let (stopped_tx, stopped) = mpsc::channel();
+        let stopping = std::thread::spawn(move || {
+            listener.stop();
+            let after = listener.newest(watch);
+            let _ = stopped_tx.send(after);
+            listener
+        });
+        let after = stopped.recv_timeout(Duration::from_secs(2));
+        let _ = release.send(());
+        assert_eq!(
+            after,
+            Ok(None),
+            "the stop returned while the platform held the watch, and keeps nothing"
+        );
+        drop(stopping.join());
+    }
+}
