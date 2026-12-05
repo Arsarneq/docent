@@ -3972,6 +3972,37 @@ fn read_file_dialog<B: AccessibilityBackend>(
     })
 }
 
+/// The mode an element is written under (DCP-3): accessibility for a
+/// specific control, coordinate for a window or a generic pane, whose
+/// identity claims are then stripped.
+fn in_its_mode(mut element: ElementDescription) -> (CaptureMode, ElementDescription) {
+    if element.tag == "Window" || element.tag == "Pane" {
+        strip_identity_claims(&mut element);
+        (CaptureMode::Coordinate, element)
+    } else {
+        (CaptureMode::Accessibility, element)
+    }
+}
+
+/// The element at the input's point, described by the worker now; `None`
+/// where nothing resolved there (the window may have closed), for which
+/// [`nothing_at_point`] gives the coordinate-mode stand-in.
+fn described_at_point<B: AccessibilityBackend>(
+    raw: &RawEvent,
+    backend: &B,
+) -> Option<ElementDescription> {
+    let mut element = backend.element_at_point(raw.screen_x, raw.screen_y)?;
+    stamp_described_after(&mut element, raw.timestamp);
+    Some(element)
+}
+
+/// The coordinate-mode stand-in for a point where nothing resolved (DCP-3),
+/// named by the window title from the input's own handle.
+fn nothing_at_point<B: AccessibilityBackend>(raw: &RawEvent, backend: &B) -> ElementDescription {
+    let title = backend.window_title(raw.window_handle);
+    coordinate::fallback_element(&title, raw.screen_x, raw.screen_y)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn handle_click<B: AccessibilityBackend>(
     raw: &RawEvent,
@@ -3993,42 +4024,19 @@ fn handle_click<B: AccessibilityBackend>(
     // 2. Worker's own ElementFromPoint query
     // 3. Option D: if the window closed between capture and query,
     //    use the window title from the original HWND
-    let (capture_mode, mut element_desc) = if let Some(ref pre) = raw.pre_captured_element {
+    let (capture_mode, element_desc) = if let Some(ref pre) = raw.pre_captured_element {
         // The pre-capture described the element at the click — use it.
-        let mode = if pre.tag == "Window" || pre.tag == "Pane" {
-            CaptureMode::Coordinate
-        } else {
-            CaptureMode::Accessibility
-        };
         let mut el = pre.clone();
         // Described at the click, while the hook waited on it.
         el.described_after_ms = Some(0);
-        (mode, el)
+        in_its_mode(el)
     } else {
         // No pre-captured element — query from the worker.
-        let element = backend.element_at_point(raw.screen_x, raw.screen_y);
-        match element {
-            Some(mut el) => {
-                stamp_described_after(&mut el, raw.timestamp);
-                let mode = if el.tag == "Window" || el.tag == "Pane" {
-                    CaptureMode::Coordinate
-                } else {
-                    CaptureMode::Accessibility
-                };
-                (mode, el)
-            }
-            None => {
-                // Query failed — window may have closed. Use the window
-                // title from the original HWND as a fallback description.
-                let title = backend.window_title(raw.window_handle);
-                let el = coordinate::fallback_element(&title, raw.screen_x, raw.screen_y);
-                (CaptureMode::Coordinate, el)
-            }
+        match described_at_point(raw, backend) {
+            Some(el) => in_its_mode(el),
+            None => (CaptureMode::Coordinate, nothing_at_point(raw, backend)),
         }
     };
-    if matches!(capture_mode, CaptureMode::Coordinate) {
-        strip_identity_claims(&mut element_desc);
-    }
 
     // Emitted verbatim in screen space (physical pixels) — the same values the
     // hook observed, and the same values a coordinate-mode selector encodes.
@@ -4704,53 +4712,35 @@ fn handle_selection<B: AccessibilityBackend>(
 ) {
     let element = backend.focused_element();
 
-    // Try to resolve the selected item via SelectionPattern first.
-    // This works regardless of whether focused_element succeeded.
-    let (final_element, value) = if let Some(ref el) = element {
-        // Check if the focused element is a container type (List, ComboBox, Tree, DataGrid).
-        let is_container = matches!(el.tag.as_str(), "List" | "ComboBox" | "Tree" | "DataGrid");
-
-        if is_container {
-            // Try to get the selected item from the container.
-            match backend.selected_item_name(raw.window_handle) {
-                Some((selected_el, selected_name)) => (selected_el, selected_name),
-                None => {
-                    // Fall back to the focused element's Name property as the value.
-                    let value = el.name.clone().unwrap_or_default();
-                    (el.clone(), value)
-                }
-            }
-        } else {
-            let value = el.text.clone().unwrap_or_default();
-            (el.clone(), value)
+    // The select's element is the control the choice was made in, its value
+    // the item chosen, as on the extension (core CP-19).
+    let (final_element, value) = match element {
+        Some(el) if matches!(el.tag.as_str(), "List" | "ComboBox" | "Tree" | "DataGrid") => {
+            // The first item of the container's selection names the value;
+            // with none readable, the container's own name does.
+            let value = backend
+                .selected_item_name(raw.window_handle)
+                .map(|(_, name)| name)
+                .unwrap_or_else(|| el.name.clone().unwrap_or_default());
+            (el, value)
         }
-    } else {
-        // focused_element() returned None. Still try selected_item_name.
-        match backend.selected_item_name(raw.window_handle) {
-            Some((selected_el, selected_name)) => (selected_el, selected_name),
-            None => {
-                // Emit a minimal select event with a fallback element.
-                let title = backend.window_title(raw.window_handle);
-                let fallback = super::ElementDescription {
-                    tag: "ListItem".to_string(),
-                    id: None,
-                    selector: String::new(),
-                    name: if title.is_empty() {
-                        None
-                    } else {
-                        Some(title.clone())
-                    },
-                    role: Some("listitem".to_string()),
-                    element_type: None,
-                    text: None,
-                    ..Default::default()
-                };
-                (fallback, String::new())
-            }
+        Some(el) => {
+            let value = el.text.clone().unwrap_or_default();
+            (el, value)
+        }
+        None => {
+            // The control could not be described: the stand-in a key with no
+            // element writes (session format, `key`; docent#713), with the
+            // item the accessibility layer still reports as the value.
+            let value = backend
+                .selected_item_name(raw.window_handle)
+                .map(|(_, name)| name)
+                .unwrap_or_default();
+            (undescribed_element(raw, backend), value)
         }
     };
     // Every arm above resolved its description at dequeue time — including
-    // the window-title fallback, which reads its data at this moment too.
+    // the stand-in, which reads the window title at this moment too.
     let mut final_element = final_element;
     stamp_described_after(&mut final_element, raw.timestamp);
 
@@ -5189,20 +5179,21 @@ fn handle_drag_start<B: AccessibilityBackend>(
     window_rect: Option<WindowRect>,
     presses: &NamedPresses,
 ) {
-    let mut element = backend
-        .element_at_point(raw.screen_x, raw.screen_y)
-        .unwrap_or_else(|| {
-            let title = backend.window_title(raw.window_handle);
-            coordinate::fallback_element(&title, raw.screen_x, raw.screen_y)
-        });
-    stamp_described_after(&mut element, raw.timestamp);
+    // A drag_start has no point of its own in the format: a window or pane
+    // it began on keeps its locators under accessibility mode, a departure
+    // (session format, `drag_start`); only where nothing resolved is it the
+    // coordinate-mode stand-in, whose selector holds the point.
+    let (capture_mode, element) = match described_at_point(raw, backend) {
+        Some(el) => (CaptureMode::Accessibility, el),
+        None => (CaptureMode::Coordinate, nothing_at_point(raw, backend)),
+    };
 
     *last_drag_element = Some(element.clone());
 
     let _ = action_sender.send(ActionEvent {
         timestamp: raw.timestamp,
         context_id,
-        capture_mode: CaptureMode::Accessibility,
+        capture_mode,
         frame_src: None,
         window_rect,
         preferred_languages: preferred_languages(),
@@ -5224,13 +5215,10 @@ fn handle_drop<B: AccessibilityBackend>(
     window_rect: Option<WindowRect>,
     presses: &NamedPresses,
 ) {
-    let mut element = backend
-        .element_at_point(raw.screen_x, raw.screen_y)
-        .unwrap_or_else(|| {
-            let title = backend.window_title(raw.window_handle);
-            coordinate::fallback_element(&title, raw.screen_x, raw.screen_y)
-        });
-    stamp_described_after(&mut element, raw.timestamp);
+    let (capture_mode, element) = match described_at_point(raw, backend) {
+        Some(el) => in_its_mode(el),
+        None => (CaptureMode::Coordinate, nothing_at_point(raw, backend)),
+    };
 
     // The source element keeps the stamp from its own describe at drag-start.
     let source_element = last_drag_element.take();
@@ -5238,7 +5226,7 @@ fn handle_drop<B: AccessibilityBackend>(
     let _ = action_sender.send(ActionEvent {
         timestamp: raw.timestamp,
         context_id,
-        capture_mode: CaptureMode::Accessibility,
+        capture_mode,
         frame_src: None,
         window_rect,
         preferred_languages: preferred_languages(),

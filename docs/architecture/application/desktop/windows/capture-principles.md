@@ -72,6 +72,8 @@ can mix both:
 | `accessibility` | ElementFromPoint returns a specific control | Full: tag, id, name, role, text and tree path among its fields (the session format's element definition holds the set)                                  |
 | `coordinate`    | ElementFromPoint returns Window/Pane only   | Fallback: the window-level description (window control type + tree path) when the window resolved; tag="unknown", selector="coord:x,y" when nothing did |
 
+The mode is chosen this way for a click, a right-click and a `drop`. A `drag_start` is written in `coordinate` mode only where nothing resolved at its point, a departure the session format's [`drag_start` row](../../../../technical/session-format.md#action-types) states. Every other action is written in `accessibility` mode; a `key` or a `select` whose element could not be described carries a stand-in, as the session format's `key` and `select` rows state.
+
 ---
 
 ## Capture Surface
