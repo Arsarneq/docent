@@ -289,7 +289,7 @@ describe('an agreed unit whose pulled version this client did not send, or whose
     assert.deepEqual(offered.result.review, [RECORDING_REF]);
 
     kept.set(PROJECT_ID, sent);
-    const next = await cycle(offered.projects, store);
+    await cycle(offered.projects, store);
     assert.ok(store.getState().reviews[RECORDING_REF], 'the review still waits');
     assert.equal(recordingOnServer(), 'First edit', 'the server keeps its version');
   });

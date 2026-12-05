@@ -236,11 +236,12 @@
  *   - `'diverged'`                  local and incoming differ and both differ from baseline, or differ with no baseline → Conflict
  *   - `'brand-new'`                 no local counterpart and no baseline counterpart → auto-add
  *
- * For a unit with no baseline entry, the orchestrator, not the detector, reads
- * a `diverged` one whose pulled version is a kept version as
- * `changed-local-outgoing`, and a `brand-new` recording it keeps versions of
- * as a deletion here (`deleted-local-clean`, or `conflict-delete-vs-change`)
- * (sync-protocol SP-10).
+ * Where the pulled version is a kept version (sync-protocol SP-10), the
+ * orchestrator, not the detector, reads a `diverged` or `changed-incoming`
+ * unit as `changed-local-outgoing`, and a recording deleted here that the
+ * detector reads as `brand-new` or `conflict-delete-vs-change` as
+ * `deleted-local-clean`; a `brand-new` recording deleted here with any other
+ * pulled version as `conflict-delete-vs-change`.
  *
  * @typedef {('already-converged'|'brand-new'|'changed-local-outgoing'|'changed-incoming'|'diverged'|'locked-skipped'|'deleted-local-clean'|'deleted-remote-review'|'deleted-both'|'conflict-delete-vs-change')} ClassKind
  */
