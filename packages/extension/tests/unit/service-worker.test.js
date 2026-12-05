@@ -1127,6 +1127,7 @@ describe('SERVICE WORKER: APPEND_ACTION sender validation', () => {
   async function appendSwAction(action) {
     storageData.pendingActions = [...storageData.pendingActions, action];
     storageData.pendingCount = storageData.pendingActions.length;
+    return true;
   }
 
   // -- BEGIN MIRRORED APPEND CHOKEPOINT (two-copy: background/service-worker.js <-> this suite; parity-tested) --
@@ -1159,7 +1160,7 @@ describe('SERVICE WORKER: APPEND_ACTION sender validation', () => {
         frameId: sender?.frameId,
       });
       heldElsewhere?.take();
-      return;
+      return true;
     }
 
     // Stamp identity from the TRUSTED sender, not the message: a compromised frame
@@ -1174,7 +1175,7 @@ describe('SERVICE WORKER: APPEND_ACTION sender validation', () => {
     // the focus: it is named ahead of the keys the frame saw go down (#779).
     const elsewhere = heldElsewhere?.take() ?? [];
     if (elsewhere.length > 0) action.held_keys = [...elsewhere, ...action.held_keys];
-    await appendSwAction(action);
+    return appendSwAction(action);
   }
   // -- END MIRRORED APPEND CHOKEPOINT --
 

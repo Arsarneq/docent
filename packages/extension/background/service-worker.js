@@ -472,8 +472,10 @@ globalThis.__docentCaptureBookkeeping = Object.freeze({
 
 chrome.runtime.onInstalled.addListener(async ({ reason }) => {
   if (reason === 'install') {
-    await chrome.storage.local.set({ projects: [], pendingActions: [], pendingCount: 0 });
-    livePendingCount = 0;
+    await inWriteQueue(async () => {
+      await chrome.storage.local.set({ projects: [], pendingActions: [], pendingCount: 0 });
+      livePendingCount = 0;
+    });
   }
   console.log(`[Docent] onInstalled (${reason}).`);
 });
@@ -617,8 +619,21 @@ chrome.webNavigation.onBeforeNavigate.addListener((details) => {
 // context the action occurred in.
 
 // Serialised write queue — prevents race conditions when multiple SW events
-// (e.g. context_open + navigate) fire simultaneously.
+// (e.g. context_open + navigate) fire simultaneously. Every write of the
+// pending buffer runs through it (extension runtime, the pending buffer's
+// single writer).
 let swWriteQueue = Promise.resolve();
+
+/**
+ * Run `task` in the write queue, after the writes queued before it, and give
+ * back its result. A task that fails fails alone: the queue goes on with the
+ * tasks after it.
+ */
+function inWriteQueue(task) {
+  const result = swWriteQueue.then(task);
+  swWriteQueue = result.catch(() => undefined);
+  return result;
+}
 
 // Sensitive-data redaction at the storage chokepoint lives in
 // lib/redaction-logic.js (pure, single-sourced with the unit suite — the
@@ -689,7 +704,7 @@ async function resumeCaptureDespitePressure() {
 }
 
 // Append already-redacted actions to pendingActions with storage-quota handling.
-// MUST be called inside swWriteQueue. Returns false when the append was dropped
+// MUST be called inside the write queue (inWriteQueue). Returns false when the append was dropped
 // (capture paused for storage, or a hard quota failure); true on success.
 // Every captured action is appended here, so this is where each one takes
 // its `preferred_languages`: the browser's ordered language preference as this
@@ -726,10 +741,10 @@ async function appendToPending(actions) {
   return true;
 }
 
+/** Append one action: false where it was dropped for storage, true otherwise; rejects where its write failed. */
 async function appendSwAction(action) {
   const safe = redactSensitive(action);
-  swWriteQueue = swWriteQueue.then(() => appendToPending([safe]));
-  return swWriteQueue;
+  return inWriteQueue(() => appendToPending([safe]));
 }
 
 /**
@@ -751,7 +766,10 @@ async function restoreWhatSuspensionLost(sender) {
 
 // Validate an APPEND_ACTION sender against the active-frame registry, then append
 // on success. Drops untrusted senders silently (warn + return — never throw), so
-// a frame outside the registry cannot write actions into the recording.
+// a frame outside the registry cannot write actions into the recording. Gives
+// false where the action was dropped for storage, true otherwise (a trust-gate
+// drop is acknowledged as delivered, extension runtime ERT-2); rejects where
+// its write failed.
 async function validateAndAppend(action, sender) {
   // The keys held in the tab's other frames are watched from the arrival of
   // the message, and taken once the hold is over: a key this frame releases
@@ -781,7 +799,7 @@ async function validateAndAppend(action, sender) {
       frameId: sender?.frameId,
     });
     heldElsewhere?.take();
-    return;
+    return true;
   }
 
   // Stamp identity from the TRUSTED sender, not the message: a compromised frame
@@ -796,7 +814,7 @@ async function validateAndAppend(action, sender) {
   // the focus: it is named ahead of the keys the frame saw go down (#779).
   const elsewhere = heldElsewhere?.take() ?? [];
   if (elsewhere.length > 0) action.held_keys = [...elsewhere, ...action.held_keys];
-  await appendSwAction(action);
+  return appendSwAction(action);
 }
 
 async function isRecording() {
@@ -830,7 +848,7 @@ chrome.webNavigation.onCommitted.addListener(async (details) => {
     // The initial navigation of a tab opened via context menu "Open in new tab":
     // the proxy for the context menu selection, recorded directly — no duplicate
     // check and no marker.
-    await (swWriteQueue = swWriteQueue.then(() =>
+    await inWriteQueue(() =>
       appendToPending([
         redactSensitive({
           type: 'navigate',
@@ -841,13 +859,13 @@ chrome.webNavigation.onCommitted.addListener(async (details) => {
           capture_mode: 'dom',
         }),
       ]),
-    ));
+    );
     return;
   }
 
   // Browser chrome navigation — deduplicate against the last recorded URL
   // (reloads never duplicate), read inside the write queue.
-  await (swWriteQueue = swWriteQueue.then(async () => {
+  await inWriteQueue(async () => {
     const normalised = normaliseNavigationUrl(details.url);
     const { lastTabNavUrl: stored } = await chrome.storage.local.get('lastTabNavUrl');
     if (isDuplicateNavigation(normalised, navType, stored)) return;
@@ -871,7 +889,7 @@ chrome.webNavigation.onCommitted.addListener(async (details) => {
       const { lastTabNavUrl: cur } = await chrome.storage.local.get('lastTabNavUrl');
       if (cur === normalised) await chrome.storage.local.remove('lastTabNavUrl');
     }, 5000);
-  }));
+  });
 });
 
 // Track recent tab removals to suppress auto-switch context_switch events.
@@ -1086,7 +1104,12 @@ async function injectContentScript() {
   );
 }
 
-async function clearPending() {
+/** Empty the pending buffer. Runs in the write queue: a caller already in it calls emptyPending. */
+function clearPending() {
+  return inWriteQueue(emptyPending);
+}
+
+async function emptyPending() {
   await chrome.storage.local.set({ pendingActions: [], pendingCount: 0 });
   livePendingCount = 0;
   // Freeing pending actions may drop usage below the resume threshold — re-evaluate
@@ -1554,14 +1577,20 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   }
 
   // APPEND_ACTION: content script sends actions here for serialized storage
-  // writes (this also serializes them with clearPendingActions). Each sender is
+  // writes (this also serializes them with clearPending and the step commit). Each sender is
   // validated against the active-frame registry before its action is appended,
   // so only frames in the registry during a live recording can write actions —
   // an untrusted/spoofed sender (e.g. an embedded third-party frame reaching the
   // message port) is dropped silently, never appended and never thrown on.
   if (message.type === 'APPEND_ACTION') {
     validateAndAppend(message.action, sender)
-      .then(() => sendResponse({ ok: true }))
+      .then((stored) =>
+        sendResponse(
+          stored
+            ? { ok: true }
+            : { ok: false, error: 'Not stored: capture is paused for storage pressure' },
+        ),
+      )
       .catch((err) => {
         // A genuine append failure (storage error) — report it, but never throw
         // back into the message port.
@@ -1824,40 +1853,47 @@ async function handle(msg) {
       // control channel stop capture ahead of their commit, so their typing
       // has ended at that stop; this is the commit sent with capture on.
       if (await isRecording()) await endTypingInEveryFrame();
-      const pendingActions = await getPendingActions();
-      const activeSteps = resolveActiveSteps(recording);
-      const isRerecord = !!msg.logical_id;
+      // The buffer is read, taken into the step and emptied as one task of the
+      // write queue, so an append queued ahead of it is in this step and none
+      // is erased between the read and the emptying.
+      const committed = await inWriteQueue(async () => {
+        const pendingActions = await getPendingActions();
+        const activeSteps = resolveActiveSteps(recording);
+        const isRerecord = !!msg.logical_id;
 
-      if (!isRerecord && pendingActions.length === 0) {
-        return { ok: false, error: 'No actions recorded for this step' };
-      }
+        if (!isRerecord && pendingActions.length === 0) {
+          return { ok: false, error: 'No actions recorded for this step' };
+        }
 
-      let actions;
-      if (pendingActions.length > 0) {
-        actions = pendingActions;
-      } else {
-        // Narration-only re-record — reuse existing step's actions
-        const existing = activeSteps.find((s) => s.logical_id === msg.logical_id);
-        actions = existing ? [...existing.actions] : [];
-      }
+        let actions;
+        if (pendingActions.length > 0) {
+          actions = pendingActions;
+        } else {
+          // Narration-only re-record — reuse existing step's actions
+          const existing = activeSteps.find((s) => s.logical_id === msg.logical_id);
+          actions = existing ? [...existing.actions] : [];
+        }
 
-      const stepNumber = msg.step_number ?? activeSteps.length + 1;
+        const stepNumber = msg.step_number ?? activeSteps.length + 1;
 
-      const step = createStep({
-        narration: msg.narration,
-        narration_source: msg.narration_source,
-        step_type: msg.step_type,
-        expect: msg.expect,
-        step_number: stepNumber,
-        actions,
-        logical_id: msg.logical_id,
+        const step = createStep({
+          narration: msg.narration,
+          narration_source: msg.narration_source,
+          step_type: msg.step_type,
+          expect: msg.expect,
+          step_number: stepNumber,
+          actions,
+          logical_id: msg.logical_id,
+        });
+
+        addStepRecord(recording, step);
+        await emptyPending();
+        return { ok: true, step };
       });
-
-      addStepRecord(recording, step);
-      await clearPending();
+      if (!committed.ok) return committed;
       await persist();
 
-      return { ok: true, step, activeSteps: resolveActiveSteps(recording) };
+      return { ok: true, step: committed.step, activeSteps: resolveActiveSteps(recording) };
     }
 
     case 'STEP_DELETE': {
