@@ -504,6 +504,8 @@ async function deleteProject(project_id, name) {
 btnNewProject.addEventListener('click', () => {
   newProjectName.value = '';
   showView('newProject');
+  // The name field takes typing at once (docent#973).
+  newProjectName.focus();
 });
 
 // Import project
@@ -637,6 +639,8 @@ projectTitle.addEventListener('keydown', (e) => {
 btnNewRecording.addEventListener('click', () => {
   newRecordingName.value = '';
   showView('newRecording');
+  // The name field takes typing at once (docent#973).
+  newRecordingName.focus();
 });
 
 btnNewRecordingCancel.addEventListener('click', () => showView('project'));
@@ -1006,6 +1010,7 @@ async function commitStepSimple(logicalId) {
     if (expect) payload.expect = expect;
     const response = await submitStepCommit(payload);
     tellCommitOutcome(response);
+    if (response?.ok) focusNextStepStart(btnCommitStepSimple);
   } finally {
     commitInProgress = false;
   }
@@ -1082,6 +1087,22 @@ function tellCommitOutcome(response) {
   else if (response.resumeRefused) alertFailed('Resume', response.resumeRefused);
 }
 
+/**
+ * After a step commit from Done this step, put focus where the next step
+ * starts: the description box, or the step type in simple mode (docent#973).
+ * The commit disables the button that had focus, which left focus nowhere.
+ * Focus the person moved elsewhere while the commit ran stays where it is.
+ */
+function focusNextStepStart(commitButton) {
+  const active = document.activeElement;
+  if (active && active !== document.body && active !== commitButton) return;
+  if (recordingMode === 'simple') {
+    document.querySelector('input[name="step-type"]:checked')?.focus();
+  } else {
+    narrationInput.focus();
+  }
+}
+
 async function commitStep(inputEl, source, logicalId) {
   if (commitInProgress) return;
   commitInProgress = true;
@@ -1099,6 +1120,7 @@ async function commitStep(inputEl, source, logicalId) {
     if (response?.ok) {
       inputEl.value = '';
       if (inputEl === narrationInput) btnCommitStep.disabled = true;
+      focusNextStepStart(btnCommitStep);
     }
   } finally {
     commitInProgress = false;
