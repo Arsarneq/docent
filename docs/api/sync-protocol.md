@@ -596,7 +596,7 @@ into the other before comparing reads a round-tripped unit as changed.
 | Classification         | Condition                                                                                                      | Outcome                                                                                                                                                                     |
 | ---------------------- | -------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Already-converged      | Incoming equals local                                                                                          | Advance/repair baseline. Nothing to do.                                                                                                                                     |
-| Brand-new              | No local counterpart, none in baseline, and no version SP-10 keeps of it                                       | Auto-add the project/recording; record it in the baseline.                                                                                                                  |
+| Brand-new              | No local counterpart, none in baseline, and, for a recording, no version SP-10 keeps of it                     | Auto-add the project/recording; record it in the baseline.                                                                                                                  |
 | Changed-local-outgoing | Local moved, incoming still equals baseline (with no baseline, where SP-10 attributes the change to this side) | Auto-push the local version (see [Push phase](#push-phase)).                                                                                                                |
 | Changed-incoming       | Local equals baseline, incoming moved                                                                          | Hold for **review-and-accept** (or auto-apply a fast-forward if the user opted in).                                                                                         |
 | Diverged               | Both local and incoming differ from baseline (or no baseline, unless SP-10 attributes the change to this side) | Record a **conflict**; defer to the user.                                                                                                                                   |
@@ -630,15 +630,17 @@ Key rules (the headline guarantees; the clauses below state further ones):
   - equal sides converge without recording agreement on that unit (only whole-project convergence does);
   - a deletion of the project on one side is a delete-vs-change conflict (SP-11): the project counts as changed, and it is in the baseline through its recording's entry.
 
-For a recording with no baseline entry, this client keeps the versions it
-sends at its version here, at most two: the oldest and the newest. Keeping a
-third drops the one between them. It keeps them until the recording enters the
-baseline or a pull shows that the server does not hold it, and a pull that
-shows the server holding one of them drops those sent before that one. A kept
-version is not agreement: it is read only as the next two paragraphs state.
+A unit with no baseline entry is a recording with none, or a project's own name
+and metadata while that unit keeps no baseline (above). For such a unit, this
+client keeps the versions it sends at its version here, at most two: the oldest
+and the newest. Keeping a third drops the one between them. It keeps them until
+the unit enters the baseline or a pull shows that the server does not hold it,
+and a pull that shows the server holding one of them drops those sent before
+that one. A kept version is not agreement: it is read only as the next two
+paragraphs state.
 
-A recording here with no baseline entry whose pulled version is a kept version
-is local work: only this side moved since this client sent that version, so the
+A unit here with no baseline entry whose pulled version is a kept version is
+local work: only this side moved since this client sent that version, so the
 push sends its version here (SP-13). One whose conflict is stored stays in it
 until the user resolves it (SP-16).
 
@@ -652,9 +654,10 @@ propagate: it is not added back here, and the push leaves it out again (SP-13).
 One equal to none of them, or an equal one for a recording with no baseline
 entry whose conflict is stored, is a delete-vs-change conflict (SP-11).
 
-A recording this client sent before it kept the versions it sends has no kept
+A unit this client sent before it kept the versions it sends has no kept
 version: an edit to it before a pull confirms its push is a conflict (SP-11),
-and once deleted here it is read as new on the server and added back here.
+and a recording among them, once deleted here, is read as new on the server and
+added back here.
 
 A locked recording is skipped in this phase entirely: its incoming changes are
 neither applied nor offered until it is closed. SP-7 states how a project that
