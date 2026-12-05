@@ -597,8 +597,8 @@ into the other before comparing reads a round-tripped unit as changed.
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Already-converged      | Incoming equals local                                                                                               | Advance/repair baseline. Nothing to do.                                                                                                                                     |
 | Brand-new              | No local counterpart, none in baseline, and, for a recording, no version SP-10 keeps of it                          | Auto-add the project/recording; record it in the baseline.                                                                                                                  |
-| Changed-local-outgoing | Local moved, and incoming equals baseline or SP-10 attributes the change to this side                               | Auto-push the local version (see [Push phase](#push-phase)).                                                                                                                |
-| Changed-incoming       | Local equals baseline, incoming moved                                                                               | Hold for **review-and-accept** (or auto-apply a fast-forward if the user opted in).                                                                                         |
+| Changed-local-outgoing | Local differs from incoming, and incoming equals baseline or SP-10 attributes the change to this side               | Auto-push the local version (see [Push phase](#push-phase)).                                                                                                                |
+| Changed-incoming       | Local equals baseline, incoming moved, and SP-10 does not attribute the change to this side                         | Hold for **review-and-accept** (or auto-apply a fast-forward if the user opted in).                                                                                         |
 | Diverged               | Both local and incoming differ from baseline (or no baseline), and SP-10 does not attribute the change to this side | Record a **conflict**; defer to the user.                                                                                                                                   |
 | Deletion case          | A unit present in baseline, or a recording deleted here with a version SP-10 keeps, is absent on one side           | Propagate an agreed deletion (of a recording; a project deleted here stays on the server, SP-13), hold a server deletion for review, or record a delete-vs-change conflict. |
 
@@ -641,9 +641,8 @@ entry, drops them all. So does the user's decision on the unit: resolving its
 conflict, or accepting or declining its review. A kept version is not
 agreement: it is read only as the next two paragraphs state.
 
-A unit here whose local and pulled versions differ, each from the other and
-from its baseline entry, and whose pulled version is a kept version, is local
-work: the server holds a version this client sent, so the change is
+A unit here whose pulled version is a kept version, and whose local version
+differs from it, is local work: the server holds a version this client sent, so the change is
 attributed to this side and the push sends its version here (SP-13). This holds also when
 another device put that version back. Kept versions are not read for a unit
 whose review or conflict is stored.
@@ -772,7 +771,8 @@ one recording), the **local side still equals the baseline** while the
 **incoming side moved**:
 
 1. **Changed-incoming.** Local content equals the last-agreed baseline; the
-   server's version differs. The incoming change is held for accept/decline.
+   server's version differs, and SP-10 does not attribute that change to this
+   side. The incoming change is held for accept/decline.
 2. **Server deletion of an unchanged unit.** The unit existed in the baseline,
    the server deleted it, and your local copy is unchanged from the baseline. The
    deletion is held for review (accept the deletion, or keep your copy) rather
@@ -823,8 +823,8 @@ What is **NOT** a review (illustrations; SP-9's classification decides every
 unit):
 
 - **You changed it too** — that is a conflict (diverged), not a review.
-- **You changed it, the server didn't** — auto-pushed (`changed-local-outgoing`),
-  no prompt.
+- **You changed it, the server didn't** (or holds a version you sent, SP-10) —
+  auto-pushed (`changed-local-outgoing`), no prompt.
 - **Brand-new or agreed/identical** — auto-added or converged, nothing to review.
 
 #### Declining a review
