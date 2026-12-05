@@ -304,6 +304,32 @@ describe('snapshot walker: canonical serialization', () => {
     assert.equal(p.text, null, 'password text nulled');
   });
 
+  // The walker's text follows the element.text form: never text a person
+  // entered, so a textarea, an editable region, an element holding one and a
+  // part switched off inside one all give none.
+  it('gives no text for a textarea, an editable region, its holder or a part inside it', () => {
+    const area = el('TEXTAREA', { text: 'typed' });
+    const region = el('DIV', { text: 'typed' });
+    region.isContentEditable = true;
+    const island = el('SPAN', { text: 'typed' });
+    island.isContentEditable = false;
+    island.parentElement = region;
+    region.children = [island];
+    const holder = el('DIV', { text: 'Note: typed', children: [region] });
+    holder.querySelectorAll = (sel) => (sel === '[contenteditable]' ? [region] : []);
+    const off = el('DIV', { text: 'fixed' });
+    off.isContentEditable = false;
+    const kept = el('DIV', { text: 'Note: fixed', children: [off] });
+    kept.querySelectorAll = (sel) => (sel === '[contenteditable]' ? [off] : []);
+    const { snapshot } = serializeSnapshot(el('DIV', { children: [area, holder, kept] }));
+    const [a, h, k] = snapshot.children;
+    assert.equal(a.text, null, 'textarea');
+    assert.equal(h.text, null, 'holder of an editable region');
+    assert.equal(h.children[0].text, null, 'editable region');
+    assert.equal(h.children[0].children[0].text, null, 'part switched off inside the region');
+    assert.equal(k.text, 'Note: fixed', 'a switched-off region is no editable region');
+  });
+
   it('reads value when innerText is absent (form controls)', () => {
     const input = el('INPUT', { children: [] });
     input.value = 'typed';

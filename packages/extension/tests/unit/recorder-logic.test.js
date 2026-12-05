@@ -641,6 +641,27 @@ describe('describeElement', () => {
     assert.ok(!strategies.includes('text'), `got ${strategies}`);
   });
 
+  // Regression: a part switched off inside an editable region (a chip the page
+  // puts in a note, say) wrote its own text, and what sits inside the region
+  // can be what the person entered there.
+  it('regression_noissue_text_of_a_part_switched_off_inside_an_editable_region_is_null', () => {
+    const region = createElement('div', { text: 'hello you' });
+    region.isContentEditable = true;
+    const island = createElement('span', { text: 'you', parent: region });
+    island.isContentEditable = false;
+    assert.equal(describeElement(island).text, null);
+  });
+
+  it('regression_noissue_a_part_switched_off_inside_an_editable_region_has_no_text_locator', () => {
+    const region = createElement('div', { text: 'hello you' });
+    region.isContentEditable = true;
+    const island = createElement('span', { text: 'you', parent: region });
+    island.isContentEditable = false;
+    withDoc(island, makeDoc({ span: [island] }));
+    const strategies = (describeElement(island).locators ?? []).map((l) => l.strategy);
+    assert.ok(!strategies.includes('text'), `got ${strategies}`);
+  });
+
   it('keeps the text of an element whose contenteditable descendant is switched off', () => {
     const region = createElement('div', { text: 'fixed' });
     region.isContentEditable = false;

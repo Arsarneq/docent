@@ -240,3 +240,32 @@ test.describe('Element text — a wrapper around an editable region', () => {
     expect(elementsJson).not.toContain('private words');
   });
 });
+
+test.describe('Element text — a part switched off inside an editable region', () => {
+  const PAGE_HTML = /* html */ `<!DOCTYPE html>
+  <html><body>
+    <div id="note" contenteditable="true" style="border:1px solid #ccc;min-height:1.5em;">hello <span id="chip" contenteditable="false" style="background:#eee;">private words</span></div>
+  </body></html>`;
+
+  test.beforeEach(async ({ testPage, serviceWorker }) => {
+    await setTestContent(testPage, PAGE_HTML);
+    await testPage.waitForTimeout(200);
+    await clearPendingActions(serviceWorker);
+  });
+
+  // Regression: a click on a part switched off inside an editable region wrote
+  // its own text, which sits among what the person entered in the region.
+  test('regression_noissue_a_click_on_a_part_inside_an_editable_region_writes_no_text', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await testPage.locator('#chip').click();
+    await waitForActionsToSettle(serviceWorker, testPage);
+
+    const actions = await getPendingActions(serviceWorker);
+    const click = actions.find((a) => a.type === 'click' && a.element?.id === 'chip');
+    expect(click, 'click on the part captured').toBeTruthy();
+    expect(click.element.text).toBeNull();
+    expect(locatorOf(click, 'text'), 'no text entry on the part').toBeUndefined();
+  });
+});

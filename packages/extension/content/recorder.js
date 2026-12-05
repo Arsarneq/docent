@@ -414,12 +414,16 @@
 
   /**
    * Whether an element's shown text holds what a person entered: a textarea, an
-   * editable region, or an element holding an editable region, whose innerText
-   * the browser builds from that region's text. An input's entry is never in
-   * innerText.
+   * editable region, an element holding an editable region, whose innerText
+   * the browser builds from that region's text, or a part switched off inside
+   * an editable region, which sits among what the person entered. An input's
+   * entry is never in innerText.
    */
   function holdsEnteredText(el) {
     if (el.tagName === 'TEXTAREA' || el.isContentEditable === true) return true;
+    for (let up = el.parentElement; up; up = up.parentElement) {
+      if (up.isContentEditable === true) return true;
+    }
     const regions = el.querySelectorAll?.('[contenteditable]') ?? [];
     return Array.prototype.some.call(regions, (region) => region.isContentEditable === true);
   }
