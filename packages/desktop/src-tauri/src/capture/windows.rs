@@ -1708,19 +1708,19 @@ impl UiaRegistrar {
 impl Registrar for UiaRegistrar {
     type Field = WatchTarget;
 
-    fn watch(&mut self, field: WatchTarget, watch: u64, window: i64, slot: &Arc<Slot>) -> bool {
+    fn watch(&mut self, field: WatchTarget, watch: u64, window: i64, slot: &Arc<Slot>) {
         let element = match field {
             WatchTarget::Control(control) => {
                 let hwnd = HWND(control as *mut _);
                 if control == 0 || !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
-                    return false;
+                    return;
                 }
                 match unsafe {
                     self.uia
                         .ElementFromHandle(UIA_HWND(control as isize as *mut _))
                 } {
                     Ok(element) => element,
-                    Err(_) => return false,
+                    Err(_) => return,
                 }
             }
             WatchTarget::Element(AgileElement(element)) => element,
@@ -1743,10 +1743,9 @@ impl Registrar for UiaRegistrar {
             )
         };
         if !added.succeeded() {
-            return false;
+            return;
         }
         self.watched = Some((element, handler));
-        true
     }
 
     fn unwatch(&mut self) {
@@ -1763,9 +1762,7 @@ impl Registrar for UiaRegistrar {
 /// Automation picks, with another program's data: it asks nothing of that
 /// program, has no path that panics, and writes nothing to a log. It stamps
 /// the event with the latest key of the field's window first, then leaves
-/// what [`carried_of`] keeps: nothing of an event that is no longer the
-/// current watch's, the password answer before the value, and the value only
-/// where the answer read no password field.
+/// what [`carried_of`] keeps, in the order it states.
 #[implement(IUIAutomationPropertyChangedEventHandler)]
 struct OnValueChange {
     watch: u64,

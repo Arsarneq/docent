@@ -9,16 +9,13 @@
 //
 // Registering a watch and removing it can wait on the watched program, so they
 // run on the listener's own thread, never on the hook or a worker, and a stop
-// waits on neither. What an event leaves is decided by `carried_of`, in this
-// order: an event of no current watch is dropped before anything of it is
-// looked at; one whose password answer reads a password field is kept as
-// `Carried::Password`, its value never looked at; one that carried no text
-// leaves nothing. Nothing here writes a value to a log.
+// waits on neither. What an event leaves is decided by `carried_of` alone,
+// which states the order. Nothing here writes a value to a log.
 //
 // Platform-agnostic: the platform's side of a watch is injected (`Registrar`),
 // so the bounds are unit-tested without Windows.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -60,10 +57,14 @@ pub struct CarriedValue {
     pub carried: Carried,
 }
 
-/// What is kept of one event. `watched`: the event came through the current
-/// watch. `password`: the event's password answer, asked only for an event of
-/// the current watch. `text`: the text the event carried, asked only where
-/// the answer read no password field; `None` where it carried none.
+/// What is kept of one event, decided in this order: dropped, then password,
+/// then value. An event of no current watch (`watched` false) is dropped
+/// before anything of it is looked at. Then its password answer (`password`)
+/// is asked: a password field keeps it as [`Carried::Password`], no answer as
+/// [`Carried::NoAnswer`], its value never looked at. Only where the answer
+/// reads no password field is its value (`text`) looked at: a text is kept,
+/// cut as a description's text is, and an event that carried none leaves
+/// nothing.
 pub fn carried_of(
     watched: bool,
     password: impl FnOnce() -> PasswordAnswer,
@@ -135,9 +136,9 @@ pub trait Registrar {
     type Field: Send + 'static;
 
     /// Watch `field`, typed into in window `window`, as watch `watch`: each of
-    /// its value-change events goes to `slot` through [`carried_of`]. `false`
-    /// where the platform could not watch it; its value is then read.
-    fn watch(&mut self, field: Self::Field, watch: u64, window: i64, slot: &Arc<Slot>) -> bool;
+    /// its value-change events goes to `slot` through [`carried_of`]. A field
+    /// the platform cannot watch sends nothing, and its value is read.
+    fn watch(&mut self, field: Self::Field, watch: u64, window: i64, slot: &Arc<Slot>);
 
     /// Stop watching the field last watched, if any.
     fn unwatch(&mut self);
@@ -154,6 +155,7 @@ pub struct ValueListener<F> {
     orders: Sender<Order<F>>,
     slot: Arc<Slot>,
     last: AtomicU64,
+    stopped: AtomicBool,
 }
 
 impl<F: Send + 'static> ValueListener<F> {
@@ -180,6 +182,7 @@ impl<F: Send + 'static> ValueListener<F> {
             orders,
             slot,
             last: AtomicU64::new(0),
+            stopped: AtomicBool::new(false),
         })
     }
 
@@ -216,19 +219,23 @@ impl<F: Send + 'static> ValueListener<F> {
     pub fn newest(&self, watch: u64) -> Option<CarriedValue> {
         self.slot.newest(watch)
     }
+}
 
+impl<F> ValueListener<F> {
     /// Stop: nothing is kept from here on. Returns at once; the thread ends
-    /// once the platform has let go of the watch it holds.
+    /// once the platform has let go of the watch it holds. A second stop, and
+    /// the drop after a stop, send nothing.
     pub fn stop(&self) {
         self.slot.begin(0);
-        let _ = self.orders.send(Order::Stop);
+        if !self.stopped.swap(true, Ordering::SeqCst) {
+            let _ = self.orders.send(Order::Stop);
+        }
     }
 }
 
 impl<F> Drop for ValueListener<F> {
     fn drop(&mut self) {
-        self.slot.begin(0);
-        let _ = self.orders.send(Order::Stop);
+        self.stop();
     }
 }
 
@@ -245,8 +252,7 @@ fn listen<R: Registrar>(mut registrar: R, inbox: &Receiver<Order<R::Field>>, slo
             } => {
                 registrar.unwatch();
                 if slot.is_current(watch) {
-                    // A field the platform cannot watch is read as before.
-                    let _ = registrar.watch(field, watch, window, slot);
+                    registrar.watch(field, watch, window, slot);
                 }
             }
             Order::Unwatch => registrar.unwatch(),
@@ -351,7 +357,7 @@ mod tests {
     impl Registrar for Recorder {
         type Field = String;
 
-        fn watch(&mut self, field: String, watch: u64, _window: i64, _slot: &Arc<Slot>) -> bool {
+        fn watch(&mut self, field: String, watch: u64, _window: i64, _slot: &Arc<Slot>) {
             if let Some((entered, release)) = self.held.take() {
                 let _ = entered.send(());
                 let _ = release.recv();
@@ -361,7 +367,6 @@ mod tests {
                 .unwrap()
                 .push(format!("watch {field} as {watch}"));
             self.watching = Some(field);
-            true
         }
 
         fn unwatch(&mut self) {
