@@ -49,6 +49,7 @@ import { describeExportGrant } from './control-channel.js';
 import { buildOpenProjectExport, exportFileName } from './project-export.js';
 import { NOT_ACTIVE_RECORDING } from '../lib/active-recording.js';
 import {
+  deleteProjectQuestion,
   escapeHtml,
   renderProjectList as renderProjectListHtml,
   renderRecordingList as renderRecordingListHtml,
@@ -491,7 +492,7 @@ async function openProject(project_id) {
 }
 
 async function deleteProject(project_id, name) {
-  if (!confirm(`Delete project "${name}"? This cannot be undone.`)) return;
+  if (!confirm(deleteProjectQuestion(name))) return;
   const response = await send({ type: 'PROJECT_DELETE', project_id });
   if (!response?.ok) alertFailed('Delete', response);
   loadProjectsList();

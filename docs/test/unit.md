@@ -132,7 +132,7 @@ machinery under `scripts/`.
 | `policy-settings-scope.property.test.js` | The reconciliation-policy settings move only the local-unchanged cases and never auto-resolve a divergence. |
 | `pull-precedes-push.property.test.js` | Every pull precedes every push, and a push runs only after a reconcile that did not halt. |
 | `regression.test.js` | Regression cases for the session model: fixes named by the PR that landed them, edge cases by the behaviour they hold. |
-| `render-views.test.js` | The shared list and detail rendering functions, and the structure of the fragment they render into. |
+| `render-views.test.js` | The shared list and detail rendering functions, the structure of the fragment they render into, and the question that confirms deleting a project. |
 | `render.test.js` | The shared rendering helpers: escaping, action description, and the canonical active-view resolver they run through. |
 | `report-clause-doc-words.test.js` | The word report for documents that hold clauses: words before, after and the difference per changed document (a removed or renamed one included), the job summary copy, an exit code growth never changes, and exit 2 on a base ref with no merge base. |
 | `reported-counts.property.test.js` | A completed cycle's reported sets equal the sets the cycle actually produced. |

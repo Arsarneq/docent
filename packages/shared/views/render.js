@@ -35,6 +35,21 @@ export function escapeHtml(str = '') {
 }
 
 /**
+ * The question that confirms deleting a project. A deletion here is local: a
+ * sync server that holds the project keeps it, and a later sync adds it back,
+ * as the extension guide's sync section says. Plain text, for a confirm dialog.
+ *
+ * @param {string} name — the project's name, as the person gave it
+ * @returns {string}
+ */
+export function deleteProjectQuestion(name) {
+  return (
+    `Delete project "${name}" from this device? If the sync server holds it, it stays ` +
+    'there and a later sync adds it back here. Otherwise this cannot be undone.'
+  );
+}
+
+/**
  * Return a human-readable description of a single captured action.
  *
  * @param {Object} action — an action object from a step's actions array
