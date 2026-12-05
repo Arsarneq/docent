@@ -396,6 +396,44 @@ adapter.loadStorageQuota().then(renderStorageQuota);
 
 // ─── View management ─────────────────────────────────────────────────────────
 
+// The control focus goes to when a view is shown and focus would otherwise be
+// left on nothing or on a control in a view no longer shown (docent#987).
+const VIEW_FOCUS = {
+  projects: ['#btn-new-project'],
+  newProject: ['#new-project-name'],
+  project: ['#btn-new-recording'],
+  newRecording: ['#new-recording-name'],
+  recording: ['#narration-input', 'input[name="step-type"]:checked'],
+  history: ['#btn-history-back'],
+  stepDetail: ['#btn-step-detail-back'],
+  settings: ['#btn-settings-back'],
+};
+const FOCUSABLE = 'button, input, select, textarea, [tabindex="0"]';
+
+function isShown(el) {
+  return !el.disabled && !el.closest('.hidden') && el.getClientRects().length > 0;
+}
+
+/**
+ * Leave focus on a control the person can see in the view `viewKey`: focus
+ * already on one stays; otherwise the view's own control takes it, or its first
+ * control. Only while the panel has the keyboard, so a switch the person did
+ * not make while working elsewhere moves nothing.
+ */
+function settleFocus(viewKey) {
+  const view = views[viewKey];
+  if (!view || !document.hasFocus()) return;
+  const active = document.activeElement;
+  if (active && active !== document.body && isShown(active)) return;
+  for (const selector of [...(VIEW_FOCUS[viewKey] ?? []), FOCUSABLE]) {
+    const target = [...view.querySelectorAll(selector)].find(isShown);
+    if (target) {
+      target.focus();
+      return;
+    }
+  }
+}
+
 function showView(viewKey) {
   Object.values(views).forEach((v) => v && v.classList.add('hidden'));
   views[viewKey].classList.remove('hidden');
@@ -406,6 +444,7 @@ function showView(viewKey) {
   // The recording this view shows, the one a sync locks (sync protocol SP-7).
   adapter.showPanelView(activeRecording?.recording_id ?? null);
   updateBreadcrumb(viewKey);
+  settleFocus(viewKey);
 }
 
 function updateBreadcrumb(viewKey) {
@@ -567,7 +606,11 @@ btnNewProjectCreate.addEventListener('click', async () => {
 });
 
 newProjectName.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') btnNewProjectCreate.click();
+  if (e.key !== 'Enter') return;
+  // The Enter is this field's alone: focus moves to the next view's control,
+  // and the same key must not press that control too (docent#987).
+  e.preventDefault();
+  btnNewProjectCreate.click();
 });
 
 // ─── Project detail ───────────────────────────────────────────────────────────
@@ -683,7 +726,11 @@ btnNewRecordingCreate.addEventListener('click', async () => {
 });
 
 newRecordingName.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') btnNewRecordingCreate.click();
+  if (e.key !== 'Enter') return;
+  // The Enter is this field's alone: focus moves to the next view's control,
+  // and the same key must not press that control too (docent#987).
+  e.preventDefault();
+  btnNewRecordingCreate.click();
 });
 
 async function openRecording(recording_id) {
@@ -1233,6 +1280,7 @@ btnRerecordCancel.addEventListener('click', async () => {
   const wasRecordingBefore = previousRecordingView;
   endRerecord();
   if (!wasRecordingBefore) await stopCapture();
+  settleFocus('recording');
   updateRecordingUI();
   updateCommitButton();
 });
