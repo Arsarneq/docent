@@ -362,7 +362,6 @@ fn is_drag(down: POINT, up: POINT) -> bool {
 
 /// What a left-button release records (desktop capture principles, DCP-10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)] // red step: the release handler records these with the fix
 enum LeftRelease {
     /// One click, at the release point.
     Click,
@@ -390,12 +389,13 @@ enum LeftRelease {
 /// The other buttons reach no decision here: their arms record on button-down
 /// through [`down_dispatch_event_type`].
 fn classify_left_release(kept: Option<POINT>, seen: Option<POINT>, up: POINT) -> LeftRelease {
-    let _ = seen;
-    match kept {
-        Some(down_pt) if is_drag(down_pt, up) => LeftRelease::DragPair {
+    match (kept, seen) {
+        (Some(down_pt), _) if is_drag(down_pt, up) => LeftRelease::DragPair {
             source_coords: (down_pt.x, down_pt.y),
         },
-        _ => LeftRelease::Click,
+        (Some(_), _) => LeftRelease::Click,
+        (None, Some(down_pt)) if is_drag(down_pt, up) => LeftRelease::DropAlone,
+        (None, _) => LeftRelease::Nothing,
     }
 }
 
