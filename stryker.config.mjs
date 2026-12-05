@@ -10,6 +10,7 @@ export default {
   commandRunner: {
     command: [
       'node --test',
+      'packages/shared/tests/unit/agreed-unit-edit-push.test.js',
       'packages/shared/tests/unit/connection-test.test.js',
       'packages/shared/tests/unit/contract.test.js',
       'packages/shared/tests/unit/declined-review-push.test.js',
@@ -24,6 +25,7 @@ export default {
       'packages/shared/tests/unit/import-project.test.js',
       'packages/shared/tests/unit/local-recording-deletion-push.test.js',
       'packages/shared/tests/unit/locked-project-deletion.test.js',
+      'packages/shared/tests/unit/new-project-edit-push.test.js',
       'packages/shared/tests/unit/new-recording-edit-push.test.js',
       'packages/shared/tests/unit/placement-contract.test.js',
       'packages/shared/tests/unit/regression.test.js',
