@@ -644,8 +644,8 @@ A unit here whose local and pulled versions differ, each from the other and
 from its baseline entry, and whose pulled version is a kept version, is local
 work: the server holds a version this client sent, so the change is read as
 this side's and the push sends its version here (SP-13). This holds also when
-another device put that version back. One whose review or conflict is stored
-stays in it until the user decides it (SP-16).
+another device put that version back. Kept versions are not read for a unit
+whose review or conflict is stored.
 
 A recording deleted here, of which this client knows a version the server
 held, stays deleted while its project is here, until a pull shows that the
@@ -655,7 +655,7 @@ not clear, and its kept versions. Until then, each cycle compares the pulled
 recording with them. One equal to any of them is a deletion still to propagate:
 it is not added back here, and the push leaves it out again (SP-13). One equal
 to none of them is a delete-vs-change conflict (SP-11), and so is one equal
-only to a kept version while its conflict is stored.
+only to a kept version while its review or conflict is stored.
 
 A version this client sent before it kept the versions it sends is not kept: an
 edit to its unit before a pull brings that version back is a conflict (SP-11),
