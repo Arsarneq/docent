@@ -318,6 +318,122 @@ test.describe('Tab Focus Correlation', () => {
   });
 });
 
+/**
+ * Wait until the page has stopped moving: a key's scroll is animated, so its
+ * scroll events run on for a while after the press. Returns well inside the
+ * 300 ms a scroll takes to settle, so the scroll is still settling.
+ */
+async function scrollAnimationEnded(page) {
+  let last = await page.evaluate(() => window.scrollY);
+  for (;;) {
+    await page.waitForTimeout(30);
+    const now = await page.evaluate(() => window.scrollY);
+    if (now === last && now > 0) return;
+    last = now;
+  }
+}
+
+// ─── Deferred actions in the person's order ───────────────────────────────────
+// A scroll is written once it settles, and a Tab focus is told from a pointer's
+// focus by what comes after it. The array order is the person's order
+// (replay-sufficiency.md, Field Taxonomy), so neither is written behind an
+// action the person made after it. The scrolls are made with PageDown on the
+// body: a key's scroll is real input wherever the wheel is not delivered.
+
+test.describe('Deferred actions in the person order', () => {
+  const PAGE_HTML = /* html */ `<!DOCTYPE html>
+<html><body>
+  <button id="btn" style="position:fixed;top:0;left:0">Button</button>
+  <input id="first" type="text"><input id="second" type="text">
+  <div style="height:6000px"></div>
+</body></html>`;
+
+  /** The recorded actions as [type, key] pairs, in order. */
+  const written = (actions) => actions.map((a) => [a.type, a.key]);
+
+  test.beforeEach(async ({ testPage, serviceWorker }) => {
+    await setTestContent(testPage, PAGE_HTML);
+    await testPage.waitForTimeout(200);
+    await clearPendingActions(serviceWorker);
+  });
+
+  test('a_scroll_still_settling_is_written_ahead_of_the_click_after_it', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await testPage.keyboard.press('PageDown');
+    await scrollAnimationEnded(testPage);
+    await testPage.click('#btn');
+    await waitForActionsToSettle(serviceWorker, testPage, 700);
+
+    const actions = await getPendingActions(serviceWorker);
+    expect(written(actions)).toEqual([
+      ['key', 'PageDown'],
+      ['scroll', undefined],
+      ['click', undefined],
+    ]);
+    // Its time is no later than that of the click it is written ahead of.
+    expect(actions[1].timestamp).toBeLessThanOrEqual(actions[2].timestamp);
+  });
+
+  test('a_scroll_still_settling_is_written_ahead_of_the_key_after_it', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await testPage.keyboard.press('PageDown');
+    await scrollAnimationEnded(testPage);
+    await testPage.keyboard.press('Escape');
+    await waitForActionsToSettle(serviceWorker, testPage, 700);
+
+    expect(written(await getPendingActions(serviceWorker))).toEqual([
+      ['key', 'PageDown'],
+      ['scroll', undefined],
+      ['key', 'Escape'],
+    ]);
+  });
+
+  test('a_tab_focus_is_written_ahead_of_the_key_pressed_right_after_it', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await testPage.click('#first');
+    await clearPendingActions(serviceWorker);
+    await testPage.keyboard.press('Tab');
+    await testPage.keyboard.press('Escape');
+    await waitForActionsToSettle(serviceWorker, testPage);
+
+    expect(written(await getPendingActions(serviceWorker))).toEqual([
+      ['key', 'Tab'],
+      ['focus', undefined],
+      ['key', 'Escape'],
+    ]);
+  });
+
+  // A stop made by the recording flag alone (no end of typing asked for) is
+  // the pause of the panel with no worker in between: what was still settling
+  // is no part of the next recording, and nothing is written while it is off.
+  test('a_scroll_still_settling_when_the_recording_turns_off_is_not_written_after_it', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    const setRecording = (value) =>
+      serviceWorker.evaluate((recording) => chrome.storage.local.set({ recording }), value);
+    await testPage.keyboard.press('PageDown');
+    await scrollAnimationEnded(testPage);
+    await setRecording(false);
+    await testPage.waitForTimeout(60);
+    await setRecording(true);
+    await testPage.waitForTimeout(600);
+    await testPage.click('#btn');
+    await waitForActionsToSettle(serviceWorker, testPage);
+
+    expect(written(await getPendingActions(serviceWorker))).toEqual([
+      ['key', 'PageDown'],
+      ['click', undefined],
+    ]);
+  });
+});
+
 // ─── Recording State Transitions ──────────────────────────────────────────────
 
 test.describe('Recording State Transitions', () => {

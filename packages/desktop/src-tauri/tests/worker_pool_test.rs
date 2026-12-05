@@ -2239,6 +2239,122 @@ fn scroll_accumulator_flushes_on_shutdown() {
     );
 }
 
+/// A wheel event of a scroll still settling: `delta` wheel-delta units, made
+/// at `timestamp`, numbered `sequence_id`.
+fn wheel_event(sequence_id: u64, timestamp: u64, delta: f64) -> RawEvent {
+    let mut raw = make_raw_event(RawEventType::Scroll, 100);
+    raw.sequence_id = sequence_id;
+    raw.timestamp = timestamp;
+    raw.scroll_delta = delta;
+    raw
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
+}
+
+/// The array order is the person's order (replay-sufficiency.md, Field
+/// Taxonomy). A click made while the scroll before it is still settling ends
+/// that scroll: the scroll is written ahead of the click, numbered behind the
+/// last wheel event it holds and timed no later than the click, so the panel's
+/// reorder buffer keeps it there. It was written when it settled, unnumbered,
+/// and so stood behind the click.
+#[test]
+fn a_scroll_still_settling_is_written_ahead_of_the_click_after_it() {
+    let harness = WorkerTestHarness::new(MockBackend::new());
+    let now = now_ms();
+    for i in 0..3 {
+        harness.send_event(wheel_event(i + 1, now + i * 10, 150.0));
+    }
+    let mut click = make_raw_event(RawEventType::Click, 100);
+    click.sequence_id = 4;
+    click.timestamp = now + 60;
+    harness.send_event(click);
+
+    thread::sleep(Duration::from_millis(100));
+    let events = harness.shutdown();
+
+    let order: Vec<&str> = events
+        .iter()
+        .filter_map(|e| match e.payload {
+            ActionPayload::Scroll { .. } => Some("scroll"),
+            ActionPayload::Click { .. } => Some("click"),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        order,
+        ["scroll", "click"],
+        "the scroll is written ahead of the click"
+    );
+    let scroll = events
+        .iter()
+        .find(|e| matches!(e.payload, ActionPayload::Scroll { .. }))
+        .unwrap();
+    assert_eq!(
+        scroll.sequence_id,
+        Some(3),
+        "numbered as its last wheel event"
+    );
+    assert!(
+        scroll.timestamp <= now + 60,
+        "timed no later than the click"
+    );
+}
+
+/// A key pressed while a scroll is still settling ends it the same way. A
+/// repeat of a held key is no new press, and ends nothing.
+#[test]
+fn a_scroll_still_settling_is_written_ahead_of_the_key_after_it() {
+    let harness = WorkerTestHarness::new(MockBackend::new());
+    let now = now_ms();
+    for i in 0..3 {
+        harness.send_event(wheel_event(i + 1, now + i * 10, 150.0));
+    }
+    let mut key = make_raw_event(RawEventType::Keyboard, 100);
+    key.sequence_id = 4;
+    key.timestamp = now + 60;
+    key.key_code = 0x1B; // Escape
+    harness.send_event(key);
+
+    thread::sleep(Duration::from_millis(100));
+    let events = harness.shutdown();
+
+    let scroll_at = events
+        .iter()
+        .position(|e| matches!(e.payload, ActionPayload::Scroll { .. }))
+        .expect("the scroll is written");
+    let key_at = events
+        .iter()
+        .position(|e| matches!(e.payload, ActionPayload::Key { .. }))
+        .expect("the key is written");
+    assert!(scroll_at < key_at, "the scroll is written ahead of the key");
+    assert_eq!(events[scroll_at].sequence_id, Some(3));
+}
+
+/// A scroll that settles by itself is numbered as its last wheel event too, so
+/// an action the panel received before it, made after it, stays behind it.
+#[test]
+fn a_scroll_that_settles_is_numbered_as_its_last_wheel_event() {
+    let harness = WorkerTestHarness::new(MockBackend::new());
+    let now = now_ms();
+    for i in 0..3 {
+        harness.send_event(wheel_event(i + 1, now + i * 10, 150.0));
+    }
+
+    thread::sleep(Duration::from_millis(600));
+    let events = harness.shutdown();
+
+    let scroll = events
+        .iter()
+        .find(|e| matches!(e.payload, ActionPayload::Scroll { .. }))
+        .expect("the scroll settles and is written");
+    assert_eq!(scroll.sequence_id, Some(3));
+}
+
 /// Test: focus deduplication — consecutive focus events on the same element
 /// should produce only one Focus action event.
 #[test]
