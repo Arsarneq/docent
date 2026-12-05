@@ -74,7 +74,8 @@ pub fn carried_of(
     }
     match password() {
         PasswordAnswer::NoPassword => text().map(|text| Carried::Value(truncate_text(&text))),
-        PasswordAnswer::Password | PasswordAnswer::NoAnswer => Some(Carried::Password),
+        PasswordAnswer::Password => Some(Carried::Password),
+        PasswordAnswer::NoAnswer => Some(Carried::NoAnswer),
     }
 }
 

@@ -1785,7 +1785,7 @@ impl IUIAutomationPropertyChangedEventHandler_Impl for OnValueChange_Impl {
             self.slot.is_current(self.watch),
             || match sender.as_ref() {
                 Some(element) => unsafe { cached_password(element) },
-                None => PasswordAnswer::Password,
+                None => PasswordAnswer::NoAnswer,
             },
             || unsafe { carried_text(new_value) },
         );
@@ -1797,17 +1797,19 @@ impl IUIAutomationPropertyChangedEventHandler_Impl for OnValueChange_Impl {
 }
 
 /// The password answer an event's element brought with it (the cache request
-/// asked for it), read as DCP-11 reads `IsPassword`. An element that brought
-/// none reads as a password field: nothing then says it is not one.
+/// asked for it). Only a `VT_BOOL` answer is an answer here: `true` a password
+/// field, `false` no password field. A failed read, an empty answer and an
+/// answer of any other type are no answer, and the event's value is not
+/// taken (DCP-11, DCP-18).
 unsafe fn cached_password(element: &IUIAutomationElement) -> PasswordAnswer {
-    let no_password = match element.GetCachedPropertyValueEx(UIA_IsPasswordPropertyId, true) {
-        Ok(answer) => !is_password_value(Some(&Variant::from_raw(answer))),
-        Err(_) => false,
-    };
-    if no_password {
-        PasswordAnswer::NoPassword
-    } else {
-        PasswordAnswer::Password
+    let answer = element
+        .GetCachedPropertyValueEx(UIA_IsPasswordPropertyId, true)
+        .ok()
+        .and_then(|answer| Variant::from_raw(answer).as_bool());
+    match answer {
+        Some(true) => PasswordAnswer::Password,
+        Some(false) => PasswordAnswer::NoPassword,
+        None => PasswordAnswer::NoAnswer,
     }
 }
 

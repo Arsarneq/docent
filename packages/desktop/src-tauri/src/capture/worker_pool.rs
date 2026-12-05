@@ -2999,17 +2999,21 @@ struct LastKey {
     /// The watch of the field the key was recorded on (see [`Watched`]); `0`
     /// where that field is not watched.
     watch: u64,
+    /// A value read in time was taken for this key: a value an event carried
+    /// for it is not taken after that.
+    value_read: bool,
 }
 
 /// The field being typed into, watched for the value its own value-change
 /// event carries (desktop capture DCP-18): only a field a recorded key went
-/// to, described as no password field.
+/// to, described at its latest key as no password field.
 struct Watched {
     watch: u64,
     context_id: Option<i64>,
     /// The field's control, `0` where it was described by focus.
     control: i64,
-    /// The field as its key described it: a carried value is its `type`.
+    /// The field as its latest key described it: a carried value is its
+    /// `type`.
     element: ElementDescription,
 }
 
@@ -4406,15 +4410,23 @@ fn handle_value_change<B: AccessibilityBackend>(
         else {
             return false;
         };
-        let is_password = element.element_type.as_deref() == Some("password");
+        // A carried value is taken only where the control's description at
+        // the latest key and the event's own answer both read no password
+        // field; an event that answers a password field makes the value change
+        // a password field's (DCP-11).
+        let mut is_password = element.element_type.as_deref() == Some("password");
         let carried = if is_password {
-            None
+            FromEvent::Nothing
         } else {
             carried_for(last_key, backend)
         };
+        if matches!(carried, FromEvent::Password) {
+            as_password_field(&mut element);
+            is_password = true;
+        }
         let value = if is_password {
             PASSWORD_MASK.to_string()
-        } else if let Some(value) = carried {
+        } else if let FromEvent::Value(value) = carried {
             // The value as of the change, in place of a read (DCP-18). Like a
             // value read, it is the field's value, never its text.
             element.value = Some(value.clone());
@@ -4432,6 +4444,9 @@ fn handle_value_change<B: AccessibilityBackend>(
                     // The value read is the field's value, never its text: the
                     // element keeps the text it was described with.
                     element.value = Some(value.clone());
+                    if let Some(k) = state.last_key.as_mut() {
+                        k.value_read = true;
+                    }
                     value
                 }
                 None => {
@@ -4471,6 +4486,10 @@ fn handle_value_change<B: AccessibilityBackend>(
     // A value the field's own event carried is the `type` of the field the
     // keys were recorded on, also where the focus or the window has left it
     // since (DCP-16, DCP-18): no description of the focused element is needed.
+    // It is taken only where the field's description at the latest key and
+    // the event's own answer both read no password field; an event that
+    // answers a password field makes the value change a password field's
+    // (DCP-11).
     let carried_field = last_key.and_then(|k| {
         state
             .watched
@@ -4478,8 +4497,21 @@ fn handle_value_change<B: AccessibilityBackend>(
             .filter(|w| w.watch == k.watch && w.context_id == k.context_id)
             .map(|w| w.element.clone())
     });
-    if let Some(element) = carried_field.filter(|e| e.element_type.as_deref() != Some("password")) {
-        if let Some(value) = carried_for(last_key, backend) {
+    if let Some(mut element) =
+        carried_field.filter(|e| e.element_type.as_deref() != Some("password"))
+    {
+        let taken = match carried_for(last_key, backend) {
+            FromEvent::Value(value) => {
+                element.value = Some(value.clone());
+                Some((value, false))
+            }
+            FromEvent::Password => {
+                as_password_field(&mut element);
+                Some((PASSWORD_MASK.to_string(), true))
+            }
+            FromEvent::Nothing => None,
+        };
+        if let Some((value, is_password)) = taken {
             let started = state.timing.mark();
             let recorded = record_type_value(
                 raw,
@@ -4491,7 +4523,7 @@ fn handle_value_change<B: AccessibilityBackend>(
                 window_rect,
                 element,
                 value,
-                false,
+                is_password,
             );
             state.timing.took(Step::Buffers, started);
             return recorded;
@@ -4599,7 +4631,16 @@ fn handle_value_change<B: AccessibilityBackend>(
                 in_buffers(&mut state.timing, || keep_keys_after_late_read(pending));
                 return false;
             }
-            Some(value) => value,
+            Some(value) => {
+                if let Some(k) = state
+                    .last_key
+                    .as_mut()
+                    .filter(|k| k.context_id == context_id)
+                {
+                    k.value_read = true;
+                }
+                value
+            }
             None => {
                 // The element has no value: no `type`.
                 in_buffers(&mut state.timing, || {
@@ -4732,22 +4773,47 @@ fn read_in_time<B: AccessibilityBackend>(last_key: Option<&LastKey>, backend: &B
     }
 }
 
-/// The value the field's own value-change event carried, where it is the
-/// field's `type` (desktop capture DCP-18): the event came through the watch
-/// of the field the last key was recorded on, while that key was the latest
-/// key of its window, and its password answer read no password field. The
-/// program had then received no later key, so the value holds nothing a later
-/// key did. Anything else is no value to take, and the field is read.
-fn carried_for<B: AccessibilityBackend>(last_key: Option<&LastKey>, backend: &B) -> Option<String> {
-    let key = last_key.filter(|k| k.watch != 0 && k.number != 0)?;
-    match backend.carried_value(key.watch)? {
-        CarriedValue {
+/// What the field's own value-change events give the value change of the
+/// last key (desktop capture DCP-11, DCP-18).
+enum FromEvent {
+    /// The value the event carried, which is the field's `type`: the event came
+    /// through the watch of the field the last key was recorded on, while that
+    /// key was the latest key of its window, with a password answer that read
+    /// no password field, and no value read in time was taken for that key.
+    /// The program had then received no later key, so the value holds nothing
+    /// a later key did.
+    Value(String),
+    /// The newest event of that watch answered that the field is a password
+    /// field: the value change is a password field's.
+    Password,
+    /// Nothing to take: the field is read as without the event.
+    Nothing,
+}
+
+fn carried_for<B: AccessibilityBackend>(last_key: Option<&LastKey>, backend: &B) -> FromEvent {
+    let Some(key) = last_key.filter(|k| k.watch != 0) else {
+        return FromEvent::Nothing;
+    };
+    match backend.carried_value(key.watch) {
+        Some(CarriedValue {
+            carried: Carried::Password,
+            ..
+        }) => FromEvent::Password,
+        Some(CarriedValue {
             stamp,
             carried: Carried::Value(value),
             ..
-        } if stamp == key.number => Some(value),
-        _ => None,
+        }) if key.number != 0 && stamp == key.number && !key.value_read => FromEvent::Value(value),
+        _ => FromEvent::Nothing,
     }
+}
+
+/// Make `element` a password field's, as an event that answered a password
+/// field shows it to be: no text and no value are kept (DCP-11).
+fn as_password_field(element: &mut ElementDescription) {
+    element.element_type = Some("password".to_string());
+    element.text = None;
+    element.value = None;
 }
 
 /// What [`watch_of_key`] knows of a key.
@@ -4762,24 +4828,33 @@ struct WatchedKey<'a> {
     types_into_field: bool,
 }
 
-/// The watch of the field `key` was recorded on: the field watched already,
-/// or, for a key that types into another field the backend can name (its
-/// control, or the element it marked last), that field, watched now in place
-/// of the last. `0` where the key's field is not watched.
+/// The watch of the field `key` was recorded on. A key that types or pastes
+/// into the field watched already keeps its watch, and its description
+/// becomes the field's; one that types into another field the backend can
+/// name (its control, or the element it marked last) has that field watched
+/// now in place of the last. Any other key (one described as a password
+/// field, one that types no text, one whose field the backend cannot name)
+/// ends the watch and takes none: `0`.
 fn watch_of_key<B: AccessibilityBackend>(
     watched: &mut Option<Watched>,
     backend: &B,
     key: WatchedKey<'_>,
 ) -> u64 {
-    if let Some(w) = watched.as_ref() {
-        if w.context_id == key.context_id
-            && w.control == key.control
-            && same_field(&w.element, key.element)
-        {
-            return w.watch;
+    if key.types_into_field {
+        if let Some(w) = watched.as_mut() {
+            if w.context_id == key.context_id
+                && w.control == key.control
+                && same_field(&w.element, key.element)
+            {
+                w.element = key.element.clone();
+                return w.watch;
+            }
         }
     }
     if !key.types_into_field || (key.control == 0 && !key.marked_now) {
+        if watched.take().is_some() {
+            backend.end_value_watch();
+        }
         return 0;
     }
     let watch = backend.watch_value(key.control, key.window);
@@ -4919,7 +4994,13 @@ fn buffer_type_value(
     // Buffer or update the pending type event.
     match buffers.pending_type {
         Some(ref mut pt) => {
-            // Same element — carry the value forward.
+            // Same element — carry the value forward. A field that reads as a
+            // password field from this value on is a password field's `type`,
+            // its element as this value change shows it.
+            if is_password && !pt.is_password {
+                pt.is_password = true;
+                pt.element = element;
+            }
             pt.value = value;
             pt.sequence_id = raw.sequence_id;
         }
@@ -5283,8 +5364,10 @@ fn handle_keyboard<B: AccessibilityBackend>(
     if is_paste_key(raw) {
         state.pasted_into = Some(LastValue::of(context_id, &element, ""));
     }
-    // A key that types into a field, or pastes into it, has the field watched;
-    // a password field, and a field nothing tells, never.
+    // A key that types or pastes into a field its description reads as no
+    // password field has the field watched; any other key, a key described
+    // as a password field or as no field among them, ends the watch and
+    // takes none (see `watch_of_key`).
     let types_into_field = !unknowable
         && element.element_type.as_deref() != Some("password")
         && (is_paste_key(raw) || (is_printable_key(raw) && !takes_no_typed_text(&element)));
@@ -5311,6 +5394,7 @@ fn handle_keyboard<B: AccessibilityBackend>(
         number: key_number_of(raw),
         enters_text: is_printable_key(raw),
         watch,
+        value_read: false,
     });
 
     // Typing into a password field is its masked type, never a key: a key is
