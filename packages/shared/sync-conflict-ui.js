@@ -650,6 +650,28 @@ function recordingShell(chosenRec, steps) {
   };
 }
 
+/** What a panel says for each reason a sync cycle halts (sync-types.js `HaltReason`). */
+const HALT_MESSAGES = {
+  'capture-active': "Sync paused while you're recording. Stop capture, then sync again.",
+  'internal-error':
+    'Sync stopped to protect your data and made no changes. Your work and any pending items are preserved.',
+  auth: 'Sync halted: authentication failed. Check your API key in Settings.',
+};
+
+/**
+ * The message a panel shows for a halted sync. A reason no panel names gets a
+ * message that names no cause. No client halts with `pending-actions-unprotected`:
+ * each locks every recording that holds pending actions (sync-protocol SP-7).
+ *
+ * @param {string | null | undefined} haltReason
+ * @returns {string}
+ */
+export function syncHaltMessage(haltReason) {
+  return Object.hasOwn(HALT_MESSAGES, haltReason)
+    ? HALT_MESSAGES[haltReason]
+    : 'Sync halted. Please try again.';
+}
+
 /**
  * The notice a panel shows when a sync that ends removed the project or the
  * recording its view showed, which the panel has then left.

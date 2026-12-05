@@ -3,6 +3,7 @@
   "name": "Docent",
   "version": "3.0.0",
   "description": "Captures demonstrated workflows as structured data — not code.",
+  "minimum_chrome_version": "116",
   "permissions": ["alarms", "scripting", "storage", "sidePanel", "tabs", "webNavigation"],
   "host_permissions": ["<all_urls>"],
   "background": {

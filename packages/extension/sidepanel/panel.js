@@ -37,6 +37,7 @@ import {
   syncRemovedNotice,
   syncSettledNotice,
   UI_ACTIONS,
+  syncHaltMessage,
 } from '../shared/sync-conflict-ui.js';
 import { resolveActiveSteps } from '../shared/lib/session.js';
 import adapter from './adapter-chrome.js';
@@ -1775,22 +1776,10 @@ async function handleSync() {
 
 function showSyncSummary(result) {
   if (result.halted) {
-    // Distinguish WHY the cycle halted so the message is actionable.
-    // All existing deferred state is preserved on every halt path.
-    switch (result.haltReason) {
-      case 'capture-active':
-        alert("Sync paused while you're recording. Stop capture, then sync again.");
-        return;
-      case 'internal-error':
-        alert(
-          'Sync stopped to protect your data and made no changes. Your work and any pending items are preserved.',
-        );
-        return;
-      case 'auth':
-      default:
-        alert('Sync halted: authentication failed. Check your API key in Settings.');
-        return;
-    }
+    // Why the cycle halted, so the message is actionable. All existing
+    // deferred state is preserved on every halt path.
+    alert(syncHaltMessage(result.haltReason));
+    return;
   }
   const parts = [];
   if (result.pushed.length > 0)

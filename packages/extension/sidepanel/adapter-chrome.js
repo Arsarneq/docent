@@ -68,7 +68,16 @@ const panelView = { port: null, recordingId: null, openedAt: 0, quickDrops: 0 };
 const chromeAdapter = {
   // ── Message passing ───────────────────────────────────────────────────────
 
+  /**
+   * Send a panel message to the service worker. A panel with no port open (one
+   * just loaded, or one whose port dropped) first reports its view on a new
+   * one, so its view never waits on a message the reconcile step holds
+   * (sync protocol SP-7; extension runtime, the panel-worker surface).
+   *
+   * @param {object} message
+   */
   send(message) {
+    if (!panelView.port) chromeAdapter.showPanelView(panelView.recordingId);
     return chrome.runtime.sendMessage(message);
   },
 
@@ -309,7 +318,8 @@ const chromeAdapter = {
    * panel holds a `docent-panel` port open for it; the worker drops the view
    * when the port disconnects, so a port the worker's stop closed is opened
    * again with the view it last carried. A port that drops as soon as it opens
-   * is opened again at most three times in a row, and then at the next view.
+   * is opened again at most three times in a row, and then at the next view
+   * or message.
    *
    * @param {string | null} recordingId
    */

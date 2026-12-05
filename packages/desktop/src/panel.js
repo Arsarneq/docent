@@ -53,6 +53,7 @@ import {
   renderWorkflow,
   syncRemovedNotice,
   syncSettledNotice,
+  syncHaltMessage,
 } from '../shared/sync-conflict-ui.js';
 import {
   acceptReview,
@@ -1930,16 +1931,10 @@ async function handleSync() {
 
 function showSyncSummary(result) {
   if (result.halted) {
-    // Distinguish WHY the cycle halted so the user can act. Auth is the
-    // only halt that maps to a settings fix; the capture and internal halts are
-    // transient and resolve by ending capture or by syncing again.
-    const haltMessages = {
-      auth: 'Sync halted: authentication failed. Check your API key in Settings.',
-      'capture-active': "Sync paused while you're recording. Stop capture, then sync again.",
-      'internal-error':
-        'Sync stopped to protect your data and made no changes. Your work and any pending items are preserved.',
-    };
-    alert(haltMessages[result.haltReason] ?? 'Sync halted. Please try again.');
+    // Why the cycle halted, so the user can act. Auth is the only halt that
+    // maps to a settings fix; the capture and internal halts are transient and
+    // resolve by ending capture or by syncing again.
+    alert(syncHaltMessage(result.haltReason));
     return;
   }
   const parts = [];

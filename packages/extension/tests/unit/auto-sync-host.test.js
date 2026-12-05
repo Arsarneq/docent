@@ -536,8 +536,9 @@ function connectPanel() {
 
 // Regression: #912 — the worker locked the recording last opened, also after
 // the person had left it, so a sync neither applied nor offered a change to
-// it. A sync locks exactly the recordings a panel's recording view shows
-// (sync protocol SP-7).
+// it. A sync locks the recordings a panel's recording view shows, and a
+// recording the person has left is locked only while pending actions wait
+// for it (sync protocol SP-7; these cases have none).
 describe('the recordings a sync locks', () => {
   const ask = (message) => new Promise((resolve) => messageListener(message, {}, resolve));
   let stored;

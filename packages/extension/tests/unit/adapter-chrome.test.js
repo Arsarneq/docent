@@ -639,6 +639,40 @@ describe('adapter.showPanelView()', () => {
     }
   });
 
+  // A panel that has just loaded reports its view (none) before its first
+  // message, so a reconcile step waiting for every open panel's view never
+  // waits on a panel whose first view waits on a message the step holds.
+  it('reports the view before a panel sends its first message, when no port is open', async () => {
+    const ports = fakePorts();
+    // What the port had carried when each message went out.
+    const reportedBySend = [];
+    const realSend = globalThis.chrome.runtime.sendMessage;
+    globalThis.chrome.runtime.sendMessage = async () => {
+      reportedBySend.push(ports.flatMap((p) => p.posted));
+      return { ok: true };
+    };
+    try {
+      await adapter.send({ type: 'PROJECTS_LIST' });
+      assert.equal(ports.length, 1, 'one port opened');
+      // The view it last carried: none, for a panel just loaded.
+      assert.deepEqual(
+        reportedBySend[0].map((m) => m.type),
+        ['PANEL_VIEW'],
+        'the view went out before the message',
+      );
+      await adapter.send({ type: 'PROJECTS_LIST' });
+      assert.equal(ports.length, 1, 'no second port while one is open');
+      assert.equal(ports[0].posted.length, 1, 'and no second report');
+    } finally {
+      globalThis.chrome.runtime.sendMessage = realSend;
+      globalThis.chrome.runtime.connect = () => {
+        throw new Error('gone');
+      };
+      ports.at(-1).drop();
+      delete globalThis.chrome.runtime.connect;
+    }
+  });
+
   it('tells nothing once the extension context is gone', () => {
     const ports = fakePorts();
     adapter.showPanelView('rec-1');

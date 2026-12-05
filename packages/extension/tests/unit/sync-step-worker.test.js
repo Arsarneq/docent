@@ -325,6 +325,38 @@ describe('a recording that holds pending actions (sync protocol SP-7)', () => {
   });
 });
 
+describe('pending actions with no active recording', () => {
+  it('lock nothing: opening a project ends the active recording, and the change is offered', async () => {
+    const ids = await agreedRecording();
+    storageData.activeProjectId = ids.project_id;
+    storageData.activeRecordingId = ids.recording_id;
+    storageData.pendingActions = [{ type: 'click' }];
+    storageData.pendingCount = 1;
+    await startWorker();
+    const panel = openPanel('panel-a');
+    panel.show(null);
+    renameOnServer(ids);
+
+    // Opening a project leaves no recording active and the buffer as it was.
+    await ask({ type: 'PROJECT_OPEN', project_id: ids.project_id }, 'panel-a');
+    assert.equal(storageData.pendingCount, 1, 'the actions are still pending');
+    const commit = await ask({ type: 'STEP_COMMIT', project_id: ids.project_id }, 'panel-a');
+    assert.equal(commit.ok, false, 'and no step can take them');
+
+    assert.equal((await ask({ type: 'SYNC_RUN' })).result.halted, false);
+    assert.ok(reviewed(ids), 'the recording that held them is no longer locked');
+  });
+});
+
+describe('the browser the extension needs', () => {
+  it('the manifest states Chrome 116, the first with chrome.runtime.getContexts, which the step uses', () => {
+    const manifest = JSON.parse(
+      readFileSync(new URL('../../manifest.json', import.meta.url), 'utf8'),
+    );
+    assert.equal(manifest.minimum_chrome_version, '116');
+  });
+});
+
 describe('a step right after the worker starts', () => {
   it('locks a recording a panel shows, waiting for the panel to report its view again', async () => {
     const ids = await agreedRecording();
