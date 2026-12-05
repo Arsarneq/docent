@@ -520,27 +520,64 @@ describe('callers that pass no readLocal and adopt', () => {
 });
 
 describe('a cycle that stops (SP-19)', () => {
-  it('regression_910_leaves_a_store_that_hands_out_its_own_state_unchanged', async () => {
+  it('regression_910_leaves_the_local_projects_as_they_were_when_the_persist_fails', async () => {
     installServer();
     serverHolds(project(S_ID, 'S', [recording(R3_ID, 'R3', [STEP_A])]));
-    // A store that hands out the state it holds, as the desktop panel's does,
-    // and fails to persist.
-    const held = createEmptySyncState();
     const store = {
       async load() {
-        return held;
+        return createEmptySyncState();
       },
       async save() {
         throw new Error('disk full');
       },
     };
-    const before = structuredClone(held);
     const host = makeHost([project(P_ID, 'P', [recording(R1_ID, 'R1', [STEP_A])])]);
+    const before = structuredClone(host.projects);
 
     const result = await runCycle(host, store);
 
     assert.equal(result.halted, true);
     assert.equal(result.haltReason, 'internal-error');
-    assert.deepEqual(held, before, 'the state the store holds is as it was');
+    assert.deepEqual(host.projects, before, 'the local projects are as they were');
+    assert.equal(findProject(host.projects, S_ID), undefined, 'the pulled project is not here');
+    assert.equal(pushes.length, 0, 'nothing is pushed');
+  });
+});
+
+describe('a host that holds its model off for the reconcile step', () => {
+  it('reads the sync state only once the hold is granted, and releases it after the persist', async () => {
+    installServer();
+    const events = [];
+    let saved = createEmptySyncState();
+    const store = {
+      async load() {
+        events.push('load');
+        return structuredClone(saved);
+      },
+      async save(state) {
+        events.push('save');
+        saved = structuredClone(state);
+      },
+    };
+    const host = makeHost([project(P_ID, 'P', [recording(R1_ID, 'R1', [STEP_A])])]);
+    let grant;
+    host.live.holdStep = () => {
+      events.push('hold asked');
+      return new Promise((resolve) => {
+        grant = () => {
+          events.push('hold granted');
+          resolve(() => events.push('released'));
+        };
+      });
+    };
+
+    const running = runCycle(host, store);
+    for (let i = 0; i < 20 && !grant; i++) await new Promise((r) => setTimeout(r, 0));
+    assert.deepEqual(events, ['hold asked'], 'nothing read before the hold is granted');
+    grant();
+    await running;
+
+    assert.deepEqual(events, ['hold asked', 'hold granted', 'load', 'save', 'released']);
+    assert.equal(host.adopted, 1, 'the merge is taken in within the hold');
   });
 });

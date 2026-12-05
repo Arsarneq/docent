@@ -54,6 +54,7 @@ globalThis.chrome = {
   runtime: {
     id: 'test-extension',
     onInstalled: noListener,
+    onConnect: { addListener: () => {} },
     onMessage: {
       addListener: (fn) => {
         onMessage = fn;

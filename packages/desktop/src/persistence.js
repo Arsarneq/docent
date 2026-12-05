@@ -219,6 +219,28 @@ export async function saveSessionState(invoke, state) {
 }
 
 /**
+ * The sync-state store (sync-types.js `SyncStore`) over the session state: the
+ * sync state is held as the session's `syncState` and written with the rest of
+ * the session. `load()` hands out a copy, so a change reaches the session only
+ * through `save()` (sync-protocol SP-19: a cycle that stops writes nothing).
+ *
+ * @param {() => SessionState} getSession — the session state as it is now
+ * @param {() => Promise<void>} persist — writes the session state
+ * @returns {import('../shared/sync-types.js').SyncStore}
+ */
+export function createSessionSyncStore(getSession, persist) {
+  return {
+    async load() {
+      return JSON.parse(JSON.stringify(getSession().syncState ?? {}));
+    },
+    async save(state) {
+      getSession().syncState = state;
+      await persist();
+    },
+  };
+}
+
+/**
  * @typedef {Object} SessionState
  * @property {Array} projects
  * @property {Object} [syncState] durable graded-sync conflict state (baselines, snapshots, reviews, conflicts)

@@ -398,9 +398,10 @@ describe('extension background Auto-Sync host (service worker)', () => {
   });
 
   // Regression: #879 — a background cycle whose merge drops the active
-  // recording left capture on and no open panel looked again, where a
-  // panel's PROJECTS_SET of the same projects stops capture.
-  it('regression_879_a_cycle_that_drops_the_active_recording_stops_capture_and_tells_the_panels', async () => {
+  // recording left capture on and no open panel looked again. A capture
+  // started while a cycle runs now halts the cycle in its reconcile step, so
+  // no merge drops the recording it records into; the panels are still told.
+  it('regression_879_a_capture_started_while_a_cycle_is_held_halts_it_and_the_panels_are_told', async () => {
     const ask = (message) => new Promise((resolve) => messageListener(message, {}, resolve));
     const stored = new Map();
     let held = null;
@@ -487,11 +488,14 @@ describe('extension background Auto-Sync host (service worker)', () => {
       held = null;
       release();
 
-      await waitFor(() => (storageData.projects ?? [])[0]?.recordings.length === 0, { tries: 500 });
-      assert.equal(storageData.recording, false, 'capture is off once its recording is gone');
+      // The capture halts the cycle in its reconcile step (sync protocol
+      // SP-7): the recording stays, capture stays on, and the panels are told
+      // the cycle ended.
       await waitFor(() => sentMessages.some((m) => m?.type === 'SYNC_CYCLE_ENDED'), {
         tries: 500,
       });
+      assert.equal(storageData.projects[0].recordings.length, 1, 'the recording stays');
+      assert.equal(storageData.recording, true, 'capture stays on');
     } finally {
       syncServer = null;
       await setAutoSync(false);

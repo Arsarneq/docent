@@ -86,11 +86,6 @@ async function handle(msg) {
       return { ok: true, projects };
     }
 
-    case 'PROJECTS_SET': {
-      projects = msg.projects;
-      return { ok: true };
-    }
-
     case 'PROJECT_CREATE': {
       const project = createProject(msg.name);
       projects.push(project);
@@ -414,7 +409,7 @@ describe('SERVICE WORKER: STEPS_REORDER', () => {
   });
 });
 
-// ─── PROJECTS_LIST, PROJECTS_GET_ALL, PROJECTS_SET ────────────────────────────
+// ─── PROJECTS_LIST, PROJECTS_GET_ALL ──────────────────────────────────────────
 
 describe('SERVICE WORKER: PROJECTS_LIST', () => {
   beforeEach(reset);
@@ -437,7 +432,7 @@ describe('SERVICE WORKER: PROJECTS_LIST', () => {
   });
 });
 
-describe('SERVICE WORKER: PROJECTS_GET_ALL and PROJECTS_SET', () => {
+describe('SERVICE WORKER: PROJECTS_GET_ALL', () => {
   beforeEach(reset);
 
   it('GET_ALL returns full project objects', async () => {
@@ -446,16 +441,6 @@ describe('SERVICE WORKER: PROJECTS_GET_ALL and PROJECTS_SET', () => {
     assert.equal(result.ok, true);
     assert.equal(result.projects.length, 1);
     assert.ok(result.projects[0].recordings);
-  });
-
-  it('PROJECTS_SET replaces all projects', async () => {
-    await handle({ type: 'PROJECT_CREATE', name: 'Old' });
-    const replacement = [{ project_id: 'x', name: 'New', created_at: 'now', recordings: [] }];
-    const result = await handle({ type: 'PROJECTS_SET', projects: replacement });
-    assert.equal(result.ok, true);
-    const all = await handle({ type: 'PROJECTS_GET_ALL' });
-    assert.equal(all.projects.length, 1);
-    assert.equal(all.projects[0].name, 'New');
   });
 });
 
@@ -1330,6 +1315,7 @@ describe('SERVICE WORKER: messages from a panel that is not the last to open a p
       runtime: {
         id: 'test-extension',
         onInstalled: noListener,
+        onConnect: { addListener: () => {} },
         onMessage: { addListener: (fn) => (workerOnMessage = fn) },
         getURL: (p) => p,
         sendMessage: async () => ({}),
@@ -1367,7 +1353,9 @@ describe('SERVICE WORKER: messages from a panel that is not the last to open a p
   });
 
   beforeEach(async () => {
-    await send({ type: 'PROJECTS_SET', projects: [] });
+    for (const { project_id } of workerStorage.projects ?? []) {
+      await send({ type: 'PROJECT_DELETE', project_id });
+    }
     shown = await projectWithSteps('Shown here');
     other = await projectWithSteps('Opened elsewhere');
     // The second panel's recording is capturing, with one action not yet committed.
@@ -1601,16 +1589,39 @@ describe('SERVICE WORKER: messages from a panel that is not the last to open a p
     assert.equal(workerStorage.recording, false);
   });
 
-  it('regression_661_projects_set_without_the_capturing_recording_stops_capture', async () => {
-    const all = structuredClone(workerStorage.projects);
-    // A set that keeps the capturing recording leaves capture running.
-    assert.equal((await send({ type: 'PROJECTS_SET', projects: all })).ok, true);
+  it('regression_661_a_decision_that_removes_the_capturing_recording_stops_capture', async () => {
+    // A deletion on the server of the recording capture goes to, held for
+    // review; another of the shown one.
+    const review = (ids) => ({
+      unitRef: `${ids.project_id}:${ids.recording_id}`,
+      project_id: ids.project_id,
+      recording_id: ids.recording_id,
+      incoming: null,
+      local: storedRecording(ids.project_id, ids.recording_id),
+      createdAt: 1,
+    });
+    workerStorage.docentSyncState = {
+      reviews: {
+        [`${shown.project_id}:${shown.recording_id}`]: review(shown),
+        [`${other.project_id}:${other.recording_id}`]: review(other),
+      },
+    };
+    // A decision that keeps the capturing recording leaves capture running.
+    const keeps = await send({
+      type: 'SYNC_DECIDE',
+      action: 'accept',
+      unitRef: `${shown.project_id}:${shown.recording_id}`,
+    });
+    assert.equal(keeps.applied, true);
     assert.equal(workerStorage.recording, true);
-    // A set without it (a resolution that accepted its deletion) stops capture.
-    const without = all.map((p) =>
-      p.project_id === other.project_id ? { ...p, recordings: [] } : p,
-    );
-    assert.equal((await send({ type: 'PROJECTS_SET', projects: without })).ok, true);
+    // One that accepts its deletion stops capture.
+    const removes = await send({
+      type: 'SYNC_DECIDE',
+      action: 'accept',
+      unitRef: `${other.project_id}:${other.recording_id}`,
+    });
+    assert.equal(removes.applied, true);
+    assert.equal(storedRecording(other.project_id, other.recording_id), null);
     assert.equal(workerStorage.recording, false);
   });
 

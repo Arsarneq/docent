@@ -37,7 +37,12 @@ import { sync } from '../shared/sync-client.js';
 import { saveSyncState, loadSyncState, getSettings, setSettings } from '../shared/sync-store.js';
 import { testConnection, settingsFingerprint } from '../shared/connection-test.js';
 import { createAutoSyncHost } from './auto-sync-host.js';
-import { loadSessionState, saveSessionState, loadProblemMessage } from './persistence.js';
+import {
+  loadSessionState,
+  saveSessionState,
+  loadProblemMessage,
+  createSessionSyncStore,
+} from './persistence.js';
 import {
   UI_ACTIONS,
   deriveIndicators,
@@ -298,21 +303,14 @@ async function saveState() {
  * `SyncState` blob (baselines, snapshots, reviews, conflicts). It is persisted
  * as `sessionState.syncState`, so it rides the same Tauri `save_state` blob the
  * rest of the desktop state uses and survives application restarts. `load()`
- * returns the persisted value (or `{}` when nothing is stored yet — the shared
- * `loadSyncState` normalizes that into a complete empty state); `save(state)`
+ * hands out a copy of the persisted value (or `{}` when nothing is stored yet —
+ * the shared `loadSyncState` normalizes that into a complete empty state), so a
+ * cycle that stops leaves the session's sync state as it was; `save(state)`
  * stores it back into `sessionState` and flushes via `saveState()`.
  *
  * @type {import('../shared/sync-types.js').SyncStore}
  */
-const syncStore = {
-  async load() {
-    return sessionState.syncState ?? {};
-  },
-  async save(state) {
-    sessionState.syncState = state;
-    await saveState();
-  },
-};
+const syncStore = createSessionSyncStore(() => sessionState, saveState);
 
 /**
  * LiveState adapter — synchronous answers about what the user is
@@ -329,6 +327,13 @@ const syncStore = {
  *     `pendingCount` marks that recording as holding Pending Actions; it is
  *     protected by the lock (it is the open recording) or, while capturing, the
  *     capture halt.
+ *   - `readLocal()` / `adopt(projects)` ← `sessionState.projects`. The cycle's
+ *     reconcile step reads the projects as they stand then and puts the merge
+ *     in their place, with no await in between (sync-protocol SP-6). `adopt`
+ *     also looks up again, in the adopted projects, the project and recording
+ *     the panel has open, so what the person does while the push runs lands in
+ *     the projects kept. A project or recording the merge took away is left
+ *     for {@link refreshViewAfterSync} to handle when the cycle ends.
  *
  * @type {import('../shared/sync-types.js').LiveState}
  */
@@ -349,6 +354,22 @@ const liveState = {
       ids.add(activeRecording.recording_id);
     }
     return ids;
+  },
+  readLocal() {
+    return sessionState.projects;
+  },
+  adopt(projects) {
+    sessionState.projects = projects;
+    const project = activeProject
+      ? projects.find((p) => p.project_id === activeProject.project_id)
+      : null;
+    if (!project) return;
+    activeProject = project;
+    const recording = activeRecording ? findRecording(project, activeRecording.recording_id) : null;
+    if (recording && recording !== activeRecording) {
+      activeRecording = recording;
+      activeSteps = resolveActiveSteps(recording);
+    }
   },
 };
 
@@ -446,12 +467,6 @@ function startAutoSyncHost() {
     serverUrl: syncSettings.serverUrl,
     apiKey: syncSettings.apiKey,
     getProjects: () => sessionState.projects,
-    setProjects: async (mergedProjects) => {
-      sessionState.projects = mergedProjects;
-      await saveState();
-      // What a sync that ends does to the view, on a background cycle too.
-      await refreshViewAfterSync();
-    },
     getSchema: () => adapter.loadSchema(),
     getValidator: () => adapter.loadValidator(),
     store: syncStore,
@@ -462,8 +477,9 @@ function startAutoSyncHost() {
       autoSyncDataHook = notify;
     },
     onCycleComplete: async () => {
-      // Re-render so background-recorded Review/Conflict indicators surface when
-      // the window is shown. Cheap and idempotent.
+      // What a sync that ends does to the view, on a background cycle too; it
+      // also re-renders so background-recorded Review/Conflict indicators
+      // surface when the window is shown. Cheap and idempotent.
       await refreshViewAfterSync();
       updateSyncButton();
       updateAutoSyncControls();
@@ -476,10 +492,9 @@ function startAutoSyncHost() {
     },
   });
 
+  // start() registers the scheduler-bound notify through onDataEvent above, so
+  // autoSyncDataHook is set by the time start() returns.
   autoSyncHost.start();
-  autoSyncDataHook = null; // populated synchronously by start() via onDataEvent
-  // start() calls wire(notify) → onDataEvent(notify) above, so autoSyncDataHook
-  // is set by the time start() returns; guard re-read in case wiring changes.
   setBackgroundKeepAlive(true);
   updateSyncButton();
   updateAutoSyncControls();
@@ -1915,7 +1930,9 @@ async function handleSync() {
     const schema = await adapter.loadSchema();
     const validator = await adapter.loadValidator();
 
-    const { result, projects: mergedProjects } = await sync(
+    // The merge reaches `sessionState.projects` through `liveState.adopt` in
+    // the cycle's reconcile step, and is written with the sync state there.
+    const { result } = await sync(
       syncSettings.serverUrl,
       syncSettings.apiKey,
       sessionState.projects,
@@ -1924,10 +1941,6 @@ async function handleSync() {
       syncStore,
       liveState,
     );
-
-    // Persist merged projects via saveState()
-    sessionState.projects = mergedProjects;
-    await saveState();
 
     // Show summary
     showSyncSummary(result);

@@ -1787,8 +1787,38 @@ export async function sync(serverUrl, apiKey, localProjects, schema, validator, 
     // before this cycle. The merged-projects list is also
     // discarded — the caller is handed back the unchanged `localProjects`, so
     // no partial merge is ever written to local storage either.
+    // The reconcile step (SP-6). A host that runs other work on its model
+    // between awaits holds it off for the step's length (`holdStep`); from the
+    // store read to the start of the persist nothing awaits but the read
+    // itself, so no action of the person comes between the read of the local
+    // work and the adoption of the merge.
+    const releaseStep = liveState?.holdStep ? await liveState.holdStep() : null;
+    let adopted = false;
     try {
       const state = await loadSyncState(store);
+      // The local work and the live-work state as they stand now.
+      if (liveState?.readLocal) localProjects = liveState.readLocal();
+      if (liveState) {
+        const stepGate = evaluatePreflightGate(liveState);
+        if (stepGate.halted) {
+          return {
+            result: {
+              pushed: [],
+              pulled: [],
+              errors: allErrors,
+              mismatched: allMismatched,
+              review: [],
+              conflicts: [],
+              autoAppliedUpdates: [],
+              autoAppliedDeletions: [],
+              halted: true,
+              haltReason: stepGate.haltReason,
+            },
+            projects: localProjects,
+          };
+        }
+        lockedRecordingIds = stepGate.lockedRecordingIds;
+      }
       // 3a. Snapshot retention — keep every accepted incoming version
       // recoverable before any reconciliation touches the merged list.
       retainSnapshots(state, pullResult.projects);
@@ -1839,11 +1869,14 @@ export async function sync(serverUrl, apiKey, localProjects, schema, validator, 
         // A project the server deleted that this cycle keeps here, or one the
         // pull did not read: neither is pushed this cycle.
         if (heldBack.has(project.project_id) || unread.has(project.project_id)) continue;
-        assemblyByProjectId.set(project.project_id, {
-          projectMeta: assembly.projectMeta,
-          recordings: assembly.recordings,
-        });
-        projectsToPush.push(project);
+        // Each payload is fixed here (SP-13): a copy, so what the person
+        // changes in the adopted projects while the push runs is not sent,
+        // and the version kept below is the version sent.
+        assemblyByProjectId.set(
+          project.project_id,
+          deepCopy({ projectMeta: assembly.projectMeta, recordings: assembly.recordings }),
+        );
+        projectsToPush.push(deepCopy(project));
         // Keep the version sent of each unit at its version here other than
         // its baseline entry (`toKeep`), so that before a pull confirms it,
         // an edit here is read as local work and a recording deleted here as
@@ -1855,11 +1888,20 @@ export async function sync(serverUrl, apiKey, localProjects, schema, validator, 
       // 3d. Persist ONLY on success. Reached only when detection and assembly
       // completed without a throw, so the store transitions atomically from
       // its prior state to the fully-reconciled state, never a partial write.
+      // The host takes the merge in first, still inside the step, so a store
+      // that writes the host's projects with the sync state writes the
+      // projects of this step. A persist that fails puts the projects read
+      // back in place (below).
+      if (liveState?.adopt) {
+        liveState.adopt(mergedProjects);
+        adopted = true;
+      }
       await saveSyncState(store, state);
     } catch {
       // Abort/block: return halted with ALL durable state preserved (the store
       // was never written) and the local projects unchanged (no partial merge).
       // Reconcile runs before push, so nothing has been pushed yet.
+      if (adopted) liveState.adopt(localProjects);
       return {
         result: {
           pushed: [],
@@ -1875,6 +1917,8 @@ export async function sync(serverUrl, apiKey, localProjects, schema, validator, 
         },
         projects: localProjects,
       };
+    } finally {
+      releaseStep?.();
     }
   } else {
     // Legacy server-wins merge (no durable store available): same project_id

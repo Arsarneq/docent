@@ -51,6 +51,14 @@ async function _readSecret(stored) {
 
 // ─── Adapter ──────────────────────────────────────────────────────────────────
 
+// The port a side panel reports the recording its view shows on: the
+// recordings a sync locks (sync protocol SP-7). The panel's end is
+// `showPanelView`, the service worker's `watchPanelViews`.
+const PANEL_PORT = 'docent-panel';
+
+// The panel's port and the view it last carried (showPanelView).
+const panelView = { port: null, recordingId: null };
+
 /** @type {import('../shared/views/adapter.js').PlatformAdapter} */
 const chromeAdapter = {
   // ── Message passing ───────────────────────────────────────────────────────
@@ -282,16 +290,62 @@ const chromeAdapter = {
 
   /**
    * Subscribe to the notice the service worker sends every open panel once a
-   * background sync cycle has taken its merged projects in (extension runtime,
-   * the panel-worker surface). The callback takes no arguments; the listener
-   * returns nothing, so no reply channel stays open.
+   * sync cycle it ran has ended (extension runtime, the panel-worker surface).
+   * The callback takes the id of the cycle when a panel's SYNC_RUN gave one,
+   * else null; the listener returns nothing, so no reply channel stays open.
    *
-   * @param {() => void} callback
+   * @param {(cycle: string | null) => void} callback
    */
   onBackgroundSyncEnd(callback) {
     chrome.runtime.onMessage.addListener((message) => {
-      if (message?.type === 'SYNC_CYCLE_ENDED') callback();
+      if (message?.type === 'SYNC_CYCLE_ENDED') callback(message.cycle ?? null);
     });
+  },
+
+  /**
+   * Tell the service worker the recording this panel's view shows, or null
+   * when it shows none: the recordings a sync locks (sync protocol SP-7). The
+   * panel holds a `docent-panel` port open for it; the worker drops the view
+   * when the port disconnects, so a port the worker's restart closed is opened
+   * again with the view it last carried.
+   *
+   * @param {string | null} recordingId
+   */
+  showPanelView(recordingId) {
+    panelView.recordingId = recordingId;
+    if (!panelView.port) {
+      try {
+        panelView.port = chrome.runtime.connect({ name: PANEL_PORT });
+      } catch {
+        return; // the extension's context is gone: nothing to tell
+      }
+      panelView.port.onDisconnect.addListener(() => {
+        panelView.port = null;
+        chromeAdapter.showPanelView(panelView.recordingId);
+      });
+    }
+    panelView.port.postMessage({ type: 'PANEL_VIEW', recording_id: recordingId });
+  },
+
+  /**
+   * The service worker's end of the panels' port (see showPanelView): hold the
+   * recording each connected panel's view shows, and drop it when the panel's
+   * port disconnects. Called once, by the worker.
+   *
+   * @returns {() => Set<string>} the recordings the open panels' views show now
+   */
+  watchPanelViews() {
+    const views = new Map();
+    chrome.runtime.onConnect.addListener((port) => {
+      if (port.name !== PANEL_PORT) return;
+      views.set(port, null);
+      port.onMessage.addListener((message) => {
+        if (message?.type !== 'PANEL_VIEW') return;
+        views.set(port, typeof message.recording_id === 'string' ? message.recording_id : null);
+      });
+      port.onDisconnect.addListener(() => views.delete(port));
+    });
+    return () => new Set([...views.values()].filter(Boolean));
   },
 
   // ── Pending action count ──────────────────────────────────────────────────

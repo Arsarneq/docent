@@ -431,7 +431,9 @@ async function syncedProject(page, autoAccept) {
 test.describe('Desktop Panel — A sync that ends looks up again what the view shows', () => {
   const deleteP = (stored) => stored.clear();
 
-  test('regression_879_sync_end_leaves_a_recording_whose_project_it_removed', async ({ page }) => {
+  // A capture started while the pull runs halts the cycle in its reconcile
+  // step (sync protocol SP-7), so the sync removes nothing from under it.
+  test('regression_879_a_capture_started_while_the_pull_runs_halts_the_cycle', async ({ page }) => {
     const syncServer = await syncedProject(page, ['deletions']);
     await syncServer.edit(deleteP);
     let stops;
@@ -442,32 +444,34 @@ test.describe('Desktop Panel — A sync that ends looks up again what the view s
       stops = (await invokesOf(page, 'stop_capture')).length;
     });
 
-    await expect(page.locator('#view-projects')).toBeVisible();
-    expect(messages.some((m) => /"P" .*removed/.test(m))).toBe(true);
-    expect(await invokesOf(page, 'stop_capture')).toHaveLength(stops + 1);
-    await expect(page.locator('#project-list li', { hasText: 'P' })).toHaveCount(0);
+    await expect(page.locator('#view-recording')).toBeVisible();
+    expect(messages).toContain(
+      "Sync paused while you're recording. Stop capture, then sync again.",
+    );
+    expect(await invokesOf(page, 'stop_capture')).toHaveLength(stops);
+    await expect(page.locator('#recording-badge')).toContainText('Recording');
+    expect(await savedNarrations(page, 'P', 'R')).toEqual(['a1']);
   });
 
-  test('regression_879_sync_end_leaves_a_recording_it_removed_for_its_project', async ({
-    page,
-  }) => {
+  // A recording opened while the pull runs is locked in the reconcile step
+  // (sync protocol SP-7): the sync leaves it open and as it is, and the next
+  // sync, once it is closed, applies the server's deletion.
+  test('regression_879_a_recording_opened_while_the_pull_runs_is_not_removed', async ({ page }) => {
     const syncServer = await syncedProject(page, ['deletions']);
     // Another client deleted R and kept P.
     await syncServer.edit((stored) => {
       for (const payload of stored.values()) payload.recordings = [];
     });
-    let stops;
-    const messages = await syncServer.syncWhile(async () => {
-      await openFromList(page, 'P', 'R');
-      await page.click('#btn-toggle-recording');
-      await expect(page.locator('#recording-badge')).toContainText('Recording');
-      stops = (await invokesOf(page, 'stop_capture')).length;
-    });
+    const messages = await syncServer.syncWhile(() => openFromList(page, 'P', 'R'));
 
-    await expect(page.locator('#view-project')).toBeVisible();
-    expect(messages).toContain('Recording "R" was removed by the sync.');
-    expect(await invokesOf(page, 'stop_capture')).toHaveLength(stops + 1);
-    await expect(page.locator('#recording-list li', { hasText: 'R' })).toHaveCount(0);
+    await expect(page.locator('#view-recording')).toBeVisible();
+    expect(messages.filter((m) => /removed by the sync/.test(m))).toEqual([]);
+    expect(await savedNarrations(page, 'P', 'R')).toEqual(['a1']);
+
+    await page.click('#bc-projects');
+    await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 5000 });
+    await syncServer.sync();
+    await expect.poll(() => savedNarrations(page, 'P', 'R')).toBeNull();
   });
 
   test('regression_879_sync_end_closes_an_open_resolution_item_whose_project_it_removed', async ({
@@ -557,22 +561,24 @@ test.describe('Desktop Panel — A sync that ends looks up again what the view s
     }
   };
 
-  test('regression_879_sync_end_records_into_the_recording_it_replaced', async ({ page }) => {
+  // A recording opened while the pull runs is locked in the reconcile step
+  // (sync protocol SP-7): the server's update waits for the next sync, and
+  // the person records into the recording they have open.
+  test('regression_879_a_recording_opened_while_the_pull_runs_is_not_replaced', async ({
+    page,
+  }) => {
     const syncServer = await syncedProject(page, ['updates']);
     await syncServer.edit(appendServerStep);
     await syncServer.syncWhile(() => openFromList(page, 'P', 'R'));
 
     await expect(page.locator('#view-recording')).toBeVisible();
-    await expect(page.locator('.step-item')).toHaveCount(2);
+    await expect(page.locator('.step-item')).toHaveCount(1);
     await commitStep(page, 'after the sync');
-    await expect
-      .poll(() => savedNarrations(page, 'P', 'R'))
-      .toEqual(['a1', 'from the server', 'after the sync']);
+    await expect.poll(() => savedNarrations(page, 'P', 'R')).toEqual(['a1', 'after the sync']);
   });
 
-  test('regression_879_sync_end_redraws_the_recording_it_replaced_under_another_view', async ({
-    page,
-  }) => {
+  // The lock is the recording the panel has open, under another view too.
+  test('regression_879_a_recording_open_under_another_view_is_not_replaced', async ({ page }) => {
     const syncServer = await syncedProject(page, ['updates']);
     await syncServer.edit(appendServerStep);
     await syncServer.syncWhile(async () => {
@@ -583,8 +589,8 @@ test.describe('Desktop Panel — A sync that ends looks up again what the view s
 
     await page.click('#btn-history-back');
     await expect(page.locator('#view-recording')).toBeVisible();
-    await expect(page.locator('.step-item')).toHaveCount(2);
-    await expect(page.locator('#step-list')).toContainText('from the server');
+    await expect(page.locator('.step-item')).toHaveCount(1);
+    expect(await savedNarrations(page, 'P', 'R')).toEqual(['a1']);
   });
 });
 
@@ -734,6 +740,8 @@ test.describe('Desktop Panel — Work done while a sync runs is kept', () => {
 
     await expect.poll(() => savedNarrations(page, 'P', 'R')).toEqual(['a1', 'from the server']);
     // The next sync does not send the version from before the decision.
+    await page.click('#bc-projects');
+    await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 5000 });
     await syncServer.sync();
     const pushed = await page.evaluate(() =>
       [...window.__syncServer.stored.values()]
@@ -741,6 +749,39 @@ test.describe('Desktop Panel — Work done while a sync runs is kept', () => {
         .recordings[0].steps.map((s) => s.narration),
     );
     expect(pushed).toEqual(['a1', 'from the server']);
+  });
+});
+
+// Regression: #945 — the panel cleared the data-event hook the Auto-Sync host
+// had just registered, so a local data change never started a cycle and only
+// the minute backstop did.
+test.describe('Desktop Panel — Auto-Sync starts a cycle on a data change', () => {
+  test('regression_945_a_project_made_here_starts_a_cycle_that_pushes_it', async ({ page }) => {
+    await syncedProject(page, []);
+    page.on('dialog', (d) => d.accept());
+    // A clock the test moves, so the backstop's minute never passes on its own
+    // and the cooldown since the last cycle can be ended at once.
+    await page.clock.install();
+    await page.clock.resume();
+    await page.click('#btn-settings');
+    await page.waitForSelector('#view-settings:not(.hidden)', { timeout: 5000 });
+    await page.click('#btn-test-connection');
+    await expect(page.locator('#settings-connection-status')).toContainText('Connection OK');
+    await page.locator('#toggle-auto-sync').check();
+    await expect(page.locator('#settings-auto-sync-status')).toBeVisible();
+    await page.click('#btn-settings-back');
+    await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 5000 });
+    await page.clock.fastForward(6_000);
+
+    await createProject(page, 'L');
+
+    await expect
+      .poll(
+        () =>
+          page.evaluate(() => [...window.__syncServer.stored.values()].map((p) => p.project.name)),
+        { timeout: 10000 },
+      )
+      .toContain('L');
   });
 });
 

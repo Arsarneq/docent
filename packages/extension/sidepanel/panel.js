@@ -25,10 +25,8 @@ import {
 } from './send-gate.js';
 import { createDispatchCooldown } from '../shared/dispatch-cooldown.js';
 import { checkImportFile, importFailureMessage } from '../shared/lib/validate-import.js';
-import { sync } from '../shared/sync-client.js';
-import { loadSyncState, saveSyncState, getSettings, setSettings } from '../shared/sync-store.js';
+import { loadSyncState, getSettings } from '../shared/sync-store.js';
 import { testConnection, settingsFingerprint } from '../shared/connection-test.js';
-import { acceptReview, declineReview, resolveConflict } from '../shared/conflict-resolution.js';
 import {
   deriveIndicators,
   getProjectRowIndicators,
@@ -36,7 +34,6 @@ import {
   renderIndicatorBadge,
   renderProjectRowBadge,
   renderWorkflow,
-  buildResolvedState,
   syncRemovedNotice,
   syncSettledNotice,
   UI_ACTIONS,
@@ -236,13 +233,12 @@ let syncState = null;
 // The unitRef whose resolution workflow is currently open, or null when none.
 let workflowUnitRef = null;
 
-// The SyncStore seam: a raw { load, save } pair over the
-// chrome.storage.local blob. The shared `loadSyncState`/`saveSyncState` helpers
-// (and `sync()` itself) normalize whatever `load()` returns into the full
-// SyncState shape, so this only moves the raw value in and out of storage.
+// The SyncStore seam, read only here: the service worker is the one writer of
+// the sync state (extension runtime), and the panel asks it by message to run a
+// sync, take a decision or change a sync setting. The shared `loadSyncState`
+// normalizes whatever `load()` returns into the full SyncState shape.
 const adapterSyncStore = {
   load: () => adapter.loadSyncState(),
-  save: (state) => adapter.saveSyncState(state),
 };
 let recordingMode = 'narration'; // 'narration' or 'simple'
 
@@ -402,6 +398,8 @@ function showView(viewKey) {
   if (['projects', 'newProject', 'project', 'newRecording'].includes(viewKey)) {
     activeRecording = null;
   }
+  // The recording this view shows, the one a sync locks (sync protocol SP-7).
+  adapter.showPanelView(activeRecording?.recording_id ?? null);
   updateBreadcrumb(viewKey);
 }
 
@@ -1492,9 +1490,7 @@ let connectionTestInFlight = false;
  * @returns {Promise<void>}
  */
 async function persistSettings(patch) {
-  const state = await loadSyncState(adapterSyncStore);
-  setSettings(state, patch);
-  await saveSyncState(adapterSyncStore, state);
+  accepted(await send({ type: 'SYNC_SETTINGS_SET', patch }));
   syncState = await loadSyncState(adapterSyncStore);
 }
 
@@ -1727,7 +1723,11 @@ adapter.onSyncStateChange(async () => {
 // panel shows, as after a sync it ran itself. A sync of its own in flight does
 // that when it ends. Notices are taken one at a time.
 let backgroundSyncEnd = Promise.resolve();
-adapter.onBackgroundSyncEnd(() => {
+// The cycles this panel asked for: their notice is not taken, as the panel
+// looks again when its own SYNC_RUN is answered.
+const ownCycles = new Set();
+adapter.onBackgroundSyncEnd((cycle) => {
+  if (cycle && ownCycles.delete(cycle)) return;
   backgroundSyncEnd = backgroundSyncEnd
     .then(async () => {
       if (isSyncing) return;
@@ -1747,56 +1747,13 @@ async function handleSync() {
   btnSync.textContent = 'Syncing…';
 
   try {
-    // Get all local projects from the service worker
-    const { projects: localProjects } = accepted(await send({ type: 'PROJECTS_GET_ALL' }));
-
-    // Schema (for the push-side docent_format stamp) and the generated
-    // validator (applied to each pulled payload) — both from the adapter, where
-    // the composed schema is the single source of truth.
-    const schema = await adapter.loadSchema();
-    const validator = await adapter.loadValidator();
-
-    // SyncStore — durable conflict-handling state backed by
-    // chrome.storage.local. `sync()` normalizes whatever `load()` returns into
-    // the full SyncState shape internally, so the raw adapter store is passed
-    // straight through.
-    const store = adapterSyncStore;
-
-    // LiveState — synchronous live-work signals. The service worker
-    // owns `recording` / `activeRecordingId` / `pendingCount` in
-    // chrome.storage.local; snapshot them once so the gate is a hard block over
-    // a consistent view:
-    //   • isCaptureActive()             ← the `recording` flag
-    //   • getLockedRecordingIds()       ← the open recording (`activeRecordingId`)
-    //                                     is the Locked_Recording
-    //   • recordingsWithPendingActions()← when pendingCount > 0 those uncommitted
-    //                                     actions belong to the open recording
-    const live = await adapter.loadLiveState();
-    const lockedRecordingIds = live.activeRecordingId
-      ? new Set([live.activeRecordingId])
-      : new Set();
-    const pendingRecordingIds =
-      live.pendingCount > 0 && live.activeRecordingId
-        ? new Set([live.activeRecordingId])
-        : new Set();
-    const liveState = {
-      isCaptureActive: () => live.recording === true,
-      getLockedRecordingIds: () => lockedRecordingIds,
-      recordingsWithPendingActions: () => pendingRecordingIds,
-    };
-
-    const { result, projects: mergedProjects } = await sync(
-      syncSettings.serverUrl,
-      syncSettings.apiKey,
-      localProjects,
-      schema,
-      validator,
-      store,
-      liveState,
-    );
-
-    // Persist merged projects back to the service worker
-    accepted(await send({ type: 'PROJECTS_SET', projects: mergedProjects }));
+    // The service worker runs the cycle, the one every sync runs: it reads the
+    // projects, the live-work state and the sync state as they stand in the
+    // cycle's reconcile step, and takes the merge in there (sync protocol
+    // SP-6). The id marks the notice of this cycle's end as this panel's own.
+    const cycle = crypto.randomUUID();
+    ownCycles.add(cycle);
+    const { result } = accepted(await send({ type: 'SYNC_RUN', cycle }));
 
     // Refresh the cached conflict-handling state so the indicators and the
     // resolution workflow reflect what the cycle just recorded.
@@ -1979,10 +1936,8 @@ function openWorkflow(unitRef, requestedKind) {
  */
 function wireWorkflowActions() {
   const handlers = {
-    [UI_ACTIONS.ACCEPT_REVIEW]: (ref) =>
-      runResolution((projects) => acceptReview(syncState, projects, ref)),
-    [UI_ACTIONS.DECLINE_REVIEW]: (ref) =>
-      runResolution((projects) => declineReview(syncState, projects, ref)),
+    [UI_ACTIONS.ACCEPT_REVIEW]: (ref) => runResolution({ action: 'accept', unitRef: ref }),
+    [UI_ACTIONS.DECLINE_REVIEW]: (ref) => runResolution({ action: 'decline', unitRef: ref }),
     [UI_ACTIONS.RESOLVE_KEEP_LOCAL]: (ref) => resolveConflictSide(ref, 'local'),
     [UI_ACTIONS.RESOLVE_KEEP_INCOMING]: (ref) => resolveConflictSide(ref, 'incoming'),
   };
@@ -2003,38 +1958,30 @@ function wireWorkflowActions() {
  * @param {'local'|'incoming'} side
  */
 function resolveConflictSide(unitRef, side) {
-  const item = syncState?.conflicts?.[unitRef];
-  if (!item) {
+  if (!syncState?.conflicts?.[unitRef]) {
     refreshSyncViews();
     return;
   }
-  const resolvedState = buildResolvedState(item, side);
-  runResolution((projects) => resolveConflict(syncState, projects, unitRef, resolvedState));
+  runResolution({ action: 'resolve', unitRef, side });
 }
 
 /**
- * Apply a resolution action against the current local projects, persist the
- * mutated SyncState, and re-render. The resolution helpers mutate `syncState`
- * in place and return the updated projects; persistence of the state blob is the
- * panel's responsibility. On failure the helpers leave the
- * state untouched, so nothing is persisted and the item stays pending.
+ * Ask the service worker to take a decision on a review or conflict, refresh
+ * the cached sync state, and re-render. The worker applies the shared
+ * resolution function to its projects and writes the sync state, as the one
+ * writer of both. A decision it could not apply (the item is gone or needs the
+ * other interface) leaves the item, and the workflow is redrawn.
  *
- * @param {(projects: object[]) => import('../shared/conflict-resolution.js').ResolutionResult} apply
+ * @param {{ action: 'accept'|'decline'|'resolve', unitRef: string, side?: 'local'|'incoming' }} decision
  */
-async function runResolution(apply) {
+async function runResolution(decision) {
   try {
-    const { projects: localProjects } = accepted(await send({ type: 'PROJECTS_GET_ALL' }));
-    const result = apply(localProjects);
-    if (!result.ok) {
-      // A failed/abandoned resolution retains the item. Re-render so any
-      // wrong-interface redirect or empty state is surfaced.
-      openWorkflow(result.item?.unitRef ?? workflowUnitRef, result.kind ?? undefined);
+    const response = accepted(await send({ type: 'SYNC_DECIDE', ...decision }));
+    syncState = await loadSyncState(adapterSyncStore);
+    if (!response.applied) {
+      openWorkflow(response.unitRef ?? workflowUnitRef, response.kind ?? undefined);
       return;
     }
-    // Persist the adopted local projects and the mutated conflict-handling state.
-    accepted(await send({ type: 'PROJECTS_SET', projects: result.projects }));
-    await saveSyncState(adapterSyncStore, syncState);
-    syncState = await loadSyncState(adapterSyncStore);
     workflowUnitRef = null;
     await refreshSyncViews();
   } catch (err) {

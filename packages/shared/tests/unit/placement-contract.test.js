@@ -12,10 +12,12 @@
  *      functions.
  *
  *   2. PANEL IMPORTS — both platform panels (extension + desktop) import
- *      the shared `sync()`, the shared workflow module (sync-conflict-ui), and
- *      the shared resolution functions (conflict-resolution), so neither panel
- *      forks its own conflict-handling logic. Asserted by reading the panel
- *      source files (NOT executing them — they need a DOM / chrome / Tauri).
+ *      the shared workflow module (sync-conflict-ui), and the file that runs
+ *      each platform's sync cycles and decisions (the desktop panel, the
+ *      extension's service worker) imports the shared `sync()` and the shared
+ *      resolution functions (conflict-resolution), so neither platform forks
+ *      its own conflict-handling logic. Asserted by reading the source files
+ *      (NOT executing them — they need a DOM / chrome / Tauri).
  *
  *   3. PROTOCOL CONTRACT — `sync()` talks to the opaque server
  *      using ONLY the existing endpoints (`GET`/`PUT /projects` and
@@ -73,6 +75,9 @@ import { escapeForRegExp } from '../../../../scripts/check-test-inventory.js';
 const SHARED_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../');
 const EXTENSION_PANEL = path.resolve(SHARED_DIR, '../extension/sidepanel/panel.js');
 const DESKTOP_PANEL = path.resolve(SHARED_DIR, '../desktop/src/panel.js');
+// The extension's service worker runs every sync cycle and every decision on a
+// review or conflict, as the one writer of the sync state (extension runtime).
+const EXTENSION_WORKER = path.resolve(SHARED_DIR, '../extension/background/service-worker.js');
 
 // ─── (1) PLACEMENT — modules live in packages/shared ───────────
 
@@ -144,21 +149,23 @@ function importClauseFor(source, moduleSuffix) {
 
 describe('Panel imports: both panels use the shared sync() + workflow + resolution', () => {
   const panels = [
-    ['extension', EXTENSION_PANEL],
-    ['desktop', DESKTOP_PANEL],
+    ['extension', EXTENSION_PANEL, EXTENSION_WORKER],
+    ['desktop', DESKTOP_PANEL, DESKTOP_PANEL],
   ];
 
-  for (const [name, panelPath] of panels) {
+  for (const [name, panelPath, syncHostPath] of panels) {
     describe(`${name} panel`, () => {
       let source;
+      let hostSource;
 
       it('panel source file exists', () => {
         assert.ok(existsSync(panelPath), `${name} panel should exist at ${panelPath}`);
         source = readFileSync(panelPath, 'utf8');
+        hostSource = readFileSync(syncHostPath, 'utf8');
       });
 
       it('imports sync() from the shared sync-client', () => {
-        const clause = importClauseFor(source, 'sync-client.js');
+        const clause = importClauseFor(hostSource, 'sync-client.js');
         assert.ok(clause, `${name} panel should import from sync-client.js`);
         assert.match(clause, /\bsync\b/, `${name} panel should import the shared sync()`);
       });
@@ -179,7 +186,7 @@ describe('Panel imports: both panels use the shared sync() + workflow + resoluti
       });
 
       it('imports the shared resolution functions (conflict-resolution)', () => {
-        const clause = importClauseFor(source, 'conflict-resolution.js');
+        const clause = importClauseFor(hostSource, 'conflict-resolution.js');
         assert.ok(clause, `${name} panel should import from conflict-resolution.js`);
         for (const fn of ['acceptReview', 'declineReview', 'resolveConflict']) {
           assert.match(

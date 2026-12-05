@@ -32,6 +32,7 @@ globalThis.chrome = {
   runtime: {
     id: RUNTIME_ID,
     onInstalled: noListener,
+    onConnect: { addListener: () => {} },
     onMessage: listen('message'),
     getURL: (p) => p,
     sendMessage: async () => ({}),
