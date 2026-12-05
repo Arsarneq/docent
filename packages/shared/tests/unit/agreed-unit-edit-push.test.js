@@ -482,7 +482,11 @@ describe('an agreed unit after the user decided it', () => {
     changeOnServer((payload) => {
       payload.recordings[0].name = 'Changed elsewhere';
     });
-    const offered = await cycle(recordingRenamed(first.projects, 'Recording'), store);
+    // Renamed here again, so no pull confirms the project's own name.
+    const offered = await cycle(
+      renamed(recordingRenamed(first.projects, 'Recording'), 'Second name'),
+      store,
+    );
     assert.deepEqual(offered.result.review, [RECORDING_REF]);
     const state = store.getState();
     const declined = declineReview(state, offered.projects, RECORDING_REF);
