@@ -23,10 +23,10 @@
  * Work done while a sync runs (sync-protocol SP-6, SP-19): a step committed, a
  * project created, or an incoming change accepted while a cycle is held is
  * still there when the cycle ends, and the next sync pushes it. The sync lock
- * (SP-7): a recording is locked only while a recording view in some open panel
- * shows it, so one left for the list is offered for review, while one another
- * panel still shows stays locked. A recording left holding uncommitted
- * actions is locked while it holds them, shown or not: a sync runs around it,
+ * (SP-7): a recording is locked while a recording view in some open panel
+ * shows it, so one left for the list with no uncommitted actions is offered
+ * for review, while one another panel still shows stays locked. A recording
+ * left holding uncommitted actions is locked while it holds them, shown or not: a sync runs around it,
  * with nothing said about them, and offers its change once the actions are
  * gone.
  *
