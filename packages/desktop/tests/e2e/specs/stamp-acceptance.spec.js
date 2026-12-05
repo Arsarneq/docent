@@ -15,14 +15,22 @@
  * extension's suite on a copy at a newer version, and in the shared unit suite.
  *
  * The import types the file's path into the app's own open dialog, through the
- * input driver; the app does not record its own windows.
+ * input driver; the app does not record its own windows. The panel's alerts
+ * are the app's native message boxes, outside the page: each is read as a
+ * person reads it and closed with Enter.
  */
 
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { test, expect, importProject, savedProjectNames } from '../helpers/desktop.js';
+import {
+  test,
+  expect,
+  answerMessageBox,
+  importProject,
+  savedProjectNames,
+} from '../helpers/desktop.js';
 import { startReferenceServer } from '../../../../extension/tests/e2e/helpers/reference-server.js';
 import { uuidv7 } from '../../../shared/lib/uuid-v7.js';
 
@@ -62,16 +70,6 @@ function restamped(frozen, name, stamp) {
   return copy;
 }
 
-/** The panel's alerts, collected and accepted. */
-function collectDialogs(page) {
-  const dialogs = [];
-  page.on('dialog', (d) => {
-    dialogs.push(d.message());
-    d.accept();
-  });
-  return dialogs;
-}
-
 let files;
 test.beforeEach(() => {
   files = mkdtempSync(join(tmpdir(), 'docent-e2e-import-'));
@@ -89,14 +87,12 @@ async function importData(app, data) {
 
 test.describe('stamp acceptance: import', () => {
   test('a file of its own version imports', async ({ app }) => {
-    const dialogs = collectDialogs(app.panel);
     await importData(app, OWN_FILE());
 
     await expect(
       app.panel.locator('#view-projects li', { hasText: FROZEN_DESKTOP.project.name }),
     ).toHaveCount(1);
     await expect.poll(() => savedProjectNames(app)).toEqual([FROZEN_DESKTOP.project.name]);
-    expect(dialogs).toEqual([]);
   });
 
   /** Each file the stamp rule refuses, with the reason its message must carry. */
@@ -122,11 +118,9 @@ test.describe('stamp acceptance: import', () => {
 
   for (const { what, data, reason } of REFUSED) {
     test(`a file of ${what} is refused with its reason and nothing is saved`, async ({ app }) => {
-      const dialogs = collectDialogs(app.panel);
       await importData(app, data());
 
-      await expect.poll(() => dialogs.length, { timeout: 15_000 }).toBe(1);
-      expect(dialogs[0]).toBe(`${HEADLINE}${reason}`);
+      expect(answerMessageBox()).toBe(`${HEADLINE}${reason}`);
       await expect(app.panel.locator('#view-projects li', { hasText: 'Refused' })).toHaveCount(0);
       expect(savedProjectNames(app)).toEqual([]);
     });
@@ -135,11 +129,9 @@ test.describe('stamp acceptance: import', () => {
   test("the extension's frozen export is refused as the other platform's and nothing is saved", async ({
     app,
   }) => {
-    const dialogs = collectDialogs(app.panel);
     await importData(app, FROZEN_EXTENSION);
 
-    await expect.poll(() => dialogs.length, { timeout: 15_000 }).toBe(1);
-    expect(dialogs[0]).toBe(
+    expect(answerMessageBox()).toBe(
       `${HEADLINE}It was made by the Docent Chrome extension, not the Docent desktop app for Windows; open it there.`,
     );
     expect(savedProjectNames(app)).toEqual([]);
@@ -169,7 +161,6 @@ test.describe('stamp acceptance: the sync pull', () => {
     app,
   }) => {
     const { panel } = app;
-    const dialogs = collectDialogs(panel);
     const HIGHER = `${MAJOR}.${MINOR + 1}.0`;
     const LOWER_MAJOR = `${MAJOR - 1}.9.0`;
     const seed = await fetch(`${server.baseUrl}/__debug/seed`, {
@@ -192,12 +183,11 @@ test.describe('stamp acceptance: the sync pull', () => {
     await panel.waitForSelector('#view-projects:not(.hidden)');
 
     await panel.click('#btn-sync');
-    await expect(panel.locator('#btn-sync')).toHaveText('Sync', { timeout: 30_000 });
-    await expect.poll(() => dialogs.length).toBeGreaterThan(0);
+    const summary = answerMessageBox({ timeoutMs: 30_000 });
+    await expect(panel.locator('#btn-sync')).toHaveText('Sync');
 
     await expect(panel.locator('#view-projects li', { hasText: 'Own' })).toHaveCount(1);
     await expect.poll(() => savedProjectNames(app)).toEqual(['Own']);
-    const summary = dialogs.at(-1);
     expect(summary).toMatch(/Pulled 1 project/);
     expect(summary).toMatch(/Skipped 2 incompatible projects/);
     expect(summary).toContain(

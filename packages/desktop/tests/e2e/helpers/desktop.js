@@ -280,6 +280,44 @@ export async function importProject(app, file) {
   sendInput([{ window: { process: `${APP_PROCESS}.exe` } }, { chars: file }, { key: 'enter' }]);
 }
 
+/** The title of the app's window, which its message boxes carry too. */
+const APP_TITLE = 'Docent Desktop';
+
+/**
+ * Waits for the app's next message box (the panel's alert(), which the app
+ * shows as a native box outside the page), returns its text as a person reads
+ * it, and closes it with Enter, as a person would.
+ */
+export function answerMessageBox({ timeoutMs = 15_000 } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'docent-message-box-'));
+  const out = join(dir, 'text.json');
+  try {
+    const r = spawnSync(
+      'powershell',
+      [
+        ...POWERSHELL,
+        join(here, 'message-box.ps1'),
+        '-Process',
+        APP_PROCESS,
+        '-Title',
+        APP_TITLE,
+        '-Out',
+        out,
+        '-TimeoutMs',
+        String(timeoutMs),
+      ],
+      { encoding: 'utf8' },
+    );
+    if (r.status !== 0) throw new Error(`message-box.ps1: rc ${r.status}: ${r.stdout}${r.stderr}`);
+    const text = JSON.parse(readFileSync(out, 'utf8')).join('\n').replace(/\r\n/g, '\n');
+    bringToFront(APP_PROCESS, { dialog: true });
+    sendInput([{ window: { process: `${APP_PROCESS}.exe` } }, { key: 'enter' }]);
+    return text;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 /**
  * The names of the projects the app has saved in its data folder, or none
  * where it has saved nothing.
