@@ -604,7 +604,7 @@
         },
         "text": {
           "type": ["string", "null"],
-          "description": "Visible text, truncated to 100 characters (a truncation mark may be appended); the session-format document states each platform's source and whether it marks the cut. Null for sensitive fields (password fields, and fields the shared sensitivity detection recognises) or when empty."
+          "description": "Visible text, truncated to 100 characters (a truncation mark may be appended); the session-format document states each platform's source and whether it marks the cut. Never text a person entered: a field's entered value is the type or select action's value; the session-format document states, per platform, which elements therefore carry null. Null for sensitive fields (password fields, and fields the shared sensitivity detection recognises) or when empty."
         },
         "selector": {
           "type": "string",
