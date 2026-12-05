@@ -109,116 +109,198 @@ async function createProjectAndRecording(panelPage, serviceWorker) {
   await panelPage.waitForTimeout(500);
 }
 
+// The panel's theme is the `data-theme` attribute on the root element; the
+// stylesheet reads it, so setting it is what choosing a theme in Settings does.
+const THEMES = ['light', 'dark'];
+
+async function setTheme(panelPage, theme) {
+  await panelPage.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme);
+}
+
+async function configureEndpoint(panelPage) {
+  await panelPage.click('#btn-settings');
+  await panelPage.waitForSelector('#view-settings:not(.hidden)', { timeout: 5000 });
+  await panelPage.fill('#settings-endpoint-url', 'https://api.test/dispatch');
+  await panelPage.fill('#settings-api-key', 'key');
+  await panelPage.click('#btn-settings-dispatch-save');
+  await panelPage.waitForTimeout(200);
+  await panelPage.click('#btn-settings-back');
+  await panelPage.waitForSelector('#view-projects:not(.hidden)', { timeout: 5000 });
+}
+
 // ─── Tests ────────────────────────────────────────────────────────────────────
 
-test.describe('Accessibility — WCAG 2.1 AA', () => {
-  test('projects list view has no violations', async ({ panelPage }) => {
-    const violations = await runAxe(panelPage);
-    expect(violations, formatViolations(violations)).toHaveLength(0);
+for (const theme of THEMES)
+  test.describe(`Accessibility — WCAG 2.1 AA (${theme} theme)`, () => {
+    test.beforeEach(async ({ panelPage }) => {
+      await setTheme(panelPage, theme);
+    });
+
+    test('projects list view has no violations', async ({ panelPage }) => {
+      const violations = await runAxe(panelPage);
+      expect(violations, formatViolations(violations)).toHaveLength(0);
+    });
+
+    test('new project form has no violations', async ({ panelPage }) => {
+      await panelPage.click('#btn-new-project');
+      await panelPage.waitForSelector('#view-new-project:not(.hidden)', { timeout: 5000 });
+
+      const violations = await runAxe(panelPage);
+      expect(violations, formatViolations(violations)).toHaveLength(0);
+    });
+
+    test('project detail view has no violations', async ({ panelPage }) => {
+      // Create a project to get to the detail view
+      await panelPage.click('#btn-new-project');
+      await panelPage.waitForSelector('#view-new-project:not(.hidden)', { timeout: 5000 });
+      await panelPage.fill('#new-project-name', 'A11y Project');
+      await panelPage.click('#btn-new-project-create');
+      await panelPage.waitForSelector('#view-project:not(.hidden)', { timeout: 5000 });
+
+      const violations = await runAxe(panelPage);
+      expect(violations, formatViolations(violations)).toHaveLength(0);
+    });
+
+    test('new recording form has no violations', async ({ panelPage }) => {
+      await panelPage.click('#btn-new-project');
+      await panelPage.waitForSelector('#view-new-project:not(.hidden)', { timeout: 5000 });
+      await panelPage.fill('#new-project-name', 'A11y');
+      await panelPage.click('#btn-new-project-create');
+      await panelPage.waitForSelector('#view-project:not(.hidden)', { timeout: 5000 });
+      await panelPage.click('#btn-new-recording');
+      await panelPage.waitForSelector('#view-new-recording:not(.hidden)', { timeout: 5000 });
+
+      const violations = await runAxe(panelPage);
+      expect(violations, formatViolations(violations)).toHaveLength(0);
+    });
+
+    test('recording view (narration mode) has no violations', async ({
+      panelPage,
+      serviceWorker,
+    }) => {
+      await createProjectAndRecording(panelPage, serviceWorker);
+
+      const violations = await runAxe(panelPage);
+      expect(violations, formatViolations(violations)).toHaveLength(0);
+    });
+
+    test('recording view (simple mode) has no violations', async ({
+      panelPage,
+      serviceWorker: _serviceWorker,
+    }) => {
+      // Switch to simple mode via settings
+      await panelPage.click('#btn-settings');
+      await panelPage.waitForSelector('#view-settings:not(.hidden)', { timeout: 5000 });
+      const simpleLabel = panelPage
+        .locator('input[name="recording-mode"][value="simple"]')
+        .locator('..');
+      await simpleLabel.scrollIntoViewIfNeeded();
+      await simpleLabel.click();
+      await panelPage.waitForTimeout(200);
+      await panelPage.click('#btn-settings-back');
+      await panelPage.waitForSelector('#view-projects:not(.hidden)', { timeout: 5000 });
+
+      // Create project and recording (without committing a step — simple mode has different flow)
+      await panelPage.click('#btn-new-project');
+      await panelPage.waitForSelector('#view-new-project:not(.hidden)', { timeout: 5000 });
+      await panelPage.fill('#new-project-name', 'A11y Simple');
+      await panelPage.click('#btn-new-project-create');
+      await panelPage.waitForSelector('#view-project:not(.hidden)', { timeout: 5000 });
+      await panelPage.click('#btn-new-recording');
+      await panelPage.waitForSelector('#view-new-recording:not(.hidden)', { timeout: 5000 });
+      await panelPage.fill('#new-recording-name', 'Flow');
+      await panelPage.click('#btn-new-recording-create');
+      await panelPage.waitForSelector('#view-recording:not(.hidden)', { timeout: 5000 });
+
+      const violations = await runAxe(panelPage);
+      expect(violations, formatViolations(violations)).toHaveLength(0);
+    });
+
+    test('step detail view has no violations', async ({ panelPage, serviceWorker }) => {
+      await createProjectAndRecording(panelPage, serviceWorker);
+
+      // Open step detail
+      await panelPage.click('.step-narration');
+      await panelPage.waitForSelector('#view-step-detail:not(.hidden)', { timeout: 5000 });
+
+      const violations = await runAxe(panelPage);
+      expect(violations, formatViolations(violations)).toHaveLength(0);
+    });
+
+    test('settings view has no violations', async ({ panelPage }) => {
+      await panelPage.click('#btn-settings');
+      await panelPage.waitForSelector('#view-settings:not(.hidden)', { timeout: 5000 });
+
+      const violations = await runAxe(panelPage);
+      expect(violations, formatViolations(violations)).toHaveLength(0);
+    });
+
+    test('step history view has no violations', async ({ panelPage, serviceWorker }) => {
+      await createProjectAndRecording(panelPage, serviceWorker);
+
+      // Open history
+      await panelPage.locator('[data-action="history"]').first().click();
+      await panelPage.waitForSelector('#view-history:not(.hidden)', { timeout: 5000 });
+
+      const violations = await runAxe(panelPage);
+      expect(violations, formatViolations(violations)).toHaveLength(0);
+    });
+
+    test('recording selector view has no violations', async ({ panelPage, serviceWorker }) => {
+      await configureEndpoint(panelPage);
+      await createProjectAndRecording(panelPage, serviceWorker);
+      await panelPage.click('#bc-project');
+      await panelPage.waitForSelector('#view-project:not(.hidden)', { timeout: 5000 });
+      await panelPage.click('#btn-new-recording');
+      await panelPage.waitForSelector('#view-new-recording:not(.hidden)', { timeout: 5000 });
+      await panelPage.fill('#new-recording-name', 'Second');
+      await panelPage.click('#btn-new-recording-create');
+      await panelPage.waitForSelector('#view-recording:not(.hidden)', { timeout: 5000 });
+      await serviceWorker.evaluate(async () => {
+        await chrome.storage.local.set({
+          pendingActions: [
+            { type: 'click', timestamp: Date.now(), element: { text: 'OK', selector: '#ok' } },
+          ],
+          pendingCount: 1,
+        });
+      });
+      await panelPage.waitForTimeout(300);
+      await panelPage.fill('#narration-input', 'Click OK again');
+      await panelPage.click('#btn-commit-step');
+      await panelPage.waitForTimeout(500);
+      await panelPage.click('#bc-project');
+      await panelPage.waitForSelector('#view-project:not(.hidden)', { timeout: 5000 });
+      await panelPage.click('#btn-dispatch-project');
+      await panelPage.waitForSelector('#view-recording-selector:not(.hidden)', { timeout: 5000 });
+
+      const violations = await runAxe(panelPage);
+      expect(violations, formatViolations(violations)).toHaveLength(0);
+    });
+
+    test('send confirmation and send result views have no violations', async ({
+      panelPage,
+      serviceWorker,
+    }) => {
+      await configureEndpoint(panelPage);
+      await createProjectAndRecording(panelPage, serviceWorker);
+      await panelPage.click('#bc-project');
+      await panelPage.waitForSelector('#view-project:not(.hidden)', { timeout: 5000 });
+      // The endpoint answers; the schema fetch (for the format stamp) passes through.
+      await panelPage.evaluate(() => {
+        const original = window.fetch;
+        window.fetch = async (url, opts) =>
+          typeof url === 'string' && url.includes('session.schema.json')
+            ? original(url, opts)
+            : { ok: true, status: 200, json: async () => ({}) };
+      });
+      await panelPage.click('#btn-dispatch-project');
+      await panelPage.waitForSelector('#view-dispatch-confirm:not(.hidden)', { timeout: 5000 });
+      const confirmViolations = await runAxe(panelPage);
+      expect(confirmViolations, formatViolations(confirmViolations)).toHaveLength(0);
+
+      await panelPage.click('#btn-confirm-send');
+      await panelPage.waitForSelector('#view-dispatch-result:not(.hidden)', { timeout: 10000 });
+      const resultViolations = await runAxe(panelPage);
+      expect(resultViolations, formatViolations(resultViolations)).toHaveLength(0);
+    });
   });
-
-  test('new project form has no violations', async ({ panelPage }) => {
-    await panelPage.click('#btn-new-project');
-    await panelPage.waitForSelector('#view-new-project:not(.hidden)', { timeout: 5000 });
-
-    const violations = await runAxe(panelPage);
-    expect(violations, formatViolations(violations)).toHaveLength(0);
-  });
-
-  test('project detail view has no violations', async ({ panelPage }) => {
-    // Create a project to get to the detail view
-    await panelPage.click('#btn-new-project');
-    await panelPage.waitForSelector('#view-new-project:not(.hidden)', { timeout: 5000 });
-    await panelPage.fill('#new-project-name', 'A11y Project');
-    await panelPage.click('#btn-new-project-create');
-    await panelPage.waitForSelector('#view-project:not(.hidden)', { timeout: 5000 });
-
-    const violations = await runAxe(panelPage);
-    expect(violations, formatViolations(violations)).toHaveLength(0);
-  });
-
-  test('new recording form has no violations', async ({ panelPage }) => {
-    await panelPage.click('#btn-new-project');
-    await panelPage.waitForSelector('#view-new-project:not(.hidden)', { timeout: 5000 });
-    await panelPage.fill('#new-project-name', 'A11y');
-    await panelPage.click('#btn-new-project-create');
-    await panelPage.waitForSelector('#view-project:not(.hidden)', { timeout: 5000 });
-    await panelPage.click('#btn-new-recording');
-    await panelPage.waitForSelector('#view-new-recording:not(.hidden)', { timeout: 5000 });
-
-    const violations = await runAxe(panelPage);
-    expect(violations, formatViolations(violations)).toHaveLength(0);
-  });
-
-  test('recording view (narration mode) has no violations', async ({
-    panelPage,
-    serviceWorker,
-  }) => {
-    await createProjectAndRecording(panelPage, serviceWorker);
-
-    const violations = await runAxe(panelPage);
-    expect(violations, formatViolations(violations)).toHaveLength(0);
-  });
-
-  test('recording view (simple mode) has no violations', async ({
-    panelPage,
-    serviceWorker: _serviceWorker,
-  }) => {
-    // Switch to simple mode via settings
-    await panelPage.click('#btn-settings');
-    await panelPage.waitForSelector('#view-settings:not(.hidden)', { timeout: 5000 });
-    const simpleLabel = panelPage
-      .locator('input[name="recording-mode"][value="simple"]')
-      .locator('..');
-    await simpleLabel.scrollIntoViewIfNeeded();
-    await simpleLabel.click();
-    await panelPage.waitForTimeout(200);
-    await panelPage.click('#btn-settings-back');
-    await panelPage.waitForSelector('#view-projects:not(.hidden)', { timeout: 5000 });
-
-    // Create project and recording (without committing a step — simple mode has different flow)
-    await panelPage.click('#btn-new-project');
-    await panelPage.waitForSelector('#view-new-project:not(.hidden)', { timeout: 5000 });
-    await panelPage.fill('#new-project-name', 'A11y Simple');
-    await panelPage.click('#btn-new-project-create');
-    await panelPage.waitForSelector('#view-project:not(.hidden)', { timeout: 5000 });
-    await panelPage.click('#btn-new-recording');
-    await panelPage.waitForSelector('#view-new-recording:not(.hidden)', { timeout: 5000 });
-    await panelPage.fill('#new-recording-name', 'Flow');
-    await panelPage.click('#btn-new-recording-create');
-    await panelPage.waitForSelector('#view-recording:not(.hidden)', { timeout: 5000 });
-
-    const violations = await runAxe(panelPage);
-    expect(violations, formatViolations(violations)).toHaveLength(0);
-  });
-
-  test('step detail view has no violations', async ({ panelPage, serviceWorker }) => {
-    await createProjectAndRecording(panelPage, serviceWorker);
-
-    // Open step detail
-    await panelPage.click('.step-narration');
-    await panelPage.waitForSelector('#view-step-detail:not(.hidden)', { timeout: 5000 });
-
-    const violations = await runAxe(panelPage);
-    expect(violations, formatViolations(violations)).toHaveLength(0);
-  });
-
-  test('settings view has no violations', async ({ panelPage }) => {
-    await panelPage.click('#btn-settings');
-    await panelPage.waitForSelector('#view-settings:not(.hidden)', { timeout: 5000 });
-
-    const violations = await runAxe(panelPage);
-    expect(violations, formatViolations(violations)).toHaveLength(0);
-  });
-
-  test('step history view has no violations', async ({ panelPage, serviceWorker }) => {
-    await createProjectAndRecording(panelPage, serviceWorker);
-
-    // Open history
-    await panelPage.locator('[data-action="history"]').first().click();
-    await panelPage.waitForSelector('#view-history:not(.hidden)', { timeout: 5000 });
-
-    const violations = await runAxe(panelPage);
-    expect(violations, formatViolations(violations)).toHaveLength(0);
-  });
-});
