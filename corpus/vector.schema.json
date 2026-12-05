@@ -196,7 +196,7 @@
         },
         "text": {
           "type": ["string", "null"],
-          "description": "The node's visible text (value), 100-capped; null for OS-provided nodes and password fields. Consulted only for corroboration of the ground-truth node, never as a selection query."
+          "description": "The node's visible text in the element.text form (its value where the provider reports it read-only, else its Name), 100-capped; null for OS-provided nodes and password fields. Consulted only for corroboration of the ground-truth node, never as a selection query."
         },
         "labeled_by": {
           "type": ["object", "null"],

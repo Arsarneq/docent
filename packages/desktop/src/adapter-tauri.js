@@ -175,8 +175,10 @@ function _resetReorderState() {
 // `element.locators` passes through UNTOUCHED by design: every desktop locator
 // strategy is identity-derived (ids, control types, labels, tree paths — the
 // very signals the detection keys on), never the typed value, which lives in
-// `action.value`/`element.text` and is masked here. Masking a label would both
-// destroy the locator and mask a non-secret — redaction stays conservative.
+// `action.value` and is masked here. `element.text` never holds the typed
+// value, but a read-only value or a name shown there can still be sensitive,
+// so it is nulled too. Masking a label would both destroy the locator and mask
+// a non-secret — redaction stays conservative.
 function _redactSensitive(action) {
   const el = action && action.element;
   if (el && typeof el === 'object' && !el.redacted && isSensitiveField(el)) {

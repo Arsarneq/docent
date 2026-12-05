@@ -39,7 +39,8 @@ use super::uia_core_api::{
     UIA_IsKeyboardFocusablePropertyId, UIA_IsPasswordPropertyId, UIA_LabeledByPropertyId,
     UIA_LevelPropertyId, UIA_LocalizedControlTypePropertyId, UIA_NamePropertyId,
     UIA_NativeWindowHandlePropertyId, UIA_PositionInSetPropertyId, UIA_SelectionPatternId,
-    UIA_SizeOfSetPropertyId, UIA_ToolBarControlTypeId, UIA_ValueValuePropertyId,
+    UIA_SizeOfSetPropertyId, UIA_ToolBarControlTypeId, UIA_ValueIsReadOnlyPropertyId,
+    UIA_ValueValuePropertyId,
 };
 use super::variant::Variant;
 use super::win32_bindings::{
@@ -3939,6 +3940,9 @@ unsafe fn gather_native_properties(
     let name = get_string_property(element, UIA_NamePropertyId);
     let localized_type = get_string_property(element, UIA_LocalizedControlTypePropertyId);
     let value = value_held(element);
+    // Asked without the property's default (which is read-only): no answer
+    // reads as a value a person can enter, so its text is left out.
+    let value_read_only = value.is_some() && value_read_only_reported(element);
     let is_password = get_is_password(element);
     let class_name = get_string_property(element, UIA_ClassNamePropertyId);
     let framework_id = get_string_property(element, UIA_FrameworkIdPropertyId);
@@ -3957,6 +3961,7 @@ unsafe fn gather_native_properties(
         localized_control_type: localized_type,
         is_password,
         value,
+        value_read_only,
         tree_path,
         class_name,
         framework_id,
@@ -4126,6 +4131,17 @@ unsafe fn get_string_property(element: &IUIAutomationElement, property_id: PROPE
                 .map(|b| String::from_utf16_lossy(b))
         })
         .unwrap_or_default()
+}
+
+/// Whether the element's provider itself reports its value read-only. Asked
+/// with the default left out, since UI Automation's default for the property
+/// is read-only: an element that does not answer reads as not read-only.
+unsafe fn value_read_only_reported(element: &IUIAutomationElement) -> bool {
+    element
+        .GetCurrentPropertyValueEx(UIA_ValueIsReadOnlyPropertyId, true)
+        .ok()
+        .and_then(|answer| Variant::from_raw(answer).as_bool())
+        .unwrap_or(false)
 }
 
 /// The value an element holds, `None` where it has none. Asked without the

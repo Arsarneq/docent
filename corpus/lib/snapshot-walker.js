@@ -60,7 +60,10 @@ export function serializeSnapshot(root, isGroundTruth) {
   let groundTruthNodeId = null;
 
   const textOf = (el) => {
-    if (el.type === 'password') return null;
+    // The element.text form: never text a person entered.
+    if (el.type === 'password' || el.tagName === 'TEXTAREA' || el.isContentEditable === true) {
+      return null;
+    }
     const raw = el.innerText ?? el.value ?? '';
     return String(raw).trim().slice(0, 100) || null;
   };
