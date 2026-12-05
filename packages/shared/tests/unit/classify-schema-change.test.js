@@ -587,3 +587,108 @@ describe('classifyChange: version is ignored at the root only', () => {
     assert.equal(classifyChange(baseSchema(), b).level, 'none');
   });
 });
+
+describe('classifyChange: the named schema maps beside properties and $defs', () => {
+  const MAPS = ['patternProperties', 'definitions', 'dependentSchemas'];
+  const put = (map, value) => {
+    const s = baseSchema();
+    if (value !== undefined) s.$defs.project[map] = value;
+    return s;
+  };
+  const entry = (extra = {}) => ({
+    type: 'object',
+    properties: { a: { type: 'string' } },
+    ...extra,
+  });
+
+  it('a new optional property inside a named entry is minor, at the finer pointer', () => {
+    for (const map of MAPS) {
+      const b = entry();
+      b.properties.extra = { type: 'string' };
+      const { level, reasons } = classifyChange(put(map, { n: entry() }), put(map, { n: b }));
+      assert.equal(level, 'minor', map);
+      assert.deepEqual(reasons.map(reasonPointer), [`/$defs/project/${map}/n/properties/extra`]);
+    }
+  });
+
+  it('a description inside a named entry is patch', () => {
+    for (const map of MAPS) {
+      const { level, reasons } = classifyChange(
+        put(map, { n: { type: 'string', description: 'a' } }),
+        put(map, { n: { type: 'string', description: 'b' } }),
+      );
+      assert.equal(level, 'patch', map);
+      assert.deepEqual(reasons.map(reasonPointer), [`/$defs/project/${map}/n/description`]);
+    }
+  });
+
+  it('a name added is major, at the name', () => {
+    for (const map of MAPS) {
+      const { level, reasons } = classifyChange(
+        put(map, { n: entry() }),
+        put(map, { n: entry(), m: entry() }),
+      );
+      assert.equal(level, 'major', map);
+      assert.deepEqual(reasons.map(reasonPointer), [`/$defs/project/${map}/m`]);
+      assert.match(reasons[0].message, /added/);
+    }
+  });
+
+  it('a name removed is major, at the name', () => {
+    for (const map of MAPS) {
+      const { level, reasons } = classifyChange(
+        put(map, { n: entry(), m: entry() }),
+        put(map, { n: entry() }),
+      );
+      assert.equal(level, 'major', map);
+      assert.deepEqual(reasons.map(reasonPointer), [`/$defs/project/${map}/m`]);
+      assert.match(reasons[0].message, /removed/);
+    }
+  });
+
+  it('a map introduced or removed whole is major', () => {
+    for (const map of MAPS) {
+      assert.equal(
+        classifyChange(put(map, undefined), put(map, { n: entry() })).level,
+        'major',
+        map,
+      );
+      assert.equal(
+        classifyChange(put(map, { n: entry() }), put(map, undefined)).level,
+        'major',
+        map,
+      );
+    }
+  });
+
+  it('a map that is not an object on either side is major, never skipped', () => {
+    for (const map of MAPS) {
+      for (const [from, to] of [
+        [{ n: entry() }, 'x'],
+        ['x', { n: entry() }],
+        ['x', 'y'],
+        [[1], { n: entry() }],
+      ]) {
+        const { level, reasons } = classifyChange(put(map, from), put(map, to));
+        assert.equal(level, 'major', `${map} ${JSON.stringify(from)} → ${JSON.stringify(to)}`);
+        assert.ok(reasons.length > 0);
+      }
+    }
+  });
+
+  it('names that are themselves keywords are names: no throw, a change is major', () => {
+    for (const map of MAPS) {
+      for (const name of ['type', 'enum', 'required', 'oneOf']) {
+        const from = put(map, { [name]: { type: 'string' } });
+        const to = put(map, { [name]: { type: 'number' } });
+        const { level, reasons } = classifyChange(from, to);
+        assert.equal(level, 'major', `${map}.${name}`);
+        assert.deepEqual(reasons.map(reasonPointer), [`/$defs/project/${map}/${name}/type`]);
+        assert.equal(
+          classifyChange(put(map, {}), put(map, { [name]: { type: 'string' } })).level,
+          'major',
+        );
+      }
+    }
+  });
+});
