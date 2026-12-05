@@ -11281,6 +11281,50 @@ fn the_field_being_typed_into_is_watched_once_and_then_the_next() {
     );
 }
 
+/// The `type` a carried value makes on a field described by focus states
+/// when its element was described: when the worker settled the latest key's
+/// element, not when it got to the value change (session format,
+/// `described_after_ms`).
+#[test]
+fn a_carried_value_by_focus_states_when_its_key_described_the_field() {
+    let (backend, _scene, _queries, controls) =
+        MovingFocusBackend::with_controls(file_name_field(""), Controls::default());
+    controls
+        .lock()
+        .unwrap()
+        .carried
+        .push((FIELD_ID, 2, Ev::Text("ab")));
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(numbered_in_dialog(
+        packet_key(1, now_ms(), u16::from(b'a')),
+        1,
+    ));
+    let b_at = now_ms();
+    harness.send_event(numbered_in_dialog(packet_key(2, b_at, u16::from(b'b')), 2));
+    // The worker gets to the value change raised for `b` well after `b`.
+    thread::sleep(Duration::from_millis(400));
+    harness.send_event(in_dialog(value_change(3, b_at + 1, DIALOG)));
+    thread::sleep(Duration::from_millis(300));
+    let events = harness.shutdown();
+
+    let typed: Vec<(String, Option<u64>)> = events
+        .iter()
+        .filter_map(|e| match &e.payload {
+            ActionPayload::Type { value, element } => {
+                Some((value.clone(), element.described_after_ms))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(typed.len(), 1, "got {events:?}");
+    assert_eq!(typed[0].0, "ab", "got {events:?}");
+    assert!(
+        typed[0].1.is_some_and(|ms| ms < 200),
+        "described {:?} ms after the value change",
+        typed[0].1
+    );
+}
+
 /// A field described by focus that reads as a password field from the latest
 /// key on (the person ticked "hide"): that key ends the watch, and the value
 /// its event carried with a no-password answer is not taken. The value change
