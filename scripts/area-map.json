@@ -1014,6 +1014,15 @@
       "governed-by": ["area:extension/tests", "docs/technical/session-format.md"]
     },
     {
+      "path": "packages/extension/tests/e2e/specs/stamp-acceptance.spec.js",
+      "reason": "Import and the sync pull by format stamp, end to end: it asserts the session format's stamp rule (SF-13) and the stamp a push carries (SF-7), and the sync protocol's pull-side stamp check (SP-8), and SF-13's registry row cites it.",
+      "governed-by": [
+        "area:extension/tests",
+        "docs/technical/session-format.md",
+        "docs/api/sync-protocol.md"
+      ]
+    },
+    {
       "path": "packages/extension/tests/e2e/playwright.config.js",
       "reason": "The end-to-end run's configuration — the single worker, the retry budget, the shared teardown, and the trace policy. The end-to-end suite document states that harness contract; the specs the run collects carry their own governing set — declared per spec where its inherited governance reaches past what the extension test area supplies, and that area's own doc set otherwise.",
       "governed-by": ["docs/test/e2e.md"]

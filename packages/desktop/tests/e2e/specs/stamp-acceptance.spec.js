@@ -2,7 +2,8 @@
  * Stamp acceptance: which files the built app imports, and which projects a
  * sync pulls, by their format stamp (session-format SF-13, sync-protocol SP-8).
  *
- * Import: the frozen export of the app's own version imports; a file of a
+ * Import: a file at the app's own version (the frozen export, stamped with
+ * it) imports; a file of a
  * higher version, a higher patch included, of a lower major, or of the other
  * platform is refused with the reason the stamp rule gives, and the app saves
  * nothing. Sync, against the reference sync server: a project stored at the
@@ -43,6 +44,15 @@ const OWN = schema.version;
 const [MAJOR, MINOR, PATCH] = OWN.split('.').map(Number);
 const HEADLINE = 'Import failed: file does not match the Docent format.\n\n';
 
+/**
+ * The frozen export at the app's own version: its content as a past release
+ * wrote it, its stamp the current one, so a version bump needs no edit here.
+ */
+const OWN_FILE = () => ({
+  ...structuredClone(FROZEN_DESKTOP),
+  docent_format: { platform: 'desktop-windows', schema_version: OWN },
+});
+
 /** A frozen export under a fresh project id and name, carrying `stamp`. */
 function restamped(frozen, name, stamp) {
   const copy = structuredClone(frozen);
@@ -78,10 +88,9 @@ async function importData(app, data) {
 }
 
 test.describe('stamp acceptance: import', () => {
-  test('the frozen export of its own version imports', async ({ app }) => {
+  test('a file of its own version imports', async ({ app }) => {
     const dialogs = collectDialogs(app.panel);
-    expect(FROZEN_DESKTOP.docent_format.schema_version).toBe(OWN);
-    await importData(app, FROZEN_DESKTOP);
+    await importData(app, OWN_FILE());
 
     await expect(
       app.panel.locator('#view-projects li', { hasText: FROZEN_DESKTOP.project.name }),

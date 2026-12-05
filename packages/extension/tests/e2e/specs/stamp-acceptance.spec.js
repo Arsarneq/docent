@@ -3,8 +3,9 @@
  * a sync pulls, by their format stamp (session-format SF-13, sync-protocol
  * SP-8, SF-7), through the built extension.
  *
- * Import: the frozen export of the current version imports into the client
- * that ships it, and into a client one minor version newer; a file of a higher
+ * Import: a file at the tree's version (the frozen export, stamped with it)
+ * imports into the client that ships it, and into a client one minor version
+ * newer; a file of a higher
  * version, a higher patch included, of a lower major, or of the other platform
  * is refused with the reason the stamp rule gives, and nothing is stored.
  *
@@ -94,6 +95,15 @@ const test = base.extend({
   },
 });
 
+/**
+ * The frozen export at the tree's own version: its content as a past release
+ * wrote it, its stamp the current one, so a version bump needs no edit here.
+ */
+const OWN_FILE = () => ({
+  ...structuredClone(FROZEN_EXTENSION),
+  docent_format: { platform: 'extension', schema_version: OWN },
+});
+
 /** A frozen export under a fresh project id and name, carrying `stamp`. */
 function restamped(frozen, name, stamp) {
   const copy = structuredClone(frozen);
@@ -137,10 +147,9 @@ const storedProjectNames = (serviceWorker) =>
   );
 
 test.describe('stamp acceptance: import', () => {
-  test('the frozen export of its own version imports', async ({ panelPage, serviceWorker }) => {
+  test('a file of its own version imports', async ({ panelPage, serviceWorker }) => {
     const dialogs = collectDialogs(panelPage);
-    expect(FROZEN_EXTENSION.docent_format.schema_version).toBe(OWN);
-    await importFile(panelPage, FROZEN_EXTENSION);
+    await importFile(panelPage, OWN_FILE());
 
     await expect(panelPage.locator('#view-projects li', { hasText: 'Login flow' })).toHaveCount(1);
     await expect
@@ -201,7 +210,7 @@ test.describe('stamp acceptance: import', () => {
 test.describe('stamp acceptance: import into a newer client', () => {
   test.use({ clientVersion: NEWER });
 
-  test('the frozen export of a lower version of the same major imports', async ({
+  test('a file of a lower version of the same major imports', async ({
     panelPage,
     serviceWorker,
   }) => {
@@ -213,7 +222,7 @@ test.describe('stamp acceptance: import into a newer client', () => {
       ),
     ).toBe(NEWER);
 
-    await importFile(panelPage, FROZEN_EXTENSION);
+    await importFile(panelPage, OWN_FILE());
 
     await expect(panelPage.locator('#view-projects li', { hasText: 'Login flow' })).toHaveCount(1);
     await expect

@@ -263,6 +263,13 @@ export async function readJsonWhenWritten(path, timeoutMs = 15_000) {
  * own save dialog, and returns the written document. The dialog is the app's
  * window, which the app does not record.
  */
+export async function exportProject(app, file) {
+  await app.panel.click('#btn-export-project');
+  bringToFront(APP_PROCESS, { dialog: true });
+  sendInput([{ window: { process: `${APP_PROCESS}.exe` } }, { chars: file }, { key: 'enter' }]);
+  return readJsonWhenWritten(file);
+}
+
 /**
  * Imports `file` through the panel's Import button: types its path into the
  * app's own open dialog, as a person picking it.
@@ -281,13 +288,6 @@ export function savedProjectNames(app) {
   const file = join(app.appData, 'com.docent.desktop', 'session.json');
   if (!existsSync(file)) return [];
   return (JSON.parse(readFileSync(file, 'utf8')).projects ?? []).map((p) => p.name);
-}
-
-export async function exportProject(app, file) {
-  await app.panel.click('#btn-export-project');
-  bringToFront(APP_PROCESS, { dialog: true });
-  sendInput([{ window: { process: `${APP_PROCESS}.exe` } }, { chars: file }, { key: 'enter' }]);
-  return readJsonWhenWritten(file);
 }
 
 const reported = new WeakSet();
