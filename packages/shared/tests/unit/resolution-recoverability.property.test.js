@@ -6,11 +6,16 @@
  * Sync_Baseline. It is resolved only by an explicit user choice, and
  * `resolveConflict`'s keep/merge path is the single place a diverged Unit's local
  * data is changed. The whole point of the append-only model is that adopting a
- * resolution NEVER discards a step record: the user encodes their per-`logical_id`
- * choice by which record is the active (latest-`uuid`) version, NOT by dropping
- * records. The chosen resolved state must therefore be an append-only SUPERSET of
- * both conflicting histories, so every committed step record from the local
- * version AND from the incoming version survives into the adopted history.
+ * resolution never discards a version on its own: the user encodes their
+ * per-`logical_id` choice by which record is the active (latest-`uuid`)
+ * version, NOT by dropping records. The chosen resolved state must therefore be
+ * an append-only SUPERSET of both conflicting histories, so every committed step
+ * record from the local version AND from the incoming version survives into the
+ * adopted history. The one exception, a record the two sides hold with
+ * different contents, keeps one version only once the person confirmed the discard
+ * (SP-16); it is pinned in resolution-append-only-tombstone.property.test.js,
+ * and the two histories generated here draw independent uuids, so they hold
+ * no such record.
  *
  * This property pins the post-condition of any SUCCESSFUL keep/merge resolution,
  * over arbitrary conflicts at both granularities, with and without a retained

@@ -99,17 +99,29 @@ import { resolveActiveSteps } from './lib/session.js';
  *                          Resolution never defaults to keep-or-delete — the user
  *                          must choose — so an absent choice is rejected without
  *                          touching state.
- *   - `'not-appendable'`   the chosen resolved recording would drop step records
- *                          that exist in the conflicting histories, i.e. it is not
- *                          an append-only superset of both sides. Adopting it
- *                          would lose a version, so the resolution aborts and the
- *                          Conflict is left unresolved.
+ *   - `'not-appendable'`   the chosen resolved recording would drop or change step
+ *                          records that exist in the conflicting histories, or
+ *                          hold another content beside one, beyond the discard
+ *                          the person confirmed. Adopting it would lose a
+ *                          version, so the resolution aborts and the Conflict
+ *                          is left unresolved.
+ *   - `'needs-confirmation'` the keep discards step records: under an identity
+ *                          both sides hold, the other side holds a content the
+ *                          kept side lacks ({@link stepRecordsHeldDifferently},
+ *                          SP-16); it is carried out only once the person has
+ *                          confirmed discarding exactly those records by their
+ *                          uuids (`discardOtherVersions`, with `keep`). The
+ *                          result's `discards` names those uuids (SP-16).
+ *   - `'stale'`            the decision was taken on the Conflict as shown
+ *                          (`shown`, {@link shownConflictDigest}) and the
+ *                          stored Conflict has changed since; nothing changes
+ *                          and the panel shows it again (SP-16).
  *   - `'apply-failed'`     a version could not be retained/applied (e.g. a missing
  *                          local project, a malformed resolved state, or an
  *                          unclonable copy); the store and projects are left
  *                          unchanged.
  *
- * @typedef {('not-found'|'wrong-interface'|'no-resolution'|'not-appendable'|'apply-failed'|null)} ResolutionFailure
+ * @typedef {('not-found'|'wrong-interface'|'no-resolution'|'stale'|'not-appendable'|'needs-confirmation'|'apply-failed'|null)} ResolutionFailure
  */
 
 /**
@@ -130,6 +142,9 @@ import { resolveActiveSteps } from './lib/session.js';
  * @property {(import('./sync-types.js').SnapshotRecord|import('./sync-types.js').UnitCopy|null)} [retained]
  *   on a decline, the retained recoverable incoming version (the project-level
  *   Sync_Snapshot when present, else the item's incoming copy)
+ * @property {string[]} [discards]
+ *   on a `needs-confirmation` rejection, the uuids of the step records whose
+ *   other version keeping a side would discard
  * @property {boolean} [removed]
  *   true when a Conflict was resolved by accepting a deletion — the Unit was
  *   removed from `projects` and cleared from the adopted baseline
@@ -782,46 +797,189 @@ export function declineReview(state, projects, unitRef) {
 export const DELETE_RESOLUTION = Object.freeze({ deleted: true });
 
 /**
- * Every step record of a {@link UnitCopy}, recording- or project-level, as a map
- * from its `uuid` to the canonical forms of the records that carry it.
+ * The conflict as shown: the canonical form of both sides of a Conflict and
+ * its unit. A panel takes it when it shows the conflict view, and a decision
+ * taken there is carried out only on a Conflict that still has it
+ * (sync-protocol SP-16): a sync that changed either side while the person
+ * decided makes the decision stale.
+ *
+ * @param {import('./sync-types.js').ConflictItem} item
+ * @returns {string}
+ */
+export function shownConflictDigest(item) {
+  return canonicalize({
+    unitRef: item?.unitRef ?? null,
+    local: item?.local ?? null,
+    incoming: item?.incoming ?? null,
+  });
+}
+
+/**
+ * Every step record of a {@link UnitCopy}, across both granularities, with the
+ * recording that holds it: a recording copy's own `steps` (the copy itself is
+ * the recording), and every recording's `steps` inside a project copy. Records
+ * with no `uuid` are left out.
+ *
+ * @param {import('./sync-types.js').UnitCopy | null | undefined} unitCopy
+ * @returns {{ recording: object, inProject: boolean, step: object }[]}
+ */
+function stepRecordEntries(unitCopy) {
+  if (!unitCopy || typeof unitCopy !== 'object') return [];
+  const recordings = [];
+  if (Array.isArray(unitCopy.steps)) recordings.push([unitCopy, false]);
+  if (Array.isArray(unitCopy.recordings)) {
+    for (const recording of unitCopy.recordings) {
+      if (recording && Array.isArray(recording.steps)) recordings.push([recording, true]);
+    }
+  }
+  return recordings.flatMap(([recording, inProject]) =>
+    recording.steps
+      .filter((step) => step && step.uuid != null)
+      .map((step) => ({ recording, inProject, step })),
+  );
+}
+
+/** Every step record of a {@link UnitCopy} ({@link stepRecordEntries}). */
+function stepRecordsOf(unitCopy) {
+  return stepRecordEntries(unitCopy).map((entry) => entry.step);
+}
+
+/**
+ * The step records of a {@link UnitCopy} ({@link stepRecordsOf}) as a map from
+ * each `uuid` to the canonical forms of the records that carry it: a copy holds
+ * a record when it holds its uuid with its canonical form, its identity and its
+ * content (sync-protocol SP-12).
  *
  * @param {import('./sync-types.js').UnitCopy | null | undefined} unitCopy
  * @returns {Map<string, Set<string>>}
  */
 function collectStepRecords(unitCopy) {
   const records = new Map();
-  const add = (step) => {
-    if (!step || step.uuid == null) return;
+  for (const step of stepRecordsOf(unitCopy)) {
     if (!records.has(step.uuid)) records.set(step.uuid, new Set());
     records.get(step.uuid).add(canonicalize(step));
-  };
-  if (!unitCopy || typeof unitCopy !== 'object') return records;
-  if (Array.isArray(unitCopy.steps)) unitCopy.steps.forEach(add);
-  if (Array.isArray(unitCopy.recordings)) {
-    for (const recording of unitCopy.recordings) {
-      if (recording && Array.isArray(recording.steps)) recording.steps.forEach(add);
-    }
   }
   return records;
 }
 
 /**
- * Collect the set of step-record `uuid`s contained in a {@link UnitCopy}, across
- * both granularities: a recording copy's own `steps`, and every recording's
- * `steps` inside a project copy. Step `uuid`s are globally unique (UUIDv7), so a
- * single flat set is a faithful identity for "which committed step records this
- * version contains" regardless of which recording a record sits in.
- *
- * This is the basis of the append-only safety check: a resolved state is safe to
- * adopt only when it RETAINS every step record present in the conflicting
- * histories — the append-only model never drops a version record, it
- * only changes which record is the active version per `logical_id`.
+ * The step records of a {@link UnitCopy} per identity within its recording: the
+ * key is the recording (none for a recording copy) and the `uuid`, and each
+ * entry holds the records under it and their canonical forms, with its
+ * recording (sync-protocol SP-16).
  *
  * @param {import('./sync-types.js').UnitCopy | null | undefined} unitCopy
- * @returns {Set<string>}
+ * @returns {Map<string, { uuid: string, contents: Set<string>, steps: object[], recording: object, inProject: boolean }>}
  */
-function collectStepUuids(unitCopy) {
-  return new Set(collectStepRecords(unitCopy).keys());
+function stepRecordsByIdentity(unitCopy) {
+  const records = new Map();
+  for (const { recording, inProject, step } of stepRecordEntries(unitCopy)) {
+    const key = `${inProject ? (recording.recording_id ?? '') : ''}\n${step.uuid}`;
+    if (!records.has(key)) {
+      records.set(key, { uuid: step.uuid, contents: new Set(), steps: [], recording, inProject });
+    }
+    records.get(key).contents.add(canonicalize(step));
+    records.get(key).steps.push(step);
+  }
+  return records;
+}
+
+/**
+ * The identities of a Conflict's two sides ({@link stepRecordsByIdentity}),
+ * each with the side records under it.
+ *
+ * @param {import('./sync-types.js').UnitCopy | null | undefined} local
+ * @param {import('./sync-types.js').UnitCopy | null | undefined} incoming
+ */
+function sidesByIdentity(local, incoming) {
+  const sides = { local: stepRecordsByIdentity(local), incoming: stepRecordsByIdentity(incoming) };
+  const keys = [...new Set([...sides.local.keys(), ...sides.incoming.keys()])];
+  return { sides, keys };
+}
+
+/**
+ * The identities whose other version keeping `keep` discards: both sides hold
+ * the identity, and the other side holds a content under it that the kept side
+ * does not. Without `keep`, the identities either keep would discard from:
+ * those the two sides hold with different contents. A copy that holds one
+ * identity twice discards nothing where the other side holds it alike.
+ *
+ * @param {ReturnType<typeof sidesByIdentity>} identities
+ * @param {'local'|'incoming'|null} keep
+ * @returns {string[]} identity keys, in this device's order
+ */
+function discardedIdentities({ sides, keys }, keep) {
+  const discards = (kept, other) => (key) =>
+    kept.has(key) &&
+    other.has(key) &&
+    [...other.get(key).contents].some((content) => !kept.get(key).contents.has(content));
+  const byLocal = discards(sides.local, sides.incoming);
+  const byIncoming = discards(sides.incoming, sides.local);
+  if (keep === 'local') return keys.filter(byLocal);
+  if (keep === 'incoming') return keys.filter(byIncoming);
+  return keys.filter((key) => byLocal(key) || byIncoming(key));
+}
+
+/**
+ * The step records a keep discards: under an identity both sides hold, each
+ * record of the other side whose content the kept side lacks there. Without
+ * `keep`, the records either keep can discard, this device's first. No Docent
+ * client changes a record in place, so these come only from a copy changed
+ * elsewhere; one identity holds one content, so the discard is the person's
+ * to confirm (sync-protocol SP-16).
+ *
+ * @param {import('./sync-types.js').UnitCopy | null | undefined} local
+ * @param {import('./sync-types.js').UnitCopy | null | undefined} incoming
+ * @param {'local'|'incoming'|null} [keep] - the side kept, when chosen
+ * @returns {{ uuid: string, record: object, holder: 'local'|'incoming', recording: object, inProject: boolean }[]}
+ *   one entry per discarded record, with the side and the recording that hold it
+ */
+export function stepRecordsHeldDifferently(local, incoming, keep = null) {
+  const identities = sidesByIdentity(local, incoming);
+  const { sides } = identities;
+  const discarded = (holder) => (key) => {
+    const kept = sides[holder === 'local' ? 'incoming' : 'local'].get(key);
+    const held = sides[holder].get(key);
+    return held.steps
+      .filter((record) => !kept.contents.has(canonicalize(record)))
+      .map((record) => ({
+        uuid: held.uuid,
+        record,
+        holder,
+        recording: held.recording,
+        inProject: held.inProject,
+      }));
+  };
+  const keys = discardedIdentities(identities, keep);
+  if (keep === 'local') return keys.flatMap(discarded('incoming'));
+  if (keep === 'incoming') return keys.flatMap(discarded('local'));
+  return [...keys.flatMap(discarded('local')), ...keys.flatMap(discarded('incoming'))];
+}
+
+/**
+ * The step records of two histories for a keep: every record of the chosen
+ * side, then every record of the other side under an identity the chosen side
+ * does not hold. An identity the chosen side holds keeps the chosen side's
+ * records, its version (the discard the person confirms, SP-16); a record held
+ * twice with one content is held once.
+ *
+ * @param {object[]} chosenSteps - the chosen side's records (placed first)
+ * @param {object[]} otherSteps - the other side's records
+ * @returns {object[]}
+ */
+export function unionStepRecords(chosenSteps, otherSteps) {
+  const chosen = (chosenSteps ?? []).filter((step) => step && step.uuid != null);
+  const chosenUuids = new Set(chosen.map((step) => step.uuid));
+  const other = (otherSteps ?? []).filter(
+    (step) => step && step.uuid != null && !chosenUuids.has(step.uuid),
+  );
+  const seen = new Set();
+  return [...chosen, ...other].filter((step) => {
+    const record = `${step.uuid}\n${canonicalize(step)}`;
+    if (seen.has(record)) return false;
+    seen.add(record);
+    return true;
+  });
 }
 
 /**
@@ -897,10 +1055,13 @@ function removeRecordingFromProject(project, recording_id) {
  *     over an APPEND-ONLY history. The user encodes their per-`logical_id` choice
  *     by which record is the active (latest-`uuid`) version; they NEVER express it
  *     by dropping records. Accordingly the chosen state must RETAIN every step
- *     record present in both conflicting histories — it must be an append-only
- *     superset of the local and incoming versions. A state that would drop a
- *     record is rejected as `not-appendable`, because adopting it would lose a
- *     version. "Keep the changed version" in a
+ *     record present in both conflicting histories, and no other content under
+ *     their identities. A state that would drop or change a record is rejected
+ *     as `not-appendable`, because adopting it would lose a version. The one
+ *     exception is where, under an identity both sides hold, the other side
+ *     holds a content the chosen side lacks: the state holds the chosen side's
+ *     records there, and the other's are discarded only once the person
+ *     confirmed it (`needs-confirmation`, SP-16). "Keep the changed version" in a
  *     delete-vs-change Conflict is just this path with the surviving version as
  *     the chosen state.
  *   - **Accept the deletion** — the {@link DELETE_RESOLUTION} sentinel (any value
@@ -932,10 +1093,11 @@ function removeRecordingFromProject(project, recording_id) {
  * aborts with the store and projects left entirely unchanged and the Conflict
  * still pending — both versions stay intact until the baseline is advanced and
  * the item cleared. On a recording's keep path both sides' step records stay
- * AFTER resolution (the adopted history is a superset of both); a project kept
- * on both sides leaves every recording as this device holds it; only the kept
- * side's name and metadata are kept (SP-16). The retained incoming Sync_Snapshot, when
- * present, is surfaced on the result as an extra recovery handle.
+ * AFTER resolution (the adopted history holds every record of both, apart from
+ * a discard the person confirmed); a project kept on both sides leaves every
+ * recording as this device holds it; only the kept side's name and metadata
+ * are kept (SP-16). The retained incoming Sync_Snapshot, when present, is
+ * surfaced on the result as an extra recovery handle.
  *
  * @param {import('./sync-types.js').SyncState} state - the loaded SyncState; its
  *   `baselines` and `conflicts` maps are mutated in place only on success
@@ -944,8 +1106,15 @@ function removeRecordingFromProject(project, recording_id) {
  * @param {(import('./sync-types.js').UnitCopy | { deleted: true } | null)} resolvedState
  *   the chosen resolved state, the {@link DELETE_RESOLUTION} sentinel, or null/
  *   undefined to reject as `no-resolution`
- * @param {{ now?: () => number }} [options] - clock source for the baseline stamp
- *   (injectable for tests); defaults to `Date.now`
+ * @param {{ now?: () => number, keep?: 'local'|'incoming', discardOtherVersions?: string[], shown?: string }} [options] -
+ *   `now`, the clock source for the baseline stamp (injectable for tests;
+ *   defaults to `Date.now`); `keep`, the side the person chose;
+ *   `discardOtherVersions`, the uuids of the step records whose other version
+ *   the person confirmed discarding (sync-protocol SP-16): a keep whose
+ *   discards are not exactly those is rejected as `needs-confirmation`; and
+ *   `shown`, the Conflict as the person saw it ({@link shownConflictDigest}):
+ *   when given, any decision, the deletion included, on a Conflict that has
+ *   changed since is rejected as `stale`
  * @returns {ResolutionResult}
  */
 export function resolveConflict(state, projects, unitRef, resolvedState, options = {}) {
@@ -966,6 +1135,14 @@ export function resolveConflict(state, projects, unitRef, resolvedState, options
 
   const item = state.conflicts[unitRef];
   const isRecordingLevel = item.recording_id != null;
+
+  // A decision taken on the conflict view is carried out only on the Conflict
+  // it showed ({@link shownConflictDigest}): a sync that changed either side
+  // while the person decided — a side become a deletion included — makes the
+  // decision stale, on the keep and the deletion path alike (SP-16).
+  if (options.shown !== undefined && options.shown !== shownConflictDigest(item)) {
+    return { ok: false, kind: 'conflict', reason: 'stale', item, projects: currentProjects };
+  }
 
   // 2. Require an explicit choice: resolution never defaults
   //    to keep or delete, so an absent resolved state is rejected unchanged.
@@ -1089,26 +1266,49 @@ export function resolveConflict(state, projects, unitRef, resolvedState, options
     return { ok: false, kind: 'conflict', reason: 'apply-failed', item, projects: currentProjects };
   }
 
-  // Append-only safety: the chosen state must retain every step
-  // record present in BOTH conflicting histories. Dropping any record would lose
-  // a version, so such a state is rejected as `not-appendable` and the Conflict
-  // is left unresolved. Histories are never auto-unioned here — the caller
-  // supplies the explicit superset that encodes the user's per-`logical_id`
-  // active-version choice.
-  const present = collectStepUuids(resolvedCopy);
-  for (const uuid of collectStepUuids(item.local)) {
-    if (!present.has(uuid)) {
-      return {
-        ok: false,
-        kind: 'conflict',
-        reason: 'not-appendable',
-        item,
-        projects: currentProjects,
-      };
-    }
+  // Append-only safety (SP-16): the chosen state holds every step record of
+  // either conflicting history, with its identity and its content, and no
+  // other content under that identity; a state that drops or changes one is
+  // rejected as `not-appendable` and the Conflict is left unresolved.
+  // Histories are never auto-unioned here — the caller supplies the explicit
+  // superset that encodes the person's per-`logical_id` active-version choice.
+  // The one exception: where, under an identity both sides hold, the other
+  // side holds a content the chosen side lacks, the state holds the chosen
+  // side's records under it and discards those, carried out only when the
+  // person named the side kept and confirmed discarding exactly those records;
+  // otherwise the result names them (`discards`) and nothing changes.
+  const identities = sidesByIdentity(item.local, item.incoming);
+  const { sides, keys } = identities;
+  const keep = options.keep === 'local' || options.keep === 'incoming' ? options.keep : null;
+  const discards = [
+    ...new Set(discardedIdentities(identities, keep).map((key) => sides.local.get(key).uuid)),
+  ];
+  const confirmed = new Set(
+    Array.isArray(options.discardOtherVersions) ? options.discardOtherVersions : [],
+  );
+  const confirmedExactly =
+    confirmed.size === discards.length && discards.every((uuid) => confirmed.has(uuid));
+  if (discards.length > 0 && !(keep && confirmedExactly)) {
+    return {
+      ok: false,
+      kind: 'conflict',
+      reason: 'needs-confirmation',
+      item,
+      projects: currentProjects,
+      discards,
+    };
   }
-  for (const uuid of collectStepUuids(item.incoming)) {
-    if (!present.has(uuid)) {
+  const held = stepRecordsByIdentity(resolvedCopy);
+  const first = sides[keep ?? 'local'];
+  const second = sides[keep === 'incoming' ? 'local' : 'incoming'];
+  for (const key of keys) {
+    const allowed = (first.get(key) ?? second.get(key)).contents;
+    const contents = held.get(key)?.contents;
+    if (
+      !contents ||
+      contents.size !== allowed.size ||
+      ![...allowed].every((content) => contents.has(content))
+    ) {
       return {
         ok: false,
         kind: 'conflict',

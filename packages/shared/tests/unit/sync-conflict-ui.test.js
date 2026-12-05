@@ -42,11 +42,15 @@ import {
   renderWorkflow,
   renderReviewWorkflow,
   renderConflictWorkflow,
+  discardQuestionText,
+  askToKeepSide,
+  DISCARD_QUESTION_STALE,
   syncHaltMessage,
   syncRemovedNotice,
   syncSettledNotice,
 } from '../../sync-conflict-ui.js';
 import { createEmptySyncState, upsertReview, upsertConflict } from '../../sync-store.js';
+import { shownConflictDigest } from '../../conflict-resolution.js';
 
 // ─── Fixtures ───────────────────────────────────────────────────────────────
 
@@ -248,6 +252,220 @@ describe('Conflict workflow rendering', () => {
     assert.ok(html.includes(`data-action="${UI_ACTIONS.RESOLVE_KEEP_LOCAL}"`));
     assert.ok(html.includes(`data-action="${UI_ACTIONS.RESOLVE_KEEP_INCOMING}"`));
     assert.ok(html.includes(`data-unit-ref="${CONFLICT_REF}"`));
+  });
+});
+
+// ─── A step record held with different content (SP-16) ──
+
+describe('a conflict whose copies hold a step record with different content', () => {
+  const U = '018f0000-0000-7000-8000-000000000001';
+  const step = (uuid, narration, step_number = 1, extra = {}) => ({
+    uuid,
+    logical_id: `l-${uuid}`,
+    step_number,
+    deleted: false,
+    ...(narration && { narration }),
+    ...extra,
+  });
+  const recording = (steps, recording_id = 'r', name = 'R') => ({
+    recording_id,
+    name,
+    created_at: 't',
+    steps,
+  });
+  const item = {
+    kind: 'conflict',
+    unitRef: 'p:r',
+    project_id: 'p',
+    recording_id: 'r',
+    local: recording([step(U, 'Open <the> form'), step('u-2', null, 2)]),
+    incoming: recording([step(U, 'Something else'), step('u-2', null, 2)]),
+  };
+
+  it('the view names the step and says that keeping a side asks first', () => {
+    const html = renderConflictWorkflow(item);
+    assert.ok(
+      html.includes('step 1 &quot;Open &lt;the&gt; form&quot;'),
+      'the step, named as on this device',
+    );
+    assert.match(html, /can discard the other version/);
+    assert.match(html, /if it does, you will be asked to confirm/);
+  });
+
+  it('the question names what each choice discards', () => {
+    assert.equal(
+      discardQuestionText(item, 'local'),
+      'Keeping your version discards the incoming version of 1 step: step 1 "Something else". ' +
+        'This cannot be undone. Keep your version?',
+    );
+    assert.equal(
+      discardQuestionText(item, 'incoming'),
+      'Keeping the incoming version discards your version of 1 step: step 1 "Open <the> form". ' +
+        'This cannot be undone. Keep the incoming version?',
+    );
+  });
+
+  it('the names identify each step: an earlier version, a deleted step, and the steps past five counted', () => {
+    const later = (uuid, logical) => ({ ...step(uuid, 'Now'), logical_id: logical });
+    const mine = [
+      step('a-1', 'First'),
+      later('a-9', 'l-a-1'),
+      step('b-1', 'Gone', 2),
+      step('b-9', 'Gone', 2, { logical_id: 'l-b-1', deleted: true }),
+      ...['c', 'd', 'e', 'f', 'g', 'h'].map((x, i) => step(`${x}-1`, `S${x}`, i + 3)),
+    ];
+    const theirs = mine.map((s) =>
+      ['a-1', 'b-1', 'c-1', 'd-1', 'e-1', 'f-1', 'g-1', 'h-1'].includes(s.uuid)
+        ? { ...s, narration: `${s.narration} elsewhere` }
+        : s,
+    );
+    const differ = { ...item, local: recording(mine), incoming: recording(theirs) };
+    assert.equal(
+      discardQuestionText(differ, 'local'),
+      'Keeping your version discards the incoming version of 8 steps: ' +
+        'step 1 "Now" (an earlier version), ' +
+        'a deleted step "Gone elsewhere", ' +
+        'step 2 "Sc elsewhere", step 3 "Sd elsewhere", ' +
+        'step 4 "Se elsewhere", ' +
+        'and 3 more. This cannot be undone. Keep your version?',
+    );
+  });
+
+  it('a step with no narration or type is named by its place', () => {
+    const plain = {
+      ...item,
+      local: recording([step(U, null)]),
+      incoming: recording([step(U, null, 1, { expect: 'x' })]),
+    };
+    assert.match(discardQuestionText(plain, 'local'), /of 1 step: step 1\. This/);
+  });
+
+  it('a conflict whose copies hold no record differently asks nothing', () => {
+    const alike = { ...item, incoming: item.local };
+    assert.equal(discardQuestionText(alike, 'local'), null);
+    const html = renderConflictWorkflow(alike);
+    assert.doesNotMatch(html, /asked to confirm/);
+    assert.equal(discardQuestionText({ ...item, incoming: null }, 'local'), null);
+  });
+
+  it('a project conflict asks nothing, since keeping a project leaves its recordings as held here', () => {
+    const project = (rec) => ({ project_id: 'p', name: 'P', created_at: 't', recordings: [rec] });
+    const projectItem = {
+      kind: 'conflict',
+      unitRef: 'p',
+      project_id: 'p',
+      recording_id: null,
+      local: project(item.local),
+      incoming: project(item.incoming),
+    };
+    assert.equal(discardQuestionText(projectItem, 'incoming'), null);
+    assert.doesNotMatch(renderConflictWorkflow(projectItem), /asked to confirm/);
+  });
+
+  it('a copy holding a record twice asks only for the keep that discards one of its versions', () => {
+    const twice = recording([step(U, 'x'), step(U, 'y')]);
+    const once = recording([step(U, 'x')]);
+    const alikeTwice = { ...item, local: twice, incoming: structuredClone(twice) };
+    assert.equal(discardQuestionText(alikeTwice, 'local'), null, 'alike on both sides');
+    assert.doesNotMatch(renderConflictWorkflow(alikeTwice), /asked to confirm/);
+    const differ = { ...item, local: twice, incoming: once };
+    assert.equal(discardQuestionText(differ, 'local'), null, 'keeping your version keeps both');
+    assert.equal(
+      discardQuestionText(differ, 'incoming'),
+      'Keeping the incoming version discards your version of 1 step: ' +
+        'step 1 "x" (an earlier version). This cannot be undone. Keep the incoming version?',
+    );
+  });
+
+  // Regression: no issue. The question named a record identity by its first
+  // record, so where one copy held a uuid under two steps, it named the step
+  // that survives and left the step the keep discards unnamed.
+  it('regression_noissue_the_question_names_the_records_a_keep_discards', () => {
+    const under = (logical_id, narration, n) => ({ ...step(U, narration, n), logical_id });
+    const twoSteps = recording([under('l-a', 'Open', 1), under('l-b', 'Save', 2)]);
+    const oneStep = recording([under('l-a', 'Open', 1)]);
+    const mineTwice = { ...item, local: twoSteps, incoming: oneStep };
+    assert.equal(
+      discardQuestionText(mineTwice, 'local'),
+      null,
+      'keeping both records discards none',
+    );
+    assert.equal(
+      discardQuestionText(mineTwice, 'incoming'),
+      'Keeping the incoming version discards your version of 1 step: step 2 "Save". ' +
+        'This cannot be undone. Keep the incoming version?',
+    );
+    const theirsTwice = { ...item, local: oneStep, incoming: twoSteps };
+    assert.equal(discardQuestionText(theirsTwice, 'incoming'), null);
+    assert.equal(
+      discardQuestionText(theirsTwice, 'local'),
+      'Keeping your version discards the incoming version of 1 step: step 2 "Save". ' +
+        'This cannot be undone. Keep your version?',
+    );
+  });
+
+  it('an earlier version is told apart from a current record under the same uuid', () => {
+    const SAVE_NOW = '018f0000-0000-7000-8000-000000000009';
+    const twoSteps = recording([
+      { ...step(U, 'Open', 1), logical_id: 'l-a' },
+      { ...step(U, 'Save then', 2), logical_id: 'l-b' },
+      { ...step(SAVE_NOW, 'Save now', 2), logical_id: 'l-b' },
+    ]);
+    const oneStep = recording([{ ...step(U, 'Open', 1), logical_id: 'l-a' }]);
+    assert.equal(
+      discardQuestionText({ ...item, local: twoSteps, incoming: oneStep }, 'incoming'),
+      'Keeping the incoming version discards your version of 1 step: ' +
+        'step 2 "Save now" (an earlier version). This cannot be undone. Keep the incoming version?',
+    );
+  });
+
+  describe('the decision both panels take before a keep', () => {
+    it('asks nothing when the keep discards nothing', async () => {
+      const alike = { ...item, incoming: item.local };
+      const asked = [];
+      const decision = await askToKeepSide(alike, 'incoming', (q) => asked.push(q));
+      assert.deepEqual(asked, []);
+      assert.deepEqual(decision, {
+        keep: 'incoming',
+        discardOtherVersions: [],
+        shown: shownConflictDigest(alike),
+      });
+    });
+
+    it('asks the question and carries the records the person confirmed discarding', async () => {
+      const asked = [];
+      const decision = await askToKeepSide(item, 'local', async (q) => {
+        asked.push(q);
+        return true;
+      });
+      assert.deepEqual(asked, [discardQuestionText(item, 'local')]);
+      assert.deepEqual(decision, {
+        keep: 'local',
+        discardOtherVersions: [U],
+        shown: shownConflictDigest(item),
+      });
+    });
+
+    it('carries every record the question named, across steps', async () => {
+      const two = {
+        ...item,
+        local: recording([step(U, 'One'), step('u-2', 'Two', 2)]),
+        incoming: recording([step(U, 'One elsewhere'), step('u-2', 'Two elsewhere', 2)]),
+      };
+      const decision = await askToKeepSide(two, 'incoming', () => true);
+      assert.deepEqual(decision.discardOtherVersions, [U, 'u-2']);
+      assert.equal(decision.shown, shownConflictDigest(two));
+    });
+
+    it('a question answered no, or closed, takes no decision', async () => {
+      for (const answer of [false, undefined, null]) {
+        assert.equal(await askToKeepSide(item, 'incoming', () => answer), null);
+      }
+    });
+
+    it('the notice for a conflict that changed while the question was open says to look again', () => {
+      assert.match(DISCARD_QUESTION_STALE, /changed while you were deciding/);
+    });
   });
 });
 

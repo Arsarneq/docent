@@ -779,15 +779,23 @@ a conflicted unit's data changes only through resolution, resolution never
 runs as part of a sync cycle, and an absent choice resolves nothing — in
 particular, a conflict MUST NOT resolve to a deletion on its own. A conflict
 that SP-10 clears on a pull is not a resolution: nothing is adopted and no data
-changes. The chosen outcome is one of two:
+changes. A choice is carried out only on the conflict as the person was shown
+it: where a sync has changed either side since, or cleared the conflict, it
+resolves nothing, and a conflict that stays is shown again. The chosen outcome
+is one of two:
 
 - **Keep a version (local or incoming).** The chosen side's name and
   metadata become the active ones; the other side's are not kept in the
   adopted state.
-  - **A recording.** The adopted state MUST retain every step record present
-    in both conflicting histories: it is an append-only superset of the two
-    sides, and a state that would drop a record from either side is rejected
-    rather than adopted. The **chosen side's active view wins**: per logical
+  - **A recording.** The adopted state MUST hold every step record present
+    in either conflicting history, with its identity and its content and no
+    other content under that identity; a state that would drop or change a
+    record is rejected rather than adopted. The one exception: where, under an
+    identity both sides hold, the other side holds a content the chosen side
+    lacks, the adopted state holds the chosen side's records under that
+    identity and discards those, and the client adopts it only after naming
+    the steps they belong to (up to a limit, the rest counted) and the person
+    confirming that discard. The **chosen side's active view wins**: per logical
     step, a fresh version record makes the chosen side's latest version, or
     its tombstone, the active one, so at most one version per step is active
     and a step deleted in the chosen version stays deleted.

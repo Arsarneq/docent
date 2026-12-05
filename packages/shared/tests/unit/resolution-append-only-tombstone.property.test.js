@@ -40,7 +40,12 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fc from 'fast-check';
 
-import { resolveConflict } from '../../conflict-resolution.js';
+import {
+  resolveConflict,
+  DELETE_RESOLUTION,
+  shownConflictDigest,
+} from '../../conflict-resolution.js';
+import { buildResolvedState } from '../../sync-conflict-ui.js';
 import { createEmptySyncState, upsertConflict, getItem } from '../../sync-store.js';
 import { getBaseline } from '../../sync-baseline.js';
 import { resolveActiveSteps } from '../../lib/session.js';
@@ -474,5 +479,229 @@ describe('Resolution preserves append-only history and never resurrects tombston
     assert.deepStrictEqual(proj.recordings, localProject.recordings);
 
     assert.equal(getItem(state, 'proj-2'), null);
+  });
+});
+
+// ─── A step record held with different content ───────────────────────────────
+// SP-16: a keep-a-side resolution holds every step record of both sides with its
+// identity and its content, and nothing beside them under those identities. One
+// identity cannot hold two contents, so where the two sides hold a record with
+// different content, the chosen side's version is adopted only once the person
+// confirmed discarding the other version of every one of those records, on the
+// conflict as it was shown to them.
+
+describe('a step record held with different content (sync protocol SP-16)', () => {
+  const U = '018f0000-0000-7000-8000-000000000001';
+  const V = '018f0000-0000-7000-8000-000000000002';
+  const ADDED = '018f0000-0000-7000-8000-000000000003';
+  const step = (uuid, logical_id, narration) => ({
+    uuid,
+    logical_id,
+    step_number: 1,
+    deleted: false,
+    narration,
+  });
+  const recording = (steps, recording_id = 'r') => ({
+    recording_id,
+    name: `R-${recording_id}`,
+    created_at: FIXED_CREATED_AT,
+    steps,
+  });
+  const local = recording([step(U, 'a', 'mine'), step(ADDED, 'c', 'local add')]);
+  const incoming = recording([step(U, 'a', 'other')]);
+  let n = 0;
+  const freshId = () => `018f0000-0000-7000-8000-0000000001${String(n++).padStart(2, '0')}`;
+  const conflictState = (l = local, i = incoming) => {
+    const state = createEmptySyncState();
+    upsertConflict(state, 'p:r', l, i, FIXED_NOW);
+    return state;
+  };
+  const resolve = (state, resolved, options = {}, l = local) =>
+    resolveConflict(state, [buildProject('p', l)], 'p:r', resolved, {
+      now: FIXED_NOW,
+      ...options,
+    });
+  const confirmed = (keep, uuids = [U]) => ({ keep, discardOtherVersions: uuids });
+
+  // Regression: no issue. Keeping a side dropped the other side's version of a
+  // step record the two sides held with different content, with nothing asked.
+  it('regression_noissue_a_keep_that_drops_a_step_version_waits_for_the_persons_confirmation', () => {
+    const state = conflictState();
+    const before = structuredClone(state);
+    const resolved = buildResolvedState({ recording_id: 'r', local, incoming }, 'local', {
+      newUuid: freshId,
+    });
+
+    const result = resolve(state, resolved);
+
+    assert.equal(result.ok, false, 'not adopted without the confirmation');
+    assert.equal(result.reason, 'needs-confirmation');
+    assert.deepEqual(result.discards, [U], 'the record whose other version would go');
+    assert.deepEqual(state, before, 'the store is unchanged');
+    assert.equal(resolve(state, resolved, confirmed('local')).ok, true);
+  });
+
+  // Regression: no issue. A confirmation counted for whatever the stored
+  // conflict held when the keep was carried out, so a conflict refreshed while
+  // the question was open discarded a step version nobody was asked about.
+  it('regression_noissue_a_confirmation_covers_only_the_step_records_it_names', () => {
+    const l = recording([step(U, 'a', 'mine'), step(V, 'b', 'mine too')]);
+    const i = recording([step(U, 'a', 'other'), step(V, 'b', 'other too')]);
+    const state = conflictState(l, i);
+    const before = structuredClone(state);
+    const resolved = buildResolvedState({ recording_id: 'r', local: l, incoming: i }, 'local', {
+      newUuid: freshId,
+    });
+
+    for (const uuids of [[U], [U, V, ADDED]]) {
+      const result = resolve(state, resolved, confirmed('local', uuids), l);
+      assert.equal(result.ok, false, `not adopted: ${uuids.length} named`);
+      assert.equal(result.reason, 'needs-confirmation');
+      assert.deepEqual(result.discards, [U, V]);
+      assert.deepEqual(state, before, 'the store is unchanged');
+    }
+    assert.equal(resolve(state, resolved, confirmed('local', [V, U]), l).ok, true);
+  });
+
+  // Regression: no issue. A keep was carried out on the conflict as it stood
+  // when the decision arrived, so a sync that refreshed it while the question
+  // was open turned a keep into a deletion, or adopted content nobody was shown.
+  it('regression_noissue_a_keep_is_carried_out_only_on_the_conflict_as_shown', () => {
+    const shown = shownConflictDigest({ unitRef: 'p:r', local, incoming });
+    const refreshed = [
+      ['the kept side became a deletion', null, DELETE_RESOLUTION],
+      ['other content under the confirmed record', recording([step(U, 'a', 'other again')]), null],
+      [
+        'a new step on the kept side',
+        recording([step(U, 'a', 'other'), step(V, 'b', 'new')]),
+        null,
+      ],
+    ];
+    for (const [what, nowIncoming, given] of refreshed) {
+      const state = conflictState(local, nowIncoming);
+      const before = structuredClone(state);
+      const resolved =
+        given ??
+        buildResolvedState({ recording_id: 'r', local, incoming: nowIncoming }, 'incoming');
+      const result = resolve(state, resolved, { ...confirmed('incoming'), shown });
+      assert.equal(result.ok, false, what);
+      assert.equal(result.reason, 'stale', what);
+      assert.deepEqual(state, before, `${what}: the store is unchanged`);
+    }
+    const asShown = buildResolvedState({ recording_id: 'r', local, incoming }, 'incoming');
+    assert.equal(resolve(conflictState(), asShown, { ...confirmed('incoming'), shown }).ok, true);
+  });
+
+  it('a confirmation that names no records, or names no chosen side, is asked again', () => {
+    const resolved = buildResolvedState({ recording_id: 'r', local, incoming }, 'local', {
+      newUuid: freshId,
+    });
+    for (const options of [
+      { discardOtherVersions: true },
+      { keep: 'local', discardOtherVersions: true },
+      { discardOtherVersions: [U] },
+      { keep: 'neither', discardOtherVersions: [U] },
+    ]) {
+      const result = resolve(conflictState(), resolved, options);
+      assert.equal(result.reason, 'needs-confirmation', JSON.stringify(options));
+    }
+  });
+
+  const builders = {
+    'the shared builder both platforms use': (side, l = local, i = incoming) =>
+      buildResolvedState(
+        { recording_id: Array.isArray(l?.steps ?? i?.steps) ? 'r' : null, local: l, incoming: i },
+        side,
+        { newUuid: freshId },
+      ),
+  };
+  for (const [builder, build] of Object.entries(builders)) {
+    for (const side of ['local', 'incoming']) {
+      it(`${builder}, keeping the ${side} side once confirmed, holds and shows that side's version`, () => {
+        const chosen = side === 'local' ? 'mine' : 'other';
+        const resolved = build(side);
+        assert.deepEqual(
+          resolved.steps.filter((s) => s.uuid === U).map((s) => s.narration),
+          [chosen],
+          "the record holds the chosen side's version",
+        );
+        const view = resolveActiveSteps(resolved).find((s) => s.logical_id === 'a');
+        assert.equal(view.narration, chosen, "the chosen side's version is shown");
+        assert.equal(resolve(conflictState(), resolved, confirmed(side)).ok, true);
+      });
+    }
+
+    it(`${builder}: a record one copy holds twice, alike on both sides, keeps both records and asks nothing`, () => {
+      const twice = recording([step(U, 'a', 'x'), step(U, 'b', 'y'), step(ADDED, 'c', 'add')]);
+      const same = recording([step(U, 'a', 'x'), step(U, 'b', 'y')]);
+      for (const side of ['local', 'incoming']) {
+        const resolved = build(side, twice, same);
+        const result = resolve(conflictState(twice, same), resolved, { keep: side }, twice);
+        assert.equal(result.ok, true, `${side}: ${result.reason}`);
+        const steps = result.projects[0].recordings[0].steps;
+        assert.deepEqual(
+          steps
+            .filter((s) => s.uuid === U)
+            .map((s) => s.narration)
+            .sort(),
+          ['x', 'y'],
+          `${side}: both records are held`,
+        );
+        assert.ok(
+          resolveActiveSteps({ steps }).some((s) => s.logical_id === 'b'),
+          `${side}: no step is lost`,
+        );
+      }
+    });
+
+    it(`${builder}: keeping the surviving copy of a delete-vs-change conflict that holds a record twice keeps both and asks nothing`, () => {
+      const twice = recording([step(U, 'a', 'x'), step(U, 'b', 'y')]);
+      const resolved = buildResolvedState(
+        { recording_id: 'r', local: twice, incoming: null },
+        'local',
+      );
+      const state = createEmptySyncState();
+      upsertConflict(state, 'p:r', twice, null, FIXED_NOW);
+      const result = resolve(state, resolved, { keep: 'local' }, twice);
+      assert.equal(result.ok, true, result.reason);
+      assert.deepEqual(
+        result.projects[0].recordings[0].steps.map((s) => s.narration),
+        ['x', 'y'],
+      );
+    });
+  }
+
+  for (const [what, held] of [
+    ["neither side's version", [step(U, 'a', 'neither')]],
+    ["only the other side's version", [step(U, 'a', 'other')]],
+    ['both versions', [step(U, 'a', 'mine'), step(U, 'a', 'other')]],
+    ['an extra copy from neither side', [step(U, 'a', 'mine'), step(U, 'a', 'neither')]],
+  ]) {
+    it(`with the confirmation, rejects a state holding that record with ${what}`, () => {
+      const resolved = recording([...held, step(ADDED, 'c', 'local add')]);
+      const result = resolve(conflictState(), resolved, confirmed('local'));
+      assert.equal(result.ok, false);
+      assert.equal(result.reason, 'not-appendable');
+    });
+  }
+
+  it('with the confirmation, still rejects a state that drops a record the sides hold alike', () => {
+    const resolved = recording([step(U, 'a', 'mine')]);
+    const result = resolve(conflictState(), resolved, confirmed('local'));
+    assert.equal(result.ok, false);
+    assert.equal(result.reason, 'not-appendable');
+  });
+
+  it('a state that changes a record the sides hold alike, or holds a changed copy beside it, is rejected', () => {
+    const alike = recording([step(U, 'a', 'mine')]);
+    for (const held of [
+      [step(U, 'a', 'changed')],
+      [step(U, 'a', 'mine'), step(U, 'a', 'changed')],
+    ]) {
+      const resolved = recording([...held, step(ADDED, 'c', 'local add')]);
+      const result = resolve(conflictState(local, alike), resolved, { keep: 'local' });
+      assert.equal(result.ok, false);
+      assert.equal(result.reason, 'not-appendable');
+    }
   });
 });

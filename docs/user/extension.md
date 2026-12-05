@@ -207,11 +207,11 @@ The review view shows the incoming version. **Accept** applies it to your data a
 
 The conflict view shows **Your version** and **Incoming version** side by side. In a delete-vs-change conflict, the absent side reads "Deleted (no version on this side)". Choose **Keep your version** or **Keep incoming version**. The kept version becomes the active one:
 
-- When both sides carry a version, the recording's step history keeps the committed steps of both. A replaced step's earlier versions stay reachable through its History view.
+- When both sides carry a version, the recording's step history keeps the committed steps of both. A replaced step's earlier versions stay reachable through its History view. The exception: Docent never changes a saved step version, but a copy changed elsewhere can hold the same step version with different content. The conflict view then names those steps. A keep that would discard content the other side holds there asks you to confirm first and names the steps it discards; **Cancel** changes nothing.
 - When both sides carry a version of a project, keeping one changes only the project's name and metadata. Each recording stays as it is on this device and keeps its own badge.
 - Keeping a deleted side removes the recording or project. A project you deleted on this device then comes back on a later sync, as [What a sync does](#what-a-sync-does) says; a project deleted on the server stays removed.
 
-Accepting a deletion is always an explicit choice: a conflict never resolves to one on its own.
+Accepting a deletion is always an explicit choice: a conflict never resolves to one on its own. If a sync changes the conflict after the view showed it, your choice resolves nothing: Docent says so and shows the conflict again.
 
 ## Local control
 

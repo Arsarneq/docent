@@ -63,6 +63,11 @@ From [`views.html`](../../../packages/shared/views/views.html) and
   ([sync-conflict-ui.js](../../../packages/shared/sync-conflict-ui.js)) — a
   renderer capability the shipped panels never reach
   ([sync resolution design](../../design/ui_ux/sync-resolution-ui.md)).
+- The conflict view marks its notice naming the steps a keep would discard
+  with `role="note"`, and the question before such a keep is the panel's
+  confirm dialog: the browser's in the extension, the dialog plugin's in the
+  desktop app ([sync-conflict-ui.js](../../../packages/shared/sync-conflict-ui.js),
+  [sync resolution design](../../design/ui_ux/sync-resolution-ui.md#the-conflict-view)).
 - Focus indication: text, textarea, and password inputs replace the default
   outline with an accent border plus a shadow ring; every other control
   keeps the browser's default focus outline (the stylesheet leaves it

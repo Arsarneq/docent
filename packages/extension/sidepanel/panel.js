@@ -44,6 +44,9 @@ import {
   syncSettledNotice,
   UI_ACTIONS,
   syncHaltMessage,
+  askToKeepSide,
+  DISCARD_QUESTION_STALE,
+  routeWorkflow,
 } from '../shared/sync-conflict-ui.js';
 import { resolveActiveSteps } from '../shared/lib/session.js';
 import adapter from './adapter-chrome.js';
@@ -247,6 +250,8 @@ let workflowUnitRef = null;
 // Counts each opening of the workflow view and each Back from it, so an opening
 // that waited on the worker draws only if no later opening or Back started.
 let workflowOpenings = 0;
+// The item that workflow shows, as it was when drawn: a keep is bound to it.
+let workflowItem = null;
 
 // The SyncStore seam, read only here: the service worker is the one writer of
 // the sync state (extension runtime), and the panel asks it by message to run a
@@ -2028,6 +2033,8 @@ async function openWorkflow(unitRef, requestedKind) {
     return;
   }
   workflowUnitRef = unitRef;
+  // The item this view shows: a choice taken here is bound to it (SP-16).
+  workflowItem = routeWorkflow(syncState, unitRef, requestedKind).item;
   syncWorkflowBody.innerHTML = html;
   wireWorkflowActions();
   showView('syncWorkflow');
@@ -2071,36 +2078,52 @@ function wireWorkflowActions() {
 }
 
 /**
- * Resolve a Conflict by keeping one side. The keep choice is translated into
- * the resolved state sync-protocol SP-16 describes by the shared
- * `buildResolvedState` (so both platforms translate it identically) and applied
- * via `resolveConflict`.
+ * Resolve a Conflict by keeping one side. The worker translates the keep choice
+ * into an explicit append-only resolved state with the shared
+ * `buildResolvedState` and applies it via `resolveConflict`. A choice that
+ * discards the other version of step records asks first, through the shared
+ * `askToKeepSide` the desktop panel uses too, and sends the records the person
+ * confirmed with the conflict as this view showed it (sync protocol SP-16).
  *
  * @param {string} unitRef
  * @param {'local'|'incoming'} side
  */
-function resolveConflictSide(unitRef, side) {
-  if (!syncState?.conflicts?.[unitRef]) {
+async function resolveConflictSide(unitRef, side) {
+  const item = workflowItem?.unitRef === unitRef ? workflowItem : null;
+  if (!item) {
     refreshSyncViews();
     return;
   }
-  runResolution({ action: 'resolve', unitRef, side });
+  const decision = await askToKeepSide(item, side, (question) => confirm(question));
+  if (!decision) return;
+  runResolution({
+    action: 'resolve',
+    unitRef,
+    side,
+    discard: decision.discardOtherVersions,
+    shown: decision.shown,
+  });
 }
 
 /**
  * Ask the service worker to take a decision on a review or conflict, refresh
  * the cached sync state, and re-render. The worker applies the shared
  * resolution function to its projects and writes the sync state, as the one
- * writer of both. A decision it could not apply (the item is gone or needs the
- * other interface) leaves the item, and the workflow is redrawn.
+ * writer of both. A decision it could not apply (the item is gone, needs the
+ * other interface, changed after this view showed it, or would discard a step
+ * version the person did not confirm) leaves the item, says so for the last
+ * two, and the workflow is redrawn.
  *
- * @param {{ action: 'accept'|'decline'|'resolve', unitRef: string, side?: 'local'|'incoming' }} decision
+ * @param {{ action: 'accept'|'decline'|'resolve', unitRef: string, side?: 'local'|'incoming', discard?: string[], shown?: string }} decision
  */
 async function runResolution(decision) {
   try {
     const response = accepted(await send({ type: 'SYNC_DECIDE', ...decision }));
     syncState = await loadSyncState(adapterSyncStore);
     if (!response.applied) {
+      if (response.reason === 'stale' || response.reason === 'needs-confirmation') {
+        alert(DISCARD_QUESTION_STALE);
+      }
       await openWorkflow(response.unitRef ?? workflowUnitRef, response.kind ?? undefined);
       return;
     }

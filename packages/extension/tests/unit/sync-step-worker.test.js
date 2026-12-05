@@ -33,6 +33,7 @@
 import { describe, it, beforeEach, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { shownConflictDigest } from '../../shared/conflict-resolution.js';
 
 const SYNC_STATE_KEY = 'docentSyncState';
 const SYNC_URL_KEY = 'docentSyncUrl';
@@ -1009,7 +1010,14 @@ describe('a decision while a cycle is held (sync protocol SP-19)', () => {
     const { release, arrived } = holdServer();
     const run = ask({ type: 'SYNC_RUN' });
     await arrived;
-    const decided = await ask({ type: 'SYNC_DECIDE', action: 'resolve', unitRef, side: 'local' });
+    const shown = shownConflictDigest(storageData[SYNC_STATE_KEY].conflicts[unitRef]);
+    const decided = await ask({
+      type: 'SYNC_DECIDE',
+      action: 'resolve',
+      unitRef,
+      side: 'local',
+      shown,
+    });
     assert.equal(decided.applied, true);
     release();
     assert.equal((await run).result.halted, false);

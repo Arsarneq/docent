@@ -968,7 +968,13 @@ describe('a sync, a decision or a setting a panel asks the worker for', () => {
 
   it('answers a decision on an item that is gone without applying it', async () => {
     const response = await ask({ type: 'SYNC_DECIDE', action: 'accept', unitRef: 'p:r' });
-    assert.deepEqual(response, { ok: true, applied: false, unitRef: 'p:r', kind: null });
+    assert.deepEqual(response, {
+      ok: true,
+      applied: false,
+      unitRef: 'p:r',
+      kind: null,
+      reason: 'not-found',
+    });
     assert.equal(
       (await ask({ type: 'SYNC_DECIDE', action: 'resolve', unitRef: 'p:r', side: 'mine' })).ok,
       false,

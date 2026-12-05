@@ -35,6 +35,7 @@ import { isTrustedActionSender } from '../../lib/frame-trust.js';
 import { keyEntersText, redactSensitive, repeatsMaskedEntry } from '../../lib/redaction-logic.js';
 import { END_TYPING_BOUND } from '../../lib/capture-timing.js';
 import { SENSITIVE_MASK } from '../../shared/lib/field-sensitivity.js';
+import { shownConflictDigest } from '../../shared/conflict-resolution.js';
 import { composePlatform, locatorStrategyDefs } from '../../../../scripts/build-schemas.js';
 import { valueDerivedStrategies } from '../../../../scripts/sufficiency-lint.js';
 
@@ -1762,6 +1763,54 @@ describe('SERVICE WORKER: messages from a panel that is not the last to open a p
       activeStepIds(shown.project_id, shown.recording_id),
       steps,
       'the recording stays',
+    );
+  });
+
+  // A keep-a-side decision is carried out only on the conflict as the panel
+  // showed it, and one that would discard the other version of a step record
+  // only with the person's confirmation of every one of those records
+  // (sync protocol SP-16).
+  it("a keep that discards a step record's other version is carried out once the panel names the conflict it showed and the records the person confirmed", async () => {
+    const unitRef = `${shown.project_id}:${shown.recording_id}`;
+    const local = structuredClone(storedRecording(shown.project_id, shown.recording_id));
+    const incoming = structuredClone(local);
+    incoming.steps[0] = { ...incoming.steps[0], narration: 'changed elsewhere' };
+    const changed = incoming.steps[0].uuid;
+    workerStorage.docentSyncState = {
+      conflicts: {
+        [unitRef]: {
+          kind: 'conflict',
+          unitRef,
+          project_id: shown.project_id,
+          recording_id: shown.recording_id,
+          local,
+          incoming,
+          detectedAt: '2026-01-01T00:00:00.000Z',
+        },
+      },
+    };
+    const asShown = shownConflictDigest(workerStorage.docentSyncState.conflicts[unitRef]);
+    const decide = (extra) =>
+      send({ type: 'SYNC_DECIDE', action: 'resolve', unitRef, side: 'local', ...extra });
+
+    for (const [extra, reason] of [
+      [{ discard: [changed] }, 'stale'],
+      [{ discard: [changed], shown: 'another conflict' }, 'stale'],
+      [{ shown: asShown }, 'needs-confirmation'],
+      [{ discard: true, shown: asShown }, 'needs-confirmation'],
+      [{ discard: ['another-record'], shown: asShown }, 'needs-confirmation'],
+    ]) {
+      const response = await decide(extra);
+      assert.equal(response.applied, false, `not carried out: ${JSON.stringify(extra)}`);
+      assert.equal(response.reason, reason, 'the panel is told why');
+      assert.ok(workerStorage.docentSyncState.conflicts[unitRef], 'the conflict stays');
+    }
+    assert.equal((await decide({ discard: [changed], shown: asShown })).applied, true);
+    assert.equal(workerStorage.docentSyncState.conflicts?.[unitRef], undefined);
+    assert.equal(
+      storedRecording(shown.project_id, shown.recording_id).steps[0].narration,
+      local.steps[0].narration,
+      'your version of the step is the one held',
     );
   });
 

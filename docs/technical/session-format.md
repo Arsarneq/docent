@@ -273,9 +273,11 @@ recoverable); a reorder appends new records only for the steps whose
 
 The history and its tombstones are the recording's audit trail: every version
 that was committed and every change made to it, in the order it happened.
-Docent never prunes that trail — which parts of a record stop being worth
-keeping is an opinionated call about someone else's work, and the format does
-not make it. The consequence is disclosed rather than designed away: a
+Docent never prunes that trail on its own — which parts of a record stop being
+worth keeping is an opinionated call about someone else's work, and the format
+does not make it; a record leaves it only by the person's confirmed choice in a
+sync conflict ([sync protocol SP-16](../api/sync-protocol.md#how-a-conflict-resolves)).
+The consequence of never pruning is disclosed rather than designed away: a
 long-lived recording's history can grow past the size the validated ingestion
 paths accept — import, and the sync pull (both scoped in
 [Import acceptance](#import-acceptance)) — so a file can be exportable and

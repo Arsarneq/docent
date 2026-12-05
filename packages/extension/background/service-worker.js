@@ -1595,8 +1595,9 @@ function writeSyncState(fn) {
 /**
  * A decision on a review or a conflict, taken by the worker so that it is the
  * one writer of the sync state (sync protocol SP-19). Not applied (`applied:
- * false`) when the item is gone or needs the other interface; the panel then
- * redraws it.
+ * false`, with the `reason`) when the item is gone, needs the other interface,
+ * changed after the panel showed it, or would discard a step version the person
+ * did not confirm (SP-16); the panel then redraws it.
  */
 async function decide(msg) {
   const state = await loadSyncState(adapterSyncStore);
@@ -1608,7 +1609,18 @@ async function decide(msg) {
   } else if (msg.action === 'resolve' && (msg.side === 'local' || msg.side === 'incoming')) {
     const item = state.conflicts?.[msg.unitRef];
     if (!item) return { ok: true, applied: false, unitRef: msg.unitRef, kind: null };
-    result = resolveConflict(state, projects, msg.unitRef, buildResolvedState(item, msg.side));
+    // `shown`: the conflict as the panel showed it; the keep is carried out
+    // only on that conflict, so one with no `shown` is stale. `discard`: the
+    // uuids of the step records whose other version the person confirmed
+    // discarding (sync protocol SP-16).
+    const discard = Array.isArray(msg.discard)
+      ? msg.discard.filter((uuid) => typeof uuid === 'string')
+      : [];
+    result = resolveConflict(state, projects, msg.unitRef, buildResolvedState(item, msg.side), {
+      keep: msg.side,
+      discardOtherVersions: discard,
+      shown: typeof msg.shown === 'string' ? msg.shown : '',
+    });
   } else {
     return { ok: false, error: 'Unknown decision' };
   }
@@ -1618,6 +1630,7 @@ async function decide(msg) {
       applied: false,
       unitRef: result.item?.unitRef ?? msg.unitRef,
       kind: result.kind ?? null,
+      reason: result.reason ?? null,
     };
   }
   await adoptProjects(result.projects);

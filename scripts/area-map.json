@@ -477,8 +477,8 @@
       "governed-by": ["docs/test/unit.md"]
     },
     {
-      "path": "packages/shared/tests/unit/{render,render-views,sync-conflict-ui,simple-mode}.test.js",
-      "reason": "UI-subject unit suites — they exercise the shared panel fragment's rendering, the conflict-view module, and simple-mode step creation and rendering; their contract is the panel-ui area's doctrine as a unit, not the sync/format union their tree ride supplies. They also build and render the format's step records (logical_id, step_number, step_type/expect) and pin the canonical active-view resolution the render module reuses, so the session-format doc governs them beside the panel-ui set, and the unit-suite orientation lists them.",
+      "path": "packages/shared/tests/unit/{render,render-views,simple-mode}.test.js",
+      "reason": "UI-subject unit suites — they exercise the shared panel fragment's rendering and simple-mode step creation and rendering; their contract is the panel-ui area's doctrine as a unit, not the sync/format union their tree ride supplies. They also build and render the format's step records (logical_id, step_number, step_type/expect) and pin the canonical active-view resolution the render module reuses, so the session-format doc governs them beside the panel-ui set, and the unit-suite orientation lists them.",
       "governed-by": ["area:panel-ui", "docs/technical/session-format.md", "docs/test/unit.md"]
     },
     {
@@ -495,6 +495,16 @@
       "governed-by": [
         "area:desktop-windows/shell",
         "docs/requirements/non-functional/accessibility.md"
+      ]
+    },
+    {
+      "path": "packages/shared/tests/unit/sync-conflict-ui.test.js",
+      "reason": "The conflict-view module's suite: a UI subject whose contract is the panel-ui area's doctrine, rendering the format's step records (so the session-format doc governs it too), and the question a keep asks before it discards one version of a step record the two sides hold differently, which the sync protocol states (SP-16, whose row names this suite); the unit-suite orientation lists it.",
+      "governed-by": [
+        "area:panel-ui",
+        "docs/technical/session-format.md",
+        "docs/api/sync-protocol.md",
+        "docs/test/unit.md"
       ]
     },
     {
@@ -1318,10 +1328,11 @@
     },
     {
       "path": "packages/extension/tests/unit/service-worker.test.js",
-      "reason": "The service-worker handler suite: the panel message protocol over project, recording, and step operations, import through the shared builder and export, the trusted-sender gate on an appended action and the extension-page gate on a panel request, redaction of value-derived locator entries, and storage-failure recovery. The extension runtime owns the dispatcher envelope, the handler surface and the panel-request gate, with rows naming this suite (ERT-2, ERT-7); the extension capture doctrine owns the trust gate and the masking it asserts; the sufficiency-lint document owns the value-derived strategy set the redaction cases read (SL-4); and the unit-suite orientation lists it.",
+      "reason": "The service-worker handler suite: the panel message protocol over project, recording, and step operations, import through the shared builder and export, the trusted-sender gate on an appended action and the extension-page gate on a panel request, redaction of value-derived locator entries, storage-failure recovery, and a keep that discards a step record's other version carried out only once confirmed. The extension runtime owns the dispatcher envelope, the handler surface and the panel-request gate, with rows naming this suite (ERT-2, ERT-7); the sync protocol owns the confirmed discard, with a row naming this suite (SP-16); the extension capture doctrine owns the trust gate and the masking it asserts; the sufficiency-lint document owns the value-derived strategy set the redaction cases read (SL-4); and the unit-suite orientation lists it.",
       "governed-by": [
         "docs/architecture/application/extension/capture-principles.md",
         "docs/architecture/application/extension/runtime.md",
+        "docs/api/sync-protocol.md",
         "docs/verification/sufficiency-lint.md",
         "docs/test/unit.md"
       ]
