@@ -2,8 +2,8 @@
 //!
 //! `cargo run --locked` (from this directory, or with `--manifest-path` from
 //! anywhere) writes `../../src/capture/win32_bindings.rs` from `filter.txt`
-//! with windows-bindgen: the flat layout, and `_Impl` traits for the provider
-//! interfaces the corpus fixture implements.
+//! with windows-bindgen: the flat layout, and `_Impl` traits for the interfaces
+//! Docent's own code implements ([`IMPLEMENT`]).
 //!
 //! `cargo run --locked -- --check` regenerates into a temporary file, compares
 //! the bytes with the committed file, checks that the desktop crate's
@@ -33,13 +33,15 @@ const BANNER: &str = "\
 ";
 /// The desktop crate's manifest, relative to this crate's manifest directory.
 const APP_MANIFEST: &str = "../../Cargo.toml";
-/// The provider interfaces the corpus fixture implements: the only ones whose
-/// `_Impl` traits are generated.
+/// The interfaces Docent's own code implements, the only ones whose `_Impl`
+/// traits are generated: the provider interfaces of the corpus fixture, and the
+/// handler the value listener registers for a field's value changes.
 const IMPLEMENT: &[&str] = &[
     "Windows.Win32.IRawElementProviderSimple",
     "Windows.Win32.IRawElementProviderFragment",
     "Windows.Win32.IRawElementProviderFragmentRoot",
     "Windows.Win32.IRawElementProviderHwndOverride",
+    "Windows.Win32.IUIAutomationPropertyChangedEventHandler",
 ];
 
 fn main() -> ExitCode {
