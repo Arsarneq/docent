@@ -230,7 +230,7 @@ function senderOf(documentId) {
     frameId: 0,
     documentId,
     documentLifecycle: 'active',
-    tab: { id: 100, url: PANEL_URL, windowId: 1 },
+    tab: { id: 100 + openDocuments.indexOf(documentId), url: PANEL_URL, windowId: 1 },
   };
 }
 
@@ -495,6 +495,21 @@ describe('panels open as a side panel or in a tab', () => {
     assert.deepEqual(storageData[SYNC_STATE_KEY], before, 'the sync state is as it was');
     const text = logged.mock.calls.map((call) => call.arguments.join(' ')).join('\n');
     assert.match(text, /An open panel did not report its view/, 'the console names the stop');
+  });
+
+  it('a panel in a tab that reported does not stand for a side panel that has not', async () => {
+    await agreedRecording();
+    openPanel('tab', { in: 'tab' }).show(null);
+    openPanel('side', { connect: false });
+    mock.timers.enable({ apis: ['setTimeout'] });
+
+    const run = ask({ type: 'SYNC_RUN' }, 'tab');
+    await settle();
+    mock.timers.tick(STEP_BOUND_MS);
+    const { result } = await run;
+
+    assert.equal(result.halted, true);
+    assert.equal(result.haltReason, 'internal-error');
   });
 
   it('a recording one side panel opens stays shown when a side panel in another window reports its view', async () => {

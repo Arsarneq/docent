@@ -58,7 +58,9 @@ const PANEL_PORT = 'docent-panel';
 // The id this panel document gives itself, which its view reports and the
 // messages that open a recording carry (`panel_id`): Chrome names no document
 // in a side panel's sender, so the worker knows a panel by this id.
-const PANEL_ID = globalThis.crypto.randomUUID();
+let panelIdMade = null;
+/** This panel's id, made the first time the panel needs it. */
+const panelId = () => (panelIdMade ??= globalThis.crypto.randomUUID());
 const NAMING_THE_PANEL = new Set(['RECORDING_OPEN', 'RECORDING_CREATE']);
 // A port that drops within this time of opening counts as dropped at once:
 // opened again at most QUICK_DROPS_MAX times in a row, then at the next view.
@@ -83,7 +85,9 @@ const chromeAdapter = {
    */
   send(message) {
     if (!panelView.port) chromeAdapter.showPanelView(panelView.recordingId);
-    const sent = NAMING_THE_PANEL.has(message?.type) ? { ...message, panel_id: PANEL_ID } : message;
+    const sent = NAMING_THE_PANEL.has(message?.type)
+      ? { ...message, panel_id: panelId() }
+      : message;
     return chrome.runtime.sendMessage(sent);
   },
 
@@ -352,7 +356,7 @@ const chromeAdapter = {
     panelView.port.postMessage({
       type: 'PANEL_VIEW',
       recording_id: recordingId,
-      panel_id: PANEL_ID,
+      panel_id: panelId(),
     });
   },
 

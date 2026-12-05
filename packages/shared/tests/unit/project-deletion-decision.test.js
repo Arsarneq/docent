@@ -385,11 +385,35 @@ describe('a cycle that stops says why on the console', () => {
     assert.match(text, /\n\s+at /);
   });
 
-  it('logs_a_read_of_a_missing_value_with_its_message', async () => {
+  it('logs_a_read_of_a_missing_value_without_the_key_it_read', async () => {
     const text = await stoppedCycle(
-      new TypeError("Cannot read properties of null (reading 'recordings')"),
+      new TypeError("Cannot read properties of null (reading 'SecretKey')"),
     );
-    assert.match(text, /TypeError: Cannot read properties of null \(reading 'recordings'\)/);
+    assert.match(text, /^TypeError: Cannot read properties of null$/m);
+    assert.doesNotMatch(text, /SecretKey/);
+  });
+
+  it('logs_a_value_that_is_not_a_function_or_not_iterable_without_naming_it', async () => {
+    const text = [
+      await stoppedCycle(new TypeError('SecretName is not a function')),
+      await stoppedCycle(new TypeError('SecretList is not iterable')),
+    ].join('\n');
+    assert.match(text, /^TypeError: a value is not a function$/m);
+    assert.match(text, /^TypeError: a value is not iterable$/m);
+    assert.doesNotMatch(text, /Secret/);
+  });
+
+  it('withholds_a_message_that_holds_the_word_quota_among_other_text', async () => {
+    const text = await stoppedCycle(new Error('Secret quota notes'));
+    assert.match(text, /Error \(message withheld\)/);
+    assert.doesNotMatch(text, /Secret/);
+  });
+
+  it('prints_no_line_of_a_withheld_message_that_reads_as_a_frame', async () => {
+    const text = await stoppedCycle(new Error('Secret project\n    at Secret recording'));
+    assert.match(text, /Error \(message withheld\)/);
+    assert.doesNotMatch(text, /Secret/);
+    assert.match(text, /\n\s+at /, 'the frames where it was thrown are still printed');
   });
 
   it('withholds_any_other_message_as_it_could_name_what_the_person_wrote', async () => {
@@ -403,6 +427,7 @@ describe('a cycle that stops says why on the console', () => {
     const text = await stoppedCycle(new CycleStopError('An open panel did not report its view'));
     assert.match(text, /CycleStopError: An open panel did not report its view/);
     assert.doesNotMatch(text, /withheld/);
+    assert.match(text, /\n\s+at /, 'with the frames where it was thrown');
   });
 });
 

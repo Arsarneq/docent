@@ -334,22 +334,29 @@ function projectsOf(list) {
 }
 
 /**
- * Message shapes an error from the cycle's own code or the browser's storage
- * carries that name no content: a read of a missing value, a value that is not
- * a function or not iterable, and a storage quota. Any other message is
- * withheld, as it could name what the person wrote.
+ * The messages a stopped cycle's console line shows, each by the fixed text it
+ * shows: the browser's storage quota error as the browser words it, and a
+ * read of a missing value or a value that is not a function or not iterable
+ * by their fixed part alone, without the key or the name they quote. Any other
+ * message is withheld.
+ *
+ * @type {Array<[RegExp, (message: string) => string]>}
  */
-const CONTENT_FREE_MESSAGES = [
-  /^Cannot read properties of (null|undefined) \(reading '[\w$]*'\)$/,
-  /^[\w$.]+ is not (a function|iterable)$/,
-  /quota/i,
+const SHOWN_MESSAGES = [
+  [/^(Resource::kQuotaBytes|QUOTA_BYTES(_PER_ITEM)?) quota exceeded$/, (message) => message],
+  [
+    /^Cannot read properties of (null|undefined) \(reading '[^']*'\)$/,
+    (message) => message.replace(/ \(reading .*$/, ''),
+  ],
+  [/^.+ is not a function$/, () => 'a value is not a function'],
+  [/^.+ is not iterable$/, () => 'a value is not iterable'],
 ];
 
 /**
  * Write to the console why a cycle stopped in its reconcile step, which
- * changed nothing (SP-19): the error's kind, its message where it is a
- * {@link CycleStopError} or one of {@link CONTENT_FREE_MESSAGES}, and the code
- * locations of its stack.
+ * changed nothing (SP-19): the error's kind; its message where it is a
+ * {@link CycleStopError}, or the text {@link SHOWN_MESSAGES} gives for it; and
+ * the code locations of its stack, read after the lines of its message.
  *
  * @param {unknown} err
  * @returns {void}
@@ -357,17 +364,19 @@ const CONTENT_FREE_MESSAGES = [
 function logStoppedCycle(err) {
   const name = err instanceof Error ? err.name : typeof err;
   const message = err instanceof Error ? String(err.message) : '';
-  const shown =
-    err instanceof CycleStopError || CONTENT_FREE_MESSAGES.some((shape) => shape.test(message))
-      ? `${name}: ${message}`
-      : `${name} (message withheld)`;
-  const frames =
-    err instanceof Error && typeof err.stack === 'string'
-      ? err.stack
-          .split('\n')
-          .filter((line) => /^\s+at /.test(line))
-          .slice(0, 8)
-      : [];
+  const known = SHOWN_MESSAGES.find(([shape]) => shape.test(message));
+  let shown = `${name} (message withheld)`;
+  if (err instanceof CycleStopError) shown = `${name}: ${message}`;
+  else if (known) shown = `${name}: ${known[1](message)}`;
+  const header = message ? `${name}: ${message}` : name;
+  const stack = err instanceof Error && typeof err.stack === 'string' ? err.stack : '';
+  const frames = stack.startsWith(header)
+    ? stack
+        .slice(header.length)
+        .split('\n')
+        .filter((line) => /^\s+at /.test(line))
+        .slice(0, 8)
+    : [];
   console.error(['[Docent] The sync stopped and changed nothing:', shown, ...frames].join('\n'));
 }
 
