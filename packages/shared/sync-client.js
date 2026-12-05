@@ -188,7 +188,7 @@ export function buildPayloadForProject(project, schema, assembly = null) {
  * pulled recording is emitted, so those three checks decide the comparison.
  * With no pulled version every project has something to write.
  *
- * @param {import('./sync-types.js').SyncState} state - the persisted, reconciled
+ * @param {import('./sync-types.js').SyncState} state - the reconciled
  *   SyncState (read-only): baselines, reviews, and conflicts
  * @param {object} project - the reconciled (merged) project to assemble for
  * @param {Set<string>} lockedRecordingIds - the Locked_Recording set
@@ -200,7 +200,11 @@ export function buildPayloadForProject(project, schema, assembly = null) {
  *   cycle is one the person declined (sync-protocol SP-18): treated as deferred
  * @param {Set<string>} [cycle.deletedHere] - unitRefs of recordings this client
  *   deleted outside a conflict this cycle: left out, and a reason to write
- * @returns {{ projectMeta: object, recordings: import('./sync-types.js').RecordingCopy[], writeNeeded: boolean }}
+ * `newHere` names the recordings the payload carries at their local version
+ * that have no baseline entry, open or not: the versions sync-protocol SP-10
+ * keeps once the project is pushed.
+ *
+ * @returns {{ projectMeta: object, recordings: import('./sync-types.js').RecordingCopy[], writeNeeded: boolean, newHere: import('./sync-types.js').RecordingCopy[] }}
  */
 function buildProjectPushAssembly(
   state,
@@ -233,6 +237,7 @@ function buildProjectPushAssembly(
   }
 
   const recordings = [];
+  const newHere = [];
   for (const rec of project.recordings ?? []) {
     const unitRef = `${project_id}:${rec.recording_id}`;
     const agreed = pulled ? findRecordingById(pulled, rec.recording_id) : null;
@@ -257,9 +262,11 @@ function buildProjectPushAssembly(
       // pulled version, no baseline entry and no deferral falls back to its
       // local version.
       wire = recordingProjection(agreed ?? rec);
+      if (!agreed && baselineUnitCopy(baseline, rec.recording_id) == null) newHere.push(wire);
     } else {
       // Clean / changed-local-outgoing / already-converged / auto-applied → local.
       wire = recordingProjection(rec);
+      if (baselineUnitCopy(baseline, rec.recording_id) == null) newHere.push(wire);
     }
 
     // A write when it has no equal pulled counterpart.
@@ -282,7 +289,7 @@ function buildProjectPushAssembly(
     recordings.push(recordingProjection(pulledRecording));
   }
 
-  return { projectMeta, recordings, writeNeeded };
+  return { projectMeta, recordings, writeNeeded, newHere };
 }
 
 /**
@@ -881,6 +888,62 @@ function clearRecordingFromBaseline(state, project_id, recording_id) {
 }
 
 /**
+ * The digest of the version this client last sent of a recording with no
+ * baseline entry (sync-protocol SP-10), or null when it keeps none.
+ *
+ * @param {import('./sync-types.js').SyncState} state
+ * @param {string} project_id
+ * @param {string} recording_id
+ * @returns {string | null}
+ */
+function sentVersionOf(state, project_id, recording_id) {
+  const version = state.sentVersions?.[project_id]?.[recording_id];
+  return typeof version === 'string' ? version : null;
+}
+
+/**
+ * Keep the version this client is about to send of a recording with no
+ * baseline entry (sync-protocol SP-10), in place of any it kept before.
+ *
+ * @param {import('./sync-types.js').SyncState} state - mutated in place
+ * @param {string} project_id
+ * @param {import('./sync-types.js').RecordingCopy} recordingCopy - the version sent
+ * @returns {void}
+ */
+function keepSentVersion(state, project_id, recordingCopy) {
+  if (!state.sentVersions) state.sentVersions = {};
+  state.sentVersions[project_id] = {
+    ...(state.sentVersions[project_id] ?? {}),
+    [recordingCopy.recording_id]: digestRecording(recordingCopy),
+  };
+}
+
+/**
+ * Forget the sent versions of every recording this cycle's pull settles
+ * (sync-protocol SP-10): one now in its project's baseline, and one the pull
+ * shows the server does not hold. A project the pull did not read keeps them.
+ *
+ * @param {import('./sync-types.js').SyncState} state - mutated in place
+ * @param {Map<string, object>} incomingById - this cycle's pulled projects
+ * @param {(project_id: string) => boolean} wasRead - whether the pull read it
+ * @returns {void}
+ */
+function forgetSettledSentVersions(state, incomingById, wasRead) {
+  for (const [project_id, byRecording] of Object.entries(state.sentVersions ?? {})) {
+    if (!wasRead(project_id)) continue;
+    const incoming = incomingById.get(project_id) ?? null;
+    const baseline = getBaseline(state, project_id);
+    const kept = {};
+    for (const [recording_id, version] of Object.entries(byRecording ?? {})) {
+      const held = findRecordingById(incoming, recording_id) != null;
+      if (held && baselineUnitCopy(baseline, recording_id) == null) kept[recording_id] = version;
+    }
+    if (Object.keys(kept).length > 0) state.sentVersions[project_id] = kept;
+    else delete state.sentVersions[project_id];
+  }
+}
+
+/**
  * Build the recoverable {@link import('./sync-types.js').UnitCopy} for ONE side
  * of a deferred Unit, at the Unit's own granularity:
  *
@@ -938,6 +1001,29 @@ function baselineUnitCopy(baseline, recording_id) {
 }
 
 /**
+ * The kind of a recording the classifier reads as brand-new (absent here, with
+ * no baseline entry) when this client sent a version of it (sync-protocol
+ * SP-10): it was deleted here, so it is not brand-new. A pulled version equal
+ * to the one this client sent is a deletion still to propagate, unless its
+ * conflict is stored; any other is a delete-vs-change conflict
+ * (SP-11). Null for every other unit, whose kind stands.
+ *
+ * @param {import('./sync-types.js').SyncState} state
+ * @param {import('./sync-types.js').UnitClassification} classification
+ * @returns {import('./sync-types.js').ClassKind | null}
+ */
+function deletedHereSinceSent(state, classification) {
+  const { kind, project_id, recording_id, unitRef, digestIncoming } = classification;
+  if (kind !== 'brand-new' || recording_id == null) return null;
+  const sent = sentVersionOf(state, project_id, recording_id);
+  if (sent == null) return null;
+  const inConflict = Boolean(state.conflicts?.[unitRef]);
+  return sent === digestIncoming && !inConflict
+    ? 'deleted-local-clean'
+    : 'conflict-delete-vs-change';
+}
+
+/**
  * Run the Conflict_Detector over every Unit and apply ONLY the AUTOMATIC
  * outcomes, producing the merged-projects list. This replaces the legacy
  * server-wins merge whenever a durable `store` is supplied: instead of
@@ -967,10 +1053,15 @@ function baselineUnitCopy(baseline, recording_id) {
  *                               recording appended as a new sibling) and record
  *                               it in the baseline; a
  *                               failed add is isolated so the cycle continues.
- *   - `deleted-local-clean` /
- *     `deleted-both`          — propagate the deletion: the Unit is absent
- *                               locally, so it is simply not re-added, and it is
- *                               cleared from the baseline.
+ *   - `deleted-local-clean`: push the deletion. The Unit is absent locally,
+ *                               so it is simply not re-added; a recording keeps
+ *                               its baseline entry until a pull shows the server
+ *                               no longer holds it. A recording the classifier
+ *                               reads as brand-new is this case, or a
+ *                               delete-vs-change conflict, when this client
+ *                               sent a version of it (SP-10).
+ *   - `deleted-both`: the deletion is agreed, so the Unit is cleared from
+ *                               the baseline.
  *   - `changed-local-outgoing`— a routine one-sided LOCAL change (local moved,
  *                               the server is still at the last-agreed state):
  *                               kept as-is in the merged list so the local
@@ -1124,6 +1215,12 @@ function applyAutomaticOutcomes(
   // Union of project ids: local first, then pulled, then baseline-only.
   const localById = new Map(localProjects.map((p) => [p.project_id, p]));
   const incomingById = new Map(pulledProjects.map((p) => [p.project_id, p]));
+  // Whether this cycle's pull read the project: it returned it, or a complete
+  // manifest that does not list it says the server does not hold it.
+  const wasRead = (project_id) =>
+    incomingById.has(project_id) ||
+    (pullCoverage.manifestComplete && !listedButUnread.has(project_id));
+
   const projectIds = [];
   const seen = new Set();
   const addId = (id) => {
@@ -1143,7 +1240,7 @@ function applyAutomaticOutcomes(
 
     // Absent from the pull without the server saying it is gone: no complete
     // manifest to say so, or listed but not accepted. Nothing is compared.
-    if (incoming == null && (!pullCoverage.manifestComplete || listedButUnread.has(project_id))) {
+    if (!wasRead(project_id)) {
       unread.add(project_id);
       continue;
     }
@@ -1151,7 +1248,8 @@ function applyAutomaticOutcomes(
     const classifications = classifyProject(local, incoming, baseline, lockedRecordingIds);
 
     for (const classification of classifications) {
-      const { kind, recording_id, unitRef } = classification;
+      const { recording_id, unitRef } = classification;
+      const kind = deletedHereSinceSent(state, classification) ?? classification.kind;
 
       switch (kind) {
         case 'already-converged': {
@@ -1199,17 +1297,27 @@ function applyAutomaticOutcomes(
           break;
         }
 
-        case 'deleted-local-clean':
+        case 'deleted-local-clean': {
+          // A deletion here the server has not seen yet. The Unit is absent
+          // locally, so there is nothing to remove from the merged list: the
+          // work is to NOT re-add it and to push it. A recording keeps its
+          // baseline entry until a pull shows the server no longer holds it
+          // (SP-10), so a push that fails is sent again on the next cycle.
+          if (recording_id == null) {
+            if (state.baselines) delete state.baselines[project_id];
+          } else {
+            deletedHere.add(unitRef);
+          }
+          break;
+        }
+
         case 'deleted-both': {
-          // Propagate a clean local/agreed deletion. The Unit is
-          // absent locally, so there is nothing to remove from the merged list —
-          // the work is to NOT re-add it (no resurrection) and to clear it from
-          // the baseline so it is no longer considered last-agreed.
+          // Gone on both sides: the deletion is agreed, so the Unit is cleared
+          // from the baseline and is no longer considered last-agreed.
           if (recording_id == null) {
             if (state.baselines) delete state.baselines[project_id];
           } else {
             clearRecordingFromBaseline(state, project_id, recording_id);
-            deletedHere.add(unitRef);
           }
           break;
         }
@@ -1383,6 +1491,8 @@ function applyAutomaticOutcomes(
       heldBack.add(project_id);
     }
   }
+
+  forgetSettledSentVersions(state, incomingById, wasRead);
 
   const mergedProjects = order.map((id) => mergedById.get(id));
   return {
@@ -1582,8 +1692,8 @@ export async function sync(serverUrl, apiKey, localProjects, schema, validator, 
   let autoAppliedDeletions = [];
   // The per-project conflict-aware push assembly and the list of
   // projects that actually have something to write. Built in the store
-  // path below from the PERSISTED, reconciled `state` so the deferred/locked
-  // version-selection reads the same store the reconcile phase just saved. Left
+  // path below from the reconciled `state`, before it is persisted, so the
+  // deferred/locked version-selection reads the state the reconcile phase saves. Left
   // null/undefined for the legacy no-store path, which pushes whole local
   // projects unchanged.
   let assemblyByProjectId = null;
@@ -1630,13 +1740,9 @@ export async function sync(serverUrl, apiKey, localProjects, schema, validator, 
       autoAppliedUpdates = outcome.autoAppliedUpdates;
       autoAppliedDeletions = outcome.autoAppliedDeletions;
       const { heldBack, unread, declined, deletedHere } = outcome;
-      // 3c. Persist ONLY on success. Reached only when detection completed
-      // without a throw, so the store transitions atomically from its prior
-      // state to the fully-reconciled state — never a partial write.
-      await saveSyncState(store, state);
 
-      // 3d. Per-unit conflict-aware push assembly. Built
-      // here, from the just-persisted reconciled `state`, so the push phase
+      // 3c. Per-unit conflict-aware push assembly. Built
+      // here, from the reconciled `state`, so the push phase
       // (which runs after this block, where `state` is out of scope) has the
       // pre-resolved payload parts. For each reconciled project, assemble its
       // payload by SP-13 against this cycle's pull of it, and decide whether
@@ -1671,7 +1777,17 @@ export async function sync(serverUrl, apiKey, localProjects, schema, validator, 
           recordings: assembly.recordings,
         });
         projectsToPush.push(project);
+        // Keep the version sent of each recording with no baseline entry, so a
+        // deletion here before a pull confirms it is not read as brand-new
+        // (SP-10). Kept before the push: a push whose answer is lost may
+        // still have reached the server.
+        for (const wire of assembly.newHere) keepSentVersion(state, project.project_id, wire);
       }
+
+      // 3d. Persist ONLY on success. Reached only when detection and assembly
+      // completed without a throw, so the store transitions atomically from
+      // its prior state to the fully-reconciled state, never a partial write.
+      await saveSyncState(store, state);
     } catch {
       // Abort/block: return halted with ALL durable state preserved (the store
       // was never written) and the local projects unchanged (no partial merge).
@@ -1735,7 +1851,7 @@ export async function sync(serverUrl, apiKey, localProjects, schema, validator, 
   // pulled version, is skipped rather
   // than re-sending an unchanged payload. `projectsToPush` and
   // `assemblyByProjectId` were computed in the reconcile block from the
-  // just-persisted reconciled `state` (which is out of scope here); the legacy
+  // reconciled `state` it persisted (which is out of scope here); the legacy
   // no-store path leaves the assembly null and pushes the local projects whole.
   //
   // Push reads only committed `recording.steps`; Pending Actions live in a

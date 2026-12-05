@@ -58,7 +58,10 @@
  *                                    `deleted-both`,
  *                                    `deleted-remote-review`,
  *                                    `conflict-delete-vs-change`
- *   4. `brand-new`                 — no local counterpart and no baseline
+ *   4. `brand-new`                 — no local counterpart and no baseline; the
+ *                                    orchestrator reads a recording this client
+ *                                    sent a version of as a deletion here
+ *                                    instead (sync-protocol SP-10)
  *   5. `changed-incoming`          — local == baseline, incoming differs
  *   6. `changed-local-outgoing`    — incoming == baseline, local differs ⇒ a
  *                                    routine outgoing change to push, never a
