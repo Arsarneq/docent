@@ -312,6 +312,10 @@ describe('fragmentsOf — the pieces a source file carries', () => {
     assert.deepEqual(fragmentsOf('x.html', html).sort(), ['A', 'Hello world …', 'P', 'T & U']);
   });
 
+  it('an unclosed comment in markup hides the rest of the file, and text before it stays', () => {
+    assert.deepEqual(fragmentsOf('x.html', '<b>Kept</b><!-- <b>Hidden</b>'), ['Kept']);
+  });
+
   it('reads JavaScript literals of all three kinds, escapes decoded, comments dropped', () => {
     const js = [
       "const a = 'it\\'s';",

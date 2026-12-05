@@ -150,13 +150,32 @@ function collapse(text) {
 }
 
 /**
+ * Markup without its comments, cut by position so no pattern has to stand in for
+ * the comment grammar; an unclosed comment runs to the end of the text.
+ * @param {string} html the markup
+ * @returns {string}
+ */
+function withoutComments(html) {
+  let out = '';
+  let at = 0;
+  for (;;) {
+    const open = html.indexOf('<!--', at);
+    if (open === -1) return out + html.slice(at);
+    out += html.slice(at, open);
+    const close = html.indexOf('-->', open + 4);
+    if (close === -1) return out;
+    at = close + 3;
+  }
+}
+
+/**
  * The text nodes and the naming attributes of markup, entities decoded,
  * whitespace collapsed, comments dropped.
  * @param {string} html the markup
  * @returns {string[]}
  */
 function htmlFragments(html) {
-  const text = html.replace(/<!--[\s\S]*?-->/g, '');
+  const text = withoutComments(html);
   const found = [];
   for (const m of text.matchAll(/>([^<]+)</g)) found.push(collapse(decodeEntities(m[1])));
   for (const m of text.matchAll(/\s(?:title|aria-label|placeholder|alt|value)="([^"]*)"/g)) {
