@@ -430,7 +430,7 @@ Otherwise the dead keys are written as keys beside the text. So are dead keys in
 
 ## A value read after later keys
 
-**DCP-18.** A field's value is the `type` only where no later key of its window had been dispatched when the value was read, or, for a value the field's UI Automation value-change event carried, when the desktop received that event: the program had then received no later key, so the value holds nothing a later key did. A value the event carried is taken in place of a read, on the field the keys were recorded on (DCP-16); a field whose event carries no value is read. Two presses are no later key: one in another window, which cannot reach the field, and a Shift, Ctrl or Alt press, which changes no text. Nor is a value taken whose window is not among the last 16 typed into, since nothing then tells whether a later key came.
+**DCP-18.** A field's value is the `type` only where no later key of its window had been dispatched when the value was read, or, for a value the field's UI Automation value-change event carried, when the desktop received that event: the program had then received no later key, so the value holds nothing a later key did. A value the event carried is taken in place of a read, on the field the keys were recorded on (DCP-16); a field whose event carries no value, such as Notepad's classic edit field (measured below), is read. Two presses are no later key: one in another window, which cannot reach the field, and a Shift, Ctrl or Alt press, which changes no text. Nor is a value taken whose window is not among the last 16 typed into, since nothing then tells whether a later key came.
 
 | The typing                                                        | What the file holds                                                                                                      |
 | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
@@ -526,7 +526,7 @@ The native capture layer masks password fields directly from the UIA `IsPassword
 | Empty (`VT_EMPTY`), or the read failed    | no password                                                                                              |
 | Any other type                            | a password, so a provider answering outside the documented type has its field masked rather than exposed |
 
-A value a field's UI Automation event carries (DCP-18) is taken only where the event's `IsPassword` answer, read before its value, and the field's description both read as no password. A password field's carried value is never looked at or kept, one where the two readings differ is not taken, and no carried value is written to a log.
+A password field's own value-change event can carry its text: measured in Chrome 158 on Windows 10 build 19045, a password input's event carried the text at each of three letters typed. The value such an event carries is never taken (DCP-18): the person types `abc` into a password field, and the file holds the field's masked `type` (DCP-9), and no action and no log holds `abc`. A field that its event or its description reads as a password field counts as one here.
 
 The other sensitive values (the classes CP-11 names, recognized from the accessibility name or automation id) are masked at the **adapter chokepoint**, which processes each action's `element` and its `value` before the action enters the pending list.
 
