@@ -6,8 +6,8 @@
  *
  * The shared flows' captured actions are written straight into the pending
  * buffer in `chrome.storage.local`, which the panel's count follows; they skip
- * the worker's write queue and its redaction, so the cases below this file's
- * shared flows also run a re-record's discard with real input on a served page.
+ * the worker's write queue and its redaction, so the last case below runs a
+ * re-record's Cancel with real typing on a served page.
  */
 
 import { test as base, expect, chromium } from '@playwright/test';

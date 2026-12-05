@@ -1424,8 +1424,9 @@ function endRerecord() {
 }
 
 /**
- * Cancel a re-record without the Cancel button: end it and discard what it
- * captured, which belongs to the step it targeted. A no-op when none is active.
+ * End a re-record without committing it and discard what it captured, which
+ * belongs to the step it targeted: Cancel, the ways out of the recording view
+ * and entering a recording use it. A no-op when none is active.
  */
 function discardRerecord() {
   if (rerecordLogicalId === null) return;
