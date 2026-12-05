@@ -212,7 +212,9 @@ export function loadErrorText(err) {
 
 /**
  * Save session state to the filesystem via Tauri invoke("save_state").
- * Writes to %APPDATA%/com.docent.desktop/session.json.
+ * Writes to %APPDATA%/com.docent.desktop/session.json. A save that fails
+ * rejects with an Error whose message is {@link loadErrorText}'s words for
+ * what the backend rejected with (a plain string, from a native command).
  *
  * @param {Function} invoke — Tauri invoke function (injected for testability)
  * @param {SessionState} state
@@ -220,7 +222,11 @@ export function loadErrorText(err) {
  */
 export async function saveSessionState(invoke, state) {
   const json = serializeState(state);
-  await invoke('save_state', { data: json });
+  try {
+    await invoke('save_state', { data: json });
+  } catch (err) {
+    throw new Error(loadErrorText(err), { cause: err });
+  }
 }
 
 /**
@@ -230,7 +236,8 @@ export async function saveSessionState(invoke, state) {
  * through `save()` (sync-protocol SP-19: a cycle that stops writes nothing).
  *
  * @param {() => SessionState} getSession — the session state as it is now
- * @param {() => Promise<void>} persist — writes the session state
+ * @param {() => Promise<void>} persist — writes the session state, rejecting
+ *   when it cannot
  * @returns {import('../shared/sync-types.js').SyncStore}
  */
 export function createSessionSyncStore(getSession, persist) {
@@ -239,8 +246,19 @@ export function createSessionSyncStore(getSession, persist) {
       return JSON.parse(JSON.stringify(getSession().syncState ?? {}));
     },
     async save(state) {
-      getSession().syncState = state;
-      await persist();
+      // A persist that fails rejects, and the session keeps the sync state it
+      // held, so nothing writes the unsaved one later (sync-protocol SP-19).
+      const session = getSession();
+      const held = Object.prototype.hasOwnProperty.call(session, 'syncState');
+      const prior = session.syncState;
+      session.syncState = state;
+      try {
+        await persist();
+      } catch (err) {
+        if (held) session.syncState = prior;
+        else delete session.syncState;
+        throw err;
+      }
     },
   };
 }

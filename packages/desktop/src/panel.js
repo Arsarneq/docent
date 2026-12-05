@@ -288,10 +288,16 @@ async function loadState() {
   };
 }
 
-async function saveState() {
+/** Write the session state; rejects with the reason when the save fails. */
+async function persistState() {
   if (loadProblem?.savingStopped) return;
+  await saveSessionState(invoke, sessionState);
+}
+
+/** Write the session state, logging a save that fails. */
+async function saveState() {
   try {
-    await saveSessionState(invoke, sessionState);
+    await persistState();
   } catch (err) {
     console.error('[Docent] Failed to save state:', err);
   }
@@ -314,11 +320,12 @@ async function saveState() {
  * hands out a copy of the persisted value (or `{}` when nothing is stored yet —
  * the shared `loadSyncState` normalizes that into a complete empty state), so a
  * cycle that stops leaves the session's sync state as it was; `save(state)`
- * stores it back into `sessionState` and flushes via `saveState()`.
+ * stores it back into `sessionState` and flushes via `persistState()`, so a
+ * failed write halts the cycle (sync-protocol SP-19).
  *
  * @type {import('../shared/sync-types.js').SyncStore}
  */
-const syncStore = createSessionSyncStore(() => sessionState, saveState);
+const syncStore = createSessionSyncStore(() => sessionState, persistState);
 
 /**
  * LiveState adapter — synchronous answers about what the user is
@@ -1622,13 +1629,27 @@ btnSettingsDispatchSave.addEventListener('click', async () => {
   settingsEndpointError.textContent = '';
   settingsEndpointError.classList.add('hidden');
 
+  const held = {
+    endpointUrl: sessionState.settings.endpointUrl,
+    apiKey: sessionState.settings.apiKey,
+  };
   sessionState.settings.endpointUrl = url || null;
   sessionState.settings.apiKey = apiKey || null;
+  try {
+    await persistState();
+  } catch (err) {
+    // Not saved: the model keeps what it held, so no later save writes it, and
+    // the error line says why, as the seam's own settings save words it.
+    sessionState.settings.endpointUrl = held.endpointUrl;
+    sessionState.settings.apiKey = held.apiKey;
+    settingsEndpointError.textContent = `Failed to save settings: ${err.message}`;
+    settingsEndpointError.classList.remove('hidden');
+    return;
+  }
   dispatchSettings = {
     endpointUrl: sessionState.settings.endpointUrl,
     apiKey: sessionState.settings.apiKey,
   };
-  await saveState();
   updateDispatchButton();
 });
 
