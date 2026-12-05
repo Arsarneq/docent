@@ -9,6 +9,7 @@ export default {
       'packages/desktop/tests/unit/persistence-unit.test.js',
       'packages/desktop/tests/unit/persistence.test.js',
       'packages/desktop/tests/unit/reorder-buffer.test.js',
+      'packages/desktop/tests/unit/seam-contract.test.js',
     ].join(' '),
   },
   reporters: ['clear-text', 'html'],

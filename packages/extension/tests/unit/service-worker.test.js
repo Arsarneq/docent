@@ -1419,6 +1419,20 @@ describe('SERVICE WORKER: messages from a panel that is not the last to open a p
     assert.equal(workerStorage.activeRecordingId, shown.recording_id);
   });
 
+  // When the pending buffer is discarded: persistence.md, deliberately
+  // ephemeral state.
+  it('creating a recording drops the actions captured and not committed', async () => {
+    await send({ type: 'RECORDING_CREATE', project_id: shown.project_id, name: 'New' });
+    assert.deepEqual(workerStorage.pendingActions, []);
+    assert.equal(workerStorage.pendingCount, 0);
+  });
+
+  it('opening a recording drops the actions captured and not committed', async () => {
+    await send({ type: 'RECORDING_OPEN', ...shown });
+    assert.deepEqual(workerStorage.pendingActions, []);
+    assert.equal(workerStorage.pendingCount, 0);
+  });
+
   it('regression_661_recording_delete_deletes_from_the_project_the_panel_shows', async () => {
     const response = await send({ type: 'RECORDING_DELETE', ...shown });
     assert.equal(response.ok, true);

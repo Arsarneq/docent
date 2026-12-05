@@ -289,6 +289,70 @@ test.describe('Desktop Re-record Flow', () => {
     await page.fill('#narration-input', 'b1');
     await expect(page.locator('#btn-commit-step')).toBeDisabled();
   });
+
+  // A re-recorded step keeps its place: committing the re-record of the first
+  // of two steps leaves it first, with its new narration.
+  test('a re-recorded step keeps its place among the steps', async ({ page }) => {
+    await openPanel(page, server);
+    await seedRecordedStep(page, {
+      project: 'P',
+      recording: 'R',
+      actions: [LOGIN_CLICK],
+      narration: 'first',
+    });
+    await seedRecordedStep(page, {
+      project: null,
+      recording: null,
+      actions: [LOGIN_CLICK],
+      narration: 'second',
+    });
+
+    await page.locator('[data-action="edit"]').first().click();
+    await expect(page.locator('#rerecord-banner')).toBeVisible();
+    await fireCaptureActions(page, [{ ...LOGIN_CLICK, timestamp: Date.now() }]);
+    await expect(page.locator('#pending-action-count')).toHaveText('1');
+    await page.fill('#narration-input', 'first, again');
+    await page.click('#btn-commit-step');
+    await expect(page.locator('#rerecord-banner')).toBeHidden();
+
+    await expect(page.locator('.step-item .step-narration')).toHaveText(['first, again', 'second']);
+  });
+
+  // What a cancelled re-record captured is dropped with it.
+  test('cancelling a re-record drops what it captured', async ({ page }) => {
+    await openPanel(page, server);
+    await seedRecordedStep(page, EXPORT_SEED);
+    await page.locator('[data-action="edit"]').first().click();
+    await expect(page.locator('#rerecord-banner')).toBeVisible();
+    await fireCaptureActions(page, [{ ...LOGIN_CLICK, timestamp: Date.now() }]);
+    await expect(page.locator('#pending-action-count')).toHaveText('1');
+
+    await page.click('#btn-rerecord-cancel');
+    await expect(page.locator('#rerecord-banner')).toBeHidden();
+
+    await page.fill('#narration-input', 'after the cancel');
+    await expect(page.locator('#btn-commit-step')).toBeDisabled();
+  });
+
+  // Actions captured and not committed stay with their recording: a new
+  // recording starts with nothing pending.
+  test('a new recording starts with no actions pending', async ({ page }) => {
+    await openPanel(page, server);
+    await seedRecordedStep(page, {
+      project: 'P',
+      recording: 'A',
+      actions: [LOGIN_CLICK],
+      narration: null,
+    });
+    await expect(page.locator('#pending-action-count')).toHaveText('1');
+
+    await page.click('#bc-project');
+    await page.waitForSelector('#view-project:not(.hidden)');
+    await seedRecordedStep(page, { project: null, recording: 'B', actions: null, narration: null });
+
+    await page.fill('#narration-input', 'b1');
+    await expect(page.locator('#btn-commit-step')).toBeDisabled();
+  });
 });
 
 // ─── Drag Reorder Flow ────────────────────────────────────────────────────────
