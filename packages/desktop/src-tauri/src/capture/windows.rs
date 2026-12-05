@@ -5604,7 +5604,10 @@ mod tests {
                 0,
                 windows_core::w!("STATIC"),
                 windows_core::w!("Docent window read"),
-                0,
+                // A pop-up: an overlapped window is held to the system's
+                // smallest width for a title bar, so its rectangle is not the
+                // one asked for.
+                0x8000_0000,
                 30,
                 40,
                 120,

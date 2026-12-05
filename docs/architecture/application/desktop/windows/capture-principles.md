@@ -512,8 +512,8 @@ completing one. The test is the system's own: the press lands in the same
 window as the press of the left click before it, within the system's
 double-click time after that press and inside the system's double-click
 rectangle around it. A press that completes a double-click starts no new pair,
-and a right or middle press, or a drag, between two left clicks breaks the
-pair. The mark changes no action: a double-click is recorded as its two
+and a right or middle press, a drag, or a left release in the scope after a
+press outside it, between two left clicks breaks the pair. The mark changes no action: a double-click is recorded as its two
 `click` actions
 ([docent#236](https://github.com/Arsarneq/docent/issues/236)). The file-dialog
 proxy reads it (DCP-6, DCP-13). A middle-button press's `click` is marked as
@@ -839,6 +839,6 @@ After a typing worker gives its role up at a commit, two things hold for deliver
 - A window activation, opening or close that follows its causing input by more than its correlation window, 100 ms for an activation (`FOREGROUND_CORRELATION_MS`) and 200 ms for an opening or a close (`WINDOW_LIFECYCLE_CORRELATION_MS`) (an Alt+Tab whose Alt is released late, a slow-starting application, a window closed late after its click, for example) is classified as programmatic: the `key` or `click` is written, the `context_switch`, `context_open` or `context_close` is not. A window that came in front this way and has no context the session introduced takes a `context_switch` before the first action taken in it (DCP-20). A departure (core CP-18; [docent#857](https://github.com/Arsarneq/docent/issues/857)).
 - A window activation, opening or close whose causing input fell outside the scope filters (a taskbar or Start-menu switch into a selected target, for example) is classified as programmatic: no `context_switch`, `context_open` or `context_close`. A window that came in front this way and has no context the session introduced takes a `context_switch` before the first action taken in it (DCP-20).
 - An extra mouse button press (the back and forward buttons) is not written, the format having no action type for it; the extension writes none either (ECP-12).
-- A drag that starts inside the captured scope and is released outside it writes nothing: the scope is judged where the button is released (DCP-10). A departure (core CP-18; [docent#859](https://github.com/Arsarneq/docent/issues/859)).
-- A left button pressed before capture started and released after it writes nothing (DCP-10): the low-level mouse hook is handed no press made before it was set, and nothing read when capture starts says where the button went down, so the release cannot be told a click from a drop. The extension writes the `drop` of a drag begun before recording that ends on a drop target, since the browser hands it that drop; the two platforms differ there by what each is given (core CP-19).
+- A drag that starts inside the captured scope and is released outside it writes nothing: a release outside the scope is filtered (DCP-10). A departure (core CP-18; [docent#859](https://github.com/Arsarneq/docent/issues/859)).
+- A left button pressed before capture started and released after it writes nothing (DCP-10): the low-level mouse hook is handed no press made before it was set, and nothing read when capture starts says where the button went down, so the release cannot be told a click from a drop. The extension writes the `click` the browser hands it at such a release, or the `drop` of a drag begun before recording that ends on a drop target; the two platforms differ there by what each is given (core CP-19).
 - A file chosen in a picker the application draws itself rather than the system's common file dialog produces no `file_dialog`.
