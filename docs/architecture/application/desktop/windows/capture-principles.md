@@ -184,18 +184,20 @@ dispatched only when correlated with a preceding low-level input event.
 | `EVENT_OBJECT_CREATE`      | Any low-level input | A real, visible top-level window with no parent (no `WS_CHILD` style; `GetParent` returns nothing — for a popup window that is its owner); within `WINDOW_LIFECYCLE_CORRELATION_MS`                                                                                |
 | `EVENT_OBJECT_DESTROY`     | Any low-level input | A titled, unowned top-level window whose open was dispatched and whose root is not the foreground window; within `WINDOW_LIFECYCLE_CORRELATION_MS`                                                                                                                 |
 | `EVENT_OBJECT_VALUECHANGE` | Keyboard input only | Same root window as keyboard                                                                                                                                                                                                                                       |
-| `EVENT_OBJECT_SELECTION`   | Any low-level input | Same root window as the input; suppressed while the left button is held or within `CLICK_REDUNDANCY_MS` of a click (redundant)                                                                                                                                     |
+| `EVENT_OBJECT_SELECTION`   | Any low-level input | Same root window as the input; one made while the left button is held waits for the release and follows the click or drag it dispatches; one behind a click is written only for a list, combo box, tree or data grid the focus is in (session format, `select`)    |
 
-Both click gates treat a focus or selection event as an effect of the left
-press, which the press's own action records (a `click`, or the
-`drag_start`/`drop` pair DCP-10 states) when the scope filters keep its release.
-The held-button gate runs from a left button-down that the scope filters keep to
-that button's release, whatever the time between them, so a press held past
-`CLICK_REDUNDANCY_MS` (a drag, for example) still suppresses focus and selection
-events. The click-redundancy window is measured from the most recent left click,
-stamped at left button-down and again when the release classifies as a click;
-its boundary is inclusive, so a focus or selection event arriving exactly
-`CLICK_REDUNDANCY_MS` after that stamp is suppressed.
+Both click gates treat a focus event as an effect of the left press, which the
+press's own action records (a `click`, or the `drag_start`/`drop` pair DCP-10
+states) when the scope filters keep its release. A selection behind the press is
+its effect too, and is written beside the click only where the press chose an
+item in a list, combo box, tree or data grid, as a mouse choice is written on
+the extension (session format, `select`). The held-button gate runs from a left
+button-down that the scope filters keep to that button's release, whatever the
+time between them, so a press held past `CLICK_REDUNDANCY_MS` (a drag, for
+example) still counts. The click-redundancy window is measured from the most
+recent left click, stamped at left button-down and again when the release
+classifies as a click; its boundary is inclusive, so a focus or selection event
+arriving exactly `CLICK_REDUNDANCY_MS` after that stamp is behind the click.
 
 By the foreground row, a foreground change is recorded as a `context_switch` whenever it
 passes the scope filters (DCP-5), follows a low-level input within

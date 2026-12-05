@@ -453,9 +453,10 @@ use std::thread;
 use std::time::Duration;
 
 use docent_desktop_lib::capture::worker_pool::{
-    dispatch_introducing, focus_names_a_part, key_number_param, worker_loop,
+    dispatch_introducing, focus_names_a_part, key_number_param, selection_params, worker_loop,
     worker_loop_with_timings, AccessibilityBackend, ContextIntroductions, ContextsIntroducedAt,
-    ControlLook, ControlNature, PartFocusNote, PendingBuffers, FOCUS_EPOCH_PERSON_STEP,
+    ControlLook, ControlNature, PartFocusNote, PendingBuffers, SelectionControl,
+    FOCUS_EPOCH_PERSON_STEP,
 };
 use docent_desktop_lib::capture::{
     ActionPayload, CaptureError, CaptureMode, ElementDescription, Modifiers,
@@ -5210,6 +5211,8 @@ struct Controls {
     hung: bool,
     /// The id of the process that owns the dialog.
     process_id: u32,
+    /// The control a selection event is about, as the backend resolves it.
+    selection: Option<SelectionControl>,
 }
 
 impl Controls {
@@ -5401,6 +5404,10 @@ impl AccessibilityBackend for MovingFocusBackend {
 
     fn selected_item_name(&self, _window_handle: i64) -> Option<(ElementDescription, String)> {
         None
+    }
+
+    fn selection_control(&self, _raw: &RawEvent) -> Option<SelectionControl> {
+        self.controls.lock().unwrap().selection.clone()
     }
 }
 
@@ -12298,5 +12305,225 @@ mod element_found {
         );
         assert_eq!(element.tag, "Unknown");
         assert_eq!(value, "Banana");
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Selections: the control the choice was made in (R15 of the platform-drift
+// audit). Measured on Notepad's Font dialog (docent-private PC run
+// 47546018857): an arrow key in the Font combo box wrote three `select`s and a
+// `type`, all on the combo's edit field, and a mouse pick wrote no `select`.
+// ---------------------------------------------------------------------------
+
+mod selection_control {
+    use super::*;
+
+    /// Notepad's Font combo box, whose own edit field is the dialog's field.
+    fn font_combo(holds_focus: bool) -> SelectionControl {
+        let mut element = scene_element("ComboBox", "Dialog > ComboBox:Font:", None);
+        element.name = Some("Font:".to_string());
+        SelectionControl {
+            element,
+            item: Some("Curlz MT".to_string()),
+            holds_focus,
+            own_edit: FIELD,
+        }
+    }
+
+    /// A list of its own, with no edit field.
+    fn fruit_list() -> SelectionControl {
+        let mut element = scene_element("List", "Dialog > List:Fruit", None);
+        element.name = Some("Fruit".to_string());
+        SelectionControl {
+            element,
+            item: Some("Banana".to_string()),
+            holds_focus: true,
+            own_edit: 0,
+        }
+    }
+
+    fn controls_with(
+        selection: Option<SelectionControl>,
+        reads: &[(&'static str, u64)],
+    ) -> Controls {
+        Controls {
+            selection,
+            ..field_with_reads(reads)
+        }
+    }
+
+    /// A selection the dialog reported behind the key numbered `key_number`.
+    fn after_key(seq: u64, timestamp: u64, key_number: u64) -> RawEvent {
+        let mut raw = make_raw_event(RawEventType::Selection, DIALOG);
+        raw.sequence_id = seq;
+        raw.timestamp = timestamp;
+        raw.callback_params = selection_params(-4, 0, key_number, 0);
+        raw
+    }
+
+    /// A selection the dialog reported behind the click made at `click`.
+    fn after_click(seq: u64, timestamp: u64, click: u64) -> RawEvent {
+        let mut raw = make_raw_event(RawEventType::Selection, DIALOG);
+        raw.sequence_id = seq;
+        raw.timestamp = timestamp;
+        raw.callback_params = selection_params(-4, 0, 0, click);
+        raw
+    }
+
+    fn arrow_down(seq: u64, timestamp: u64, number: u64) -> RawEvent {
+        numbered_in_field(layout_key(seq, timestamp, 0x28), number)
+    }
+
+    fn selects_of(events: &[ActionEvent]) -> Vec<(String, String)> {
+        events
+            .iter()
+            .filter_map(|e| match &e.payload {
+                ActionPayload::Select { element, value } => {
+                    Some((element.selector.clone(), value.clone()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn run(controls: Controls, events: Vec<RawEvent>) -> Vec<ActionEvent> {
+        let (backend, _scene, _queries, _controls) =
+            MovingFocusBackend::with_controls(save_button_focused(), controls);
+        let harness = WorkerTestHarness::new(backend);
+        for event in events {
+            harness.send_event(event);
+        }
+        thread::sleep(Duration::from_millis(300));
+        harness.shutdown()
+    }
+
+    fn the_font_select() -> Vec<(String, String)> {
+        vec![(
+            "Dialog > ComboBox:Font:".to_string(),
+            "Curlz MT".to_string(),
+        )]
+    }
+
+    // Regression: an arrow key in a combo box wrote a `select` on the combo's
+    // edit field (the focused element) and a `type` of the item's name, which
+    // the person never typed. The select names the combo box, and the edit
+    // field's value change for the same key is that select.
+    #[test]
+    fn regression_noissue_an_arrow_key_in_a_combo_box_is_its_select_and_no_type() {
+        let t = now_ms();
+        let events = run(
+            controls_with(Some(font_combo(true)), &[("Curlz MT", 1)]),
+            vec![
+                arrow_down(1, t, 1),
+                after_key(2, t + 1, 1),
+                control_value_change(3, t + 2, FIELD),
+            ],
+        );
+        assert_eq!(selects_of(&events), the_font_select(), "got {events:?}");
+        assert_eq!(
+            type_values_of(&events),
+            Vec::<String>::new(),
+            "got {events:?}"
+        );
+    }
+
+    /// The program can report the edit field's change before the selection.
+    #[test]
+    fn an_arrow_key_in_a_combo_box_writes_no_type_when_the_value_change_comes_first() {
+        let t = now_ms();
+        let events = run(
+            controls_with(Some(font_combo(true)), &[("Curlz MT", 1)]),
+            vec![
+                arrow_down(1, t, 1),
+                control_value_change(2, t + 1, FIELD),
+                after_key(3, t + 2, 1),
+            ],
+        );
+        assert_eq!(selects_of(&events), the_font_select(), "got {events:?}");
+        assert_eq!(
+            type_values_of(&events),
+            Vec::<String>::new(),
+            "got {events:?}"
+        );
+    }
+
+    /// Text typed into the combo's edit field before the arrow key is still
+    /// the person's typing.
+    #[test]
+    fn typing_before_the_arrow_key_keeps_its_type() {
+        let t = now_ms();
+        let events = run(
+            controls_with(Some(font_combo(true)), &[("Cu", 1), ("Curlz MT", 2)]),
+            vec![
+                numbered_in_field(packet_key(1, t, u16::from(b'u')), 1),
+                control_value_change(2, t + 1, FIELD),
+                arrow_down(3, t + 2, 2),
+                after_key(4, t + 3, 2),
+                control_value_change(5, t + 4, FIELD),
+            ],
+        );
+        assert_eq!(type_values_of(&events), vec!["Cu"], "got {events:?}");
+        assert_eq!(selects_of(&events), the_font_select(), "got {events:?}");
+    }
+
+    // Regression: choosing a font made the dialog refill its style and size
+    // lists, and each refill was written as a `select` on the focused field.
+    // A list the person did not act in changed by the program's doing.
+    #[test]
+    fn regression_noissue_a_list_the_program_changes_writes_no_select() {
+        let t = now_ms();
+        let events = run(
+            controls_with(Some(font_combo(false)), &[]),
+            vec![after_key(1, t, 1)],
+        );
+        assert_eq!(selects_of(&events), Vec::new(), "got {events:?}");
+    }
+
+    // Regression: one choice reported twice by its control was written as two
+    // `select`s.
+    #[test]
+    fn regression_noissue_one_choice_reported_twice_is_one_select() {
+        let t = now_ms();
+        let events = run(
+            controls_with(Some(font_combo(true)), &[]),
+            vec![after_key(1, t, 1), after_key(2, t + 1, 1)],
+        );
+        assert_eq!(selects_of(&events), the_font_select(), "got {events:?}");
+    }
+
+    /// The same item chosen again by a later key is a new choice.
+    #[test]
+    fn the_same_choice_by_a_later_key_is_another_select() {
+        let t = now_ms();
+        let events = run(
+            controls_with(Some(font_combo(true)), &[]),
+            vec![after_key(1, t, 1), after_key(2, t + 1, 2)],
+        );
+        assert_eq!(selects_of(&events).len(), 2, "got {events:?}");
+    }
+
+    // Regression: a mouse pick in a list wrote no `select`; the extension
+    // writes the click and the select (R15). The select names the list.
+    #[test]
+    fn regression_noissue_a_mouse_pick_in_a_list_writes_its_select() {
+        let t = now_ms();
+        let events = run(
+            controls_with(Some(fruit_list()), &[]),
+            vec![after_click(1, t, t - 5)],
+        );
+        assert_eq!(
+            selects_of(&events),
+            vec![("Dialog > List:Fruit".to_string(), "Banana".to_string())],
+            "got {events:?}"
+        );
+    }
+
+    /// A selection behind a click in what is no list, a combo box, a tree or
+    /// a data grid (a tab, for one) adds nothing to the click.
+    #[test]
+    fn a_selection_behind_a_click_outside_a_list_writes_nothing() {
+        let t = now_ms();
+        let events = run(controls_with(None, &[]), vec![after_click(1, t, t - 5)]);
+        assert_eq!(selects_of(&events), Vec::new(), "got {events:?}");
     }
 }

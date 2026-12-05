@@ -35,12 +35,12 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::uia_core_api::{
     UIA_AutomationIdPropertyId, UIA_ClassNamePropertyId, UIA_ControlTypePropertyId,
-    UIA_CulturePropertyId, UIA_FrameworkIdPropertyId, UIA_IsControlElementPropertyId,
-    UIA_IsKeyboardFocusablePropertyId, UIA_IsPasswordPropertyId, UIA_LabeledByPropertyId,
-    UIA_LevelPropertyId, UIA_LocalizedControlTypePropertyId, UIA_NamePropertyId,
-    UIA_NativeWindowHandlePropertyId, UIA_PositionInSetPropertyId, UIA_SelectionPatternId,
-    UIA_SizeOfSetPropertyId, UIA_ToolBarControlTypeId, UIA_ValueIsReadOnlyPropertyId,
-    UIA_ValueValuePropertyId,
+    UIA_CulturePropertyId, UIA_EditControlTypeId, UIA_FrameworkIdPropertyId,
+    UIA_IsControlElementPropertyId, UIA_IsKeyboardFocusablePropertyId, UIA_IsPasswordPropertyId,
+    UIA_LabeledByPropertyId, UIA_LevelPropertyId, UIA_LocalizedControlTypePropertyId,
+    UIA_NamePropertyId, UIA_NativeWindowHandlePropertyId, UIA_PositionInSetPropertyId,
+    UIA_SelectionPatternId, UIA_SizeOfSetPropertyId, UIA_ToolBarControlTypeId,
+    UIA_ValueIsReadOnlyPropertyId, UIA_ValueValuePropertyId,
 };
 use super::variant::Variant;
 use super::win32_bindings::{
@@ -50,24 +50,24 @@ use super::win32_bindings::{
     GetKeyboardLayout, GetKeyboardLayoutList, GetMessageW, GetParent, GetSystemDirectoryW,
     GetSystemMetrics, GetUserPreferredUILanguages, GetWindow, GetWindowLongW, GetWindowTextW,
     GetWindowThreadProcessId, IUIAutomation, IUIAutomationCondition, IUIAutomationElement,
-    IUIAutomationSelectionPattern, ImmGetDefaultIMEWnd, InternalGetWindowText, IsWindow,
-    IsWindowVisible, LCIDToLocaleName, MapVirtualKeyExW, PeekMessageW, PostThreadMessageW,
-    RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, SendMessageTimeoutW,
-    SetProcessDpiAwarenessContext, SetWinEventHook, SetWindowsHookExW, TranslateMessage,
-    TreeScope_Descendants, TreeScope_Subtree, UnhookWinEvent, UnhookWindowsHookEx, WindowFromPoint,
-    ACCESS_MASK, CHILDID_SELF, CLSCTX_ALL, COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED,
-    DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, EVENT_OBJECT_CREATE, EVENT_OBJECT_DESTROY,
-    EVENT_OBJECT_FOCUS, EVENT_OBJECT_SELECTION, EVENT_OBJECT_VALUECHANGE, EVENT_SYSTEM_FOREGROUND,
-    GA_ROOT, GA_ROOTOWNER, GUITHREADINFO, GWL_STYLE, GW_OWNER, HANDLE, HHOOK, HKEY,
-    HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, HKL, HWINEVENTHOOK, HWND, INVALID_HANDLE_VALUE,
-    KBDLLHOOKSTRUCT, KEY_READ, LCID, LLKHF_EXTENDED, LOCALE_ALLOW_NEUTRAL_NAMES,
-    LOCALE_NAME_MAX_LENGTH, LPARAM, LRESULT, MAPVK_VK_TO_CHAR, MSG, MSLLHOOKSTRUCT,
-    MUI_LANGUAGE_NAME, OBJID_WINDOW, PM_NOREMOVE, POINT, PROPERTYID, RRF_RT_REG_DWORD,
-    RRF_RT_REG_SZ, SMTO_ABORTIFHUNG, SMTO_BLOCK, SM_CXDOUBLECLK, SM_CYDOUBLECLK, UIA_HWND, VK_LWIN,
-    VK_RWIN, VK_SHIFT, VT_EMPTY, WH_KEYBOARD_LL, WH_MOUSE_LL, WINEVENT_OUTOFCONTEXT, WM_APP,
-    WM_IME_CONTROL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEHWHEEL,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_QUIT, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_USER, WPARAM,
-    WS_CHILD,
+    IUIAutomationSelectionPattern, IUIAutomationTreeWalker, ImmGetDefaultIMEWnd,
+    InternalGetWindowText, IsWindow, IsWindowVisible, LCIDToLocaleName, MapVirtualKeyExW,
+    PeekMessageW, PostThreadMessageW, RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW,
+    SendMessageTimeoutW, SetProcessDpiAwarenessContext, SetWinEventHook, SetWindowsHookExW,
+    TranslateMessage, TreeScope_Descendants, TreeScope_Subtree, UnhookWinEvent,
+    UnhookWindowsHookEx, WindowFromPoint, ACCESS_MASK, CHILDID_SELF, CLSCTX_ALL,
+    COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+    EVENT_OBJECT_CREATE, EVENT_OBJECT_DESTROY, EVENT_OBJECT_FOCUS, EVENT_OBJECT_SELECTION,
+    EVENT_OBJECT_VALUECHANGE, EVENT_SYSTEM_FOREGROUND, GA_ROOT, GA_ROOTOWNER, GUITHREADINFO,
+    GWL_STYLE, GW_OWNER, HANDLE, HHOOK, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, HKL,
+    HWINEVENTHOOK, HWND, INVALID_HANDLE_VALUE, KBDLLHOOKSTRUCT, KEY_READ, LCID, LLKHF_EXTENDED,
+    LOCALE_ALLOW_NEUTRAL_NAMES, LOCALE_NAME_MAX_LENGTH, LPARAM, LRESULT, MAPVK_VK_TO_CHAR, MSG,
+    MSLLHOOKSTRUCT, MUI_LANGUAGE_NAME, OBJID_WINDOW, PM_NOREMOVE, POINT, PROPERTYID,
+    RRF_RT_REG_DWORD, RRF_RT_REG_SZ, SMTO_ABORTIFHUNG, SMTO_BLOCK, SM_CXDOUBLECLK, SM_CYDOUBLECLK,
+    UIA_HWND, VK_LWIN, VK_RWIN, VK_SHIFT, VT_EMPTY, WH_KEYBOARD_LL, WH_MOUSE_LL,
+    WINEVENT_OUTOFCONTEXT, WM_APP, WM_IME_CONTROL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_QUIT, WM_RBUTTONDOWN,
+    WM_SYSKEYDOWN, WM_USER, WPARAM, WS_CHILD,
 };
 use super::win32_bindings::{RtlGetVersion, ToUnicodeEx, OSVERSIONINFOW};
 use windows_core::{Error, Interface, BOOL, BSTR, PWSTR};
@@ -88,8 +88,8 @@ use super::waiting_accents::NoList;
 use super::worker_pool::{
     fallback_drain_and_seal, worker_loop_with_timings, AccessibilityBackend, ClickPress,
     ControlLook, ControlNature, DoubleClickBounds, DoubleClickTracker, PendingDirectory, RawEvent,
-    RawEventType, WorkerPool, CLICK_COMPLETES_DOUBLE_CLICK, CLICK_IS_MIDDLE_BUTTON,
-    FLUSH_BARRIER_TIMEOUT,
+    RawEventType, SelectionControl, WorkerPool, CLICK_COMPLETES_DOUBLE_CLICK,
+    CLICK_IS_MIDDLE_BUTTON, FLUSH_BARRIER_TIMEOUT,
 };
 use super::{
     ActionEvent, BarrierCompletion, BarrierReport, CaptureError, CaptureLayer, ElementDescription,
@@ -584,6 +584,11 @@ thread_local! {
     /// classifies a click. Focus and selection WinEvents within
     /// `timing::CLICK_REDUNDANCY_MS` of it are suppressed as redundant (DCP-7).
     static INPUT_LAST_CLICK_TIMESTAMP: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+
+    /// Selections made while the left button was down, held until its
+    /// release has dispatched the click or drag they follow (DCP-7).
+    static INPUT_SELECTIONS_BEHIND_PRESS: std::cell::RefCell<Vec<RawEvent>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// Record a low-level input event (a left, right or middle button press, the
@@ -1520,6 +1525,7 @@ fn input_thread_main(
     INPUT_CONTEXTS.with(|c| *c.borrow_mut() = Default::default());
     CONTEXTS_INTRODUCED_AT.clear();
     INPUT_MOUSE_DOWN_POS.with(|p| p.set(None));
+    INPUT_SELECTIONS_BEHIND_PRESS.with(|held| held.borrow_mut().clear());
     INPUT_OPENED_WINDOWS.with(|s| s.borrow_mut().clear());
     INPUT_PID_CACHE.with(|c| c.borrow_mut().clear());
     end_click_pre_capture();
@@ -2436,20 +2442,24 @@ unsafe fn input_win_event_handle(
                 }
             }
 
-            // Suppress selection events that follow a mouse click.
-            // The click already captures what was selected — the selection
-            // event is redundant. We check:
-            // 1. Mouse button is currently down (click in progress)
-            // 2. A click was recent (timing::is_click_redundant decides)
+            // The input the choice was made by: the click it followed (its
+            // press or its release, DCP-7), else the key, where the last input
+            // was a key. The worker writes one `select` per control and input.
             let mouse_down = INPUT_MOUSE_DOWN_POS.with(|p| p.get().is_some());
-            if mouse_down {
-                return; // Click in progress — suppress.
-            }
             let last_click = INPUT_LAST_CLICK_TIMESTAMP.with(|t| t.get());
-            if timing::is_click_redundant(timestamp, last_click) {
-                return; // Recent click — suppress.
-            }
-            input_dispatch_raw_event(RawEvent {
+            let after_click = mouse_down || timing::is_click_redundant(timestamp, last_click);
+            let key_number = if after_click {
+                0
+            } else {
+                let last_key = INPUT_LAST_KEYBOARD_TIMESTAMP.with(|t| t.get());
+                let last_input = INPUT_LAST_INPUT_TIMESTAMP.with(|t| t.get());
+                if last_key != 0 && last_key == last_input {
+                    KEYS_DISPATCHED.latest(INPUT_LAST_KEYBOARD_WINDOW.with(|w| w.get()))
+                } else {
+                    0
+                }
+            };
+            let selection = RawEvent {
                 event_type: RawEventType::Selection,
                 sequence_id: 0,
                 timestamp,
@@ -2461,7 +2471,12 @@ unsafe fn input_win_event_handle(
                 modifiers: (false, false, false, false),
                 ctrl_alt_read: None,
                 scroll_delta: 0.0,
-                callback_params: [id_object as i64, id_child as i64, 0, 0],
+                callback_params: super::worker_pool::selection_params(
+                    id_object as i64,
+                    id_child as i64,
+                    key_number,
+                    if after_click { last_click.max(1) } else { 0 },
+                ),
                 key_value: 0,
                 keyboard_layout: 0,
                 keyboard_thread: 0,
@@ -2470,7 +2485,14 @@ unsafe fn input_win_event_handle(
                 focus_epoch: 0,
                 held: Vec::new(),
                 window_title: None,
-            });
+            };
+            // A selection made while the button is down follows the click
+            // that the release dispatches (DCP-7): it waits for it.
+            if mouse_down {
+                INPUT_SELECTIONS_BEHIND_PRESS.with(|held| held.borrow_mut().push(selection));
+                return;
+            }
+            input_dispatch_raw_event(selection);
         }
 
         _ => {}
@@ -2771,6 +2793,14 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                         hook_diagnostics::left_click_dispatched();
                     }
 
+                    // The selections the press made follow what the release
+                    // dispatched, at its time and as part of its click.
+                    let held = INPUT_SELECTIONS_BEHIND_PRESS.with(|held| held.take());
+                    for mut selection in held {
+                        selection.timestamp = timestamp;
+                        selection.callback_params[3] = timestamp.max(1) as i64;
+                        input_dispatch_raw_event(selection);
+                    }
                     INPUT_MOUSE_DOWN_POS.with(|p| p.set(None));
                 }
                 WM_MOUSEWHEEL => {
@@ -4405,7 +4435,6 @@ unsafe fn edit_value_by_automation_id(
     parent: &IUIAutomationElement,
     automation_id: &str,
 ) -> Option<String> {
-    use super::uia_core_api::UIA_EditControlTypeId;
     use super::win32_bindings::TreeScope_Descendants;
 
     let condition = type_and_automation_id_condition(uia, UIA_EditControlTypeId.0, automation_id)?;
@@ -4433,7 +4462,6 @@ pub(crate) unsafe fn find_child_value_by_automation_id(
     parent: &IUIAutomationElement,
     target_automation_id: &str,
 ) -> Option<String> {
-    use super::uia_core_api::UIA_EditControlTypeId;
     use super::win32_bindings::TreeScope_Descendants;
 
     let edit_condition =
@@ -5196,6 +5224,142 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
 
         Some((description, name))
     }
+
+    fn selection_control(&self, raw: &RawEvent) -> Option<SelectionControl> {
+        let uia = self.uia.as_ref()?;
+        unsafe {
+            let walker = uia.ControlViewWalker().ok()?;
+            let focused = uia.GetFocusedElement().ok();
+            // The event's own window names the list a classic control
+            // changed; a control drawn inside its window (WPF, WinUI) reports
+            // the window, and the focus is then where the choice was made.
+            let from_event = (raw.window_handle != 0)
+                .then(|| {
+                    uia.ElementFromHandle(UIA_HWND(raw.window_handle as isize as *mut _))
+                        .ok()
+                })
+                .flatten();
+            let control = from_event
+                .as_ref()
+                .and_then(|element| selection_container_of(&walker, element))
+                .or_else(|| {
+                    focused
+                        .as_ref()
+                        .and_then(|element| selection_container_of(&walker, element))
+                })?;
+            let holds_focus = focused
+                .as_ref()
+                .is_some_and(|element| is_or_is_within(uia, &walker, element, &control));
+            let element = uia_element_to_description(uia, &control)?;
+            let item = first_selected_name(&control).or_else(|| {
+                let list = first_descendant_of_type(uia, &control, UIA_LIST_CONTROL_TYPE)?;
+                first_selected_name(&list)
+            });
+            let own_edit = if element.tag == "ComboBox" {
+                first_descendant_of_type(uia, &control, UIA_EditControlTypeId.0)
+                    .map(|edit| {
+                        i64::from(get_i32_property(&edit, UIA_NativeWindowHandlePropertyId))
+                    })
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            Some(SelectionControl {
+                element,
+                item,
+                holds_focus,
+                own_edit,
+            })
+        }
+    }
+}
+
+/// `UIA_ListControlTypeId` (`UIAutomationClient.h`).
+const UIA_LIST_CONTROL_TYPE: i32 = 50008;
+
+/// How many ancestors are walked to tell whether the focus is inside a
+/// control: a combo box's edit field sits one level down, a list item one.
+const SELECTION_FOCUS_DEPTH: usize = 4;
+
+/// The control a selection in `element` is made in: a list, tree or data
+/// grid itself, the one an item belongs to, and the combo box where the list
+/// (or the focused edit field) is part of one; `None` for anything else.
+unsafe fn selection_container_of(
+    walker: &IUIAutomationTreeWalker,
+    element: &IUIAutomationElement,
+) -> Option<IUIAutomationElement> {
+    let tag_of = |e: &IUIAutomationElement| {
+        control_type_name(get_i32_property(e, UIA_ControlTypePropertyId))
+    };
+    let parent_of = |e: &IUIAutomationElement| walker.GetParentElement(e).ok();
+    let mut current = element.clone();
+    if matches!(tag_of(&current), "ListItem" | "TreeItem" | "DataItem") {
+        current = parent_of(&current)?;
+    }
+    match tag_of(&current) {
+        "List" | "Edit" => match parent_of(&current) {
+            Some(parent) if tag_of(&parent) == "ComboBox" => Some(parent),
+            _ if tag_of(&current) == "List" => Some(current),
+            _ => None,
+        },
+        "ComboBox" | "Tree" | "DataGrid" => Some(current),
+        _ => None,
+    }
+}
+
+/// Whether `element` is `control` or lies within a few levels of it.
+unsafe fn is_or_is_within(
+    uia: &IUIAutomation,
+    walker: &IUIAutomationTreeWalker,
+    element: &IUIAutomationElement,
+    control: &IUIAutomationElement,
+) -> bool {
+    let mut current = element.clone();
+    for _ in 0..=SELECTION_FOCUS_DEPTH {
+        if uia
+            .CompareElements(&current, control)
+            .map(|same| same.as_bool())
+            .unwrap_or(false)
+        {
+            return true;
+        }
+        match walker.GetParentElement(&current) {
+            Ok(parent) => current = parent,
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
+/// The Name of the first item of `control`'s selection, where it has one.
+unsafe fn first_selected_name(control: &IUIAutomationElement) -> Option<String> {
+    let pattern: IUIAutomationSelectionPattern = control
+        .GetCurrentPattern(UIA_SelectionPatternId)
+        .ok()?
+        .cast()
+        .ok()?;
+    let selection = pattern.GetCurrentSelection().ok()?;
+    if selection.Length().ok()? == 0 {
+        return None;
+    }
+    let item = selection.GetElement(0).ok()?;
+    Some(get_string_property(&item, UIA_NamePropertyId))
+}
+
+/// The first element of control type `control_type` under `parent`.
+unsafe fn first_descendant_of_type(
+    uia: &IUIAutomation,
+    parent: &IUIAutomationElement,
+    control_type: i32,
+) -> Option<IUIAutomationElement> {
+    use super::win32_bindings::TreeScope_Descendants;
+    let condition = uia
+        .CreatePropertyCondition(
+            UIA_ControlTypePropertyId,
+            Variant::from(control_type).as_raw(),
+        )
+        .ok()?;
+    parent.FindFirst(TreeScope_Descendants, &condition).ok()
 }
 
 // ---------------------------------------------------------------------------

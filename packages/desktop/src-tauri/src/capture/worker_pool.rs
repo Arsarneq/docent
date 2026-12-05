@@ -937,7 +937,8 @@ impl WorkerPool {
     ///   them, whatever the window).
     /// - `Focus` → the focus worker (one worker for all of them, whatever the
     ///   window).
-    /// - `Selection` → sticky routing (same `window_handle` → same worker).
+    /// - `Selection` made by a key → the typing worker; any other →
+    ///   sticky routing (same `window_handle` → same worker).
     /// - `DragStart`   → shortest-queue worker (index stored for the paired `Drop`).
     /// - `Drop`        → same worker as the most recent `DragStart`.
     /// - `Click`       → shortest-queue worker, or, for a click that completes
@@ -1061,6 +1062,11 @@ impl WorkerPool {
             }
             // Sticky routing: consecutive selections in the same window go to
             // the same worker, which processes them in order.
+            // A selection a key made goes where the key and its value change
+            // went: the field's value change for that key is the select's.
+            RawEventType::Selection if selection_key_number(event) != 0 => {
+                self.typing_worker_index()
+            }
             RawEventType::Selection => {
                 let handle = event.window_handle;
                 if let Some(&idx) = self.window_affinity.get(&handle) {
@@ -1725,6 +1731,64 @@ pub trait AccessibilityBackend: Send + 'static {
     /// selection could be resolved, or `None` if the pattern is not
     /// supported or no item is selected.
     fn selected_item_name(&self, window_handle: i64) -> Option<(ElementDescription, String)>;
+
+    /// The control a selection event is about: the list, tree or data grid
+    /// the event's object belongs to, or the combo box such a list is part
+    /// of, read from the event's own window and object rather than from the
+    /// focus. `None` where the object is none of these (a tab, for one), or
+    /// could not be read; a platform that cannot tell answers `None` always.
+    fn selection_control(&self, _raw: &RawEvent) -> Option<SelectionControl> {
+        None
+    }
+}
+
+/// The control a selection event is about, as the backend read it
+/// ([`AccessibilityBackend::selection_control`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SelectionControl {
+    /// The control the choice is made in: the combo box where the list
+    /// belongs to one, else the list, tree or data grid itself.
+    pub element: ElementDescription,
+    /// The name of the first item of the control's selection, where one is
+    /// readable.
+    pub item: Option<String>,
+    /// The keyboard focus is on the control or inside it: the control the
+    /// person acts in. A change in any other control is the program's.
+    pub holds_focus: bool,
+    /// The window handle of the combo box's own edit field, which shows the
+    /// item chosen; `0` where the control has none.
+    pub own_edit: i64,
+}
+
+/// What a selection event carries in its `callback_params`, set on the
+/// Input_Thread:
+///
+/// | index | holds |
+/// |-------|-------|
+/// | 0 | the event's object id |
+/// | 1 | the event's child id |
+/// | 2 | the number of the key the selection followed ([`KeyNumbers`]); `0` when the last input was no key |
+/// | 3 | the timestamp of the click the selection followed; `0` when it followed no click |
+///
+/// The key's number and the click's time are the input the choice was made
+/// by: one input, one `select` per control.
+pub const fn selection_params(
+    id_object: i64,
+    id_child: i64,
+    key_number: u64,
+    click: u64,
+) -> [i64; 4] {
+    [id_object, id_child, key_number as i64, click as i64]
+}
+
+/// The number of the key a selection followed; `0` when it followed none.
+fn selection_key_number(raw: &RawEvent) -> u64 {
+    raw.callback_params[2].max(0) as u64
+}
+
+/// The time of the click a selection followed; `0` when it followed none.
+fn selection_click(raw: &RawEvent) -> u64 {
+    raw.callback_params[3].max(0) as u64
 }
 
 /// What a control is at one moment, as far as the recording of its keys
@@ -2817,6 +2881,13 @@ struct WorkerState {
     /// What is known of the controls keys were pressed in, by window handle
     /// (see [`KnownControl`]).
     controls: HashMap<i64, KnownControl>,
+    /// The last `select` written, with the input it was made by: the same
+    /// choice reported again for that input adds nothing.
+    last_select: Option<LastSelect>,
+    /// The combo box's own edit field a key's `select` was written for, and
+    /// that key's number: the field's value change for that key is the
+    /// select, not typing.
+    select_shown_in: Option<(i64, u64)>,
     /// The accents that wait, from the keys this worker took in the order
     /// pressed. Kept by the typing worker; no other worker gets a key.
     accents: WaitingAccents,
@@ -2844,6 +2915,8 @@ impl WorkerState {
             marked_identity: FieldIdentity::default(),
             last_key: None,
             controls: HashMap::new(),
+            last_select: None,
+            select_shown_in: None,
             timings: Timings::off(),
             timing: Timing::default(),
         }
@@ -3791,7 +3864,15 @@ fn process_raw_event<B: AccessibilityBackend>(
             std::mem::take(&mut state.timing).keep();
         }
         RawEventType::Selection => {
-            handle_selection(raw, backend, action_sender, context_id, window_rect.clone());
+            handle_selection(
+                raw,
+                backend,
+                action_sender,
+                context_id,
+                pending,
+                state,
+                window_rect.clone(),
+            );
         }
         RawEventType::Keyboard => {
             handle_keyboard(
@@ -4261,6 +4342,11 @@ fn handle_value_change<B: AccessibilityBackend>(
         if value_change_control(raw) != key_control {
             return false;
         }
+        // A combo box's own edit field showing the item its key chose: the
+        // key's `select` is the record (see `handle_selection`).
+        if last_key.is_some_and(|k| state.select_shown_in == Some((key_control, k.number))) {
+            return false;
+        }
         let Some(mut element) = state
             .controls
             .get(&key_control)
@@ -4705,47 +4791,117 @@ fn buffer_type_value(
 // Selection handling
 // ---------------------------------------------------------------------------
 
+/// The last `select` written and the input that made it (see
+/// [`selection_params`]).
+#[derive(Debug, PartialEq)]
+struct LastSelect {
+    key_number: u64,
+    click: u64,
+    selector: String,
+    value: String,
+}
+
 fn handle_selection<B: AccessibilityBackend>(
     raw: &RawEvent,
     backend: &B,
     action_sender: &mpsc::Sender<ActionEvent>,
     context_id: Option<i64>,
+    pending: &SharedPendingBuffers,
+    state: &mut WorkerState,
     window_rect: Option<WindowRect>,
 ) {
-    let element = backend.focused_element();
-
+    let key_number = selection_key_number(raw);
+    let click = selection_click(raw);
     // The select's element is the control the choice was made in, its value
-    // the item chosen, as on the extension (core CP-19).
-    let (final_element, value) = match element {
-        Some(el) if matches!(el.tag.as_str(), "List" | "ComboBox" | "Tree" | "DataGrid") => {
-            // The first item of the container's selection names the value;
-            // with none readable, the container's own name does.
-            let value = backend
-                .selected_item_name(raw.window_handle)
-                .map(|(_, name)| name)
-                .unwrap_or_else(|| el.name.clone().unwrap_or_default());
-            (el, value)
-        }
-        Some(el) => {
-            // Its value where it holds one, else its text.
-            let value = el
-                .value
-                .clone()
-                .or_else(|| el.text.clone())
+    // the item chosen, as on the extension (core CP-19), the control read
+    // from the event itself.
+    let (final_element, value, own_edit) = match backend.selection_control(raw) {
+        // A control the person is not acting in changed by the program's
+        // doing (a dialog refilling one list for the choice made in another).
+        Some(control) if !control.holds_focus => return,
+        Some(control) => {
+            let value = control
+                .item
+                .or_else(|| control.element.name.clone())
                 .unwrap_or_default();
-            (el, value)
+            (control.element, value, control.own_edit)
         }
+        // Behind a click, a selection in what is no list is the click's own
+        // effect (a tab chosen), and the click is its record.
+        None if click != 0 => return,
         None => {
-            // The control could not be described: the stand-in a key with no
-            // element writes (session format, `key`; docent#713), with the
-            // item the accessibility layer still reports as the value.
-            let value = backend
-                .selected_item_name(raw.window_handle)
-                .map(|(_, name)| name)
-                .unwrap_or_default();
-            (undescribed_element(raw, backend), value)
+            let (element, value) = match backend.focused_element() {
+                Some(el)
+                    if matches!(el.tag.as_str(), "List" | "ComboBox" | "Tree" | "DataGrid") =>
+                {
+                    // The first item of the container's selection names the
+                    // value; with none readable, the container's own name does.
+                    let value = backend
+                        .selected_item_name(raw.window_handle)
+                        .map(|(_, name)| name)
+                        .unwrap_or_else(|| el.name.clone().unwrap_or_default());
+                    (el, value)
+                }
+                Some(el) => {
+                    let value = el
+                        .value
+                        .clone()
+                        .or_else(|| el.text.clone())
+                        .unwrap_or_default();
+                    (el, value)
+                }
+                None => {
+                    // The control could not be described: the stand-in a key
+                    // with no element writes (session format, `key`;
+                    // docent#713), with the item the accessibility layer still
+                    // reports as the value.
+                    let value = backend
+                        .selected_item_name(raw.window_handle)
+                        .map(|(_, name)| name)
+                        .unwrap_or_default();
+                    (undescribed_element(raw, backend), value)
+                }
+            };
+            (element, value, 0)
         }
     };
+    // One choice is one `select`: the control reporting it again for the same
+    // input adds nothing. A later input choosing the same item is a new one.
+    let this = LastSelect {
+        key_number,
+        click,
+        selector: final_element.selector.clone(),
+        value: value.clone(),
+    };
+    if (key_number != 0 || click != 0) && state.last_select.as_ref() == Some(&this) {
+        return;
+    }
+    state.last_select = Some(this);
+    // A combo box's own edit field shows the item a key chose: its value
+    // change for that key is this select, and no `type` (NOTES (uu)(5)). The
+    // key ended any typing before it, so a `type` pending for the field now
+    // holds only that value change, where it came first.
+    if own_edit != 0 && key_number != 0 {
+        state.select_shown_in = Some((own_edit, key_number));
+        let by_this_key = state
+            .last_key
+            .as_ref()
+            .is_some_and(|k| k.control == own_edit && k.number == key_number);
+        let field = state
+            .controls
+            .get(&own_edit)
+            .and_then(|known| known.element.clone());
+        if let (true, Some(field)) = (by_this_key, field) {
+            let mut buffers = lock_buffers(pending);
+            if buffers
+                .pending_type
+                .as_ref()
+                .is_some_and(|pt| pt.context_id == context_id && same_field(&pt.element, &field))
+            {
+                buffers.pending_type = None;
+            }
+        }
+    }
     // Every arm above resolved its description at dequeue time — including
     // the stand-in, which reads the window title at this moment too.
     let mut final_element = final_element;

@@ -3223,8 +3223,11 @@ mod selection {
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
 
-        // Should have a click action. The click on a list item IS the selection —
-        // a separate select event is not needed (it would be redundant with the click).
+        // Should have a click action. The listbox has no message pump here, so
+        // whether it changes its selection (and the `select` the click is then
+        // followed by, session format `select`) depends on the runner; the
+        // `select` is pinned at the worker layer (worker_pool_test.rs,
+        // `selection_control`) and on the PC.
         let click_events = clicks(&events);
         assert!(
             !click_events.is_empty(),
