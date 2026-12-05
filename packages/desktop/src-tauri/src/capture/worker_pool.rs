@@ -453,6 +453,10 @@ pub fn fallback_drain_and_seal(
 pub struct PendingBuffers {
     /// Accumulated scroll deltas awaiting debounce/threshold flush.
     pub scroll_acc: ScrollAccumulator,
+    /// The sequence number of the last wheel event in `scroll_acc`: the
+    /// scroll is numbered as it, so the panel's reorder buffer keeps it ahead
+    /// of every action made after it, however late it settles.
+    pub scroll_sequence_id: Option<u64>,
     /// The `type` of the field being typed into, held until the typing ends.
     pub pending_type: Option<PendingTypeEvent>,
     /// Typing keys waiting for the value change that makes them text.
@@ -727,15 +731,36 @@ impl PendingBuffers {
     /// empties the buffers; subsequent calls are no-ops.
     fn drain_into(&mut self, action_sender: &mpsc::Sender<ActionEvent>) {
         self.drain_typing_into(action_sender);
-        if let Some(result) = self.scroll_acc.try_flush(u64::MAX) {
+        self.write_scroll(u64::MAX, current_timestamp_ms(), action_sender);
+    }
+
+    /// Write the scroll in `scroll_acc` where it has settled by `now` (where
+    /// it is past the floor), timed at `timestamp` and numbered as its last
+    /// wheel event; `now` as `u64::MAX` ends it whether or not it settled. Its
+    /// window is not known here: `context_id` and `window_rect` are null.
+    fn write_scroll(
+        &mut self,
+        now: u64,
+        timestamp: u64,
+        action_sender: &mpsc::Sender<ActionEvent>,
+    ) {
+        if self.scroll_acc.is_empty() {
+            return;
+        }
+        let flushed = self.scroll_acc.try_flush(now);
+        if !self.scroll_acc.is_empty() {
+            return;
+        }
+        let sequence_id = self.scroll_sequence_id.take();
+        if let Some(result) = flushed {
             let _ = action_sender.send(ActionEvent {
-                timestamp: current_timestamp_ms(),
+                timestamp,
                 context_id: None,
                 capture_mode: CaptureMode::Accessibility,
                 frame_src: None,
                 window_rect: None,
                 preferred_languages: preferred_languages(),
-                sequence_id: None,
+                sequence_id,
                 payload: ActionPayload::Scroll {
                     element: None,
                     scroll_top: 0.0,
@@ -2807,24 +2832,7 @@ pub fn worker_loop_with_timings<B: AccessibilityBackend>(
                 // that got no value change.
                 let now = current_timestamp_ms();
                 let mut buffers = lock_buffers(&pending);
-                if let Some(result) = buffers.scroll_acc.try_flush(now) {
-                    let _ = action_sender.send(ActionEvent {
-                        timestamp: now,
-                        context_id: None,
-                        capture_mode: CaptureMode::Accessibility,
-                        frame_src: None,
-                        window_rect: None,
-                        preferred_languages: preferred_languages(),
-                        sequence_id: None,
-                        payload: ActionPayload::Scroll {
-                            element: None,
-                            scroll_top: 0.0,
-                            scroll_left: 0.0,
-                            delta_y: result.total_delta_y,
-                            delta_x: result.total_delta_x,
-                        },
-                    });
-                }
+                buffers.write_scroll(now, now, &action_sender);
                 write_keys_that_took_no_text(&mut buffers, now, &action_sender);
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
@@ -3811,6 +3819,11 @@ fn process_raw_event<B: AccessibilityBackend>(
     ) {
         lock_buffers(pending).write_key_behind_dead_keys(action_sender);
     }
+    // A scroll still settling was made before this press: the press ends it,
+    // and it is written ahead of the press's action, timed no later.
+    if ends_scroll(raw) {
+        lock_buffers(pending).write_scroll(u64::MAX, raw.timestamp, action_sender);
+    }
 
     match &raw.event_type {
         RawEventType::Click => {
@@ -3943,8 +3956,10 @@ fn process_raw_event<B: AccessibilityBackend>(
                 delta_x: if is_horizontal { raw.scroll_delta } else { 0.0 },
                 delta_y: if is_horizontal { 0.0 } else { raw.scroll_delta },
             });
+            buffers.scroll_sequence_id = Some(raw.sequence_id);
             // Check if debounce has elapsed (will be checked on timeout too).
             if let Some(result) = buffers.scroll_acc.try_flush(now) {
+                buffers.scroll_sequence_id = None;
                 let _ = action_sender.send(ActionEvent {
                     timestamp: raw.timestamp,
                     context_id,
@@ -5535,6 +5550,20 @@ fn write_keys_that_took_no_text(
 /// ([`switch_before_event`]): that window has not come to the front (a wheel
 /// turned or a drop made over it), and the action behind it ends the typing
 /// where it is one that does (docent#810).
+/// Whether `event` is a press that ends a scroll still settling: a press of a
+/// mouse button (written as its click, right-click or drag) or of a key. A
+/// repeat of a held key is no new press.
+fn ends_scroll(event: &RawEvent) -> bool {
+    match event.event_type {
+        RawEventType::Click
+        | RawEventType::RightClick
+        | RawEventType::DragStart { .. }
+        | RawEventType::Drop { .. } => true,
+        RawEventType::Keyboard => !is_repeat(event),
+        _ => false,
+    }
+}
+
 fn ends_typing(event: &RawEvent) -> bool {
     match event.event_type {
         RawEventType::Foreground => event.callback_params[3] != SWITCH_BEFORE_ITS_ACTION,

@@ -83,6 +83,7 @@
       if (!active) {
         editableTypedInto = null;
         forgetPendingKeys();
+        forgetScroll();
       }
       // A composition open when a recording ends or begins is no part of the
       // next one, and neither is a key the input method took.
@@ -909,6 +910,9 @@
     // A key press still waiting to be known as text or as a key had no text
     // follow it: it is the key it was, and is written first.
     resolvePendingKeys();
+    // A scroll still settling is the person's input of the step and of the
+    // recording.
+    writeSettledScroll();
     writeEditableEntry();
     const field = document.activeElement;
     if (field && hasUnwrittenEntry(field)) writeEntry(field);
@@ -1479,6 +1483,8 @@
     (e) => {
       if (!active) return;
       if (!e.isTrusted) return;
+      // A scroll still settling was made before this press.
+      writeSettledScroll();
       lastMousedownTime = Date.now();
       lastMousedownEl = e.target;
       pressInTask = true;
@@ -1692,6 +1698,9 @@
     (e) => {
       if (!active) return;
       if (!e.isTrusted) return;
+      // A scroll still settling was made before this press. (A repeat is no
+      // new press: the scroll a held key makes is one gesture.)
+      if (!e.repeat) writeSettledScroll();
       // Every keydown restates whether this physical key's press is a written one.
       pressedKeysDown.delete(e.code);
       // This keydown is the one the key is down by when it is the press, or the
@@ -2077,21 +2086,20 @@
         el.getAttribute('contenteditable') === '';
       if (!isInput) return;
       if (el.type === 'password') return;
-      const capturedEl = el;
-      setTimeout(() => {
-        if (!active) return;
-        // Only record focus if it follows a Tab key press within
-        // TAB_FOCUS_CORRELATION_WINDOW
-        if (Date.now() - lastTabKeyTimestamp > TAB_FOCUS_CORRELATION_WINDOW) return;
-        // Suppress click-caused focus on the same element (click already captures the action)
-        if (capturedEl === lastClickedEl && Date.now() - lastClickTime < CLICK_FOCUS_DEDUP_WINDOW)
-          return;
-        appendAction({
-          type: 'focus',
-          timestamp: Date.now(),
-          element: describeElement(capturedEl),
-        });
-      }, 50);
+      // Only a focus that follows a Tab key press within
+      // TAB_FOCUS_CORRELATION_WINDOW is recorded. It is decided here, as the
+      // focus moves, so it is written where the person made it: behind the
+      // Tab, which is still being handled, and ahead of the next action.
+      if (Date.now() - lastTabKeyTimestamp > TAB_FOCUS_CORRELATION_WINDOW) return;
+      // A focus a pointer press or a click moves is that press's: the click
+      // already captures the action.
+      if (pressInTask) return;
+      if (el === lastClickedEl && Date.now() - lastClickTime < CLICK_FOCUS_DEDUP_WINDOW) return;
+      appendAction({
+        type: 'focus',
+        timestamp: Date.now(),
+        element: describeElement(el),
+      });
     },
     { capture: true, passive: true },
   );
@@ -2193,20 +2201,57 @@
   );
 
   // ─── Scroll capture ───────────────────────────────────────────────────────────
-  // Debounced — only records when scrolling stops, and only if the scroll
-  // distance is significant (>200px) to avoid noise from minor adjustments.
+  // A scroll gesture is one action, written once it settles (core CP-16): no
+  // scroll event for SCROLL_DEBOUNCE (300 ms), a press of a key or of the pointer,
+  // or the end of typing the worker asks for at a stop and a step commit. A
+  // press ends it ahead of its own action, so the scroll stands where the
+  // person made it, ahead of what they did next. It is written only where the
+  // distance is past the floor (>200px), to leave out minor adjustments.
 
   let scrollTimer = null;
+  let scrollTarget = null;
   let scrollStartY = null;
   let scrollStartX = null;
+
+  /** Write the scroll still settling, if any, and end it. */
+  function writeSettledScroll() {
+    if (scrollTarget === null) return;
+    const el = scrollTarget;
+    const startY = scrollStartY;
+    const startX = scrollStartX;
+    forgetScroll();
+    if (!active) return;
+    const deltaY = Math.abs(el.scrollTop - startY);
+    const deltaX = Math.abs(el.scrollLeft - startX);
+    if (deltaY > 200 || deltaX > 200) {
+      appendAction({
+        type: 'scroll',
+        timestamp: Date.now(),
+        element: el === document.documentElement ? null : describeElement(el),
+        scroll_top: el.scrollTop,
+        scroll_left: el.scrollLeft,
+        delta_y: el.scrollTop - startY,
+        delta_x: el.scrollLeft - startX,
+      });
+      markUserAction();
+    }
+  }
+
+  /** End the scroll still settling, if any, without writing it. */
+  function forgetScroll() {
+    clearTimeout(scrollTimer);
+    scrollTimer = null;
+    scrollTarget = null;
+    scrollStartY = null;
+    scrollStartX = null;
+  }
 
   document.addEventListener(
     'scroll',
     (e) => {
       if (!active) {
-        // Reset baseline if recording is paused mid-scroll
-        scrollStartY = null;
-        scrollStartX = null;
+        // A scroll made while the recording is off is no part of it.
+        forgetScroll();
         return;
       }
       const el = e.target === document ? document.documentElement : e.target;
@@ -2215,25 +2260,11 @@
         scrollStartY = el.scrollTop;
         scrollStartX = el.scrollLeft;
       }
+      scrollTarget = el;
 
       clearTimeout(scrollTimer);
       scrollTimer = setTimeout(() => {
-        const deltaY = Math.abs(el.scrollTop - scrollStartY);
-        const deltaX = Math.abs(el.scrollLeft - scrollStartX);
-        if (deltaY > 200 || deltaX > 200) {
-          appendAction({
-            type: 'scroll',
-            timestamp: Date.now(),
-            element: el === document.documentElement ? null : describeElement(el),
-            scroll_top: el.scrollTop,
-            scroll_left: el.scrollLeft,
-            delta_y: el.scrollTop - scrollStartY,
-            delta_x: el.scrollLeft - scrollStartX,
-          });
-          markUserAction();
-        }
-        scrollStartY = null;
-        scrollStartX = null;
+        writeSettledScroll();
       }, 300);
     },
     { capture: true, passive: true },

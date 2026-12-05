@@ -3139,13 +3139,6 @@ const VK_PACKET: u32 = 0xE7;
 
 /// Wall-clock milliseconds, so the worker's debounce tick (which compares
 /// against the real clock) holds buffered keys until the test's own events land.
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as u64
-}
-
 /// A `VK_PACKET` keydown carrying one UTF-16 code unit, as the hook builds it.
 fn packet_key(seq: u64, timestamp: u64, unit: u16) -> RawEvent {
     RawEvent {
