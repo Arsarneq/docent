@@ -18,7 +18,17 @@
  *   package is no larger than its files uncompressed plus a small header per
  *   file, so shipped files inside the budgets stay under a fifth of the cap,
  *   and the budgets can grow by routine raises to nearly twice their size
- *   today before that check asks for a look.
+ *   today before that check asks for a look. Raising the 2MB ceiling needs
+ *   the zipped size measured: a dry run of the publish workflow
+ *   (.github/workflows/publish.yml, step "Validate extension package (dry
+ *   run)") reports the bytes of extension.zip, and the ceiling may rise only
+ *   while that figure stays under 2MB, a fifth of the cap. The change that
+ *   raises the ceiling records the figure. No script compares the two;
+ *   review does.
+ *
+ * Every walk below counts what the publish workflow's zip step packs: it
+ * leaves out the `node_modules` and `tests` trees and the top-level
+ * `package.json` and `package-lock.json`.
  *
  * Requires `npm run sync-shared` to have been run first.
  */
@@ -28,7 +38,12 @@ import assert from 'node:assert/strict';
 import { readdirSync, statSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { budgetKB, formatSize, nextBudget } from '../../../shared/tests/support/size-budget.js';
+import {
+  budgetKB,
+  formatSize,
+  nextBudget,
+  raiseOrLook,
+} from '../../../shared/tests/support/size-budget.js';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
 const extensionDir = resolve(__dirname, '../..');
@@ -36,7 +51,8 @@ const extensionDir = resolve(__dirname, '../..');
 /**
  * Sums the sizes of the files under `dir`, optionally only those ending in one
  * of `extensions`, or only those ending in none of `excludeExtensions`,
- * skipping every file that sits inside a directory named in `excludeDirs`. A directory is matched by whole name among the path segments
+ * skipping every file that sits inside a directory named in `excludeDirs` and
+ * the top-level files the zip step leaves out. A directory is matched by whole name among the path segments
  * below `dir`, so where the checkout itself lives never decides what counts.
  */
 function getDirSize(dir, extensions = null, excludeDirs = [], excludeExtensions = []) {
@@ -50,6 +66,7 @@ function getDirSize(dir, extensions = null, excludeDirs = [], excludeExtensions 
         if (dirSegments.some((segment) => excludeDirs.includes(segment))) continue;
         if (extensions && !extensions.some((ext) => entry.name.endsWith(ext))) continue;
         if (excludeExtensions.some((ext) => entry.name.endsWith(ext))) continue;
+        if (dirSegments.length === 0 && unpackedFiles.includes(entry.name)) continue;
         try {
           total += statSync(fullPath).size;
         } catch {
@@ -65,12 +82,15 @@ function getDirSize(dir, extensions = null, excludeDirs = [], excludeExtensions 
 
 const extensionExcludes = ['node_modules', 'tests', '.git', 'coverage'];
 
+/** Top-level files the zip step leaves out. */
+const unpackedFiles = ['package.json', 'package-lock.json'];
+
 /** The file types that have a budget of their own; every other shipped file is in the other-files budget. */
 const TYPED = ['.js', '.css', '.html'];
 
 /** Measured sizes the computed budgets are set from (bytes). */
 const JS_MEASURED_BYTES = 885_505;
-const OTHER_MEASURED_BYTES = 59_261;
+const OTHER_MEASURED_BYTES = 58_871;
 
 const JS_BUDGET_KB = budgetKB(JS_MEASURED_BYTES);
 const CSS_BUDGET_KB = 50;
@@ -80,17 +100,13 @@ const OTHER_BUDGET_KB = budgetKB(OTHER_MEASURED_BYTES);
 /** The ceiling the four budgets stay under together, far below the store's 10MB zipped cap. */
 const STORE_GUARD_KB = 2048;
 
-/** The tripwire's two outcomes, for a failure message. */
-const RAISE_OR_LOOK = (what) =>
-  `This is a regression tripwire, not a platform limit. If the growth is an intended artifact, raise the budget by the headroom rule (packages/shared/tests/support/size-budget.js): record the new measured size in this file and say in the change what grew and why. Otherwise look for ${what}.`;
-
 describe('Build size: Extension', () => {
   it(`total JS size is under ${JS_BUDGET_KB}KB (uncompressed)`, () => {
     const size = getDirSize(extensionDir, ['.js'], extensionExcludes);
     assert.ok(size > 0, 'No JS files found — has sync-shared been run?');
     assert.ok(
       size < JS_BUDGET_KB * 1024,
-      `Extension JS is ${formatSize(size)} (${nextBudget(size)}; soft limit: ${JS_BUDGET_KB}KB). ${RAISE_OR_LOOK('an accidental large dependency')}`,
+      `Extension JS is ${formatSize(size)} (${nextBudget(size)}; soft limit: ${JS_BUDGET_KB}KB). ${raiseOrLook('an accidental large dependency')}`,
     );
   });
 
@@ -99,7 +115,7 @@ describe('Build size: Extension', () => {
     assert.ok(size > 0, 'No CSS files found — has sync-shared been run?');
     assert.ok(
       size < CSS_BUDGET_KB * 1024,
-      `Extension CSS is ${formatSize(size)} (${nextBudget(size)}; soft limit: ${CSS_BUDGET_KB}KB). ${RAISE_OR_LOOK('an accidental large stylesheet')}`,
+      `Extension CSS is ${formatSize(size)} (${nextBudget(size)}; soft limit: ${CSS_BUDGET_KB}KB). ${raiseOrLook('an accidental large stylesheet')}`,
     );
   });
 
@@ -108,7 +124,7 @@ describe('Build size: Extension', () => {
     assert.ok(size > 0, 'No HTML files found — has sync-shared been run?');
     assert.ok(
       size < HTML_BUDGET_KB * 1024,
-      `Extension HTML is ${formatSize(size)} (${nextBudget(size)}; soft limit: ${HTML_BUDGET_KB}KB). ${RAISE_OR_LOOK('an accidental large page')}`,
+      `Extension HTML is ${formatSize(size)} (${nextBudget(size)}; soft limit: ${HTML_BUDGET_KB}KB). ${raiseOrLook('an accidental large page')}`,
     );
   });
 
@@ -117,7 +133,7 @@ describe('Build size: Extension', () => {
     assert.ok(size > 0, 'No other shipped files found — has sync-shared been run?');
     assert.ok(
       size < OTHER_BUDGET_KB * 1024,
-      `The extension's shipped files other than JS, CSS and HTML are ${formatSize(size)} (${nextBudget(size)}; soft limit: ${OTHER_BUDGET_KB}KB). ${RAISE_OR_LOOK('a stray file in the package')}`,
+      `The extension's shipped files other than JS, CSS and HTML are ${formatSize(size)} (${nextBudget(size)}; soft limit: ${OTHER_BUDGET_KB}KB). ${raiseOrLook('a stray file in the package')}`,
     );
   });
 
@@ -125,7 +141,7 @@ describe('Build size: Extension', () => {
     const sum = JS_BUDGET_KB + CSS_BUDGET_KB + HTML_BUDGET_KB + OTHER_BUDGET_KB;
     assert.ok(
       sum < STORE_GUARD_KB,
-      `The four budgets add up to ${sum}KB (limit: ${STORE_GUARD_KB}KB). This guards the HARD external limit: the Chrome Web Store caps extensions at 10MB zipped. Before raising this figure, check that the zipped package stays well inside that cap.`,
+      `The four budgets add up to ${sum}KB (limit: ${STORE_GUARD_KB}KB). This guards the HARD external limit: the Chrome Web Store caps extensions at 10MB zipped. Raise this ceiling only with the zipped size measured as this file's header states.`,
     );
   });
 });

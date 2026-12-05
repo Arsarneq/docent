@@ -20,7 +20,12 @@ import assert from 'node:assert/strict';
 import { readdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { budgetKB, formatSize, nextBudget } from '../../../shared/tests/support/size-budget.js';
+import {
+  budgetKB,
+  formatSize,
+  nextBudget,
+  raiseOrLook,
+} from '../../../shared/tests/support/size-budget.js';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
 const desktopDistDir = resolve(__dirname, '../../dist');
@@ -56,7 +61,7 @@ describe('Build size: Desktop dist', () => {
     assert.ok(size > 0, 'No JS files found — has build:desktop-dist been run?');
     assert.ok(
       size < JS_BUDGET_KB * 1024,
-      `Desktop dist JS is ${formatSize(size)} (${nextBudget(size)}; soft limit: ${JS_BUDGET_KB}KB). This is a regression tripwire, not a platform limit. If the growth is an intended artifact, raise the budget by the headroom rule (packages/shared/tests/support/size-budget.js): record the new measured size in this file and say in the change what grew and why. Otherwise look for an accidental large dependency.`,
+      `Desktop dist JS is ${formatSize(size)} (${nextBudget(size)}; soft limit: ${JS_BUDGET_KB}KB). ${raiseOrLook('an accidental large dependency')}`,
     );
   });
 

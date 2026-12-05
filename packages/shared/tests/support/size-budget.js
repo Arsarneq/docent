@@ -48,6 +48,17 @@ export function nextBudget(bytes) {
 }
 
 /**
+ * The two outcomes of a tripwire, for a failure message: the procedure itself
+ * is this file's header, which the message points to.
+ *
+ * @param {string} what - what to look for when the growth was not intended
+ * @returns {string}
+ */
+export function raiseOrLook(what) {
+  return `This is a regression tripwire, not a platform limit. If the growth is an intended artifact, raise the budget as packages/shared/tests/support/size-budget.js states. Otherwise look for ${what}.`;
+}
+
+/**
  * A size in bytes, for a message.
  *
  * @param {number} bytes
