@@ -7,7 +7,11 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyChange } from '../../../../scripts/classify-schema-change.js';
+import {
+  classifyChange,
+  isDescriptionOnly,
+  reasonPointer,
+} from '../../../../scripts/classify-schema-change.js';
 import { bumpVersion } from '../../../../scripts/auto-version-schemas.js';
 
 // Minimal realistic schema shaped like the composed platform schemas.
@@ -366,5 +370,53 @@ describe('classifyChange: constraint-keyword introduction escalates to major', (
     const b = baseSchema();
     b.$defs.capture_mode.enum = ['accessibility', 'coordinate', 'hybrid'];
     assert.equal(classifyChange(a, b).level, 'minor');
+  });
+});
+
+describe('reason helpers read by the schema-change guard', () => {
+  it('names the pointer a reason is about, "" for the whole schema', () => {
+    const a = baseSchema();
+    const b = baseSchema();
+    b.$defs.project.properties.extra = { type: 'string' };
+    const { reasons } = classifyChange(a, b);
+    assert.deepEqual(reasons.map(reasonPointer), ['/$defs/project/properties/extra']);
+    assert.equal(reasonPointer({ message: '(root): shape changed' }), '');
+  });
+
+  it('tells a description change from any other patch or change', () => {
+    const a = baseSchema();
+    const b = baseSchema();
+    b.$defs.project.properties.metadata.description = 'reworded';
+    assert.deepEqual(classifyChange(a, b).reasons.map(isDescriptionOnly), [true]);
+    assert.equal(
+      isDescriptionOnly({ level: 'patch', message: '(root)/x: annotation added' }),
+      false,
+    );
+    assert.equal(
+      isDescriptionOnly({ level: 'minor', message: '(root)/x: new optional property' }),
+      false,
+    );
+  });
+});
+
+describe('reason pointers are escaped per RFC 6901', () => {
+  it('writes a slash as ~1 and a tilde as ~0, and carries the path on the reason', () => {
+    const a = baseSchema();
+    const b = baseSchema();
+    b.$defs.project.properties['x/y'] = { type: 'string' };
+    b.$defs.project.properties['p~q'] = { type: 'string' };
+    const { reasons } = classifyChange(a, b);
+    assert.deepEqual(reasons.map(reasonPointer), [
+      '/$defs/project/properties/x~1y',
+      '/$defs/project/properties/p~0q',
+    ]);
+  });
+
+  it('reads the pointer from the reason, so a name holding ": " does not cut it short', () => {
+    const a = baseSchema();
+    const b = baseSchema();
+    b.$defs.project.properties['a: b'] = { type: 'string' };
+    const { reasons } = classifyChange(a, b);
+    assert.deepEqual(reasons.map(reasonPointer), ['/$defs/project/properties/a: b']);
   });
 });
