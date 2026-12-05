@@ -60,8 +60,15 @@ pub enum RawEventType {
     RightClick,
     MouseDown,
     MouseUp,
-    DragStart { source_coords: (i32, i32) },
-    Drop { source_coords: Option<(i32, i32)> },
+    DragStart {
+        source_coords: (i32, i32),
+    },
+    /// The end of a drag: `source_coords` is the press point of its
+    /// [`RawEventType::DragStart`], `None` for a drag begun outside the
+    /// captured scope, which records its drop alone (DCP-10).
+    Drop {
+        source_coords: Option<(i32, i32)>,
+    },
     Focus,
     ValueChange,
     Selection,
@@ -1097,6 +1104,11 @@ impl WorkerPool {
                 self.last_drag_worker = Some(idx);
                 idx
             }
+            // A drop whose drag began outside the scope has no drag start
+            // to follow.
+            RawEventType::Drop {
+                source_coords: None,
+            } => self.shortest_queue_worker(),
             RawEventType::Drop { .. } => self
                 .last_drag_worker
                 .unwrap_or_else(|| self.shortest_queue_worker()),
@@ -3791,23 +3803,19 @@ fn process_raw_event<B: AccessibilityBackend>(
     };
     let window_started = state.timing.mark();
 
-    // Resolve context_id from the root window handle.
-    let context_id = if raw.window_handle != 0 {
-        let root = backend.root_window_handle(raw.window_handle);
-        if root != 0 {
-            Some(root)
-        } else {
-            Some(raw.window_handle)
+    // The action's context is its top-level window, and its rectangle that
+    // window's: as the Input_Thread read them at the input where it did, so a
+    // window closed or moved since changes neither; read now otherwise.
+    let (context_id, window_rect) = match &raw.window_at_input {
+        Some(window) => (Some(window.root), window.rect.clone()),
+        None if raw.window_handle != 0 => {
+            let root = backend.root_window_handle(raw.window_handle);
+            (
+                Some(if root != 0 { root } else { raw.window_handle }),
+                backend.window_rect(raw.window_handle),
+            )
         }
-    } else {
-        None
-    };
-
-    // Resolve window_rect from the window handle.
-    let window_rect = if raw.window_handle != 0 {
-        backend.window_rect(raw.window_handle)
-    } else {
-        None
+        None => (None, None),
     };
     state.timing.took(Step::Window, window_started);
 
@@ -5437,7 +5445,13 @@ fn handle_drop<B: AccessibilityBackend>(
     };
 
     // The source element keeps the stamp from its own describe at drag-start.
-    let source_element = last_drag_element.take();
+    // A drop whose drag began outside the scope has none.
+    let source_element = match raw.event_type {
+        RawEventType::Drop {
+            source_coords: Some(_),
+        } => last_drag_element.take(),
+        _ => None,
+    };
 
     let _ = action_sender.send(ActionEvent {
         timestamp: raw.timestamp,
