@@ -68,6 +68,7 @@ machinery under `scripts/`.
 | `check-docs-disposition.test.js` | The pull-request body format check, and its welds to the surfaces it reads: CONTRIBUTING, the PR template, the publish workflows, and each scheduled workflow's cron and guide cell. |
 | `check-extension-surface.test.js` | The extension-surface admission test: manifest permissions, the message dispatcher, capture-path payloads and the introspection handle held to EPM-1, ERT-4 and ERT-5. |
 | `check-fresh-clone-setup.test.js` | The documented extension setup check: the contributing guide's Chrome Extension block, extracted, built into a script and run. |
+| `check-guide-controls.test.js` | The guide control-name lint over injected reads: each bold name and quoted text a user guide marks is held to the panel's sources (a bold name to control-bearing files only), the fragment readers for markup, scripts and Rust, and the admitted-spans list held both ways. |
 | `check-licenses-npm.test.js` | The default-deny npm license gate: its denial paths and the SPDX expression evaluation behind them. |
 | `check-no-release-outputs.test.js` | The release-output guard's two modes: a feature branch touches no release output, the automation branch carries nothing else, and which mode a run takes. |
 | `check-npm-advisories.test.js` | The npm advisory gate, whose verdicts its header lists. |
