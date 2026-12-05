@@ -33,6 +33,8 @@
  * The review of a project's rename (#977): for a project held here it shows the
  * incoming name and says accepting changes the name and metadata alone, which
  * the panel can say only once the worker has told it the projects held here.
+ * Back pressed while a redraw of that review waits on the worker wins: the
+ * projects list stays.
  *
  * The manual hold takes the first request to the server from either side of
  * the extension, so it holds a manual sync wherever the extension runs it.
@@ -1413,5 +1415,80 @@ test.describe('regression_977: the review of a project held here', () => {
       "Accepting changes the project's name and metadata. Your recordings are not changed; each keeps its own badge.",
     );
     await expect(workflow).not.toContainText(/\d+ recordings?\b/);
+  });
+
+  /**
+   * Hold, in the panel, the worker's answer to the first PROJECTS_GET_ALL the
+   * panel asks while the review view shows: the one a redraw of the view waits
+   * on. Returns when it is asked and the release.
+   */
+  async function holdProjectsAnswerUnderTheReview(page) {
+    await page.evaluate(() => {
+      const send = chrome.runtime.sendMessage.bind(chrome.runtime);
+      let release;
+      window.__projectsAnswer = { asked: false, released: new Promise((r) => (release = r)) };
+      window.__releaseProjectsAnswer = () => release();
+      chrome.runtime.sendMessage = (message, ...rest) => {
+        const reviewShows = !document
+          .getElementById('view-sync-workflow')
+          .classList.contains('hidden');
+        if (message?.type !== 'PROJECTS_GET_ALL' || window.__projectsAnswer.asked || !reviewShows) {
+          return send(message, ...rest);
+        }
+        window.__projectsAnswer.asked = true;
+        const answer = send(message, ...rest);
+        window.__projectsAnswer.delivered = window.__projectsAnswer.released.then(() => answer);
+        return window.__projectsAnswer.delivered;
+      };
+    });
+    return {
+      asked: () =>
+        expect
+          .poll(() => page.evaluate(() => window.__projectsAnswer.asked), { timeout: 15000 })
+          .toBe(true),
+      // Released, and a task later, by when the panel has drawn what waited on it.
+      release: () =>
+        page.evaluate(async () => {
+          window.__releaseProjectsAnswer();
+          await window.__projectsAnswer.delivered;
+          await new Promise((r) => setTimeout(r, 0));
+        }),
+    };
+  }
+
+  test('regression_977_back_while_a_redraw_of_the_review_waits_on_the_worker_keeps_the_list', async ({
+    panelPage,
+    serviceWorker,
+  }) => {
+    const dialogs = collectDialogs(panelPage);
+    await prepare(panelPage, serviceWorker, server.baseUrl);
+    await converge(panelPage);
+    await editOnServer(server.baseUrl, (payload) => {
+      payload.project.name = 'Synced renamed';
+    });
+    await syncNow(panelPage);
+    expect(dialogs.at(-1)).toMatch(/1 change to review/);
+
+    // The next sync is held while the review is open; it leaves the review to
+    // decide, so its end redraws the view, which asks the worker again.
+    const releaseSync = await startHeldSync(panelPage, server.baseUrl);
+    await panelPage
+      .locator('#view-projects li', { hasText: 'Synced' })
+      .locator('.attention-badge')
+      .click();
+    const workflow = panelPage.locator('#view-sync-workflow');
+    await expect(workflow).toContainText("Accepting changes the project's name and metadata.");
+
+    const answer = await holdProjectsAnswerUnderTheReview(panelPage);
+    releaseSync();
+    await answer.asked();
+
+    await panelPage.click('#btn-sync-workflow-back');
+    await expect(panelPage.locator('#view-projects')).toBeVisible();
+    await answer.release();
+    await expect(panelPage.locator('#btn-sync')).toHaveText('Sync', { timeout: 15000 });
+
+    await expect(workflow).toBeHidden();
+    await expect(panelPage.locator('#view-projects')).toBeVisible();
   });
 });
