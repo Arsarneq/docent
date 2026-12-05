@@ -996,6 +996,11 @@
       ]
     },
     {
+      "path": "packages/extension/tests/e2e/helpers/real-side-panel.js",
+      "reason": "The opener of the extension's real side panel: it opens the side panel through a user gesture and lists the panel documents Chrome holds, which the end-to-end suite doc states; the sync protocol states the wait for every open panel's report that the specs using it assert (SP-19).",
+      "governed-by": ["docs/test/e2e.md", "docs/api/sync-protocol.md"]
+    },
+    {
       "path": "packages/extension/tests/e2e/helpers/frame-ready.js",
       "reason": "The frame-readiness wait: it reads the readiness beacon the recorder sends, which the end-to-end suite doc states and the extension capture doctrine states.",
       "governed-by": [
@@ -1092,6 +1097,11 @@
         "docs/architecture/system/persistence.md",
         "docs/test/e2e.md"
       ]
+    },
+    {
+      "path": "packages/extension/tests/e2e/specs/sync-real-side-panel.spec.js",
+      "reason": "The extension end-to-end spec for a sync with the real side panel open: the sync protocol states the reconcile step's wait for every open panel to report its view that it asserts (SP-19), and the end-to-end suite document lists it and states the harness contract.",
+      "governed-by": ["docs/api/sync-protocol.md", "docs/test/e2e.md"]
     },
     {
       "path": "packages/extension/tests/e2e/specs/sync-samples.spec.js",
