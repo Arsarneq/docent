@@ -542,16 +542,21 @@ stays as it is, and nothing is pushed.
   phases.
 - **Locked recordings** — a recording open in a recording view at the reconcile
   step is _locked_ and excluded from the inbound merge. A recording is open
-  while a recording view of the client shows it, in any of the client's open
-  windows; once the user leaves it, it is not. A project deleted on the server
-  while it holds a locked recording is held whole: the deletion is neither
-  applied nor offered while the lock holds, once the lock is gone the project
-  is classified like any other, and [SP-13](#push-phase) states what the push
-  does with it. Every other unit still syncs.
+  from the moment the user opens it in a recording view of the client, in any
+  of the client's open windows, until the user leaves it; a view opened over
+  it, such as settings, a step's detail, its history or a review, does not
+  leave it. A client MAY also keep a recording that holds pending actions
+  locked while it holds them, open or not; that lock meets the pending-actions
+  halt above. A project deleted on the server while it holds a locked
+  recording is held whole: the deletion is neither applied nor offered while
+  the lock holds, once the lock is gone the project is classified like any
+  other, and [SP-13](#push-phase) states what the push does with it. Every
+  other unit still syncs.
 
-So a cycle never removes or replaces a recording that a recording view shows
-when its reconcile step runs, and never stops a running capture: a capture
-running at the reconcile step halts the cycle instead.
+So a cycle never removes or replaces a recording that is open when its
+reconcile step runs, nor one a client keeps locked for its pending actions,
+and never stops a running capture: a capture running at the reconcile step
+halts the cycle instead.
 
 ### Pull phase
 

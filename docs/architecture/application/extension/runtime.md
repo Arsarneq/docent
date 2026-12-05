@@ -51,11 +51,12 @@ An MV3 service worker is event-driven: the browser starts it to deliver an event
 
 **ERT-1.** Every fact the user's work depends on across a worker suspension
 MUST be held in `chrome.storage`, never only in worker memory. The worker's
-in-memory state is limited to four classes, each safe to lose with the
+in-memory state is limited to five classes, each safe to lose with the
 worker:
 
 - **Mirrors of persisted keys** — the model working copy (`projects`,
-  `activeProjectId`, `activeRecordingId`), the live `recording` flag, the
+  `activeProjectId`, `activeRecordingId`), the live `recording` flag and
+  pending-action count (`liveRecording`, `livePendingCount`), the
   storage-pressure gate
   ([ECP-11](capture-principles.md#storage-pressure)), and the Auto-Sync
   trigger wiring; each is restored or re-derived from storage at every
@@ -79,8 +80,21 @@ worker:
   contexts (`lastUserActionTimestamp`, `lastTabNavUrl`) are persisted
   instead.
 - **Transient coordination state** — the serialized write queue through which
-  the worker orders its pending-buffer writes; it holds no data of its own,
-  only the order of writes to persisted keys.
+  the worker orders its pending-buffer writes; the chains that run sync cycles
+  one at a time (`cycleChain`) and order the worker's own sync-state writes
+  outside a cycle (`syncStateWrites`); and the reconcile step's hold on the
+  panel messages (`messagesInFlight`, `idleWaiters`, `stepHeld`,
+  `stepAdoptions`). Each holds no data of its own, only the order of work on
+  persisted keys; a stop ends a cycle under way, which leaves the sync state
+  as its last persist wrote it
+  ([SP-19](../../../api/sync-protocol.md#cycle-atomicity-and-halt-outcomes)).
+- **What the open panels report**: the view each open panel's port carries,
+  and the recordings the worker answered a panel for opening that the panel
+  has not reported since. A panel reports its view again on the port it opens
+  again after a stop, and the reconcile step waits for every panel the browser
+  lists as open, so a step after a start locks what the panels show. A stop
+  comes only after an idle period, by which time a panel answered for an
+  opening has reported its view.
 
 A change that introduces worker in-memory state MUST place it in one of
 these classes or extend this enumeration in the same change.
@@ -149,14 +163,14 @@ The worker's startup surface is exactly two blocks:
 - **`chrome.runtime.onInstalled`.** On first install (`reason: "install"`), it seeds the empty model keys (`projects`, `pendingActions`, `pendingCount`).
 - **The module-scope restore block** runs at every worker start (first start or wake from suspension). It:
   - restores the model working copy from storage;
-  - seeds the in-memory `recording` mirror;
+  - seeds the in-memory `recording` and `pendingCount` mirrors;
   - rehydrates the storage-pressure gate from its published key;
-  - reconciles the background Auto-Sync trigger with the persisted setting;
+  - reconciles the background Auto-Sync trigger with the persisted setting, keeping the backstop alarm the browser already holds;
   - re-evaluates storage pressure against actual usage.
 
 The message that woke the worker is delivered before the restore block has read storage. Every panel request waits for the restore before it is handled, and so does a background Auto-Sync cycle: a request handled on the empty working copy would act on no projects, and the restore would then replace what the request did. Where the read of the stored state fails, the worker does not know its projects: it answers every panel request with the error `Stored state could not be read`, runs no sync cycle, and writes nothing over the stored model.
 
-The worker never writes the `recording` flag at startup. The user controls capture, so a recording in progress continues across a suspension or a browser restart. The browser persists the Auto-Sync backstop alarm (`chrome.alarms`, ~60 s), which re-wakes the worker. So background sync also continues with the panel closed ([Sync Protocol — Automatic sync](../../../api/sync-protocol.md#automatic-sync-auto-sync)).
+The worker never writes the `recording` flag at startup. The user controls capture, so a recording in progress continues across a suspension or a browser restart. The browser persists the Auto-Sync backstop alarm (`chrome.alarms`, ~60 s), which re-wakes the worker. A start sets the alarm only where the browser holds none: setting it again would push its next firing back, and with a panel open the worker starts more often than the alarm fires. So background sync also continues with the panel closed ([Sync Protocol — Automatic sync](../../../api/sync-protocol.md#automatic-sync-auto-sync)).
 
 [ECP-1](capture-principles.md#architecture) governs the worker's module imports: the MV3 constraint and its guards.
 
@@ -176,7 +190,18 @@ Once all its listeners are wired, each injected recorder sends the worker a `FRA
 
 ## Message protocol
 
-Transport is `chrome.runtime.sendMessage` into the worker's single `onMessage` dispatcher. Two requests go the other way: `END_TYPING` and `HELD_KEY_REPORTS`, which the worker sends by `chrome.tabs.sendMessage` to one frame at a time and the recorder's own `onMessage` listener answers ([capture path](#capture-path)). Message types are `UPPER_SNAKE_CASE` string constants declared at their call sites. The panel↔worker surface has exactly four channels: the request/response messages below, the watched storage keys listed under [Storage keys](#storage-keys-and-write-ownership), the `docent-panel` port each open panel holds to the worker, and one notice the worker sends to every open panel, `SYNC_CYCLE_ENDED`, once a sync cycle has ended, manual or automatic. On the port the panel posts `PANEL_VIEW`, with the `recording_id` its view shows or none, each time its view changes; the worker drops the panel's view when the port disconnects, and a panel whose port the worker's restart closed opens it again with its view. The notice carries the `cycle` id of a manual sync's `SYNC_RUN`, or none. Each panel then looks again at what it shows, except the panel whose `SYNC_RUN` gave that id, which looks again when its request is answered.
+Transport is `chrome.runtime.sendMessage` into the worker's single `onMessage` dispatcher. Two requests go the other way: `END_TYPING` and `HELD_KEY_REPORTS`, which the worker sends by `chrome.tabs.sendMessage` to one frame at a time and the recorder's own `onMessage` listener answers ([capture path](#capture-path)). Message types are `UPPER_SNAKE_CASE` string constants declared at their call sites.
+
+The panel↔worker surface has exactly four channels:
+
+| Channel                   | Direction                  | What it carries                                                                                                                                                                                                                                                       |
+| ------------------------- | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Request/response messages | panel to worker, and back  | The [panel protocol](#panel-protocol) below.                                                                                                                                                                                                                          |
+| Watched storage keys      | worker to panel            | The keys listed under [Storage keys](#storage-keys-and-write-ownership).                                                                                                                                                                                              |
+| The `docent-panel` port   | panel to worker            | `PANEL_VIEW`, with the `recording_id` the panel's view shows or none, posted each time the view changes. The worker drops a panel's view when its port disconnects.                                                                                                   |
+| `SYNC_CYCLE_ENDED`        | worker to every open panel | One notice once a sync cycle has ended, manual or automatic, with the `cycle` id of a manual sync's `SYNC_RUN` or none. Each panel then looks again at what it shows, except the panel whose `SYNC_RUN` gave that id, which looks again when its request is answered. |
+
+Each open panel holds its port for as long as it is open. When the browser stops the worker the port disconnects, and the panel opens it again with its view, which starts the worker again at once. A port that disconnects within a second of opening is opened again at most three times in a row; after that the panel opens it again at its next view change. So while a panel is open the worker restarts about once per idle period (some 30 seconds). A start runs only the [restore block](#startup), which reads storage and keeps the backstop alarm the browser holds, so these restarts cost a storage read each and lose nothing ([ERT-1](#lifecycle-and-the-persisted-state-model)).
 
 **ERT-4.** The dispatcher's serviced surface is exactly the two enumerations
 this section states — the capture-path table's message types, serviced by the
@@ -262,7 +287,12 @@ The closed set of request types the panel sends, by group:
 
 Each open panel shows a project of its own and, in the recording view, a recording. Capture, by contrast, is one per browser. Captured actions go to the worker's active project and recording (`activeProjectId`, `activeRecordingId`). These follow whichever panel last opened or created a project or a recording: `PROJECT_CREATE`, `PROJECT_OPEN`, `RECORDING_CREATE` and `RECORDING_OPEN` make the project or recording they create or open the active one.
 
-Every sync cycle, manual or automatic, runs in the worker, which holds the model the cycle reads and replaces in its reconcile step ([Sync Protocol SP-6](../../../api/sync-protocol.md#sync-behavior)). A panel asks the worker to run a manual sync (`SYNC_RUN`, answered with the cycle's result once it ends), to carry out a decision on a review or conflict (`SYNC_DECIDE`), and to change a sync setting (`SYNC_SETTINGS_SET`), so the worker is the one writer of the projects and of the sync state. Cycles run one at a time. The reconcile step waits until no other panel message is being handled and holds new ones until its persist has ended; `SYNC_RUN` is not held by it. The recordings a cycle locks ([SP-7](../../../api/sync-protocol.md#sync-behavior)) are the ones a recording view of an open panel shows when the reconcile step runs; each panel tells the worker which recording its view shows. The active recording is locked only while a panel shows it.
+Every sync cycle, manual or automatic, runs in the worker, which holds the model the cycle reads and replaces in its reconcile step ([Sync Protocol SP-6](../../../api/sync-protocol.md#sync-behavior)). A panel asks the worker to run a manual sync (`SYNC_RUN`, answered with the cycle's result once it ends), to carry out a decision on a review or conflict (`SYNC_DECIDE`), and to change a sync setting (`SYNC_SETTINGS_SET`), so the worker is the one writer of the projects and of the sync state. Cycles run one at a time. The reconcile step waits until no other panel message is being handled and until every panel the browser has open (`chrome.runtime.getContexts`) has reported its view on its port, and holds new panel messages until its persist has ended; `SYNC_RUN` is not held by it. When either wait takes longer than 5 seconds, the cycle halts as an internal failure ([SP-19](../../../api/sync-protocol.md#cycle-atomicity-and-halt-outcomes)) and the held messages are handled.
+
+The recordings a cycle locks ([SP-7](../../../api/sync-protocol.md#sync-behavior)) are:
+
+- each recording a recording view of an open panel shows when the reconcile step runs. A recording is shown from the worker's answer to the `RECORDING_OPEN` or `RECORDING_CREATE` that opened it until that panel next reports its view, and a view opened over the recording (settings, a step's detail, its history, a review) keeps it shown;
+- the active recording while pending actions wait for it, shown or not. They wait until they are committed into a step or discarded, which opening or creating any recording does.
 
 Capture runs only while there is an active recording. `PROJECT_CREATE` and `PROJECT_OPEN` stop it. So do `PROJECT_DELETE` of the active project, `RECORDING_DELETE` of the active recording, and a `SYNC_DECIDE` whose decision leaves the active recording out. None of them changes the pending buffer. A sync cycle never stops capture: while capture runs, a cycle halts ([SP-7](../../../api/sync-protocol.md#sync-behavior)).
 

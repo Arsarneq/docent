@@ -320,6 +320,34 @@ function toIdSet(value) {
 }
 
 /**
+ * What a halted cycle hands back: nothing pushed, pulled or classified, the
+ * errors and mismatches met so far, and the local projects as they were.
+ *
+ * @param {HaltReason} haltReason
+ * @param {Array<object>} errors
+ * @param {Array<object>} mismatched
+ * @param {Array<object>} projects
+ * @returns {{ result: SyncResult, projects: Array<object> }}
+ */
+function haltedCycle(haltReason, errors, mismatched, projects) {
+  return {
+    result: {
+      pushed: [],
+      pulled: [],
+      errors,
+      mismatched,
+      review: [],
+      conflicts: [],
+      autoAppliedUpdates: [],
+      autoAppliedDeletions: [],
+      halted: true,
+      haltReason,
+    },
+    projects,
+  };
+}
+
+/**
  * Pre-flight live-work gate — evaluated before any push/pull/merge so a
  * gate is a hard block, not an advisory check.
  *
@@ -1651,9 +1679,14 @@ function applyAutomaticOutcomes(
  *   generated platform validator applied to each pulled payload
  * @param {import('./sync-types.js').SyncStore} [store] - durable conflict-handling
  *   state adapter; when supplied, drives snapshot retention + graded detection
- * @param {import('./sync-types.js').LiveState} [liveState] - synchronous live-work
- *   signals (open-recording / capture-active / pending-actions). When omitted, the
- *   pre-flight gate is skipped and prior behavior is preserved.
+ * @param {import('./sync-types.js').LiveState} [liveState] - the host's live
+ *   work: the gate's signals (capture active, locked recordings, recordings
+ *   holding pending actions), and, where the host provides them, `holdStep`
+ *   (holds the host's model off for the reconcile step; a hold that fails
+ *   halts the cycle as an internal failure), `readLocal` (the local projects
+ *   as they stand in the step) and `adopt` (puts the merge in their place).
+ *   When omitted, the pre-flight gate is skipped and prior behavior is
+ *   preserved.
  * @returns {Promise<{result: SyncResult, projects: object[]}>}
  */
 export async function sync(serverUrl, apiKey, localProjects, schema, validator, store, liveState) {
@@ -1669,21 +1702,7 @@ export async function sync(serverUrl, apiKey, localProjects, schema, validator, 
   if (liveState) {
     const gate = evaluatePreflightGate(liveState);
     if (gate.halted) {
-      return {
-        result: {
-          pushed: [],
-          pulled: [],
-          errors: allErrors,
-          mismatched: allMismatched,
-          review: [],
-          conflicts: [],
-          autoAppliedUpdates: [],
-          autoAppliedDeletions: [],
-          halted: true,
-          haltReason: gate.haltReason,
-        },
-        projects: localProjects,
-      };
+      return haltedCycle(gate.haltReason, allErrors, allMismatched, localProjects);
     }
     lockedRecordingIds = gate.lockedRecordingIds;
   }
@@ -1704,21 +1723,7 @@ export async function sync(serverUrl, apiKey, localProjects, schema, validator, 
   allMismatched.push(...pullResult.mismatched);
 
   if (pullResult.halted) {
-    return {
-      result: {
-        pushed: [],
-        pulled: [],
-        errors: allErrors,
-        mismatched: allMismatched,
-        review: [],
-        conflicts: [],
-        autoAppliedUpdates: [],
-        autoAppliedDeletions: [],
-        halted: true,
-        haltReason: 'auth',
-      },
-      projects: localProjects,
-    };
+    return haltedCycle('auth', allErrors, allMismatched, localProjects);
   }
 
   // 2. Reconcile pulled projects into the local list.
@@ -1767,32 +1772,26 @@ export async function sync(serverUrl, apiKey, localProjects, schema, validator, 
   let projectsToPush;
 
   if (store) {
-    // The detection phase + persist are wrapped so the cycle never leaves a
-    // PARTIAL state behind. Two failure modes converge here:
-    //
-    //   • ABORT-ON-UNRETAINABLE — while recording a Conflict, a version
-    //     that cannot be retained in recoverable form makes `upsertConflict`'s
-    //     deep clone throw. Cycle atomicity (sync-protocol SP-19) requires the
-    //     ENTIRE sync to abort with prior state intact rather than half-record
-    //     the Conflict.
-    //   • BLOCK-ON-INTERNAL-FAILURE — any unexpected throw from
-    //     `classifyProject`/`applyAutomaticOutcomes` (or the save) blocks sync
-    //     rather than continuing with potential conflicts or a partial merge.
-    //
-    // Both surface identically at this boundary: a throw out of the block.
-    // Crucially, `applyAutomaticOutcomes` mutates only the IN-MEMORY `state`
-    // loaded from the store; `saveSyncState` is the sole persistence point. So
-    // returning here WITHOUT having reached `saveSyncState` leaves every
-    // persisted baseline / snapshot / conflict / review exactly as it was
-    // before this cycle. The merged-projects list is also
-    // discarded — the caller is handed back the unchanged `localProjects`, so
-    // no partial merge is ever written to local storage either.
     // The reconcile step (SP-6). A host that runs other work on its model
     // between awaits holds it off for the step's length (`holdStep`); from the
     // store read to the start of the persist nothing awaits but the read
     // itself, so no action of the person comes between the read of the local
     // work and the adoption of the merge.
-    const releaseStep = liveState?.holdStep ? await liveState.holdStep() : null;
+    //
+    // The step writes all or nothing (SP-19). A hold that fails, a version
+    // that cannot be retained while a Conflict is recorded (`upsertConflict`'s
+    // deep clone throws), and any other throw before the save end the cycle
+    // as an internal failure: `saveSyncState`
+    // is the one write of the sync state, so every baseline, snapshot,
+    // conflict and review stays as it was, the host's projects are put back as
+    // the step read them where the merge was already adopted, and nothing is
+    // pushed.
+    let releaseStep;
+    try {
+      releaseStep = liveState?.holdStep ? await liveState.holdStep() : null;
+    } catch {
+      return haltedCycle('internal-error', allErrors, allMismatched, localProjects);
+    }
     let adopted = false;
     try {
       const state = await loadSyncState(store);
@@ -1801,21 +1800,7 @@ export async function sync(serverUrl, apiKey, localProjects, schema, validator, 
       if (liveState) {
         const stepGate = evaluatePreflightGate(liveState);
         if (stepGate.halted) {
-          return {
-            result: {
-              pushed: [],
-              pulled: [],
-              errors: allErrors,
-              mismatched: allMismatched,
-              review: [],
-              conflicts: [],
-              autoAppliedUpdates: [],
-              autoAppliedDeletions: [],
-              halted: true,
-              haltReason: stepGate.haltReason,
-            },
-            projects: localProjects,
-          };
+          return haltedCycle(stepGate.haltReason, allErrors, allMismatched, localProjects);
         }
         lockedRecordingIds = stepGate.lockedRecordingIds;
       }
@@ -1898,25 +1883,9 @@ export async function sync(serverUrl, apiKey, localProjects, schema, validator, 
       }
       await saveSyncState(store, state);
     } catch {
-      // Abort/block: return halted with ALL durable state preserved (the store
-      // was never written) and the local projects unchanged (no partial merge).
-      // Reconcile runs before push, so nothing has been pushed yet.
+      // Nothing was written and nothing pushed: put back what the step read.
       if (adopted) liveState.adopt(localProjects);
-      return {
-        result: {
-          pushed: [],
-          pulled: [],
-          errors: allErrors,
-          mismatched: allMismatched,
-          review: [],
-          conflicts: [],
-          autoAppliedUpdates: [],
-          autoAppliedDeletions: [],
-          halted: true,
-          haltReason: 'internal-error',
-        },
-        projects: localProjects,
-      };
+      return haltedCycle('internal-error', allErrors, allMismatched, localProjects);
     } finally {
       releaseStep?.();
     }

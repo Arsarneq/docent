@@ -581,3 +581,25 @@ describe('a host that holds its model off for the reconcile step', () => {
     assert.equal(host.adopted, 1, 'the merge is taken in within the hold');
   });
 });
+
+describe('a host that cannot hold its model off for the reconcile step', () => {
+  it('a_hold_that_fails_halts_the_cycle_as_an_internal_failure_with_nothing_written', async () => {
+    installServer();
+    serverHolds(project(S_ID, 'S', [recording(R3_ID, 'R3', [STEP_A])]));
+    const store = makeStore();
+    const host = makeHost([project(P_ID, 'P', [recording(R1_ID, 'R1', [STEP_A])])]);
+    const before = structuredClone(host.projects);
+    host.live.holdStep = async () => {
+      throw new Error('a panel did not tell its view');
+    };
+
+    const result = await runCycle(host, store);
+
+    assert.equal(result.halted, true);
+    assert.equal(result.haltReason, 'internal-error');
+    assert.equal(host.adopted, 0, 'nothing is taken in');
+    assert.deepEqual(host.projects, before, 'the local projects are as they were');
+    assert.deepEqual(store.getState(), createEmptySyncState(), 'the sync state is not written');
+    assert.equal(pushes.length, 0, 'nothing is pushed');
+  });
+});

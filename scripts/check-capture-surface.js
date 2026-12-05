@@ -454,7 +454,7 @@ export const ADMITTED_REGISTRATIONS = [
     file: PANEL_ADAPTER_PATH,
     api: 'chrome.runtime.onMessage',
     occurrences: 1,
-    why: "The worker's notice that a sync cycle it ran has ended (`onBackgroundSyncEnd`), on which the panel looks again at what it shows. It observes no user interaction; the panel is the recording UI, never a recorded application.",
+    why: "The worker's notice that a sync cycle it ran has ended (`onSyncCycleEnd`), on which the panel looks again at what it shows. It observes no user interaction; the panel is the recording UI, never a recorded application.",
   },
 ];
 

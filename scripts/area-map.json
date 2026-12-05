@@ -1108,6 +1108,15 @@
       ]
     },
     {
+      "path": "packages/extension/tests/unit/sync-step-worker.test.js",
+      "reason": "What the extension's service worker knows of the person's live work at a sync cycle's reconcile step, across a start of the worker: the recordings it locks, the bound on the step's wait, and the backstop alarm kept at a start. The sync protocol owns the protections and the cycle's halt; the extension runtime owns the worker's lifecycle, its in-memory state and the panel-worker surface; and the unit-suite orientation lists it.",
+      "governed-by": [
+        "docs/api/sync-protocol.md",
+        "docs/architecture/application/extension/runtime.md",
+        "docs/test/unit.md"
+      ]
+    },
+    {
       "path": "packages/extension/tests/unit/auto-sync-host.test.js",
       "reason": "The extension background Auto-Sync host: the backstop alarm and data-event triggers wired in the service worker, one shared cycle through the shared store, and the resulting state persisted for the panel to read. The sync protocol owns the trigger set, the backstop interval, and the cycle policy, with a row naming the background host as its interim probe (SP-21); the extension runtime owns the service-worker lifecycle the host runs in; the shared-core document owns the one-implementation seam the cycle goes through; and the unit-suite orientation lists it.",
       "governed-by": [

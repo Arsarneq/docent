@@ -258,6 +258,9 @@ const dispatchCooldown = createDispatchCooldown();
 let cooldownTimer = null; // setInterval handle while the cooldown counts down
 let syncSettings = { serverUrl: null, apiKey: null };
 let isSyncing = false;
+// The notice for a project the reconcile step took away while it was open,
+// shown when the cycle ends (refreshViewAfterSync).
+let removedWhileOpen = null;
 let recordingMode = 'narration'; // 'narration' or 'simple'
 
 // ─── Persistence ──────────────────────────────────────────────────────────────
@@ -320,9 +323,10 @@ const syncStore = createSessionSyncStore(() => sessionState, saveState);
  *     flag tracks whether the Rust capture backend is running (toggled by
  *     start_capture/stop_capture); while true, sync halts entirely.
  *   - `getLockedRecordingIds()`      ← `activeRecording`. `activeRecording` is
- *     non-null only while a recording is open in the Recording_View (showView
- *     clears it on every non-recording view), so it is exactly the
- *     Open_Recording — a Locked_Recording excluded from the inbound merge.
+ *     set from opening a recording until leaving it for the projects list, the
+ *     project view or a new item's form (showView clears it there); a view
+ *     opened over the recording keeps it. So it is exactly the Open_Recording
+ *     — a Locked_Recording excluded from the inbound merge.
  *   - `recordingsWithPendingActions()` ← `pendingCount` + `activeRecording`.
  *     Uncommitted Pending Actions belong to the open recording, so a non-zero
  *     `pendingCount` marks that recording as holding Pending Actions; it is
@@ -333,8 +337,10 @@ const syncStore = createSessionSyncStore(() => sessionState, saveState);
  *     in their place, with no await in between (sync-protocol SP-6). `adopt`
  *     also looks up again, in the adopted projects, the project the panel has
  *     open, so what the person does while the push runs lands in the projects
- *     kept. A project the merge took away is left for
- *     {@link refreshViewAfterSync} to handle when the cycle ends.
+ *     kept. A project the merge took away is left there and then for the
+ *     projects list, closing a resolution item open in it, and the person is
+ *     told when the cycle ends; no recording of it is open, since an open
+ *     recording holds its project (SP-7).
  *
  * @type {import('../shared/sync-types.js').LiveState}
  */
@@ -361,12 +367,18 @@ const liveState = {
   },
   adopt(projects) {
     sessionState.projects = projects;
-    const project = activeProject
-      ? projects.find((p) => p.project_id === activeProject.project_id)
-      : null;
+    if (!activeProject) return;
+    const project = projects.find((p) => p.project_id === activeProject.project_id);
     // The open recording is locked, so the merge keeps it as it is; the project
     // holding it, or the one open in the project view, can be a new copy.
-    if (project) activeProject = project;
+    if (project) {
+      activeProject = project;
+      return;
+    }
+    removedWhileOpen = syncRemovedNotice('project', activeProject.name);
+    activeProject = null;
+    renderProjectsList();
+    closeWorkflow();
   },
 };
 
@@ -564,11 +576,12 @@ function syncAutoSyncHostState() {
 
 /**
  * What a sync that ends does to the view, for the Sync button and Auto-Sync
- * alike. The panel looks up again, in the projects the sync left, the project
- * it shows. Where it is still there, the view stays and the list in view is
- * re-rendered. Where it is gone, the panel shows the projects list and tells
- * the person. An open resolution item is redrawn from the new sync state, or
- * closed with a notice where the sync settled it or took its project.
+ * alike. The view stays and the list in view is re-rendered; an open
+ * resolution item is redrawn from the new sync state, or closed with a notice
+ * where the sync settled it. Where the reconcile step took away the project
+ * the panel had open, the panel already shows the projects list, and the
+ * person is told now. (The desktop's persist does not throw, so a cycle that
+ * adopted its merge does not stop.)
  *
  * A recording the panel has open is never gone or replaced here: the cycle's
  * reconcile step locks it, and halts while capture runs (sync-protocol SP-7).
@@ -576,21 +589,9 @@ function syncAutoSyncHostState() {
  * @returns {Promise<void>}
  */
 async function refreshViewAfterSync() {
-  const project = activeProject
-    ? (sessionState.projects.find((p) => p.project_id === activeProject.project_id) ?? null)
-    : null;
-
-  if (activeProject && !project) {
-    const gone = syncRemovedNotice('project', activeProject.name);
-    activeProject = null;
-    renderProjectsList();
-    // An open resolution item goes with what it was in: one notice says so.
-    closeWorkflow();
-    alert(gone);
-    return;
-  }
-
-  activeProject = project;
+  const removed = removedWhileOpen;
+  removedWhileOpen = null;
+  if (removed) alert(removed);
   if (activeProject && !views.project.classList.contains('hidden')) {
     renderProjectDetail();
   } else if (!views.projects.classList.contains('hidden')) {
@@ -1930,13 +1931,11 @@ async function handleSync() {
 function showSyncSummary(result) {
   if (result.halted) {
     // Distinguish WHY the cycle halted so the user can act. Auth is the
-    // only halt that maps to a settings fix; the live-work and internal halts are
-    // transient and resolve by ending capture / closing the open recording / retrying.
+    // only halt that maps to a settings fix; the capture and internal halts are
+    // transient and resolve by ending capture or by syncing again.
     const haltMessages = {
       auth: 'Sync halted: authentication failed. Check your API key in Settings.',
       'capture-active': "Sync paused while you're recording. Stop capture, then sync again.",
-      'pending-actions-unprotected':
-        'Sync paused: a recording has uncommitted actions. Commit or clear them, then sync again.',
       'internal-error':
         'Sync stopped to protect your data and made no changes. Your work and any pending items are preserved.',
     };

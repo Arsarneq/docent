@@ -163,7 +163,7 @@ The system tray owns the way back. Its menu (also opened by a left click on the 
 
 The host itself ([`auto-sync-host.js`](../../../../../packages/desktop/src/auto-sync-host.js)) is DOM-free, so the cycle can run with the window hidden. It runs on a ~60-second backstop timer plus a data-event hook the panel calls after meaningful local data changes. Both route through the shared cooldown-debounced scheduler ([SP-22](../../../../api/sync-protocol.md#automatic-sync-auto-sync)). Every cycle it triggers runs the same shared `sync()`, with the same sync-state store and live-state adapters, as the manual Sync button. An auth halt disables Auto-sync, stops the trigger, and flags Settings for a fresh connection test ([SP-23](../../../../api/sync-protocol.md#automatic-sync-auto-sync)).
 
-One shipped defect fences the trigger sources. The panel nulls the registered data-event hook immediately after starting the host (`startAutoSyncHost` in `panel.js`). So the data-event trigger never fires, and the ~60-second backstop is the only thing driving desktop cycles today. The data events are wired at every call site but severed at that one assignment. [docent#342](https://github.com/Arsarneq/docent/issues/342) tracks the fix; the extension is unaffected.
+The panel keeps the data-event hook the host registers for as long as the host runs (`startAutoSyncHost` in `panel.js`), so each meaningful local data change asks for a cycle, as the backstop does.
 
 ---
 

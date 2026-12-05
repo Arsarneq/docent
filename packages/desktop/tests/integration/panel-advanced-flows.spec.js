@@ -662,6 +662,54 @@ test.describe('Desktop Panel — Work done while a sync runs is kept', () => {
     await expect.poll(() => savedNarrations(page, 'P', 'R2')).toEqual(['c1', 'c2']);
   });
 
+  // A project open in the project view that the reconcile step removes is
+  // left there and then, so nothing made while the push runs goes into a
+  // project that is no longer kept.
+  test('a_project_view_the_step_removes_is_left_before_the_push_ends', async ({ page }) => {
+    const syncServer = await syncedProject(page, ['deletions']);
+    await syncServer.edit((stored) => stored.clear());
+    // A new project gives the push something to send.
+    await createProject(page, 'Q');
+    await page.click('#bc-projects');
+    await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 5000 });
+    let listWhileHeld;
+    let pushHeld;
+    const messages = await syncServer.syncWhile(async () => {
+      await page
+        .locator('#project-list li')
+        .filter({ has: page.getByText('P', { exact: true }) })
+        .locator('[data-action="open"]')
+        .click();
+      await page.waitForSelector('#view-project:not(.hidden)', { timeout: 5000 });
+      // The push waits too, so the view can be read between the step and the
+      // push's end.
+      await page.evaluate(() => {
+        const send = window.fetch;
+        window.__push = { reached: false };
+        const gate = new Promise((resolve) => (window.__push.open = resolve));
+        window.fetch = async (url, opts) => {
+          if (opts?.method === 'PUT') {
+            window.__push.reached = true;
+            await gate;
+          }
+          return send(url, opts);
+        };
+      });
+      pushHeld = (async () => {
+        await page.waitForFunction(() => window.__push.reached);
+        listWhileHeld = await page.locator('#view-projects').isVisible();
+        await page.evaluate(() => window.__push.open());
+      })();
+    });
+    await pushHeld;
+
+    expect(listWhileHeld).toBe(true);
+    await expect(page.locator('#view-projects')).toBeVisible();
+    expect(messages.filter((m) => /removed by the sync/.test(m))).toEqual([
+      'Project "P" was removed by the sync.',
+    ]);
+  });
+
   test('regression_910_a_project_made_while_the_push_is_held_is_kept', async ({ page }) => {
     const syncServer = await syncedProject(page, []);
     await syncServer.edit(addServerRecording);
@@ -767,11 +815,11 @@ test.describe('Desktop Panel — Work done while a sync runs is kept', () => {
   });
 });
 
-// Regression: #945 — the panel cleared the data-event hook the Auto-Sync host
+// Regression: #342 — the panel cleared the data-event hook the Auto-Sync host
 // had just registered, so a local data change never started a cycle and only
 // the minute backstop did.
 test.describe('Desktop Panel — Auto-Sync starts a cycle on a data change', () => {
-  test('regression_945_a_project_made_here_starts_a_cycle_that_pushes_it', async ({ page }) => {
+  test('regression_342_a_project_made_here_starts_a_cycle_that_pushes_it', async ({ page }) => {
     await syncedProject(page, []);
     page.on('dialog', (d) => d.accept());
     // A clock the test moves, so the backstop's minute never passes on its own

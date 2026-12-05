@@ -334,16 +334,17 @@
  * advisory checks.
  *
  * Extension backing: the service worker's model and its in-memory mirrors
- * (`recording`, `pendingCount`), with the recordings the open panels' recording
- * views show as the locked set.
+ * (`recording`, `pendingCount`); the locked set is the recordings the open
+ * panels' recording views show and the recording holding pending actions.
  * Desktop backing: panel state (`isRecording`, `activeRecording`, `pendingCount`).
  *
  * @typedef {Object} LiveState
  * @property {() => boolean} isCaptureActive
  *   True while capture is running; when true, no sync cycle starts.
  * @property {() => Set<string>} getLockedRecordingIds
- *   The set of `recording_id`s currently open in the Recording_View; each is a
- *   Locked_Recording excluded from the inbound merge.
+ *   The set of `recording_id`s locked now (sync-protocol SP-7): each open in a
+ *   Recording_View, or held locked by the host for its pending actions; each
+ *   is a Locked_Recording excluded from the inbound merge.
  * @property {() => Set<string>} recordingsWithPendingActions
  *   The set of `recording_id`s that hold uncommitted Pending Actions; each must
  *   be protected by the lock exclusion or the capture halt.
@@ -359,7 +360,9 @@
  *   For a host that runs other work on its model between awaits: resolves once
  *   no such work is under way, holding further work off until the returned
  *   release is called. The cycle asks for it before the reconcile step reads
- *   the sync state and releases it once the step's persist has ended.
+ *   the sync state and releases it once the step's persist has ended. It
+ *   rejects when the host cannot know its live work within its own bound; the
+ *   cycle then halts as an internal failure, with nothing written or pushed.
  */
 
 /**

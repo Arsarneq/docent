@@ -1480,12 +1480,11 @@ btnSettingsSyncSave.addEventListener('click', async () => {
 let connectionTestInFlight = false;
 
 /**
- * Persist a partial reconciliation/Auto-Sync settings change into the durable
- * SyncState. Reloads the latest state first so a concurrent
- * background write by the service worker (e.g. recording a new Review item) is
- * not clobbered, applies the patch through the shared `setSettings`, saves, and
- * refreshes the cached `syncState`. Settings live ONLY in the SyncStore and are
- * never transmitted to the Sync_Server.
+ * Change reconciliation/Auto-Sync settings: the service worker writes the
+ * patch into the durable SyncState (`SYNC_SETTINGS_SET`), as the one writer
+ * of the sync state, and the panel then reads the state back into its cached
+ * `syncState`. Settings live ONLY in the SyncStore and are never transmitted
+ * to the Sync_Server.
  *
  * @param {Partial<import('../shared/sync-types.js').ReconciliationSettings>} patch
  * @returns {Promise<void>}
@@ -1720,23 +1719,23 @@ adapter.onSyncStateChange(async () => {
   }
 });
 
-// A background sync cycle the worker ran has ended: look again at what this
-// panel shows, as after a sync it ran itself. A sync of its own in flight does
-// that when it ends. Notices are taken one at a time.
-let backgroundSyncEnd = Promise.resolve();
+// A sync cycle the worker ran has ended, automatic or another panel's: look
+// again at what this panel shows, as after a sync it asked for itself. A sync
+// of its own in flight does that when it ends. Notices are taken one at a time.
+let syncCycleEnd = Promise.resolve();
 // The cycles this panel asked for: their notice is not taken, as the panel
 // looks again when its own SYNC_RUN is answered.
 const ownCycles = new Set();
-adapter.onBackgroundSyncEnd((cycle) => {
+adapter.onSyncCycleEnd((cycle) => {
   if (cycle && ownCycles.delete(cycle)) return;
-  backgroundSyncEnd = backgroundSyncEnd
+  syncCycleEnd = syncCycleEnd
     .then(async () => {
       if (isSyncing) return;
       syncState = await loadSyncState(adapterSyncStore);
       updateSyncButton();
       await refreshViewAfterSync();
     })
-    .catch((err) => console.error('[Docent] Refresh after a background sync failed', err));
+    .catch((err) => console.error('[Docent] Refresh after a sync failed', err));
 });
 
 btnSync.addEventListener('click', () => handleSync());
@@ -1781,11 +1780,6 @@ function showSyncSummary(result) {
     switch (result.haltReason) {
       case 'capture-active':
         alert("Sync paused while you're recording. Stop capture, then sync again.");
-        return;
-      case 'pending-actions-unprotected':
-        alert(
-          'Sync paused: a recording has uncommitted actions. Commit or clear them, then sync again.',
-        );
         return;
       case 'internal-error':
         alert(

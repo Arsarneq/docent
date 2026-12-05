@@ -531,11 +531,11 @@ describe('adapter.onSyncStateChange()', () => {
   });
 });
 
-describe('adapter.onBackgroundSyncEnd()', () => {
+describe('adapter.onSyncCycleEnd()', () => {
   // Regression: #879 — a background sync cycle ended unseen by an open panel.
   it('regression_879_fires_on_the_notice_a_background_sync_cycle_sends_and_on_nothing_else', () => {
     let fired = 0;
-    adapter.onBackgroundSyncEnd(() => {
+    adapter.onSyncCycleEnd(() => {
       fired += 1;
     });
 
@@ -548,7 +548,7 @@ describe('adapter.onBackgroundSyncEnd()', () => {
   });
 
   it('keeps no reply channel open, so the worker waits on nothing', () => {
-    adapter.onBackgroundSyncEnd(() => {});
+    adapter.onSyncCycleEnd(() => {});
     const replies = runtimeListeners.map((listener) =>
       listener({ type: 'SYNC_CYCLE_ENDED' }, {}, () => {}),
     );
@@ -559,7 +559,7 @@ describe('adapter.onBackgroundSyncEnd()', () => {
 describe('the cycle a notice names', () => {
   it('hands the callback the cycle id the notice carries, or null', () => {
     const cycles = [];
-    adapter.onBackgroundSyncEnd((cycle) => cycles.push(cycle));
+    adapter.onSyncCycleEnd((cycle) => cycles.push(cycle));
     for (const listener of runtimeListeners) {
       listener({ type: 'SYNC_CYCLE_ENDED', cycle: 'c-1' }, {});
       listener({ type: 'SYNC_CYCLE_ENDED' }, {});
@@ -605,6 +605,32 @@ describe('adapter.showPanelView()', () => {
       assert.deepEqual(ports[1].posted, [{ type: 'PANEL_VIEW', recording_id: 'rec-2' }]);
     } finally {
       // Leave no port behind for the next case.
+      globalThis.chrome.runtime.connect = () => {
+        throw new Error('gone');
+      };
+      ports.at(-1).drop();
+      delete globalThis.chrome.runtime.connect;
+    }
+  });
+
+  it('opens a port that drops at once again at most three times in a row, then at the next view', () => {
+    const ports = fakePorts();
+    mock.timers.enable({ apis: ['Date'], now: 0 });
+    try {
+      adapter.showPanelView('rec-1');
+      // A port that lived a while drops as a worker stop drops it: opened again.
+      mock.timers.tick(2000);
+      ports.at(-1).drop();
+      assert.equal(ports.length, 2);
+      // Ports that drop as soon as they open are opened again three times.
+      for (let i = 0; i < 5; i++) ports.at(-1).drop();
+      assert.equal(ports.length, 5, 'three more, then no more');
+
+      adapter.showPanelView('rec-2');
+      assert.equal(ports.length, 6, 'the next view opens one again');
+      assert.deepEqual(ports.at(-1).posted, [{ type: 'PANEL_VIEW', recording_id: 'rec-2' }]);
+    } finally {
+      mock.timers.reset();
       globalThis.chrome.runtime.connect = () => {
         throw new Error('gone');
       };

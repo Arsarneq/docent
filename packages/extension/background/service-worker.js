@@ -1028,8 +1028,9 @@ async function persist() {
 /**
  * Take in a whole new project list, from a sync cycle's reconcile step or a
  * decision on a review or conflict. `projects` is replaced before the first
- * await. Capture is on only while its recording exists: a list without it
- * (a resolution or a sync that took in its deletion) stops capture.
+ * await. Capture is on only while its recording exists: a decision whose list
+ * leaves it out stops capture. A sync never does: a cycle halts while capture
+ * runs (sync protocol SP-7).
  */
 async function adoptProjects(next) {
   projects = next;
@@ -1051,7 +1052,7 @@ async function setRecording(value) {
   liveRecording = value === true;
   // Drop the active-frame registry the moment capture stops, on every
   // record-stop path (RECORDING_STOP, RECORDING_OPEN, PROJECT_CREATE/OPEN/DELETE,
-  // RECORDING_DELETE, a sync or a decision that took its recording away). This chokepoint stays synchronous, ahead of the
+  // RECORDING_DELETE, a decision that took its recording away). This chokepoint stays synchronous, ahead of the
   // storage write below; doubling stated at the recording-flag watch.
   if (value !== true) clearActiveFrames();
   await chrome.storage.local.set({ recording: value });
@@ -1173,11 +1174,19 @@ const autoSyncTrigger = createSyncTrigger({
   wire(notify) {
     autoSyncNotify = notify;
     // Periodic ~60s backstop so a locally-idle client still pulls others'
-    // changes. periodInMinutes is the alarms API unit.
-    chrome.alarms.create(AUTO_SYNC_ALARM, {
-      periodInMinutes: BACKSTOP_INTERVAL_MS / 60000,
+    // changes. periodInMinutes is the alarms API unit. An alarm the browser
+    // already holds keeps its time: setting it again at every worker start
+    // would push its next firing back each time.
+    let wired = true;
+    chrome.alarms.get(AUTO_SYNC_ALARM).then((alarm) => {
+      if (wired && !alarm) {
+        chrome.alarms.create(AUTO_SYNC_ALARM, {
+          periodInMinutes: BACKSTOP_INTERVAL_MS / 60000,
+        });
+      }
     });
     return () => {
+      wired = false;
       autoSyncNotify = null;
       chrome.alarms.clear(AUTO_SYNC_ALARM);
     };
@@ -1220,10 +1229,10 @@ async function reconcileAutoSync() {
 // automatic one alike, so the worker is the one writer of the projects and of
 // the durable sync state while a cycle runs (extension runtime).
 
-// The recordings the open panels' views show: the ones a sync locks (sync
+// The recordings the open panels' views show, with the ones they lock (sync
 // protocol SP-7). Each panel reports its view on a port and the view goes
 // when the panel closes (extension runtime, the panel-worker surface).
-const shownRecordingIds = chromeAdapter.watchPanelViews();
+const panelViews = chromeAdapter.watchPanelViews();
 
 // The reconcile step's hold on the panel messages (sync protocol SP-6). A
 // panel message is handled in turns of the worker's model that await storage;
@@ -1234,6 +1243,9 @@ let messagesInFlight = 0;
 let idleWaiters = [];
 let stepHeld = null;
 let stepAdoptions = [];
+// The longest the step waits for the panel messages under way to end and for
+// every open panel to report its view; past it the cycle halts.
+const STEP_BOUND_MS = 5000;
 
 // A manual sync a panel asks for (SYNC_RUN) runs the cycle every sync runs.
 // The reconcile step does not wait for it: the step is its own.
@@ -1255,31 +1267,65 @@ async function outsideTheStep(fn) {
   }
 }
 
-/** The LiveState seam's `holdStep` (sync-types.js). */
+/**
+ * The LiveState seam's `holdStep` (sync-types.js): holds new panel messages
+ * off, waits for those under way to end and for every open panel to report its
+ * view, and rejects, opening the hold again, when that takes longer than
+ * STEP_BOUND_MS.
+ */
 async function holdStep() {
   let open;
   stepHeld = new Promise((resolve) => {
     open = resolve;
   });
-  if (messagesInFlight > 0) await new Promise((resolve) => idleWaiters.push(resolve));
+  const end = () => {
+    stepHeld = null;
+    open();
+  };
+  let timer;
+  const late = new Promise((resolve) => {
+    timer = setTimeout(resolve, STEP_BOUND_MS, 'late');
+  });
+  try {
+    if (messagesInFlight > 0) {
+      const idle = new Promise((resolve) => idleWaiters.push(resolve));
+      if ((await Promise.race([idle, late])) === 'late') {
+        throw new Error('A panel message did not end');
+      }
+    }
+    if ((await Promise.race([panelViews.allReported(), late])) === 'late') {
+      throw new Error('An open panel did not report its view');
+    }
+  } catch (err) {
+    end();
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
   return () => {
     // The projects adopted in the step are written before the hold ends.
     const adoptions = stepAdoptions;
     stepAdoptions = [];
-    Promise.allSettled(adoptions).then(() => {
-      stepHeld = null;
-      open();
-    });
+    Promise.allSettled(adoptions).then(end);
   };
+}
+
+/** Pending actions belong to the recording capture goes to. */
+function recordingsWithPendingActions() {
+  return livePendingCount > 0 && activeRecordingId ? new Set([activeRecordingId]) : new Set();
 }
 
 /** What the person is doing, read as it stands whenever the cycle asks. */
 const workerLiveState = {
   isCaptureActive: () => liveRecording === true,
-  getLockedRecordingIds: shownRecordingIds,
-  // Pending actions belong to the recording capture goes to.
-  recordingsWithPendingActions: () =>
-    livePendingCount > 0 && activeRecordingId ? new Set([activeRecordingId]) : new Set(),
+  // The recordings the panels show, and the one holding pending actions
+  // while it holds them, shown or not.
+  getLockedRecordingIds: () => {
+    const locked = panelViews.shown();
+    for (const id of recordingsWithPendingActions()) locked.add(id);
+    return locked;
+  },
+  recordingsWithPendingActions,
   readLocal: () => projects,
   adopt: (next) => {
     stepAdoptions.push(
@@ -1353,12 +1399,6 @@ async function runAutoSyncCycle() {
   }
 }
 
-/**
- * A decision on a review or a conflict, taken by the worker so that it is the
- * one writer of the sync state (sync protocol SP-19). Not applied (`applied:
- * false`) when the item is gone or needs the other interface; the panel then
- * redraws it.
- */
 // The worker's own writes of the sync state outside a cycle, one at a time.
 let syncStateWrites = Promise.resolve();
 function writeSyncState(fn) {
@@ -1367,6 +1407,12 @@ function writeSyncState(fn) {
   return run;
 }
 
+/**
+ * A decision on a review or a conflict, taken by the worker so that it is the
+ * one writer of the sync state (sync protocol SP-19). Not applied (`applied:
+ * false`) when the item is gone or needs the other interface; the panel then
+ * redraws it.
+ */
 async function decide(msg) {
   const state = await loadSyncState(adapterSyncStore);
   let result;
@@ -1490,8 +1536,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     .then(
       () =>
         NOT_HELD_BY_THE_STEP.has(message.type)
-          ? handle(message)
-          : outsideTheStep(() => handle(message)),
+          ? handle(message, sender)
+          : outsideTheStep(() => handle(message, sender)),
       () => STATE_NOT_READ,
     )
     .then((response) => {
@@ -1513,7 +1559,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return true;
 });
 
-async function handle(msg) {
+async function handle(msg, sender) {
   switch (msg.type) {
     // ── Projects ──────────────────────────────────────────────────────────────
 
@@ -1629,6 +1675,7 @@ async function handle(msg) {
       await injectContentScript();
       await seedActiveFrames();
       await setRecording(true);
+      panelViews.opened(sender?.documentId, recording.recording_id);
       return { ok: true, recording, project };
     }
 
@@ -1642,6 +1689,7 @@ async function handle(msg) {
       await clearPending();
       await setRecording(false);
       await chrome.storage.local.set({ activeProjectId, activeRecordingId });
+      panelViews.opened(sender?.documentId, recording.recording_id);
       return { ok: true, recording, activeSteps: resolveActiveSteps(recording) };
     }
 

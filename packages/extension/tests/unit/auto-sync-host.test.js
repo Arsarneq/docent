@@ -100,6 +100,9 @@ globalThis.chrome = {
         connectListener = fn;
       },
     },
+    // No panel is open in the browser in these cases but the ones a case
+    // connects, which report their view as they connect.
+    getContexts: async () => [],
     getURL: (path) => {
       // The adapter loads the validator via dynamic import() of this URL. Node's
       // ESM loader rejects a `chrome-extension://` scheme, so hand back an
@@ -163,6 +166,8 @@ globalThis.chrome = {
     clear: (name) => {
       alarmClearCalls.push(name);
     },
+    // The browser holds no alarm when the trigger is wired: each start sets it.
+    get: async () => undefined,
     onAlarm: {
       addListener: (fn) => {
         alarmListener = fn;

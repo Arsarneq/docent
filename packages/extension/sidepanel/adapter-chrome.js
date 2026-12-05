@@ -55,9 +55,14 @@ async function _readSecret(stored) {
 // recordings a sync locks (sync protocol SP-7). The panel's end is
 // `showPanelView`, the service worker's `watchPanelViews`.
 const PANEL_PORT = 'docent-panel';
+// A port that drops within this time of opening counts as dropped at once:
+// opened again at most QUICK_DROPS_MAX times in a row, then at the next view.
+const QUICK_DROP_MS = 1000;
+const QUICK_DROPS_MAX = 3;
 
-// The panel's port and the view it last carried (showPanelView).
-const panelView = { port: null, recordingId: null };
+// The panel's port, the view it last carried (showPanelView), when the port
+// opened, and how many ports in a row dropped at once.
+const panelView = { port: null, recordingId: null, openedAt: 0, quickDrops: 0 };
 
 /** @type {import('../shared/views/adapter.js').PlatformAdapter} */
 const chromeAdapter = {
@@ -189,14 +194,10 @@ const chromeAdapter = {
   },
 
   /**
-   * Read a synchronous-friendly snapshot of the live-work signals the shared
-   * `LiveState` adapter needs: the capture flag, the open recording
-   * id, and the pending-action count. The service worker is the source of truth
-   * for all three (it writes `recording`, `activeRecordingId`, and `pendingCount`
-   * to chrome.storage.local), so reading them here keeps the live-work gate
-   * correct even when the panel is not on the recording view. The panel snapshots
-   * this once before each sync cycle and builds the synchronous `LiveState`
-   * accessors over it. A storage failure yields a safe, fully-idle snapshot.
+   * Read the live-work signals the service worker keeps in storage: the
+   * capture flag, the active recording id, and the pending-action count. The
+   * panel reads them after a sync ends, to tell whether capture goes to the
+   * recording it shows. A storage failure yields a safe, fully-idle snapshot.
    *
    * @returns {Promise<{recording: boolean, activeRecordingId: string|null, pendingCount: number}>}
    */
@@ -296,7 +297,7 @@ const chromeAdapter = {
    *
    * @param {(cycle: string | null) => void} callback
    */
-  onBackgroundSyncEnd(callback) {
+  onSyncCycleEnd(callback) {
     chrome.runtime.onMessage.addListener((message) => {
       if (message?.type === 'SYNC_CYCLE_ENDED') callback(message.cycle ?? null);
     });
@@ -306,46 +307,91 @@ const chromeAdapter = {
    * Tell the service worker the recording this panel's view shows, or null
    * when it shows none: the recordings a sync locks (sync protocol SP-7). The
    * panel holds a `docent-panel` port open for it; the worker drops the view
-   * when the port disconnects, so a port the worker's restart closed is opened
-   * again with the view it last carried.
+   * when the port disconnects, so a port the worker's stop closed is opened
+   * again with the view it last carried. A port that drops as soon as it opens
+   * is opened again at most three times in a row, and then at the next view.
    *
    * @param {string | null} recordingId
    */
   showPanelView(recordingId) {
     panelView.recordingId = recordingId;
     if (!panelView.port) {
+      let port;
       try {
-        panelView.port = chrome.runtime.connect({ name: PANEL_PORT });
+        port = chrome.runtime.connect({ name: PANEL_PORT });
       } catch {
         return; // the extension's context is gone: nothing to tell
       }
-      panelView.port.onDisconnect.addListener(() => {
+      panelView.port = port;
+      panelView.openedAt = Date.now();
+      port.onDisconnect.addListener(() => {
         panelView.port = null;
-        chromeAdapter.showPanelView(panelView.recordingId);
+        const atOnce = Date.now() - panelView.openedAt < QUICK_DROP_MS;
+        panelView.quickDrops = atOnce ? panelView.quickDrops + 1 : 0;
+        if (panelView.quickDrops <= QUICK_DROPS_MAX) {
+          chromeAdapter.showPanelView(panelView.recordingId);
+        }
       });
     }
     panelView.port.postMessage({ type: 'PANEL_VIEW', recording_id: recordingId });
   },
 
   /**
-   * The service worker's end of the panels' port (see showPanelView): hold the
-   * recording each connected panel's view shows, and drop it when the panel's
-   * port disconnects. Called once, by the worker.
+   * The service worker's end of the panels' ports (see showPanelView). Called
+   * once, by the worker. A panel is known by its document: its port's sender.
    *
-   * @returns {() => Set<string>} the recordings the open panels' views show now
+   * - `shown()`: the recordings the open panels' views show now, with each
+   *   recording a panel was just answered for opening (`opened`) until that
+   *   panel next reports its view or closes.
+   * - `opened(documentId, recordingId)`: the panel `documentId` was answered
+   *   for opening `recordingId`.
+   * - `allReported()`: resolves once every panel the browser has open has
+   *   reported its view on its port.
+   *
+   * @returns {{
+   *   shown: () => Set<string>,
+   *   opened: (documentId: string | undefined, recordingId: string) => void,
+   *   allReported: () => Promise<void>,
+   * }}
    */
   watchPanelViews() {
-    const views = new Map();
+    const views = new Map(); // port → recording id or null, once reported
+    const justOpened = new Map(); // document id → recording id
+    let changed = () => {};
+    const change = () => changed();
+    const documentOf = (port) => port.sender?.documentId;
     chrome.runtime.onConnect.addListener((port) => {
       if (port.name !== PANEL_PORT) return;
-      views.set(port, null);
       port.onMessage.addListener((message) => {
         if (message?.type !== 'PANEL_VIEW') return;
         views.set(port, typeof message.recording_id === 'string' ? message.recording_id : null);
+        justOpened.delete(documentOf(port));
+        change();
       });
-      port.onDisconnect.addListener(() => views.delete(port));
+      port.onDisconnect.addListener(() => {
+        views.delete(port);
+        justOpened.delete(documentOf(port));
+        change();
+      });
     });
-    return () => new Set([...views.values()].filter(Boolean));
+    const panelUrl = chrome.runtime.getURL('sidepanel/index.html');
+    const allReported = async () => {
+      for (;;) {
+        const next = new Promise((resolve) => (changed = resolve));
+        const open = await chrome.runtime.getContexts({ contextTypes: ['SIDE_PANEL', 'TAB'] });
+        const reported = new Set([...views.keys()].map(documentOf));
+        const waiting = open.filter(
+          (c) => c.documentUrl?.startsWith(panelUrl) && !reported.has(c.documentId),
+        );
+        if (waiting.length === 0) return;
+        await next;
+      }
+    };
+    return {
+      shown: () => new Set([...views.values(), ...justOpened.values()].filter(Boolean)),
+      opened: (documentId, recordingId) => justOpened.set(documentId, recordingId),
+      allReported,
+    };
   },
 
   // ── Pending action count ──────────────────────────────────────────────────

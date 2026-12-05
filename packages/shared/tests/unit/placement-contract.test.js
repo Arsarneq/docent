@@ -126,7 +126,7 @@ describe('Placement: conflict-handling logic lives in packages/shared', () => {
   });
 });
 
-// ─── (2) PANEL IMPORTS — both panels import the shared logic ──────────
+// ─── (2) IMPORTS: each platform imports the shared logic where it runs it ───
 
 /**
  * Extract the import clause (`{ a, b }` or a default name) for the first import
@@ -147,7 +147,7 @@ function importClauseFor(source, moduleSuffix) {
   return match ? match[1] : null;
 }
 
-describe('Panel imports: both panels use the shared sync() + workflow + resolution', () => {
+describe('Each platform imports the shared sync() where it runs it, and the workflow and resolution in its panel', () => {
   const panels = [
     ['extension', EXTENSION_PANEL, EXTENSION_WORKER],
     ['desktop', DESKTOP_PANEL, DESKTOP_PANEL],
@@ -164,10 +164,10 @@ describe('Panel imports: both panels use the shared sync() + workflow + resoluti
         hostSource = readFileSync(syncHostPath, 'utf8');
       });
 
-      it('imports sync() from the shared sync-client', () => {
+      it('its sync host imports sync() from the shared sync-client', () => {
         const clause = importClauseFor(hostSource, 'sync-client.js');
-        assert.ok(clause, `${name} panel should import from sync-client.js`);
-        assert.match(clause, /\bsync\b/, `${name} panel should import the shared sync()`);
+        assert.ok(clause, `the ${name} sync host should import from sync-client.js`);
+        assert.match(clause, /\bsync\b/, `the ${name} sync host should import the shared sync()`);
       });
 
       it('imports the shared workflow module (sync-conflict-ui) including renderWorkflow', () => {
