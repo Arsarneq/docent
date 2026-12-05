@@ -471,13 +471,10 @@ export function acceptReview(state, projects, unitRef, options = {}) {
         (project) => project && project.project_id === item.project_id,
       );
       if (isDeletion) {
-        // Adopt the whole-project deletion: the project slot becomes null (the
-        // platform's projects list normalizes a null slot away). A no-op when the
+        // Adopt the whole-project deletion: the project leaves the list, as a
+        // deleted conflict side does (resolveConflict). A no-op when the
         // project is already absent locally.
-        nextProjects =
-          index >= 0
-            ? currentProjects.map((project, i) => (i === index ? null : project))
-            : currentProjects;
+        nextProjects = index >= 0 ? currentProjects.filter((_, i) => i !== index) : currentProjects;
       } else {
         // The incoming copy is the adopted project state.
         nextProjects =

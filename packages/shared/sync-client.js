@@ -299,6 +299,22 @@ function buildProjectPushAssembly(
  * @param {number|null} status
  * @returns {boolean}
  */
+/**
+ * The projects of a host's list, in order. A list written by an earlier
+ * version can hold null where a decision removed a project; it is no project
+ * and is left out, so no stored list keeps a cycle from running.
+ *
+ * @param {unknown} list
+ * @returns {object[]}
+ */
+function projectsOf(list) {
+  if (!Array.isArray(list)) return [];
+  const isProject = (project) => project !== null && typeof project === 'object';
+  // The list itself where it holds projects only, so a cycle that halts hands
+  // back what it was given.
+  return list.every(isProject) ? list : list.filter(isProject);
+}
+
 function isAuthError(status) {
   return status === 401 || status === 403;
 }
@@ -1690,6 +1706,7 @@ function applyAutomaticOutcomes(
  * @returns {Promise<{result: SyncResult, projects: object[]}>}
  */
 export async function sync(serverUrl, apiKey, localProjects, schema, validator, store, liveState) {
+  localProjects = projectsOf(localProjects);
   const allErrors = [];
   const allMismatched = [];
 
@@ -1796,7 +1813,7 @@ export async function sync(serverUrl, apiKey, localProjects, schema, validator, 
     try {
       const state = await loadSyncState(store);
       // The local work and the live-work state as they stand now.
-      if (liveState?.readLocal) localProjects = liveState.readLocal();
+      if (liveState?.readLocal) localProjects = projectsOf(liveState.readLocal());
       if (liveState) {
         const stepGate = evaluatePreflightGate(liveState);
         if (stepGate.halted) {

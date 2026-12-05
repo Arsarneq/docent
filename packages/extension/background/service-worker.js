@@ -490,7 +490,11 @@ const stateRestored = (async () => {
     'pendingCount',
     STORAGE_QUOTA_KEY,
   ]);
-  projects = stored.projects ?? [];
+  // A list an earlier version stored can hold null where a decision removed a
+  // project; it is no project, so it is not read.
+  projects = Array.isArray(stored.projects)
+    ? stored.projects.filter((project) => project !== null && typeof project === 'object')
+    : [];
   activeProjectId = stored.activeProjectId ?? null;
   activeRecordingId = stored.activeRecordingId ?? null;
   // Do NOT reset recording — the user controls that, not the SW.

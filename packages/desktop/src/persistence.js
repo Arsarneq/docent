@@ -151,7 +151,11 @@ export async function loadSessionState(invoke) {
  */
 function withDefaults(parsed) {
   return {
-    projects: parsed.projects ?? [],
+    // A file an earlier version wrote can hold null where a decision removed
+    // a project; it is no project, so it is not loaded.
+    projects: Array.isArray(parsed.projects)
+      ? parsed.projects.filter((project) => project !== null && typeof project === 'object')
+      : [],
     // Durable conflict-handling state (baselines/snapshots/reviews/conflicts)
     // for graded sync. Preserved verbatim; the shared loadSyncState normalizes
     // it (or undefined) into a complete SyncState shape when sync reads it.

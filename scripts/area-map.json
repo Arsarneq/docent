@@ -796,7 +796,7 @@
       "governed-by": ["docs/architecture/system/shared-core.md"]
     },
     {
-      "path": "packages/shared/tests/unit/{agreed-unit-edit-push,connection-test,declined-review-push,dispatch-cooldown,dispatch-core,dispatch-payload,failed-pull-not-a-deletion,held-recording-absent-here-push,http-transport,local-recording-deletion-push,locked-project-deletion,new-project-edit-push,new-recording-edit-push,placement-contract,reconcile-step-live-work,resolve-conflict-fixtures,revision-r1-scenarios,server-recording-deletion-push,sync-baseline,sync-capture-toggle,sync-interruption,sync-large-payload,sync-scheduler,sync-settings-state-machine,sync-store}.test.js",
+      "path": "packages/shared/tests/unit/{agreed-unit-edit-push,connection-test,declined-review-push,dispatch-cooldown,dispatch-core,dispatch-payload,failed-pull-not-a-deletion,held-recording-absent-here-push,http-transport,local-recording-deletion-push,locked-project-deletion,new-project-edit-push,new-recording-edit-push,placement-contract,project-deletion-decision,reconcile-step-live-work,resolve-conflict-fixtures,revision-r1-scenarios,server-recording-deletion-push,sync-baseline,sync-capture-toggle,sync-interruption,sync-large-payload,sync-scheduler,sync-settings-state-machine,sync-store}.test.js",
       "reason": "Sync-subject example and contract suites — they drive the sync client and its transport, scheduler, store, baseline, and resolution fixtures against a stubbed server; their contract is the sync area's doctrine as a unit — the protocol and dispatch specifications and the user-facing sync guides — and the unit-suite orientation lists them.",
       "governed-by": ["area:sync", "docs/test/unit.md"]
     },

@@ -1009,6 +1009,104 @@ test.describe('Desktop Panel — A project deleted here comes back from the serv
   });
 });
 
+// Regression: #947 — accepting the server's deletion of a project saved null in
+// its place: the review stayed on screen, the project stayed in the list, its
+// deletion here did nothing, and every later sync stopped.
+test.describe('Desktop Panel — A project the server deleted, held by its open recording', () => {
+  test('regression_947_its_deletion_accepted_after_the_recording_is_left_removes_it_and_syncs_go_on', async ({
+    page,
+  }) => {
+    const syncServer = await syncedProject(page, []);
+    await createProject(page, 'Q');
+    await page.click('#bc-projects');
+    await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 5000 });
+    await syncServer.sync(); // sends Q
+    await syncServer.sync(); // agrees Q
+    // Another client deleted P on the server.
+    await syncServer.edit((stored) => {
+      for (const [id, payload] of stored) if (payload.project.name === 'P') stored.delete(id);
+    });
+    await syncServer.syncWhile(async () => {
+      await page
+        .locator('#project-list li')
+        .filter({ has: page.getByText('P', { exact: true }) })
+        .locator('[data-action="open"]')
+        .click();
+      await page.waitForSelector('#view-project:not(.hidden)', { timeout: 5000 });
+      await page
+        .locator('#recording-list li', { hasText: 'R' })
+        .locator('[data-action="open"]')
+        .click();
+      await page.waitForSelector('#view-recording:not(.hidden)', { timeout: 5000 });
+    });
+    expect(await projectNames(page)).toEqual(['P', 'Q']);
+
+    await page.click('#bc-projects');
+    await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 5000 });
+    const offered = await syncServer.sync();
+    expect(offered.some((m) => /1 change to review/.test(m))).toBe(true);
+
+    const row = page
+      .locator('#project-list li')
+      .filter({ has: page.getByText('P', { exact: true }) });
+    await row.locator('[data-action="open-workflow"]').click();
+    await expect(page.locator('#sync-workflow-overlay')).toBeVisible();
+    await page.locator('#sync-workflow-overlay button', { hasText: 'Accept' }).click();
+
+    await expect(page.locator('#sync-workflow-overlay')).toBeHidden();
+    await expect(row).toHaveCount(0);
+    expect(await projectNames(page)).toEqual(['Q']);
+    const after = await syncServer.sync();
+    expect(after.filter((m) => /Sync failed|Sync stopped/.test(m))).toEqual([]);
+    expect(await projectNames(page)).toEqual(['Q']);
+  });
+});
+
+// Another client edits a step of a recording this client has not changed. The
+// change is a review when a pull has confirmed the recording, so it has a
+// baseline; it is a conflict while it has none, as after one push and no pull
+// that brought it back (sync protocol SP-11, its no-baseline case). The lock of
+// a recording open at the reconcile step changes neither.
+test.describe('Desktop Panel — A server edit to a recording this client has not changed', () => {
+  const editServerStep = (stored) => {
+    for (const payload of stored.values()) payload.recordings[0].steps[0].narration = 'changed';
+  };
+  const openAndLeave = async (page, syncServer) => {
+    await syncServer.syncWhile(() => openFromList(page, 'P', 'R'));
+    await page.click('#bc-projects');
+    await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 5000 });
+    return syncServer.sync();
+  };
+
+  test('is_a_review_once_a_pull_confirmed_the_recording_also_after_a_lock', async ({ page }) => {
+    const syncServer = await syncedProject(page, []);
+    await syncServer.edit(editServerStep);
+    const messages = await openAndLeave(page, syncServer);
+    expect(messages.some((m) => /1 change to review/.test(m))).toBe(true);
+    expect(messages.some((m) => /conflict/.test(m))).toBe(false);
+  });
+
+  test('is_a_conflict_while_the_recording_was_only_sent_and_never_pulled_back', async ({
+    page,
+  }) => {
+    await openPanel(page, server);
+    await seedRecordedStep(page, {
+      project: 'P',
+      recording: 'R',
+      actions: [PULLABLE_CLICK],
+      narration: 'a1',
+    });
+    await page.click('#bc-projects');
+    await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 5000 });
+    await configureSync(page);
+    const syncServer = await installSyncServer(page);
+    await syncServer.sync(); // pushes P, and no pull brings it back
+    await syncServer.edit(editServerStep);
+    const messages = await openAndLeave(page, syncServer);
+    expect(messages.some((m) => /1 conflict/.test(m))).toBe(true);
+  });
+});
+
 // A recording open in the recording view is locked at the reconcile step
 // (sync protocol SP-7): a cycle sends it at the version the server holds, so
 // steps committed while it is open reach the server with the first sync after

@@ -14,7 +14,12 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fc from 'fast-check';
-import { serializeState, deserializeState, createSessionSyncStore } from '../../src/persistence.js';
+import {
+  serializeState,
+  deserializeState,
+  createSessionSyncStore,
+  loadSessionState,
+} from '../../src/persistence.js';
 
 // ─── Arbitraries ──────────────────────────────────────────────────────────────
 
@@ -339,5 +344,29 @@ describe('the sync-state store over the session state', () => {
       async () => {},
     );
     assert.deepEqual(await store.load(), {});
+  });
+});
+
+// ─── A session file with null in a project's place ────────────────────────────
+
+describe('a session file holding null where a project was removed', () => {
+  // Regression: #947 — accepting the server's deletion of a project saved null
+  // in its place, and the panel and every later sync stopped on it.
+  it('regression_947_loads_the_projects_alone', async () => {
+    const P = {
+      project_id: 'p',
+      name: 'P',
+      created_at: '2026-01-01T00:00:00.000Z',
+      recordings: [],
+    };
+    const Q = { ...P, project_id: 'q', name: 'Q' };
+    const { state, problem } = await loadSessionState(async () =>
+      JSON.stringify({ projects: [P, null, Q] }),
+    );
+    assert.equal(problem, null);
+    assert.deepEqual(
+      state.projects.map((p) => p.project_id),
+      ['p', 'q'],
+    );
   });
 });

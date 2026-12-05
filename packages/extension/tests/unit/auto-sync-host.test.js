@@ -640,6 +640,56 @@ describe('the recordings a sync locks', () => {
     }
   });
 
+  // Regression: #947 — accepting the server's deletion of a project put null
+  // in its place in the worker's projects, and every later cycle stopped on it.
+  it('regression_947_a_project_deletion_held_by_a_shown_recording_then_accepted_leaves_the_projects_only', async () => {
+    try {
+      const ids = await agreedRecording('Doomed');
+      const kept = await agreedRecording('Kept');
+      const others = storageData.projects
+        .map((p) => p.project_id)
+        .filter((id) => id !== ids.project_id);
+      assert.ok(others.includes(kept.project_id));
+      const assertOnlyDoomedGone = () =>
+        assert.deepEqual(
+          storageData.projects.map((p) => p?.project_id ?? null),
+          others,
+        );
+      const panel = connectPanel();
+      panel.show(ids.recording_id);
+      stored.delete(ids.project_id);
+
+      await cycle();
+      assert.ok(
+        storageData.projects.some((p) => p?.project_id === ids.project_id),
+        'held whole while its recording is shown',
+      );
+
+      panel.show(null);
+      await cycle();
+      assert.ok(
+        Object.keys(storageData[SYNC_STATE_KEY]?.reviews ?? {}).includes(ids.project_id),
+        'the deletion is offered for review',
+      );
+
+      const decided = await ask({
+        type: 'SYNC_DECIDE',
+        action: 'accept',
+        unitRef: ids.project_id,
+      });
+      assert.equal(decided.applied, true);
+      assertOnlyDoomedGone();
+
+      const run = await ask({ type: 'SYNC_RUN', cycle: 'after-accept' });
+      assert.equal(run.result.halted, false);
+      assertOnlyDoomedGone();
+      panel.close();
+    } finally {
+      syncServer = null;
+      await setAutoSync(false);
+    }
+  });
+
   it('regression_912_a_recording_a_panel_shows_is_locked_until_the_panel_closes', async () => {
     try {
       const other = await agreedRecording('Shown elsewhere');
