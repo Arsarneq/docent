@@ -297,7 +297,7 @@ async function persistState() {
   await saveSessionState(invoke, sessionState);
 }
 
-/** Write the session state, logging a save that fails. */
+/** Write the session state; a save that fails is logged and reported as "Save failed:". */
 async function saveState() {
   try {
     await persistState();
@@ -334,8 +334,8 @@ const syncStore = createSessionSyncStore(() => sessionState, persistState);
 /**
  * The same sync state written through `saveState()`, for the panel's own
  * changes to it outside a cycle (the policy toggles, the Auto-Sync and
- * connection-test outcomes, a resolution): a failed write is logged, as for
- * the panel's other session saves.
+ * connection-test outcomes, a resolution): a failed write is logged and
+ * reported, as for the panel's other session saves.
  *
  * @type {import('../shared/sync-types.js').SyncStore}
  */
