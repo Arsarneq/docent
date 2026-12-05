@@ -32,6 +32,21 @@ pub enum Carried {
     /// The event's password answer read a password field; its value was not
     /// looked at.
     Password,
+    /// The event brought no password answer; its value was not looked at.
+    NoAnswer,
+}
+
+/// What an event's element answered when asked whether it is a password
+/// field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PasswordAnswer {
+    /// It is one.
+    Password,
+    /// It is not one.
+    NoPassword,
+    /// No answer: the read failed, or the answer was not of the property's
+    /// type.
+    NoAnswer,
 }
 
 /// The newest value-change event of a watch.
@@ -51,16 +66,16 @@ pub struct CarriedValue {
 /// the answer read no password field; `None` where it carried none.
 pub fn carried_of(
     watched: bool,
-    password: impl FnOnce() -> bool,
+    password: impl FnOnce() -> PasswordAnswer,
     text: impl FnOnce() -> Option<String>,
 ) -> Option<Carried> {
     if !watched {
         return None;
     }
-    if password() {
-        return Some(Carried::Password);
+    match password() {
+        PasswordAnswer::NoPassword => text().map(|text| Carried::Value(truncate_text(&text))),
+        PasswordAnswer::Password | PasswordAnswer::NoAnswer => Some(Carried::Password),
     }
-    text().map(|text| Carried::Value(truncate_text(&text)))
 }
 
 /// The current watch and the newest event kept of it, shared by the listener,
@@ -254,7 +269,7 @@ mod tests {
             false,
             || {
                 asked.set(true);
-                false
+                PasswordAnswer::NoPassword
             },
             || {
                 read.set(true);
@@ -271,7 +286,7 @@ mod tests {
         let read = Cell::new(false);
         let kept = carried_of(
             true,
-            || true,
+            || PasswordAnswer::Password,
             || {
                 read.set(true);
                 Some("secret".to_string())
@@ -282,19 +297,41 @@ mod tests {
     }
 
     #[test]
+    fn no_password_answer_keeps_the_event_as_unanswered_its_value_not_looked_at() {
+        let read = Cell::new(false);
+        let kept = carried_of(
+            true,
+            || PasswordAnswer::NoAnswer,
+            || {
+                read.set(true);
+                Some("typed".to_string())
+            },
+        );
+        assert_eq!(kept, Some(Carried::NoAnswer));
+        assert!(!read.get(), "the value was looked at");
+    }
+
+    #[test]
     fn an_event_that_carried_no_text_leaves_nothing() {
-        assert_eq!(carried_of(true, || false, || None), None);
+        assert_eq!(
+            carried_of(true, || PasswordAnswer::NoPassword, || None),
+            None
+        );
     }
 
     #[test]
     fn a_carried_text_is_cut_as_a_descriptions_text_is() {
         let long = "x".repeat(150);
         assert_eq!(
-            carried_of(true, || false, || Some(long.clone())),
+            carried_of(true, || PasswordAnswer::NoPassword, || Some(long.clone())),
             Some(Carried::Value(truncate_text(&long)))
         );
         assert_eq!(
-            carried_of(true, || false, || Some("ab".to_string())),
+            carried_of(
+                true,
+                || PasswordAnswer::NoPassword,
+                || Some("ab".to_string())
+            ),
             Some(Carried::Value("ab".to_string()))
         );
     }

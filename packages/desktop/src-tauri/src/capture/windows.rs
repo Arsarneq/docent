@@ -42,7 +42,9 @@ use super::uia_core_api::{
     UIA_SelectionPatternId, UIA_SizeOfSetPropertyId, UIA_ToolBarControlTypeId,
     UIA_ValueIsReadOnlyPropertyId, UIA_ValueValuePropertyId,
 };
-use super::value_listener::{carried_of, CarriedValue, Registrar, Slot, ValueListener};
+use super::value_listener::{
+    carried_of, CarriedValue, PasswordAnswer, Registrar, Slot, ValueListener,
+};
 use super::variant::Variant;
 use super::win32_bindings::{
     CUIAutomation, CallNextHookEx, CloseHandle, CoCreateInstance, CoInitializeEx, CoUninitialize,
@@ -1781,10 +1783,9 @@ impl IUIAutomationPropertyChangedEventHandler_Impl for OnValueChange_Impl {
         let stamp = KEYS_DISPATCHED.latest(self.window);
         let kept = carried_of(
             self.slot.is_current(self.watch),
-            || {
-                sender
-                    .as_ref()
-                    .is_none_or(|element| unsafe { cached_password(element) })
+            || match sender.as_ref() {
+                Some(element) => unsafe { cached_password(element) },
+                None => PasswordAnswer::Password,
             },
             || unsafe { carried_text(new_value) },
         );
@@ -1798,10 +1799,15 @@ impl IUIAutomationPropertyChangedEventHandler_Impl for OnValueChange_Impl {
 /// The password answer an event's element brought with it (the cache request
 /// asked for it), read as DCP-11 reads `IsPassword`. An element that brought
 /// none reads as a password field: nothing then says it is not one.
-unsafe fn cached_password(element: &IUIAutomationElement) -> bool {
-    match element.GetCachedPropertyValueEx(UIA_IsPasswordPropertyId, true) {
-        Ok(answer) => is_password_value(Some(&Variant::from_raw(answer))),
-        Err(_) => true,
+unsafe fn cached_password(element: &IUIAutomationElement) -> PasswordAnswer {
+    let no_password = match element.GetCachedPropertyValueEx(UIA_IsPasswordPropertyId, true) {
+        Ok(answer) => !is_password_value(Some(&Variant::from_raw(answer))),
+        Err(_) => false,
+    };
+    if no_password {
+        PasswordAnswer::NoPassword
+    } else {
+        PasswordAnswer::Password
     }
 }
 
@@ -6461,11 +6467,11 @@ mod tests {
     /// empty value, which is a value.
     #[test]
     fn an_event_with_no_value_leaves_nothing_and_an_empty_text_is_the_empty_value() {
-        use crate::capture::value_listener::{carried_of, Carried};
+        use crate::capture::value_listener::{carried_of, Carried, PasswordAnswer};
         let kept = |value: &Variant| {
             carried_of(
                 true,
-                || false,
+                || PasswordAnswer::NoPassword,
                 || unsafe { super::carried_text(value.as_raw()) },
             )
         };
