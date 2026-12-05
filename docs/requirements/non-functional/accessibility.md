@@ -53,12 +53,12 @@ From [`views.html`](../../../packages/shared/views/views.html) and
   outline with an accent border plus a shadow ring; every other control
   keeps the browser's default focus outline (the stylesheet leaves it
   untouched).
-- No view scrolls sideways between 280 px, the stylesheet's floor, and 420 px,
-  the desktop window's default width: a long name or address wraps where it
-  stands, so the whole of it stays readable. The one exception is the project
-  and recording lists, where a long name is cut with an ellipsis and read whole
-  in the view it opens. Both suites open every view at both widths with long
-  names to hold this.
+- The views the suites open at 280 px, the stylesheet's floor, and at 420 px,
+  the desktop window's default width, with long names and a long endpoint
+  address, do not scroll sideways: a long name or address wraps where it
+  stands, so the whole of it stays readable. A long name is cut with an
+  ellipsis in the project and recording lists, the recording selector and
+  the step list, and read whole in the view it opens.
 - A theme setting offers light, dark, and follow-browser (relabelled
   follow-system on the desktop — the one assembly transform
   [Shared Core](../../architecture/system/shared-core.md#shared-views--one-fragment-two-shells)
