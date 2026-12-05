@@ -30,7 +30,7 @@ pre-capture describers
 4. **Emission.** Sends the actions to the frontend.
 5. **Frontend.** Puts each action in its place in the pending list (DCP-2).
 
-The pre-capture describers describe a clicked element while the mouse hook still holds the click ([pre-capture at a click](#pre-capture-at-a-click)).
+The pre-capture describers describe a clicked element while the mouse hook still holds the click ([pre-capture at a click](#pre-capture-at-a-click)). The value listener gives the typing worker the value a field's own value-change event carries (DCP-1, DCP-18).
 
 ## Pre-capture at a click
 
@@ -70,6 +70,7 @@ What a person who starts a recording gets where a part is slow or fails:
 | The hooks are not in place after 30 s                                                                                                                                              | The recording begins with a warning, and what the person does before the hooks are in place is not recorded |
 | No further worker finishes initializing its accessibility client for 30 s                                                                                                          | The recording begins with a warning, and its first events may be missing                                    |
 | The click pre-capture is not ready, or could not be started                                                                                                                        | The recording begins with a warning. DCP-13 states what a click then gets                                   |
+| The value listener could not be started, or cannot watch a field                                                                                                                   | The recording begins. That field's values are read, as for a field whose event carries no value (DCP-18)    |
 
 ## Where the code is
 
