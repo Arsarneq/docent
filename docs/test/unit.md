@@ -134,6 +134,7 @@ machinery under `scripts/`.
 | `placement-contract.test.js` | Placement and protocol contracts: where the shared logic lives, that both panels import it, the endpoints a cycle uses, the connection probe's use of the read endpoint alone, and the trigger's addition of no request of its own. |
 | `policy-settings-scope.property.test.js` | The reconciliation-policy settings move only the local-unchanged cases and never auto-resolve a divergence. |
 | `pull-precedes-push.property.test.js` | Every pull precedes every push, and a push runs only after a reconcile that did not halt. |
+| `reconcile-step-live-work.test.js` | Work done while a sync runs, over a host holding its projects and a server whose pull or push is held: work done while the pull is held is reconciled and pushed, and work done while the push is held stays here and the next cycle pushes it; each payload is the version the reconcile step read; a recording opened or left, a capture started and pending actions while the pull is held are read in the reconcile step; a decision on a review or a settings change taken while the cycle runs is kept; callers that pass no read and adopt keep the projects they hand over; and a cycle that stops leaves a store that hands out its own state unchanged. |
 | `regression.test.js` | Regression cases for the session model: fixes named by the PR that landed them, edge cases by the behaviour they hold. |
 | `render-views.test.js` | The shared list and detail rendering functions, and the structure of the fragment they render into. |
 | `render.test.js` | The shared rendering helpers: escaping, action description, and the canonical active-view resolver they run through. |
@@ -209,7 +210,7 @@ half of the extension is documented in
 | Test file | Covers |
 | --- | --- |
 | `adapter-chrome.test.js` | The Chrome adapter: settings, theme, recording mode, schema loading, the pending-count, action-event and background-sync-end subscriptions, and send. |
-| `auto-sync-host.test.js` | The background sync host wired in the service worker: one shared cycle, run headless, with its state persisted for the panel, a cycle requested by a stop the panel sends while capture is off, and a cycle that drops the active recording stopping capture and sending the panels its notice. |
+| `auto-sync-host.test.js` | The background sync host wired in the service worker: one shared cycle, run headless, with its state persisted for the panel, a cycle requested by a stop the panel sends while capture is off, and a cycle that drops the active recording stopping capture and sending the panels its notice; a sync locks exactly the recordings a panel's recording view shows, over the panels' connections. |
 | `build-size.test.js` | Size tripwires over the extension bundle, per type and in total. |
 | `capture-timing.test.js` | The capture-timing constants' validity and relative ordering, and the recent-user-action decision they drive. |
 | `control-channel-host.test.js` | The local control channel's host, run against the shipped module with a fake socket: off by default, one code per turn-on, the export grant fixed at turn-on and the trace of each export, redialling and its cap, and every route that turns the channel off. |

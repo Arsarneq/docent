@@ -67,6 +67,8 @@ const sessionData = {};
 const storageChangeListeners = [];
 let alarmListener = null;
 let messageListener = null;
+/** The worker's `chrome.runtime.onConnect` listener, when it registers one. */
+let connectListener = null;
 
 const alarmCreateCalls = [];
 const alarmClearCalls = [];
@@ -91,6 +93,11 @@ globalThis.chrome = {
     onMessage: {
       addListener: (fn) => {
         messageListener = fn;
+      },
+    },
+    onConnect: {
+      addListener: (fn) => {
+        connectListener = fn;
       },
     },
     getURL: (path) => {
@@ -485,6 +492,165 @@ describe('extension background Auto-Sync host (service worker)', () => {
       await waitFor(() => sentMessages.some((m) => m?.type === 'SYNC_CYCLE_ENDED'), {
         tries: 500,
       });
+    } finally {
+      syncServer = null;
+      await setAutoSync(false);
+    }
+  });
+});
+
+/**
+ * A side panel's long-lived connection to the worker. The panel reports the
+ * recording its recording view shows (`recording_id`, or null on any other
+ * view); closing the panel ends the connection. A worker that registers no
+ * connection listener receives none of it.
+ */
+function connectPanel() {
+  const messageListeners = [];
+  const disconnectListeners = [];
+  const port = {
+    name: 'docent-panel',
+    onMessage: { addListener: (fn) => messageListeners.push(fn) },
+    onDisconnect: { addListener: (fn) => disconnectListeners.push(fn) },
+    postMessage() {},
+  };
+  if (connectListener) connectListener(port);
+  return {
+    show(recording_id) {
+      for (const fn of messageListeners) fn({ type: 'PANEL_VIEW', recording_id }, port);
+    },
+    close() {
+      for (const fn of disconnectListeners) fn(port);
+    },
+  };
+}
+
+// Regression: #912 — the worker locked the recording last opened, also after
+// the person had left it, so a sync neither applied nor offered a change to
+// it. A sync locks exactly the recordings a panel's recording view shows
+// (sync protocol SP-7).
+describe('the recordings a sync locks', () => {
+  const ask = (message) => new Promise((resolve) => messageListener(message, {}, resolve));
+  let stored;
+
+  /** One whole cycle, the trigger re-armed first so its cooldown lets it run now. */
+  async function cycle() {
+    const blob = storageData[SYNC_STATE_KEY] ?? syncStateBlob(true);
+    for (const autoSync of [false, true]) {
+      const next = {
+        ...blob,
+        settings: { ...blob.settings, autoSync, connectionTest: 'pass' },
+      };
+      storageData[SYNC_STATE_KEY] = next;
+      const before = alarmCreateCalls.length;
+      for (const fn of storageChangeListeners)
+        fn({ [SYNC_STATE_KEY]: { newValue: next } }, 'local');
+      if (autoSync) await waitFor(() => alarmCreateCalls.length > before);
+      else for (let i = 0; i < 5; i++) await tick();
+    }
+    const ended = sentMessages.length;
+    fireBackstopAlarm();
+    await waitFor(() => sentMessages.slice(ended).some((m) => m?.type === 'SYNC_CYCLE_ENDED'), {
+      tries: 500,
+    });
+  }
+
+  /** A project with one recording, agreed with the server; capture off, nothing active. */
+  async function agreedRecording(name) {
+    const { project } = await ask({ type: 'PROJECT_CREATE', name });
+    const { recording } = await ask({
+      type: 'RECORDING_CREATE',
+      project_id: project.project_id,
+      name: `${name} recording`,
+    });
+    const ids = { project_id: project.project_id, recording_id: recording.recording_id };
+    await ask({ type: 'RECORDING_STOP', ...ids });
+    await ask({ type: 'PROJECT_OPEN', project_id: project.project_id });
+    await cycle(); // pushes it
+    await cycle(); // pulls it back: agreed
+    assert.ok(storageData[SYNC_STATE_KEY]?.baselines?.[project.project_id], 'agreed');
+    return ids;
+  }
+
+  /** Another client renames the recording: a change held for review when not locked. */
+  function renameOnServer({ project_id }) {
+    stored.get(project_id).recordings[0].name = 'Renamed elsewhere';
+  }
+
+  const reviewed = ({ project_id, recording_id }) =>
+    Object.keys(storageData[SYNC_STATE_KEY]?.reviews ?? {}).includes(
+      `${project_id}:${recording_id}`,
+    );
+
+  beforeEach(() => {
+    stored = new Map();
+    syncServer = async (pathname, opts) => {
+      const reply = (body, status = 200) => ({
+        ok: status < 400,
+        status,
+        json: async () => body,
+        text: async () => JSON.stringify(body),
+      });
+      const id = pathname.match(/^\/projects\/([^/]+)$/)?.[1];
+      if (id && opts?.method === 'PUT') {
+        stored.set(decodeURIComponent(id), JSON.parse(opts.body));
+        return reply({});
+      }
+      if (id) return stored.has(id) ? reply(structuredClone(stored.get(id))) : reply({}, 404);
+      if (pathname === '/projects')
+        return reply(
+          [...stored.values()].map((p) => ({
+            project_id: p.project.project_id,
+            name: p.project.name,
+            last_modified: '2026-01-01T00:00:00.000Z',
+          })),
+        );
+      return reply({});
+    };
+    storageData[SYNC_URL_KEY] = 'https://sync.test';
+  });
+
+  it('regression_912_a_recording_opened_and_left_takes_incoming_changes', async () => {
+    try {
+      const ids = await agreedRecording('Opened and left');
+      // The person opens the recording and leaves it for the list.
+      await ask({ type: 'RECORDING_OPEN', ...ids });
+      await ask({ type: 'RECORDING_STOP', ...ids });
+      const panel = connectPanel();
+      panel.show(null);
+      renameOnServer(ids);
+
+      await cycle();
+
+      assert.ok(reviewed(ids), 'the change to the recording left is offered for review');
+      panel.close();
+    } finally {
+      syncServer = null;
+      await setAutoSync(false);
+    }
+  });
+
+  it('regression_912_a_recording_a_panel_shows_is_locked_until_the_panel_closes', async () => {
+    try {
+      const other = await agreedRecording('Shown elsewhere');
+      const ids = await agreedRecording('Shown');
+      // A panel shows "Shown"; the recording last opened is another one.
+      await ask({ type: 'RECORDING_OPEN', ...other });
+      await ask({ type: 'RECORDING_STOP', ...other });
+      await ask({ type: 'RECORDING_OPEN', ...ids });
+      await ask({ type: 'RECORDING_STOP', ...ids });
+      await ask({ type: 'RECORDING_OPEN', ...other });
+      await ask({ type: 'RECORDING_STOP', ...other });
+      const panel = connectPanel();
+      panel.show(ids.recording_id);
+      renameOnServer(ids);
+
+      await cycle();
+      assert.equal(reviewed(ids), false, 'the recording a panel shows is locked');
+
+      panel.close();
+      await cycle();
+      assert.ok(reviewed(ids), 'once the panel closes, the change is offered for review');
     } finally {
       syncServer = null;
       await setAutoSync(false);
