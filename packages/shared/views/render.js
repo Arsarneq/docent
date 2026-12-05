@@ -3,8 +3,8 @@
  *
  * Pure rendering functions extracted from the extension's panel.js: no DOM
  * manipulation, no platform API calls, no side-effects. Each takes data and
- * returns an HTML string, except the functions whose names end in `Text`,
- * which return plain text for a native dialog.
+ * returns an HTML string, except `deleteProjectQuestionText`, which returns
+ * plain text for a native confirm dialog.
  *
  * Both the Chrome extension and the Tauri desktop app import these
  * functions and insert the returned HTML into their own DOM.
@@ -40,8 +40,8 @@ export function escapeHtml(str = '') {
  * sync server that holds the project keeps it, and a later sync adds back the
  * server's copy (sync-protocol SP-13).
  *
- * The result is plain text for a native confirm dialog, with the name as
- * given: escape it (see {@link escapeHtml}) before it is ever put into markup.
+ * The result is plain text for a native confirm dialog, which shows text as
+ * given, so the name is not escaped (unlike {@link escapeHtml}'s output).
  *
  * @param {string} name — the project's name, as the person gave it
  * @returns {string} plain text, not HTML
