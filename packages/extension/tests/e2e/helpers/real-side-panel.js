@@ -1,5 +1,5 @@
 /**
- * real-side-panel.js — the extension's side panel opened the way Chrome opens
+ * real-side-panel.js: the extension's side panel opened the way Chrome opens
  * it for a person: a SIDE_PANEL document in the window, not the panel's page
  * in a tab, which is what every other spec drives.
  *
@@ -10,7 +10,8 @@
  * input. Playwright does not expose the side panel as a `Page`, so a spec
  * cannot click inside it: it talks to the service worker from the opener tab
  * (`send`), the way the panel does, and reads which panel documents Chrome
- * lists (`panelDocuments`).
+ * lists (`panelDocuments`). `{ newWindow: true }` opens the opener, and so
+ * the side panel, in a window of its own.
  */
 
 import { waitForState } from './deadline-poll.js';
@@ -37,20 +38,35 @@ export function panelDocuments(page) {
 }
 
 /**
- * Open the real side panel in the window of a new opener tab, and wait until
- * Chrome lists it.
+ * Open the real side panel in the window of a new opener tab (or of a new
+ * window), and wait until Chrome lists one more side panel document.
  *
  * @param {import('@playwright/test').BrowserContext} context
  * @param {string} extensionId
+ * @param {{ newWindow?: boolean }} [options]
  * @returns {Promise<{
  *   opener: import('@playwright/test').Page,
  *   send: (message: object) => Promise<unknown>,
  *   panelDocuments: () => Promise<{ sidePanel: number, tab: number }>,
  * }>}
  */
-export async function openRealSidePanel(context, extensionId) {
-  const opener = await context.newPage();
-  await opener.goto(`chrome-extension://${extensionId}/${OPENER_PATH}`);
+export async function openRealSidePanel(context, extensionId, { newWindow = false } = {}) {
+  const url = `chrome-extension://${extensionId}/${OPENER_PATH}`;
+  let opener;
+  if (newWindow) {
+    const helper = await context.newPage();
+    await helper.goto(url);
+    [opener] = await Promise.all([
+      context.waitForEvent('page', (p) => p.url() === url),
+      helper.evaluate((u) => chrome.windows.create({ url: u }), url),
+    ]);
+    await opener.waitForLoadState();
+    await helper.close();
+  } else {
+    opener = await context.newPage();
+    await opener.goto(url);
+  }
+  const before = (await panelDocuments(opener)).sidePanel;
   await opener.evaluate(async (id) => {
     const { id: windowId } = await chrome.windows.getCurrent();
     const button = document.createElement('button');
@@ -75,8 +91,8 @@ export async function openRealSidePanel(context, extensionId) {
   if (answer !== 'yes') throw new Error(`chrome.sidePanel.open refused: ${answer}`);
   await waitForState(
     () => panelDocuments(opener),
-    (docs) => docs.sidePanel === 1,
-    'Chrome to list one side panel document',
+    (docs) => docs.sidePanel === before + 1,
+    'Chrome to list one more side panel document',
   );
   return {
     opener,
