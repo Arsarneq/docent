@@ -14,6 +14,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as guard from '../../../../scripts/check-schema-guard.js';
+import { PLATFORMS as REAL_PLATFORMS } from '../../../../scripts/build-schemas.js';
 
 const { EXCEPTIONS_PATH, checkSchemaGuard, loadEntries } = guard;
 const PLATFORMS = ['alpha', 'beta'];
@@ -512,6 +513,21 @@ describe('check-schema-guard: the committed list', () => {
     });
     assert.equal(code, 1);
     assert.match(errors.join('\n'), /does-not-exist/);
+  });
+
+  it('prints one count line per platform, and the closing line only when it passes', () => {
+    // The tree's own state decides the exit code (lint holds the tree), so this
+    // case reads what is printed for either outcome.
+    const lines = [];
+    const code = guard.main({ log: (m) => lines.push(m), error: () => {} });
+    const counts = lines.filter((l) =>
+      /^• \S+: \d+ wording-only \(description or title\), \d+ covered by an entry$/.test(l),
+    );
+    assert.equal(counts.length, Object.keys(REAL_PLATFORMS).length);
+    const closing = lines.filter(
+      (l) => l.startsWith('✓ ') && l.includes('a description or a title'),
+    );
+    assert.equal(closing.length, code === 0 ? 1 : 0);
   });
 });
 
