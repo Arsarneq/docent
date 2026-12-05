@@ -195,8 +195,12 @@ test.describe('SW Message: PROJECTS_GET_ALL and PROJECTS_SET', () => {
     expect(result.projects[0]).toHaveProperty('recordings');
   });
 
-  test('PROJECTS_SET replaces all projects', async ({ serviceWorker, panelPage }) => {
+  test('PROJECTS_SET is no longer a message: refused, and the projects stay', async ({
+    serviceWorker,
+    panelPage,
+  }) => {
     await resetState(serviceWorker);
+    await sendSWMessage(panelPage, { type: 'PROJECT_CREATE', name: 'Kept' });
     const replacement = [
       {
         project_id: '019e0000-0000-7000-8000-aaaaaaaaaaaa',
@@ -209,11 +213,10 @@ test.describe('SW Message: PROJECTS_GET_ALL and PROJECTS_SET', () => {
       type: 'PROJECTS_SET',
       projects: replacement,
     });
-    expect(result.ok).toBe(true);
+    expect(result).toEqual({ ok: false, error: 'Unknown message type: PROJECTS_SET' });
 
     const all = await sendSWMessage(panelPage, { type: 'PROJECTS_GET_ALL' });
-    expect(all.projects).toHaveLength(1);
-    expect(all.projects[0].name).toBe('Replaced');
+    expect(all.projects.map((p) => p.name)).toEqual(['Kept']);
   });
 });
 

@@ -1,6 +1,6 @@
 # Chrome Extension — user guide
 
-How to record and send workflows with the Docent Chrome extension. To install a released build, use the Chrome Web Store badge on the [root README](../../README.md). To build and load the extension from source, see [Contributing → Development Setup](../../.github/CONTRIBUTING.md#chrome-extension).
+How to record and send workflows with the Docent Chrome extension. It needs Chrome 116 or later, or another Chromium-based browser of that version. To install a released build, use the Chrome Web Store badge on the [root README](../../README.md). To build and load the extension from source, see [Contributing → Development Setup](../../.github/CONTRIBUTING.md#chrome-extension).
 
 ## Create a project
 
@@ -21,13 +21,14 @@ Captured actions collect in the **Captured actions** list until you commit the s
 
 While you record, each captured action joins the **Captured actions** list as one of the step's pending actions. They become part of the recording only when you commit the step:
 
-| You do                                         | Pending actions                                                                                                |
-| ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| **Done this step** (**Commit** in simple mode) | Committed into the step. The next step starts from an empty list.                                              |
-| **Clear**                                      | Discarded, after a confirmation.                                                                               |
-| **Pause**, then **Resume**                     | Preserved.                                                                                                     |
-| Open or create any recording                   | Discarded.                                                                                                     |
-| Restart the browser                            | Kept until you open or create a recording, which discards it (the reopened panel starts at the projects list). |
+| You do                                                           | Pending actions                                                                                                |
+| ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| **Done this step** (**Commit** in simple mode)                   | Committed into the step. The next step starts from an empty list.                                              |
+| **Clear**                                                        | Discarded, after a confirmation.                                                                               |
+| **Pause**, then **Resume**                                       | Preserved.                                                                                                     |
+| Open or create any recording                                     | Discarded.                                                                                                     |
+| Open or create a project, or delete the recording or its project | Kept, but part of no recording: no step can take them, and opening or creating any recording discards them.    |
+| Restart the browser                                              | Kept until you open or create a recording, which discards it (the reopened panel starts at the projects list). |
 
 The commit button stays disabled while the list is empty. In narration mode it also needs narration text.
 
@@ -142,7 +143,7 @@ Two Settings toggles, both off by default, let a sync apply safe incoming change
 - **Auto-accept updates** applies an incoming change to a recording you have not changed, when the change only extends that recording (same name and metadata).
 - **Auto-accept deletions** applies a server-side deletion of a recording or project you have not changed. A project whose name and metadata this client and the server have not yet agreed on counts as changed.
 
-Neither toggle ever resolves a conflict. A change to a recording you have open, or a deletion of the project that holds it, waits until you close the recording. A toggle change takes effect from the next sync. It also covers items already waiting for your review: turn a toggle on and the next sync applies the matching undecided items. The exact rules are in the [Sync Protocol's reconcile phase](../api/sync-protocol.md#reconcile-phase).
+Neither toggle ever resolves a conflict. A change to a recording you have open in a recording view of any side panel, or a deletion of the project that holds it, waits until you leave the recording; opening Settings, a step, its history or a review over the recording does not leave it. A recording that uncommitted actions wait for is kept the same way while they wait (see [What a sync does](#what-a-sync-does)). A toggle change takes effect from the next sync. It also covers items already waiting for your review: turn a toggle on and the next sync applies the matching undecided items. The exact rules are in the [Sync Protocol's reconcile phase](../api/sync-protocol.md#reconcile-phase).
 
 ### Manual sync
 
@@ -152,19 +153,20 @@ With Auto-sync off, the **Sync** button in the Projects list header runs one syn
 
 A sync pulls the server's projects, reconciles them with yours, and pushes your changes back. It ends with "Everything up to date" or a summary with counts of pushed and pulled projects, skipped incompatible projects (each with its reason), auto-applied updates and deletions, changes to review, conflicts, and errors. When anything needs your attention, the summary says so and the affected rows are marked in the list.
 
-Deleting a project removes it from this device only: a sync cannot delete a project on the server, so the server keeps it, and a later sync adds it back here with the recordings the server holds.
+Deleting a project removes it from this device only: a sync cannot delete a project on the server, so the server keeps it. The first sync that starts after the deletion leaves it out here, and the sync after that adds it back with the recordings the server holds.
 
 - To take a project's recordings off the server, delete the recordings and sync. If the sync shows a conflict on one of them, keep its deleted side and sync again. Then sync once more, and only then delete the project; each of these syncs must end without an error. A later sync brings the project back empty.
 - To remove a project from every device, remove it on the sync server itself, which Docent cannot do. How you do that depends on the server. After that, each device offers the deletion as a [review](#resolve-a-review), unless **Auto-accept deletions** is on; a device where the project was changed shows a [conflict](#resolve-a-conflict) instead.
 
-When any sync ends, manual or automatic, you stay where you are and the view is refreshed. If it removed the project or recording you had open, capture stops, you are taken to the nearest list that is still there, and you are told what was removed. A review or conflict you had open is shown again as the sync left it, or closed with a message when nothing is left to resolve.
+You can keep working while a sync runs, manual or automatic: what you record, create, change or delete meanwhile is kept. A change you make while the sync is sending your changes to the server reaches it with the next sync. When any sync ends, you stay where you are and the view is refreshed. A recording you have open when the sync reconciles is kept as it is, and the steps you commit in it reach the server with the first sync after you leave it. A sync never stops your recording: if you start recording before the sync reconciles, the sync stops and changes nothing. A sync you started with **Sync** then shows the recording message below; an automatic one ends without a message. If the sync removed the project you had open in its project view, you are taken to the projects list and told what was removed. A review or conflict you had open is shown again as the sync left it, or closed with a message when nothing is left to resolve.
+
+Actions you captured but did not commit keep the recording they wait for as it is: a sync, manual or automatic and with the side panel open or closed, neither changes that recording, nor sends the steps you committed in it, nor removes its project while they wait. They stop waiting for it when you commit or discard them, or when you open or create a project or delete that recording or its project ([Pending actions](#pending-actions)); the next sync then takes in what waited.
 
 A sync can instead halt:
 
 | Message                                                                                               | What to do                                                                                                                                                                                                                                       |
 | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Sync paused while you're recording. Stop capture, then sync again.                                    | Pause the recording, then sync.                                                                                                                                                                                                                  |
-| Sync paused: a recording has uncommitted actions. Commit or clear them, then sync again.              | Commit the pending actions into a step, or **Clear** them, then sync.                                                                                                                                                                            |
 | Sync stopped to protect your data and made no changes. Your work and any pending items are preserved. | Sync again. Your local data is unchanged.                                                                                                                                                                                                        |
 | Sync halted: authentication failed. Check your API key in Settings.                                   | Fix the API key and test the connection again. A push-phase failure lands after the pull, so pulled items were already reconciled: new ones added, automatic updates and deletions applied as your toggles allow, the rest held for your review. |
 

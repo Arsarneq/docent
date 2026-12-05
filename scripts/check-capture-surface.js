@@ -440,6 +440,12 @@ export const ADMITTED_REGISTRATIONS = [
   },
   {
     file: PANEL_ADAPTER_PATH,
+    api: 'chrome.runtime.onConnect',
+    occurrences: 1,
+    why: "The service worker's end of the side panels' `docent-panel` port (`watchPanelViews`, which only the worker calls): each open panel reports the recording its view shows, the recordings a sync locks (sync protocol SP-7), and the view goes when the panel closes. It observes no user interaction; the panel is the recording UI, never a recorded application.",
+  },
+  {
+    file: PANEL_ADAPTER_PATH,
     api: 'chrome.storage.onChanged',
     occurrences: 4,
     why: "The panel adapter's four watches on the storage the worker writes, one per thing the panel UI reflects: the sync state behind the Auto-Sync controls (`onSyncStateChange`), the pending-action count (`onPendingCountChange`), each captured action as the step list appends it (`onActionEvent`), and the storage-quota band the pressure banner shows (`onStorageQuotaChange`). Each reads back what the extension already recorded; the panel is the recording UI, never a recorded application.",
@@ -448,7 +454,7 @@ export const ADMITTED_REGISTRATIONS = [
     file: PANEL_ADAPTER_PATH,
     api: 'chrome.runtime.onMessage',
     occurrences: 1,
-    why: "The worker's notice that a background sync cycle has ended (`onBackgroundSyncEnd`), on which the panel looks again at what it shows. It observes no user interaction; the panel is the recording UI, never a recorded application.",
+    why: "The worker's notice that a sync cycle it ran has ended (`onSyncCycleEnd`), on which the panel looks again at what it shows. It observes no user interaction; the panel is the recording UI, never a recorded application.",
   },
 ];
 

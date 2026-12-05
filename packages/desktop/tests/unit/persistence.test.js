@@ -14,7 +14,12 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fc from 'fast-check';
-import { serializeState, deserializeState } from '../../src/persistence.js';
+import {
+  serializeState,
+  deserializeState,
+  createSessionSyncStore,
+  loadSessionState,
+} from '../../src/persistence.js';
 
 // ─── Arbitraries ──────────────────────────────────────────────────────────────
 
@@ -305,6 +310,70 @@ describe('Session persistence round-trip', () => {
     assert.ok(
       Array.isArray(restored.projects[0].recordings[0].metadata.env),
       'env should be an array',
+    );
+  });
+});
+
+// ─── The sync-state store ─────────────────────────────────────────────────────
+
+describe('the sync-state store over the session state', () => {
+  // Regression: #910 — the store handed out the state the session holds, so a
+  // sync cycle that stopped partway left its changes in the session state.
+  it('regression_910_hands_out_a_copy_so_a_change_reaches_the_session_only_when_saved', async () => {
+    const session = { projects: [], syncState: { baselines: { a: 1 } } };
+    let persisted = 0;
+    const store = createSessionSyncStore(
+      () => session,
+      async () => {
+        persisted += 1;
+      },
+    );
+
+    const loaded = await store.load();
+    loaded.baselines.a = 2;
+    assert.deepEqual(session.syncState, { baselines: { a: 1 } }, 'unchanged until saved');
+
+    await store.save(loaded);
+    assert.equal(session.syncState.baselines.a, 2, 'saved');
+    assert.equal(persisted, 1, 'the session is written once');
+  });
+
+  it('hands out an empty state when none is held', async () => {
+    const store = createSessionSyncStore(
+      () => ({ projects: [] }),
+      async () => {},
+    );
+    assert.deepEqual(await store.load(), {});
+  });
+});
+
+// ─── A session file with null in a project's place ────────────────────────────
+
+describe('a session file holding null where a project was removed', () => {
+  // Regression: #948 — accepting the server's deletion of a project saved null
+  // in its place, and the panel and every later sync stopped on it.
+  it('keeps a projects value that is no list as it is, not an empty list', async () => {
+    const { state } = await loadSessionState(async () =>
+      JSON.stringify({ projects: { kept: 'as it was' } }),
+    );
+    assert.deepEqual(state.projects, { kept: 'as it was' });
+  });
+
+  it('regression_948_loads_the_projects_alone', async () => {
+    const P = {
+      project_id: 'p',
+      name: 'P',
+      created_at: '2026-01-01T00:00:00.000Z',
+      recordings: [],
+    };
+    const Q = { ...P, project_id: 'q', name: 'Q' };
+    const { state, problem } = await loadSessionState(async () =>
+      JSON.stringify({ projects: [P, null, Q] }),
+    );
+    assert.equal(problem, null);
+    assert.deepEqual(
+      state.projects.map((p) => p.project_id),
+      ['p', 'q'],
     );
   });
 });

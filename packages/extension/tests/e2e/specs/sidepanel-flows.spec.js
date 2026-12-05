@@ -1163,16 +1163,22 @@ test.describe('Side Panel — Two panels open', () => {
     await createRecording(panelPage, 'Flow A');
     await panelPage.click('#btn-toggle-recording');
     await expect(panelPage.locator('#recording-badge')).toHaveText('Paused');
-    // The recording leaves the stored projects while capture is off, as a
-    // sync that accepts its deletion leaves it.
+    // The recording leaves the stored projects while capture is off, as
+    // another panel deleting it would; the worker then has no active
+    // recording, so the resume names this one as not the active one.
     await panelPage.evaluate(async () => {
       const { projects } = await chrome.runtime.sendMessage({ type: 'PROJECTS_GET_ALL' });
-      const without = projects.map((p) => ({ ...p, recordings: [] }));
-      await chrome.runtime.sendMessage({ type: 'PROJECTS_SET', projects: without });
+      const project = projects.find((p) => p.name === 'Shown here');
+      const answer = await chrome.runtime.sendMessage({
+        type: 'RECORDING_DELETE',
+        project_id: project.project_id,
+        recording_id: project.recordings[0].recording_id,
+      });
+      if (!answer?.ok) throw new Error(`RECORDING_DELETE: ${JSON.stringify(answer)}`);
     });
 
     expect(await nextDialogText(panelPage, () => panelPage.click('#btn-toggle-recording'))).toBe(
-      'Resume failed: No active recording',
+      'Resume failed: Not the active recording',
     );
     await expect(panelPage.locator('#recording-badge')).toHaveText('Paused');
     expect(await capturing(serviceWorker)).toBe(false);

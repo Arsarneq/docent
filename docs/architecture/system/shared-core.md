@@ -82,21 +82,14 @@ excluded as that one named path. A new platform's adapter therefore owes these
 obligations by being named that way, with no second list to keep in step, and
 the section above sends a reader to exactly that set.
 
-Further shared seams bind per platform alongside the adapter: the
-sync-state store (`sync-store.js`'s `load`/`save` interface — the extension
-folds it into its platform adapter; the desktop panel binds it to the
-`syncState` member of its session blob); the two further seams
-`sync-types.js` declares beside the store (the live-state view `sync()` is
-handed — by the panel's manual sync and the auto-sync host alike — answering
-whether capture is active, which recordings are locked and which hold pending
-actions, and the sync trigger — the start/stop handle `createSyncTrigger` builds around
-the platform's own `wire` function, through which each platform's auto-sync
-host asks for a cycle); and
-the HTTP transport
-(`lib/http-transport.js` defaults to `fetch`, which the extension keeps
-under its host permissions; the desktop rebinds it at adapter load to the
-native `sync_http_request` command, since a webview `fetch` would be
-CORS-blocked against a non-CORS server).
+Further shared seams bind per platform alongside the adapter; [`sync-types.js`](../../../packages/shared/sync-types.js) declares the members of the store, the live state and the trigger:
+
+| Seam             | What it is                                                                                                                                                                                                                                                                                                                                                                               | Extension binding                                   | Desktop binding                                                                                                                         |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| Sync-state store | The `load`/`save` interface of `sync-store.js`.                                                                                                                                                                                                                                                                                                                                          | Folded into its platform adapter.                   | The `syncState` member of its session blob.                                                                                             |
+| Live state       | The view of the person's live work that `sync()` is handed, by the manual sync and the auto-sync host alike. Through it the cycle asks whether capture is active, which recordings are locked and which hold pending actions, and reads the local projects and puts the reconciled ones in place in its reconcile step ([sync protocol SP-6](../../api/sync-protocol.md#sync-behavior)). | Bound in the service worker, where the model lives. | Bound in the panel, where the model lives.                                                                                              |
+| Sync trigger     | The start/stop handle `createSyncTrigger` builds around the platform's own `wire` function, through which the platform's auto-sync host asks for a cycle.                                                                                                                                                                                                                                | `chrome.alarms` and the worker's data events.       | A timer and the panel's data events.                                                                                                    |
+| HTTP transport   | `lib/http-transport.js`, which defaults to `fetch`.                                                                                                                                                                                                                                                                                                                                      | `fetch`, under its host permissions.                | The native `sync_http_request` command, bound at adapter load, since a webview `fetch` would be CORS-blocked against a non-CORS server. |
 
 What stays platform-local, by design — SC-1's definition decides; beside the
 adapters above, the large pieces are:

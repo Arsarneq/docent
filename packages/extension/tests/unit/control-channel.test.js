@@ -323,7 +323,7 @@ describe('validateCommand', () => {
 
   for (const [label, message] of [
     ['a command outside the set', cmd('project.delete', { project_id: 'x' })],
-    ['a panel message type as a command', cmd('PROJECTS_SET', { projects: [] })],
+    ['a panel message type as a command', cmd('PROJECTS_GET_ALL')],
     ['an inherited property name as a command', cmd('constructor')],
     ['a non-string command', cmd(7)],
     ['a missing id', { type: 'command', command: 'status' }],

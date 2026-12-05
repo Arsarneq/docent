@@ -42,6 +42,7 @@ import {
   renderWorkflow,
   renderReviewWorkflow,
   renderConflictWorkflow,
+  syncHaltMessage,
   syncRemovedNotice,
   syncSettledNotice,
 } from '../../sync-conflict-ui.js';
@@ -422,5 +423,31 @@ describe('the notices a panel shows when a sync that ends changed what it shows'
       syncSettledNotice('p2:r9', projects),
       'The sync left nothing to resolve for the item you had open.',
     );
+  });
+});
+
+// Both panels show a halted sync through one mapping. A reason the mapping
+// does not name gets a message that names no cause, never the authentication
+// one.
+describe('syncHaltMessage', () => {
+  it('names each halt reason a cycle gives', () => {
+    assert.equal(
+      syncHaltMessage('capture-active'),
+      "Sync paused while you're recording. Stop capture, then sync again.",
+    );
+    assert.equal(
+      syncHaltMessage('internal-error'),
+      'Sync stopped to protect your data and made no changes. Your work and any pending items are preserved.',
+    );
+    assert.equal(
+      syncHaltMessage('auth'),
+      'Sync halted: authentication failed. Check your API key in Settings.',
+    );
+  });
+
+  it('gives a reason it does not name a message naming no cause', () => {
+    for (const reason of ['pending-actions-unprotected', 'something-new', undefined, null]) {
+      assert.equal(syncHaltMessage(reason), 'Sync halted. Please try again.', String(reason));
+    }
   });
 });

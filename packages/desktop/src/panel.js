@@ -37,7 +37,12 @@ import { sync } from '../shared/sync-client.js';
 import { saveSyncState, loadSyncState, getSettings, setSettings } from '../shared/sync-store.js';
 import { testConnection, settingsFingerprint } from '../shared/connection-test.js';
 import { createAutoSyncHost } from './auto-sync-host.js';
-import { loadSessionState, saveSessionState, loadProblemMessage } from './persistence.js';
+import {
+  loadSessionState,
+  saveSessionState,
+  loadProblemMessage,
+  createSessionSyncStore,
+} from './persistence.js';
 import {
   UI_ACTIONS,
   deriveIndicators,
@@ -48,6 +53,7 @@ import {
   renderWorkflow,
   syncRemovedNotice,
   syncSettledNotice,
+  syncHaltMessage,
 } from '../shared/sync-conflict-ui.js';
 import {
   acceptReview,
@@ -256,6 +262,9 @@ const dispatchCooldown = createDispatchCooldown();
 let cooldownTimer = null; // setInterval handle while the cooldown counts down
 let syncSettings = { serverUrl: null, apiKey: null };
 let isSyncing = false;
+// The notice for a project the reconcile step took away while it was open,
+// shown when the cycle ends (refreshViewAfterSync).
+let removedWhileOpen = null;
 let recordingMode = 'narration'; // 'narration' or 'simple'
 
 // ─── Persistence ──────────────────────────────────────────────────────────────
@@ -302,21 +311,14 @@ async function saveState() {
  * `SyncState` blob (baselines, snapshots, reviews, conflicts). It is persisted
  * as `sessionState.syncState`, so it rides the same Tauri `save_state` blob the
  * rest of the desktop state uses and survives application restarts. `load()`
- * returns the persisted value (or `{}` when nothing is stored yet — the shared
- * `loadSyncState` normalizes that into a complete empty state); `save(state)`
+ * hands out a copy of the persisted value (or `{}` when nothing is stored yet —
+ * the shared `loadSyncState` normalizes that into a complete empty state), so a
+ * cycle that stops leaves the session's sync state as it was; `save(state)`
  * stores it back into `sessionState` and flushes via `saveState()`.
  *
  * @type {import('../shared/sync-types.js').SyncStore}
  */
-const syncStore = {
-  async load() {
-    return sessionState.syncState ?? {};
-  },
-  async save(state) {
-    sessionState.syncState = state;
-    await saveState();
-  },
-};
+const syncStore = createSessionSyncStore(() => sessionState, saveState);
 
 /**
  * LiveState adapter — synchronous answers about what the user is
@@ -325,14 +327,24 @@ const syncStore = {
  *     flag tracks whether the Rust capture backend is running (toggled by
  *     start_capture/stop_capture); while true, sync halts entirely.
  *   - `getLockedRecordingIds()`      ← `activeRecording`. `activeRecording` is
- *     non-null only while a recording is open in the Recording_View (showView
- *     clears it on every non-recording view), so it is exactly the
- *     Open_Recording — a Locked_Recording excluded from the inbound merge.
+ *     set from opening a recording until leaving it for the projects list, the
+ *     project view or a new item's form (showView clears it there); a view
+ *     opened over the recording keeps it. So it is exactly the Open_Recording
+ *     — a Locked_Recording excluded from the inbound merge.
  *   - `recordingsWithPendingActions()` ← `pendingCount` + `activeRecording`.
  *     Uncommitted Pending Actions belong to the open recording, so a non-zero
  *     `pendingCount` marks that recording as holding Pending Actions; it is
  *     protected by the lock (it is the open recording) or, while capturing, the
  *     capture halt.
+ *   - `readLocal()` / `adopt(projects)` ← `sessionState.projects`. The cycle's
+ *     reconcile step reads the projects as they stand then and puts the merge
+ *     in their place, with no await in between (sync-protocol SP-6). `adopt`
+ *     also looks up again, in the adopted projects, the project the panel has
+ *     open, so what the person does while the push runs lands in the projects
+ *     kept. A project the merge took away is left there and then for the
+ *     projects list, closing a resolution item open in it, and the person is
+ *     told when the cycle ends; no recording of it is open, since an open
+ *     recording holds its project (SP-7).
  *
  * @type {import('../shared/sync-types.js').LiveState}
  */
@@ -353,6 +365,24 @@ const liveState = {
       ids.add(activeRecording.recording_id);
     }
     return ids;
+  },
+  readLocal() {
+    return sessionState.projects;
+  },
+  adopt(projects) {
+    sessionState.projects = projects;
+    if (!activeProject) return;
+    const project = projects.find((p) => p.project_id === activeProject.project_id);
+    // The open recording is locked, so the merge keeps it as it is; the project
+    // holding it, or the one open in the project view, can be a new copy.
+    if (project) {
+      activeProject = project;
+      return;
+    }
+    removedWhileOpen = syncRemovedNotice('project', activeProject.name);
+    activeProject = null;
+    renderProjectsList();
+    closeWorkflow();
   },
 };
 
@@ -450,12 +480,6 @@ function startAutoSyncHost() {
     serverUrl: syncSettings.serverUrl,
     apiKey: syncSettings.apiKey,
     getProjects: () => sessionState.projects,
-    setProjects: async (mergedProjects) => {
-      sessionState.projects = mergedProjects;
-      await saveState();
-      // What a sync that ends does to the view, on a background cycle too.
-      await refreshViewAfterSync();
-    },
     getSchema: () => adapter.loadSchema(),
     getValidator: () => adapter.loadValidator(),
     store: syncStore,
@@ -466,8 +490,9 @@ function startAutoSyncHost() {
       autoSyncDataHook = notify;
     },
     onCycleComplete: async () => {
-      // Re-render so background-recorded Review/Conflict indicators surface when
-      // the window is shown. Cheap and idempotent.
+      // What a sync that ends does to the view, on a background cycle too; it
+      // also re-renders so background-recorded Review/Conflict indicators
+      // surface when the window is shown. Cheap and idempotent.
       await refreshViewAfterSync();
       updateSyncButton();
       updateAutoSyncControls();
@@ -480,10 +505,9 @@ function startAutoSyncHost() {
     },
   });
 
+  // start() registers the scheduler-bound notify through onDataEvent above, so
+  // autoSyncDataHook is set by the time start() returns.
   autoSyncHost.start();
-  autoSyncDataHook = null; // populated synchronously by start() via onDataEvent
-  // start() calls wire(notify) → onDataEvent(notify) above, so autoSyncDataHook
-  // is set by the time start() returns; guard re-read in case wiring changes.
   setBackgroundKeepAlive(true);
   updateSyncButton();
   updateAutoSyncControls();
@@ -556,59 +580,22 @@ function syncAutoSyncHostState() {
 
 /**
  * What a sync that ends does to the view, for the Sync button and Auto-Sync
- * alike. The panel looks up again, in the projects the sync left, the project
- * and recording it shows. Where both are still there, the view stays: the list
- * in view is re-rendered, and a recording the sync replaced is shown and
- * recorded into from the saved copy. Where either is gone, the panel leaves it
- * as leaving does (capture stopped, a re-record ended), shows the nearest list
- * that is still there and tells the person. An open resolution item is redrawn
- * from the new sync state, or closed with a notice where the sync settled it.
+ * alike. The view stays and the list in view is re-rendered; an open
+ * resolution item is redrawn from the new sync state, or closed with a notice
+ * where the sync settled it. Where the reconcile step took away the project
+ * the panel had open, the panel already shows the projects list, and the
+ * person is told now. (The desktop's persist does not throw, so a cycle that
+ * adopted its merge does not stop.)
+ *
+ * A recording the panel has open is never gone or replaced here: the cycle's
+ * reconcile step locks it, and halts while capture runs (sync-protocol SP-7).
  *
  * @returns {Promise<void>}
  */
 async function refreshViewAfterSync() {
-  const project = activeProject
-    ? (sessionState.projects.find((p) => p.project_id === activeProject.project_id) ?? null)
-    : null;
-  const recording =
-    project && activeRecording
-      ? (findRecording(project, activeRecording.recording_id) ?? null)
-      : null;
-  const gone =
-    activeProject && !project
-      ? syncRemovedNotice('project', activeProject.name)
-      : activeRecording && !recording
-        ? syncRemovedNotice('recording', activeRecording.name)
-        : null;
-
-  if (gone) {
-    const wasRecordingOpen = activeRecording !== null;
-    await stopCaptureToLeave();
-    activeRecording = null;
-    activeProject = project;
-    updateRecordingUI();
-    if (activeProject) {
-      renderProjectDetail();
-      showView('project');
-    } else {
-      renderProjectsList();
-    }
-    if (wasRecordingOpen) notifyDataEvent(); // recording close
-    // An open resolution item goes with what it was in: one notice says so.
-    closeWorkflow();
-    alert(gone);
-    return;
-  }
-
-  activeProject = project;
-  if (recording && recording !== activeRecording) {
-    activeRecording = recording;
-    activeSteps = resolveActiveSteps(recording);
-    // Redrawn even while another view covers it, so going back shows it.
-    recordingTitle.textContent = activeRecording.name;
-    renderStepList();
-    if (!views.recording.classList.contains('hidden')) updateBreadcrumb('recording');
-  }
+  const removed = removedWhileOpen;
+  removedWhileOpen = null;
+  if (removed) alert(removed);
   if (activeProject && !views.project.classList.contains('hidden')) {
     renderProjectDetail();
   } else if (!views.projects.classList.contains('hidden')) {
@@ -1963,7 +1950,9 @@ async function handleSync() {
     const schema = await adapter.loadSchema();
     const validator = await adapter.loadValidator();
 
-    const { result, projects: mergedProjects } = await sync(
+    // The merge reaches `sessionState.projects` through `liveState.adopt` in
+    // the cycle's reconcile step, and is written with the sync state there.
+    const { result } = await sync(
       syncSettings.serverUrl,
       syncSettings.apiKey,
       sessionState.projects,
@@ -1972,10 +1961,6 @@ async function handleSync() {
       syncStore,
       liveState,
     );
-
-    // Persist merged projects via saveState()
-    sessionState.projects = mergedProjects;
-    await saveState();
 
     // Show summary
     showSyncSummary(result);
@@ -1993,18 +1978,10 @@ async function handleSync() {
 
 function showSyncSummary(result) {
   if (result.halted) {
-    // Distinguish WHY the cycle halted so the user can act. Auth is the
-    // only halt that maps to a settings fix; the live-work and internal halts are
-    // transient and resolve by ending capture / closing the open recording / retrying.
-    const haltMessages = {
-      auth: 'Sync halted: authentication failed. Check your API key in Settings.',
-      'capture-active': "Sync paused while you're recording. Stop capture, then sync again.",
-      'pending-actions-unprotected':
-        'Sync paused: a recording has uncommitted actions. Commit or clear them, then sync again.',
-      'internal-error':
-        'Sync stopped to protect your data and made no changes. Your work and any pending items are preserved.',
-    };
-    alert(haltMessages[result.haltReason] ?? 'Sync halted. Please try again.');
+    // Why the cycle halted, so the user can act. Auth is the only halt that
+    // maps to a settings fix; the capture and internal halts are transient and
+    // resolve by ending capture or by syncing again.
+    alert(syncHaltMessage(result.haltReason));
     return;
   }
   const parts = [];

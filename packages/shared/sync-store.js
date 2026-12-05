@@ -419,6 +419,29 @@ export function forgetKeptVersions(state, project_id, recording_id) {
 }
 
 /**
+ * Settle every unit of a project that leaves this client whole: drop each
+ * review, conflict and dismissal of the project's own unit and of its
+ * recordings, and the versions it keeps of them (sync-protocol SP-16). None
+ * then stays to defer a recording when the project comes back. Its baseline is
+ * cleared where the outcome states it; its snapshot stays as the recoverable
+ * copy of what was pulled.
+ *
+ * @param {import('./sync-types.js').SyncState} state - its `reviews`,
+ *   `conflicts`, `dismissedIncoming` and `sentVersions` maps are mutated in place
+ * @param {string} project_id
+ * @returns {void}
+ */
+export function forgetProject(state, project_id) {
+  for (const map of [state.reviews, state.conflicts, state.dismissedIncoming]) {
+    if (!map) continue;
+    for (const unitRef of Object.keys(map)) {
+      if (parseUnitRef(unitRef).project_id === project_id) delete map[unitRef];
+    }
+  }
+  if (state.sentVersions) delete state.sentVersions[project_id];
+}
+
+/**
  * Read the active deferred item for a Unit, or `null` when the Unit is in the
  * NONE state (no active Review or Conflict).
  *

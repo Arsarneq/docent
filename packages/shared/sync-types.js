@@ -333,19 +333,36 @@
  * so the orchestrator can apply them as hard pre-flight gates rather than
  * advisory checks.
  *
- * Extension backing: panel state + `chrome.storage.local`
- * (`recording`, `activeRecordingId`, `pendingCount`).
+ * Extension backing: the service worker's model and its in-memory mirrors
+ * (`recording`, `pendingCount`); the locked set is the recordings the open
+ * panels' recording views show and the recording holding pending actions.
  * Desktop backing: panel state (`isRecording`, `activeRecording`, `pendingCount`).
  *
  * @typedef {Object} LiveState
  * @property {() => boolean} isCaptureActive
  *   True while capture is running; when true, no sync cycle starts.
  * @property {() => Set<string>} getLockedRecordingIds
- *   The set of `recording_id`s currently open in the Recording_View; each is a
- *   Locked_Recording excluded from the inbound merge.
+ *   The set of `recording_id`s locked now (sync-protocol SP-7): each open in a
+ *   Recording_View, or held locked by the host for its pending actions; each
+ *   is a Locked_Recording excluded from the inbound merge.
  * @property {() => Set<string>} recordingsWithPendingActions
  *   The set of `recording_id`s that hold uncommitted Pending Actions; each must
  *   be protected by the lock exclusion or the capture halt.
+ * @property {() => object[]} [readLocal]
+ *   The host's local projects as they stand now. When given, the reconcile step
+ *   reconciles these rather than the projects the cycle was handed when it
+ *   started (sync-protocol SP-6).
+ * @property {(projects: object[]) => void} [adopt]
+ *   Put the reconciled projects in place of the host's own, synchronously, in
+ *   the reconcile step. When given, it is the only way the merge reaches the
+ *   host; the projects `sync()` returns are then for reading only.
+ * @property {() => Promise<() => void>} [holdStep]
+ *   For a host that runs other work on its model between awaits: resolves once
+ *   no such work is under way, holding further work off until the returned
+ *   release is called. The cycle asks for it before the reconcile step reads
+ *   the sync state and releases it once the step's persist has ended. It
+ *   rejects when the host cannot know its live work within its own bound; the
+ *   cycle then halts as an internal failure, with nothing written or pushed.
  */
 
 /**

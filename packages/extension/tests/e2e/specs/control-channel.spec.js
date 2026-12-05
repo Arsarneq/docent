@@ -497,7 +497,7 @@ test.describe('Local control channel', () => {
 
     for (const [name, args] of [
       ['project.delete', { project_id: 'x' }],
-      ['PROJECTS_SET', { projects: [] }],
+      ['SYNC_RUN', { cycle: 'x' }],
       ['PROJECT_EXPORT', {}],
       ['settings.set', { endpoint: 'https://evil.example' }],
     ]) {

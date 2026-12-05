@@ -87,6 +87,8 @@ export default [
         performance: 'readonly',
         setTimeout: 'readonly',
         clearTimeout: 'readonly',
+        setInterval: 'readonly',
+        clearInterval: 'readonly',
         URL: 'readonly',
         crypto: 'readonly',
         Blob: 'readonly',

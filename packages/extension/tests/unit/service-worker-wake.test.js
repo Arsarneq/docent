@@ -32,6 +32,7 @@ function fakeChrome(storage, read, onMessage) {
     runtime: {
       id: 'test-extension',
       onInstalled: noListener,
+      onConnect: { addListener: () => {} },
       onMessage: { addListener: onMessage },
       getURL: (p) => p,
       sendMessage: async () => ({}),

@@ -121,6 +121,19 @@ describe('adapter.send()', () => {
     assert.equal(mockSendMessage.mock.calls.length, 1);
     assert.deepEqual(mockSendMessage.mock.calls[0].arguments[0], { type: 'GET_STATE' });
   });
+
+  // Regression: #947 — Chrome names no document in a side panel's sender, so
+  // a panel names itself in the messages that open a recording.
+  it('regression_947_names_the_panel_in_a_message_that_opens_a_recording_and_only_there', async () => {
+    mockSendMessage.mock.mockImplementation(async () => ({ ok: true }));
+    await adapter.send({ type: 'RECORDING_OPEN', project_id: 'p', recording_id: 'r' });
+    await adapter.send({ type: 'RECORDING_CREATE', project_id: 'p', name: 'n' });
+    await adapter.send({ type: 'PROJECTS_LIST' });
+    const [open, create, list] = mockSendMessage.mock.calls.map((call) => call.arguments[0]);
+    assert.match(open.panel_id, /^[0-9a-f-]{36}$/);
+    assert.equal(create.panel_id, open.panel_id, 'one id for the panel');
+    assert.deepEqual(list, { type: 'PROJECTS_LIST' });
+  });
 });
 
 describe('adapter.loadSettings()', () => {
@@ -531,11 +544,11 @@ describe('adapter.onSyncStateChange()', () => {
   });
 });
 
-describe('adapter.onBackgroundSyncEnd()', () => {
+describe('adapter.onSyncCycleEnd()', () => {
   // Regression: #879 — a background sync cycle ended unseen by an open panel.
   it('regression_879_fires_on_the_notice_a_background_sync_cycle_sends_and_on_nothing_else', () => {
     let fired = 0;
-    adapter.onBackgroundSyncEnd(() => {
+    adapter.onSyncCycleEnd(() => {
       fired += 1;
     });
 
@@ -548,11 +561,152 @@ describe('adapter.onBackgroundSyncEnd()', () => {
   });
 
   it('keeps no reply channel open, so the worker waits on nothing', () => {
-    adapter.onBackgroundSyncEnd(() => {});
+    adapter.onSyncCycleEnd(() => {});
     const replies = runtimeListeners.map((listener) =>
       listener({ type: 'SYNC_CYCLE_ENDED' }, {}, () => {}),
     );
     assert.ok(replies.every((r) => r !== true));
+  });
+});
+
+describe('the cycle a notice names', () => {
+  it('hands the callback the cycle id the notice carries, or null', () => {
+    const cycles = [];
+    adapter.onSyncCycleEnd((cycle) => cycles.push(cycle));
+    for (const listener of runtimeListeners) {
+      listener({ type: 'SYNC_CYCLE_ENDED', cycle: 'c-1' }, {});
+      listener({ type: 'SYNC_CYCLE_ENDED' }, {});
+    }
+    assert.deepEqual(cycles.slice(-2), ['c-1', null]);
+  });
+});
+
+describe('adapter.showPanelView()', () => {
+  /** A fake runtime port; `drop()` disconnects it as a worker restart does. */
+  function fakePorts() {
+    const ports = [];
+    globalThis.chrome.runtime.connect = ({ name }) => {
+      const disconnects = [];
+      const port = {
+        name,
+        posted: [],
+        postMessage: (m) => port.posted.push(m),
+        onDisconnect: { addListener: (fn) => disconnects.push(fn) },
+        drop: () => disconnects.forEach((fn) => fn()),
+      };
+      ports.push(port);
+      return port;
+    };
+    return ports;
+  }
+
+  it('reports each view on one docent-panel port, and on a new one after a disconnect', () => {
+    const ports = fakePorts();
+    try {
+      adapter.showPanelView('rec-1');
+      adapter.showPanelView(null);
+      assert.equal(ports.length, 1, 'one port');
+      assert.equal(ports[0].name, 'docent-panel');
+      const panel_id = ports[0].posted[0]?.panel_id;
+      assert.match(panel_id, /^[0-9a-f-]{36}$/, 'the view names the panel');
+      assert.deepEqual(ports[0].posted, [
+        { type: 'PANEL_VIEW', recording_id: 'rec-1', panel_id },
+        { type: 'PANEL_VIEW', recording_id: null, panel_id },
+      ]);
+
+      adapter.showPanelView('rec-2');
+      ports[0].drop();
+      assert.equal(ports.length, 2, 'connected again');
+      assert.deepEqual(ports[1].posted, [{ type: 'PANEL_VIEW', recording_id: 'rec-2', panel_id }]);
+    } finally {
+      // Leave no port behind for the next case.
+      globalThis.chrome.runtime.connect = () => {
+        throw new Error('gone');
+      };
+      ports.at(-1).drop();
+      delete globalThis.chrome.runtime.connect;
+    }
+  });
+
+  it('opens a port that drops at once again at most three times in a row, then at the next view', () => {
+    const ports = fakePorts();
+    mock.timers.enable({ apis: ['Date'], now: 0 });
+    try {
+      adapter.showPanelView('rec-1');
+      // A port that lived a while drops as a worker stop drops it: opened again.
+      mock.timers.tick(2000);
+      ports.at(-1).drop();
+      assert.equal(ports.length, 2);
+      // Ports that drop as soon as they open are opened again three times.
+      for (let i = 0; i < 5; i++) ports.at(-1).drop();
+      assert.equal(ports.length, 5, 'three more, then no more');
+
+      adapter.showPanelView('rec-2');
+      assert.equal(ports.length, 6, 'the next view opens one again');
+      assert.deepEqual(
+        ports.at(-1).posted.map(({ type, recording_id }) => ({ type, recording_id })),
+        [{ type: 'PANEL_VIEW', recording_id: 'rec-2' }],
+      );
+    } finally {
+      mock.timers.reset();
+      globalThis.chrome.runtime.connect = () => {
+        throw new Error('gone');
+      };
+      ports.at(-1).drop();
+      delete globalThis.chrome.runtime.connect;
+    }
+  });
+
+  // A panel that has just loaded reports its view (none) before its first
+  // message, so a reconcile step waiting for every open panel's view never
+  // waits on a panel whose first view waits on a message the step holds.
+  it('reports the view before a panel sends its first message, when no port is open', async () => {
+    const ports = fakePorts();
+    // What the port had carried when each message went out.
+    const reportedBySend = [];
+    const realSend = globalThis.chrome.runtime.sendMessage;
+    globalThis.chrome.runtime.sendMessage = async () => {
+      reportedBySend.push(ports.flatMap((p) => p.posted));
+      return { ok: true };
+    };
+    try {
+      await adapter.send({ type: 'PROJECTS_LIST' });
+      assert.equal(ports.length, 1, 'one port opened');
+      // The view it last carried: none, for a panel just loaded.
+      assert.deepEqual(
+        reportedBySend[0].map((m) => m.type),
+        ['PANEL_VIEW'],
+        'the view went out before the message',
+      );
+      await adapter.send({ type: 'PROJECTS_LIST' });
+      assert.equal(ports.length, 1, 'no second port while one is open');
+      assert.equal(ports[0].posted.length, 1, 'and no second report');
+    } finally {
+      globalThis.chrome.runtime.sendMessage = realSend;
+      globalThis.chrome.runtime.connect = () => {
+        throw new Error('gone');
+      };
+      ports.at(-1).drop();
+      delete globalThis.chrome.runtime.connect;
+    }
+  });
+
+  it('tells nothing once the extension context is gone', () => {
+    const ports = fakePorts();
+    adapter.showPanelView('rec-1');
+    let tried = 0;
+    globalThis.chrome.runtime.connect = () => {
+      tried += 1;
+      throw new Error('Extension context invalidated.');
+    };
+    try {
+      assert.doesNotThrow(() => ports.at(-1).drop());
+      assert.equal(tried, 1, 'one try to connect again');
+      assert.doesNotThrow(() => adapter.showPanelView('rec-2'));
+      assert.equal(tried, 2);
+    } finally {
+      delete globalThis.chrome.runtime.connect;
+    }
   });
 });
 

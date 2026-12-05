@@ -28,6 +28,8 @@ export default {
       'packages/shared/tests/unit/new-project-edit-push.test.js',
       'packages/shared/tests/unit/new-recording-edit-push.test.js',
       'packages/shared/tests/unit/placement-contract.test.js',
+      'packages/shared/tests/unit/project-deletion-decision.test.js',
+      'packages/shared/tests/unit/reconcile-step-live-work.test.js',
       'packages/shared/tests/unit/regression.test.js',
       'packages/shared/tests/unit/render.test.js',
       'packages/shared/tests/unit/render-views.test.js',
