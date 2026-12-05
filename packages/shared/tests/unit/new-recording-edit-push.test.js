@@ -327,7 +327,7 @@ describe('a recording with no baseline entry whose pulled version this client di
     assert.equal(newOnServer().name, 'Imported on another device', 'the server keeps its version');
   });
 
-  it('is pushed once a resolution gave it a baseline entry, when another device put back a version this client sent', async () => {
+  it('is a conflict once a resolution gave it a baseline entry, even at a version this client sent', async () => {
     installAgreedServer();
     const store = agreedStore();
     const first = await cycle(withNewRecording(), store);
@@ -341,7 +341,7 @@ describe('a recording with no baseline entry whose pulled version this client di
     assert.deepEqual(conflicted.result.conflicts, [ref]);
 
     // Keeping this side's version gives the recording a baseline entry at the
-    // other device's version; the versions this client sent are still kept.
+    // other device's version and drops the versions this client sent.
     const state = store.getState();
     const kept_ = local[0].recordings.find((r) => r.recording_id === NEW_ID);
     const resolved = resolveConflict(state, conflicted.projects, ref, structuredClone(kept_));
@@ -351,8 +351,8 @@ describe('a recording with no baseline entry whose pulled version this client di
     // The other device puts back the version this client first sent.
     kept.set(PROJECT_ID, sent);
     const next = await cycle(resolved.projects, store);
-    assert.deepEqual(next.result.conflicts, [], 'the server holds a version this client sent');
-    assert.equal(newOnServer().name, 'Edited here', 'the push sends its version here');
+    assert.deepEqual(next.result.conflicts, [ref], 'both sides moved from the baseline entry');
+    assert.equal(newOnServer().name, 'New here', 'the server keeps its version');
   });
 
   it('stays a conflict when the stored state is from before versions were kept', async () => {
