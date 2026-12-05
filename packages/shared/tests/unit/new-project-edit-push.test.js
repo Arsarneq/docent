@@ -246,6 +246,20 @@ describe('a project new here, renamed before a pull confirmed its push', () => {
     assert.equal(nameOnServer(), 'Third name', 'the rename reaches the server');
   });
 
+  it('keeps a version sent again once', async () => {
+    installEmptyServer();
+    const store = makeStore();
+    const first = await cycle([structuredClone(PROJECT)], store);
+    const edited = structuredClone(first.projects);
+    edited[0].recordings[0].name = 'Recording, edited here';
+
+    // The push for the recording's edit sends the project's own fields again
+    // at the version kept, which no pull has confirmed.
+    await cycle(edited, store);
+
+    assert.equal(store.getState().sentVersions[PROJECT_ID].project.length, 1);
+  });
+
   it('forgets its kept versions once a pull shows the server no longer holds it', async () => {
     installEmptyServer();
     const store = makeStore();
