@@ -560,12 +560,12 @@ export async function pushProjects(
  * Each pulled payload is projected onto its known top-level envelope fields
  * ({@link envelopeProjection}) and then checked in two stages before being
  * accepted:
- *   1. **Stamp compatibility** — its `docent_format` must match this client's
- *      platform + schema version. A platform/version mismatch is rejected with
- *      an actionable reason (the producing client is a different platform, or a
- *      different schema version → update or pin).
+ *   1. **Stamp compatibility** — its `docent_format` must pass the stamp rule
+ *      (session-format SF-13, {@link checkStampCompatibility}); a refusal carries
+ *      the rule's reason.
  *   2. **Schema validation** — the projection must validate against the
- *      generated platform validator.
+ *      generated platform validator, which sees this client's own version in
+ *      the stamp's place.
  *
  * Both are reject-but-log and per-project: a rejected project is skipped and
  * reported (mismatches in `mismatched`, other failures in `errors`); the rest
@@ -737,9 +737,9 @@ export async function pullProjects(serverUrl, apiKey, validator, localStamp) {
     // reads the projection.
     const envelope = envelopeProjection(payload);
 
-    // Stage 1 — stamp compatibility. Reject a project whose docent_format does
-    // not match this client's platform/schema version, with an actionable
-    // reason, before the generic schema check (which would only say "invalid").
+    // Stage 1 — stamp compatibility. Reject a project whose docent_format the
+    // stamp rule refuses (session-format SF-13), with the rule's reason, before
+    // the generic schema check (which would only say "invalid").
     // Recorded in `mismatched`, not `errors`, so the UI can phrase it as a
     // compatibility issue rather than a failure. Skipped only when localStamp is
     // unavailable (defensive — callers always provide it). Read off the
@@ -760,7 +760,11 @@ export async function pullProjects(serverUrl, apiKey, validator, localStamp) {
     // the rest of the pull continues. The projection preserves every known
     // field exactly as sent, absence included, so a violation inside one — or a
     // required one left out — still fails here.
-    const { valid, errors: validationErrors } = validatePayload(validator, envelope);
+    // The stamp rule has judged the version, so the validator checks it as this
+    // client's own (session-format SF-13); the bounds measure the projection.
+    const { valid, errors: validationErrors } = validatePayload(validator, envelope, {
+      localStamp,
+    });
     if (!valid) {
       errors.push(
         new SyncError(

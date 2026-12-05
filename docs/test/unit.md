@@ -77,6 +77,8 @@ machinery under `scripts/`.
 | `check-proptest-seeds.test.js` | The proptest seed-file check over injected reads: each committed seed file keeps proptest's header and a dated review note on every seed line. |
 | `check-release-tag.test.js` | A release tag's pre-release suffix and the release's pre-release flag agree in both directions. |
 | `check-schema-echo.test.js` | The schema-echo admission test: the session-format and sync-protocol tables held to the composed schemas in both directions. |
+| `schema-release-prune.test.js` | The release's two write paths, `auto-version-schemas.js` and `bump-schema.js`, each run over a throwaway copy of the tree: both leave the schema exception list emptied except an `until_major` entry whose platform has not reached that major. |
+| `check-schema-guard.test.js` | The schema-change guard over injected schemas and an injected exception list: description-only and covered differences pass, an uncovered or unplaced one is named by platform and pointer, each way an entry is refused, `until_major` and the release run's pruning, the platform set, and the failure output. |
 | `check-test-inventory.test.js` | The test-inventory lint: these tables, the coverage lists (held to the scripts their suites load), suite registration and the mutation kill sets held to the tree, with the row shape this page states. |
 | `check-tracked-ignored.test.js` | The tracked-but-ignored lint: no tracked file matches a `.gitignore` rule and no tracked entry is a symbolic link. |
 | `check-verification-inventory.test.js` | The verification-inventory admission test: the documented inventories, the strict-flip watch, and the suite each named CI job is held to run. |
@@ -84,7 +86,7 @@ machinery under `scripts/`.
 | `check-workflow-bounds.test.js` | The workflow-bounds and cache-claims admission test: each job's `timeout-minutes` bound, and the CI guide's cache-key and pinned-tool tables held to the workflows. |
 | `classify-decision-table.property.test.js` | The graded classification decision table is total and correct against an independently re-derived oracle. |
 | `classify-deterministic.property.test.js` | Classification is deterministic, settings-independent, and free of user-input or I/O interaction. |
-| `classify-schema-change.test.js` | The mechanical schema-change classifier behind auto-versioning, one case per rule and its escalate-when-ambiguous bias. |
+| `classify-schema-change.test.js` | The mechanical schema-change classifier behind auto-versioning, one case per rule and its escalate-when-ambiguous bias, and the pointer and description helpers the schema-change guard reads. |
 | `conformance-vectors.test.js` | Hygiene locks over the committed conformance vectors: six locks per vector (match counts and committed-field equalities), the snapshot walker and the per-strategy coverage ledger. |
 | `connection-test.test.js` | The connection probe's outcome classification and the settings fingerprint that invalidates a prior pass. |
 | `contract.test.js` | Built payloads and export data validate against the platform schemas, which are the source of truth for the shapes. |
@@ -108,6 +110,7 @@ machinery under `scripts/`.
 | `held-recording-absent-here-push.test.js` | A recording deleted here that the server changed is a conflict and stays on the server at its pulled version through a push for other local work, across syncs; one the server did not change is deleted on the server; a new server recording whose adoption here failed stays on the server until it is adopted. |
 | `http-transport.test.js` | The platform HTTP seam: the default global transport, a bound one, the lazy read, and the reset. |
 | `idempotent-detection.property.test.js` | Repeated cycles over unchanging inputs neither duplicate a deferred record nor flip a Unit between Review and Conflict. |
+| `import-acceptance.test.js` | Import acceptance on each platform's real schema: every row of the stamp rule's outcome table, and a lower same-major file the schema refuses. |
 | `import-project.test.js` | The shared import builder: a reconstructed project re-exports to a file that still validates. |
 | `interaction-free-automatic.property.test.js` | The automatic half of a cycle completes with no user interaction and adopts no deferred incoming change. |
 | `internal-failure-blocking.property.test.js` | An internal detection or resolution failure blocks the cycle and leaves the durable store exactly as it was. |
@@ -150,7 +153,7 @@ machinery under `scripts/`.
 | `server-recording-deletion-push.test.js` | A recording the server deleted that the client keeps (deletion under review or declined, delete-vs-change conflict, or open) is left out of every push until the person decides, an edit after a declined deletion is a conflict, keeping it brings it back, a recording in a conflict with no baseline entry is not pushed back after another client deletes it, and an open recording with no baseline entry and no stored review or conflict is still pushed. |
 | `session.test.js` | The session model: project, recording, and step creation, step versioning, active-view resolution, deletion, and reordering. |
 | `simple-mode.test.js` | Simple-mode step creation and rendering, from creation through deletion and reordering. |
-| `stamp-compatibility.test.js` | The stamp check that classifies an incoming payload's format mismatch with an actionable reason. |
+| `stamp-compatibility.test.js` | The stamp rule: each outcome row, the version form, and the reason each refusal gives. |
 | `sufficiency-lint.test.js` | The replay-sufficiency baseline lock over the lint's standing corpus, in both directions, plus a pin per predicate. |
 | `sync-baseline.test.js` | The baseline read and advance helpers, including the recoverable deep copy each advance records. |
 | `sync-capture-toggle.test.js` | Capture beginning while a cycle is in progress: the work in flight completes and no new work starts. |
@@ -164,7 +167,7 @@ machinery under `scripts/`.
 | `sync-store-roundtrip.property.test.js` | A sync state survives a save and load round trip through the store adapter. |
 | `sync-store.test.js` | The deferred-item record helpers: idempotence, mutual exclusion, the none state, and the client-local settings. |
 | `uuid-v7.test.js` | UUID v7 generation: format, monotonic ordering, uniqueness, and the comparison helpers around it. |
-| `validate-import.test.js` | The shared ingestion validator wrapper: its bounds checks and its delegation to an injected schema validator. |
+| `validate-import.test.js` | The shared ingestion validator wrapper and import check: its bounds checks, its delegation to an injected schema validator with the client's own version, and the import check's two degraded paths. |
 | `vector-meta-schema.test.js` | The conformance-vector meta-schema module, whose committed-vector walk (`committedVectorFiles`, each vector parsed) the suite reads the committed vectors through. |
 
 ## Desktop application

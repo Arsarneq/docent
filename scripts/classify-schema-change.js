@@ -38,6 +38,11 @@ const IGNORED_KEYS = new Set(['$schema', '$id', 'title', 'version']);
 // tooling has never judged escalates per the charter.
 const PATCH_ON_ADD_ANNOTATIONS = new Set(['x-value-derived']);
 
+/** A key as one RFC 6901 pointer segment. */
+export function segment(key) {
+  return String(key).replace(/~/g, '~0').replace(/\//g, '~1');
+}
+
 function higher(a, b) {
   return RANK[a] >= RANK[b] ? a : b;
 }
@@ -59,13 +64,37 @@ function deepEqual(a, b) {
  */
 export function classifyChange(oldSchema, newSchema) {
   const reasons = [];
-  const add = (level, message) => reasons.push({ level, message });
+  const add = (level, path, text) => reasons.push({ level, message: `${path}: ${text}`, path });
 
   walk(oldSchema, newSchema, '(root)', add);
 
   let level = 'none';
   for (const r of reasons) level = higher(level, r.level);
   return { level, reasons };
+}
+
+/**
+ * The JSON pointer into the composed schema that a reason from
+ * {@link classifyChange} is about: "" for the whole schema, otherwise
+ * "/properties/x/…", each segment escaped per RFC 6901. A reason carries the
+ * walk's own path, in which the root is written "(root)".
+ *
+ * @param {{ message: string, path?: string }} reason
+ * @returns {string}
+ */
+export function reasonPointer(reason) {
+  const path = reason.path ?? reason.message.slice(0, Math.max(reason.message.indexOf(': '), 0));
+  return path.startsWith('(root)') ? path.slice('(root)'.length) : path;
+}
+
+/**
+ * Whether a reason records a wording change in a `description` and nothing else.
+ *
+ * @param {{ level: string, message: string }} reason
+ * @returns {boolean}
+ */
+export function isDescriptionOnly(reason) {
+  return reason.level === 'patch' && reason.message.endsWith('/description: description changed');
 }
 
 /**
@@ -80,7 +109,7 @@ function walk(oldNode, newNode, path, add) {
     isObject(oldNode) !== isObject(newNode) ||
     Array.isArray(oldNode) !== Array.isArray(newNode)
   ) {
-    add('major', `${path}: shape changed`);
+    add('major', path, `shape changed`);
     return;
   }
 
@@ -94,10 +123,7 @@ function walk(oldNode, newNode, path, add) {
 
   if (!isObject(oldNode)) {
     // Two differing scalars at the same path — a changed constant/keyword value.
-    add(
-      'major',
-      `${path}: value changed (${JSON.stringify(oldNode)} → ${JSON.stringify(newNode)})`,
-    );
+    add('major', path, `value changed (${JSON.stringify(oldNode)} → ${JSON.stringify(newNode)})`);
     return;
   }
 
@@ -109,7 +135,7 @@ function walk(oldNode, newNode, path, add) {
 
     const inOld = key in oldNode;
     const inNew = key in newNode;
-    const childPath = `${path}/${key}`;
+    const childPath = `${path}/${segment(key)}`;
     const ov = oldNode[key];
     const nv = newNode[key];
 
@@ -126,12 +152,12 @@ function walk(oldNode, newNode, path, add) {
     // annotations cannot re-enter the walk.
     if (key.startsWith('x-')) {
       if (!inOld) {
-        if (PATCH_ON_ADD_ANNOTATIONS.has(key)) add('patch', `${childPath}: annotation added`);
-        else add('major', `${childPath}: unknown annotation added`);
+        if (PATCH_ON_ADD_ANNOTATIONS.has(key)) add('patch', childPath, `annotation added`);
+        else add('major', childPath, `unknown annotation added`);
       } else if (!inNew) {
-        add('major', `${childPath}: annotation removed`);
+        add('major', childPath, `annotation removed`);
       } else {
-        add('major', `${childPath}: annotation changed`);
+        add('major', childPath, `annotation changed`);
       }
       continue;
     }
@@ -139,7 +165,7 @@ function walk(oldNode, newNode, path, add) {
     switch (key) {
       case 'description': {
         // Wording-only change anywhere → patch (per docs: description clarifications).
-        if (!inOld || !inNew || ov !== nv) add('patch', `${childPath}: description changed`);
+        if (!inOld || !inNew || ov !== nv) add('patch', childPath, `description changed`);
         break;
       }
       case 'required': {
@@ -151,7 +177,7 @@ function walk(oldNode, newNode, path, add) {
         // a tightening, not a set of "added" values; diffing against the empty
         // set would misread it as minor.
         if (!inOld) {
-          add('major', `${childPath}: enum introduced on a previously unconstrained value`);
+          add('major', childPath, `enum introduced on a previously unconstrained value`);
           break;
         }
         diffEnum(ov || [], nv || [], childPath, add);
@@ -161,7 +187,7 @@ function walk(oldNode, newNode, path, add) {
         // Introduction rule again: a properties map appearing on an existing
         // node starts constraining per-key values that were previously open.
         if (!inOld) {
-          add('major', `${childPath}: properties introduced on a previously open object`);
+          add('major', childPath, `properties introduced on a previously open object`);
           break;
         }
         diffProperties(ov || {}, nv || {}, oldNode.required || [], newNode.required || [], childPath, add); // prettier-ignore
@@ -177,7 +203,7 @@ function walk(oldNode, newNode, path, add) {
         // Same introduction rule as enum: a union/conjunction keyword appearing
         // on an existing node adds a validation requirement that was not there.
         if (!inOld) {
-          add('major', `${childPath}: ${key} constraint introduced`);
+          add('major', childPath, `${key} constraint introduced`);
           break;
         }
         diffMemberSet(ov || [], nv || [], childPath, add);
@@ -193,17 +219,17 @@ function walk(oldNode, newNode, path, add) {
         // (docent_format being added/removed/reshaped is still caught by the
         // surrounding property/required diffs.) Every other const IS contract.
         if (childPath.endsWith('/docent_format/properties/schema_version/const')) break;
-        add('major', `${childPath}: const changed`);
+        add('major', childPath, `const changed`);
         break;
       }
       case 'additionalProperties': {
         // false → true loosens (minor); true → false tightens (major).
-        if (ov === false && nv === true) add('minor', `${childPath}: additionalProperties relaxed`);
-        else add('major', `${childPath}: additionalProperties tightened/changed`);
+        if (ov === false && nv === true) add('minor', childPath, `additionalProperties relaxed`);
+        else add('major', childPath, `additionalProperties tightened/changed`);
         break;
       }
       case '$ref': {
-        add('major', `${childPath}: $ref retargeted`);
+        add('major', childPath, `$ref retargeted`);
         break;
       }
       default: {
@@ -214,11 +240,11 @@ function walk(oldNode, newNode, path, add) {
         if (isObject(ov) && isObject(nv)) {
           walk(ov, nv, childPath, add);
         } else if (!inOld) {
-          add('major', `${childPath}: constraint added`);
+          add('major', childPath, `constraint added`);
         } else if (!inNew) {
-          add('major', `${childPath}: constraint removed`);
+          add('major', childPath, `constraint removed`);
         } else {
-          add('major', `${childPath}: constraint changed`);
+          add('major', childPath, `constraint changed`);
         }
       }
     }
@@ -235,15 +261,15 @@ function diffProperties(oldProps, newProps, oldRequired, newRequired, path, add)
   const keys = new Set([...Object.keys(oldProps), ...Object.keys(newProps)]);
 
   for (const key of keys) {
-    const childPath = `${path}/${key}`;
+    const childPath = `${path}/${segment(key)}`;
     const inOld = key in oldProps;
     const inNew = key in newProps;
 
     if (inNew && !inOld) {
-      if (newReq.has(key)) add('major', `${childPath}: new REQUIRED property`);
-      else add('minor', `${childPath}: new optional property`);
+      if (newReq.has(key)) add('major', childPath, `new REQUIRED property`);
+      else add('minor', childPath, `new optional property`);
     } else if (inOld && !inNew) {
-      add('major', `${childPath}: property removed`);
+      add('major', childPath, `property removed`);
     } else if (!deepEqual(oldProps[key], newProps[key])) {
       walk(oldProps[key], newProps[key], childPath, add);
     }
@@ -257,8 +283,8 @@ function diffProperties(oldProps, newProps, oldRequired, newRequired, path, add)
 function diffRequired(oldReq, newReq, path, add) {
   const o = new Set(oldReq);
   const n = new Set(newReq);
-  for (const f of n) if (!o.has(f)) add('major', `${path}: "${f}" is now required`);
-  for (const f of o) if (!n.has(f)) add('major', `${path}: "${f}" no longer required`);
+  for (const f of n) if (!o.has(f)) add('major', path, `"${f}" is now required`);
+  for (const f of o) if (!n.has(f)) add('major', path, `"${f}" no longer required`);
 }
 
 /**
@@ -268,8 +294,8 @@ function diffRequired(oldReq, newReq, path, add) {
 function diffEnum(oldEnum, newEnum, path, add) {
   const o = new Set(oldEnum.map((v) => JSON.stringify(v)));
   const n = new Set(newEnum.map((v) => JSON.stringify(v)));
-  for (const v of n) if (!o.has(v)) add('minor', `${path}: enum value ${v} added`);
-  for (const v of o) if (!n.has(v)) add('major', `${path}: enum value ${v} removed`);
+  for (const v of n) if (!o.has(v)) add('minor', path, `enum value ${v} added`);
+  for (const v of o) if (!n.has(v)) add('major', path, `enum value ${v} removed`);
 }
 
 /**
@@ -283,8 +309,8 @@ function diffType(oldType, newType, path, add) {
   const oldSubsetOfNew = [...o].every((t) => n.has(t));
   const newSubsetOfOld = [...n].every((t) => o.has(t));
 
-  if (oldSubsetOfNew && !newSubsetOfOld) add('minor', `${path}: type widened`);
-  else add('major', `${path}: type changed`);
+  if (oldSubsetOfNew && !newSubsetOfOld) add('minor', path, `type widened`);
+  else add('major', path, `type changed`);
 }
 
 /**
@@ -297,11 +323,11 @@ function diffType(oldType, newType, path, add) {
 function diffDefs(oldDefs, newDefs, path, add) {
   const keys = new Set([...Object.keys(oldDefs), ...Object.keys(newDefs)]);
   for (const key of keys) {
-    const childPath = `${path}/${key}`;
+    const childPath = `${path}/${segment(key)}`;
     const inOld = key in oldDefs;
     const inNew = key in newDefs;
-    if (inNew && !inOld) add('minor', `${childPath}: definition added`);
-    else if (inOld && !inNew) add('major', `${childPath}: definition removed`);
+    if (inNew && !inOld) add('minor', childPath, `definition added`);
+    else if (inOld && !inNew) add('major', childPath, `definition removed`);
     else if (!deepEqual(oldDefs[key], newDefs[key])) {
       walk(oldDefs[key], newDefs[key], childPath, add);
     }
@@ -318,6 +344,6 @@ function diffMemberSet(oldArr, newArr, path, add) {
   const n = newArr.map((m) => JSON.stringify(m));
   const oSet = new Set(o);
   const nSet = new Set(n);
-  for (const m of nSet) if (!oSet.has(m)) add('minor', `${path}: branch/member added`);
-  for (const m of oSet) if (!nSet.has(m)) add('major', `${path}: branch/member removed`);
+  for (const m of nSet) if (!oSet.has(m)) add('minor', path, `branch/member added`);
+  for (const m of oSet) if (!nSet.has(m)) add('major', path, `branch/member removed`);
 }

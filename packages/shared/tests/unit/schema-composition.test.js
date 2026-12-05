@@ -30,6 +30,7 @@ import Ajv from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import {
   PLATFORMS,
+  compose,
   composePlatform,
   actionTypes,
   locatorStrategyDefs,
@@ -54,6 +55,27 @@ describe('Schema composition: every platform composes into a valid schema', () =
       assert.doesNotThrow(() => ajv.compile(composePlatform(platform)));
     });
   }
+});
+
+// session-format SF-13 defines the version form the stamp rule reads; a leaf
+// version outside it would leave the client's own stamp unreadable by the rule.
+describe("Schema composition: a leaf version is of the stamp rule's form", () => {
+  const leafAt = (version) => ({ ...readJson('extension.delta.json'), version });
+
+  it('composes a leaf whose version is of the form', () => {
+    const schema = compose([base, leafAt('3.10.0')]);
+    assert.equal(schema.$defs.docent_format.properties.schema_version.const, '3.10.0');
+  });
+
+  it('refuses to compose a leaf whose version is not of the form', () => {
+    for (const version of ['3.1', '3.01.0', '3.1.0-rc.1', ' 3.1.0', '1000000000.0.0', 3]) {
+      assert.throws(
+        () => compose([base, leafAt(version)]),
+        /not MAJOR\.MINOR\.PATCH/,
+        `version ${JSON.stringify(version)}`,
+      );
+    }
+  });
 });
 
 describe('Schema composition: base is platform-agnostic', () => {

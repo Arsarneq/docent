@@ -29,6 +29,7 @@ import { STUB_SCHEMA } from '../fixtures/stub-schema.js';
 import { composePlatform, PLATFORMS } from '../../../../scripts/build-schemas.js';
 import { stampFromSchema } from '../../lib/format-stamp.js';
 import { validatePayload, MAX_IMPORT_DEPTH } from '../../lib/validate-import.js';
+import { platformAtVersion } from '../fixtures/platform-at-version.js';
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -709,7 +710,7 @@ describe('sync', () => {
       },
     ];
     const serverPayload = {
-      docent_format: { platform: 'stub', schema_version: '0.0.0-stub' },
+      docent_format: { platform: 'stub', schema_version: '0.0.0' },
       project: {
         project_id: SHARED,
         name: 'Server Version',
@@ -756,7 +757,7 @@ describe('sync', () => {
       },
     ];
     const serverPayload = {
-      docent_format: { platform: 'stub', schema_version: '0.0.0-stub' },
+      docent_format: { platform: 'stub', schema_version: '0.0.0' },
       project: {
         project_id: SERVER_NEW,
         name: 'New From Server',
@@ -931,7 +932,7 @@ describe('sync', () => {
       { project_id: SRV_META, name: 'Srv', last_modified: '2026-06-01T00:00:00.000Z' },
     ];
     const serverPayload = {
-      docent_format: { platform: 'stub', schema_version: '0.0.0-stub' },
+      docent_format: { platform: 'stub', schema_version: '0.0.0' },
       project: {
         project_id: SRV_META,
         name: 'Srv',
@@ -973,7 +974,7 @@ describe('sync', () => {
 
 describe('sync — pull stamp mismatch handling', () => {
   // The local client's stamp comes from STUB_SCHEMA: platform "stub",
-  // schema_version "0.0.0-stub". A pulled payload whose stamp differs is
+  // schema_version "0.0.0". A pulled payload whose stamp differs is
   // rejected per-project, reported in result.mismatched (not errors), and never
   // merged into local state.
   const LOCAL_ID = '0190a1b2-0000-7000-8000-0000000000c1';
@@ -992,7 +993,7 @@ describe('sync — pull stamp mismatch handling', () => {
 
   it('skips a project from a different platform and reports it in mismatched', async () => {
     mockPull({
-      docent_format: { platform: 'desktop-windows', schema_version: '0.0.0-stub' },
+      docent_format: { platform: 'desktop-windows', schema_version: '0.0.0' },
       project: { project_id: LOCAL_ID, name: 'Server', created_at: '2026-01-01T00:00:00.000Z' },
       recordings: [],
     });
@@ -1008,7 +1009,10 @@ describe('sync — pull stamp mismatch handling', () => {
     assert.equal(projects.length, 0, 'mismatched project is not merged');
     assert.equal(result.pulled.length, 0);
     assert.equal(result.mismatched.length, 1);
-    assert.match(result.mismatched[0].message, /different Docent platform/);
+    assert.match(
+      result.mismatched[0].message,
+      /: It was made by the Docent desktop app for Windows, /,
+    );
     assert.equal(result.errors.length, 0, 'a mismatch is not a generic error');
     assert.equal(result.halted, false);
   });
@@ -1049,12 +1053,15 @@ describe('sync — pull stamp mismatch handling', () => {
 
     assert.equal(projects.length, 0);
     assert.equal(result.mismatched.length, 1);
-    assert.match(result.mismatched[0].message, /missing or malformed/);
+    assert.match(
+      result.mismatched[0].message,
+      /: It is not a Docent export, or its format stamp is damaged\.$/,
+    );
   });
 
   it('accepts a project whose stamp matches the local client', async () => {
     mockPull({
-      docent_format: { platform: 'stub', schema_version: '0.0.0-stub' },
+      docent_format: { platform: 'stub', schema_version: '0.0.0' },
       project: { project_id: LOCAL_ID, name: 'Server', created_at: '2026-01-01T00:00:00.000Z' },
       recordings: [],
     });
@@ -1084,13 +1091,13 @@ describe('sync — pull stamp mismatch handling', () => {
       if (url.endsWith('/projects') && opts.method === 'GET') return makeResponse(200, manifest);
       if (url.endsWith(`/projects/${GOOD}`))
         return makeResponse(200, {
-          docent_format: { platform: 'stub', schema_version: '0.0.0-stub' },
+          docent_format: { platform: 'stub', schema_version: '0.0.0' },
           project: { project_id: GOOD, name: 'Good', created_at: '2026-01-01T00:00:00.000Z' },
           recordings: [],
         });
       if (url.endsWith(`/projects/${BAD}`))
         return makeResponse(200, {
-          docent_format: { platform: 'desktop-windows', schema_version: '0.0.0-stub' },
+          docent_format: { platform: 'desktop-windows', schema_version: '0.0.0' },
           project: { project_id: BAD, name: 'Bad', created_at: '2026-01-01T00:00:00.000Z' },
           recordings: [],
         });
@@ -1397,7 +1404,10 @@ describe('pullProjects — docent#429 the gates the projection keeps', () => {
       'each non-object body is its own compatibility skip',
     );
     for (const skipped of result.mismatched) {
-      assert.match(skipped.message, /missing or malformed docent_format stamp/);
+      assert.match(
+        skipped.message,
+        /: It is not a Docent export, or its format stamp is damaged\.$/,
+      );
     }
     assert.deepEqual(
       result.errors.map((e) => e.message),
@@ -1586,5 +1596,226 @@ describe('sync — docent#429 the round trip the projection decides', () => {
       ['docent_format', 'project', 'recordings'],
       'the PUT body carries exactly the named top-level fields, so the stored server-added field did not survive the cycle (SP-5)',
     );
+  });
+});
+
+// ─── The stamp rule on the pull (sync-protocol SP-8, session-format SF-13) ──
+
+/** A UUIDv7 project id numbered `n`, distinct per payload. */
+const stampCaseId = (n) => `01900000-0000-7000-8000-${String(n).padStart(12, '0')}`;
+
+/**
+ * Mock a pull of several projects: the manifest lists each id, and each id's
+ * GET returns its payload. Every PUT is kept in `puts` by project id.
+ *
+ * @param {Map<string, object>} byId - project_id → the payload the server holds
+ * @returns {{ puts: Map<string, object> }}
+ */
+function mockServerOf(byId) {
+  const puts = new Map();
+  mockFetch((url, options) => {
+    if ((options?.method ?? 'GET') === 'PUT') {
+      const id = decodeURIComponent(url.split('/').pop());
+      const body = JSON.parse(options.body);
+      puts.set(id, body);
+      byId.set(id, body);
+      return makeResponse(200, { ok: true });
+    }
+    if (url.endsWith('/projects')) {
+      return makeResponse(
+        200,
+        [...byId.keys()].map((project_id) => ({ project_id, name: project_id })),
+      );
+    }
+    const id = decodeURIComponent(url.split('/').pop());
+    return byId.has(id) ? makeResponse(200, structuredClone(byId.get(id))) : makeResponse(404);
+  });
+  return { puts };
+}
+
+for (const { key, fixture } of REGRESSION_429_PLATFORMS) {
+  describe(`pullProjects — the stamp rule on ${key}`, () => {
+    const frozen = JSON.parse(readFileSync(join(FIXTURES_DIR, fixture), 'utf8'));
+    const [major] = frozen.docent_format.schema_version.split('.').map(Number);
+    const own = `${major}.4.2`;
+    const { schema, validate } = platformAtVersion(key, own);
+    const localStamp = stampFromSchema(schema);
+    const other = key === 'extension' ? 'desktop-windows' : 'extension';
+
+    /** The frozen export as project `n`, its stamp replaced by `stamp` (or left out). */
+    const payload = (n, stamp) => {
+      const p = structuredClone(frozen);
+      p.project.project_id = stampCaseId(n);
+      if (stamp === undefined) delete p.docent_format;
+      else p.docent_format = stamp;
+      return p;
+    };
+    const invalidLower = payload(10, frozen.docent_format);
+    invalidLower.recordings
+      .flatMap((r) => r.steps)
+      .flatMap((st) => st.actions ?? [])
+      .find((a) => schema.$defs[`action_${a.type}`]?.properties?.held_keys).held_keys =
+      'not-an-array';
+
+    const CASES = [
+      { n: 1, stamp: { platform: key, schema_version: own }, outcome: 'accepted' },
+      { n: 2, stamp: frozen.docent_format, outcome: 'accepted' },
+      { n: 3, stamp: { platform: key, schema_version: `${major}.4.3` }, outcome: 'higher' },
+      { n: 4, stamp: { platform: key, schema_version: `${major}.5.0` }, outcome: 'higher' },
+      { n: 5, stamp: { platform: key, schema_version: `${major + 1}.0.0` }, outcome: 'higher' },
+      {
+        n: 6,
+        stamp: { platform: key, schema_version: `${major - 1}.9.9` },
+        outcome: 'lower major',
+      },
+      { n: 7, stamp: { platform: other, schema_version: own }, outcome: 'platform' },
+      { n: 8, stamp: undefined, outcome: 'missing' },
+      { n: 9, stamp: { platform: key, schema_version: `${major}.4` }, outcome: 'missing' },
+    ];
+
+    it('accepts the same and a lower same-major version; skips every other row as a mismatch, the schema-refused file as an error', async () => {
+      const byId = new Map(CASES.map(({ n, stamp }) => [stampCaseId(n), payload(n, stamp)]));
+      byId.set(stampCaseId(10), invalidLower);
+      mockServerOf(byId);
+
+      const result = await pullProjects('https://srv.test', null, validate, localStamp);
+
+      assert.deepEqual(result.projects.map((p) => p.project_id).sort(), [
+        stampCaseId(1),
+        stampCaseId(2),
+      ]);
+      const skipped = (n) => result.mismatched.find((e) => e.projectName === stampCaseId(n));
+      for (const { n, outcome } of CASES.filter((c) => c.outcome !== 'accepted')) {
+        assert.ok(skipped(n), `project ${n} (${outcome}) is a stamp mismatch`);
+      }
+      assert.match(skipped(3).message, /newer than this Docent's/);
+      assert.match(skipped(6).message, /an older major version/);
+      assert.match(skipped(7).message, /: It was made by the Docent .*; open it there\.$/);
+      assert.match(
+        skipped(8).message,
+        /: It is not a Docent export, or its format stamp is damaged\.$/,
+      );
+      assert.equal(result.mismatched.length, 7);
+      assert.equal(result.errors.length, 1, 'the schema-refused lower version is an error');
+      assert.match(result.errors[0].message, /held_keys must be array/);
+      assert.doesNotMatch(result.errors[0].message, /schema version/);
+    });
+
+    it('keeps exactly the refused projects unread, and adds no other member', async () => {
+      const byId = new Map(CASES.map(({ n, stamp }) => [stampCaseId(n), payload(n, stamp)]));
+      byId.set(stampCaseId(10), invalidLower);
+      mockServerOf(byId);
+
+      const result = await pullProjects('https://srv.test', null, validate, localStamp);
+
+      assert.equal(result.manifestComplete, true);
+      assert.deepEqual(
+        [...result.unread].sort(),
+        [3, 4, 5, 6, 7, 8, 9, 10].map(stampCaseId),
+        'unread is the refused projects and nothing else; the lower same-major one is read',
+      );
+    });
+
+    it('reconstructs a lower same-major project exactly as the same content at the client version', async () => {
+      const lower = payload(2, frozen.docent_format);
+      mockServerOf(new Map([[stampCaseId(2), lower]]));
+      const fromLower = await pullProjects('https://srv.test', null, validate, localStamp);
+      mockServerOf(new Map([[stampCaseId(2), { ...lower, docent_format: localStamp }]]));
+      const fromOwn = await pullProjects('https://srv.test', null, validate, localStamp);
+      assert.equal(fromLower.projects.length, 1);
+      assert.deepEqual(fromLower.projects, fromOwn.projects);
+    });
+  });
+}
+
+describe('sync — a project read at a lower same-major version (sync-protocol SP-8, SP-13)', () => {
+  const frozen = JSON.parse(
+    readFileSync(join(FIXTURES_DIR, 'extension/v3.0.0.docent.json'), 'utf8'),
+  );
+  const { schema, validate } = platformAtVersion('extension', '3.4.2');
+  const LIVE = {
+    isCaptureActive: () => false,
+    getLockedRecordingIds: () => new Set(),
+    recordingsWithPendingActions: () => new Set(),
+  };
+  /** The frozen export as project `n` at `schema_version`, and its local copy. */
+  const project = (n, schema_version) => {
+    const p = structuredClone(frozen);
+    p.project.project_id = stampCaseId(n);
+    p.docent_format = { platform: 'extension', schema_version };
+    const local = { ...structuredClone(p.project), recordings: structuredClone(p.recordings) };
+    return { payload: p, local };
+  };
+  const storeOf = (state) => {
+    let saved = structuredClone(state);
+    return {
+      load: async () => structuredClone(saved),
+      save: async (next) => {
+        saved = structuredClone(next);
+      },
+      get: () => saved,
+    };
+  };
+
+  it("pushes a local edit of a lower same-major project under the client's own stamp, and leaves an unchanged one on the server as it was", async () => {
+    const edited = project(1, '3.0.0');
+    const unchanged = project(2, '3.1.0');
+    const state = createEmptySyncState();
+    advanceBaseline(state, stampCaseId(1), structuredClone(edited.local));
+    advanceBaseline(state, stampCaseId(2), structuredClone(unchanged.local));
+    const { puts } = mockServerOf(
+      new Map([
+        [stampCaseId(1), edited.payload],
+        [stampCaseId(2), unchanged.payload],
+      ]),
+    );
+    edited.local.recordings[0].name = 'Renamed here';
+
+    const { result } = await sync(
+      'https://srv.test',
+      null,
+      [edited.local, structuredClone(unchanged.local)],
+      schema,
+      validate,
+      storeOf(state),
+      LIVE,
+    );
+
+    assert.deepEqual(result.mismatched, []);
+    assert.deepEqual(result.errors, []);
+    assert.deepEqual([...puts.keys()], [stampCaseId(1)], 'only the edited project is written');
+    assert.deepEqual(puts.get(stampCaseId(1)).docent_format, {
+      platform: 'extension',
+      schema_version: '3.4.2',
+    });
+  });
+
+  it('neither pushes, deletes nor classifies a project the server holds at a higher version, edited here', async () => {
+    const higher = project(3, '3.5.0');
+    const state = createEmptySyncState();
+    state.settings.autoAcceptDeletions = true;
+    advanceBaseline(state, stampCaseId(3), structuredClone(higher.local));
+    const baselineBefore = structuredClone(state.baselines[stampCaseId(3)]);
+    const { puts } = mockServerOf(new Map([[stampCaseId(3), higher.payload]]));
+    higher.local.recordings[0].name = 'Renamed here';
+    const store = storeOf(state);
+
+    const { result, projects } = await sync(
+      'https://srv.test',
+      null,
+      [higher.local],
+      schema,
+      validate,
+      store,
+      LIVE,
+    );
+
+    assert.equal(result.mismatched.length, 1);
+    assert.deepEqual([...puts.keys()], [], 'nothing pushed over the higher version');
+    assert.deepEqual(result.autoAppliedDeletions, []);
+    assert.deepEqual(result.review, []);
+    assert.deepEqual(result.conflicts, []);
+    assert.deepEqual(projects, [higher.local], 'the local edit stays here');
+    assert.deepEqual(store.get().baselines[stampCaseId(3)], baselineBefore);
   });
 });

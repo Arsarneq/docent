@@ -37,7 +37,7 @@
  *
  * Which declared members the shipped panel reaches, and what for:
  * `loadSchema` for the composed schema behind an export's format stamp, a
- * dispatch payload, and the sync cycle; `loadValidator` for the generated
+ * dispatch payload, the sync cycle, and the import check's own stamp; `loadValidator` for the generated
  * import validator it checks an incoming file against, and each payload a sync
  * pull brings in; `loadReadingGuidance` for the prose a dispatch payload
  * carries; `onPendingCountChange` and `onActionEvent` for the pending count
