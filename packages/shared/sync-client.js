@@ -54,6 +54,19 @@ export class SyncError extends Error {
 }
 
 /**
+ * An error a host throws with a fixed message of its own code, as its
+ * `holdStep` does when the step cannot start: the message holds nothing a
+ * person wrote, so a cycle that stops on it writes it to the console.
+ */
+export class CycleStopError extends Error {
+  /** @param {string} message - a fixed text of the code that throws it */
+  constructor(message) {
+    super(message);
+    this.name = 'CycleStopError';
+  }
+}
+
+/**
  * Why a sync cycle halted, or `null` when it ran to completion. Mirrors the
  * `HaltReason` contract in sync-types.js:
  *   - `'auth'`                        — server returned 401/403
@@ -334,8 +347,9 @@ const CONTENT_FREE_MESSAGES = [
 
 /**
  * Write to the console why a cycle stopped in its reconcile step, which
- * changed nothing (SP-19): the error's kind, its message where it is one of
- * {@link CONTENT_FREE_MESSAGES}, and the code locations of its stack.
+ * changed nothing (SP-19): the error's kind, its message where it is a
+ * {@link CycleStopError} or one of {@link CONTENT_FREE_MESSAGES}, and the code
+ * locations of its stack.
  *
  * @param {unknown} err
  * @returns {void}
@@ -343,9 +357,10 @@ const CONTENT_FREE_MESSAGES = [
 function logStoppedCycle(err) {
   const name = err instanceof Error ? err.name : typeof err;
   const message = err instanceof Error ? String(err.message) : '';
-  const shown = CONTENT_FREE_MESSAGES.some((shape) => shape.test(message))
-    ? `${name}: ${message}`
-    : `${name} (message withheld)`;
+  const shown =
+    err instanceof CycleStopError || CONTENT_FREE_MESSAGES.some((shape) => shape.test(message))
+      ? `${name}: ${message}`
+      : `${name} (message withheld)`;
   const frames =
     err instanceof Error && typeof err.stack === 'string'
       ? err.stack

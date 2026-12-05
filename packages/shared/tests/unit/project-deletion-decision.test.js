@@ -18,7 +18,7 @@
 import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { sync } from '../../sync-client.js';
+import { sync, CycleStopError } from '../../sync-client.js';
 import {
   createEmptySyncState,
   loadSyncState,
@@ -397,6 +397,12 @@ describe('a cycle that stops says why on the console', () => {
     assert.match(text, /\[Docent\] The sync stopped and changed nothing/);
     assert.match(text, /Error \(message withheld\)/);
     assert.doesNotMatch(text, /Secret/);
+  });
+
+  it('logs_the_fixed_message_of_a_stop_its_host_states_itself', async () => {
+    const text = await stoppedCycle(new CycleStopError('An open panel did not report its view'));
+    assert.match(text, /CycleStopError: An open panel did not report its view/);
+    assert.doesNotMatch(text, /withheld/);
   });
 });
 

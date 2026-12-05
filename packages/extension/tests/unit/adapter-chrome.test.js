@@ -121,6 +121,19 @@ describe('adapter.send()', () => {
     assert.equal(mockSendMessage.mock.calls.length, 1);
     assert.deepEqual(mockSendMessage.mock.calls[0].arguments[0], { type: 'GET_STATE' });
   });
+
+  // Regression: #947 — Chrome names no document in a side panel's sender, so
+  // a panel names itself in the messages that open a recording.
+  it('regression_947_names_the_panel_in_a_message_that_opens_a_recording_and_only_there', async () => {
+    mockSendMessage.mock.mockImplementation(async () => ({ ok: true }));
+    await adapter.send({ type: 'RECORDING_OPEN', project_id: 'p', recording_id: 'r' });
+    await adapter.send({ type: 'RECORDING_CREATE', project_id: 'p', name: 'n' });
+    await adapter.send({ type: 'PROJECTS_LIST' });
+    const [open, create, list] = mockSendMessage.mock.calls.map((call) => call.arguments[0]);
+    assert.match(open.panel_id, /^[0-9a-f-]{36}$/);
+    assert.equal(create.panel_id, open.panel_id, 'one id for the panel');
+    assert.deepEqual(list, { type: 'PROJECTS_LIST' });
+  });
 });
 
 describe('adapter.loadSettings()', () => {
@@ -594,15 +607,17 @@ describe('adapter.showPanelView()', () => {
       adapter.showPanelView(null);
       assert.equal(ports.length, 1, 'one port');
       assert.equal(ports[0].name, 'docent-panel');
+      const panel_id = ports[0].posted[0]?.panel_id;
+      assert.match(panel_id, /^[0-9a-f-]{36}$/, 'the view names the panel');
       assert.deepEqual(ports[0].posted, [
-        { type: 'PANEL_VIEW', recording_id: 'rec-1' },
-        { type: 'PANEL_VIEW', recording_id: null },
+        { type: 'PANEL_VIEW', recording_id: 'rec-1', panel_id },
+        { type: 'PANEL_VIEW', recording_id: null, panel_id },
       ]);
 
       adapter.showPanelView('rec-2');
       ports[0].drop();
       assert.equal(ports.length, 2, 'connected again');
-      assert.deepEqual(ports[1].posted, [{ type: 'PANEL_VIEW', recording_id: 'rec-2' }]);
+      assert.deepEqual(ports[1].posted, [{ type: 'PANEL_VIEW', recording_id: 'rec-2', panel_id }]);
     } finally {
       // Leave no port behind for the next case.
       globalThis.chrome.runtime.connect = () => {
@@ -628,7 +643,10 @@ describe('adapter.showPanelView()', () => {
 
       adapter.showPanelView('rec-2');
       assert.equal(ports.length, 6, 'the next view opens one again');
-      assert.deepEqual(ports.at(-1).posted, [{ type: 'PANEL_VIEW', recording_id: 'rec-2' }]);
+      assert.deepEqual(
+        ports.at(-1).posted.map(({ type, recording_id }) => ({ type, recording_id })),
+        [{ type: 'PANEL_VIEW', recording_id: 'rec-2' }],
+      );
     } finally {
       mock.timers.reset();
       globalThis.chrome.runtime.connect = () => {

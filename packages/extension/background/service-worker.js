@@ -71,7 +71,7 @@ import {
 // apart from origin. The shared cooldown-debounced scheduler
 // (sync-scheduler.js) owns coalescing/overlap/capture-drop.
 import { createSyncTrigger, BACKSTOP_INTERVAL_MS } from '../shared/sync-scheduler.js';
-import { sync } from '../shared/sync-client.js';
+import { sync, CycleStopError } from '../shared/sync-client.js';
 import { loadSyncState, saveSyncState, getSettings, setSettings } from '../shared/sync-store.js';
 import { acceptReview, declineReview, resolveConflict } from '../shared/conflict-resolution.js';
 import { buildResolvedState } from '../shared/sync-conflict-ui.js';
@@ -1295,11 +1295,11 @@ async function holdStep() {
     if (messagesInFlight > 0) {
       const idle = new Promise((resolve) => idleWaiters.push(resolve));
       if ((await Promise.race([idle, late])) === 'late') {
-        throw new Error('A panel message did not end');
+        throw new CycleStopError('A panel message did not end');
       }
     }
     if ((await Promise.race([panelViews.allReported(), late])) === 'late') {
-      throw new Error('An open panel did not report its view');
+      throw new CycleStopError('An open panel did not report its view');
     }
   } catch (err) {
     end();
@@ -1564,8 +1564,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     .then(
       () =>
         NOT_HELD_BY_THE_STEP.has(message.type)
-          ? handle(message, sender)
-          : outsideTheStep(() => handle(message, sender)),
+          ? handle(message)
+          : outsideTheStep(() => handle(message)),
       () => STATE_NOT_READ,
     )
     .then((response) => {
@@ -1587,7 +1587,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   return true;
 });
 
-async function handle(msg, sender) {
+async function handle(msg) {
   switch (msg.type) {
     // ── Projects ──────────────────────────────────────────────────────────────
 
@@ -1703,7 +1703,7 @@ async function handle(msg, sender) {
       await injectContentScript();
       await seedActiveFrames();
       await setRecording(true);
-      panelViews.opened(sender?.documentId, recording.recording_id);
+      panelViews.opened(msg.panel_id, recording.recording_id);
       return { ok: true, recording, project };
     }
 
@@ -1717,7 +1717,7 @@ async function handle(msg, sender) {
       await clearPending();
       await setRecording(false);
       await chrome.storage.local.set({ activeProjectId, activeRecordingId });
-      panelViews.opened(sender?.documentId, recording.recording_id);
+      panelViews.opened(msg.panel_id, recording.recording_id);
       return { ok: true, recording, activeSteps: resolveActiveSteps(recording) };
     }
 

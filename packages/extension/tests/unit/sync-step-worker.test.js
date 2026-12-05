@@ -5,10 +5,12 @@
  * The browser stops an idle worker and starts it again for the next event, so
  * each case may start the worker module afresh (`startWorker`) over the storage
  * the previous one left: the listeners the fresh module registers replace the
- * old ones, as a new worker's do. A side panel is a fake document that holds a
- * port to the worker and reports the recording its view shows (`openPanel`);
- * `chrome.runtime.getContexts` lists the panels open in the browser. The sync
- * server is a map in this file.
+ * old ones, as a new worker's do. A panel is a fake document, open as a side
+ * panel or in a tab, that holds a port to the worker and reports the recording
+ * its view shows (`openPanel`); `chrome.runtime.getContexts` lists the panels
+ * open in the browser. The contexts and senders are shaped as Chrome 153 gives
+ * them: a side panel's sender names no document, frame or tab. The sync server
+ * is a map in this file.
  *
  * Covered: a recording that holds pending actions is locked while it holds
  * them, shown or not; a recording a panel shows is locked at a step right after
@@ -16,8 +18,9 @@
  * view, or a panel message that does not end, halts the cycle within the
  * step's bound with nothing written, and the panels' messages are answered
  * again; a recording counts as shown from the answer that opened it until its
- * panel reports its view; a start keeps the backstop alarm it finds; and a
- * conflict resolved while a cycle is held stays resolved.
+ * panel reports its view; a start keeps the backstop alarm it finds; a
+ * conflict resolved while a cycle is held stays resolved; and side panels and
+ * panels in tabs are each found among the panels that reported.
  *
  * Uses the Node.js built-in test runner.
  */
@@ -58,8 +61,12 @@ let alarmListener = null;
 /** The alarms the browser holds, by name, kept across worker starts. */
 let alarms = new Map();
 let alarmCreates = [];
-/** The panels open in the browser: their document ids. */
+/**
+ * The panels open in the browser: their document ids, each with where it is
+ * open, `'side-panel'` or `'tab'`.
+ */
 let openDocuments = [];
+let panelKinds = new Map();
 let contextQueries = 0;
 /** A storage write that a case stalls: `{ key, release }`. */
 let stalledWrite = null;
@@ -82,11 +89,7 @@ globalThis.chrome = {
     sendMessage: async () => ({}),
     getContexts: async () => {
       contextQueries += 1;
-      return openDocuments.map((documentId) => ({
-        contextType: 'SIDE_PANEL',
-        documentId,
-        documentUrl: PANEL_URL,
-      }));
+      return openDocuments.map((documentId, i) => contextOf(documentId, i));
     },
   },
   action: { onClicked: { addListener() {} } },
@@ -194,27 +197,70 @@ async function startWorker() {
   await settle();
 }
 
-/** A panel message, from the panel document `documentId`. */
-function ask(message, documentId = 'panel-a') {
-  return new Promise((resolve) =>
-    messageListener(message, { documentId, url: PANEL_URL }, resolve),
-  );
+/**
+ * What Chrome lists for an open panel (`chrome.runtime.getContexts`), as Chrome
+ * 153 gives it: a side panel's context carries its document id but no tab or
+ * window.
+ */
+function contextOf(documentId, i) {
+  const common = {
+    contextId: `context-${documentId}`,
+    documentId,
+    documentOrigin: 'chrome-extension://test-id',
+    documentUrl: PANEL_URL,
+    frameId: 0,
+    incognito: false,
+  };
+  return panelKinds.get(documentId) === 'tab'
+    ? { ...common, contextType: 'TAB', tabId: 100 + i, windowId: 1 }
+    : { ...common, contextType: 'SIDE_PANEL', tabId: -1, windowId: -1 };
 }
 
 /**
- * A side panel open in the browser: it connects its port to the worker now
- * (`connect: false` leaves that to `reconnect`) and reports its view with
- * `show`.
+ * The sender Chrome gives a message or a port from a panel document, as Chrome
+ * 153 gives it: from a side panel only the extension's id, the url and the
+ * origin, with no document id, frame or tab; from a panel open in a tab also
+ * those.
  */
-function openPanel(documentId, { connect = true } = {}) {
+function senderOf(documentId) {
+  const common = { id: 'test-id', url: PANEL_URL, origin: 'chrome-extension://test-id' };
+  if (panelKinds.get(documentId) !== 'tab') return common;
+  return {
+    ...common,
+    frameId: 0,
+    documentId,
+    documentLifecycle: 'active',
+    tab: { id: 100, url: PANEL_URL, windowId: 1 },
+  };
+}
+
+/** The messages a panel sends with the id it gave itself (`panel_id`). */
+const NAMING_THE_PANEL = new Set(['RECORDING_OPEN', 'RECORDING_CREATE']);
+
+/**
+ * A panel message, from the panel document `documentId`, which also serves as
+ * the id the panel gave itself.
+ */
+function ask(message, documentId = 'panel-a') {
+  const sent = NAMING_THE_PANEL.has(message.type) ? { ...message, panel_id: documentId } : message;
+  return new Promise((resolve) => messageListener(sent, senderOf(documentId), resolve));
+}
+
+/**
+ * A panel open in the browser, as a side panel or (`in: 'tab'`) in a tab: it
+ * connects its port to the worker now (`connect: false` leaves that to
+ * `reconnect`) and reports its view with `show`.
+ */
+function openPanel(documentId, { connect = true, in: where = 'side-panel' } = {}) {
   if (!openDocuments.includes(documentId)) openDocuments.push(documentId);
+  panelKinds.set(documentId, where);
   let listeners = null;
   const panel = {
     reconnect() {
       listeners = { message: [], disconnect: [] };
       const port = {
         name: 'docent-panel',
-        sender: { documentId, url: PANEL_URL },
+        sender: senderOf(documentId),
         onMessage: { addListener: (fn) => listeners.message.push(fn) },
         onDisconnect: { addListener: (fn) => listeners.disconnect.push(fn) },
         postMessage() {},
@@ -223,7 +269,8 @@ function openPanel(documentId, { connect = true } = {}) {
       panel.port = port;
     },
     show(recording_id) {
-      for (const fn of listeners.message) fn({ type: 'PANEL_VIEW', recording_id }, panel.port);
+      for (const fn of listeners.message)
+        fn({ type: 'PANEL_VIEW', recording_id, panel_id: documentId }, panel.port);
     },
     close() {
       openDocuments = openDocuments.filter((d) => d !== documentId);
@@ -286,6 +333,7 @@ beforeEach(async () => {
   alarms = new Map();
   alarmCreates = [];
   openDocuments = [];
+  panelKinds = new Map();
   contextQueries = 0;
   stalledWrite = null;
   await startWorker();
@@ -397,6 +445,104 @@ describe('a step right after the worker starts', () => {
     assert.deepEqual(storageData[SYNC_STATE_KEY], before, 'the sync state is as it was');
     assert.equal(localName(ids), 'R');
     assert.ok(contextQueries > 0, 'the worker asked which panels are open');
+  });
+});
+
+describe('panels open as a side panel or in a tab', () => {
+  // Regression: #947 — with the extension's real side panel open, every sync
+  // halted: Chrome gives a side panel's port no document id, so the step never
+  // found the side panel among the panels that had reported their view.
+  it('regression_947_a_sync_runs_with_a_side_panel_that_reported_its_view', async () => {
+    const ids = await agreedRecording();
+    openPanel('side').show(ids.recording_id);
+    renameOnServer(ids);
+
+    const { result } = await ask({ type: 'SYNC_RUN' }, 'side');
+
+    assert.equal(result.halted, false);
+    assert.equal(localName(ids), 'R', 'the recording the side panel shows is kept');
+    assert.equal(reviewed(ids), false, 'and its change is not offered');
+  });
+
+  it('a sync runs with a side panel and a panel in a tab, each of which reported its view', async () => {
+    const ids = await agreedRecording();
+    openPanel('side').show(null);
+    openPanel('tab', { in: 'tab' }).show(ids.recording_id);
+    renameOnServer(ids);
+
+    const { result } = await ask({ type: 'SYNC_RUN' }, 'side');
+
+    assert.equal(result.halted, false);
+    assert.equal(reviewed(ids), false, 'the recording the tab shows is locked');
+  });
+
+  it('the step waits for a second side panel that has not reported, and halts at its bound', async () => {
+    await agreedRecording();
+    openPanel('side-1').show(null);
+    openPanel('side-2', { connect: false });
+    const before = structuredClone(storageData[SYNC_STATE_KEY]);
+    mock.timers.enable({ apis: ['setTimeout'] });
+
+    const logged = mock.method(console, 'error', () => {});
+    const run = ask({ type: 'SYNC_RUN' }, 'side-1');
+    await settle();
+    mock.timers.tick(STEP_BOUND_MS);
+    const { result } = await run;
+    logged.mock.restore();
+
+    assert.equal(result.halted, true);
+    assert.equal(result.haltReason, 'internal-error');
+    assert.deepEqual(storageData[SYNC_STATE_KEY], before, 'the sync state is as it was');
+    const text = logged.mock.calls.map((call) => call.arguments.join(' ')).join('\n');
+    assert.match(text, /An open panel did not report its view/, 'the console names the stop');
+  });
+
+  it('a recording one side panel opens stays shown when a side panel in another window reports its view', async () => {
+    const ids = await agreedRecording();
+    const opener = openPanel('side-1');
+    opener.show(null);
+    const other = openPanel('side-2');
+    other.show(null);
+    renameOnServer(ids);
+
+    await ask({ type: 'RECORDING_OPEN', ...ids }, 'side-1');
+    other.show(null);
+    assert.equal((await ask({ type: 'SYNC_RUN' }, 'side-2')).result.halted, false);
+    assert.equal(reviewed(ids), false, 'the recording side-1 just opened is locked');
+
+    opener.show(null);
+    assert.equal((await ask({ type: 'SYNC_RUN' }, 'side-2')).result.halted, false);
+    assert.ok(reviewed(ids), 'once side-1 says it left, the change is offered');
+  });
+
+  it('a side panel that reported does not stand for a panel in a tab that has not', async () => {
+    await agreedRecording();
+    openPanel('side').show(null);
+    openPanel('tab', { in: 'tab', connect: false });
+    mock.timers.enable({ apis: ['setTimeout'] });
+
+    const run = ask({ type: 'SYNC_RUN' }, 'side');
+    await settle();
+    mock.timers.tick(STEP_BOUND_MS);
+    const { result } = await run;
+
+    assert.equal(result.halted, true);
+    assert.equal(result.haltReason, 'internal-error');
+  });
+
+  it('a recording a side panel opens counts as shown until that side panel reports its view', async () => {
+    const ids = await agreedRecording();
+    const panel = openPanel('side');
+    panel.show(null);
+    renameOnServer(ids);
+
+    await ask({ type: 'RECORDING_OPEN', ...ids }, 'side');
+    assert.equal((await ask({ type: 'SYNC_RUN' }, 'side')).result.halted, false);
+    assert.equal(reviewed(ids), false, 'the recording just opened is locked');
+
+    panel.show(null);
+    assert.equal((await ask({ type: 'SYNC_RUN' }, 'side')).result.halted, false);
+    assert.ok(reviewed(ids), 'once the side panel says it left, the change is offered');
   });
 });
 

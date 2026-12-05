@@ -55,6 +55,11 @@ async function _readSecret(stored) {
 // recordings a sync locks (sync protocol SP-7). The panel's end is
 // `showPanelView`, the service worker's `watchPanelViews`.
 const PANEL_PORT = 'docent-panel';
+// The id this panel document gives itself, which its view reports and the
+// messages that open a recording carry (`panel_id`): Chrome names no document
+// in a side panel's sender, so the worker knows a panel by this id.
+const PANEL_ID = globalThis.crypto.randomUUID();
+const NAMING_THE_PANEL = new Set(['RECORDING_OPEN', 'RECORDING_CREATE']);
 // A port that drops within this time of opening counts as dropped at once:
 // opened again at most QUICK_DROPS_MAX times in a row, then at the next view.
 const QUICK_DROP_MS = 1000;
@@ -78,7 +83,8 @@ const chromeAdapter = {
    */
   send(message) {
     if (!panelView.port) chromeAdapter.showPanelView(panelView.recordingId);
-    return chrome.runtime.sendMessage(message);
+    const sent = NAMING_THE_PANEL.has(message?.type) ? { ...message, panel_id: PANEL_ID } : message;
+    return chrome.runtime.sendMessage(sent);
   },
 
   // ── Dispatch settings ─────────────────────────────────────────────────────
@@ -343,44 +349,60 @@ const chromeAdapter = {
         }
       });
     }
-    panelView.port.postMessage({ type: 'PANEL_VIEW', recording_id: recordingId });
+    panelView.port.postMessage({
+      type: 'PANEL_VIEW',
+      recording_id: recordingId,
+      panel_id: PANEL_ID,
+    });
   },
 
   /**
    * The service worker's end of the panels' ports (see showPanelView). Called
-   * once, by the worker. A panel is known by its document: its port's sender.
+   * once, by the worker. Each panel's view is kept by its port. A panel names
+   * itself by the id it gives itself (`panel_id`), which its view reports and
+   * the messages that open a recording carry: Chrome names the document in a
+   * sender only for a panel open in a tab, and a side panel's sender carries
+   * the extension's id, the url and the origin alone.
    *
    * - `shown()`: the recordings the open panels' views show now, with each
    *   recording a panel was just answered for opening (`opened`) until that
-   *   panel next reports its view or closes.
-   * - `opened(documentId, recordingId)`: the panel `documentId` was answered
-   *   for opening `recordingId`.
+   *   panel next reports its view or its port closes.
+   * - `opened(panelId, recordingId)`: the panel `panelId` was answered for
+   *   opening `recordingId`.
    * - `allReported()`: resolves once every panel the browser has open has
-   *   reported its view on its port.
+   *   reported its view on its port. A panel in a tab is matched to its port
+   *   by the document id Chrome names in both; the side panels, whose ports
+   *   name no document, are matched by number: the browser's side panels that
+   *   no port names are no more than the reported ports that name no
+   *   document. A port reports once its panel has, so an open panel that has
+   *   not reported is one more listed panel than there are reported ports to
+   *   match it, and the step waits for it.
    *
    * @returns {{
    *   shown: () => Set<string>,
-   *   opened: (documentId: string | undefined, recordingId: string) => void,
+   *   opened: (panelId: string | undefined, recordingId: string) => void,
    *   allReported: () => Promise<void>,
    * }}
    */
   watchPanelViews() {
-    const views = new Map(); // port → recording id or null, once reported
-    const justOpened = new Map(); // document id → recording id
+    const views = new Map(); // port → { panelId, recordingId }, once reported
+    const justOpened = new Map(); // panel id → recording id
     let changed = () => {};
     const change = () => changed();
-    const documentOf = (port) => port.sender?.documentId;
     chrome.runtime.onConnect.addListener((port) => {
       if (port.name !== PANEL_PORT) return;
       port.onMessage.addListener((message) => {
         if (message?.type !== 'PANEL_VIEW') return;
-        views.set(port, typeof message.recording_id === 'string' ? message.recording_id : null);
-        justOpened.delete(documentOf(port));
+        const panelId = message.panel_id;
+        const recordingId = typeof message.recording_id === 'string' ? message.recording_id : null;
+        views.set(port, { panelId, recordingId });
+        justOpened.delete(panelId);
         change();
       });
       port.onDisconnect.addListener(() => {
+        const view = views.get(port);
         views.delete(port);
-        justOpened.delete(documentOf(port));
+        if (view) justOpened.delete(view.panelId);
         change();
       });
     });
@@ -389,17 +411,26 @@ const chromeAdapter = {
       for (;;) {
         const next = new Promise((resolve) => (changed = resolve));
         const open = await chrome.runtime.getContexts({ contextTypes: ['SIDE_PANEL', 'TAB'] });
-        const reported = new Set([...views.keys()].map(documentOf));
+        const documents = [...views.keys()].map((port) => port.sender?.documentId);
+        const named = new Set(documents.filter(Boolean));
         const waiting = open.filter(
-          (c) => c.documentUrl?.startsWith(panelUrl) && !reported.has(c.documentId),
+          (c) => c.documentUrl?.startsWith(panelUrl) && !named.has(c.documentId),
         );
-        if (waiting.length === 0) return;
+        const sidePanelsReported = documents.filter((d) => !d).length;
+        const sidePanelsWaiting = waiting.filter((c) => c.contextType === 'SIDE_PANEL').length;
+        const othersWaiting = waiting.length - sidePanelsWaiting;
+        if (othersWaiting === 0 && sidePanelsWaiting <= sidePanelsReported) return;
         await next;
       }
     };
     return {
-      shown: () => new Set([...views.values(), ...justOpened.values()].filter(Boolean)),
-      opened: (documentId, recordingId) => justOpened.set(documentId, recordingId),
+      shown: () =>
+        new Set(
+          [...[...views.values()].map((view) => view.recordingId), ...justOpened.values()].filter(
+            Boolean,
+          ),
+        ),
+      opened: (panelId, recordingId) => justOpened.set(panelId, recordingId),
       allReported,
     };
   },
