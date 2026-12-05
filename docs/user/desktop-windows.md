@@ -50,7 +50,7 @@ Dispatch works exactly as in the extension: configure an endpoint in Settings, t
 
 ## Sync
 
-Sync keeps projects in step with a sync server. The desktop app shares the extension's controls, and Settings has the same fields. Configuring the server, testing the connection, Auto-sync, the reconciliation toggles, manual sync, attention badges, and resolving reviews and conflicts all work as the extension guide's [Sync section](extension.md#sync) describes.
+Sync keeps projects in step with a sync server. The desktop app shares the extension's controls, and Settings has the same fields. Configuring the server, testing the connection, Auto-sync, the reconciliation toggles, manual sync, what a sync does with deletions, attention badges, and resolving reviews and conflicts all work as the extension guide's [Sync section](extension.md#sync) describes.
 
 One behavior is desktop-specific. While Auto-sync is on, closing the window hides it to the system tray instead of quitting, so automatic syncs keep running in the background. The tray icon's menu has **Show Docent**, which brings the window back, and **Quit**, which exits the app. With Auto-sync off, closing the window quits the app normally.
 
