@@ -202,19 +202,25 @@ const arbSettings = fc.record({
   testedSettingsFingerprint: fc.oneof(fc.string(), fc.constant(null)),
 });
 
-// `sentVersions` maps a project id, then a recording id, to the digest of the
-// version this client last sent of a recording with no baseline entry.
-const arbSentVersions = fc.dictionary(arbId, fc.dictionary(arbId, arbId, { maxKeys: 3 }), {
-  maxKeys: 3,
-});
+// `sentVersions` maps a project id, then a unit (a recording id, or `project`
+// for the project's own name and metadata), to the digests of the versions
+// this client keeps of that unit (sync-protocol SP-10).
+const arbUnitKey = fc.oneof(arbId, fc.constant('project'));
+const arbSentVersions = fc.dictionary(
+  arbId,
+  fc.dictionary(arbUnitKey, fc.uniqueArray(arbId, { minLength: 1, maxLength: 3 }), {
+    maxKeys: 3,
+  }),
+  { maxKeys: 3 },
+);
 
 /**
  * An arbitrary, well-formed {@link SyncState}: a positive schema version plus all
  * seven keyed/recoverable parts populated: the four deferred-state maps
  * (baselines, snapshots, reviews, conflicts) plus the later additions
  * `dismissedIncoming` (declined incoming digests), `settings` (client-local
- * reconciliation-policy + Auto-Sync) and `sentVersions` (versions sent of
- * recordings with no baseline entry). `schema` ranges over a few positive
+ * reconciliation-policy + Auto-Sync) and `sentVersions` (the versions kept of
+ * each unit, SP-10). `schema` ranges over a few positive
  * versions to exercise forward-migration values, which `loadSyncState` must
  * preserve verbatim.
  */
@@ -317,7 +323,7 @@ describe('SyncState survives a save/load round-trip', () => {
         testedSettingsFingerprint: 'fp-1',
       },
       sentVersions: {
-        'proj-1': { 'rec-4': 'digest-sent-1' },
+        'proj-1': { 'rec-4': ['digest-sent-1'] },
       },
     };
 

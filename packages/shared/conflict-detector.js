@@ -57,7 +57,11 @@
  *                                    baseline: `deleted-local-clean`,
  *                                    `deleted-both`,
  *                                    `deleted-remote-review`,
- *                                    `conflict-delete-vs-change`
+ *                                    `conflict-delete-vs-change`; the
+ *                                    orchestrator reads the last for a
+ *                                    recording deleted here whose pulled
+ *                                    version this client sent as
+ *                                    `deleted-local-clean` (sync-protocol SP-10)
  *   4. `brand-new`                 — no local counterpart and no baseline; the
  *                                    orchestrator reads a recording this client
  *                                    sent a version of as a deletion here
@@ -66,12 +70,14 @@
  *   6. `changed-local-outgoing`    — incoming == baseline, local differs ⇒ a
  *                                    routine outgoing change to push, never a
  *                                    deferral
- *   7. `diverged`                  — both present and differing, both differ
- *                                    from the baseline, OR there is no baseline
- *                                    and local != incoming, which
- *                                    also covers the concurrent-push case where a
- *                                    second client overwrote the server copy from
- *                                    a common baseline
+ *   7. `diverged`                  — both present and differing, and either
+ *                                    both differ from the baseline (which covers
+ *                                    a second client overwriting the server copy
+ *                                    from a common baseline) or there is no
+ *                                    baseline. The orchestrator replaces this
+ *                                    result with `changed-local-outgoing`
+ *                                    where SP-10 attributes the change to
+ *                                    this side
  *
  * The local-counterpart change cases (steps 5–6) and `diverged` (step 7) are
  * exactly the cases in which the Unit is present on both sides; their order is
@@ -84,7 +90,7 @@
  */
 
 import { digestProject, digestRecording, digestProjectMetadata } from './sync-digest.js';
-import { getRecordingBaselineDigest } from './sync-baseline.js';
+import { getRecordingBaselineDigests } from './sync-baseline.js';
 
 /**
  * The pure decision table over a Unit's three content digests. Returns the one
@@ -160,11 +166,10 @@ export function classifyUnit(digestLocal, digestIncoming, digestBaseline, locked
     return 'changed-local-outgoing';
   }
 
-  // 7. Both sides present and differing, with both diverging from the baseline,
-  //    OR no baseline at all (local != incoming with no last-agreed state to
-  //    attribute the change to either side) ⇒ both sides moved / unknowable,
-  //    treated as divergence, including the concurrent-push
-  //    overwrite case.
+  // 7. Both sides present and differing, and either both diverge from the
+  //    baseline (including the concurrent-push overwrite case) or there is no
+  //    baseline. This function has no kept versions, so it reads no side as the
+  //    one that moved; the orchestrator applies SP-10's attribution to its result.
   return 'diverged';
 }
 
@@ -341,12 +346,13 @@ export function classifyProject(local, incoming, baseline, lockedRecordingIds) {
   // (b) Recording-level Units across the union of local, incoming, and agreed
   //     recording ids.
   const baselineProject = hasBaseline ? baseline.agreedState : null;
+  const baselineDigests = getRecordingBaselineDigests(baseline);
   for (const recording_id of collectRecordingIds(local, incoming, baselineProject)) {
     const localRec = findRecording(local, recording_id);
     const incomingRec = findRecording(incoming, recording_id);
     const dl = localRec ? digestRecording(localRec) : null;
     const di = incomingRec ? digestRecording(incomingRec) : null;
-    const db = getRecordingBaselineDigest(baseline, recording_id);
+    const db = baselineDigests.get(recording_id) ?? null;
 
     // A recording present only locally with no agreed state is local-new work:
     // nothing inbound to reconcile and no baseline indicating a deletion, so it

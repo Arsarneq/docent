@@ -189,7 +189,8 @@
  * object through the {@link SyncStore} adapter. Keeping every part in one shape
  * is what lets both platforms persist identically. All maps are keyed
  * by stable ids: `baselines`, `snapshots` and `sentVersions` by `project_id`
- * (`sentVersions` then by `recording_id`); `reviews`, `conflicts`, and
+ * (`sentVersions` then by `recording_id`, or by `'project'` for the project's
+ * own name and metadata); `reviews`, `conflicts`, and
  * `dismissedIncoming` by {@link UnitRef}. `reviews` and `conflicts` are
  * mutually exclusive for any given `unitRef`.
  *
@@ -207,7 +208,7 @@
  * @property {Object<UnitRef, ConflictItem>} conflicts - per-`unitRef` Conflict items
  * @property {Object<UnitRef, string>} dismissedIncoming - per-`unitRef` digest of the last declined incoming version, so the same incoming version is not re-offered as a Review
  * @property {ReconciliationSettings} settings - client-local reconciliation-policy and Auto-Sync settings; never transmitted to the server
- * @property {Object<string, Object<string, string>>} sentVersions - per-`project_id`, per-`recording_id` digest of the version this client last sent of a recording with no baseline entry, kept until the recording enters the baseline or a pull shows the server does not hold it; read only for a recording deleted here (sync-protocol SP-10)
+ * @property {Object<string, Object<string, string[]>>} sentVersions - per-`project_id`, per-unit digests of the versions this client keeps of each unit it sent at its version here other than its baseline entry, oldest first (sync-protocol SP-10)
  */
 
 // ─── Classification (Conflict_Detector output) ───────────────────────────────
@@ -235,9 +236,12 @@
  *   - `'diverged'`                  local and incoming differ and both differ from baseline, or differ with no baseline → Conflict
  *   - `'brand-new'`                 no local counterpart and no baseline counterpart → auto-add
  *
- * The orchestrator, not the detector, reads a `brand-new` recording this client
- * sent a version of as a deletion here: `deleted-local-clean`, or
- * `conflict-delete-vs-change` (sync-protocol SP-10).
+ * Where the pulled version is a kept version (sync-protocol SP-10), the
+ * orchestrator, not the detector, reads a `diverged` unit as
+ * `changed-local-outgoing`, and a recording deleted here that the
+ * detector reads as `brand-new` or `conflict-delete-vs-change` as
+ * `deleted-local-clean`; a `brand-new` recording deleted here with any other
+ * pulled version as `conflict-delete-vs-change`.
  *
  * @typedef {('already-converged'|'brand-new'|'changed-local-outgoing'|'changed-incoming'|'diverged'|'locked-skipped'|'deleted-local-clean'|'deleted-remote-review'|'deleted-both'|'conflict-delete-vs-change')} ClassKind
  */
