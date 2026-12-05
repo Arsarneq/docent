@@ -523,7 +523,7 @@ export function acceptReview(state, projects, unitRef, options = {}) {
   let adoptedProject;
   let nextProjects;
   // Whether this accept decides the project's own name and metadata alone:
-  // a review of those fields with a local project to adopt them into.
+  // a review of a change to them, with a local project to adopt them into.
   let fieldsAlone = false;
   try {
     if (!isDeletion) incomingCopy = deepCopy(item.incoming);
@@ -552,15 +552,15 @@ export function acceptReview(state, projects, unitRef, options = {}) {
       const index = currentProjects.findIndex(
         (project) => project && project.project_id === item.project_id,
       );
+      fieldsAlone = decidesProjectFieldsAlone(item) && index >= 0;
       if (isDeletion) {
         // Adopt the whole-project deletion: the project leaves the list, as a
         // deleted conflict side does (resolveConflict). A no-op when the
         // project is already absent locally.
         nextProjects = index >= 0 ? currentProjects.filter((_, i) => i !== index) : currentProjects;
-      } else if (index >= 0) {
+      } else if (fieldsAlone) {
         // A review of the project's own name and metadata adopts those fields
         // alone: every recording keeps its local version.
-        fieldsAlone = true;
         nextProjects = currentProjects.map((project, i) =>
           i === index ? withProjectFields(project, incomingCopy) : project,
         );
