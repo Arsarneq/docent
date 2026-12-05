@@ -490,3 +490,100 @@ describe('classifyChange: identity keys', () => {
     assert.equal(classifyChange(a, b).level, 'major');
   });
 });
+
+describe('classifyChange: a wording key is wording only where it is a keyword of a schema', () => {
+  const withMap = (map, name, schema) => {
+    const s = baseSchema();
+    s.$defs.project[map] = { [name]: schema };
+    return s;
+  };
+
+  it('a name in a schema map is a name: changing its schema is major', () => {
+    for (const map of ['patternProperties', 'definitions', 'dependentSchemas']) {
+      for (const name of ['title', 'description', 'version']) {
+        const { level, reasons } = classifyChange(
+          withMap(map, name, { type: 'string' }),
+          withMap(map, name, { type: 'number' }),
+        );
+        assert.equal(level, 'major', `${map}.${name}`);
+        assert.ok(!reasons.some(isWordingOnly), `${map}.${name}`);
+      }
+    }
+  });
+
+  it('a key in data is compared as a value: major, never wording', () => {
+    for (const keyword of ['default', 'examples', 'const']) {
+      for (const name of ['title', 'description', 'version']) {
+        const make = (v) => {
+          const s = baseSchema();
+          s.$defs.project.properties.metadata[keyword] =
+            keyword === 'examples' ? [{ [name]: v }] : { [name]: v };
+          return s;
+        };
+        const { level, reasons } = classifyChange(make('a'), make('b'));
+        assert.equal(level, 'major', `${keyword}.${name}`);
+        assert.ok(!reasons.some(isWordingOnly), `${keyword}.${name}`);
+      }
+    }
+  });
+
+  it('a title or description that is not a string on both sides is major', () => {
+    for (const key of ['title', 'description']) {
+      for (const [from, to] of [
+        [{ a: 1 }, { a: 2 }],
+        ['text', { a: 1 }],
+        [undefined, 7],
+        [3, undefined],
+      ]) {
+        const a = baseSchema();
+        const b = baseSchema();
+        if (from !== undefined) a.$defs.project[key] = from;
+        if (to !== undefined) b.$defs.project[key] = to;
+        const { level, reasons } = classifyChange(a, b);
+        assert.equal(level, 'major', `${key} ${JSON.stringify(from)} → ${JSON.stringify(to)}`);
+        assert.ok(!reasons.some(isWordingOnly));
+      }
+    }
+  });
+
+  it('a wording keyword of a schema inside items or a nested schema is still wording', () => {
+    const a = baseSchema();
+    const b = baseSchema();
+    a.$defs.project.properties.metadata.items = { type: 'string', title: 'A' };
+    b.$defs.project.properties.metadata.items = { type: 'string', title: 'B' };
+    const { level, reasons } = classifyChange(a, b);
+    assert.equal(level, 'patch');
+    assert.deepEqual(reasons.map(reasonPointer), [
+      '/$defs/project/properties/metadata/items/title',
+    ]);
+  });
+});
+
+describe('classifyChange: version is ignored at the root only', () => {
+  it('a changed version below the root is a change', () => {
+    const cases = {
+      'a keyword of a definition': (s, v) => {
+        s.$defs.project.version = v;
+      },
+      'a key in a default': (s, v) => {
+        s.$defs.project.properties.metadata.default = { version: v };
+      },
+      'a name in patternProperties': (s, v) => {
+        s.$defs.project.patternProperties = { version: { type: v } };
+      },
+    };
+    for (const [name, put] of Object.entries(cases)) {
+      const a = baseSchema();
+      const b = baseSchema();
+      put(a, name.includes('pattern') ? 'string' : 1);
+      put(b, name.includes('pattern') ? 'number' : 2);
+      assert.notEqual(classifyChange(a, b).level, 'none', name);
+    }
+  });
+
+  it('a changed root version stays none', () => {
+    const b = baseSchema();
+    b.version = '9.9.9';
+    assert.equal(classifyChange(baseSchema(), b).level, 'none');
+  });
+});

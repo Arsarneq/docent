@@ -91,6 +91,12 @@ function copyTree({ entries, change = 'none' }) {
     else if (change === 'title') {
       const key = Object.keys(step).find((k) => step[k].type === 'string');
       step[key].title = 'Probe title';
+    } else if (change === 'nested-version') {
+      // released with the probe at version 1, then changed to 2
+      step.version_probe = { type: 'string', default: { version: 1 } };
+      writeJson(dir, SHARED, shared);
+      runScript(dir, ['scripts/build-schemas.js']);
+      step.version_probe.default.version = 2;
     } else if (change === 'schema') {
       shared.$schema = 'https://example.invalid/probe';
     } else if (change === 'id') {
@@ -168,7 +174,7 @@ describe('a release run leaves the guard green for a change the classifier once 
     }
   };
 
-  for (const change of ['title', 'schema', 'id']) {
+  for (const change of ['title', 'schema', 'id', 'nested-version']) {
     it(`a changed ${change} under a plain whole-schema entry: after the release run the guard is green`, () => {
       const dir = copyTree({ entries: [entry('extension'), entry('desktop-windows')], change });
       runScript(dir, ['scripts/auto-version-schemas.js']);
