@@ -118,6 +118,7 @@ export async function launchApp({ logPath } = {}) {
     return {
       panel,
       logPath,
+      appData,
       async close() {
         await browser.close().catch(() => {});
         killTree(child.pid);
@@ -262,6 +263,26 @@ export async function readJsonWhenWritten(path, timeoutMs = 15_000) {
  * own save dialog, and returns the written document. The dialog is the app's
  * window, which the app does not record.
  */
+/**
+ * Imports `file` through the panel's Import button: types its path into the
+ * app's own open dialog, as a person picking it.
+ */
+export async function importProject(app, file) {
+  await app.panel.click('#btn-import-project');
+  bringToFront(APP_PROCESS, { dialog: true });
+  sendInput([{ window: { process: `${APP_PROCESS}.exe` } }, { chars: file }, { key: 'enter' }]);
+}
+
+/**
+ * The names of the projects the app has saved in its data folder, or none
+ * where it has saved nothing.
+ */
+export function savedProjectNames(app) {
+  const file = join(app.appData, 'com.docent.desktop', 'session.json');
+  if (!existsSync(file)) return [];
+  return (JSON.parse(readFileSync(file, 'utf8')).projects ?? []).map((p) => p.name);
+}
+
 export async function exportProject(app, file) {
   await app.panel.click('#btn-export-project');
   bringToFront(APP_PROCESS, { dialog: true });

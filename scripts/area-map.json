@@ -999,8 +999,8 @@
       "governed-by": ["docs/test/e2e.md", "docs/test/strategy/coverage.md"]
     },
     {
-      "path": "packages/extension/tests/e2e/helpers/{coverage-launch,deadline-poll,devtools-port,mcp-stdio,reference-server,reference-server-launcher}.js",
-      "reason": "The harness mechanics: the debug-port browser launch, bounded polling, the devtools port discovery, the reference server launch and its starter, and the stdio client for the Reference MCP Server, which the end-to-end suite doc states.",
+      "path": "packages/extension/tests/e2e/helpers/{coverage-launch,deadline-poll,devtools-port,extension-at-version,mcp-stdio,reference-server,reference-server-launcher}.js",
+      "reason": "The harness mechanics: the debug-port browser launch, bounded polling, the devtools port discovery, the reference server launch and its starter, a copy of the extension at another schema version, and the stdio client for the Reference MCP Server, which the end-to-end suite doc states.",
       "governed-by": ["docs/test/e2e.md"]
     },
     {
