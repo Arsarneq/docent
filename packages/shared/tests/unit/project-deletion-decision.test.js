@@ -155,9 +155,9 @@ async function agreedHost() {
 const ids = (projects) => projects.map((p) => (p === null ? null : p.project_id));
 
 describe('accepting the server deletion of a project (SP-16)', () => {
-  // Regression: #947 — accepting the review put null in the project's place.
+  // Regression: #948 — accepting the review put null in the project's place.
   // The host kept that null, and every later cycle stopped on it.
-  it('regression_947_a_project_deletion_held_by_its_open_recording_then_accepted_leaves_the_projects_only', async () => {
+  it('regression_948_a_project_deletion_held_by_its_open_recording_then_accepted_leaves_the_projects_only', async () => {
     const { host, store } = await agreedHost();
     kept.delete(P_ID);
 

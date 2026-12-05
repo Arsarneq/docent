@@ -350,9 +350,9 @@ describe('the sync-state store over the session state', () => {
 // ─── A session file with null in a project's place ────────────────────────────
 
 describe('a session file holding null where a project was removed', () => {
-  // Regression: #947 — accepting the server's deletion of a project saved null
+  // Regression: #948 — accepting the server's deletion of a project saved null
   // in its place, and the panel and every later sync stopped on it.
-  it('regression_947_loads_the_projects_alone', async () => {
+  it('regression_948_loads_the_projects_alone', async () => {
     const P = {
       project_id: 'p',
       name: 'P',

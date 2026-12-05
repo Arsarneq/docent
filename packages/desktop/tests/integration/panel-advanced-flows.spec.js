@@ -1009,11 +1009,11 @@ test.describe('Desktop Panel — A project deleted here comes back from the serv
   });
 });
 
-// Regression: #947 — accepting the server's deletion of a project saved null in
+// Regression: #948 — accepting the server's deletion of a project saved null in
 // its place: the review stayed on screen, the project stayed in the list, its
 // deletion here did nothing, and every later sync stopped.
 test.describe('Desktop Panel — A project the server deleted, held by its open recording', () => {
-  test('regression_947_its_deletion_accepted_after_the_recording_is_left_removes_it_and_syncs_go_on', async ({
+  test('regression_948_its_deletion_accepted_after_the_recording_is_left_removes_it_and_syncs_go_on', async ({
     page,
   }) => {
     const syncServer = await syncedProject(page, []);

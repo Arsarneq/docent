@@ -640,9 +640,9 @@ describe('the recordings a sync locks', () => {
     }
   });
 
-  // Regression: #947 — accepting the server's deletion of a project put null
+  // Regression: #948 — accepting the server's deletion of a project put null
   // in its place in the worker's projects, and every later cycle stopped on it.
-  it('regression_947_a_project_deletion_held_by_a_shown_recording_then_accepted_leaves_the_projects_only', async () => {
+  it('regression_948_a_project_deletion_held_by_a_shown_recording_then_accepted_leaves_the_projects_only', async () => {
     try {
       const ids = await agreedRecording('Doomed');
       const kept = await agreedRecording('Kept');

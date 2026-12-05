@@ -67,7 +67,7 @@ function fakeChrome(storage, read, onMessage) {
   };
 }
 
-// Regression: #947 — with null stored in a removed project's place, the
+// Regression: #948 — with null stored in a removed project's place, the
 // projects list, a project's deletion and every sync stopped on it.
 describe('SERVICE WORKER: a stored list holding null where a project was', () => {
   const first = createProject('First');
@@ -96,7 +96,7 @@ describe('SERVICE WORKER: a stored list holding null where a project was', () =>
     deleted = await send({ type: 'PROJECT_DELETE', project_id: first.project_id });
   });
 
-  it('regression_947_lists_the_stored_projects_alone', () => {
+  it('regression_948_lists_the_stored_projects_alone', () => {
     assert.equal(listed.ok, true);
     assert.deepEqual(
       listed.projects.map((p) => p.project_id),
@@ -104,7 +104,7 @@ describe('SERVICE WORKER: a stored list holding null where a project was', () =>
     );
   });
 
-  it('regression_947_deletes_a_project_from_such_a_list', () => {
+  it('regression_948_deletes_a_project_from_such_a_list', () => {
     assert.equal(deleted.ok, true);
     assert.deepEqual(
       workerStorage.projects.map((p) => p?.project_id ?? null),
