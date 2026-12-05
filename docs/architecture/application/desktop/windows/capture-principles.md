@@ -512,8 +512,9 @@ completing one. The test is the system's own: the press lands in the same
 window as the press of the left click before it, within the system's
 double-click time after that press and inside the system's double-click
 rectangle around it. A press that completes a double-click starts no new pair,
-and a right or middle press, a drag, or a left release in the scope after a
-press outside it, between two left clicks breaks the pair. The mark changes no action: a double-click is recorded as its two
+and a right or middle press, a drag, a left release outside the scope, or a
+left release in the scope after a press outside it, between two left clicks
+breaks the pair. The mark changes no action: a double-click is recorded as its two
 `click` actions
 ([docent#236](https://github.com/Arsarneq/docent/issues/236)). The file-dialog
 proxy reads it (DCP-6, DCP-13). A middle-button press's `click` is marked as
