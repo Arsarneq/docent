@@ -849,7 +849,7 @@ async function handleImportData(exportData) {
 
 function renderProjectDetail() {
   projectTitle.textContent = activeProject.name;
-  projectTitle.title = 'Click to rename';
+  projectTitle.title = 'Click or press Enter to rename';
   projectTitle.style.cursor = 'pointer';
   recordingList.innerHTML = '';
 
@@ -1090,7 +1090,7 @@ function enterRecordingView() {
   // recording being entered.
   discardRerecord();
   recordingTitle.textContent = activeRecording.name;
-  recordingTitle.title = 'Click to rename';
+  recordingTitle.title = 'Click or press Enter to rename';
   recordingTitle.style.cursor = 'pointer';
   narrationInput.value = '';
   clearLiveActionList();
@@ -1564,6 +1564,7 @@ async function persistReorder(orderedIds = currentStepOrder()) {
   activeSteps = resolveActiveSteps(activeRecording);
   await saveState();
   renderStepList();
+  return true;
 }
 
 function currentStepOrder() {
@@ -1576,7 +1577,7 @@ async function moveStepByKey(logicalId, direction) {
   const ids = currentStepOrder();
   const next = movedOrder(ids, logicalId, direction);
   if (!next) return;
-  await persistReorder(next);
+  if (!(await persistReorder(next))) return;
   const place = next.indexOf(logicalId) + 1;
   document.getElementById('step-reorder-status').textContent = movedStatusText(
     ids.indexOf(logicalId) + 1,

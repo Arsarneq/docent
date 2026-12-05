@@ -573,7 +573,7 @@ newProjectName.addEventListener('keydown', (e) => {
 
 function renderProjectDetail() {
   projectTitle.textContent = activeProject.name;
-  projectTitle.title = 'Click to rename';
+  projectTitle.title = 'Click or press Enter to rename';
   projectTitle.style.cursor = 'pointer';
   recordingList.innerHTML = '';
 
@@ -856,7 +856,7 @@ function enterRecordingView() {
   // A re-record belongs to the recording it was started in (#666).
   endRerecord();
   recordingTitle.textContent = activeRecording.name;
-  recordingTitle.title = 'Click to rename';
+  recordingTitle.title = 'Click or press Enter to rename';
   recordingTitle.style.cursor = 'pointer';
   // Read actual pendingCount via adapter rather than assuming 0
   adapter.getPendingCount().then((count) => {
@@ -1339,6 +1339,7 @@ async function persistReorder(orderedIds = currentStepOrder()) {
   // On a failure the list goes back to the order the steps still have.
   renderStepList();
   if (!response?.ok) alertFailed('Reorder', response);
+  return Boolean(response?.ok);
 }
 
 function currentStepOrder() {
@@ -1351,7 +1352,7 @@ async function moveStepByKey(logicalId, direction) {
   const ids = currentStepOrder();
   const next = movedOrder(ids, logicalId, direction);
   if (!next) return;
-  await persistReorder(next);
+  if (!(await persistReorder(next))) return;
   const place = next.indexOf(logicalId) + 1;
   document.getElementById('step-reorder-status').textContent = movedStatusText(
     ids.indexOf(logicalId) + 1,
