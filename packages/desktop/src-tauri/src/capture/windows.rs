@@ -6454,6 +6454,39 @@ mod tests {
         assert!(!is_password_value(Some(&empty)));
     }
 
+    // -- the text a value-change event carried (DCP-18) ---------------------
+
+    /// An event that carried no value (`VT_EMPTY`, as a classic edit field's
+    /// does) leaves nothing, so the field is read; an empty text is the
+    /// empty value, which is a value.
+    #[test]
+    fn an_event_with_no_value_leaves_nothing_and_an_empty_text_is_the_empty_value() {
+        use crate::capture::value_listener::{carried_of, Carried};
+        let kept = |value: &Variant| {
+            carried_of(
+                true,
+                || false,
+                || unsafe { super::carried_text(value.as_raw()) },
+            )
+        };
+
+        // SAFETY: a zeroed VARIANT is VT_EMPTY and owns nothing to clear.
+        let empty = unsafe { Variant::from_raw(VARIANT::default()) };
+        assert_eq!(empty.vt(), VT_EMPTY);
+        assert_eq!(unsafe { super::carried_text(empty.as_raw()) }, None);
+        assert_eq!(kept(&empty), None);
+
+        let no_text = Variant::from(BSTR::from(""));
+        assert_eq!(
+            unsafe { super::carried_text(no_text.as_raw()) },
+            Some(String::new())
+        );
+        assert_eq!(kept(&no_text), Some(Carried::Value(String::new())));
+
+        let text = Variant::from(BSTR::from("ab"));
+        assert_eq!(kept(&text), Some(Carried::Value("ab".to_string())));
+    }
+
     #[test]
     fn is_password_value_reads_an_answer_of_another_type_as_a_password() {
         assert!(is_password_value(Some(&Variant::from(0i32))));
