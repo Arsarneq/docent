@@ -70,10 +70,10 @@
  *                                    both differ from the baseline (which covers
  *                                    a second client overwriting the server copy
  *                                    from a common baseline) or there is no
- *                                    baseline. For a recording with no baseline,
- *                                    the orchestrator replaces this result with
- *                                    `changed-local-outgoing` where SP-10
- *                                    attributes the change to this side
+ *                                    baseline. For a unit with no baseline
+ *                                    entry, the orchestrator replaces this
+ *                                    result with `changed-local-outgoing` where
+ *                                    SP-10 attributes the change to this side
  *
  * The local-counterpart change cases (steps 5–6) and `diverged` (step 7) are
  * exactly the cases in which the Unit is present on both sides; their order is

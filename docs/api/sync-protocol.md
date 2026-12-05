@@ -631,7 +631,7 @@ Key rules (the headline guarantees; the clauses below state further ones):
   - a deletion of the project on one side is a delete-vs-change conflict (SP-11): the project counts as changed, and it is in the baseline through its recording's entry.
 
 A unit with no baseline entry is a recording with none, or a project's own name
-and metadata while that unit keeps no baseline (above). For such a unit, this
+and metadata while they hold no agreement. For such a unit, this
 client keeps the versions it sends at its version here, at most two: the oldest
 and the newest. Keeping a third drops the one between them. It keeps them until
 the unit enters the baseline or a pull shows that the server does not hold it,

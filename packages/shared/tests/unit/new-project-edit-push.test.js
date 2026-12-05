@@ -257,6 +257,24 @@ describe('a project new here, renamed before a pull confirmed its push', () => {
     assert.deepEqual(third.result.conflicts, [PROJECT_ID], 'deleted there, not agreed here');
     assert.equal(store.getState().sentVersions[PROJECT_ID], undefined, 'nothing is kept');
   });
+
+  it("keeps the versions of a recording whose id is its project's id apart from the project's own", async () => {
+    installEmptyServer();
+    const store = makeStore();
+    const project = structuredClone(PROJECT);
+    project.recordings[0].recording_id = PROJECT_ID;
+    let projects = (await cycle([project], store)).projects;
+
+    for (const name of ['Second', 'Third']) {
+      const local = renamed(projects, `${name} name`);
+      local[0].recordings[0].name = `${name} recording`;
+      const result = await cycle(local, store);
+      assert.deepEqual(result.result.conflicts, [], `${name}: no conflict on either unit`);
+      projects = result.projects;
+    }
+    assert.equal(nameOnServer(), 'Third name');
+    assert.equal(kept.get(PROJECT_ID).recordings[0].name, 'Third recording');
+  });
 });
 
 describe('a project with no baseline whose pulled own fields this client did not send', () => {
@@ -326,8 +344,9 @@ describe('a project with no baseline whose pulled own fields this client did not
     installEmptyServer();
     const store = makeStore();
     const first = await cycle([structuredClone(PROJECT)], store);
+    // The state an earlier client leaves: the recording's kept versions only.
     const older = structuredClone(store.getState());
-    delete older.sentVersions;
+    delete older.sentVersions[PROJECT_ID].project;
     await store.save(older);
 
     const second = await cycle(renamed(first.projects, 'Renamed here'), store);
@@ -346,5 +365,17 @@ describe('a project with no baseline whose pulled own fields this client did not
       'the server keeps it, and the sync adds it back here',
     );
     assert.deepEqual(next.result.conflicts, []);
+  });
+
+  it('is a delete-vs-change conflict when deleted here after one of its recordings was agreed', async () => {
+    installEmptyServer();
+    const store = makeStore();
+    const first = await cycle([structuredClone(PROJECT)], store);
+    addRecordingOnServer(ADDED_ID, '01900000-0000-7000-8000-00000000001b');
+    await cycle(first.projects, store);
+
+    const next = await cycle([], store);
+    assert.deepEqual(next.result.conflicts, [PROJECT_ID], 'the project counts as changed there');
+    assert.deepEqual(next.projects, [], 'it stays deleted here while the conflict waits');
   });
 });
