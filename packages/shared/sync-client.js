@@ -1226,8 +1226,7 @@ function kindFromSentVersions(state, classification) {
  *                               confirmed-agreed state: the whole project's
  *                               when it is equal on both sides, or one
  *                               recording's own entry when only that recording
- *                               is, unless its review or conflict is stored;
- *                               local is kept (it is content-identical to
+ *                               is; local is kept (it is content-identical to
  *                               incoming).
  *   - `brand-new`             — auto-add the Unit (a project appended whole, a
  *                               recording appended as a new sibling) and record
@@ -1440,12 +1439,12 @@ function applyAutomaticOutcomes(
             // Project-level agreement (both sides fully equal). Advance/repair
             // the baseline to the confirmed-agreed state.
             advanceBaseline(state, project_id, projectProjection(incoming ?? local));
-          } else if (!state.reviews?.[unitRef] && !state.conflicts?.[unitRef]) {
+          } else {
             // One recording equal on both sides in a project that differs
             // elsewhere: record the agreement on that recording alone, its
-            // siblings' entries untouched (SP-10). A recording whose review or
-            // conflict is stored keeps its entry: the person's decision on it
-            // advances it. Its kept versions settle below, against this entry.
+            // siblings' entries untouched (SP-10), as the whole project's is
+            // recorded, a stored review or conflict left in place. Its kept
+            // versions settle below, against this entry.
             const agreedRecording = findRecordingById(incoming, recording_id);
             if (agreedRecording) {
               recordRecordingInBaseline(state, project_id, recordingProjection(agreedRecording));

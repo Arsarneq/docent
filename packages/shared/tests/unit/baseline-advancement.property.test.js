@@ -1288,24 +1288,18 @@ describe('a recording equal on both sides while another unit of its project diff
     assert.equal(entry(store, R2), digestRecording(sib0));
   });
 
-  it('leaves the entry of a locked recording as it was', async () => {
-    const store = agreedThenEdited();
+  it('leaves the entry of a locked recording as it was, also one holding actions not yet committed', async () => {
+    const locked = agreedThenEdited();
+    await cycle(locked, projOf(ID, [v1, sib0]), projOf(ID, [v1, sib1]), [R]);
+    assert.equal(entry(locked, R), digestRecording(v0), 'locked');
 
-    await cycle(store, projOf(ID, [v1, sib0]), projOf(ID, [v1, sib1]), [R]);
-
-    assert.equal(entry(store, R), digestRecording(v0));
+    const held = agreedThenEdited();
+    const { result } = await cycle(held, projOf(ID, [v1, sib0]), projOf(ID, [v1, sib1]), [R], [R]);
+    assert.equal(result.halted, false, 'the held recording is locked, so the cycle runs');
+    assert.equal(entry(held, R), digestRecording(v0), 'held');
   });
 
-  it('leaves the entry of a recording holding actions not yet committed as it was', async () => {
-    const store = agreedThenEdited();
-
-    const { result } = await cycle(store, projOf(ID, [v1, sib0]), projOf(ID, [v1, sib1]), [R], [R]);
-
-    assert.equal(result.halted, false, 'the recording is held, so the cycle runs');
-    assert.equal(entry(store, R), digestRecording(v0));
-  });
-
-  it('leaves the entry, and the item, of a recording whose review or conflict is stored', async () => {
+  it('advances the entry, and keeps the item, of a recording whose review or conflict is stored', async () => {
     for (const store_ of ['review', 'conflict']) {
       const seed = createEmptySyncState();
       advanceBaseline(seed, ID, projOf(ID, [v0, sib0]), FIXED_NOW);
@@ -1315,7 +1309,8 @@ describe('a recording equal on both sides while another unit of its project diff
 
       await cycle(store, projOf(ID, [v1, sib0]), projOf(ID, [v1, sib1]));
 
-      assert.equal(entry(store, R), digestRecording(v0), `${store_}: the entry stays`);
+      assert.equal(entry(store, R), digestRecording(v1), `${store_}: the entry advances`);
+      assert.equal(entry(store, R2), digestRecording(sib0), `${store_}: the sibling's stays`);
       assert.equal(getItem(store.getState(), `${ID}:${R}`)?.kind, store_, `${store_}: kept`);
     }
   });
