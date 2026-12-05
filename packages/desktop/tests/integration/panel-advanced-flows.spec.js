@@ -815,6 +815,287 @@ test.describe('Desktop Panel — Work done while a sync runs is kept', () => {
   });
 });
 
+/** The names of the recordings of `project`, as saved here and as the sync server holds it. */
+async function recordingNames(page, project) {
+  return page.evaluate((name) => {
+    const saved = JSON.parse(window.__TAURI__._getSavedState());
+    const here = saved.projects.find((p) => p.name === name);
+    const there = [...window.__syncServer.stored.values()].find((p) => p.project.name === name);
+    return {
+      here: here ? here.recordings.map((r) => r.name) : null,
+      server: there ? there.recordings.map((r) => r.name) : null,
+    };
+  }, project);
+}
+
+/**
+ * Project P with R (one step) and Spare (no step), both synced with a
+ * baseline, and project Q made here and not yet synced, so the next sync has
+ * a push to hold. Ends on the projects list.
+ */
+async function syncedSpare(page) {
+  const syncServer = await syncedProject(page, []);
+  await openFromList(page, 'P');
+  await newRecording(page, 'Spare');
+  await page.click('#btn-toggle-recording');
+  await expect(page.locator('#recording-badge')).not.toContainText('Recording');
+  await page.click('#bc-projects');
+  await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 5000 });
+  await syncServer.sync(); // pushes Spare
+  await syncServer.sync(); // pulls it back: agreed, so a baseline
+  await createProject(page, 'Q');
+  await page.click('#bc-projects');
+  await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 5000 });
+  return syncServer;
+}
+
+/** Open P and delete its recording `name`, answering the confirmation with OK. */
+async function deleteRecordingOf(page, name) {
+  await page
+    .locator('#project-list li')
+    .filter({ has: page.getByText('P', { exact: true }) })
+    .locator('[data-action="open"]')
+    .click();
+  await page.waitForSelector('#view-project:not(.hidden)', { timeout: 5000 });
+  await page
+    .locator('#recording-list li', { hasText: name })
+    .locator('[data-action="delete"]')
+    .click();
+  await expect(page.locator('#recording-list li', { hasText: name })).toHaveCount(0);
+}
+
+// A recording deleted while a sync runs stays deleted: deleted while the pull
+// runs, the cycle's reconcile step reads the deletion and its push sends it;
+// deleted while the push runs, it stays here, out of that push, and the next
+// cycle reconciles it as local work and sends it (sync protocol SP-6, SP-10).
+test.describe('Desktop Panel — A recording deleted while a sync runs', () => {
+  test('a_synced_recording_deleted_while_the_push_is_held_stays_deleted', async ({ page }) => {
+    const syncServer = await syncedSpare(page);
+    await syncServer.syncWhile(() => deleteRecordingOf(page, 'Spare'), 'push');
+
+    expect((await recordingNames(page, 'P')).here).toEqual(['R']);
+    await page.click('#bc-projects');
+    await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 5000 });
+    await syncServer.sync();
+    expect(await recordingNames(page, 'P')).toEqual({ here: ['R'], server: ['R'] });
+    await syncServer.sync();
+    expect(await recordingNames(page, 'P')).toEqual({ here: ['R'], server: ['R'] });
+  });
+
+  // The push held is the one that first sends the recording: the version it
+  // sends is kept (SP-10), so the next cycle reads the server's copy as a
+  // deletion still to propagate, not as a recording new on the server.
+  test('a_recording_deleted_while_the_push_that_first_sends_it_is_held_stays_deleted', async ({
+    page,
+  }) => {
+    const syncServer = await syncedProject(page, []);
+    await openFromList(page, 'P');
+    await newRecording(page, 'Spare');
+    await page.click('#btn-toggle-recording');
+    await expect(page.locator('#recording-badge')).not.toContainText('Recording');
+    await page.click('#bc-projects');
+    await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 5000 });
+    await syncServer.syncWhile(() => deleteRecordingOf(page, 'Spare'), 'push');
+
+    expect(await recordingNames(page, 'P')).toEqual({ here: ['R'], server: ['R', 'Spare'] });
+    await page.click('#bc-projects');
+    await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 5000 });
+    await syncServer.sync();
+    expect(await recordingNames(page, 'P')).toEqual({ here: ['R'], server: ['R'] });
+    await syncServer.sync();
+    expect(await recordingNames(page, 'P')).toEqual({ here: ['R'], server: ['R'] });
+  });
+
+  // The app's confirmation does not stop the page, so the cycle can end while
+  // it is up: answered after the end, the deletion is local work for the next.
+  test('a_deletion_asked_while_the_push_runs_and_confirmed_after_it_ends_stays', async ({
+    page,
+  }) => {
+    const syncServer = await syncedSpare(page);
+    await page.evaluate(() => {
+      const ask = window.confirm;
+      window.confirm = (message) => {
+        if (!/^Delete recording/.test(message)) return ask(message);
+        window.confirm = ask;
+        return new Promise((resolve) => (window.__answer = resolve));
+      };
+    });
+    await syncServer.syncWhile(async () => {
+      await page
+        .locator('#project-list li')
+        .filter({ has: page.getByText('P', { exact: true }) })
+        .locator('[data-action="open"]')
+        .click();
+      await page.waitForSelector('#view-project:not(.hidden)', { timeout: 5000 });
+      await page
+        .locator('#recording-list li', { hasText: 'Spare' })
+        .locator('[data-action="delete"]')
+        .click();
+      await page.waitForFunction(() => window.__answer);
+    }, 'push');
+    await page.evaluate(() => window.__answer(true));
+    await expect(page.locator('#recording-list li', { hasText: 'Spare' })).toHaveCount(0);
+
+    await page.click('#bc-projects');
+    await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 5000 });
+    await syncServer.sync();
+    expect(await recordingNames(page, 'P')).toEqual({ here: ['R'], server: ['R'] });
+    await syncServer.sync();
+    expect(await recordingNames(page, 'P')).toEqual({ here: ['R'], server: ['R'] });
+  });
+
+  test('a_synced_recording_deleted_while_the_pull_is_held_stays_deleted', async ({ page }) => {
+    const syncServer = await syncedSpare(page);
+    await syncServer.syncWhile(() => deleteRecordingOf(page, 'Spare'));
+
+    expect(await recordingNames(page, 'P')).toEqual({ here: ['R'], server: ['R'] });
+    await page.click('#bc-projects');
+    await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 5000 });
+    await syncServer.sync();
+    expect(await recordingNames(page, 'P')).toEqual({ here: ['R'], server: ['R'] });
+  });
+});
+
+/** Delete project `name` from the projects list, answering the confirmation with OK. */
+async function deleteProjectFromList(page, name) {
+  await page
+    .locator('#project-list li')
+    .filter({ has: page.getByText(name, { exact: true }) })
+    .locator('[data-action="delete"]')
+    .click();
+  await expect(
+    page.locator('#project-list li').filter({ has: page.getByText(name, { exact: true }) }),
+  ).toHaveCount(0);
+}
+
+/** The names of the projects saved here. */
+async function projectNames(page) {
+  const saved = await page.evaluate(() => JSON.parse(window.__TAURI__._getSavedState()));
+  return saved.projects.map((p) => p.name).sort();
+}
+
+// A project deleted here stays on the server, as no request removes one there
+// (sync protocol SP-13). The first cycle that reads the deletion settles it and
+// leaves the project out here; the server keeps its copy, which the cycle after
+// adds back as a project new there (SP-9). That holds whether the project was
+// deleted between syncs or while one ran: a deletion made while a push runs is
+// read by the next cycle only.
+test.describe('Desktop Panel — A project deleted here comes back from the server', () => {
+  test('a_project_deleted_between_syncs_is_gone_after_the_next_and_back_after_the_one_after', async ({
+    page,
+  }) => {
+    const syncServer = await syncedSpare(page);
+    await syncServer.sync(); // sends Q
+    page.once('dialog', (dialog) => dialog.accept());
+    await deleteProjectFromList(page, 'P');
+
+    await syncServer.sync();
+    expect(await projectNames(page)).toEqual(['Q']);
+    await syncServer.sync();
+    expect(await projectNames(page)).toEqual(['P', 'Q']);
+  });
+
+  test('a_project_deleted_while_the_push_is_held_is_gone_after_the_next_and_back_after_the_one_after', async ({
+    page,
+  }) => {
+    const syncServer = await syncedSpare(page);
+    await syncServer.syncWhile(() => deleteProjectFromList(page, 'P'), 'push');
+    expect(await projectNames(page)).toEqual(['Q']);
+
+    await syncServer.sync();
+    expect(await projectNames(page)).toEqual(['Q']);
+    await syncServer.sync();
+    expect(await projectNames(page)).toEqual(['P', 'Q']);
+  });
+});
+
+// A recording open in the recording view is locked at the reconcile step
+// (sync protocol SP-7): a cycle sends it at the version the server holds, so
+// steps committed while it is open reach the server with the first sync after
+// it is left (SP-13).
+test.describe('Desktop Panel — A recording left open is sent once it is left', () => {
+  test('steps_committed_in_an_open_recording_reach_the_server_once_it_is_left', async ({
+    page,
+  }) => {
+    const syncServer = await syncedProject(page, []);
+    const serverNarrations = () =>
+      page.evaluate(() =>
+        [...window.__syncServer.stored.values()]
+          .find((p) => p.project.name === 'P')
+          .recordings[0].steps.map((s) => s.narration),
+      );
+    const leave = async () => {
+      await page.click('#bc-projects');
+      await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 5000 });
+    };
+    await openFromList(page, 'P', 'R');
+    await commitStep(page, 'a2');
+    await page.click('#btn-toggle-recording');
+    await expect(page.locator('#recording-badge')).not.toContainText('Recording');
+    await leave();
+
+    // Each sync finds R open again at its reconcile step.
+    for (let i = 0; i < 2; i++) {
+      await syncServer.syncWhile(() => openFromList(page, 'P', 'R'));
+      expect(await serverNarrations()).toEqual(['a1']);
+      await leave();
+    }
+    await syncServer.sync();
+    expect(await serverNarrations()).toEqual(['a1', 'a2']);
+  });
+
+  test('steps_committed_in_a_recording_open_across_automatic_cycles_reach_the_server_once_it_is_left', async ({
+    page,
+  }) => {
+    test.setTimeout(60000);
+    await syncedProject(page, []);
+    const serverNarrations = () =>
+      page.evaluate(() =>
+        [...window.__syncServer.stored.values()]
+          .find((p) => p.project.name === 'P')
+          .recordings[0].steps.map((s) => s.narration),
+      );
+    const gets = () => page.evaluate(() => window.__syncServer.gets ?? 0);
+    await page.evaluate(() => {
+      const serve = window.fetch;
+      window.fetch = async (url, opts) => {
+        if (typeof url === 'string' && /\/projects$/.test(url) && (opts?.method ?? 'GET') === 'GET')
+          window.__syncServer.gets = (window.__syncServer.gets ?? 0) + 1;
+        return serve(url, opts);
+      };
+    });
+    page.on('dialog', (d) => d.accept());
+    await page.clock.install();
+    await page.clock.resume();
+    await page.click('#btn-settings');
+    await page.waitForSelector('#view-settings:not(.hidden)', { timeout: 5000 });
+    await page.click('#btn-test-connection');
+    await expect(page.locator('#settings-connection-status')).toContainText('Connection OK');
+    await page.locator('#toggle-auto-sync').check();
+    await expect(page.locator('#settings-auto-sync-status')).toBeVisible();
+    await page.click('#btn-settings-back');
+    await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 5000 });
+
+    await openFromList(page, 'P', 'R');
+    await commitStep(page, 'a2');
+    await page.click('#btn-toggle-recording');
+    await expect(page.locator('#recording-badge')).not.toContainText('Recording');
+    // Two backstop cycles while R stays open.
+    for (let i = 0; i < 2; i++) {
+      const before = await gets();
+      await page.clock.fastForward(61_000);
+      await expect.poll(gets, { timeout: 10000 }).toBeGreaterThan(before);
+      await page.waitForTimeout(500);
+      expect(await serverNarrations()).toEqual(['a1']);
+    }
+
+    await page.click('#bc-projects');
+    await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 5000 });
+    await page.clock.fastForward(61_000);
+    await expect.poll(serverNarrations, { timeout: 10000 }).toEqual(['a1', 'a2']);
+  });
+});
+
 // Regression: #342 — the panel cleared the data-event hook the Auto-Sync host
 // had just registered, so a local data change never started a cycle and only
 // the minute backstop did.
