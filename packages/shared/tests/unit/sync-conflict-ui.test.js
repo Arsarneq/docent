@@ -161,6 +161,26 @@ describe('Review workflow rendering', () => {
     assert.ok(html.includes(`data-action="${UI_ACTIONS.DECLINE_REVIEW}"`));
     assert.ok(html.includes(`data-unit-ref="${REVIEW_REF}"`));
   });
+
+  it("a review of a project's own unit shows its name and that accepting changes its name and metadata only", () => {
+    const pid = '018f0000-0000-7000-8000-000000000977';
+    const html = renderReviewWorkflow({
+      kind: 'review',
+      unitRef: pid,
+      project_id: pid,
+      recording_id: null,
+      incoming: {
+        project_id: pid,
+        name: 'Renamed elsewhere',
+        created_at: '2026-01-01T00:00:00.000Z',
+        recordings: [{ recording_id: 'r', name: 'r', created_at: 'x', steps: [] }],
+      },
+    });
+
+    assert.ok(html.includes('Renamed elsewhere'));
+    assert.ok(html.includes("Accepting changes the project's name and metadata"));
+    assert.ok(!/\d+ recordings?</.test(html), 'no recording count');
+  });
 });
 
 // ─── Conflict renders the local-vs-incoming chooser ───────────────────
