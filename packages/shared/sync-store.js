@@ -380,6 +380,45 @@ export function clearItem(state, unitRef) {
 }
 
 /**
+ * The key under which a project's own name and metadata keep their sent
+ * versions within the project's `sentVersions` entry. A recording id is a
+ * UUIDv7, so no recording shares it.
+ */
+export const PROJECT_UNIT_KEY = 'project';
+
+/**
+ * The key of a unit's kept versions within its project's `sentVersions` entry:
+ * the `recording_id`, or {@link PROJECT_UNIT_KEY} for the project's own unit.
+ *
+ * @param {string|null} recording_id - null for the project's own unit
+ * @returns {string}
+ */
+export function unitKeyOf(recording_id) {
+  return recording_id ?? PROJECT_UNIT_KEY;
+}
+
+/**
+ * Drop the versions this client keeps that the user's decision on one unit
+ * settles (sync-protocol SP-10): a decision on a recording settles its own; a
+ * decision on the project's own unit adopts the whole project, so it settles
+ * those of every unit of the project.
+ *
+ * @param {import('./sync-types.js').SyncState} state - its `sentVersions` map
+ *   is mutated in place
+ * @param {string} project_id
+ * @param {string|null} recording_id - null for the project's own unit
+ * @returns {void}
+ */
+export function forgetKeptVersions(state, project_id, recording_id) {
+  const byUnit = state.sentVersions?.[project_id];
+  if (!byUnit) return;
+  if (recording_id != null) delete byUnit[recording_id];
+  if (recording_id == null || Object.keys(byUnit).length === 0) {
+    delete state.sentVersions[project_id];
+  }
+}
+
+/**
  * Read the active deferred item for a Unit, or `null` when the Unit is in the
  * NONE state (no active Review or Conflict).
  *

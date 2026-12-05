@@ -323,7 +323,7 @@ describe('a project with no baseline whose pulled own fields this client did not
     assert.deepEqual(conflicted.result.conflicts, [PROJECT_ID]);
 
     // Keeping this side's version gives the project a baseline at the other
-    // device's version; the versions this client sent are still kept.
+    // device's version and drops the versions this client sent.
     const state = store.getState();
     const resolved = resolveConflict(
       state,
