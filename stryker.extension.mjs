@@ -22,6 +22,7 @@ export default {
       'packages/extension/tests/unit/service-worker-stored-null-project.test.js',
       'packages/extension/tests/unit/service-worker-wake.test.js',
       'packages/extension/tests/unit/service-worker-wake-unread.test.js',
+      'packages/extension/tests/unit/service-worker-write-path.test.js',
       'packages/extension/tests/unit/storage-quota.test.js',
     ].join(' '),
   },
