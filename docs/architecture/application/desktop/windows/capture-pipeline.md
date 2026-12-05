@@ -30,7 +30,7 @@ pre-capture describers
 4. **Emission.** Sends the actions to the frontend.
 5. **Frontend.** Puts each action in its place in the pending list (DCP-2).
 
-The pre-capture describers describe a clicked element while the mouse hook still holds the click ([pre-capture at a click](#pre-capture-at-a-click)). The value listener gives the typing worker the value a field's own value-change event carries (DCP-1, DCP-18).
+The pre-capture describers describe a clicked element while the mouse hook still holds the click ([pre-capture at a click](#pre-capture-at-a-click)). The value listener is a thread role of [DCP-1](capture-principles.md#architecture).
 
 ## Pre-capture at a click
 
