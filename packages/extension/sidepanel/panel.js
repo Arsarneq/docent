@@ -1946,9 +1946,10 @@ function attachProjectRowBadges(li, badges) {
  *
  * @param {string} unitRef
  * @param {('review'|'conflict')} [requestedKind]
+ * @returns {Promise<void>}
  */
-function openWorkflow(unitRef, requestedKind) {
-  const { kind, html } = renderWorkflow(syncState, unitRef, requestedKind);
+async function openWorkflow(unitRef, requestedKind) {
+  const { kind, html } = renderWorkflow(syncState, unitRef, requestedKind, await heldProjects());
   if (kind === null) {
     // Nothing to resolve (already resolved elsewhere) — just refresh the lists.
     refreshSyncViews();
@@ -1958,6 +1959,22 @@ function openWorkflow(unitRef, requestedKind) {
   syncWorkflowBody.innerHTML = html;
   wireWorkflowActions();
   showView('syncWorkflow');
+}
+
+/**
+ * The projects held here, which the review view of a project's own unit reads
+ * to say what accepting it changes. Without them, as when the worker does not
+ * answer, the view summarizes the incoming project as it does for a project not
+ * held here.
+ *
+ * @returns {Promise<object[]>}
+ */
+async function heldProjects() {
+  try {
+    return accepted(await send({ type: 'PROJECTS_GET_ALL' })).projects;
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -2010,7 +2027,7 @@ async function runResolution(decision) {
     const response = accepted(await send({ type: 'SYNC_DECIDE', ...decision }));
     syncState = await loadSyncState(adapterSyncStore);
     if (!response.applied) {
-      openWorkflow(response.unitRef ?? workflowUnitRef, response.kind ?? undefined);
+      await openWorkflow(response.unitRef ?? workflowUnitRef, response.kind ?? undefined);
       return;
     }
     workflowUnitRef = null;
@@ -2100,7 +2117,7 @@ async function refreshViewAfterSync() {
       await refreshSyncViews();
       alert(syncSettledNotice(unitRef, projects));
     } else {
-      openWorkflow(unitRef);
+      await openWorkflow(unitRef);
     }
   }
 }

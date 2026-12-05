@@ -2195,7 +2195,7 @@ function refreshOpenWorkflow() {
  */
 function openConflictWorkflow(unitRef, requestedKind = null) {
   ensureWorkflowOverlay();
-  const { html } = renderWorkflow(getSyncState(), unitRef, requestedKind);
+  const { html } = renderWorkflow(getSyncState(), unitRef, requestedKind, sessionState.projects);
   workflowBody.innerHTML = html;
   workflowOverlay.classList.remove('hidden');
   openWorkflowUnitRef = unitRef;

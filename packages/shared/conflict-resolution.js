@@ -78,9 +78,15 @@ import {
   forgetKeptVersions,
   forgetProject,
   recordDismissedIncoming,
+  isDismissedIncoming,
   PROJECT_UNIT_KEY,
 } from './sync-store.js';
-import { canonicalize, digestProjectMetadata, digestRecording } from './sync-digest.js';
+import {
+  canonicalize,
+  digestProject,
+  digestProjectMetadata,
+  digestRecording,
+} from './sync-digest.js';
 import { resolveActiveSteps } from './lib/session.js';
 import { uuidv7 } from './lib/uuid-v7.js';
 
@@ -652,6 +658,29 @@ export const DISMISSED_DELETION_DIGEST = '\u0000deleted-incoming';
 export function incomingDismissalDigest(incoming, recording_id) {
   if (incoming == null) return DISMISSED_DELETION_DIGEST;
   return recording_id == null ? digestProjectMetadata(incoming) : digestRecording(incoming);
+}
+
+/**
+ * Whether the user declined this incoming version of a unit (sync-protocol
+ * SP-18): its dismissal digest is the one recorded for the unit. A dismissal of
+ * a project's own unit recorded before it covered the name and metadata alone
+ * holds the whole project's digest, and still matches that same version.
+ *
+ * @param {import('./sync-types.js').SyncState} state
+ * @param {import('./sync-types.js').UnitRef} unitRef
+ * @param {object|null} incoming - the unit's incoming version, or null for a deletion
+ * @param {string|null} recording_id - null for the project's own unit
+ * @returns {boolean}
+ */
+export function isDeclinedIncoming(state, unitRef, incoming, recording_id) {
+  if (isDismissedIncoming(state, unitRef, incomingDismissalDigest(incoming, recording_id))) {
+    return true;
+  }
+  return (
+    recording_id == null &&
+    incoming != null &&
+    isDismissedIncoming(state, unitRef, digestProject(incoming))
+  );
 }
 
 /**
