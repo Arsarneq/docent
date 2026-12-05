@@ -1,7 +1,7 @@
 /**
  * check-schema-guard.test.js — Unit tests for the schema-change guard
  * (scripts/check-schema-guard.js): the composed schema of each platform is
- * compared with the last released one, a difference that is only a description
+ * compared with the last released one, a difference that is only wording (a description or a title)
  * passes, and any other difference fails unless a dated entry of the exception
  * list covers it. The suite drives the verdicts through `checkSchemaGuard` over
  * injected schemas and an injected list, the pruning the release run does
@@ -14,6 +14,7 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import * as guard from '../../../../scripts/check-schema-guard.js';
+import { PLATFORMS as REAL_PLATFORMS } from '../../../../scripts/build-schemas.js';
 
 const { EXCEPTIONS_PATH, checkSchemaGuard, loadEntries } = guard;
 const PLATFORMS = ['alpha', 'beta'];
@@ -298,37 +299,56 @@ describe('check-schema-guard: the lifetime of the list, as the release run leave
   });
 });
 
-describe('check-schema-guard: a difference the classifier does not place', () => {
-  const unplaced = (mutate) => {
-    const c = schema();
+describe('check-schema-guard: identity keys, wording and what the classifier does not place', () => {
+  const changedBy = (mutate, base = schema()) => {
+    const c = structuredClone(base);
     mutate(c);
-    return run(alphaChanged(c));
+    return run({ released: base, composed: { alpha: c, beta: base } });
   };
 
-  it('fails closed on a changed $schema, $id or title, which the classifier skips', () => {
-    for (const key of ['$schema', '$id', 'title']) {
-      const { problems } = unplaced((c) => {
+  it('fails a changed $schema or $id, naming its pointer', () => {
+    for (const key of ['$schema', '$id']) {
+      const { problems } = changedBy((c) => {
         c[key] = 'changed';
       });
       assert.ok(
-        problems.some((p) => /alpha/.test(p) && /not placed|could not be placed/.test(p)),
+        problems.some((p) => /alpha/.test(p) && p.includes(`/${key}`)),
         key,
       );
     }
   });
 
-  it('fails closed on a title changed below the root', () => {
-    const { problems } = unplaced((c) => {
-      c.properties.name.title = 'Name';
-    });
-    assert.ok(problems.some((p) => /could not be placed/.test(p)));
+  it('passes a changed title at the root or below it, which is wording like a description', () => {
+    assert.deepEqual(
+      changedBy((c) => {
+        c.title = 'changed';
+      }).problems,
+      [],
+    );
+    assert.deepEqual(
+      changedBy((c) => {
+        c.properties.name.title = 'Name';
+      }).problems,
+      [],
+    );
   });
 
-  it('lets a whole-schema entry cover it', () => {
-    const c = schema();
-    c.title = 'changed';
+  it('fails a title that stops being a string', () => {
+    const { problems } = changedBy((c) => {
+      c.properties.name.title = { text: 'x' };
+    });
+    assert.ok(problems.length > 0);
+  });
+
+  it('lets a whole-schema entry cover a repeated member', () => {
+    const base = schema({ allOf: [{ type: 'object' }] });
+    const c = schema({ allOf: [{ type: 'object' }, { type: 'object' }] });
     assert.deepEqual(
-      run({ ...alphaChanged(c), entries: [entry({ until_major: 2 })] }).problems,
+      run({
+        released: base,
+        composed: { alpha: c, beta: base },
+        entries: [entry({ until_major: 2 })],
+      }).problems,
       [],
     );
   });
@@ -494,6 +514,21 @@ describe('check-schema-guard: the committed list', () => {
     assert.equal(code, 1);
     assert.match(errors.join('\n'), /does-not-exist/);
   });
+
+  it('prints one count line per platform, and the closing line only when it passes', () => {
+    // The tree's own state decides the exit code (lint holds the tree), so this
+    // case reads what is printed for either outcome.
+    const lines = [];
+    const code = guard.main({ log: (m) => lines.push(m), error: () => {} });
+    const counts = lines.filter((l) =>
+      /^• \S+: \d+ wording-only \(description or title\), \d+ covered by an entry$/.test(l),
+    );
+    assert.equal(counts.length, Object.keys(REAL_PLATFORMS).length);
+    const closing = lines.filter(
+      (l) => l.startsWith('✓ ') && l.includes('a description or a title'),
+    );
+    assert.equal(closing.length, code === 0 ? 1 : 0);
+  });
 });
 
 describe('check-schema-guard: a difference next to a covered one is still seen', () => {
@@ -504,16 +539,22 @@ describe('check-schema-guard: a difference next to a covered one is still seen',
     return run({ ...alphaChanged(c), entries: covering });
   };
 
-  it('fails closed on a changed $id, $schema or title beside a covered difference', () => {
-    for (const key of ['$id', '$schema', 'title']) {
+  it('fails a changed $id or $schema beside a covered difference, and passes a changed title', () => {
+    for (const key of ['$id', '$schema']) {
       const { problems } = unplaced((c) => {
         c[key] = 'changed';
       });
       assert.ok(
-        problems.some((p) => /alpha/.test(p) && /could not be placed/.test(p)),
+        problems.some((p) => /alpha/.test(p) && p.includes(`/${key}`)),
         key,
       );
     }
+    assert.deepEqual(
+      unplaced((c) => {
+        c.title = 'changed';
+      }).problems,
+      [],
+    );
   });
 
   it('fails closed on a repeated member of an allOf, anyOf or oneOf the classifier reads as a set', () => {
@@ -557,7 +598,7 @@ describe('check-schema-guard: a difference next to a covered one is still seen',
       composed: { alpha: composed, beta: released },
       entries: covering,
     });
-    assert.ok(problems.some((p) => /\/properties\/name\/default\/description/.test(p)));
+    assert.ok(problems.some((p) => /\/properties\/name\/default/.test(p)));
   });
 
   it('passes when everything that differs is covered', () => {
@@ -610,15 +651,6 @@ describe('check-schema-guard: the advice for the whole schema', () => {
 
 describe('check-schema-guard: a difference that is the only one, and unplaced', () => {
   const kinds = {
-    $schema: (c) => {
-      c.$schema = 'changed';
-    },
-    $id: (c) => {
-      c.$id = 'changed';
-    },
-    'a title at depth': (c) => {
-      c.properties.name.title = 'Name';
-    },
     'a repeated member': (c) => {
       c.allOf = [{ type: 'object' }, { type: 'object' }];
     },
@@ -659,7 +691,7 @@ describe('check-schema-guard: a difference that is the only one, and unplaced', 
   it('advises a dated whole-schema entry without until_major', () => {
     const { closing } = run({
       released: released(),
-      composed: { alpha: changed(kinds.$id) },
+      composed: { alpha: changed(kinds['a repeated member']) },
     });
     assert.match(closing, /whole-schema entry/);
     assert.ok(!/"until_major"/.test(closing));
@@ -730,9 +762,6 @@ describe('check-schema-guard: a narrow entry above a difference no reason places
     });
   const above = [entry({ covers: '/$defs/step' })];
   const kinds = {
-    'a title': (c) => {
-      c.$defs.step.properties.id.title = 'Id';
-    },
     'a repeated member': (c) => {
       c.$defs.step.properties.id.oneOf = [{ type: 'string' }, { type: 'string' }];
     },
@@ -762,15 +791,20 @@ describe('check-schema-guard: a narrow entry above a difference no reason places
     assert.ok(problems.some((p) => /covers no current difference/.test(p)));
   });
 
-  it('is still stale when only a description under it differs', () => {
-    const released = stepSchema();
-    const composed = stepSchema();
-    composed.$defs.step.properties.id.description = 'reworded';
-    const { problems } = run({
-      released,
-      composed: { alpha: composed, beta: released },
-      entries: above,
-    });
-    assert.ok(problems.some((p) => /covers no current difference/.test(p)));
+  it('is still stale when only a description or a title under it differs', () => {
+    for (const key of ['description', 'title']) {
+      const released = stepSchema();
+      const composed = stepSchema();
+      composed.$defs.step.properties.id[key] = 'reworded';
+      const { problems } = run({
+        released,
+        composed: { alpha: composed, beta: released },
+        entries: above,
+      });
+      assert.ok(
+        problems.some((p) => /covers no current difference/.test(p)),
+        key,
+      );
+    }
   });
 });
