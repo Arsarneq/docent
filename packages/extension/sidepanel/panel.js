@@ -427,7 +427,7 @@ bcProjects.addEventListener('click', async () => {
   await send({ type: 'RECORDING_STOP', ...shownIds() });
   isRecording = false;
   // What a re-record captured goes with it, as on Cancel.
-  if (rerecordLogicalId) await send({ type: 'RECORDING_CLEAR', ...shownIds() });
+  if (rerecordLogicalId) await discardRerecordActions();
   endRerecord();
   activeProject = null;
   activeRecording = null;
@@ -439,7 +439,7 @@ bcProject.addEventListener('click', async () => {
   await send({ type: 'RECORDING_STOP', ...shownIds() });
   isRecording = false;
   // What a re-record captured goes with it, as on Cancel.
-  if (rerecordLogicalId) await send({ type: 'RECORDING_CLEAR', ...shownIds() });
+  if (rerecordLogicalId) await discardRerecordActions();
   endRerecord();
   activeRecording = null;
   updateRecordingUI();

@@ -31,9 +31,9 @@
  * a parked sentinel is evicted on the wait window below). It reaches the pending
  * list through the platform-specific members this file adds beside the declared
  * set: `getPendingActions` for the count and the actions a commit collects, and
- * `clearPendingActions` when a new recording is created, when the user clears
- * the step, once a step has been committed, and when a re-record opens or is
- * cancelled.
+ * `clearPendingActions` when a recording is created or opened, when the user
+ * clears the step, once a step has been committed, and when a re-record opens
+ * or is cancelled.
  *
  * Which declared members the shipped panel reaches, and what for:
  * `loadSchema` for the composed schema behind an export's format stamp, a

@@ -4,14 +4,29 @@
  * the side panel against the real service worker. The desktop panel runs the
  * same flows in `packages/desktop/tests/integration/panel-parity-desktop.spec.js`.
  *
- * A captured action arrives as the recorder's would: appended to the pending
- * buffer in `chrome.storage.local`, which the panel's count follows.
+ * The shared flows' captured actions are written straight into the pending
+ * buffer in `chrome.storage.local`, which the panel's count follows; they skip
+ * the worker's write queue and its redaction, so the cases below this file's
+ * shared flows also run a re-record's discard with real input on a served page.
  */
 
 import { test as base, expect, chromium } from '@playwright/test';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { definePanelParityScenarios } from '../../../../shared/tests/support/panel-parity-scenarios.js';
+import {
+  PROJECT,
+  captureAndCommit,
+  clickOn,
+  createProject,
+  createRecording,
+  definePanelParityScenarios,
+} from '../../../../shared/tests/support/panel-parity-scenarios.js';
+import {
+  test as realInput,
+  getPendingActions,
+  setTestContent,
+  waitForActionsToSettle,
+} from '../helpers/extension-fixture.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const extensionPath = path.resolve(__dirname, '../../..');
@@ -75,22 +90,14 @@ for (const crumb of ['#bc-project', '#bc-projects']) {
     panel,
     serviceWorker,
   }) => {
-    const { page, capture } = panel;
-    await page.click('#btn-new-project');
-    await page.fill('#new-project-name', 'Parity');
-    await page.click('#btn-new-project-create');
-    await page.click('#btn-new-recording');
-    await page.fill('#new-recording-name', 'L');
-    await page.click('#btn-new-recording-create');
-    await page.waitForSelector('#view-recording:not(.hidden)');
-    await capture({ type: 'click', timestamp: Date.now(), element: { selector: '#l1' } });
-    await page.fill('#narration-input', 'l1');
-    await page.click('#btn-commit-step');
-    await expect(page.locator('.step-item')).toHaveCount(1);
+    const { page } = panel;
+    await createProject(page, PROJECT);
+    await createRecording(page, 'L');
+    await captureAndCommit(panel, '#l1', 'l1', expect);
 
     await page.locator('[data-action="edit"]').first().click();
     await expect(page.locator('#rerecord-banner')).toBeVisible();
-    await capture({ type: 'click', timestamp: Date.now(), element: { selector: '#during' } });
+    await panel.capture(clickOn('#during'));
     await expect(page.locator('#pending-action-count')).toHaveText('1');
     await page.click(crumb);
     await page.waitForSelector('#view-recording.hidden', { state: 'attached' });
@@ -102,3 +109,41 @@ for (const crumb of ['#bc-project', '#bc-projects']) {
     await expect.poll(held).toBe(0);
   });
 }
+
+// The same discard with real input: typing still in its field when Cancel ends
+// the re-record's capture is written into the pending list by the stop, and
+// Cancel's clear, sent after that stop, discards it with the re-record.
+realInput(
+  'typing still in its field at Cancel is discarded with the re-record',
+  async ({ context, serviceWorker, testPage }) => {
+    await setTestContent(testPage, '<input id="field"><button id="go">Go</button>');
+    const extensionId = new URL(serviceWorker.url()).host;
+    const page = await context.newPage();
+    await page.goto(`chrome-extension://${extensionId}/sidepanel/index.html`);
+    await page.waitForSelector('#view-projects:not(.hidden)');
+    await createProject(page, PROJECT);
+    await createRecording(page, 'T');
+
+    await testPage.bringToFront();
+    await testPage.click('#go');
+    await expect(page.locator('#pending-action-count')).not.toHaveText('0');
+    await page.fill('#narration-input', 't1');
+    await page.click('#btn-commit-step');
+    await expect(page.locator('.step-item')).toHaveCount(1);
+
+    await page.click('#btn-toggle-recording');
+    await expect(page.locator('#recording-badge')).toHaveText('Paused');
+    await page.locator('[data-action="edit"]').first().click();
+    await expect(page.locator('#rerecord-banner')).toBeVisible();
+    await testPage.bringToFront();
+    await testPage.focus('#field');
+    await testPage.keyboard.type('held');
+    await page.click('#btn-rerecord-cancel');
+    await expect(page.locator('#rerecord-banner')).toBeHidden();
+
+    await waitForActionsToSettle(serviceWorker, testPage);
+    expect(await getPendingActions(serviceWorker)).toEqual([]);
+    await expect(page.locator('#pending-action-count')).toHaveText('0');
+    await page.close();
+  },
+);

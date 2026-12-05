@@ -1444,10 +1444,7 @@ btnRerecordCancel.addEventListener('click', async () => {
     if (isRecording) await stopWithCompleteness();
     else await invoke('stop_capture');
   }
-  endRerecord();
-  clearLiveActionList();
-  adapter.clearPendingActions();
-  pendingCount = 0;
+  discardRerecord();
 
   if (!wasRecordingBefore) {
     isRecording = false;
