@@ -68,6 +68,9 @@ import adapter, { commitWithCompleteness, stopWithCompleteness } from './adapter
 import {
   deleteProjectQuestionText,
   escapeHtml,
+  movedOrder,
+  movedStatusText,
+  stepKeyAction,
   renderProjectList as renderProjectListHtml,
   renderRecordingList as renderRecordingListHtml,
   renderStepList as renderStepListHtml,
@@ -833,7 +836,7 @@ async function handleImportData(exportData) {
 
 function renderProjectDetail() {
   projectTitle.textContent = activeProject.name;
-  projectTitle.title = 'Click to rename';
+  projectTitle.title = 'Click or press Enter to rename';
   projectTitle.style.cursor = 'pointer';
   recordingList.innerHTML = '';
 
@@ -869,7 +872,7 @@ function renderProjectDetail() {
 }
 
 // Inline rename for project title
-projectTitle.addEventListener('click', async () => {
+async function renameProject() {
   const current = activeProject.name;
   const next = prompt('Rename project:', current);
   if (!next || next.trim() === current) return;
@@ -877,6 +880,13 @@ projectTitle.addEventListener('click', async () => {
   await saveState();
   renderProjectDetail();
   updateBreadcrumb('project');
+}
+
+projectTitle.addEventListener('click', renameProject);
+projectTitle.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  e.preventDefault();
+  renameProject();
 });
 
 // New recording
@@ -1067,7 +1077,7 @@ function enterRecordingView() {
   // recording being entered.
   discardRerecord();
   recordingTitle.textContent = activeRecording.name;
-  recordingTitle.title = 'Click to rename';
+  recordingTitle.title = 'Click or press Enter to rename';
   recordingTitle.style.cursor = 'pointer';
   narrationInput.value = '';
   clearLiveActionList();
@@ -1102,7 +1112,7 @@ function updateRecordingUI() {
 }
 
 // Inline rename for recording title
-recordingTitle.addEventListener('click', async () => {
+async function renameRecording() {
   const current = activeRecording.name;
   const next = prompt('Rename recording:', current);
   if (!next || next.trim() === current) return;
@@ -1110,6 +1120,13 @@ recordingTitle.addEventListener('click', async () => {
   await saveState();
   recordingTitle.textContent = next.trim();
   updateBreadcrumb('recording');
+}
+
+recordingTitle.addEventListener('click', renameRecording);
+recordingTitle.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  e.preventDefault();
+  renameRecording();
 });
 
 btnToggleRecording.addEventListener('click', async () => {
@@ -1327,7 +1344,15 @@ function renderStepList() {
     wrapper.innerHTML = htmlItems[index].trim();
     const li = wrapper.content.firstChild;
 
-    li.querySelector('.step-narration').addEventListener('click', () => openStepDetail(step));
+    const narrationEl = li.querySelector('.step-narration');
+    narrationEl.addEventListener('click', () => openStepDetail(step));
+    narrationEl.addEventListener('keydown', (e) => {
+      const action = stepKeyAction(e);
+      if (!action) return;
+      e.preventDefault();
+      if (action === 'open') openStepDetail(step);
+      else moveStepByKey(step.logical_id, action);
+    });
     li.querySelector('[data-action="edit"]').addEventListener('click', () => openRerecord(step));
     li.querySelector('[data-action="history"]').addEventListener('click', () =>
       openHistory(step.logical_id),
@@ -1521,12 +1546,34 @@ async function onDragEnd() {
   if (changed) await persistReorder();
 }
 
-async function persistReorder() {
-  const orderedIds = [...stepListEl.querySelectorAll('.step-item')].map((el) => el.dataset.logical);
+async function persistReorder(orderedIds = currentStepOrder()) {
   reorderSteps(activeRecording, orderedIds);
   activeSteps = resolveActiveSteps(activeRecording);
   await saveState();
   renderStepList();
+  return true;
+}
+
+function currentStepOrder() {
+  return [...stepListEl.querySelectorAll('.step-item')].map((el) => el.dataset.logical);
+}
+
+// Alt+Up and Alt+Down on a step's text move the step one place, as a drag does.
+// Focus stays on the moved step, and the status region says where it went.
+async function moveStepByKey(logicalId, direction) {
+  const ids = currentStepOrder();
+  const next = movedOrder(ids, logicalId, direction);
+  if (!next) return;
+  if (!(await persistReorder(next))) return;
+  const place = next.indexOf(logicalId) + 1;
+  document.getElementById('step-reorder-status').textContent = movedStatusText(
+    ids.indexOf(logicalId) + 1,
+    place,
+    next.length,
+  );
+  stepListEl
+    .querySelector(`.step-item[data-logical="${CSS.escape(logicalId)}"] .step-narration`)
+    ?.focus();
 }
 
 // ─── Theme ────────────────────────────────────────────────────────────────────

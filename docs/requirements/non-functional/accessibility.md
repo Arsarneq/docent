@@ -31,11 +31,13 @@ From [`views.html`](../../../packages/shared/views/views.html) and
 - Most interactive controls are native HTML elements — `<button>`,
   `<input>`, `<textarea>`, `<label>`, `<details>`/`<summary>` — reachable
   and activatable through the browser's or webview's native keyboard
-  semantics. The fragment defines no `tabindex` of its own. Two documented
-  interactions are mouse-only today: opening a step's recorded actions is a
-  click on the narration text, rendered as a plain `<span>` with no keyboard
-  path, and step reorder is drag-only (`draggable="true"`, no keyboard
-  alternative).
+  semantics. Three things that are done by clicking or dragging also have a
+  keyboard path. The project title and the recording title take focus and
+  rename on Enter or Space, as a click does. The step's text, which opens the
+  step's recorded actions, takes focus and opens them on Enter or Space. A
+  focused step's text moves the step up or down one place on Alt+Up and
+  Alt+Down, as a drag does; focus stays on the moved step, and a status region
+  says its new place ("Step 2 moved to place 1 of 3").
 - The four radio option groups (step type and expectation in the recording
   view; theme and recording mode in Settings) are native radio inputs
   grouped under `role="radiogroup"`, each group named by an `aria-label`.
@@ -53,6 +55,12 @@ From [`views.html`](../../../packages/shared/views/views.html) and
   outline with an accent border plus a shadow ring; every other control
   keeps the browser's default focus outline (the stylesheet leaves it
   untouched).
+- The views the suites open at 280 px, the stylesheet's floor, and at 420 px,
+  the desktop window's default width, with long names and a long endpoint
+  address, do not scroll sideways: a long name or address wraps where it
+  stands, so the whole of it stays readable. A long name is cut with an
+  ellipsis in the project and recording lists, the recording selector and
+  the step list, and read whole in the view it opens.
 - A theme setting offers light, dark, and follow-browser (relabelled
   follow-system on the desktop — the one assembly transform
   [Shared Core](../../architecture/system/shared-core.md#shared-views--one-fragment-two-shells)

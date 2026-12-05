@@ -57,6 +57,8 @@ To record into this panel's recording again, open it again from its project.
 | Trash icon      | Delete (soft delete, history preserved)             |
 | Drag            | Reorder steps                                       |
 
+With the keyboard: press Tab to a step's text and Enter to view its recorded actions, and Alt+Up or Alt+Down to move the step one place up or down. To rename a project or a recording, click its title, or press Tab to it and Enter; a box asks for the new name.
+
 ## Export
 
 Click **Export** on the project view to download a `.docent.json` file.
