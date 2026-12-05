@@ -65,7 +65,7 @@
                 "name": null,
                 "role": "edit",
                 "type": null,
-                "text": "corpus line 1\ncorpus line 2\ncorpus line 3\ncorpus line 4\ncorpus line 5\ncorpus line 6\ncorpus line 7\nco…",
+                "text": null,
                 "selector": "Pane:Desktop 1 > Text:Docent Corpus Session > Edit",
                 "framework_id": "Win32",
                 "language": null,

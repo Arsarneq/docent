@@ -101,7 +101,7 @@
                 "name": null,
                 "role": "edit",
                 "type": null,
-                "text": "h",
+                "text": null,
                 "selector": "Pane:Desktop 1 > Text:Docent Corpus Session > Edit",
                 "framework_id": "Win32",
                 "language": null,

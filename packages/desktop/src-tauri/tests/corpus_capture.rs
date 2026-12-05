@@ -63,9 +63,10 @@ use windows_core::{
 // reads and the control-type-id → name table are self-contained here.
 use docent_desktop_lib::capture::uia_core_api::{
     UIA_AutomationIdPropertyId, UIA_ClassNamePropertyId, UIA_ControlTypePropertyId,
-    UIA_CulturePropertyId, UIA_LabeledByPropertyId, UIA_NamePropertyId, UIA_TextControlTypeId,
-    UIA_ValueValuePropertyId, UiaGetReservedNotSupportedValue, UiaHostProviderFromHwnd,
-    UiaReturnRawElementProvider, UiaRootObjectId,
+    UIA_CulturePropertyId, UIA_IsPasswordPropertyId, UIA_LabeledByPropertyId, UIA_NamePropertyId,
+    UIA_TextControlTypeId, UIA_ValueIsReadOnlyPropertyId, UIA_ValueValuePropertyId,
+    UiaGetReservedNotSupportedValue, UiaHostProviderFromHwnd, UiaReturnRawElementProvider,
+    UiaRootObjectId,
 };
 use docent_desktop_lib::capture::variant::Variant;
 use docent_desktop_lib::capture::win32_bindings::{
@@ -1037,6 +1038,13 @@ unsafe fn walk_node(
     let automation_id = prop_string(element, UIA_AutomationIdPropertyId);
     let class_name = prop_string(element, UIA_ClassNamePropertyId);
     let value = prop_string(element, UIA_ValueValuePropertyId);
+    // Asked without the property's default, which is read-only; mirrors
+    // `capture::windows::value_read_only_reported`.
+    let value_read_only = element
+        .GetCurrentPropertyValueEx(UIA_ValueIsReadOnlyPropertyId, true)
+        .ok()
+        .and_then(|answer| Variant::from_raw(answer).as_bool())
+        .unwrap_or(false);
     let label = labeled_by_name(element);
 
     // Authored content provenance (STC-15): a node carrying an authored
@@ -1052,19 +1060,33 @@ unsafe fn walk_node(
         *ground_truth = Some(node_id.clone());
     }
 
+    // text (corroboration only) and the labeled_by edge (an authored label
+    // relation) are kept only for authored content; OS nodes carry neither.
+    // The text is in the element.text form: a read-only value, else the Name,
+    // never a value a person can enter, and none for a password field.
+    let is_password = element
+        .GetCurrentPropertyValue(UIA_IsPasswordPropertyId)
+        .ok()
+        .and_then(|answer| Variant::from_raw(answer).as_bool())
+        .unwrap_or(false);
+    let shown = if is_password {
+        ""
+    } else if value_read_only && !value.is_empty() {
+        value.as_str()
+    } else {
+        raw_name.as_str()
+    };
+    let text = if keep_name && !shown.is_empty() {
+        Some(shown.chars().take(100).collect())
+    } else {
+        None
+    };
     let name = if raw_name.is_empty() {
         None
     } else if keep_name {
         Some(raw_name)
     } else {
         Some(NAME_PLACEHOLDER.to_string())
-    };
-    // text (corroboration only) and the labeled_by edge (an authored label
-    // relation) are kept only for authored content; OS nodes carry neither.
-    let text = if keep_name && !value.is_empty() {
-        Some(value.chars().take(100).collect())
-    } else {
-        None
     };
     let labeled_by = if keep_name && !label.is_empty() {
         Some(LabeledByEdge { target_name: label })

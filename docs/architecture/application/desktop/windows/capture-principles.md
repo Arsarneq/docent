@@ -540,7 +540,7 @@ The chokepoint leaves exactly these three a `key`:
 - a key whose element could not be described: the `Unknown` element with an empty selector, which has no field name and whose name is the window's title (none for a key attributed to no window, DCP-14);
 - a key on a control that takes no typed text (DCP-9's list of control types), such as the Space that ticks a checkbox whose name holds "password".
 
-Locator candidates (`locators[]`) pass the chokepoint untouched ([LR-24](../../../../technical/locator-resolution.md)). Every desktop strategy is derived from identity (the signals of LR-10's desktop strategies), never from the typed value, which lives in `value` and `text` and is masked as above. Masking a label would both destroy the locator and mask a non-secret, so redaction stays conservative.
+Locator candidates (`locators[]`) pass the chokepoint untouched ([LR-24](../../../../technical/locator-resolution.md)). Every desktop strategy is derived from identity (the signals of LR-10's desktop strategies), never from the typed value, which lives in `value` and is masked as above. Masking a label would both destroy the locator and mask a non-secret, so redaction stays conservative.
 
 ---
 

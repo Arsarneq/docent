@@ -369,7 +369,9 @@ export function buildLocators(el, selector) {
     add({ strategy: 'tag_name', value: tagSel }, stats);
   }
 
-  const rawText = el.innerText;
+  // A textarea's or an editable region's text is what a person entered there.
+  const takesEntry = el.tagName === 'TEXTAREA' || el.isContentEditable === true;
+  const rawText = takesEntry ? null : el.innerText;
   if (rawText != null) {
     const textVal = normalizeText(rawText);
     if (textVal && textVal.length <= 100) {
@@ -443,7 +445,12 @@ export function describeElement(el) {
     // shared field-sensitivity util, on the description it stores.
     autocomplete: el.getAttribute?.('autocomplete') || null,
     language: declaredLanguage(el),
-    text: isPassword ? null : (el.innerText ?? el.value ?? '').trim().slice(0, 100) || null,
+    // Never the text a person entered: an input's shows none, and a textarea's
+    // or an editable region's is left out.
+    text:
+      isPassword || el.tagName === 'TEXTAREA' || el.isContentEditable === true
+        ? null
+        : (el.innerText ?? el.value ?? '').trim().slice(0, 100) || null,
     selector,
     // Password value is masked at the type site; mark the element redacted.
     ...(isPassword && { redacted: true }),
