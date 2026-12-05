@@ -3015,6 +3015,9 @@ struct Watched {
     /// The field as its latest key described it: a carried value is its
     /// `type`.
     element: ElementDescription,
+    /// When the worker settled that description, in ms (the clock of
+    /// [`current_timestamp_ms`]).
+    described_at: u64,
 }
 
 /// A control keys were pressed in: a window handle that held the keyboard
@@ -4470,6 +4473,7 @@ fn handle_value_change<B: AccessibilityBackend>(
             element,
             value,
             is_password,
+            None,
         );
         state.timing.took(Step::Buffers, started);
         return recorded;
@@ -4495,10 +4499,10 @@ fn handle_value_change<B: AccessibilityBackend>(
             .watched
             .as_ref()
             .filter(|w| w.watch == k.watch && w.context_id == k.context_id)
-            .map(|w| w.element.clone())
+            .map(|w| (w.element.clone(), Some(w.described_at)))
     });
-    if let Some(mut element) =
-        carried_field.filter(|e| e.element_type.as_deref() != Some("password"))
+    if let Some((mut element, described_at)) =
+        carried_field.filter(|(e, _)| e.element_type.as_deref() != Some("password"))
     {
         let taken = match carried_for(last_key, backend) {
             FromEvent::Value(value) => {
@@ -4524,6 +4528,7 @@ fn handle_value_change<B: AccessibilityBackend>(
                 element,
                 value,
                 is_password,
+                described_at,
             );
             state.timing.took(Step::Buffers, started);
             return recorded;
@@ -4662,6 +4667,7 @@ fn handle_value_change<B: AccessibilityBackend>(
         element,
         value,
         is_password,
+        None,
     );
     state.timing.took(Step::Buffers, started);
     recorded
@@ -4681,6 +4687,7 @@ fn record_type_value(
     mut element: ElementDescription,
     value: String,
     is_password: bool,
+    described_at: Option<u64>,
 ) -> bool {
     // A control that takes no typed text has no `type`: a value change
     // attributed to it is the effect of pressing it (the field a button
@@ -4691,8 +4698,12 @@ fn record_type_value(
     }
 
     // The first value-change describes the element; that element (and the
-    // matching timestamp) is what the coalesced type action exports.
-    stamp_described_after(&mut element, raw.timestamp);
+    // matching timestamp) is what the coalesced type action exports. An
+    // element described before now (`described_at`) states when it was.
+    match described_at {
+        Some(at) => element.described_after_ms = Some(at.saturating_sub(raw.timestamp)),
+        None => stamp_described_after(&mut element, raw.timestamp),
+    }
 
     // In-memory buffer mutation only — short lock, no backend calls inside.
     let mut buffers = lock_buffers(pending);
@@ -4826,6 +4837,8 @@ struct WatchedKey<'a> {
     window: i64,
     /// The key types or pastes into a field that is no password field.
     types_into_field: bool,
+    /// When the worker settled the key's element (see [`Watched`]).
+    described_at: u64,
 }
 
 /// The watch of the field `key` was recorded on. A key that types or pastes
@@ -4847,6 +4860,7 @@ fn watch_of_key<B: AccessibilityBackend>(
                 && same_field(&w.element, key.element)
             {
                 w.element = key.element.clone();
+                w.described_at = key.described_at;
                 return w.watch;
             }
         }
@@ -4863,6 +4877,7 @@ fn watch_of_key<B: AccessibilityBackend>(
         context_id: key.context_id,
         control: key.control,
         element: key.element.clone(),
+        described_at: key.described_at,
     });
     watch
 }
@@ -5351,6 +5366,9 @@ fn handle_keyboard<B: AccessibilityBackend>(
     };
     // The gap to the moment this worker settled the key's element.
     stamp_described_after(&mut element, raw.timestamp);
+    let described_at = raw
+        .timestamp
+        .saturating_add(element.described_after_ms.unwrap_or(0));
     // What the layout gives the key and the keys held at it: asked only now,
     // off the keyboard hook and with the element settled. The first ask of a
     // layout builds its table, which takes long enough for the focus to move.
@@ -5381,6 +5399,7 @@ fn handle_keyboard<B: AccessibilityBackend>(
             marked_now: mark.is_some() && mark == Some(state.mark_seq),
             window: raw.window_handle,
             types_into_field,
+            described_at,
         },
     );
     state.last_key = Some(LastKey {
