@@ -21,6 +21,7 @@ use super::language::preferred_languages;
 use super::physical_key::physical_key_code;
 use super::scroll::{RawScrollEvent, ScrollAccumulator};
 use super::timing_lines::{Look, Step, Subject, Timing, Timings};
+use super::value_listener::{Carried, CarriedValue};
 use super::waiting_accents::{NamedPresses, WaitingAccents};
 use super::{
     ActionEvent, ActionPayload, CaptureError, CaptureMode, ElementDescription, FieldIdentity,
@@ -1567,6 +1568,26 @@ pub trait AccessibilityBackend: Send + 'static {
         0
     }
 
+    /// Watch the field a key was just recorded on for the value its own
+    /// value-change event carries (desktop capture DCP-18), in place of the
+    /// field watched before: the control with window handle `control`, or,
+    /// where `control` is `0`, the element the last
+    /// [`focused_element_marked`](Self::focused_element_marked) marked.
+    /// `window` is the key's window, whose keys stamp each event. Returns at
+    /// once with the watch's number; `0` where nothing is watched. A platform
+    /// with no such event watches nothing.
+    fn watch_value(&self, _control: i64, _window: i64) -> u64 {
+        0
+    }
+
+    /// Watch no field: the typing ended. Returns at once.
+    fn end_value_watch(&self) {}
+
+    /// The newest event of watch `watch`, while it is the current watch.
+    fn carried_value(&self, _watch: u64) -> Option<CarriedValue> {
+        None
+    }
+
     /// Whether `window_handle`'s top-level window is the foreground window
     /// right now. The focused element belongs to the foreground window, so an
     /// event's window that is no longer in front (closed, or left for another
@@ -2696,6 +2717,11 @@ pub fn worker_loop_with_timings<B: AccessibilityBackend>(
             Ok(WorkerMessage::EndTyping) => {
                 // In-memory buffer mutation only — no backend calls inside.
                 lock_buffers(&pending).end_typing(current_timestamp_ms(), &action_sender);
+                // The field typed into is watched no longer (DCP-18); the
+                // backend returns at once.
+                if state.watched.take().is_some() {
+                    backend.end_value_watch();
+                }
             }
             Ok(WorkerMessage::WriteHeldKey) => {
                 // In-memory buffer mutation only — no backend calls inside.
@@ -2881,6 +2907,8 @@ struct WorkerState {
     marked_identity: FieldIdentity,
     /// The element the last keystroke was recorded on, per window.
     last_key: Option<LastKey>,
+    /// The field watched for the value its event carries.
+    watched: Option<Watched>,
     /// What is known of the controls keys were pressed in, by window handle
     /// (see [`KnownControl`]).
     controls: HashMap<i64, KnownControl>,
@@ -2917,6 +2945,7 @@ impl WorkerState {
             mark_seq: 0,
             marked_identity: FieldIdentity::default(),
             last_key: None,
+            watched: None,
             controls: HashMap::new(),
             last_select: None,
             select_shown_in: None,
@@ -2967,6 +2996,21 @@ struct LastKey {
     /// The key can enter text ([`is_printable_key`]): its value change is
     /// typing, whatever else the key did.
     enters_text: bool,
+    /// The watch of the field the key was recorded on (see [`Watched`]); `0`
+    /// where that field is not watched.
+    watch: u64,
+}
+
+/// The field being typed into, watched for the value its own value-change
+/// event carries (desktop capture DCP-18): only a field a recorded key went
+/// to, described as no password field.
+struct Watched {
+    watch: u64,
+    context_id: Option<i64>,
+    /// The field's control, `0` where it was described by focus.
+    control: i64,
+    /// The field as its key described it: a carried value is its `type`.
+    element: ElementDescription,
 }
 
 /// A control keys were pressed in: a window handle that held the keyboard
@@ -4363,8 +4407,17 @@ fn handle_value_change<B: AccessibilityBackend>(
             return false;
         };
         let is_password = element.element_type.as_deref() == Some("password");
+        let carried = if is_password {
+            None
+        } else {
+            carried_for(last_key, backend)
+        };
         let value = if is_password {
             PASSWORD_MASK.to_string()
+        } else if let Some(value) = carried {
+            // The value as of the change, in place of a read (DCP-18).
+            element.text = Some(value.clone());
+            value
         } else {
             let started = state.timing.mark();
             let read = backend.control_value(key_control);
@@ -4413,6 +4466,35 @@ fn handle_value_change<B: AccessibilityBackend>(
             keep_keys_of_dropped_value_change(pending, action_sender)
         });
         return false;
+    }
+    // A value the field's own event carried is the `type` of the field the
+    // keys were recorded on, also where the focus or the window has left it
+    // since (DCP-16, DCP-18): no description of the focused element is needed.
+    let carried_field = last_key.and_then(|k| {
+        state
+            .watched
+            .as_ref()
+            .filter(|w| w.watch == k.watch && w.context_id == k.context_id)
+            .map(|w| w.element.clone())
+    });
+    if let Some(element) = carried_field.filter(|e| e.element_type.as_deref() != Some("password")) {
+        if let Some(value) = carried_for(last_key, backend) {
+            let started = state.timing.mark();
+            let recorded = record_type_value(
+                raw,
+                action_sender,
+                context_id,
+                pending,
+                &mut state.last_value,
+                &mut state.pasted_into,
+                window_rect,
+                element,
+                value,
+                false,
+            );
+            state.timing.took(Step::Buffers, started);
+            return recorded;
+        }
     }
     // Identity first, where the key's element is still the marked one: a
     // description can change while the element stays (a window title in the
@@ -4647,6 +4729,66 @@ fn read_in_time<B: AccessibilityBackend>(last_key: Option<&LastKey>, backend: &B
         Some(key) if key.number != 0 => backend.keys_dispatched(key.window) == key.number,
         _ => true,
     }
+}
+
+/// The value the field's own value-change event carried, where it is the
+/// field's `type` (desktop capture DCP-18): the event came through the watch
+/// of the field the last key was recorded on, while that key was the latest
+/// key of its window, and its password answer read no password field. The
+/// program had then received no later key, so the value holds nothing a later
+/// key did. Anything else is no value to take, and the field is read.
+fn carried_for<B: AccessibilityBackend>(last_key: Option<&LastKey>, backend: &B) -> Option<String> {
+    let key = last_key.filter(|k| k.watch != 0 && k.number != 0)?;
+    match backend.carried_value(key.watch)? {
+        CarriedValue {
+            stamp,
+            carried: Carried::Value(value),
+            ..
+        } if stamp == key.number => Some(value),
+        _ => None,
+    }
+}
+
+/// What [`watch_of_key`] knows of a key.
+struct WatchedKey<'a> {
+    context_id: Option<i64>,
+    control: i64,
+    element: &'a ElementDescription,
+    /// The key's element is the one the backend marked last.
+    marked_now: bool,
+    window: i64,
+    /// The key types or pastes into a field that is no password field.
+    types_into_field: bool,
+}
+
+/// The watch of the field `key` was recorded on: the field watched already,
+/// or, for a key that types into another field the backend can name (its
+/// control, or the element it marked last), that field, watched now in place
+/// of the last. `0` where the key's field is not watched.
+fn watch_of_key<B: AccessibilityBackend>(
+    watched: &mut Option<Watched>,
+    backend: &B,
+    key: WatchedKey<'_>,
+) -> u64 {
+    if let Some(w) = watched.as_ref() {
+        if w.context_id == key.context_id
+            && w.control == key.control
+            && same_field(&w.element, key.element)
+        {
+            return w.watch;
+        }
+    }
+    if !key.types_into_field || (key.control == 0 && !key.marked_now) {
+        return 0;
+    }
+    let watch = backend.watch_value(key.control, key.window);
+    *watched = (watch != 0).then(|| Watched {
+        watch,
+        context_id: key.context_id,
+        control: key.control,
+        element: key.element.clone(),
+    });
+    watch
 }
 
 /// Runs `keep`, a keeping of the held actions, timed under
@@ -5140,6 +5282,23 @@ fn handle_keyboard<B: AccessibilityBackend>(
     if is_paste_key(raw) {
         state.pasted_into = Some(LastValue::of(context_id, &element, ""));
     }
+    // A key that types into a field, or pastes into it, has the field watched;
+    // a password field, and a field nothing tells, never.
+    let types_into_field = !unknowable
+        && element.element_type.as_deref() != Some("password")
+        && (is_paste_key(raw) || (is_printable_key(raw) && !takes_no_typed_text(&element)));
+    let watch = watch_of_key(
+        &mut state.watched,
+        backend,
+        WatchedKey {
+            context_id,
+            control,
+            element: &element,
+            marked_now: mark.is_some() && mark == Some(state.mark_seq),
+            window: raw.window_handle,
+            types_into_field,
+        },
+    );
     state.last_key = Some(LastKey {
         context_id,
         selector: element.selector.clone(),
@@ -5150,6 +5309,7 @@ fn handle_keyboard<B: AccessibilityBackend>(
         window: raw.window_handle,
         number: key_number_of(raw),
         enters_text: is_printable_key(raw),
+        watch,
     });
 
     // Typing into a password field is its masked type, never a key: a key is

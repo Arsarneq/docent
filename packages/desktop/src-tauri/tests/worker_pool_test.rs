@@ -15,6 +15,7 @@ use std::sync::mpsc;
 use std::sync::Arc;
 
 use docent_desktop_lib::capture::key_value::{answer_param, Held, LayoutAnswer};
+use docent_desktop_lib::capture::value_listener::{Carried as CarriedEvent, CarriedValue};
 use docent_desktop_lib::capture::worker_pool::{RawEvent, RawEventType, WorkerMessage, WorkerPool};
 use docent_desktop_lib::capture::ActionEvent;
 use proptest::prelude::*;
@@ -5374,6 +5375,43 @@ impl AccessibilityBackend for MovingFocusBackend {
     fn keys_dispatched(&self, window: i64) -> u64 {
         let controls = self.controls.lock().unwrap();
         controls.latest_keys.get(&window).copied().unwrap_or(0)
+    }
+
+    /// Notes the field asked for by its id: the control's, or the marked
+    /// element's. Its watch is its place among the fields asked for.
+    fn watch_value(&self, control: i64, _window: i64) -> u64 {
+        let id = if control != 0 {
+            let controls = self.controls.lock().unwrap();
+            controls.own.get(&control).and_then(|e| e.id.clone())
+        } else {
+            self.marked.lock().unwrap().clone()
+        };
+        let Some(id) = id else { return 0 };
+        let mut controls = self.controls.lock().unwrap();
+        controls.watched.push(id);
+        controls.watched.len() as u64
+    }
+
+    /// The newest value the test gave for the field of `watch`, while that is
+    /// the field watched last.
+    fn carried_value(&self, watch: u64) -> Option<CarriedValue> {
+        let controls = self.controls.lock().unwrap();
+        if watch == 0 || watch != controls.watched.len() as u64 {
+            return None;
+        }
+        let id = controls.watched.last()?;
+        controls
+            .carried
+            .iter()
+            .rev()
+            .find(|(element, _, _)| *element == id.as_str())
+            .map(|&(_, stamp, value)| CarriedValue {
+                watch,
+                stamp,
+                carried: value.map_or(CarriedEvent::Password, |v| {
+                    CarriedEvent::Value(v.to_string())
+                }),
+            })
     }
 
     fn answers_promptly(&self, control: i64) -> bool {

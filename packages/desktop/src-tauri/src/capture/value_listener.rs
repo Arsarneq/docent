@@ -54,10 +54,13 @@ pub fn carried_of(
     password: impl FnOnce() -> bool,
     text: impl FnOnce() -> Option<String>,
 ) -> Option<Carried> {
-    // Not yet the rule: stands in until the code lands.
-    let _ = (watched, password());
-    let _ = truncate_text;
-    Some(Carried::Value(text().unwrap_or_default()))
+    if !watched {
+        return None;
+    }
+    if password() {
+        return Some(Carried::Password);
+    }
+    text().map(|text| Carried::Value(truncate_text(&text)))
 }
 
 /// The current watch and the newest event kept of it, shared by the listener,
@@ -71,8 +74,9 @@ pub struct Slot {
 impl Slot {
     /// Make `watch` the current one (`0`: none), letting go of what was kept.
     fn begin(&self, watch: u64) {
-        // Not yet the rule: what was kept is not let go.
+        let mut newest = self.lock();
         self.current.store(watch, Ordering::SeqCst);
+        *newest = None;
     }
 
     /// Whether `watch` is the current watch.
@@ -200,7 +204,7 @@ impl<F: Send + 'static> ValueListener<F> {
     /// Stop: nothing is kept from here on. Returns at once; the thread ends
     /// once the platform has let go of the watch it holds.
     pub fn stop(&self) {
-        // Not yet the rule: the slot keeps what it holds.
+        self.slot.begin(0);
         let _ = self.orders.send(Order::Stop);
     }
 }
@@ -223,7 +227,7 @@ fn listen<R: Registrar>(mut registrar: R, inbox: &Receiver<Order<R::Field>>, slo
                 window,
                 field,
             } => {
-                // Not yet the rule: the field watched before stays watched.
+                registrar.unwatch();
                 if slot.is_current(watch) {
                     // A field the platform cannot watch is read as before.
                     let _ = registrar.watch(field, watch, window, slot);
