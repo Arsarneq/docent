@@ -73,6 +73,16 @@
   --color-on-accent: #202124;
 }
 
+/* Read by a screen reader, not shown. */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* ── Reset & base ─────────────────────────────────────────────────────────── */
 *,
 *::before,

@@ -11,10 +11,13 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   deleteProjectQuestionText,
+  movedOrder,
+  movedStatusText,
   renderProjectList,
   renderRecordingList,
   renderStepList,
   renderStepDetail,
+  stepKeyAction,
 } from '../../views/render.js';
 
 // ─── deleteProjectQuestionText ────────────────────────────────────────────────
@@ -327,5 +330,56 @@ describe('views.html structure', () => {
       [],
       `elements carry more than one \`class\` attribute (HTML parsers keep only the first):\n${offenders.join('\n')}`,
     );
+  });
+});
+
+// ─── Keyboard paths for a step (#950) ─────────────────────────────────────────
+
+describe('renderStepList keyboard path', () => {
+  it('regression_950_the_step_text_takes_focus_and_is_a_button', () => {
+    const [html] = renderStepList([{ logical_id: 'a', narration: 'Open it' }]);
+    assert.match(html, /class="step-narration[^"]*"[^>]*role="button"[^>]*tabindex="0"/);
+  });
+});
+
+describe('stepKeyAction', () => {
+  it('maps Enter and Space to open, and Alt with an arrow to a move', () => {
+    assert.equal(stepKeyAction({ key: 'Enter' }), 'open');
+    assert.equal(stepKeyAction({ key: ' ' }), 'open');
+    assert.equal(stepKeyAction({ key: 'ArrowUp', altKey: true }), 'up');
+    assert.equal(stepKeyAction({ key: 'ArrowDown', altKey: true }), 'down');
+  });
+
+  it('ignores an arrow without Alt, Alt with another key, and other modifiers', () => {
+    assert.equal(stepKeyAction({ key: 'ArrowUp' }), null);
+    assert.equal(stepKeyAction({ key: 'Enter', altKey: true }), null);
+    assert.equal(stepKeyAction({ key: 'ArrowUp', altKey: true, shiftKey: true }), null);
+    assert.equal(stepKeyAction({ key: 'Enter', ctrlKey: true }), null);
+    assert.equal(stepKeyAction({ key: 'a' }), null);
+  });
+});
+
+describe('movedOrder', () => {
+  it('moves a step one place up or down', () => {
+    assert.deepEqual(movedOrder(['a', 'b', 'c'], 'b', 'up'), ['b', 'a', 'c']);
+    assert.deepEqual(movedOrder(['a', 'b', 'c'], 'b', 'down'), ['a', 'c', 'b']);
+  });
+
+  it('answers null at either end and for a step that is not in the list', () => {
+    assert.equal(movedOrder(['a', 'b'], 'a', 'up'), null);
+    assert.equal(movedOrder(['a', 'b'], 'b', 'down'), null);
+    assert.equal(movedOrder(['a', 'b'], 'z', 'up'), null);
+  });
+
+  it('does not change the list it is given', () => {
+    const ids = ['a', 'b'];
+    movedOrder(ids, 'b', 'up');
+    assert.deepEqual(ids, ['a', 'b']);
+  });
+});
+
+describe('movedStatusText', () => {
+  it('says which step went to which place', () => {
+    assert.equal(movedStatusText(2, 1, 3), 'Step 2 moved to place 1 of 3');
   });
 });

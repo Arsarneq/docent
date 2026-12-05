@@ -1,0 +1,122 @@
+/**
+ * Desktop Panel — the main flow with the keyboard alone
+ *
+ * Creates a project, records two steps, opens a step, reorders the steps,
+ * renames the recording and the project, and exports, pressing no pointer
+ * button: each control is reached with Tab (a control Tab does not reach fails
+ * the test) and worked with Enter, Space or Alt+Up and Alt+Down. The text the
+ * person types goes in through the keyboard too. Only what the person does
+ * outside the panel is placed by the test: the captured actions, and the answer
+ * to the rename box.
+ * The extension's panel is checked the same way in
+ * `packages/extension/tests/e2e/specs/panel-keyboard.spec.js`.
+ *
+ * Covers issue #950.
+ */
+
+import { test, expect } from './coverage-fixture.js';
+import {
+  fireCaptureActions,
+  installTauriMockServer,
+  openPanel,
+  SUBMIT_CLICK,
+} from './tauri-mock-fixture.js';
+
+const server = installTauriMockServer();
+
+// Press Tab until the focus is on the element `selector` names; fails when it
+// is not reached within `limit` presses (the control has no keyboard path).
+async function tabTo(page, selector, limit = 80) {
+  for (let i = 0; i < limit; i++) {
+    const there = await page.evaluate((s) => document.activeElement?.matches(s) ?? false, selector);
+    if (there) return;
+    await page.keyboard.press('Tab');
+  }
+  throw new Error(`Tab did not reach ${selector} within ${limit} presses`);
+}
+
+async function pressOn(page, selector, key = 'Enter') {
+  await tabTo(page, selector);
+  await page.keyboard.press(key);
+}
+
+async function typeInto(page, selector, text) {
+  await tabTo(page, selector);
+  await page.keyboard.type(text);
+}
+
+async function narrations(page) {
+  return page.locator('.step-item .step-narration').allTextContents();
+}
+
+test.describe('Desktop Panel — main flow with the keyboard alone', () => {
+  test('create, record, open a step, reorder, rename and export', async ({ page }) => {
+    await openPanel(page, server);
+
+    // Create a project and a recording.
+    await pressOn(page, '#btn-new-project');
+    await typeInto(page, '#new-project-name', 'Keys Project');
+    await pressOn(page, '#btn-new-project-create');
+    await page.waitForSelector('#view-project:not(.hidden)', { timeout: 5000 });
+    await pressOn(page, '#btn-new-recording');
+    await typeInto(page, '#new-recording-name', 'Keys Flow');
+    await pressOn(page, '#btn-new-recording-create');
+    await page.waitForSelector('#view-recording:not(.hidden)', { timeout: 5000 });
+
+    // Record two steps.
+    for (const narration of ['First step', 'Second step']) {
+      await fireCaptureActions(page, [{ ...SUBMIT_CLICK, timestamp: Date.now() }]);
+      await page.waitForTimeout(300);
+      await typeInto(page, '#narration-input', narration);
+      await pressOn(page, '#btn-commit-step');
+      await expect(page.locator('.step-item')).toHaveCount(narration === 'First step' ? 1 : 2);
+      await page.waitForTimeout(500);
+    }
+    expect(await narrations(page)).toEqual(['First step', 'Second step']);
+
+    // Open a step's recorded actions, and come back.
+    await tabTo(page, '.step-item:nth-child(1) .step-narration');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#view-step-detail:not(.hidden)', { timeout: 5000 });
+    await pressOn(page, '#btn-step-detail-back');
+    await page.waitForSelector('#view-recording:not(.hidden)', { timeout: 5000 });
+
+    // Move the second step up one place; focus stays on it and its place is said.
+    await tabTo(page, '.step-item:nth-child(2) .step-narration');
+    await page.keyboard.press('Alt+ArrowUp');
+    await expect.poll(() => narrations(page)).toEqual(['Second step', 'First step']);
+    await expect(page.locator('.step-item:nth-child(1) .step-narration')).toBeFocused();
+    await expect(page.locator('#step-reorder-status')).toHaveText('Step 2 moved to place 1 of 2');
+    // The order is kept: back down again.
+    await page.keyboard.press('Alt+ArrowDown');
+    await expect.poll(() => narrations(page)).toEqual(['First step', 'Second step']);
+    await expect(page.locator('.step-item:nth-child(2) .step-narration')).toBeFocused();
+    await page.keyboard.press('Alt+ArrowUp');
+    await expect.poll(() => narrations(page)).toEqual(['Second step', 'First step']);
+
+    // Rename the recording.
+    page.once('dialog', (dialog) => dialog.accept('Keys Flow renamed'));
+    await pressOn(page, '#recording-title');
+    await expect(page.locator('#recording-title')).toHaveText('Keys Flow renamed');
+
+    // Rename the project, then export it.
+    await pressOn(page, '#bc-project');
+    await page.waitForSelector('#view-project:not(.hidden)', { timeout: 5000 });
+    page.once('dialog', (dialog) => dialog.accept('Keys Project renamed'));
+    await pressOn(page, '#project-title', 'Space');
+    await expect(page.locator('#project-title')).toHaveText('Keys Project renamed');
+    await pressOn(page, '#btn-export-project');
+    await page.waitForTimeout(500);
+
+    const lastExport = await page.evaluate(() => window.__TAURI__._getLastExport());
+    const exported = JSON.parse(lastExport.data);
+    expect(exported.project.name).toBe('Keys Project renamed');
+    expect(exported.recordings[0].name).toBe('Keys Flow renamed');
+    // The export carries each move as it was made; the last two entries are the
+    // order the person ended on.
+    expect(exported.recordings[0].steps.map((s) => s.narration).slice(-2)).toEqual([
+      'Second step',
+      'First step',
+    ]);
+  });
+});

@@ -189,7 +189,8 @@ export function renderRecordingList(recordings) {
  *
  * Returns an array of HTML strings, one per step. Each `<li>` is
  * draggable and contains action buttons the caller wires up:
- *   - `.step-narration` (click) — view step detail
+ *   - `.step-narration` (click, Enter or Space) — view step detail;
+ *     Alt+Up and Alt+Down move the step (see `stepKeyAction`)
  *   - `[data-action="edit"]`    — re-record
  *   - `[data-action="history"]` — view history
  *   - `[data-action="delete"]`  — delete step
@@ -210,7 +211,7 @@ export function renderStepList(steps) {
     return `
     <li class="step-item" data-logical="${escapeHtml(step.logical_id)}" draggable="true">
       <span class="step-number">${index + 1}</span>
-      <span class="step-narration step-narration--link" title="View actions">${label}</span>
+      <span class="step-narration step-narration--link" role="button" tabindex="0" title="View actions. Alt+Up or Alt+Down moves the step.">${label}</span>
       <div class="step-actions">
         <button class="btn btn--ghost btn--sm" data-action="edit" title="Re-record">
           ${SVG_EDIT}
@@ -225,6 +226,55 @@ export function renderStepList(steps) {
     </li>
   `;
   });
+}
+
+/**
+ * What a key press on a step's text asks for: `'open'` (Enter or Space, the
+ * way a click does), `'up'` or `'down'` (Alt with the arrow key, the way a
+ * drag moves the step), or `null` for any other key.
+ *
+ * @param {{key: string, altKey?: boolean, ctrlKey?: boolean, shiftKey?: boolean, metaKey?: boolean}} event
+ * @returns {'open'|'up'|'down'|null}
+ */
+export function stepKeyAction(event) {
+  const { key, altKey = false, ctrlKey = false, shiftKey = false, metaKey = false } = event;
+  if (ctrlKey || shiftKey || metaKey) return null;
+  if (altKey) {
+    if (key === 'ArrowUp') return 'up';
+    if (key === 'ArrowDown') return 'down';
+    return null;
+  }
+  return key === 'Enter' || key === ' ' ? 'open' : null;
+}
+
+/**
+ * The order of step ids after the step `logicalId` moves one place `up` or
+ * `down`, or `null` when it is not in the list or is already at that end.
+ *
+ * @param {string[]} ids — the current order
+ * @param {string} logicalId
+ * @param {'up'|'down'} direction
+ * @returns {string[]|null}
+ */
+export function movedOrder(ids, logicalId, direction) {
+  const from = ids.indexOf(logicalId);
+  const to = direction === 'up' ? from - 1 : from + 1;
+  if (from === -1 || to < 0 || to >= ids.length) return null;
+  const next = [...ids];
+  [next[from], next[to]] = [next[to], next[from]];
+  return next;
+}
+
+/**
+ * What the status region says after a step moved to `place` of `total`.
+ *
+ * @param {number} from — the step's place before, counted from 1
+ * @param {number} place — its place now
+ * @param {number} total
+ * @returns {string}
+ */
+export function movedStatusText(from, place, total) {
+  return `Step ${from} moved to place ${place} of ${total}`;
 }
 
 /**
