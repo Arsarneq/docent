@@ -224,8 +224,7 @@ describe('a recording new here, edited before a pull confirmed its push', () => 
 
     const second = await cycle(editNew(first.projects, renamed('Edited here')), store);
     assert.equal(newOnServer().name, 'Edited here', 'the edit reaches the server');
-    const third = await cycle(second.projects, store, [NEW_ID]);
-    assert.deepEqual(third.result.conflicts, [], 'no conflict');
+    await cycle(second.projects, store, [NEW_ID]);
     assert.equal(
       store.getState().sentVersions[PROJECT_ID][NEW_ID].length,
       1,

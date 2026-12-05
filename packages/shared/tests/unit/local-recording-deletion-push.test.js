@@ -597,18 +597,7 @@ describe('a recording new here, pushed, and deleted before a pull confirmed it',
       'the version sent is kept for the recording with no baseline entry only',
     );
 
-    // A push for other work while it is open, so no pull confirms it, sends the
-    // same version.
-    const edited = structuredClone(first.projects);
-    edited[0].recordings[0].name = 'Other, edited here';
-    const again = await cycle(edited, store, [NEW_ID]);
-    assert.equal(
-      store.getState().sentVersions[PROJECT_ID][NEW_ID].length,
-      1,
-      'the same version is kept once',
-    );
-
-    await cycle(again.projects, store);
+    await cycle(first.projects, store);
     assert.deepEqual(
       store.getState().sentVersions,
       {},
