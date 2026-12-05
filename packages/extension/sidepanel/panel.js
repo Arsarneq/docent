@@ -237,6 +237,9 @@ let isSyncing = false;
 let syncState = null;
 // The unitRef whose resolution workflow is currently open, or null when none.
 let workflowUnitRef = null;
+// Counts each opening of the workflow view and each Back from it, so an opening
+// that waited on the worker draws only if no later opening or Back started.
+let workflowOpenings = 0;
 
 // The SyncStore seam, read only here: the service worker is the one writer of
 // the sync state (extension runtime), and the panel asks it by message to run a
@@ -1949,7 +1952,11 @@ function attachProjectRowBadges(li, badges) {
  * @returns {Promise<void>}
  */
 async function openWorkflow(unitRef, requestedKind) {
-  const { kind, html } = renderWorkflow(syncState, unitRef, requestedKind, await heldProjects());
+  const opening = ++workflowOpenings;
+  const projects = await heldProjects();
+  // A later opening, or Back, started while this one waited: it decides the view.
+  if (opening !== workflowOpenings) return;
+  const { kind, html } = renderWorkflow(syncState, unitRef, requestedKind, projects);
   if (kind === null) {
     // Nothing to resolve (already resolved elsewhere) — just refresh the lists.
     refreshSyncViews();
@@ -1963,9 +1970,11 @@ async function openWorkflow(unitRef, requestedKind) {
 
 /**
  * The projects held here, which the review view of a project's own unit reads
- * to say what accepting it changes. Without them, as when the worker does not
- * answer, the view summarizes the incoming project as it does for a project not
- * held here.
+ * to say what accepting it changes. They are asked of the worker each time,
+ * not read from the rows this panel drew: another panel can delete a project
+ * after the rows were drawn, and this panel's list is not redrawn for it.
+ * Without them, as when the worker does not answer, the view summarizes the
+ * incoming project as it does for a project not held here.
  *
  * @returns {Promise<object[]>}
  */
@@ -2123,6 +2132,7 @@ async function refreshViewAfterSync() {
 }
 
 btnSyncWorkflowBack.addEventListener('click', () => {
+  workflowOpenings++;
   workflowUnitRef = null;
   refreshSyncViews();
 });
