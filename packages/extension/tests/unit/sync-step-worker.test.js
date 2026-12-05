@@ -655,9 +655,11 @@ describe('a cycle the browser cuts off', () => {
 });
 
 describe('a long cycle', () => {
+  // Regression: #956 — an automatic cycle in the extension was cut off when it
+  // took longer than about 30 seconds.
   // The browser stops a worker it finds idle for 30 seconds, and a request
   // under way does not count as activity, but a call of an extension API does.
-  it('keeps the worker busy while the cycle runs, and stops once it ends', async () => {
+  it('regression_956_keeps_the_worker_busy_while_the_cycle_runs_and_stops_once_it_ends', async () => {
     await agreedRecording();
     const slow = holdServer('GET');
     mock.timers.enable({ apis: ['setInterval'] });
