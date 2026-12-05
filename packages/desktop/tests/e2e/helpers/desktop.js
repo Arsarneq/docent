@@ -192,6 +192,29 @@ export function bringToFront(
 }
 
 /**
+ * Waits until a process's window answers (helpers/answers.ps1): its message
+ * loop takes a message and UI Automation describes a control in it. Sends no
+ * input. Returns the milliseconds it took; throws when it does not answer.
+ */
+export function waitUntilAnswering(processName, { timeoutMs = 15_000 } = {}) {
+  const r = spawnSync(
+    'powershell',
+    [
+      ...POWERSHELL,
+      join(here, 'answers.ps1'),
+      '-Process',
+      processName,
+      '-TimeoutMs',
+      String(timeoutMs),
+    ],
+    { encoding: 'utf8' },
+  );
+  if (r.status !== 0)
+    throw new Error(`answers.ps1 ${processName}: rc ${r.status}: ${r.stdout}${r.stderr}`);
+  return Number(r.stdout.trim());
+}
+
+/**
  * Sends real keyboard and mouse input with the driver (driver/drive.ps1,
  * steps as its README describes). Throws with the driver's log when it stops
  * early.

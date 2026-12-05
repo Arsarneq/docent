@@ -869,6 +869,16 @@
       "governed-by": ["docs/test/unit.md"]
     },
     {
+      "path": "packages/shared/tests/support/seam-contract.js",
+      "reason": "The contract of the two seams the shared sync and dispatch code is given, the sync-state store and the HTTP transport, written once and run by each platform's unit suite against its own store and transport. Its subject is what the shared core states about those seams, sync-protocol SP-19 about the store, and dispatch DI-12 about the transport, beside what the unit-suite document states about the suites that run it.",
+      "governed-by": [
+        "docs/architecture/system/shared-core.md",
+        "docs/api/sync-protocol.md",
+        "docs/api/dispatch.md",
+        "docs/test/unit.md"
+      ]
+    },
+    {
       "path": "packages/shared/tests/support/size-budget.js",
       "reason": "The headroom rule both platforms' build-size tests set their budgets by, and the helpers they share to compute a budget and word a failure. Its contract is what the unit-suite document states about those two tests.",
       "governed-by": ["docs/test/unit.md"]
