@@ -1534,3 +1534,28 @@ test.describe('Desktop Panel — Cancel New Project/Recording', () => {
     await page.waitForSelector('#view-project:not(.hidden)', { timeout: 5000 });
   });
 });
+
+// Regression: #977 — a review of a project's name and metadata, for a project
+// held here, says that accepting it leaves the recordings as they are.
+test.describe('Desktop Panel — A review of a project held here', () => {
+  test('regression_977_the_review_of_a_project_rename_says_the_recordings_are_not_changed', async ({
+    page,
+  }) => {
+    const syncServer = await syncedProject(page, []);
+    await syncServer.edit((stored) => {
+      for (const payload of stored.values()) payload.project.name = 'P renamed';
+    });
+    await syncServer.sync();
+
+    await page
+      .locator('#project-list li', { hasText: 'P' })
+      .locator('[data-action="open-workflow"]')
+      .click();
+
+    const overlay = page.locator('#sync-workflow-overlay');
+    await expect(overlay).toContainText('P renamed');
+    await expect(overlay).toContainText(
+      "Accepting changes the project's name and metadata. Your recordings are not changed; each keeps its own badge.",
+    );
+  });
+});

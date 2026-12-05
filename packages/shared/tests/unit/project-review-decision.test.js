@@ -27,7 +27,7 @@ import {
   setSettings,
 } from '../../sync-store.js';
 import { advanceBaseline, getBaseline, getRecordingBaselineDigests } from '../../sync-baseline.js';
-import { digestRecording } from '../../sync-digest.js';
+import { digestProject, digestRecording } from '../../sync-digest.js';
 import { stampFromSchema } from '../../lib/format-stamp.js';
 import { STUB_SCHEMA } from '../fixtures/stub-schema.js';
 
@@ -247,6 +247,18 @@ describe('declining a review of a project’s own name and metadata', () => {
 
     assert.deepEqual(out.result.conflicts, [], 'no conflict with its own earlier version');
     assert.deepEqual(stepsOf(onServer, 'g1'), ['u1', 'u2', 'u3'], 'the next edit was sent');
+  });
+
+  it('honours a rename declined before the dismissal covered the name and metadata alone', async () => {
+    const offered = proj([rec('i1', [1])], 'p-n');
+    start(proj([rec('i1', [1])]), (seed) => {
+      recordDismissedIncoming(seed, ID, digestProject(offered));
+    });
+    onServer = structuredClone(offered);
+
+    const out = await cycle(proj([rec('i1', [1])]));
+
+    assert.ok(!out.result.review.includes(ID), 'the declined rename is not offered again');
   });
 
   it('keeps the deletion marker of a declined server deletion of the project', async () => {
