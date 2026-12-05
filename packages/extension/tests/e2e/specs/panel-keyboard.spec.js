@@ -7,10 +7,8 @@
  * the test) and worked with Enter, Space or Alt+Up and Alt+Down. The text the
  * person types goes in through the keyboard too. Only what the person does
  * outside the panel is placed by the test: the captured actions, and the answer
- * to the rename box. The focus cases of #973 also set simple mode with a
- * click, as the other suites do: the mode is their setup, not what they check.
- * The desktop panel is checked the same way in
- * `packages/desktop/tests/integration/panel-keyboard.spec.js`.
+ * to the rename box. The simple-mode focus case of #973 sets simple mode with
+ * a click, as the other suites do: the mode is its setup, not what it checks.
  *
  * Covers issues #950 and #973.
  */
