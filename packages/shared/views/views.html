@@ -44,7 +44,7 @@
 <!-- ── View: Project detail (recording list) ───────────────────── -->
 <section id="view-project" class="view hidden">
   <div class="view-header">
-    <h2 id="project-title"></h2>
+    <h2 id="project-title" tabindex="0"></h2>
     <div class="view-header-actions">
       <button id="btn-export-project" class="btn btn--secondary btn--sm">Export</button>
       <button
@@ -91,7 +91,7 @@
 <!-- ── View: Recording (step list) ────────────────────────────── -->
 <section id="view-recording" class="view hidden">
   <div class="view-header" id="recording-header">
-    <h2 id="recording-title"></h2>
+    <h2 id="recording-title" tabindex="0"></h2>
     <button id="btn-toggle-recording" class="btn btn--secondary btn--sm">
       <svg
         viewBox="0 0 20 20"
@@ -224,6 +224,7 @@
   </div>
 
   <ol id="step-list" class="step-list"></ol>
+  <div id="step-reorder-status" class="visually-hidden" role="status"></div>
 </section>
 
 <!-- ── View: Step history ───────────────────────────────────────── -->
