@@ -7,15 +7,17 @@
  * baseline) WITHOUT a Review — but ONLY when the adoption is provably lossless: a
  * true **fast-forward**, where the incoming version is an append-only superset of
  * the Sync_Baseline (it RETAINS every committed step record present in the
- * baseline, with the same uuid and the same content, and merely adds more). A non-superset incoming version — history
- * rewritten, or a committed step record dropped — is surprising enough that it is
+ * baseline, with the same uuid and the same content, and merely adds more). A
+ * non-superset incoming version — a committed step record dropped or changed —
+ * is surprising enough that it is
  * STILL held for Review even with the toggle ON, because silently adopting it
  * could discard a committed record.
  *
  * This property drives the FULL `sync()` orchestrator with Auto-Accept-Updates
  * ON over a large space of `changed-incoming` recordings, each of which is EITHER
- * a clean fast-forward (incoming retains every baseline step uuid, plus appends
- * ≥1 new one) OR a non-fast-forward (incoming DROPS a baseline step uuid). For
+ * a clean fast-forward (incoming holds every baseline step record unchanged,
+ * plus appends ≥1 new one) OR a non-fast-forward (incoming DROPS a baseline
+ * step record; a record changed in place is pinned by the cases below). For
  * every generated cycle it pins the exact split:
  *
  *   - `result.autoAppliedUpdates` = EXACTLY the append-only-superset unitRefs, and
@@ -888,9 +890,9 @@ describe('Auto-applied fast-forward requires an append-only superset', () => {
     );
   });
 
-  // Regression: no issue. Auto-accept adopts an incoming version only when it
-  // holds every baseline step record with the same identity and the same
-  // content (sync protocol SP-12).
+  // Regression: no issue. With Auto-accept updates on, an incoming version that
+  // held a baseline step record with other content, beside an appended record,
+  // was adopted without review (sync protocol SP-12).
   it('regression_noissue_auto_accept_holds_a_step_record_changed_in_place_for_review', async () => {
     const ID = '018f0000-0000-7000-8000-000000000022';
     const REC = '018f0000-0000-7000-8000-0000000000c2';
@@ -984,8 +986,9 @@ function recordingWithUuids(uuids, changed) {
 
 /**
  * Build a project-level UnitCopy that SPREADS the given uuids across two
- * recordings, so the predicate's project-level uuid collection (which flattens
- * across recordings) is exercised, not just the single-recording path.
+ * recordings, so the predicate's project-level record collection (which
+ * flattens across recordings) is exercised, not just the single-recording path.
+ * The step named `changed` carries other content, as in `recordingWithUuids`.
  */
 function projectWithUuids(uuids, changed) {
   const half = Math.ceil(uuids.length / 2);

@@ -326,8 +326,8 @@ function advanceProjectFieldsBaselineEntry(state, project_id, incomingProjectCop
  * **fast-forward** predicate the orchestrator's Auto-Accept-Updates path uses to
  * decide whether a `changed-incoming` recording may be auto-applied: an incoming
  * version is auto-applied only when it is a true fast-forward of the Sync_Baseline
- * (it adds records but drops none); a non-superset incoming version (history
- * rewritten or records dropped) is still held for explicit Review.
+ * (it adds records and drops or changes none); any other incoming version
+ * (a record dropped or changed) is still held for explicit Review.
  *
  * Exported for reuse by the orchestrator. It is total over both granularities
  * (recording- and project-level {@link UnitCopy}) via {@link collectStepRecords},
