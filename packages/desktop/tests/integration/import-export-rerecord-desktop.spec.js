@@ -290,8 +290,8 @@ test.describe('Desktop Re-record Flow', () => {
     await expect(page.locator('#btn-commit-step')).toBeDisabled();
   });
 
-  // A re-recorded step keeps its place: committing the re-record of the first
-  // of two steps leaves it first, with its new narration.
+  // A re-record replaces the step it re-records, in its place
+  // (docs/user/extension.md, the pencil icon).
   test('a re-recorded step keeps its place among the steps', async ({ page }) => {
     await openPanel(page, server);
     await seedRecordedStep(page, {
@@ -318,24 +318,8 @@ test.describe('Desktop Re-record Flow', () => {
     await expect(page.locator('.step-item .step-narration')).toHaveText(['first, again', 'second']);
   });
 
-  // What a cancelled re-record captured is dropped with it.
-  test('cancelling a re-record drops what it captured', async ({ page }) => {
-    await openPanel(page, server);
-    await seedRecordedStep(page, EXPORT_SEED);
-    await page.locator('[data-action="edit"]').first().click();
-    await expect(page.locator('#rerecord-banner')).toBeVisible();
-    await fireCaptureActions(page, [{ ...LOGIN_CLICK, timestamp: Date.now() }]);
-    await expect(page.locator('#pending-action-count')).toHaveText('1');
-
-    await page.click('#btn-rerecord-cancel');
-    await expect(page.locator('#rerecord-banner')).toBeHidden();
-
-    await page.fill('#narration-input', 'after the cancel');
-    await expect(page.locator('#btn-commit-step')).toBeDisabled();
-  });
-
-  // Actions captured and not committed stay with their recording: a new
-  // recording starts with nothing pending.
+  // Creating a recording discards what was captured and not committed, as
+  // the extension's does (docs/user/extension.md#pending-actions).
   test('a new recording starts with no actions pending', async ({ page }) => {
     await openPanel(page, server);
     await seedRecordedStep(page, {

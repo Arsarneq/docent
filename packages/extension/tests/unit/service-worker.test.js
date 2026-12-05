@@ -1419,8 +1419,8 @@ describe('SERVICE WORKER: messages from a panel that is not the last to open a p
     assert.equal(workerStorage.activeRecordingId, shown.recording_id);
   });
 
-  // When the pending buffer is discarded: persistence.md, deliberately
-  // ephemeral state.
+  // Opening or creating any recording discards the pending actions
+  // (docs/user/extension.md#pending-actions).
   it('creating a recording drops the actions captured and not committed', async () => {
     await send({ type: 'RECORDING_CREATE', project_id: shown.project_id, name: 'New' });
     assert.deepEqual(workerStorage.pendingActions, []);
@@ -1431,6 +1431,52 @@ describe('SERVICE WORKER: messages from a panel that is not the last to open a p
     await send({ type: 'RECORDING_OPEN', ...shown });
     assert.deepEqual(workerStorage.pendingActions, []);
     assert.equal(workerStorage.pendingCount, 0);
+  });
+
+  // The worker's own sync-state store halts a cycle it cannot write
+  // (sync-protocol SP-19): nothing is pushed. The control run, with writes
+  // that work, pushes.
+  it('a sync whose state the worker cannot write halts and pushes nothing', async () => {
+    await send({ type: 'RECORDING_OPEN', ...shown }); // capture stops, nothing pending
+    workerStorage.docentSyncUrl = 'https://sync.test';
+    const schema = composePlatform('extension');
+    let pushes = 0;
+    const originalFetch = globalThis.fetch;
+    const originalSet = globalThis.chrome.storage.local.set;
+    globalThis.fetch = async (url, options = {}) => {
+      if (String(url).endsWith('session.schema.json')) return Response.json(schema);
+      if (options.method === 'PUT') {
+        pushes += 1;
+        return Response.json({});
+      }
+      if (/\/projects$/.test(String(url))) return Response.json([]);
+      return new Response('{}', { status: 404 });
+    };
+    // No other panel is open while the cycle waits for open panels to report.
+    globalThis.chrome.runtime.getContexts = async () => [];
+    let failStateWrites = true;
+    globalThis.chrome.storage.local.set = async (items) => {
+      if (failStateWrites && 'docentSyncState' in items)
+        throw new Error('QUOTA_BYTES quota exceeded');
+      return originalSet(items);
+    };
+    try {
+      const halted = await send({ type: 'SYNC_RUN', cycle: 'c1' });
+      assert.equal(halted.result.halted, true);
+      assert.equal(halted.result.haltReason, 'internal-error');
+      assert.equal(pushes, 0);
+
+      failStateWrites = false;
+      const ran = await send({ type: 'SYNC_RUN', cycle: 'c2' });
+      assert.equal(ran.result.halted, false, JSON.stringify(ran.result));
+      assert.ok(pushes > 0, 'the control run pushes');
+    } finally {
+      globalThis.fetch = originalFetch;
+      globalThis.chrome.storage.local.set = originalSet;
+      delete globalThis.chrome.runtime.getContexts;
+      delete workerStorage.docentSyncUrl;
+      delete workerStorage.docentSyncState;
+    }
   });
 
   it('regression_661_recording_delete_deletes_from_the_project_the_panel_shows', async () => {
