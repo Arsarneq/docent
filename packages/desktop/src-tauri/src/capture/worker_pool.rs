@@ -1734,8 +1734,8 @@ pub trait AccessibilityBackend: Send + 'static {
 
     /// The control a selection event is about: the list, tree or data grid
     /// the event's object belongs to, or the combo box such a list is part
-    /// of, read from the event's own window and object rather than from the
-    /// focus. `None` where the object is none of these (a tab, for one), or
+    /// of, read from the event's own window, and from the focus where that
+    /// window names no such control. `None` where the object is none of these (a tab, for one), or
     /// could not be read; a platform that cannot tell answers `None` always.
     fn selection_control(&self, _raw: &RawEvent) -> Option<SelectionControl> {
         None
@@ -4840,8 +4840,9 @@ fn handle_selection<B: AccessibilityBackend>(
                 .unwrap_or_default();
             (control.element, value, control.own_edit)
         }
-        // Behind a click, a selection in what is no list is the click's own
-        // effect (a tab chosen), and the click is its record.
+        // Behind a click, a selection in what is no list, combo box, tree or
+        // data grid is the click's own effect (a tab chosen), and the click
+        // is its record.
         None if click != 0 => return,
         None => {
             let (element, value) = match backend.focused_element() {

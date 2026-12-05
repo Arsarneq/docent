@@ -12518,8 +12518,8 @@ mod selection_control {
         );
     }
 
-    /// A selection behind a click in what is no list, a combo box, a tree or
-    /// a data grid (a tab, for one) adds nothing to the click.
+    /// A selection behind a click in no list, combo box, tree or data grid (a
+    /// tab, for one) adds nothing to the click.
     #[test]
     fn a_selection_behind_a_click_outside_a_list_writes_nothing() {
         let t = now_ms();

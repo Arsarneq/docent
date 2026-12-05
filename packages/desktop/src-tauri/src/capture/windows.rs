@@ -2490,8 +2490,8 @@ unsafe fn input_win_event_handle(
                 held: Vec::new(),
                 window_title: None,
             };
-            // A selection made while the button is down follows the click
-            // that the release dispatches (DCP-7): it waits for it.
+            // A selection made while the button is down follows the click or
+            // drag pair the release dispatches (DCP-7): it waits for it.
             if input == SelectionInput::HeldBehindPress {
                 INPUT_SELECTIONS_BEHIND_PRESS.with(|held| held.borrow_mut().hold(selection));
                 return;
@@ -2798,7 +2798,8 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                     }
 
                     // The selections the press made follow what the release
-                    // dispatched, at its time and as part of its click.
+                    // dispatched, at its time and as part of its input (its
+                    // click, or its drag pair).
                     let held = INPUT_SELECTIONS_BEHIND_PRESS
                         .with(|held| held.borrow_mut().release(timestamp));
                     for selection in held {
