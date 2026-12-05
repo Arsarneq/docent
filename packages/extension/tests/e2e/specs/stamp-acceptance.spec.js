@@ -147,11 +147,13 @@ const storedProjectNames = (serviceWorker) =>
   );
 
 test.describe('stamp acceptance: import', () => {
-  test('a file of its own version imports', async ({ panelPage, serviceWorker }) => {
+  test("a file at the extension's own version imports", async ({ panelPage, serviceWorker }) => {
     const dialogs = collectDialogs(panelPage);
     await importFile(panelPage, OWN_FILE());
 
-    await expect(panelPage.locator('#view-projects li', { hasText: 'Login flow' })).toHaveCount(1);
+    await expect(
+      panelPage.locator('#view-projects li', { hasText: FROZEN_EXTENSION.project.name }),
+    ).toHaveCount(1);
     await expect
       .poll(() => storedProjectNames(serviceWorker))
       .toEqual([FROZEN_EXTENSION.project.name]);
@@ -224,7 +226,9 @@ test.describe('stamp acceptance: import into a newer client', () => {
 
     await importFile(panelPage, OWN_FILE());
 
-    await expect(panelPage.locator('#view-projects li', { hasText: 'Login flow' })).toHaveCount(1);
+    await expect(
+      panelPage.locator('#view-projects li', { hasText: FROZEN_EXTENSION.project.name }),
+    ).toHaveCount(1);
     await expect
       .poll(() => storedProjectNames(serviceWorker))
       .toEqual([FROZEN_EXTENSION.project.name]);
@@ -278,7 +282,7 @@ test.describe('stamp acceptance: the sync pull of a newer client', () => {
     await panelPage.waitForSelector('#view-settings:not(.hidden)');
     await panelPage.fill('#settings-sync-url', server.baseUrl);
     await panelPage.click('#btn-settings-sync-save');
-    await panelPage.waitForTimeout(300);
+    await expect(panelPage.locator('#btn-sync')).toBeEnabled();
     await panelPage.click('#btn-settings-back');
     await panelPage.waitForSelector('#view-projects:not(.hidden)');
 

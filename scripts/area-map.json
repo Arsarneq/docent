@@ -1169,6 +1169,15 @@
       "governed-by": ["docs/test/integration/desktop.md"]
     },
     {
+      "path": "packages/desktop/tests/e2e/specs/stamp-acceptance.spec.js",
+      "reason": "Import and the sync pull by format stamp in the desktop app, end to end: it asserts the session format's stamp rule (SF-13) and the sync protocol's pull-side stamp check (SP-8), and SF-13's registry row cites it.",
+      "governed-by": [
+        "area:desktop-windows/tests",
+        "area:desktop-windows/e2e",
+        "docs/api/sync-protocol.md"
+      ]
+    },
+    {
       "path": "packages/desktop/tests/e2e/playwright.config.js",
       "reason": "The desktop end-to-end run's configuration: the single worker the shared keyboard and foreground window need, the one traced retry, and the flaky-test failure. The desktop end-to-end suite document states that harness contract; the specs the run collects carry the desktop end-to-end area's doc set.",
       "governed-by": ["docs/test/e2e/desktop.md"]

@@ -72,9 +72,6 @@ jobs:
               - 'packages/extension/**'
             desktop:
               - 'packages/desktop/**'
-              # The extension suite's reference-server starter and launcher,
-              # which the desktop end-to-end suite's stamp spec spawns too.
-              - 'packages/extension/tests/e2e/helpers/reference-server*.js'
             shared:
               - 'packages/shared/**'
             schema:
@@ -1539,7 +1536,6 @@ jobs:
           needs.changes.outputs.shared == 'true' ||
           needs.changes.outputs.corpus == 'true' ||
           needs.changes.outputs.schema == 'true' ||
-          needs.changes.outputs.referenceServer == 'true' ||
           needs.changes.outputs.ciCore == 'true' ||
           needs.changes.outputs.buildScripts == 'true'))
     timeout-minutes: 60

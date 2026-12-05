@@ -31,7 +31,7 @@ import {
   importProject,
   savedProjectNames,
 } from '../helpers/desktop.js';
-import { startReferenceServer } from '../../../../extension/tests/e2e/helpers/reference-server.js';
+import { startReferenceServer } from '../helpers/reference-server.js';
 import { uuidv7 } from '../../../shared/lib/uuid-v7.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -86,7 +86,7 @@ async function importData(app, data) {
 }
 
 test.describe('stamp acceptance: import', () => {
-  test('a file of its own version imports', async ({ app }) => {
+  test("a file at the app's own version imports", async ({ app }) => {
     await importData(app, OWN_FILE());
 
     await expect(
@@ -157,7 +157,7 @@ test.describe('stamp acceptance: the sync pull', () => {
     return payload.docent_format.schema_version;
   }
 
-  test('its own version is pulled and kept; a higher one and a lower major skipped with their reasons', async ({
+  test("a project at the app's own version is pulled and kept; a higher one and a lower major skipped with their reasons", async ({
     app,
   }) => {
     const { panel } = app;
