@@ -666,6 +666,7 @@ const VIEW_FOCUS = {
   settings: ['#btn-settings-back'],
 };
 const FOCUSABLE = 'button, input, select, textarea, [tabindex="0"]';
+let shownViewKey = 'projects';
 
 function isShown(el) {
   return !el.disabled && !el.closest('.hidden') && el.getClientRects().length > 0;
@@ -703,7 +704,10 @@ function showView(viewKey) {
     discardRerecord();
   }
   updateBreadcrumb(viewKey);
-  settleFocus(viewKey);
+  // A redraw of the view already shown is not a switch: focus is left alone.
+  const switched = viewKey !== shownViewKey;
+  shownViewKey = viewKey;
+  if (switched) settleFocus(viewKey);
 }
 
 function updateBreadcrumb(viewKey) {
@@ -819,8 +823,6 @@ async function deleteProject(project_id, name) {
 btnNewProject.addEventListener('click', () => {
   newProjectName.value = '';
   showView('newProject');
-  // The name field takes typing at once (docent#973).
-  newProjectName.focus();
 });
 
 btnNewProjectCancel.addEventListener('click', () => renderProjectsList());
@@ -958,8 +960,6 @@ projectTitle.addEventListener('keydown', (e) => {
 btnNewRecording.addEventListener('click', () => {
   newRecordingName.value = '';
   showView('newRecording');
-  // The name field takes typing at once (docent#973).
-  newRecordingName.focus();
 });
 
 btnNewRecordingCancel.addEventListener('click', () => showView('project'));
