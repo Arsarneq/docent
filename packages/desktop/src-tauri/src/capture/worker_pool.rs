@@ -4415,8 +4415,9 @@ fn handle_value_change<B: AccessibilityBackend>(
         let value = if is_password {
             PASSWORD_MASK.to_string()
         } else if let Some(value) = carried {
-            // The value as of the change, in place of a read (DCP-18).
-            element.text = Some(value.clone());
+            // The value as of the change, in place of a read (DCP-18). Like a
+            // value read, it is the field's value, never its text.
+            element.value = Some(value.clone());
             value
         } else {
             let started = state.timing.mark();
