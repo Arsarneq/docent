@@ -438,7 +438,7 @@ Otherwise the dead keys are written as keys beside the text. So are dead keys in
 | Some value changes behind the last value taken were read too late | The `type` holding the last value taken, then the field's keys buffered since it, as `key` actions, when the typing ends |
 | No value was taken                                                | The keys alone                                                                                                           |
 
-A value taken later in the same typing supersedes those keys. At a step commit or a stop the file holds the pending `type`, then every key buffered since it, each once.
+A value taken later in the same typing supersedes those keys, also where a value change between them wrote no `type` (DCP-16). At a step commit or a stop the file holds the pending `type`, then every key buffered since it, each once.
 
 For example, the person types `a`, `a` and Backspace, and the value of the second `a` is read after the Backspace was dispatched: the file holds `type` "a", then `key` `a` and `key` Backspace.
 
