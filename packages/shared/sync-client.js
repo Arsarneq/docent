@@ -28,7 +28,12 @@ import {
   isDismissedIncoming,
 } from './sync-store.js';
 import { classifyProject } from './conflict-detector.js';
-import { getBaseline, advanceBaseline, getRecordingBaselineDigests } from './sync-baseline.js';
+import {
+  getBaseline,
+  advanceBaseline,
+  getRecordingBaselineDigests,
+  holdsProjectAgreement,
+} from './sync-baseline.js';
 import {
   isContentFastForward,
   incomingDismissalDigest,
@@ -1053,7 +1058,7 @@ function asVersionList(stored) {
 function baselineDigestsOf(baseline) {
   const digests = getRecordingBaselineDigests(baseline);
   const agreed = baseline?.agreedState;
-  if (agreed?.created_at != null) digests.set(PROJECT_UNIT_KEY, digestProjectMetadata(agreed));
+  if (holdsProjectAgreement(baseline)) digests.set(PROJECT_UNIT_KEY, digestProjectMetadata(agreed));
   return digests;
 }
 

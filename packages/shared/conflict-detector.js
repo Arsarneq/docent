@@ -90,7 +90,7 @@
  */
 
 import { digestProject, digestRecording, digestProjectMetadata } from './sync-digest.js';
-import { getRecordingBaselineDigests } from './sync-baseline.js';
+import { getRecordingBaselineDigests, holdsProjectAgreement } from './sync-baseline.js';
 
 /**
  * The pure decision table over a Unit's three content digests. Returns the one
@@ -341,7 +341,7 @@ export function classifyProject(local, incoming, baseline, lockedRecordingIds) {
   const metaLocal = digestProjectMetadata(local);
   const metaIncoming = digestProjectMetadata(incoming);
   const metaBaseline = hasBaseline ? digestProjectMetadata(baseline.agreedState) : null;
-  const metaAgreed = hasBaseline && baseline.agreedState?.created_at != null;
+  const metaAgreed = holdsProjectAgreement(baseline);
   const metaKind = classifyUnit(metaLocal, metaIncoming, metaBaseline, false);
   if (metaKind !== 'already-converged' || (metaAgreed && metaBaseline !== metaIncoming)) {
     results.push(
