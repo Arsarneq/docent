@@ -888,22 +888,23 @@ function clearRecordingFromBaseline(state, project_id, recording_id) {
 }
 
 /**
- * The digest of the version this client last sent of a recording with no
- * baseline entry (sync-protocol SP-10), or null when it keeps none.
+ * The digests of the versions this client sent of a recording with no
+ * baseline entry (sync-protocol SP-10), oldest first, or an empty list when
+ * it keeps none.
  *
  * @param {import('./sync-types.js').SyncState} state
  * @param {string} project_id
  * @param {string} recording_id
- * @returns {string | null}
+ * @returns {string[]}
  */
-function sentVersionOf(state, project_id, recording_id) {
-  const version = state.sentVersions?.[project_id]?.[recording_id];
-  return typeof version === 'string' ? version : null;
+function sentVersionsOf(state, project_id, recording_id) {
+  const versions = state.sentVersions?.[project_id]?.[recording_id];
+  return Array.isArray(versions) ? versions : [];
 }
 
 /**
  * Keep the version this client is about to send of a recording with no
- * baseline entry (sync-protocol SP-10), in place of any it kept before.
+ * baseline entry (sync-protocol SP-10), after those it kept before.
  *
  * @param {import('./sync-types.js').SyncState} state - mutated in place
  * @param {string} project_id
@@ -911,17 +912,22 @@ function sentVersionOf(state, project_id, recording_id) {
  * @returns {void}
  */
 function keepSentVersion(state, project_id, recordingCopy) {
+  const digest = digestRecording(recordingCopy);
+  const versions = sentVersionsOf(state, project_id, recordingCopy.recording_id);
+  if (versions.includes(digest)) return;
   if (!state.sentVersions) state.sentVersions = {};
   state.sentVersions[project_id] = {
     ...(state.sentVersions[project_id] ?? {}),
-    [recordingCopy.recording_id]: digestRecording(recordingCopy),
+    [recordingCopy.recording_id]: [...versions, digest],
   };
 }
 
 /**
  * Forget the sent versions of every recording this cycle's pull settles
  * (sync-protocol SP-10): one now in its project's baseline, and one the pull
- * shows the server does not hold. A project the pull did not read keeps them.
+ * shows the server does not hold. Of a recording the pull shows the server
+ * holding at a kept version, the versions sent before that one are dropped. A
+ * project the pull did not read keeps them.
  *
  * @param {import('./sync-types.js').SyncState} state - mutated in place
  * @param {Map<string, object>} incomingById - this cycle's pulled projects
@@ -934,9 +940,12 @@ function forgetSettledSentVersions(state, incomingById, wasRead) {
     const incoming = incomingById.get(project_id) ?? null;
     const baseline = getBaseline(state, project_id);
     const kept = {};
-    for (const [recording_id, version] of Object.entries(byRecording ?? {})) {
-      const held = findRecordingById(incoming, recording_id) != null;
-      if (held && baselineUnitCopy(baseline, recording_id) == null) kept[recording_id] = version;
+    for (const [recording_id, versions] of Object.entries(byRecording ?? {})) {
+      const held = findRecordingById(incoming, recording_id);
+      if (held == null || baselineUnitCopy(baseline, recording_id) != null) continue;
+      const list = Array.isArray(versions) ? versions : [];
+      const at = list.indexOf(digestRecording(held));
+      kept[recording_id] = at > 0 ? list.slice(at) : list;
     }
     if (Object.keys(kept).length > 0) state.sentVersions[project_id] = kept;
     else delete state.sentVersions[project_id];
@@ -1001,26 +1010,31 @@ function baselineUnitCopy(baseline, recording_id) {
 }
 
 /**
- * The kind of a recording the classifier reads as brand-new (absent here, with
- * no baseline entry) when this client sent a version of it (sync-protocol
- * SP-10): it was deleted here, so it is not brand-new. A pulled version equal
- * to the one this client sent is a deletion still to propagate, unless its
- * conflict is stored; any other is a delete-vs-change conflict
- * (SP-11). Null for every other unit, whose kind stands.
+ * The kind of a recording with no baseline entry that this client sent a
+ * version of (sync-protocol SP-10), read against the versions it kept:
+ *   - one the classifier reads as brand-new is absent here, so it was deleted
+ *     here: a pulled version equal to a kept one is a deletion still to
+ *     propagate, unless its conflict is stored; any other is a
+ *     delete-vs-change conflict (SP-11);
+ *   - one the classifier reads as diverged is here: a pulled version equal to
+ *     a kept one means only this side moved since, so it is local work, unless
+ *     its conflict is stored.
+ * Null for every other unit, whose kind stands.
  *
  * @param {import('./sync-types.js').SyncState} state
  * @param {import('./sync-types.js').UnitClassification} classification
  * @returns {import('./sync-types.js').ClassKind | null}
  */
-function deletedHereSinceSent(state, classification) {
-  const { kind, project_id, recording_id, unitRef, digestIncoming } = classification;
-  if (kind !== 'brand-new' || recording_id == null) return null;
-  const sent = sentVersionOf(state, project_id, recording_id);
-  if (sent == null) return null;
-  const inConflict = Boolean(state.conflicts?.[unitRef]);
-  return sent === digestIncoming && !inConflict
-    ? 'deleted-local-clean'
-    : 'conflict-delete-vs-change';
+function kindFromSentVersions(state, classification) {
+  const { kind, project_id, recording_id, unitRef, digestIncoming, digestBaseline } =
+    classification;
+  if (recording_id == null || digestBaseline != null) return null;
+  if (kind !== 'brand-new' && kind !== 'diverged') return null;
+  const versions = sentVersionsOf(state, project_id, recording_id);
+  if (versions.length === 0) return null;
+  const sentThere = versions.includes(digestIncoming) && !state.conflicts?.[unitRef];
+  if (kind === 'diverged') return sentThere ? 'changed-local-outgoing' : null;
+  return sentThere ? 'deleted-local-clean' : 'conflict-delete-vs-change';
 }
 
 /**
@@ -1063,7 +1077,9 @@ function deletedHereSinceSent(state, classification) {
  *   - `deleted-both`: the deletion is agreed, so the Unit is cleared from
  *                               the baseline.
  *   - `changed-local-outgoing`— a routine one-sided LOCAL change (local moved,
- *                               the server is still at the last-agreed state):
+ *                               the server is still at the last-agreed state,
+ *                               or, with no baseline entry, at a version this
+ *                               client sent, SP-10):
  *                               kept as-is in the merged list so the local
  *                               version is pushed on the outbound phase, with NO
  *                               baseline advance — the baseline advances only
@@ -1249,7 +1265,7 @@ function applyAutomaticOutcomes(
 
     for (const classification of classifications) {
       const { recording_id, unitRef } = classification;
-      const kind = deletedHereSinceSent(state, classification) ?? classification.kind;
+      const kind = kindFromSentVersions(state, classification) ?? classification.kind;
 
       switch (kind) {
         case 'already-converged': {

@@ -499,11 +499,15 @@ describe('a recording new here, pushed, and deleted before a pull confirmed it',
     installAgreedServer();
     const store = agreedStore();
     const first = await pushNewRecording(store);
+    const sent = structuredClone(kept.get(PROJECT_ID));
+    changeOnTheServer(NEW_ID, 'Changed on the server');
     const edited = structuredClone(first.projects);
     edited[0].recordings.find((r) => r.recording_id === NEW_ID).name = 'New here, edited';
     const conflicted = await cycle(edited, store);
     const ref = `${PROJECT_ID}:${NEW_ID}`;
-    assert.deepEqual(conflicted.result.conflicts, [ref], 'the edit meets the version sent');
+    assert.deepEqual(conflicted.result.conflicts, [ref], 'the edit meets the change there');
+    // The other device puts back the version this client sent.
+    kept.set(PROJECT_ID, sent);
 
     const second = await cycle(withoutRecording(conflicted.projects, NEW_ID), store);
     assert.deepEqual(second.result.conflicts, [ref], 'the deletion waits as a conflict');
@@ -598,9 +602,9 @@ describe('a recording new here, pushed, and deleted before a pull confirmed it',
     edited[0].recordings[0].name = 'Other, edited here';
     const again = await cycle(edited, store);
     assert.equal(
-      typeof store.getState().sentVersions[PROJECT_ID][NEW_ID],
-      'string',
-      'one version is kept',
+      store.getState().sentVersions[PROJECT_ID][NEW_ID].length,
+      1,
+      'the same version is kept once',
     );
 
     await cycle(again.projects, store);

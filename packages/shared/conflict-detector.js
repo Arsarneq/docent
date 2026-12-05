@@ -71,7 +71,10 @@
  *                                    and local != incoming, which
  *                                    also covers the concurrent-push case where a
  *                                    second client overwrote the server copy from
- *                                    a common baseline
+ *                                    a common baseline; the orchestrator reads a
+ *                                    recording with no baseline whose incoming
+ *                                    version this client sent as a local change
+ *                                    instead (sync-protocol SP-10)
  *
  * The local-counterpart change cases (steps 5–6) and `diverged` (step 7) are
  * exactly the cases in which the Unit is present on both sides; their order is
