@@ -237,8 +237,8 @@
  *
  * The orchestrator, not the detector, reads a `brand-new` recording this client
  * sent a version of as a deletion here (`deleted-local-clean`, or
- * `conflict-delete-vs-change`), and a `diverged` one whose pulled version this
- * client sent as `changed-local-outgoing` (sync-protocol SP-10).
+ * `conflict-delete-vs-change`), and a `diverged` one whose pulled version is a
+ * kept version as `changed-local-outgoing` (sync-protocol SP-10).
  *
  * @typedef {('already-converged'|'brand-new'|'changed-local-outgoing'|'changed-incoming'|'diverged'|'locked-skipped'|'deleted-local-clean'|'deleted-remote-review'|'deleted-both'|'conflict-delete-vs-change')} ClassKind
  */

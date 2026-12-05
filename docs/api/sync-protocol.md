@@ -645,12 +645,12 @@ until the user resolves it (SP-16).
 A recording deleted here, of which this client knows a version the server
 held, stays deleted while its project is here, until a pull shows that the
 server no longer holds it; SP-13 states what comes back with a project deleted
-here. The version it knows is its baseline entry, which a deletion here does
-not clear, or, with none, a kept version. Until then, each cycle compares the
-pulled recording with that version. An equal one is a deletion still to
+here. The versions it knows are its baseline entry, which a deletion here does
+not clear, or, with none, its kept versions. Until then, each cycle compares
+the pulled recording with them. One equal to any of them is a deletion still to
 propagate: it is not added back here, and the push leaves it out again (SP-13).
-A different one, or an equal one for a recording with no baseline entry whose
-conflict is stored, is a delete-vs-change conflict (SP-11).
+One equal to none of them, or an equal one for a recording with no baseline
+entry whose conflict is stored, is a delete-vs-change conflict (SP-11).
 
 A recording this client sent before it kept the versions it sends has no kept
 version: an edit to it before a pull confirms its push is a conflict (SP-11),

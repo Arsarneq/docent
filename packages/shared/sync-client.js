@@ -1092,8 +1092,8 @@ function kindFromSentVersions(state, classification) {
  *                               the baseline.
  *   - `changed-local-outgoing`— a routine one-sided LOCAL change (local moved,
  *                               the server is still at the last-agreed state,
- *                               or, with no baseline entry, at a version this
- *                               client sent, SP-10):
+ *                               or, with no baseline entry, at a kept
+ *                               version, SP-10):
  *                               kept as-is in the merged list so the local
  *                               version is pushed on the outbound phase, with NO
  *                               baseline advance — the baseline advances only
@@ -1362,7 +1362,7 @@ function applyAutomaticOutcomes(
         case 'changed-local-outgoing': {
           // A routine ONE-SIDED local change: the local version moved while the
           // server is still at the last-agreed baseline or, with no baseline
-          // entry, at a version this client sent (SP-10). It is an
+          // entry, at a kept version (SP-10). It is an
           // AUTOMATIC, non-deferred outcome — never a Review or a
           // Conflict — so nothing is recorded in the store. The local version is
           // already present unchanged in the merged-projects list, which is what
