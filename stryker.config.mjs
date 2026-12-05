@@ -10,6 +10,7 @@ export default {
   commandRunner: {
     command: [
       'node --test',
+      'packages/shared/tests/unit/agreed-unit-edit-push.test.js',
       'packages/shared/tests/unit/connection-test.test.js',
       'packages/shared/tests/unit/contract.test.js',
       'packages/shared/tests/unit/declined-review-push.test.js',
