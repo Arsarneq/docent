@@ -119,4 +119,61 @@ test.describe('Desktop Panel — main flow with the keyboard alone', () => {
       'First step',
     ]);
   });
+
+  // docent#973: New project and New recording opened with focus on nothing, so
+  // text typed at once went nowhere; and a committed step left focus nowhere.
+  test('regression_973_new_forms_take_typing_at_once_and_commit_keeps_focus', async ({ page }) => {
+    await openPanel(page, server);
+
+    await pressOn(page, '#btn-new-project');
+    await page.waitForSelector('#view-new-project:not(.hidden)', { timeout: 5000 });
+    await page.keyboard.type('Typed Project');
+    await expect(page.locator('#new-project-name')).toHaveValue('Typed Project');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#view-project:not(.hidden)', { timeout: 5000 });
+
+    await pressOn(page, '#btn-new-recording');
+    await page.waitForSelector('#view-new-recording:not(.hidden)', { timeout: 5000 });
+    await page.keyboard.type('Typed Recording');
+    await expect(page.locator('#new-recording-name')).toHaveValue('Typed Recording');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#view-recording:not(.hidden)', { timeout: 5000 });
+
+    await fireCaptureActions(page, [{ ...SUBMIT_CLICK, timestamp: Date.now() }]);
+    await page.waitForTimeout(300);
+    await typeInto(page, '#narration-input', 'First step');
+    await pressOn(page, '#btn-commit-step');
+    await expect(page.locator('.step-item')).toHaveCount(1);
+    // Focus is where the next step starts, and the next step can be typed at once.
+    await expect(page.locator('#narration-input')).toBeFocused();
+    await page.keyboard.type('Second step');
+    await expect(page.locator('#narration-input')).toHaveValue('Second step');
+  });
+
+  test('regression_973_simple_mode_commit_keeps_focus_on_the_step_type', async ({ page }) => {
+    await openPanel(page, server);
+    // The mode is set the way the other suites set it; it is not what is tested.
+    await page.click('#btn-settings');
+    await page.waitForSelector('#view-settings:not(.hidden)', { timeout: 5000 });
+    const simpleLabel = page.locator('input[name="recording-mode"][value="simple"]').locator('..');
+    await simpleLabel.scrollIntoViewIfNeeded();
+    await simpleLabel.click();
+    await page.click('#btn-settings-back');
+    await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 5000 });
+
+    await pressOn(page, '#btn-new-project');
+    await typeInto(page, '#new-project-name', 'Simple Project');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#view-project:not(.hidden)', { timeout: 5000 });
+    await pressOn(page, '#btn-new-recording');
+    await typeInto(page, '#new-recording-name', 'Simple Recording');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#view-recording:not(.hidden)', { timeout: 5000 });
+
+    await fireCaptureActions(page, [{ ...SUBMIT_CLICK, timestamp: Date.now() }]);
+    await page.waitForTimeout(300);
+    await pressOn(page, '#btn-commit-step-simple');
+    await expect(page.locator('.step-item')).toHaveCount(1);
+    await expect(page.locator('input[name="step-type"]:checked')).toBeFocused();
+  });
 });

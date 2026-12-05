@@ -37,7 +37,11 @@ From [`views.html`](../../../packages/shared/views/views.html) and
   step's recorded actions, takes focus and opens them on Enter or Space. A
   focused step's text moves the step up or down one place on Alt+Up and
   Alt+Down, as a drag does; focus stays on the moved step, and a status region
-  says its new place ("Step 2 moved to place 1 of 3").
+  says its new place ("Step 2 moved to place 1 of 3"). New project and New
+  recording open with focus in the name field, so a name can be typed at
+  once. After Done this step, focus is where the next step starts: the
+  description box, or the chosen step type in simple mode; focus the person
+  moved elsewhere while the step was saved stays there.
 - The four radio option groups (step type and expectation in the recording
   view; theme and recording mode in Settings) are native radio inputs
   grouped under `role="radiogroup"`, each group named by an `aria-label`.

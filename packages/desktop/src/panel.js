@@ -780,6 +780,8 @@ async function deleteProject(project_id, name) {
 btnNewProject.addEventListener('click', () => {
   newProjectName.value = '';
   showView('newProject');
+  // The name field takes typing at once (docent#973).
+  newProjectName.focus();
 });
 
 btnNewProjectCancel.addEventListener('click', () => renderProjectsList());
@@ -913,6 +915,8 @@ projectTitle.addEventListener('keydown', (e) => {
 btnNewRecording.addEventListener('click', () => {
   newRecordingName.value = '';
   showView('newRecording');
+  // The name field takes typing at once (docent#973).
+  newRecordingName.focus();
 });
 
 btnNewRecordingCancel.addEventListener('click', () => showView('project'));
@@ -1256,6 +1260,7 @@ async function commitStepSimple(logicalId) {
 
     // The commit replaced the re-recorded step: the re-record is over.
     endRerecord();
+    focusNextStepStart(btnCommitStepSimple);
 
     if (wasRecording) {
       await startPlainCapture();
@@ -1292,6 +1297,22 @@ recordingModeRadios.forEach((radio) => {
     await saveState();
   });
 });
+
+/**
+ * After a step commit from Done this step, put focus where the next step
+ * starts: the description box, or the step type in simple mode (docent#973).
+ * The commit disables the button that had focus, which left focus nowhere.
+ * Focus the person moved elsewhere while the commit ran stays where it is.
+ */
+function focusNextStepStart(commitButton) {
+  const active = document.activeElement;
+  if (active && active !== document.body && active !== commitButton) return;
+  if (recordingMode === 'simple') {
+    document.querySelector('input[name="step-type"]:checked')?.focus();
+  } else {
+    narrationInput.focus();
+  }
+}
 
 async function commitStep(inputEl, source, logicalId) {
   if (commitInProgress) return;
@@ -1341,6 +1362,7 @@ async function commitStep(inputEl, source, logicalId) {
 
     // The commit replaced the re-recorded step: the re-record is over.
     endRerecord();
+    focusNextStepStart(btnCommitStep);
 
     if (wasRecording) {
       await startPlainCapture();
