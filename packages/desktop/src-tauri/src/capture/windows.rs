@@ -131,6 +131,11 @@ enum BridgeMessage {
         key_code: u32,
         held: u8,
     },
+    /// `stop()` or a failed start ends the bridge: it returns the pool for
+    /// shutdown without waiting for the Input_Thread to drop its sender, so a
+    /// stalled Input_Thread cannot keep the bridge, and the stop, waiting.
+    /// FIFO-ordered behind everything the Input_Thread sent before it.
+    Shutdown,
 }
 
 /// A pending commit-barrier request handed from the command thread to the
@@ -160,6 +165,12 @@ const INPUT_READY_TIMEOUT: Duration = Duration::from_secs(30);
 /// Bounded wait used while cleaning up after a failed `start()`: how long to
 /// wait for a thread that is expected to be exiting before abandoning it.
 const FAILED_START_JOIN_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// How long `stop()` waits for the Input_Thread to exit after `WM_QUIT`
+/// before abandoning it. Its exit is normally milliseconds (unhook, COM
+/// uninit); a thread still running past this bound is stalled, and `stop()`
+/// returns rather than hang the app (BACKLOG B15).
+const STOP_INPUT_JOIN_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Upper bound `start()` waits for the Input_Thread to report its thread id.
 /// The report is sent immediately after the thread forces its message queue
@@ -611,7 +622,7 @@ pub struct WindowsCapture {
     worker_pool: Option<WorkerPool>,
     /// Bridge thread that receives `RawEvent`s from the input thread and
     /// calls `pool.dispatch()`. Owns the `WorkerPool` during capture.
-    bridge_thread: Option<JoinHandle<WorkerPool>>,
+    bridge_thread: Option<Bridge>,
     /// The Windows thread ID for the Input_Thread (used to post WM_QUIT and
     /// WM_APP_FLUSH).
     input_thread_id: Option<u32>,
@@ -816,30 +827,25 @@ impl WindowsCapture {
         self.active.store(false, Ordering::SeqCst);
         self.input_thread_id = None;
 
-        let input_gone = match self.input_thread.take() {
-            Some(handle) => bounded_join_or_abandon(handle, FAILED_START_JOIN_TIMEOUT, "input"),
-            None => true,
-        };
+        if let Some(handle) = self.input_thread.take() {
+            let _ = bounded_join(
+                handle,
+                FAILED_START_JOIN_TIMEOUT,
+                "input",
+                "after a failed start",
+            );
+        }
 
+        // The shutdown message ends the bridge whether or not the input
+        // thread is gone (an abandoned one still holding its sender cannot
+        // keep it waiting), returning the pool for shutdown.
         if let Some(bridge) = self.bridge_thread.take() {
-            if input_gone {
-                // The input thread is gone, so its bridge sender is dropped and
-                // the bridge exits promptly, returning the pool for shutdown.
-                match bridge.join() {
-                    Ok(mut pool) => pool.shutdown(),
-                    Err(_) => eprintln!(
-                        "[WindowsCapture] Warning: bridge thread panicked during \
-                         failed-start cleanup"
-                    ),
-                }
-            } else {
-                // The abandoned input thread still holds the bridge sender, so
-                // the bridge cannot exit; abandon it (and the pool it owns) too.
-                drop(bridge);
-                eprintln!(
-                    "[WindowsCapture] Warning: bridge thread and worker pool abandoned \
-                     after failed start (reclaimed at process exit)"
-                );
+            match bridge.end() {
+                Ok(mut pool) => pool.shutdown(),
+                Err(_) => eprintln!(
+                    "[WindowsCapture] Warning: bridge thread panicked during \
+                     failed-start cleanup"
+                ),
             }
         }
 
@@ -852,14 +858,9 @@ impl WindowsCapture {
 /// Spawn the bridge thread, which owns the pool during capture: it dispatches
 /// raw events, and on a Flush marker runs the pool-wide commit flush barrier
 /// and reports the rescued-worker set. Returns the sender the Input_Thread
-/// feeds it through and the bridge's join handle, which gives the pool back
-/// for shutdown once the bridge's channel closes.
-fn spawn_bridge(
-    mut pool: WorkerPool,
-) -> (
-    std::sync::mpsc::Sender<BridgeMessage>,
-    JoinHandle<WorkerPool>,
-) {
+/// feeds it through and the [`Bridge`], which gives the pool back for
+/// shutdown at its [`BridgeMessage::Shutdown`].
+fn spawn_bridge(mut pool: WorkerPool) -> (std::sync::mpsc::Sender<BridgeMessage>, Bridge) {
     let (raw_tx, raw_rx) = std::sync::mpsc::channel::<BridgeMessage>();
     let bridge_handle = thread::spawn(move || {
         while let Ok(message) = raw_rx.recv() {
@@ -876,33 +877,76 @@ fn spawn_bridge(
                     key_code,
                     held,
                 } => pool.unrecorded_key(layout, thread, key_code, held),
+                BridgeMessage::Shutdown => break,
             }
         }
-        // Channel closed (input thread dropped raw_tx) — return pool for shutdown.
+        // Shutdown, or the channel closed — return the pool for shutdown.
         pool
     });
-    (raw_tx, bridge_handle)
+    let bridge = Bridge {
+        thread: bridge_handle,
+        shutdown: raw_tx.clone(),
+    };
+    (raw_tx, bridge)
 }
 
-/// Wait up to `timeout` for `handle` to finish, then join it. Returns `true`
-/// when the thread was joined, `false` when the deadline passed with the
-/// thread still running (the handle is dropped — the thread is abandoned and
-/// reclaimed at process exit).
-fn bounded_join_or_abandon<T>(handle: JoinHandle<T>, timeout: Duration, name: &str) -> bool {
+/// The bridge thread and the sender that ends it, held by the capture.
+struct Bridge {
+    thread: JoinHandle<WorkerPool>,
+    shutdown: std::sync::mpsc::Sender<BridgeMessage>,
+}
+
+impl Bridge {
+    /// Tell the bridge to end and join it. It ends once it has handled what
+    /// was sent before the shutdown message: at most one bounded flush.
+    fn end(self) -> thread::Result<WorkerPool> {
+        // A send fails only where the bridge has already exited; the join
+        // then returns at once.
+        let _ = self.shutdown.send(BridgeMessage::Shutdown);
+        self.thread.join()
+    }
+}
+
+/// Post `WM_QUIT` to the Input_Thread to break its message pump. A failed
+/// post is reported: the thread will not see the quit, so `stop()`'s
+/// bounded join is what ends the wait for it.
+fn post_quit(tid: u32) -> bool {
+    let posted = unsafe { PostThreadMessageW(tid, WM_QUIT as u32, WPARAM(0), LPARAM(0)) };
+    if !posted.as_bool() {
+        // Best-effort write, as in the barrier's fallback warning.
+        use std::io::Write;
+        let _ = writeln!(
+            std::io::stderr(),
+            "[WindowsCapture] Warning: WM_QUIT post to the input thread ({tid}) failed; \
+             waiting at most {STOP_INPUT_JOIN_TIMEOUT:?} for it to exit"
+        );
+    }
+    posted.as_bool()
+}
+
+/// Wait up to `timeout` for `handle` to finish, then join it. Returns the
+/// join's result, or `None` when the deadline passed with the thread still
+/// running: the handle is dropped, a warning naming the thread and `when` is
+/// written, and the thread is abandoned and reclaimed at process exit.
+fn bounded_join<T>(
+    handle: JoinHandle<T>,
+    timeout: Duration,
+    name: &str,
+    when: &str,
+) -> Option<thread::Result<T>> {
     let deadline = Instant::now() + timeout;
     while !handle.is_finished() {
         if Instant::now() >= deadline {
             eprintln!(
-                "[WindowsCapture] Warning: {name} thread still running after a failed start; \
+                "[WindowsCapture] Warning: {name} thread still running {when}; \
                  abandoning it (reclaimed at process exit)"
             );
             drop(handle);
-            return false;
+            return None;
         }
         thread::sleep(Duration::from_millis(10));
     }
-    let _ = handle.join();
-    true
+    Some(handle.join())
 }
 
 /// Interpret the Input_Thread's startup handshake: the hooks-registered (or
@@ -1138,15 +1182,17 @@ impl CaptureLayer for WindowsCapture {
         // Signal the Input_Thread to stop.
         self.active.store(false, Ordering::SeqCst);
 
-        // Post WM_QUIT to the Input_Thread to break its message pump.
+        // Post WM_QUIT to the Input_Thread to break its message pump; a
+        // failed post is reported (post_quit).
         if let Some(tid) = self.input_thread_id.take() {
-            unsafe {
-                let _ = PostThreadMessageW(tid, WM_QUIT as u32, WPARAM(0), LPARAM(0));
-            }
+            post_quit(tid);
         }
 
-        // Join the Input_Thread. When it exits, it drops the raw_tx sender,
-        // which causes the bridge thread's recv() to return Err and exit.
+        // Join the Input_Thread, bounded: a thread that has not exited within
+        // STOP_INPUT_JOIN_TIMEOUT (its quit was lost or its pump is wedged)
+        // is abandoned with a warning and reclaimed at process exit, so stop
+        // never hangs on it (BACKLOG B15). With `active` cleared its hooks
+        // record nothing more.
         //
         // An error or panic from the thread is logged, not returned: the
         // barrier above already ran (by fallback drain if the thread was
@@ -1155,15 +1201,15 @@ impl CaptureLayer for WindowsCapture {
         // bridge and pool. The startup-failure class of thread error is
         // already surfaced loudly by start()'s handshake.
         if let Some(handle) = self.input_thread.take() {
-            match handle.join() {
-                Ok(Ok(())) => {}
-                Ok(Err(e)) => {
+            match bounded_join(handle, STOP_INPUT_JOIN_TIMEOUT, "input", "after stop") {
+                Some(Ok(Ok(()))) | None => {}
+                Some(Ok(Err(e))) => {
                     eprintln!(
                         "[WindowsCapture] Warning: input thread had exited with an error \
                          ({e}); continuing teardown"
                     );
                 }
-                Err(_) => {
+                Some(Err(_)) => {
                     eprintln!(
                         "[WindowsCapture] Warning: input thread panicked; continuing teardown"
                     );
@@ -1171,9 +1217,11 @@ impl CaptureLayer for WindowsCapture {
             }
         }
 
-        // Join the bridge thread to get the pool back for shutdown.
+        // End the bridge to get the pool back for shutdown. The shutdown
+        // message, not the Input_Thread's exit, ends it, so an abandoned
+        // Input_Thread still holding its sender cannot keep it waiting.
         if let Some(bridge) = self.bridge_thread.take() {
-            match bridge.join() {
+            match bridge.end() {
                 Ok(mut pool) => {
                     pool.shutdown();
                 }
@@ -6843,6 +6891,11 @@ mod tests {
         assert!(report.is_ok(), "stop() reports the barrier, not an error");
         assert!(!capture.active.load(Ordering::SeqCst));
         assert!(capture.input_thread.is_none() && capture.bridge_thread.is_none());
+    }
+
+    #[test]
+    fn a_quit_post_to_a_dead_thread_says_it_failed() {
+        assert!(!super::post_quit(DEAD_TID));
     }
 
     // -- start()'s input-thread readiness handshake ------------------------
