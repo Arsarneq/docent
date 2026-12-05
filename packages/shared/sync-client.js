@@ -991,21 +991,17 @@ function recordRecordingInBaseline(state, project_id, recordingCopy) {
 }
 
 /**
- * Whether a unit holds the person's decision, pending or made: a review, a
- * conflict or a dismissal is stored for it. A pull that finds such a unit equal
- * on both sides, in a project that differs elsewhere, leaves it as it was
- * (sync-protocol SP-10).
+ * Whether a unit awaits the person's decision: a review or a conflict is
+ * stored for it. A pull that finds such a unit equal on both sides, in a
+ * project that differs elsewhere, leaves it as it was (sync-protocol SP-10).
+ * A dismissal is a decision already made, so it does not count here.
  *
  * @param {import('./sync-types.js').SyncState} state
  * @param {import('./sync-types.js').UnitRef} unitRef
  * @returns {boolean}
  */
 function awaitsDecision(state, unitRef) {
-  return Boolean(
-    state.reviews?.[unitRef] ||
-    state.conflicts?.[unitRef] ||
-    state.dismissedIncoming?.[unitRef] !== undefined,
-  );
+  return Boolean(state.reviews?.[unitRef] || state.conflicts?.[unitRef]);
 }
 
 /**
@@ -1270,8 +1266,8 @@ function kindFromSentVersions(state, classification) {
  *                               otherwise one recording's own entry, or the
  *                               project's own name and metadata where the
  *                               baseline holds an agreement on them, unless a
- *                               review, conflict or dismissal is stored for
- *                               that unit, which leaves it as it was. Local is
+ *                               review or conflict is stored for that unit,
+ *                               which leaves it as it was. Local is
  *                               kept (it is content-identical to incoming).
  *   - `brand-new`             — auto-add the Unit (a project appended whole, a
  *                               recording appended as a new sibling) and record
@@ -1491,9 +1487,8 @@ function applyAutomaticOutcomes(
             advanceBaseline(state, project_id, projectProjection(incoming ?? local));
           } else if (awaitsDecision(state, unitRef)) {
             // A unit equal on both sides in a project that differs elsewhere,
-            // with a review, conflict or dismissal stored for it: left as it
-            // was, entry, item and dismissal; the person's decision on it
-            // settles them (SP-10).
+            // with a stored review or conflict: left as it was, entry and item;
+            // the person's decision on it settles them (SP-10).
           } else if (recording_id == null) {
             // The project's own name and metadata equal on both sides in a
             // project that differs elsewhere: record the agreement on that unit

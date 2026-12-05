@@ -1300,18 +1300,17 @@ describe('a recording equal on both sides while another unit of its project diff
     assert.equal(entry(held, R), digestRecording(v0), 'held');
   });
 
-  /** Agreed on R at v0 and R2 at sib0, with a review, conflict or dismissal stored for R. */
+  /** Agreed on R at v0 and R2 at sib0, with a review or conflict stored for R. */
   function storedFor(what) {
     const seed = createEmptySyncState();
     advanceBaseline(seed, ID, projOf(ID, [v0, sib0]), FIXED_NOW);
     if (what === 'review') upsertReview(seed, `${ID}:${R}`, v1, FIXED_NOW);
-    else if (what === 'conflict') upsertConflict(seed, `${ID}:${R}`, v2, v1, FIXED_NOW);
-    else recordDismissedIncoming(seed, `${ID}:${R}`, digestRecording(v1));
+    else upsertConflict(seed, `${ID}:${R}`, v2, v1, FIXED_NOW);
     return makeStore(seed);
   }
 
-  it('leaves the entry, the item and the dismissal of a recording that has one stored as they were', async () => {
-    for (const what of ['review', 'conflict', 'dismissal']) {
+  it('leaves the entry and the item of a recording that has one stored as they were', async () => {
+    for (const what of ['review', 'conflict']) {
       const store = storedFor(what);
       const before = structuredClone(store.getState());
 
@@ -1325,12 +1324,11 @@ describe('a recording equal on both sides while another unit of its project diff
         `${what}: review`,
       );
       assert.deepEqual(after.conflicts[`${ID}:${R}`], before.conflicts[`${ID}:${R}`], what);
-      assert.equal(after.dismissedIncoming[`${ID}:${R}`], before.dismissedIncoming[`${ID}:${R}`]);
     }
   });
 
   it('surfaces a later edit here to a recording that has one stored as a conflict holding it', async () => {
-    for (const what of ['review', 'conflict', 'dismissal']) {
+    for (const what of ['review', 'conflict']) {
       const store = storedFor(what);
       await cycle(store, projOf(ID, [v1, sib0]), projOf(ID, [v1, sib1]));
 
@@ -1340,6 +1338,61 @@ describe('a recording equal on both sides while another unit of its project diff
       const item = getItem(store.getState(), `${ID}:${R}`);
       assert.equal(digestRecording(item.local), digestRecording(v2), `${what}: it holds the edit`);
     }
+  });
+
+  // A dismissal is a decision already made, not one waiting: the recording's
+  // entry advances like any other's, and the dismissal stays stored.
+  const declined = recOf(R, 'r', [s(1), s(2), s(4)]);
+  const v3 = recOf(R, 'r', [s(1), s(2), s(5)]);
+
+  /** Agreed on R at v0, a version of R declined, then a pull finding R equal at v1. */
+  async function dismissedThenEqual(settings = {}) {
+    const seed = createEmptySyncState();
+    advanceBaseline(seed, ID, projOf(ID, [v0, sib0]), FIXED_NOW);
+    recordDismissedIncoming(seed, `${ID}:${R}`, digestRecording(declined));
+    setSettings(seed, settings);
+    const store = makeStore(seed);
+    await cycle(store, projOf(ID, [v1, sib0]), projOf(ID, [v1, sib1]));
+    return store;
+  }
+
+  it('advances the entry of a recording that has only a dismissal stored, and keeps the dismissal', async () => {
+    const store = await dismissedThenEqual();
+
+    assert.equal(entry(store, R), digestRecording(v1), 'R agreed at the version both sides hold');
+    assert.equal(store.getState().dismissedIncoming[`${ID}:${R}`], digestRecording(declined));
+  });
+
+  it('offers a later server change to a recording that has only a dismissal stored as a review', async () => {
+    const store = await dismissedThenEqual();
+
+    const { result } = await cycle(store, projOf(ID, [v1, sib0]), projOf(ID, [v3, sib1]));
+
+    assert.deepEqual(result.conflicts, [], 'no conflict on R');
+    assert.ok(result.review.includes(`${ID}:${R}`), 'the change to R is a review');
+  });
+
+  it('neither offers nor auto-applies the declined version of that recording served again', async () => {
+    for (const autoAcceptUpdates of [false, true]) {
+      const store = await dismissedThenEqual({ autoAcceptUpdates });
+
+      const { result } = await cycle(store, projOf(ID, [v1, sib0]), projOf(ID, [declined, sib1]));
+
+      const tag = `auto-accept ${autoAcceptUpdates}`;
+      assert.ok(!result.review.includes(`${ID}:${R}`), `${tag}: not offered as a review`);
+      assert.ok(!result.conflicts.includes(`${ID}:${R}`), `${tag}: not offered as a conflict`);
+      assert.ok(!result.autoAppliedUpdates.includes(`${ID}:${R}`), `${tag}: not auto-applied`);
+      assert.equal(entry(store, R), digestRecording(v1), `${tag}: the entry stays`);
+    }
+  });
+
+  it('pushes a later edit here to a recording that has only a dismissal stored', async () => {
+    const store = await dismissedThenEqual();
+
+    const { result, putLog } = await cycle(store, projOf(ID, [v2, sib0]), projOf(ID, [v1, sib1]));
+
+    assert.deepEqual(result.conflicts, [], 'no conflict on R');
+    assert.equal(putLog.length, 1, 'the edit was pushed');
   });
 });
 
@@ -1424,20 +1477,18 @@ describe("a project's own name and metadata equal on both sides while a recordin
     assert.equal(store_.getState().sentVersions?.[ID], undefined);
   });
 
-  /** Agreed on the first name, with a review, conflict or dismissal stored for the project's own unit. */
+  /** Agreed on the first name, with a review or conflict stored for the project's own unit. */
   function storedFor(what) {
     const seed = createEmptySyncState();
     advanceBaseline(seed, ID, projOf(ID, [r0, sib0]), FIXED_NOW);
     const renamed = projOf(ID, [r0, sib0], '-renamed');
     if (what === 'review') upsertReview(seed, ID, renamed, FIXED_NOW);
-    else if (what === 'conflict') {
-      upsertConflict(seed, ID, projOf(ID, [r0, sib0], '-here'), renamed, FIXED_NOW);
-    } else recordDismissedIncoming(seed, ID, digestProject(renamed));
+    else upsertConflict(seed, ID, projOf(ID, [r0, sib0], '-here'), renamed, FIXED_NOW);
     return makeStore(seed);
   }
 
-  it('leave the agreement, the item and the dismissal of the project that has one stored as they were', async () => {
-    for (const what of ['review', 'conflict', 'dismissal']) {
+  it('leave the agreement and the item of the project that has one stored as they were', async () => {
+    for (const what of ['review', 'conflict']) {
       store_ = storedFor(what);
       const before = structuredClone(store_.getState());
 
@@ -1447,12 +1498,11 @@ describe("a project's own name and metadata equal on both sides while a recordin
       assert.equal(agreed().name, `proj-${ID}`, `${what}: the agreed name stays`);
       assert.deepEqual(after.reviews[ID], before.reviews[ID], `${what}: review`);
       assert.deepEqual(after.conflicts[ID], before.conflicts[ID], `${what}: conflict`);
-      assert.equal(after.dismissedIncoming[ID], before.dismissedIncoming[ID], what);
     }
   });
 
   it('surface a later rename here of a project that has one stored as a conflict holding it', async () => {
-    for (const what of ['review', 'conflict', 'dismissal']) {
+    for (const what of ['review', 'conflict']) {
       store_ = storedFor(what);
       await cycle(projOf(ID, [r0, sib0], '-renamed'), projOf(ID, [r0, sib1], '-renamed'));
 
@@ -1465,6 +1515,60 @@ describe("a project's own name and metadata equal on both sides while a recordin
       const item = getItem(store_.getState(), ID);
       assert.equal(item.local.name, `proj-${ID}-again`, `${what}: it holds the rename`);
     }
+  });
+
+  // A dismissal is a decision already made, not one waiting: the agreement on
+  // the project's own fields advances like any other, and the dismissal stays.
+  const declinedProject = projOf(ID, [r0, sib1], '-declined');
+
+  /** Agreed on the first name, a rename declined, then a pull finding the fields equal. */
+  async function dismissedThenEqual() {
+    const seed = createEmptySyncState();
+    advanceBaseline(seed, ID, projOf(ID, [r0, sib0]), FIXED_NOW);
+    recordDismissedIncoming(seed, ID, digestProject(declinedProject));
+    store_ = makeStore(seed);
+    await cycle(projOf(ID, [r0, sib0], '-renamed'), projOf(ID, [r0, sib1], '-renamed'));
+  }
+
+  it('advance the agreement of a project that has only a dismissal stored, and keep the dismissal', async () => {
+    await dismissedThenEqual();
+
+    assert.equal(agreed().name, `proj-${ID}-renamed`);
+    assert.equal(store_.getState().dismissedIncoming[ID], digestProject(declinedProject));
+  });
+
+  it('offer a later server rename of a project that has only a dismissal stored as a review', async () => {
+    await dismissedThenEqual();
+
+    const { result } = await cycle(
+      projOf(ID, [r0, sib0], '-renamed'),
+      projOf(ID, [r0, sib1], '-renamed-elsewhere'),
+    );
+
+    assert.deepEqual(result.conflicts, [], 'no conflict on the project');
+    assert.ok(result.review.includes(ID), 'the rename is a review');
+  });
+
+  it('do not offer the declined rename of that project served again', async () => {
+    await dismissedThenEqual();
+
+    const { result } = await cycle(projOf(ID, [r0, sib0], '-renamed'), declinedProject);
+
+    assert.ok(!result.review.includes(ID), 'not offered as a review');
+    assert.ok(!result.conflicts.includes(ID), 'not offered as a conflict');
+    assert.equal(agreed().name, `proj-${ID}-renamed`, 'the agreement stays');
+  });
+
+  it('push a later rename here of a project that has only a dismissal stored', async () => {
+    await dismissedThenEqual();
+
+    const { result, putLog } = await cycle(
+      projOf(ID, [r0, sib0], '-again'),
+      projOf(ID, [r0, sib1], '-renamed'),
+    );
+
+    assert.deepEqual(result.conflicts, [], 'no conflict on the project');
+    assert.equal(putLog.length, 1, 'the rename was pushed');
   });
 
   it('records no agreement on them in a project that has no baseline', async () => {
