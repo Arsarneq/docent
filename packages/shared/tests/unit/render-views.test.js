@@ -10,11 +10,29 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
+  deleteProjectQuestion,
   renderProjectList,
   renderRecordingList,
   renderStepList,
   renderStepDetail,
 } from '../../views/render.js';
+
+// ─── deleteProjectQuestion ────────────────────────────────────────────────────
+
+// Regression: #927 — the question that confirms deleting a project said it could not be undone, while a sync adds the project back.
+describe('deleteProjectQuestion', () => {
+  it('regression_927_says_a_sync_server_that_holds_the_project_adds_it_back', () => {
+    assert.equal(
+      deleteProjectQuestion('Checkout'),
+      'Delete project "Checkout" from this device? If the sync server holds it, it stays ' +
+        'there and a later sync adds it back here. Otherwise this cannot be undone.',
+    );
+  });
+
+  it('names the project as given, for a plain-text dialog', () => {
+    assert.ok(deleteProjectQuestion('A & <B>').startsWith('Delete project "A & <B>" from'));
+  });
+});
 
 // ─── renderProjectList ────────────────────────────────────────────────────────
 

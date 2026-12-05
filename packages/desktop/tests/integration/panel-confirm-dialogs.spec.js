@@ -174,7 +174,9 @@ test.describe('Desktop Panel — Cancel keeps what the confirmation guards', () 
     await page.locator('[data-action="delete"]').first().click();
     expect(await shown).toEqual({
       type: 'confirm',
-      message: 'Delete project "Keep me"? This cannot be undone.',
+      message:
+        'Delete project "Keep me" from this device? If the sync server holds it, it stays ' +
+        'there and a later sync adds it back here. Otherwise this cannot be undone.',
     });
     await settle(page);
 
