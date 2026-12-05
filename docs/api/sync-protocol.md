@@ -630,24 +630,27 @@ Key rules (the headline guarantees; the clauses below state further ones):
   - equal sides converge without recording agreement on that unit (only whole-project convergence does);
   - a deletion of the project on one side is a delete-vs-change conflict (SP-11): the project counts as changed, and it is in the baseline through its recording's entry.
 
-A recording deleted here stays deleted until a pull shows that the server no
-longer holds it. Until then, each cycle compares the pulled recording with what
-this client knows the server held:
+A recording deleted here, of which this client knows a version the server
+held, stays deleted until a pull shows that the server no longer holds it. The
+version it knows is:
 
 - its baseline entry, which a deletion here does not clear; or
 - for a recording with no baseline entry, the version of it this client last
   sent. The client keeps that version until the recording enters the baseline
   or a pull shows that the server does not hold it. One version is enough:
   while the server holds a version other than the one here, the recording is a
-  conflict (SP-11) and the push sends its pulled version, so the client sends
-  a new version only after a pull shows that the server does not hold the last
-  one. A kept version is not agreement, and it is read only for a recording
-  deleted here.
+  conflict (SP-11) or is open and skipped, and either way the push sends its
+  pulled version (SP-13), so the client sends a new version only after a pull
+  shows that the server does not hold the last one. A kept version is not
+  agreement, and it is read only for a recording deleted here.
 
-A pulled recording equal to that entry or that version is a deletion still to
-propagate: it is not added back here, and the push leaves it out again
-(SP-13). A pulled recording that differs, or one with no baseline entry whose
-review or conflict is stored, is a delete-vs-change conflict (SP-11).
+Until then, each cycle compares the pulled recording with that version. An
+equal one is a deletion still to propagate: it is not added back here, and the
+push leaves it out again (SP-13). A different one, or an equal one for a
+recording with no baseline entry whose conflict is stored, is a
+delete-vs-change conflict (SP-11). A recording this client sent before it kept
+the versions it sends has neither a baseline entry nor a kept version, so once
+deleted here it is read as new on the server and added back here.
 
 A locked recording is skipped in this phase entirely: its incoming changes are
 neither applied nor offered until it is closed. SP-7 states how a project that
@@ -673,7 +676,7 @@ name+metadata, or one recording):
    it while the other side **changed** it. Deleting and editing are
    irreconcilable, so the user chooses delete or keep-the-change.
    - The deletion of a project whose own name and metadata hold no agreement is such a case, for as long as SP-10 states.
-   - The deletion here of a recording with no baseline entry is such a case when SP-10 keeps a version of it that differs from the pulled one, or when its review or conflict is stored.
+   - The deletion here of a recording with no baseline entry is such a case where SP-10 states.
 
 Because content identity is SP-9's canonical digest, a unit changed on both
 sides diverges whichever of its inputs moved — its name or metadata as much as a

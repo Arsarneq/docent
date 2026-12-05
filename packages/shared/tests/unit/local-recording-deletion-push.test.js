@@ -628,4 +628,25 @@ describe('a recording new here, pushed, and deleted before a pull confirmed it',
     const state = await loadSyncState(makeStore(older));
     assert.deepEqual(state.sentVersions, {}, 'an older state keeps no sent version');
   });
+
+  it('reads a recording sent before versions were kept as new on the server once deleted here', async () => {
+    installAgreedServer();
+    const store = agreedStore();
+    const first = await pushNewRecording(store);
+    // The state as a client that kept no sent versions stored it.
+    const older = structuredClone(store.getState());
+    delete older.sentVersions;
+    await store.save(older);
+
+    const second = await cycle(withoutRecording(first.projects, NEW_ID), store);
+    assert.deepEqual(
+      localRecordingIds(second.projects),
+      [OTHER_ID, DELETED_ID, NEW_ID],
+      'it is added back here',
+    );
+    assert.ok(
+      serverRecordings().some(([id]) => id === NEW_ID),
+      'and the server keeps it',
+    );
+  });
 });

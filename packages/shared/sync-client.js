@@ -1005,7 +1005,7 @@ function baselineUnitCopy(baseline, recording_id) {
  * no baseline entry) when this client sent a version of it (sync-protocol
  * SP-10): it was deleted here, so it is not brand-new. A pulled version equal
  * to the one this client sent is a deletion still to propagate, unless its
- * review or conflict is stored; any other is a delete-vs-change conflict
+ * conflict is stored; any other is a delete-vs-change conflict
  * (SP-11). Null for every other unit, whose kind stands.
  *
  * @param {import('./sync-types.js').SyncState} state
@@ -1017,8 +1017,10 @@ function deletedHereSinceSent(state, classification) {
   if (kind !== 'brand-new' || recording_id == null) return null;
   const sent = sentVersionOf(state, project_id, recording_id);
   if (sent == null) return null;
-  const stored = Boolean(state.reviews?.[unitRef] || state.conflicts?.[unitRef]);
-  return sent === digestIncoming && !stored ? 'deleted-local-clean' : 'conflict-delete-vs-change';
+  const inConflict = Boolean(state.conflicts?.[unitRef]);
+  return sent === digestIncoming && !inConflict
+    ? 'deleted-local-clean'
+    : 'conflict-delete-vs-change';
 }
 
 /**
