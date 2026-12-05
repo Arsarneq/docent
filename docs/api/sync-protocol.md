@@ -625,7 +625,7 @@ into the other before comparing reads a round-tripped unit as changed.
 
 | Classification         | Condition                                                                                                           | Outcome                                                                                                                                                                     |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Already-converged      | Incoming equals local                                                                                               | Advance/repair baseline. Nothing to do.                                                                                                                                     |
+| Already-converged      | Incoming equals local                                                                                               | Advance/repair baseline, unit by unit; clear a stored review or conflict that retains no other version (SP-10).                                                             |
 | Brand-new              | No local counterpart, none in baseline, and, for a recording, no version SP-10 keeps of it                          | Auto-add the project/recording; record it in the baseline.                                                                                                                  |
 | Changed-local-outgoing | Local moved, and incoming equals baseline or SP-10 attributes the change to this side                               | Auto-push the local version (see [Push phase](#push-phase)).                                                                                                                |
 | Changed-incoming       | Local equals baseline, incoming moved                                                                               | Hold for **review-and-accept** (or auto-apply a fast-forward if the user opted in).                                                                                         |
@@ -650,9 +650,12 @@ Key rules (the headline guarantees; the clauses below state further ones):
 - **SP-10.** **Baseline advances only on confirmed agreement or adoption, never on push.** A
   push is not proof of agreement (a concurrent client may overwrite it first), so
   the baseline advances only when a later pull confirms incoming equals local, or
-  when the user adopts a change. In a project that differs elsewhere, a unit with a
-  stored review or conflict keeps its entry when a pull finds it equal on
-  both sides. On adoption it advances to the **resolved-against
+  when the user adopts a change. When a pull finds a unit equal on both sides, a review or
+  conflict stored for it that retains no other version (a side retained as
+  deleted retains none) is cleared, and its entry advances; one that retains
+  another version stays with its entry, also when the whole project is equal. A
+  dismissal stays. The project's own unit retains the whole project, so its item
+  is cleared only when the whole project is equal. On adoption it advances to the **resolved-against
   incoming version** of the adopted unit — a recording's own baseline entry, its
   siblings' entries untouched, or, for the project's own name and metadata, the
   whole project baseline — so the adopted state is re-validated against the server
@@ -748,8 +751,9 @@ so these illustrate the rest:
   conflict. (With the opt-in "Auto-accept updates" setting, an append-only
   fast-forward review is applied automatically; it never auto-resolves a
   divergence.)
-- **Both sides made the identical change.** Already-converged — the baseline is
-  advanced, nothing to do.
+- **Both sides made the identical change.** Already-converged: the baseline is
+  advanced, and a stored review or conflict retaining no other version is
+  cleared (SP-10).
 - **Brand-new unit** on either side — auto-added.
 - **Agreed deletion** — a unit deleted on one side and unchanged since its baseline on the other, or a recording deleted here whose server version SP-10 attributes to this side, is propagated, except a project deleted here, which stays on the server (SP-13); a server-side deletion of an unchanged unit is a **review**, not a conflict, unless "Auto-accept deletions" is on.
 - **Same-metadata / same-rename on both sides** — identical content is convergence,

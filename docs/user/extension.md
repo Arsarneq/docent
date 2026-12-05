@@ -179,6 +179,8 @@ After a sync, rows that need a decision carry a badge:
 
 A recording row in the project view shows its own badge, and so does a project row. A project row also shows one rolled-up badge per kind when any of its recordings needs attention. Selecting a rolled-up badge opens the project to show the marked recordings. Selecting any other badge opens the resolution view, where **Back** leaves the item unresolved and keeps the badge.
 
+A badge also goes away at a sync that finds this device and the server holding the same version, when its item holds no other version to choose from.
+
 ### Resolve a review
 
 The review view shows the incoming version. **Accept** applies it to your data and clears the badge. **Decline** keeps your version here, and the server keeps its own: your version does not reach the server or your other devices. If you later edit that item, the two versions become a conflict and you choose between them. The same incoming version is not offered again, but a newer one is.
