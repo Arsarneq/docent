@@ -593,14 +593,14 @@ presence rather than defaulting it: an absent `metadata` and an empty one are
 distinct inputs and yield distinct digests, so a client that materializes one
 into the other before comparing reads a round-tripped unit as changed.
 
-| Classification         | Condition                                                                                                 | Outcome                                                                                                 |
-| ---------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| Already-converged      | Incoming equals local                                                                                     | Advance/repair baseline. Nothing to do.                                                                 |
-| Brand-new              | No local counterpart, none in baseline, and no version SP-10 keeps of it                                  | Auto-add the project/recording; record it in the baseline.                                              |
-| Changed-local-outgoing | Local moved, incoming still equals baseline                                                               | Auto-push the local version (see [Push phase](#push-phase)).                                            |
-| Changed-incoming       | Local equals baseline, incoming moved                                                                     | Hold for **review-and-accept** (or auto-apply a fast-forward if the user opted in).                     |
-| Diverged               | Both local and incoming differ from baseline (or no baseline)                                             | Record a **conflict**; defer to the user.                                                               |
-| Deletion case          | A unit present in baseline, or a recording deleted here with a version SP-10 keeps, is absent on one side | Propagate an agreed deletion, hold a server deletion for review, or record a delete-vs-change conflict. |
+| Classification         | Condition                                                                                                 | Outcome                                                                                                                                                                     |
+| ---------------------- | --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Already-converged      | Incoming equals local                                                                                     | Advance/repair baseline. Nothing to do.                                                                                                                                     |
+| Brand-new              | No local counterpart, none in baseline, and no version SP-10 keeps of it                                  | Auto-add the project/recording; record it in the baseline.                                                                                                                  |
+| Changed-local-outgoing | Local moved, incoming still equals baseline                                                               | Auto-push the local version (see [Push phase](#push-phase)).                                                                                                                |
+| Changed-incoming       | Local equals baseline, incoming moved                                                                     | Hold for **review-and-accept** (or auto-apply a fast-forward if the user opted in).                                                                                         |
+| Diverged               | Both local and incoming differ from baseline (or no baseline)                                             | Record a **conflict**; defer to the user.                                                                                                                                   |
+| Deletion case          | A unit present in baseline, or a recording deleted here with a version SP-10 keeps, is absent on one side | Propagate an agreed deletion (of a recording; a project deleted here stays on the server, SP-13), hold a server deletion for review, or record a delete-vs-change conflict. |
 
 Key rules (the headline guarantees; the clauses below state further ones):
 
@@ -631,8 +631,9 @@ Key rules (the headline guarantees; the clauses below state further ones):
   - a deletion of the project on one side is a delete-vs-change conflict (SP-11): the project counts as changed, and it is in the baseline through its recording's entry.
 
 A recording deleted here, of which this client knows a version the server
-held, stays deleted until a pull shows that the server no longer holds it. The
-version it knows is:
+held, stays deleted while its project is here, until a pull shows that the
+server no longer holds it; SP-13 states what comes back with a project deleted
+here. The version it knows is:
 
 - its baseline entry, which a deletion here does not clear; or
 - for a recording with no baseline entry, the version of it this client last
@@ -704,7 +705,7 @@ so these illustrate the rest:
 - **Both sides made the identical change.** Already-converged — the baseline is
   advanced, nothing to do.
 - **Brand-new unit** on either side — auto-added.
-- **Agreed deletion** — a unit deleted on one side and unchanged since its baseline on the other is propagated (a server-side deletion of an unchanged unit is a **review**, not a conflict, unless "Auto-accept deletions" is on).
+- **Agreed deletion** — a unit deleted on one side and unchanged since its baseline on the other is propagated, except a project deleted here, which stays on the server (SP-13); a server-side deletion of an unchanged unit is a **review**, not a conflict, unless "Auto-accept deletions" is on.
 - **Same-metadata / same-rename on both sides** — identical content is convergence,
   not divergence.
 
@@ -732,8 +733,10 @@ outcome is one of two:
   history itself. "Keep the changed version" of a delete-vs-change conflict is
   this same path with the surviving version as the chosen state.
 - **Accept the deletion.** The delete side of a delete-vs-change conflict is
-  adopted only through an explicit delete choice: the unit is removed locally
-  and the deletion propagates on a later push.
+  adopted only through an explicit delete choice: the unit is removed locally.
+  Where this side deleted it, a recording's deletion propagates on a later
+  push, and a project comes back on a later sync (SP-13). Where the server
+  deleted it, the server already holds the deletion.
 
 Resolution itself pushes nothing; the baseline advances per-unit to the
 resolved-against incoming version (SP-10), so the adopted state is
@@ -875,6 +878,20 @@ by resolving its deletion is no longer classified that way, and is pushed as
 local work (SP-16). It has no pulled version and no baseline, so within it a
 deferred recording stays out until its review or conflict is decided, and a
 locked recording goes at its local version.
+
+No request removes a project on the server
+([docent#927](https://github.com/Arsarneq/docent/issues/927)), so one deleted
+here stays there, and a later sync adds it back here as the server holds it
+(SP-9). That holds for a project deleted:
+
+- outside a conflict;
+- by keeping the deletion side of its conflict, where this side deleted it
+  (SP-16);
+- while one of its recording deletions had not reached the server (SP-10):
+  that recording comes back too.
+
+A project leaves every client only once the server removes it, outside this
+protocol; each client then reconciles it as deleted there (SP-9).
 
 A project with **nothing to write** is skipped rather than re-sending an
 unchanged payload: its payload holds exactly the pulled version's recordings,
