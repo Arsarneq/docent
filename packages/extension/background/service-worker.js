@@ -1335,6 +1335,29 @@ const workerLiveState = {
   holdStep,
 };
 
+/**
+ * A cycle's result as plain data, which is what crosses to a panel: the browser
+ * serializes a message as JSON, which drops an error's message, as it is no
+ * field of the error's own. Each skipped or failed project keeps what a panel
+ * reads of it.
+ *
+ * @param {object} result - the shared `sync()`'s result
+ * @returns {object}
+ */
+function plainSyncResult(result) {
+  const plain = (err) => ({
+    name: err.name,
+    message: err.message,
+    status: err.status ?? null,
+    projectName: err.projectName ?? null,
+  });
+  return {
+    ...result,
+    errors: (result.errors ?? []).map(plain),
+    mismatched: (result.mismatched ?? []).map(plain),
+  };
+}
+
 // One cycle at a time, whichever its origin.
 let cycleChain = Promise.resolve();
 
@@ -1365,7 +1388,7 @@ function runSyncCycle(cycle) {
         adapterSyncStore,
         workerLiveState,
       );
-      return { ok: true, result };
+      return { ok: true, result: plainSyncResult(result) };
     } finally {
       // With no panel open there is no receiver and the send rejects; nothing
       // waits on it.

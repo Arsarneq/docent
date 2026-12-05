@@ -691,6 +691,51 @@ describe('a sync, a decision or a setting a panel asks the worker for', () => {
     );
   });
 
+  // Regression: #947 — the panel's sync summary named a skipped project as
+  // "undefined": the result's entries were errors, and an error's message is
+  // lost when the browser serializes the answer for the panel.
+  it('regression_947_a_sync_answer_keeps_what_a_panel_reads_of_a_skipped_and_a_failed_project', async () => {
+    const newer = '0190a3b2-7c1e-7000-8000-000000000001';
+    const broken = '0190a3b2-7c1e-7000-8000-000000000002';
+    syncServer = async (pathname) => {
+      const reply = (body, status = 200) => ({
+        ok: status < 400,
+        status,
+        json: async () => body,
+        text: async () => JSON.stringify(body),
+      });
+      if (pathname === '/projects')
+        return reply([
+          { project_id: newer, name: 'Newer', last_modified: '2026-01-01T00:00:00.000Z' },
+          { project_id: broken, name: 'Broken', last_modified: '2026-01-01T00:00:00.000Z' },
+        ]);
+      if (pathname === `/projects/${newer}`)
+        return reply({
+          docent_format: { platform: STAMP.platform.const, schema_version: '99.0.0' },
+          project: { project_id: newer, name: 'Newer' },
+        });
+      if (pathname === `/projects/${broken}`) return reply({}, 500);
+      return reply({});
+    };
+    try {
+      // What reaches the panel: the answer as the browser serializes a message.
+      const { result } = JSON.parse(
+        JSON.stringify(await ask({ type: 'SYNC_RUN', cycle: 'cycle-plain' })),
+      );
+      const skipped = result.mismatched.find((m) => m.projectName === 'Newer');
+      assert.ok(skipped, `a skipped project is reported: ${JSON.stringify(result.mismatched)}`);
+      assert.match(skipped.message, /^Skipped "Newer": /);
+      assert.equal(skipped.name, 'SyncError');
+      assert.equal(skipped.status, null);
+      const failed = result.errors.find((e) => e.projectName === 'Broken');
+      assert.ok(failed, `a failed project is reported: ${JSON.stringify(result.errors)}`);
+      assert.equal(failed.message, 'Failed to fetch project "Broken" with status 500');
+      assert.equal(failed.status, 500);
+    } finally {
+      syncServer = null;
+    }
+  });
+
   it('holds a panel message that arrives in the reconcile step until the step ends', async () => {
     const realGet = globalThis.chrome.storage.local.get;
     let reached;
