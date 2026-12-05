@@ -135,6 +135,13 @@ updates:
     labels:
       - 'dependencies'
       - 'desktop-windows'
+    # windows-rs 0.101 turned the Win32 handle types (HWND, HHOOK, ...) from
+    # wrapper structs into raw pointers, which breaks the hand-written Windows
+    # modules; the migration waits until after desktop-v2.2.0. Hold both pins
+    # (here and in the bindings generator's entry below) on 0.100.
+    ignore:
+      - dependency-name: 'windows-core'
+        versions: ['>= 0.101']
     groups:
       # The tauri crates' side of the pairing described at `tauri-js` above.
       tauri-crates:
@@ -169,6 +176,10 @@ updates:
     schedule:
       interval: 'weekly'
     open-pull-requests-limit: 1
+    # Held with windows-core on 0.100, see the desktop entry above.
+    ignore:
+      - dependency-name: 'windows-bindgen'
+        versions: ['>= 0.101']
     labels:
       - 'dependencies'
       - 'desktop-windows'
