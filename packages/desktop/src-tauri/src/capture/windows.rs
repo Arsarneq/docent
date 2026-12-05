@@ -7580,6 +7580,199 @@ mod file_dialog_read_tests {
         backend.cleanup();
     }
 
+    // -- the control a selection is in ----------------------------------------
+
+    /// A window with a simple combo box (an edit field over a list, as the
+    /// Font box of Notepad's Font dialog) and a list box, each holding three
+    /// items with the second chosen, on a thread of its own that answers UI
+    /// Automation's messages. Closed when dropped.
+    struct ChoiceWindow {
+        thread_id: u32,
+        thread: Option<std::thread::JoinHandle<()>>,
+        combo: i64,
+        list: i64,
+    }
+
+    impl ChoiceWindow {
+        fn open() -> Self {
+            use crate::capture::win32_bindings::{
+                CreateWindowExW, DestroyWindow, DispatchMessageW, GetMessageW, SendMessageW,
+                TranslateMessage, LPARAM, MSG, WPARAM, WS_CHILD, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+            };
+            const CBS_SIMPLE: u32 = 0x0001;
+            const CB_ADDSTRING: u32 = 0x0143;
+            const CB_SETCURSEL: u32 = 0x014E;
+            const LB_ADDSTRING: u32 = 0x0180;
+            const LB_SETCURSEL: u32 = 0x0186;
+            let (tx, rx) = std::sync::mpsc::channel::<(u32, i64, i64)>();
+            let thread = std::thread::spawn(move || unsafe {
+                let child = |class: windows_core::PCWSTR, style: u32, y: i32, parent| {
+                    CreateWindowExW(
+                        0,
+                        class,
+                        windows_core::w!(""),
+                        WS_CHILD as u32 | WS_VISIBLE as u32 | style,
+                        10,
+                        y,
+                        200,
+                        120,
+                        Some(parent),
+                        None,
+                        None,
+                        Some(std::ptr::null()),
+                    )
+                };
+                let top = CreateWindowExW(
+                    0,
+                    windows_core::w!("STATIC"),
+                    windows_core::w!("Docent choice test"),
+                    (WS_OVERLAPPEDWINDOW | WS_VISIBLE) as u32,
+                    50,
+                    50,
+                    300,
+                    320,
+                    None,
+                    None,
+                    None,
+                    Some(std::ptr::null()),
+                );
+                let combo = child(windows_core::w!("COMBOBOX"), CBS_SIMPLE, 10, top);
+                let list = child(windows_core::w!("LISTBOX"), 0, 150, top);
+                for item in [
+                    windows_core::w!("Arial"),
+                    windows_core::w!("Courier New"),
+                    windows_core::w!("Verdana"),
+                ] {
+                    SendMessageW(
+                        combo,
+                        CB_ADDSTRING,
+                        WPARAM(0),
+                        LPARAM(item.as_ptr() as isize),
+                    );
+                    SendMessageW(
+                        list,
+                        LB_ADDSTRING,
+                        WPARAM(0),
+                        LPARAM(item.as_ptr() as isize),
+                    );
+                }
+                SendMessageW(combo, CB_SETCURSEL, WPARAM(1), LPARAM(0));
+                SendMessageW(list, LB_SETCURSEL, WPARAM(1), LPARAM(0));
+                let _ = tx.send((GetCurrentThreadId(), combo.0 as i64, list.0 as i64));
+                let mut msg = MSG::default();
+                while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+                let _ = DestroyWindow(top);
+            });
+            let (thread_id, combo, list) = rx.recv().expect("the choice window opened");
+            Self {
+                thread_id,
+                thread: Some(thread),
+                combo,
+                list,
+            }
+        }
+    }
+
+    impl Drop for ChoiceWindow {
+        fn drop(&mut self) {
+            use crate::capture::win32_bindings::{LPARAM, WM_QUIT, WPARAM};
+            unsafe {
+                let _ = PostThreadMessageW(self.thread_id, WM_QUIT as u32, WPARAM(0), LPARAM(0));
+            }
+            if let Some(thread) = self.thread.take() {
+                let _ = thread.join();
+            }
+        }
+    }
+
+    fn selection_event(window_handle: i64) -> RawEvent {
+        RawEvent {
+            event_type: RawEventType::Selection,
+            sequence_id: 1,
+            timestamp: 1,
+            screen_x: 0,
+            screen_y: 0,
+            window_handle,
+            process_id: 0,
+            key_code: 0,
+            modifiers: (false, false, false, false),
+            ctrl_alt_read: None,
+            scroll_delta: 0.0,
+            callback_params: super::super::worker_pool::selection_params(-4, 0, 1, 0),
+            key_value: 0,
+            keyboard_layout: 0,
+            keyboard_thread: 0,
+            caps_lock: false,
+            pre_captured_element: None,
+            focus_epoch: 0,
+            held: Vec::new(),
+            window_title: None,
+        }
+    }
+
+    /// A selection reported by a simple combo box's list names the combo box,
+    /// its chosen item and its own edit field; one reported by a list box
+    /// names the list. Whether the focus is in either is the desktop's, so it
+    /// is not asserted.
+    #[test]
+    fn a_selection_names_the_combo_box_its_list_belongs_to_and_its_edit_field() {
+        let window = ChoiceWindow::open();
+        let mut backend = WindowsAccessibilityBackend::new();
+        backend.init().unwrap();
+        // The combo box's list, as UI Automation shows it, reports for it.
+        let list_of_combo = unsafe {
+            let uia = backend.uia.as_ref().unwrap();
+            let combo = uia
+                .ElementFromHandle(UIA_HWND(window.combo as isize as *mut _))
+                .unwrap();
+            let list = first_descendant_of_type(uia, &combo, UIA_LIST_CONTROL_TYPE)
+                .expect("the combo box shows a list");
+            i64::from(get_i32_property(&list, UIA_NativeWindowHandlePropertyId))
+        };
+        let in_combo = backend
+            .selection_control(&selection_event(list_of_combo))
+            .expect("a control for the combo box's list");
+        assert_eq!(in_combo.element.tag, "ComboBox");
+        assert_eq!(in_combo.item.as_deref(), Some("Courier New"));
+        assert_ne!(in_combo.own_edit, 0, "the combo box's own edit field");
+
+        let in_list = backend
+            .selection_control(&selection_event(window.list))
+            .expect("a control for the list box");
+        assert_eq!(in_list.element.tag, "List");
+        assert_eq!(in_list.item.as_deref(), Some("Courier New"));
+        assert_eq!(in_list.own_edit, 0);
+        backend.cleanup();
+    }
+
+    /// An element is within its control and not within another.
+    #[test]
+    fn the_combo_box_s_edit_field_is_within_it_and_not_within_the_list_box() {
+        let window = ChoiceWindow::open();
+        let mut backend = WindowsAccessibilityBackend::new();
+        backend.init().unwrap();
+        unsafe {
+            let uia = backend.uia.as_ref().unwrap();
+            let walker = uia.ControlViewWalker().unwrap();
+            let combo = uia
+                .ElementFromHandle(UIA_HWND(window.combo as isize as *mut _))
+                .unwrap();
+            let list = uia
+                .ElementFromHandle(UIA_HWND(window.list as isize as *mut _))
+                .unwrap();
+            let edit = first_descendant_of_type(uia, &combo, UIA_EditControlTypeId.0)
+                .expect("the combo box's edit field");
+            assert!(is_or_is_within(uia, &walker, &edit, &combo));
+            assert!(!is_or_is_within(uia, &walker, &edit, &list));
+            let container = selection_container_of(&walker, &edit).expect("its combo box");
+            assert!(uia.CompareElements(&container, &combo).unwrap().as_bool());
+        }
+        backend.cleanup();
+    }
+
     /// A Save As dialog's read returns `save_as` and the folder joined with
     /// the File name text as shown — the file to be written, which need not
     /// exist and is not looked up on disk.
