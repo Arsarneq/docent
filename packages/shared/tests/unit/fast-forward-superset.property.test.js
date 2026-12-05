@@ -1039,13 +1039,13 @@ describe('isAppendOnlySuperset: a candidate is a superset iff it holds every bas
     );
   });
 
-  it('a candidate holding a base uuid with other content does not keep that record', () => {
+  it('a candidate holding a base uuid with other content is not a superset', () => {
     const base = recordingWithUuids(['b-1', 'b-2']);
     const candidate = recordingWithUuids(['b-1', 'b-2', 'x-1'], 'b-1');
     assert.equal(isAppendOnlySuperset(base, candidate), false);
   });
 
-  it('a candidate holding a base uuid twice, once with other content, does not keep that record', () => {
+  it('a candidate holding a base uuid twice, once with other content, is not a superset', () => {
     const base = recordingWithUuids(['b-1']);
     const candidate = recordingWithUuids(['b-1', 'x-1']);
     candidate.steps.push({ ...candidate.steps[0], narration: 'changed' });

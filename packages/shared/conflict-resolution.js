@@ -342,7 +342,7 @@ function advanceProjectFieldsBaselineEntry(state, project_id, incomingProjectCop
 export function isAppendOnlySuperset(base, candidate) {
   const held = collectStepRecords(candidate);
   for (const [uuid, contents] of collectStepRecords(base)) {
-    // A record is kept only when every record the candidate holds under its
+    // A record is held only when every record the candidate holds under its
     // uuid is that record, content included.
     const there = held.get(uuid);
     if (!there || there.size !== contents.size) return false;
@@ -376,9 +376,9 @@ function nonStepContent(copy) {
  * append-only check alone is too permissive: a server-side **rename or metadata
  * edit** leaves the step history identical (a trivial superset), so it would slip
  * through as a "fast-forward" and be silently auto-applied. But the documented
- * contract is that auto-apply happens only when the incoming version *strictly
- * adds to the step history, dropping nothing* — a pure rename adds nothing to
- * history. A step append is lossless to adopt silently; silently renaming a
+ * contract (sync-protocol SP-12) is that auto-apply happens only when the
+ * incoming version holds every baseline step record unchanged, adds new ones and
+ * changes nothing else — a pure rename adds nothing to history. A step append is lossless to adopt silently; silently renaming a
  * recording the user has open is a surprising, separate change, so it must go to
  * Review even with the toggle on. This predicate enforces exactly that.
  *
@@ -819,23 +819,7 @@ function collectStepRecords(unitCopy) {
  * @returns {Set<string>}
  */
 function collectStepUuids(unitCopy) {
-  const uuids = new Set();
-  if (!unitCopy || typeof unitCopy !== 'object') return uuids;
-  if (Array.isArray(unitCopy.steps)) {
-    for (const step of unitCopy.steps) {
-      if (step && step.uuid != null) uuids.add(step.uuid);
-    }
-  }
-  if (Array.isArray(unitCopy.recordings)) {
-    for (const recording of unitCopy.recordings) {
-      if (recording && Array.isArray(recording.steps)) {
-        for (const step of recording.steps) {
-          if (step && step.uuid != null) uuids.add(step.uuid);
-        }
-      }
-    }
-  }
-  return uuids;
+  return new Set(collectStepRecords(unitCopy).keys());
 }
 
 /**
