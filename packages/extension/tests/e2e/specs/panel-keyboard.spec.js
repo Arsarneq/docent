@@ -7,11 +7,12 @@
  * the test) and worked with Enter, Space or Alt+Up and Alt+Down. The text the
  * person types goes in through the keyboard too. Only what the person does
  * outside the panel is placed by the test: the captured actions, and the answer
- * to the rename box.
+ * to the rename box. The focus cases of #973 also set simple mode with a
+ * click, as the other suites do: the mode is their setup, not what they check.
  * The desktop panel is checked the same way in
  * `packages/desktop/tests/integration/panel-keyboard.spec.js`.
  *
- * Covers issue #950.
+ * Covers issues #950 and #973.
  */
 
 import { test as base, expect, chromium } from '@playwright/test';
@@ -253,5 +254,50 @@ test.describe('Panel — main flow with the keyboard alone', () => {
     await pressOn(page, '#btn-commit-step-simple');
     await expect(page.locator('.step-item')).toHaveCount(1);
     await expect(page.locator('input[name="step-type"]:checked')).toBeFocused();
+  });
+
+  test('regression_973_focus_moved_during_a_commit_stays_where_it_was_put', async ({
+    panelPage,
+    serviceWorker,
+  }) => {
+    const page = panelPage;
+    await pressOn(page, '#btn-new-project');
+    await page.keyboard.type('Held Project');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#view-project:not(.hidden)', { timeout: 5000 });
+    await pressOn(page, '#btn-new-recording');
+    await page.keyboard.type('Held Recording');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#view-recording:not(.hidden)', { timeout: 5000 });
+
+    await placePendingClick(serviceWorker);
+    await page.waitForTimeout(300);
+    await typeInto(page, '#narration-input', 'Held step');
+    // Hold the panel's next step commit until the test lets it through, so the
+    // commit is still running while the person moves focus.
+    await page.evaluate(() => {
+      const original = chrome.runtime.sendMessage.bind(chrome.runtime);
+      chrome.runtime.sendMessage = (message, ...rest) => {
+        if (message?.type !== 'STEP_COMMIT') return original(message, ...rest);
+        chrome.runtime.sendMessage = original;
+        return new Promise((resolve) => {
+          window.__releaseCommit = () => resolve(original(message, ...rest));
+        });
+      };
+    });
+    await pressOn(page, '#btn-commit-step');
+    await page.waitForFunction(() => typeof window.__releaseCommit === 'function');
+    // While the step is being saved, the person moves back to Clear.
+    await page.keyboard.press('Shift+Tab');
+    const movedTo = await page.evaluate(() => {
+      const el = document.activeElement;
+      el.dataset.focusMark = '973';
+      return el === document.body ? 'body' : el.id || el.tagName;
+    });
+    expect(movedTo).toBe('btn-clear-step');
+    await page.evaluate(() => window.__releaseCommit());
+    await expect(page.locator('.step-item')).toHaveCount(1);
+    await expect(page.locator('[data-focus-mark="973"]')).toBeFocused();
+    await expect(page.locator('#narration-input')).not.toBeFocused();
   });
 });
