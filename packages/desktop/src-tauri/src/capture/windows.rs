@@ -362,6 +362,7 @@ fn is_drag(down: POINT, up: POINT) -> bool {
 
 /// What a left-button release records (desktop capture principles, DCP-10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)] // red step: the release handler records these with the fix
 enum LeftRelease {
     /// One click, at the release point.
     Click,

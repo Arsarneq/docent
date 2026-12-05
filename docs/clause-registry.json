@@ -810,7 +810,9 @@
       "test-cases": [
         "a_release_past_the_threshold_is_the_drag_pair_sourced_at_the_press",
         "a_release_within_the_threshold_is_a_click",
-        "a_release_with_no_recorded_press_is_a_click",
+        "regression_noissue_a_drag_begun_outside_the_scope_records_its_drop_alone",
+        "regression_noissue_a_press_outside_the_scope_released_in_place_records_nothing",
+        "regression_noissue_a_release_with_no_press_seen_records_nothing",
         "the_middle_and_right_buttons_dispatch_their_action_from_the_press",
         "the_down_dispatch_mapping_answers_for_its_own_two_messages",
         "drag_threshold_is_the_documented_five_pixels",
