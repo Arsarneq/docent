@@ -290,7 +290,7 @@ describe('declining a review of a project’s own name and metadata', () => {
     assert.deepEqual(stepsOf(onServer, 'g1'), ['u1', 'u2', 'u3'], 'the next edit was sent');
   });
 
-  it('honours a rename declined before the dismissal covered the name and metadata alone', async () => {
+  it('does not offer a rename declined as a whole-project version while the server holds that same version', async () => {
     const offered = proj([rec('i1', [1])], 'p-n');
     start(proj([rec('i1', [1])]), (seed) => {
       recordDismissedIncoming(seed, ID, digestProject(offered));
@@ -302,6 +302,18 @@ describe('declining a review of a project’s own name and metadata', () => {
     assert.ok(!out.result.review.includes(ID), 'the declined rename is not offered again');
   });
 
+  it('offers a rename declined as a whole-project version again once a recording changes on the server', async () => {
+    const offered = proj([rec('k1', [1])], 'p-n');
+    start(proj([rec('k1', [1])]), (seed) => {
+      recordDismissedIncoming(seed, ID, digestProject(offered));
+    });
+    onServer = proj([rec('k1', [1, 2])], 'p-n');
+
+    const out = await cycle(proj([rec('k1', [1])]));
+
+    assert.ok(out.result.review.includes(ID), 'the rename is offered again');
+  });
+
   it('keeps the deletion marker of a declined server deletion of the project', async () => {
     start(proj([rec('h1', [1])]));
     globalThis.fetch = async (url) => {
@@ -310,7 +322,13 @@ describe('declining a review of a project’s own name and metadata', () => {
     };
     let out = await cycle(proj([rec('h1', [1])]));
     assert.deepEqual(out.result.review, [ID]);
+    store.getState().sentVersions[ID] = { [rid('h1')]: ['sent'], project: ['sent'] };
     assert.equal(declineReview(store.getState(), [out.local], ID).ok, true);
+    assert.equal(
+      store.getState().sentVersions[ID],
+      undefined,
+      "every unit's kept versions dropped",
+    );
     setSettings(store.getState(), { autoAcceptDeletions: true });
 
     out = await cycle(out.local);

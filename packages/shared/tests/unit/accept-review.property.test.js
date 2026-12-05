@@ -549,10 +549,12 @@ describe('Accepting a Review item applies the incoming change, advances baseline
 
     const state = createEmptySyncState();
     upsertReview(state, 'proj-new', incoming, FIXED_NOW);
+    state.sentVersions['proj-new'] = { 'rec-sent': ['sent'], project: ['sent'] };
 
     const result = acceptReview(state, [], 'proj-new', { now: FIXED_NOW });
 
     assert.equal(result.ok, true);
+    assert.equal(state.sentVersions['proj-new'], undefined, "every unit's kept versions dropped");
     assert.equal(result.item.status, 'APPLIED');
     assert.deepStrictEqual(findProject(result.projects, 'proj-new'), incoming);
 
