@@ -11187,11 +11187,22 @@ fn numbered_in_dialog(raw: RawEvent, number: u64) -> RawEvent {
     raw
 }
 
+/// Where the person is when the worker gets to the value change raised for
+/// `b` (see [`type_ab_then_by_focus`]).
+enum AfterB {
+    /// Still in the field typed into.
+    InTheField,
+    /// In the dialog's next field.
+    InTheNextField,
+    /// In another window, brought to the front.
+    InAnotherWindow,
+}
+
 /// `a` and `b` typed into a field described by focus, then `ender`. The value
 /// of `a` is read in time; that of `b` only after `ender` was dispatched, and,
-/// where `focus_leaves`, after `ender` moved the focus to the next field. The
+/// as `after_b` says, after the focus or the window left the field. The
 /// field's own event carried "ab" while `b` was the latest key.
-fn type_ab_then_by_focus(ender: u32, focus_leaves: bool) -> Vec<ActionEvent> {
+fn type_ab_then_by_focus(ender: u32, after_b: AfterB) -> Vec<ActionEvent> {
     let (backend, scene, _queries, controls) =
         MovingFocusBackend::with_controls(file_name_field(""), Controls::default());
     controls
@@ -11215,10 +11226,16 @@ fn type_ab_then_by_focus(ender: u32, focus_leaves: bool) -> Vec<ActionEvent> {
     ));
     thread::sleep(Duration::from_millis(150));
     controls.lock().unwrap().latest_keys.insert(DIALOG, 3);
-    if focus_leaves {
-        *scene.lock().unwrap() = next_field_focused();
-    } else {
-        show_value(&scene, "ab");
+    match after_b {
+        AfterB::InTheField => show_value(&scene, "ab"),
+        AfterB::InTheNextField => *scene.lock().unwrap() = next_field_focused(),
+        AfterB::InAnotherWindow => {
+            *scene.lock().unwrap() = FocusScene {
+                epoch: 2,
+                foreground: OTHER_WINDOW,
+                element: scene_element("Edit", "Document > Edit:Text Editor", Some("text")),
+            }
+        }
     }
     harness.send_event(in_dialog(value_change(4, now_ms(), DIALOG))); // raised for `b`
     thread::sleep(Duration::from_millis(150));
@@ -11233,7 +11250,7 @@ fn type_ab_then_by_focus(ender: u32, focus_leaves: bool) -> Vec<ActionEvent> {
 /// last letter's value was read. The value the event carried is the `type`.
 #[test]
 fn a_value_carried_before_enter_in_a_field_described_by_focus_is_the_type() {
-    let events = type_ab_then_by_focus(0x0D, false);
+    let events = type_ab_then_by_focus(0x0D, AfterB::InTheField);
     assert_eq!(
         typed_actions_of(&events),
         on_field(&["type ab", "key Enter"]),
@@ -11246,7 +11263,24 @@ fn a_value_carried_before_enter_in_a_field_described_by_focus_is_the_type() {
 /// recorded on, and `b` is no `key`.
 #[test]
 fn a_value_carried_before_tab_moved_the_focus_is_the_type_of_the_field_typed_into() {
-    let events = type_ab_then_by_focus(0x09, true);
+    let events = type_ab_then_by_focus(0x09, AfterB::InTheNextField);
+    let actions = typed_actions_of(&events);
+    assert!(
+        actions.contains(&format!("type ab {IN_FIELD}")),
+        "got {actions:?}"
+    );
+    assert!(
+        !actions.iter().any(|a| a.starts_with("key b ")),
+        "got {actions:?}"
+    );
+}
+
+/// Another window came to the front before the last letter's value was read:
+/// the value the event carried is the `type` of the field the keys were
+/// recorded on, and `b` is no `key`.
+#[test]
+fn a_value_carried_before_another_window_came_to_the_front_is_the_type_of_the_field_typed_into() {
+    let events = type_ab_then_by_focus(0x0D, AfterB::InAnotherWindow);
     let actions = typed_actions_of(&events);
     assert!(
         actions.contains(&format!("type ab {IN_FIELD}")),
