@@ -249,13 +249,13 @@ export function createSessionSyncStore(getSession, persist) {
       // A persist that fails rejects, and the session keeps the sync state it
       // held, so nothing writes the unsaved one later (sync-protocol SP-19).
       const session = getSession();
-      const held = Object.prototype.hasOwnProperty.call(session, 'syncState');
+      const hadSyncState = Object.prototype.hasOwnProperty.call(session, 'syncState');
       const prior = session.syncState;
       session.syncState = state;
       try {
         await persist();
       } catch (err) {
-        if (held) session.syncState = prior;
+        if (hadSyncState) session.syncState = prior;
         else delete session.syncState;
         throw err;
       }

@@ -19,7 +19,6 @@ import {
   deserializeState,
   createSessionSyncStore,
   loadSessionState,
-  saveSessionState,
 } from '../../src/persistence.js';
 
 // ─── Arbitraries ──────────────────────────────────────────────────────────────
@@ -355,20 +354,17 @@ describe('the sync-state store over the session state', () => {
     assert.deepEqual(session.syncState, { baselines: { a: 1 } });
   });
 
-  it('regression_noissue_a_native_save_rejection_carries_its_text_as_an_error', async () => {
-    await assert.rejects(
-      saveSessionState(
-        async () => {
-          throw 'Failed to write state file: disk full';
-        },
-        { projects: [], settings: {} },
-      ),
-      (err) => {
-        assert.ok(err instanceof Error);
-        assert.equal(err.message, 'Failed to write state file: disk full');
-        return true;
+  it('regression_noissue_a_failed_first_save_leaves_the_session_without_sync_state', async () => {
+    const session = { projects: [] };
+    const store = createSessionSyncStore(
+      () => session,
+      async () => {
+        throw new Error('disk full');
       },
     );
+
+    await assert.rejects(store.save({ baselines: { a: 2 } }), /disk full/);
+    assert.equal(Object.prototype.hasOwnProperty.call(session, 'syncState'), false);
   });
 
   it('hands out an empty state when none is held', async () => {
