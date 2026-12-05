@@ -57,6 +57,7 @@ import { sync } from '../../sync-client.js';
 import { stampFromSchema } from '../../lib/format-stamp.js';
 import { createEmptySyncState } from '../../sync-store.js';
 import { advanceBaseline } from '../../sync-baseline.js';
+import { resolveConflict, DELETE_RESOLUTION } from '../../conflict-resolution.js';
 import { STUB_SCHEMA } from '../fixtures/stub-schema.js';
 
 // The stamp this client expects — derived from the same schema sync() uses, so a
@@ -91,13 +92,23 @@ afterEach(() => {
  * A project that is absent on the server side is simply not in the manifest and
  * has no payload, so the pull never returns it (incoming === null for it).
  *
+ * Optionally, each request is appended to `log` as `{ method, id }`, and the
+ * first `failPushes` PUTs answer 500 without changing the server's copy.
+ *
  * @param {{project_id: string, name: string}[]} manifest
  * @param {Map<string, object>} payloadById
+ * @param {{ log?: {method: string, id: string}[], failPushes?: number }} [options]
  */
-function installMockFetch(manifest, payloadById) {
+function installMockFetch(manifest, payloadById, { log, failPushes = 0 } = {}) {
+  let failsLeft = failPushes;
   globalThis.fetch = async (url, options) => {
     const method = (options && options.method) || 'GET';
     const id = decodeURIComponent(url.split('/').pop());
+    log?.push({ method, id });
+    if (method === 'PUT' && failsLeft > 0) {
+      failsLeft -= 1;
+      return makeResponse(500, {});
+    }
     if (method === 'PUT') {
       payloadById.set(id, JSON.parse(options.body));
       return makeResponse(200, { ok: true });
@@ -661,40 +672,25 @@ describe('A sync re-adds no deletion it sees and silently applies none', () => {
 
   // ─── Deterministic regression examples ──────────────────────────────────────
 
-  it('a project absent locally but present in the baseline and unchanged on the server is not re-added by that sync', async () => {
-    const ID = '018f0000-0000-7000-8000-000000000010';
-    const project = cleanProject(ID, 'Deleted Locally', '2026-01-01T00:00:00.000Z', [
-      {
-        recording_id: '018f0000-0000-7000-8000-0000000000c1',
+  /** A project here with one recording per id, all with no steps. */
+  function projectWithRecordings(id, name, recordingIds) {
+    return cleanProject(
+      id,
+      name,
+      '2026-01-01T00:00:00.000Z',
+      recordingIds.map((recording_id) => ({
+        recording_id,
         name: 'r',
         created_at: '2026-01-01T00:00:00.000Z',
         steps: [],
-      },
-    ]);
-    const seed = createEmptySyncState();
-    advanceBaseline(seed, ID, projectProjection(project));
-    installMockFetch(
-      [{ project_id: ID, name: 'Deleted Locally' }],
-      new Map([[ID, buildPayload(project)]]),
+      })),
     );
+  }
 
-    const store = makeStore(seed);
-    const { result, projects } = await sync(
-      'https://srv.test',
-      null,
-      [],
-      STUB_SCHEMA,
-      passValidator,
-      store,
-      makeLiveState(),
-    );
-
-    assert.equal(result.halted, false);
-    assert.deepEqual(projects, [], 'the deleted project is not re-added');
-    assert.deepEqual(result.review, []);
-    assert.deepEqual(result.conflicts, []);
-    assert.equal(store.getState().baselines[ID], undefined, 'baseline cleared');
-  });
+  /** The methods of the requests in `log` that touched the project `id`. */
+  function methodsFor(log, id) {
+    return log.filter((entry) => entry.id === id).map((entry) => entry.method);
+  }
 
   /**
    * The push has no way to delete a project on the server, so a project deleted
@@ -703,28 +699,34 @@ describe('A sync re-adds no deletion it sees and silently applies none', () => {
    * https://github.com/Arsarneq/docent/issues/927.
    */
   it('a project deleted here stays on the server and a later sync adds it back', async () => {
-    const ID = '018f0000-0000-7000-8000-000000000013';
-    const project = cleanProject(ID, 'Deleted Here', '2026-01-01T00:00:00.000Z', [
-      {
-        recording_id: '018f0000-0000-7000-8000-0000000000c3',
-        name: 'r',
-        created_at: '2026-01-01T00:00:00.000Z',
-        steps: [],
-      },
+    const ID = '018f0000-0000-7000-8000-000000000010';
+    const project = projectWithRecordings(ID, 'Deleted Here', [
+      '018f0000-0000-7000-8000-0000000000c1',
     ]);
     const seed = createEmptySyncState();
     advanceBaseline(seed, ID, projectProjection(project));
-    const payloadById = new Map([[ID, buildPayload(project)]]);
-    installMockFetch([{ project_id: ID, name: 'Deleted Here' }], payloadById);
+    const log = [];
+    installMockFetch(
+      [{ project_id: ID, name: 'Deleted Here' }],
+      new Map([[ID, buildPayload(project)]]),
+      {
+        log,
+      },
+    );
     const store = makeStore(seed);
     const run = (projects) =>
       sync('https://srv.test', null, projects, STUB_SCHEMA, passValidator, store, makeLiveState());
 
     const first = await run([]);
+    assert.equal(first.result.halted, false);
     assert.deepEqual(first.projects, [], 'first sync: it stays deleted here');
     assert.deepEqual(first.result.pushed, [], 'first sync: nothing is pushed for it');
-    assert.ok(payloadById.has(ID), 'first sync: the server keeps it');
+    assert.deepEqual(first.result.review, []);
+    assert.deepEqual(first.result.conflicts, []);
+    assert.equal(store.getState().baselines[ID], undefined, 'first sync: baseline cleared');
+    assert.deepEqual(methodsFor(log, ID), ['GET'], 'first sync: only a read touches it');
 
+    log.length = 0;
     const second = await run(first.projects);
     assert.deepEqual(
       second.projects.map((p) => p.project_id),
@@ -733,6 +735,100 @@ describe('A sync re-adds no deletion it sees and silently applies none', () => {
     );
     assert.deepEqual(second.result.review, [], 'with nothing to review');
     assert.deepEqual(second.result.conflicts, [], 'and no conflict');
+    assert.deepEqual(methodsFor(log, ID), ['GET'], 'second sync: only a read touches it');
+  });
+
+  it('a project deleted here by keeping the deletion side of its conflict comes back on a later sync', async () => {
+    const ID = '018f0000-0000-7000-8000-000000000014';
+    const project = projectWithRecordings(ID, 'Base', ['018f0000-0000-7000-8000-0000000000c4']);
+    const seed = createEmptySyncState();
+    advanceBaseline(seed, ID, projectProjection(project));
+    const changedThere = { ...structuredClone(project), name: 'Renamed There' };
+    const log = [];
+    installMockFetch(
+      [{ project_id: ID, name: 'Renamed There' }],
+      new Map([[ID, buildPayload(changedThere)]]),
+      {
+        log,
+      },
+    );
+    const store = makeStore(seed);
+    const run = (projects) =>
+      sync('https://srv.test', null, projects, STUB_SCHEMA, passValidator, store, makeLiveState());
+
+    const first = await run([]);
+    assert.deepEqual(first.result.conflicts, [ID], 'deleted here, changed there: a conflict');
+    const resolved = resolveConflict(store.getState(), first.projects, ID, DELETE_RESOLUTION);
+    assert.equal(resolved.ok, true);
+    assert.deepEqual(resolved.projects, [], 'keeping the deletion removes it here');
+
+    const second = await run(resolved.projects);
+    assert.deepEqual(second.projects, [], 'the next sync leaves it deleted here');
+    const third = await run(second.projects);
+    assert.deepEqual(
+      third.projects.map((p) => [p.project_id, p.name]),
+      [[ID, 'Renamed There']],
+      'a later sync adds it back as the server holds it',
+    );
+    assert.ok(!methodsFor(log, ID).includes('PUT'), 'nothing is pushed for it');
+  });
+
+  it('a project deleted here while a recording deletion had not reached the server comes back with that recording', async () => {
+    const ID = '018f0000-0000-7000-8000-000000000015';
+    const KEPT = '018f0000-0000-7000-8000-0000000000c5';
+    const GONE = '018f0000-0000-7000-8000-0000000000c6';
+    const project = projectWithRecordings(ID, 'Two Recordings', [KEPT, GONE]);
+    const seed = createEmptySyncState();
+    advanceBaseline(seed, ID, projectProjection(project));
+    const payloadById = new Map([[ID, buildPayload(project)]]);
+    installMockFetch([{ project_id: ID, name: 'Two Recordings' }], payloadById, { failPushes: 1 });
+    const store = makeStore(seed);
+    const run = (projects) =>
+      sync('https://srv.test', null, projects, STUB_SCHEMA, passValidator, store, makeLiveState());
+
+    const withoutGone = {
+      ...structuredClone(project),
+      recordings: project.recordings.filter((r) => r.recording_id !== GONE),
+    };
+    await run([withoutGone]);
+    assert.deepEqual(
+      payloadById.get(ID).recordings.map((r) => r.recording_id),
+      [KEPT, GONE],
+      'the push carrying the recording deletion failed',
+    );
+
+    const second = await run([]);
+    assert.deepEqual(second.projects, [], 'the project is deleted here');
+    const third = await run(second.projects);
+    assert.deepEqual(
+      third.projects.map((p) => [p.project_id, p.recordings.map((r) => r.recording_id)]),
+      [[ID, [KEPT, GONE]]],
+      'a later sync adds the project back with the recording deleted here',
+    );
+  });
+
+  it('a project the server deleted stays removed when this side keeps the deletion side of its conflict', async () => {
+    const ID = '018f0000-0000-7000-8000-000000000016';
+    const project = projectWithRecordings(ID, 'Base', ['018f0000-0000-7000-8000-0000000000c7']);
+    const seed = createEmptySyncState();
+    advanceBaseline(seed, ID, projectProjection(project));
+    const log = [];
+    installMockFetch([], new Map(), { log });
+    const store = makeStore(seed);
+    const run = (projects) =>
+      sync('https://srv.test', null, projects, STUB_SCHEMA, passValidator, store, makeLiveState());
+
+    const changedHere = { ...structuredClone(project), name: 'Renamed Here' };
+    const first = await run([changedHere]);
+    assert.deepEqual(first.result.conflicts, [ID], 'deleted there, changed here: a conflict');
+    const resolved = resolveConflict(store.getState(), first.projects, ID, DELETE_RESOLUTION);
+    assert.equal(resolved.ok, true);
+
+    const second = await run(resolved.projects);
+    const third = await run(second.projects);
+    assert.deepEqual(second.projects, [], 'it stays removed on the next sync');
+    assert.deepEqual(third.projects, [], 'and on the one after');
+    assert.ok(!methodsFor(log, ID).includes('PUT'), 'nothing is pushed for it');
   });
 
   it('a project deleted on both sides is treated as agreed and cleared from the baseline', async () => {

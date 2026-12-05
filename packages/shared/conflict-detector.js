@@ -124,7 +124,8 @@ export function classifyUnit(digestLocal, digestIncoming, digestBaseline, locked
   // 3a. Absent locally but present in the baseline ⇒ a deliberate LOCAL deletion
   //     (the data model has no recording/project tombstone), never brand-new.
   if (!hasLocal && hasBaseline) {
-    // Incoming unchanged from the agreed state ⇒ propagate the deletion.
+    // Incoming unchanged from the agreed state ⇒ propagate the deletion: a
+    // recording's is pushed; a project's stays on the server (SP-13).
     if (digestIncoming === digestBaseline) return 'deleted-local-clean';
     // Gone on both sides ⇒ the deletion is agreed.
     if (!hasIncoming) return 'deleted-both';
