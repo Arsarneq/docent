@@ -614,6 +614,39 @@ describe('describeElement', () => {
     assert.ok(!strategies.includes('text'), `got ${strategies}`);
   });
 
+  /** A wrapper that takes no entry and holds an editable region whose text
+   *  its innerText takes in. */
+  function wrapperAround(region) {
+    const wrapper = createElement('div', { text: 'Note: hello you' });
+    wrapper.isContentEditable = false;
+    wrapper.querySelectorAll = (sel) => (sel === '[contenteditable]' ? [region] : []);
+    return wrapper;
+  }
+
+  // Regression: a click on a wrapper that holds an editable region wrote the
+  // wrapper's innerText as its text, and the browser's innerText takes in what
+  // the person typed in the region.
+  it('regression_noissue_text_of_an_element_holding_an_editable_region_is_null', () => {
+    const region = createElement('div', { text: 'hello you' });
+    region.isContentEditable = true;
+    assert.equal(describeElement(wrapperAround(region)).text, null);
+  });
+
+  it('regression_noissue_an_element_holding_an_editable_region_has_no_text_locator', () => {
+    const region = createElement('div', { text: 'hello you' });
+    region.isContentEditable = true;
+    const wrapper = wrapperAround(region);
+    withDoc(wrapper, makeDoc({ div: [wrapper, region] }));
+    const strategies = (describeElement(wrapper).locators ?? []).map((l) => l.strategy);
+    assert.ok(!strategies.includes('text'), `got ${strategies}`);
+  });
+
+  it('keeps the text of an element whose contenteditable descendant is switched off', () => {
+    const region = createElement('div', { text: 'fixed' });
+    region.isContentEditable = false;
+    assert.equal(describeElement(wrapperAround(region)).text, 'Note: hello you');
+  });
+
   it('keeps the text of an element that takes no entry', () => {
     const el = createElement('div', { text: 'Total: 42' });
     el.isContentEditable = false;

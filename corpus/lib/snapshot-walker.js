@@ -64,6 +64,11 @@ export function serializeSnapshot(root, isGroundTruth) {
     if (el.type === 'password' || el.tagName === 'TEXTAREA' || el.isContentEditable === true) {
       return null;
     }
+    // An element holding an editable region: its innerText takes in that text.
+    const regions = el.querySelectorAll?.('[contenteditable]') ?? [];
+    if (Array.prototype.some.call(regions, (region) => region.isContentEditable === true)) {
+      return null;
+    }
     const raw = el.innerText ?? el.value ?? '';
     return String(raw).trim().slice(0, 100) || null;
   };

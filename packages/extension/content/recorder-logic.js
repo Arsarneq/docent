@@ -299,6 +299,18 @@ export function selectorFor(el) {
 }
 
 /**
+ * Whether an element's shown text holds what a person entered: a textarea, an
+ * editable region, or an element holding an editable region, whose innerText
+ * the browser builds from that region's text. An input's entry is never in
+ * innerText.
+ */
+function holdsEnteredText(el) {
+  if (el.tagName === 'TEXTAREA' || el.isContentEditable === true) return true;
+  const regions = el.querySelectorAll?.('[contenteditable]') ?? [];
+  return Array.prototype.some.call(regions, (region) => region.isContentEditable === true);
+}
+
+/**
  * Build the element's locator candidates (docent#132): observed facts about
  * how the element could be addressed, each with the measured
  * match_count/match_index pair where cheap to measure (absent = not
@@ -369,9 +381,9 @@ export function buildLocators(el, selector) {
     add({ strategy: 'tag_name', value: tagSel }, stats);
   }
 
-  // A textarea's or an editable region's text is what a person entered there.
-  const takesEntry = el.tagName === 'TEXTAREA' || el.isContentEditable === true;
-  const rawText = takesEntry ? null : el.innerText;
+  // A textarea's or an editable region's text is what a person entered there,
+  // and an element holding an editable region shows that text in its own.
+  const rawText = holdsEnteredText(el) ? null : el.innerText;
   if (rawText != null) {
     const textVal = normalizeText(rawText);
     if (textVal && textVal.length <= 100) {
@@ -445,10 +457,10 @@ export function describeElement(el) {
     // shared field-sensitivity util, on the description it stores.
     autocomplete: el.getAttribute?.('autocomplete') || null,
     language: declaredLanguage(el),
-    // Never the text a person entered: an input's shows none, and a textarea's
-    // or an editable region's is left out.
+    // Never the text a person entered: an input's shows none, and a textarea's,
+    // an editable region's or an element's holding one is left out.
     text:
-      isPassword || el.tagName === 'TEXTAREA' || el.isContentEditable === true
+      isPassword || holdsEnteredText(el)
         ? null
         : (el.innerText ?? el.value ?? '').trim().slice(0, 100) || null,
     selector,

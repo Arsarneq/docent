@@ -203,3 +203,40 @@ test.describe('Locator masking — sensitive elements', () => {
     expect(JSON.stringify(actions)).not.toContain('123-45-6789');
   });
 });
+
+test.describe('Element text — a wrapper around an editable region', () => {
+  const PAGE_HTML = /* html */ `<!DOCTYPE html>
+  <html><body>
+    <div id="card" style="padding:20px;border:1px solid #999;">Comment:
+      <div id="note" contenteditable="true" style="border:1px solid #ccc;min-height:1.5em;"></div>
+    </div>
+  </body></html>`;
+
+  test.beforeEach(async ({ testPage, serviceWorker }) => {
+    await setTestContent(testPage, PAGE_HTML);
+    await testPage.waitForTimeout(200);
+    await clearPendingActions(serviceWorker);
+  });
+
+  // Regression: a click on an element holding an editable region wrote the
+  // element's innerText, which takes in what the person typed in the region.
+  test('regression_noissue_a_click_on_a_wrapper_keeps_the_entered_text_out', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await testPage.click('#note');
+    await testPage.locator('#note').pressSequentially('private words');
+    await testPage.locator('#card').click({ position: { x: 5, y: 5 } });
+    await waitForActionsToSettle(serviceWorker, testPage);
+
+    const actions = await getPendingActions(serviceWorker);
+    const click = actions.find((a) => a.type === 'click' && a.element?.id === 'card');
+    expect(click, 'click on the wrapper captured').toBeTruthy();
+    expect(click.element.text).toBeNull();
+    expect(locatorOf(click, 'text'), 'no text entry on the wrapper').toBeUndefined();
+    const elementsJson = JSON.stringify(
+      actions.filter((a) => a.type !== 'type').map((a) => a.element ?? null),
+    );
+    expect(elementsJson).not.toContain('private words');
+  });
+});
