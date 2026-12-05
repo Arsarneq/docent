@@ -5213,7 +5213,20 @@ struct Controls {
     process_id: u32,
     /// The control a selection event is about, as the backend resolves it.
     selection: Option<SelectionControl>,
+    /// The values a field's own value-change event carried (desktop capture
+    /// DCP-18), in the order the desktop received them: the id of the element
+    /// the event came from, the number of the latest key of its window when
+    /// the desktop received the event, and the value, `None` where the event
+    /// read the field as a password field.
+    carried: Vec<Carried>,
+    /// The ids of the elements whose value the worker asked to have watched,
+    /// in the order asked.
+    watched: Vec<String>,
 }
+
+/// One value a field's own value-change event carried, as [`Controls`]
+/// holds it.
+type Carried = (&'static str, u64, Option<&'static str>);
 
 impl Controls {
     fn nature(&self, control: i64) -> ControlNature {
@@ -10857,6 +10870,297 @@ fn open_case_762_a_pasted_value_read_late_is_recorded_nowhere() {
         typed_actions_of(&harness.shutdown()),
         on_field(&["key v", "key Enter"]),
         "the open case: the pasted text is recorded nowhere"
+    );
+}
+
+// The value a field's own value-change event carried (desktop capture DCP-18,
+// docent#762). Where the desktop received the event before a later key of the
+// field's window was dispatched, the value holds nothing a later key did, and
+// it is the field's `type` in place of a read, on the field the keys were
+// recorded on (DCP-16). One received after a later key, or from another
+// field, is not taken, and a password field's is never taken (DCP-11).
+
+/// The file-name field's id, as its own value-change event names it.
+const FIELD_ID: &str = "Dialog > Edit:File name";
+/// The id of the dialog's next field.
+const NEXT_FIELD_ID: &str = "Dialog > Edit:Next";
+
+/// `a` and `b` typed into the field's control, then the value change the
+/// program raised for `b`, then Enter: the field's value is read only after
+/// Enter was dispatched (the scripted read answers "ab" with key 3 dispatched).
+/// The field's own event carried `carried`.
+fn type_ab_enter_read_late(
+    arranged: Controls,
+    carried: &[Carried],
+) -> (Vec<ActionEvent>, Arc<Mutex<Controls>>) {
+    let (backend, _scene, _queries, controls) = MovingFocusBackend::with_controls(
+        save_button_focused(),
+        Controls {
+            reads: VecDeque::from([("ab", 3)]),
+            ..arranged
+        },
+    );
+    controls.lock().unwrap().carried.extend_from_slice(carried);
+    let harness = WorkerTestHarness::new(backend);
+    let t = now_ms();
+    harness.send_event(numbered_in_field(packet_key(1, t, u16::from(b'a')), 1));
+    harness.send_event(numbered_in_field(packet_key(2, t + 1, u16::from(b'b')), 2));
+    harness.send_event(control_value_change(3, t + 2, FIELD)); // raised for `b`
+    harness.send_event(numbered_in_field(layout_key(4, t + 3, 0x0D), 3)); // Enter
+    thread::sleep(Duration::from_millis(300));
+    (harness.shutdown(), controls)
+}
+
+/// What the file holds when no value of the field was taken: the keys alone.
+fn keys_alone() -> Vec<String> {
+    on_field(&["key a", "key b", "key Enter"])
+}
+
+/// The value the field's event carried, received while `b` was the latest key,
+/// is the `type`, and the field is not read for it.
+#[test]
+fn a_value_the_fields_event_carried_before_a_later_key_is_the_type_with_no_read() {
+    let (events, controls) =
+        type_ab_enter_read_late(field_controls(""), &[(FIELD_ID, 2, Some("ab"))]);
+    assert_eq!(
+        typed_actions_of(&events),
+        on_field(&["type ab", "key Enter"]),
+        "got {events:?}"
+    );
+    assert_eq!(
+        controls.lock().unwrap().value_reads,
+        0,
+        "the carried value, not a read"
+    );
+}
+
+/// A carried value received before `b` was dispatched may lack `b`: it is not
+/// the value of `b`'s change, and the late read leaves the keys.
+#[test]
+fn a_carried_value_received_before_the_last_key_is_not_taken() {
+    let (events, _controls) =
+        type_ab_enter_read_late(field_controls(""), &[(FIELD_ID, 1, Some("a"))]);
+    assert_eq!(typed_actions_of(&events), keys_alone(), "got {events:?}");
+}
+
+/// A carried value received after Enter was dispatched could hold what Enter
+/// did: it is not taken.
+#[test]
+fn a_carried_value_received_after_a_later_key_is_not_taken() {
+    let (events, _controls) =
+        type_ab_enter_read_late(field_controls(""), &[(FIELD_ID, 3, Some("ab"))]);
+    assert_eq!(typed_actions_of(&events), keys_alone(), "got {events:?}");
+}
+
+/// A value another field's event carried is no value of this field.
+#[test]
+fn a_value_another_fields_event_carried_is_not_taken() {
+    let (events, _controls) =
+        type_ab_enter_read_late(field_controls(""), &[(NEXT_FIELD_ID, 2, Some("zz"))]);
+    assert_eq!(typed_actions_of(&events), keys_alone(), "got {events:?}");
+}
+
+/// An event that read the field as a password field brings no value, so a
+/// field described as no password field is read as without the event.
+#[test]
+fn an_event_that_reads_a_password_field_brings_no_value_to_take() {
+    let (events, _controls) = type_ab_enter_read_late(field_controls(""), &[(FIELD_ID, 2, None)]);
+    assert_eq!(typed_actions_of(&events), keys_alone(), "got {events:?}");
+}
+
+/// A field described as a password field takes no carried value, even one
+/// whose event read it as no password field, and is not watched: its `type`
+/// is the mask, and the carried text is in no action.
+#[test]
+fn a_password_field_takes_no_carried_value_and_is_not_watched() {
+    let mut arranged = field_controls("");
+    let field = arranged.own.get_mut(&FIELD).unwrap();
+    field.element_type = Some("password".to_string());
+    field.text = None;
+    let (events, controls) = type_ab_enter_read_late(arranged, &[(FIELD_ID, 2, Some("secret"))]);
+    assert_eq!(
+        typed_actions_of(&events),
+        on_field(&["type ••••••••", "key Enter"]),
+        "got {events:?}"
+    );
+    assert!(!format!("{events:?}").contains("secret"), "got {events:?}");
+    let controls = controls.lock().unwrap();
+    assert_eq!(controls.value_reads, 0);
+    assert!(
+        controls.watched.is_empty(),
+        "watched {:?}",
+        controls.watched
+    );
+}
+
+/// A carried value received after the worker has read the field in time
+/// changes nothing: the value read is the `type`.
+#[test]
+fn a_carried_value_received_after_the_read_changes_nothing() {
+    let (backend, _scene, _queries, controls) =
+        MovingFocusBackend::with_controls(save_button_focused(), field_with_reads(&[("ab", 2)]));
+    let harness = WorkerTestHarness::new(backend);
+    let t = now_ms();
+    harness.send_event(numbered_in_field(packet_key(1, t, u16::from(b'a')), 1));
+    harness.send_event(numbered_in_field(packet_key(2, t + 1, u16::from(b'b')), 2));
+    harness.send_event(control_value_change(3, t + 2, FIELD));
+    thread::sleep(Duration::from_millis(300));
+    controls
+        .lock()
+        .unwrap()
+        .carried
+        .push((FIELD_ID, 2, Some("a")));
+    harness.send_event(numbered_in_field(layout_key(4, now_ms(), 0x0D), 3)); // Enter
+    thread::sleep(Duration::from_millis(300));
+    let events = harness.shutdown();
+    assert_eq!(
+        typed_actions_of(&events),
+        on_field(&["type ab", "key Enter"]),
+        "got {events:?}"
+    );
+}
+
+/// A paste whose value the field's event carried before Enter was dispatched:
+/// the pasted text is the `type`, where a late read leaves it in no action.
+#[test]
+fn a_pasted_value_the_fields_event_carried_before_a_later_key_is_the_type() {
+    let (backend, _scene, _queries, controls) = MovingFocusBackend::with_controls(
+        save_button_focused(),
+        field_with_reads(&[("pasted", 2)]),
+    );
+    controls
+        .lock()
+        .unwrap()
+        .carried
+        .push((FIELD_ID, 1, Some("pasted")));
+    let harness = WorkerTestHarness::new(backend);
+    let t = now_ms();
+    let mut ctrl_v = numbered_in_field(layout_key(1, t, 0x56), 1);
+    ctrl_v.modifiers = (true, false, false, false);
+    harness.send_event(ctrl_v);
+    harness.send_event(control_value_change(2, t + 1, FIELD)); // read after Enter
+    harness.send_event(numbered_in_field(layout_key(3, t + 2, 0x0D), 2)); // Enter
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        typed_in_recorded_order(&harness.shutdown()),
+        on_field(&["key v", "type pasted", "key Enter"])
+    );
+}
+
+/// Show `value` in the scene's field.
+fn show_value(scene: &Mutex<FocusScene>, value: &str) {
+    let mut scene = scene.lock().unwrap();
+    scene.element.text = Some(value.to_string());
+    scene.element.value = Some(value.to_string());
+}
+
+/// The dialog's next field, focused after a focus change the person made.
+fn next_field_focused() -> FocusScene {
+    FocusScene {
+        epoch: 2,
+        foreground: DIALOG,
+        element: scene_element("Edit", NEXT_FIELD_ID, Some("")),
+    }
+}
+
+/// A key of the dialog, numbered `number` among the dialog's keys.
+fn numbered_in_dialog(raw: RawEvent, number: u64) -> RawEvent {
+    let mut raw = in_dialog(raw);
+    raw.callback_params[3] |= key_number_param(number);
+    raw
+}
+
+/// `a` and `b` typed into a field described by focus, then `ender`. The value
+/// of `a` is read in time; that of `b` only after `ender` was dispatched, and,
+/// where `focus_leaves`, after `ender` moved the focus to the next field. The
+/// field's own event carried "ab" while `b` was the latest key.
+fn type_ab_then_by_focus(ender: u32, focus_leaves: bool) -> Vec<ActionEvent> {
+    let (backend, scene, _queries, controls) =
+        MovingFocusBackend::with_controls(file_name_field(""), Controls::default());
+    controls
+        .lock()
+        .unwrap()
+        .carried
+        .push((FIELD_ID, 2, Some("ab")));
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(numbered_in_dialog(
+        packet_key(1, now_ms(), u16::from(b'a')),
+        1,
+    ));
+    thread::sleep(Duration::from_millis(150));
+    show_value(&scene, "a");
+    controls.lock().unwrap().latest_keys.insert(DIALOG, 1);
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(numbered_in_dialog(
+        packet_key(3, now_ms(), u16::from(b'b')),
+        2,
+    ));
+    thread::sleep(Duration::from_millis(150));
+    controls.lock().unwrap().latest_keys.insert(DIALOG, 3);
+    if focus_leaves {
+        *scene.lock().unwrap() = next_field_focused();
+    } else {
+        show_value(&scene, "ab");
+    }
+    harness.send_event(in_dialog(value_change(4, now_ms(), DIALOG))); // raised for `b`
+    thread::sleep(Duration::from_millis(150));
+    let mut end = numbered_in_dialog(layout_key(5, now_ms(), ender), 3);
+    end.focus_epoch = scene.lock().unwrap().epoch;
+    harness.send_event(end);
+    thread::sleep(Duration::from_millis(900));
+    harness.shutdown()
+}
+
+/// The measured case of a field described by focus: Enter came before the
+/// last letter's value was read. The value the event carried is the `type`.
+#[test]
+fn a_value_carried_before_enter_in_a_field_described_by_focus_is_the_type() {
+    let events = type_ab_then_by_focus(0x0D, false);
+    assert_eq!(
+        typed_actions_of(&events),
+        on_field(&["type ab", "key Enter"]),
+        "got {events:?}"
+    );
+}
+
+/// Tab moved the focus to the next field before the last letter's value was
+/// read: the value the event carried is the `type` of the field the keys were
+/// recorded on, and `b` is no `key`.
+#[test]
+fn a_value_carried_before_tab_moved_the_focus_is_the_type_of_the_field_typed_into() {
+    let events = type_ab_then_by_focus(0x09, true);
+    let actions = typed_actions_of(&events);
+    assert!(
+        actions.contains(&format!("type ab {IN_FIELD}")),
+        "got {actions:?}"
+    );
+    assert!(
+        !actions.iter().any(|a| a.starts_with("key b ")),
+        "got {actions:?}"
+    );
+}
+
+/// The field being typed into is watched for its value, once however many
+/// keys go to it, and the next field typed into is watched in its turn.
+#[test]
+fn the_field_being_typed_into_is_watched_once_and_then_the_next() {
+    let (backend, scene, _queries, controls) =
+        MovingFocusBackend::with_controls(file_name_field(""), Controls::default());
+    let harness = WorkerTestHarness::new(backend);
+    for (seq, unit) in [(1, b'a'), (2, b'b')] {
+        harness.send_event(in_dialog(packet_key(seq, now_ms(), u16::from(unit))));
+        thread::sleep(Duration::from_millis(150));
+    }
+    *scene.lock().unwrap() = next_field_focused();
+    let mut x = in_dialog(packet_key(3, now_ms(), u16::from(b'x')));
+    x.focus_epoch = 2;
+    harness.send_event(x);
+    thread::sleep(Duration::from_millis(300));
+    harness.shutdown();
+    assert_eq!(
+        controls.lock().unwrap().watched,
+        vec![FIELD_ID.to_string(), NEXT_FIELD_ID.to_string()]
     );
 }
 
