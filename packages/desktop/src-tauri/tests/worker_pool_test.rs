@@ -10972,6 +10972,27 @@ fn a_value_the_fields_event_carried_before_a_later_key_is_the_type_with_no_read(
     );
 }
 
+/// A carried value is the field's value, never its text, as a value read is:
+/// the `type`'s element keeps the text it was described with (session format,
+/// `text`).
+#[test]
+fn a_carried_value_on_its_control_keeps_the_entered_value_out_of_the_element_text() {
+    let (events, _controls) =
+        type_ab_enter_read_late(field_controls("File name"), &[(FIELD_ID, 2, Some("ab"))]);
+    let types: Vec<(String, Option<String>)> = events
+        .iter()
+        .filter_map(|e| match &e.payload {
+            ActionPayload::Type { value, element } => Some((value.clone(), element.text.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        types,
+        vec![("ab".to_string(), Some("File name".to_string()))],
+        "got {events:?}"
+    );
+}
+
 /// A carried value received before `b` was dispatched may lack `b`: it is not
 /// the value of `b`'s change, and the late read leaves the keys.
 #[test]
