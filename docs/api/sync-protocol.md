@@ -658,9 +658,12 @@ Key rules (the headline guarantees; the clauses below state further ones):
   project is equal. A dismissal stays. The project's own unit is settled this way
   only when the whole project is equal; until then its item stays. On adoption the baseline advances to the **resolved-against
   incoming version** of the adopted unit — a recording's own baseline entry, its
-  siblings' entries untouched, or, for the project's own name and metadata, the
-  whole project baseline — so the adopted state is re-validated against the server
+  siblings' entries untouched, or, for a resolved conflict on the project's own
+  name and metadata, the whole project baseline — so the adopted state is re-validated against the server
   (and re-detected as a conflict if another client moved it) on the next cycle.
+  Accepting a review of the project's own name and metadata adopts those fields
+  alone: every recording keeps its local version, its entry and its own review,
+  conflict or dismissal.
   A recording's agreement recorded in a project that has no baseline records no agreement on the project's own name and metadata: that unit keeps no baseline. Until a pull finds the whole project equal on both sides or the user adopts a side of the project's own unit, three things follow:
   - SP-11's no-baseline case classifies the unit when the two sides differ;
   - equal sides converge without recording agreement on that unit (only whole-project convergence does);
@@ -674,8 +677,9 @@ oldest and the newest. Keeping a third drops the one between them. A pull that
 shows the server holding one of them drops those sent before that one, and a
 pull that shows the server not holding the unit, or holding it at its baseline
 entry, drops them all. So does the user's decision on the unit: resolving its
-conflict, or accepting or declining its review; a decision on a project's own
-name and metadata drops them for every unit of the project. A kept version is
+conflict, or accepting or declining its review; resolving a conflict on a
+project's own name and metadata drops them for every unit of the project, and
+accepting or declining its review drops theirs alone. A kept version is
 not agreement: it is read only as the next two paragraphs state.
 
 A unit here whose local version differs from its pulled version and from its

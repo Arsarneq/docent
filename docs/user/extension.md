@@ -183,7 +183,7 @@ A badge also goes away at a sync that finds this device and the server holding t
 
 ### Resolve a review
 
-The review view shows the incoming version. **Accept** applies it to your data and clears the badge. **Decline** keeps your version here, and the server keeps its own: your version does not reach the server or your other devices. If you later edit that item, the two versions become a conflict and you choose between them. The same incoming version is not offered again, but a newer one is.
+The review view shows the incoming version. **Accept** applies it to your data and clears the badge; for a project, it applies the project's name and metadata, and each recording keeps its own badge. **Decline** keeps your version here, and the server keeps its own: your version does not reach the server or your other devices. If you later edit that item, the two versions become a conflict and you choose between them. The same incoming version is not offered again, but a newer one is.
 
 ### Resolve a conflict
 
