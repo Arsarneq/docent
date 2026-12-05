@@ -125,6 +125,18 @@ export function getRecordingBaselineDigest(baseline, recording_id) {
 }
 
 /**
+ * Whether a per-project Sync_Baseline holds an agreement on the project's own
+ * name and metadata (sync-protocol SP-10). A baseline recorded through a
+ * recording's agreement alone, in a project that had none, does not.
+ *
+ * @param {import('./sync-types.js').BaselineRecord | null} baseline
+ * @returns {boolean}
+ */
+export function holdsProjectAgreement(baseline) {
+  return baseline?.agreedState?.created_at != null;
+}
+
+/**
  * Derive the agreed content digest of every recording of a per-project
  * Sync_Baseline, by recording id: the one derivation of recording-level
  * agreement, read once per project. Where an id repeats, its first recording
