@@ -368,20 +368,29 @@ enum LeftRelease {
     /// The drag pair — a drag_start followed by a drop — whose source is
     /// described from the recorded press point.
     DragPair { source_coords: (i32, i32) },
+    /// A `drop` with no `drag_start`: the drag began on a press the scope
+    /// filters did not keep, so nothing of its source is recorded.
+    DropAlone,
+    /// Nothing: the press went to a window outside the captured scope and
+    /// the pointer stayed within the threshold, or no press was seen.
+    Nothing,
 }
 
-/// What the left button's release records, decided from the press point the
-/// button-down recorded (absent when no press was recorded for this release)
-/// and the release point: the drag pair once the movement passes the
-/// [`DRAG_THRESHOLD_PX`] threshold, and a click otherwise. The pair's source
-/// is the press point, which is where the gesture started.
+/// What the left button's release records, decided from the press the
+/// button-down left: `kept`, the point of a press the scope filters kept,
+/// `seen`, the point of one they did not keep (at most one of the two is
+/// there; neither where no press was seen since capture started), and the
+/// release point `up`. A kept press records the drag pair once the movement
+/// passes the [`DRAG_THRESHOLD_PX`] threshold, and a click otherwise; the
+/// pair's source is the press point, where the gesture started.
 ///
 /// Pure logic the release handler consumes, so the whole decision — not only
 /// its threshold — is unit-testable without synthesizing real mouse input.
 /// The other buttons reach no decision here: their arms record on button-down
 /// through [`down_dispatch_event_type`].
-fn classify_left_release(down: Option<POINT>, up: POINT) -> LeftRelease {
-    match down {
+fn classify_left_release(kept: Option<POINT>, seen: Option<POINT>, up: POINT) -> LeftRelease {
+    let _ = seen;
+    match kept {
         Some(down_pt) if is_drag(down_pt, up) => LeftRelease::DragPair {
             source_coords: (down_pt.x, down_pt.y),
         },
@@ -2177,6 +2186,7 @@ unsafe fn input_win_event_handle(
                 focus_epoch: 0,
                 held: Vec::new(),
                 window_title: input_window_title(hwnd),
+                window_at_input: None,
             });
         }
 
@@ -2224,6 +2234,7 @@ unsafe fn input_win_event_handle(
                 focus_epoch: 0,
                 held: Vec::new(),
                 window_title: None,
+                window_at_input: None,
             });
             // Track this window so we only emit context_close for it.
             INPUT_OPENED_WINDOWS.with(|s| s.borrow_mut().insert(window_handle));
@@ -2293,6 +2304,7 @@ unsafe fn input_win_event_handle(
                         focus_epoch: 0,
                         held: Vec::new(),
                         window_title: None,
+                        window_at_input: None,
                     });
                 }
             }
@@ -2347,6 +2359,7 @@ unsafe fn input_win_event_handle(
                 focus_epoch: 0,
                 held: Vec::new(),
                 window_title: None,
+                window_at_input: None,
             });
         }
 
@@ -2407,6 +2420,7 @@ unsafe fn input_win_event_handle(
                 focus_epoch: 0,
                 held: Vec::new(),
                 window_title: None,
+                window_at_input: None,
             });
         }
 
@@ -2489,6 +2503,7 @@ unsafe fn input_win_event_handle(
                 focus_epoch: 0,
                 held: Vec::new(),
                 window_title: None,
+                window_at_input: None,
             };
             // A selection made while the button is down follows the click or
             // drag pair the release dispatches (DCP-7): it waits for it.
@@ -2583,6 +2598,7 @@ unsafe fn input_press_switch(point_hwnd: HWND, fg_hwnd: HWND, timestamp: u64) {
         focus_epoch: 0,
         held: Vec::new(),
         window_title: input_window_title(clicked_root),
+        window_at_input: None,
     });
 }
 
@@ -2696,7 +2712,7 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                     // of a long drag correlate with the release, not the press.
                     note_input(timestamp, window_handle);
                     let classified =
-                        classify_left_release(INPUT_MOUSE_DOWN_POS.with(|p| p.get()), pt);
+                        classify_left_release(INPUT_MOUSE_DOWN_POS.with(|p| p.get()), None, pt);
                     // The press this release ends, taken whatever the release
                     // records, so no later release reads it.
                     let left_press = INPUT_LEFT_PRESS.with(|p| p.take());
@@ -2731,11 +2747,14 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                             focus_epoch: 0,
                             held: down_held,
                             window_title: None,
+                            window_at_input: None,
                         });
 
                         let (modifiers, ctrl_alt_read) = input_modifiers_foreground();
                         input_dispatch_raw_event(RawEvent {
-                            event_type: RawEventType::Drop { source_coords },
+                            event_type: RawEventType::Drop {
+                                source_coords: Some(source_coords),
+                            },
                             sequence_id: 0,
                             timestamp,
                             screen_x: pt.x,
@@ -2755,6 +2774,7 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                             focus_epoch: 0,
                             held: Vec::new(),
                             window_title: None,
+                            window_at_input: None,
                         });
                     } else {
                         // Click detected — pre-capture the element while
@@ -2792,6 +2812,7 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                             focus_epoch: 0,
                             held: Vec::new(),
                             window_title: None,
+                            window_at_input: None,
                         });
                         INPUT_LAST_CLICK_TIMESTAMP.with(|t| t.set(timestamp));
                         hook_diagnostics::left_click_dispatched();
@@ -2833,6 +2854,7 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                         focus_epoch: 0,
                         held: Vec::new(),
                         window_title: None,
+                        window_at_input: None,
                     });
                 }
                 WM_MOUSEHWHEEL => {
@@ -2859,6 +2881,7 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                         focus_epoch: 0,
                         held: Vec::new(),
                         window_title: None,
+                        window_at_input: None,
                     });
                 }
                 // The middle and right buttons record on the press itself, each
@@ -2896,6 +2919,7 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                             focus_epoch: 0,
                             held: Vec::new(),
                             window_title: None,
+                            window_at_input: None,
                         });
                     }
                 }
@@ -3130,6 +3154,7 @@ unsafe extern "system" fn input_keyboard_ll_proc(
                     focus_epoch: 0,
                     held: Vec::new(),
                     window_title: None,
+                    window_at_input: None,
                 });
             } else {
                 // A key the recording keeps nothing of: it still goes into
@@ -6795,7 +6820,7 @@ mod tests {
         // The pair is emitted at the release, and its source describes the
         // press point — not the release point the gesture ended at.
         assert_eq!(
-            classify_left_release(Some(at(100, 100)), at(400, 250)),
+            classify_left_release(Some(at(100, 100)), None, at(400, 250)),
             LeftRelease::DragPair {
                 source_coords: (100, 100)
             }
@@ -6806,19 +6831,42 @@ mod tests {
     fn a_release_within_the_threshold_is_a_click() {
         // The same press-move-release, moved a distance the threshold covers.
         assert_eq!(
-            classify_left_release(Some(at(100, 100)), at(103, 104)),
+            classify_left_release(Some(at(100, 100)), None, at(103, 104)),
             LeftRelease::Click
         );
     }
 
+    // A drag from outside the captured scope dropped into it was written as
+    // a click at the release, and no drag at all (DCP-10, DCP-13).
+
     #[test]
-    fn a_release_with_no_recorded_press_is_a_click() {
-        // A release whose press was never recorded — the press landed while
-        // capture was off, or an excluded window's release cleared it — has no
-        // gesture to source a drag from, so it records the click at the release.
+    fn regression_noissue_a_drag_begun_outside_the_scope_records_its_drop_alone() {
+        // The press went to a window the scope filters dropped (a file
+        // dragged from Explorer into the target): the drop is the person's
+        // action, the drag start is outside the recording.
         assert_eq!(
-            classify_left_release(None, at(400, 250)),
-            LeftRelease::Click
+            classify_left_release(None, Some(at(100, 100)), at(400, 250)),
+            LeftRelease::DropAlone
+        );
+    }
+
+    #[test]
+    fn regression_noissue_a_press_outside_the_scope_released_in_place_records_nothing() {
+        // No drag, and the press went to a window outside the scope: no
+        // click was made in the recorded window.
+        assert_eq!(
+            classify_left_release(None, Some(at(100, 100)), at(103, 104)),
+            LeftRelease::Nothing
+        );
+    }
+
+    #[test]
+    fn regression_noissue_a_release_with_no_press_seen_records_nothing() {
+        // The press came before capture started, so its point is not known:
+        // the release cannot be told a click from a drop (DCP-13).
+        assert_eq!(
+            classify_left_release(None, None, at(400, 250)),
+            LeftRelease::Nothing
         );
     }
 
@@ -7714,6 +7762,7 @@ mod file_dialog_read_tests {
             focus_epoch: 0,
             held: Vec::new(),
             window_title: None,
+            window_at_input: None,
         }
     }
 

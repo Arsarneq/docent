@@ -61,7 +61,7 @@ pub enum RawEventType {
     MouseDown,
     MouseUp,
     DragStart { source_coords: (i32, i32) },
-    Drop { source_coords: (i32, i32) },
+    Drop { source_coords: Option<(i32, i32)> },
     Focus,
     ValueChange,
     Selection,
@@ -212,6 +212,22 @@ pub struct RawEvent {
     /// before a worker gets to its switch, and then it has no title to read
     /// (docent#801). `None` for every other event, and where it was not read.
     pub window_title: Option<String>,
+    /// The event's top-level window and its rectangle, read by the
+    /// Input_Thread when the input came ([`WindowAtInput`]); `None` where
+    /// nothing was read then (other platforms, and events built in tests),
+    /// and the worker reads them from `window_handle` when it gets there.
+    pub window_at_input: Option<WindowAtInput>,
+}
+
+/// The window an event happened in, as it stood when the input came: its
+/// top-level window, which names the action's context, and that window's
+/// rectangle (`None` where it could not be read or read as empty). Read on the
+/// Input_Thread, so a window that closes or moves before a worker gets to the
+/// event does not change what the action says about it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WindowAtInput {
+    pub root: i64,
+    pub rect: Option<WindowRect>,
 }
 
 // ---------------------------------------------------------------------------
@@ -5588,6 +5604,7 @@ pub fn switch_before_event(
         // right-click and a drop are stamped with them (held_keys).
         held: Vec::new(),
         window_title,
+        window_at_input: None,
     }
 }
 
@@ -5918,6 +5935,7 @@ mod tests {
             focus_epoch: 0,
             held: Vec::new(),
             window_title: None,
+            window_at_input: None,
         };
 
         pool.dispatch(key()); // worker 0 takes the typing role and wedges
@@ -6114,6 +6132,7 @@ mod tests {
             focus_epoch: 0,
             held: Vec::new(),
             window_title: None,
+            window_at_input: None,
         }
     }
 
@@ -6549,6 +6568,7 @@ mod tests {
             focus_epoch: 0,
             held: Vec::new(),
             window_title: None,
+            window_at_input: None,
         }
     }
 
@@ -6575,6 +6595,7 @@ mod tests {
             focus_epoch: 0,
             held: Vec::new(),
             window_title: None,
+            window_at_input: None,
         }
     }
 
