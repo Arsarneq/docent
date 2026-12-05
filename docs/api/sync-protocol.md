@@ -642,21 +642,21 @@ conflict, or accepting or declining its review. A kept version is not
 agreement: it is read only as the next two paragraphs state.
 
 A unit here whose pulled version is a kept version, and whose local version
-differs from it, is local work: the server holds a version this client sent, so the change is
-attributed to this side and the push sends its version here (SP-13). This holds also when
-another device put that version back. Kept versions are not read for a unit
-whose review or conflict is stored.
+differs from it, is local work: the server holds a version this client sent, so
+the change is attributed to this side and the push sends its version here
+(SP-13). This holds also when another device put that version back. Kept
+versions are not read for a unit whose review or conflict is stored.
 
-A recording deleted here, of which this client knows a version the server
-held, stays deleted while its project is here, until a pull shows that the
-server no longer holds it; SP-13 states what comes back with a project deleted
-here. The versions it knows are its baseline entry, which a deletion here does
-not clear, and its kept versions. Until then, each cycle compares the pulled
-recording with them. One equal to any of them is a deletion still to propagate,
-any change to it attributed to this side: it is not added back here, and the
-push leaves it out again (SP-13). One equal
-to none of them is a delete-vs-change conflict (SP-11), and so is one equal
-only to a kept version while its review or conflict is stored.
+A recording deleted here, of which this client knows a version the server held,
+stays deleted while its project is here, until a pull shows that the server no
+longer holds it; SP-13 states what comes back with a project deleted here. The
+versions it knows are its baseline entry, which a deletion here does not clear,
+and its kept versions. Until then, each cycle compares the pulled recording with
+them. One equal to any of them is a deletion still to propagate, any change to
+it attributed to this side: it is not added back here, and the push leaves it
+out again (SP-13). One equal to none of them is a delete-vs-change conflict
+(SP-11), and so is one equal only to a kept version while its review or conflict
+is stored.
 
 A version this client sent before it kept the versions it sends is not kept: an
 edit to its unit before a pull brings that version back is a conflict (SP-11),
