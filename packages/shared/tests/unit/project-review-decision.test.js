@@ -220,6 +220,47 @@ describe('accepting a review of a project’s own name and metadata', () => {
 });
 
 describe('declining a review of a project’s own name and metadata', () => {
+  it('leaves every recording, its entry and its own items as they were, and the name here', async () => {
+    const declined = rec('j3', [1, 33]);
+    start(proj([rec('j1', [1]), rec('j2', [1]), rec('j3', [1]), rec('j6', [1])]), (seed) => {
+      recordDismissedIncoming(seed, ref('j3'), digestRecording(declined));
+    });
+    // On the server: the project renamed, R1 changed (a review), R2 changed
+    // while it was changed here too (a conflict), R3 at the declined version,
+    // R6 changed while it is open here.
+    onServer = proj([rec('j1', [1, 31]), rec('j2', [1, 25]), declined, rec('j6', [1, 36])], 'p-n');
+    const out = await cycle(
+      proj([rec('j1', [1]), rec('j2', [1, 24]), rec('j3', [1]), rec('j6', [1])]),
+      ['j6'],
+    );
+    assert.deepEqual(out.result.review.sort(), [ID, ref('j1')].sort());
+    assert.deepEqual(out.result.conflicts, [ref('j2')]);
+    const before = entries();
+    // After the sync: R5 created here.
+    const here = structuredClone(out.local);
+    here.recordings.push(rec('j5', [1]));
+
+    const result = declineReview(store.getState(), [here], ID);
+
+    assert.equal(result.ok, true);
+    const after = result.projects[0];
+    assert.equal(after.name, 'p', 'the name here stays');
+    assert.deepEqual(stepsOf(after, 'j1'), ['u1'], 'R1 under review keeps its version');
+    assert.deepEqual(stepsOf(after, 'j2'), ['u1', 'u24'], 'R2 in conflict keeps its version');
+    assert.deepEqual(stepsOf(after, 'j3'), ['u1'], 'R3 keeps its version');
+    assert.deepEqual(stepsOf(after, 'j6'), ['u1'], 'the open recording keeps its version');
+    assert.ok(recordingOf(after, 'j5'), 'the recording created after the sync stays');
+    const state = store.getState();
+    assert.ok(getItem(state, ref('j1')), "R1's review stays");
+    assert.ok(getItem(state, ref('j2')), "R2's conflict stays");
+    assert.equal(
+      state.dismissedIncoming[ref('j3')],
+      digestRecording(declined),
+      "R3's dismissal stays",
+    );
+    assert.deepEqual(entries(), before, 'every recording entry stays');
+  });
+
   it('is not offered again when only a recording changes on the server', async () => {
     start(proj([rec('f1', [1])]));
     onServer = proj([rec('f1', [1])], 'p-n');
