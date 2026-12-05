@@ -638,9 +638,10 @@ shows the server holding one of them drops those sent before that one. A kept
 version is not agreement: it is read only as the next two paragraphs state.
 
 A recording here with no baseline entry whose pulled version is a kept version
-is local work: only this side moved since this client sent that version, so the
-push sends its version here (SP-13). One whose conflict is stored stays in it
-until the user resolves it (SP-16).
+is local work: the server holds a version this client sent, so the change is
+read as this side's and the push sends its version here (SP-13). This holds
+also when another device put that version back. One whose conflict is stored
+stays in it until the user resolves it (SP-16).
 
 A recording deleted here, of which this client knows a version the server
 held, stays deleted while its project is here, until a pull shows that the

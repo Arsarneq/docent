@@ -1031,7 +1031,8 @@ function baselineUnitCopy(baseline, recording_id) {
  *     propagate, unless its conflict is stored; any other is a
  *     delete-vs-change conflict (SP-11);
  *   - one the classifier reads as diverged is here: a pulled version equal to
- *     a kept one means only this side moved since, so it is local work, unless
+ *     a kept one means the server holds a version this client sent, so it is
+ *     local work, unless
  *     its conflict is stored.
  * Null for every other unit, whose kind stands.
  *
