@@ -849,6 +849,41 @@ impl WindowsCapture {
     }
 }
 
+/// Spawn the bridge thread, which owns the pool during capture: it dispatches
+/// raw events, and on a Flush marker runs the pool-wide commit flush barrier
+/// and reports the rescued-worker set. Returns the sender the Input_Thread
+/// feeds it through and the bridge's join handle, which gives the pool back
+/// for shutdown once the bridge's channel closes.
+fn spawn_bridge(
+    mut pool: WorkerPool,
+) -> (
+    std::sync::mpsc::Sender<BridgeMessage>,
+    JoinHandle<WorkerPool>,
+) {
+    let (raw_tx, raw_rx) = std::sync::mpsc::channel::<BridgeMessage>();
+    let bridge_handle = thread::spawn(move || {
+        while let Ok(message) = raw_rx.recv() {
+            match message {
+                BridgeMessage::Event(event) => pool.dispatch(*event),
+                BridgeMessage::Flush { barrier_id, done } => {
+                    let wedged = pool.flush_all(barrier_id, FLUSH_BARRIER_TIMEOUT);
+                    let _ = done.send(wedged);
+                }
+                BridgeMessage::TypingEnded => pool.end_typing(),
+                BridgeMessage::UnrecordedKey {
+                    layout,
+                    thread,
+                    key_code,
+                    held,
+                } => pool.unrecorded_key(layout, thread, key_code, held),
+            }
+        }
+        // Channel closed (input thread dropped raw_tx) — return pool for shutdown.
+        pool
+    });
+    (raw_tx, bridge_handle)
+}
+
 /// Wait up to `timeout` for `handle` to finish, then join it. Returns `true`
 /// when the thread was joined, `false` when the deadline passed with the
 /// thread still running (the handle is dropped — the thread is abandoned and
@@ -984,35 +1019,12 @@ impl CaptureLayer for WindowsCapture {
         self.pending_directory = Some(Arc::clone(pool.pending_directory()));
         self.action_sender = Some(sender.clone());
 
-        // --- Create bridge channel (Input_Thread → bridge → pool) ---
-        let (raw_tx, raw_rx) = std::sync::mpsc::channel::<BridgeMessage>();
-
         // Shared queue of pending commit-barrier requests (docent#298).
         let flush_requests: FlushQueue = Arc::new(Mutex::new(VecDeque::new()));
         self.flush_requests = Some(Arc::clone(&flush_requests));
 
-        // Spawn bridge thread: dispatches raw events, and on a Flush marker runs
-        // the pool-wide commit flush barrier and reports the rescued-worker set.
-        let bridge_handle = thread::spawn(move || {
-            while let Ok(message) = raw_rx.recv() {
-                match message {
-                    BridgeMessage::Event(event) => pool.dispatch(*event),
-                    BridgeMessage::Flush { barrier_id, done } => {
-                        let wedged = pool.flush_all(barrier_id, FLUSH_BARRIER_TIMEOUT);
-                        let _ = done.send(wedged);
-                    }
-                    BridgeMessage::TypingEnded => pool.end_typing(),
-                    BridgeMessage::UnrecordedKey {
-                        layout,
-                        thread,
-                        key_code,
-                        held,
-                    } => pool.unrecorded_key(layout, thread, key_code, held),
-                }
-            }
-            // Channel closed (input thread dropped raw_tx) — return pool for shutdown.
-            pool
-        });
+        // --- Spawn the bridge (Input_Thread → bridge → pool) ---
+        let (raw_tx, bridge_handle) = spawn_bridge(pool);
         self.bridge_thread = Some(bridge_handle);
 
         // --- Spawn Input_Thread ---
@@ -6780,6 +6792,57 @@ mod tests {
         assert_eq!(report.barrier_id, 0);
         assert_eq!(report.completion, BarrierCompletion::NotRun);
         assert_eq!(report.wedged_workers, 0);
+    }
+
+    // -- stop() with a stalled input thread --------------------------------
+
+    /// Regression (BACKLOG B15, no issue): `stop()` joined the Input_Thread
+    /// with no bound, so an input thread that never exits (its `WM_QUIT` post
+    /// failed, or its pump is wedged) hung `stop()` and the app with it. The
+    /// fault seam is an "input thread" that blocks until the test lets it go
+    /// and holds the bridge's sender meanwhile, as the real one does, behind a
+    /// thread id no live thread owns, so the `WM_QUIT` post fails too. `stop()`
+    /// must return within a bound and tear the bridge and the pool down.
+    #[test]
+    fn regression_noissue_stop_returns_when_the_input_thread_never_exits() {
+        use super::super::CaptureLayer;
+        use std::sync::atomic::Ordering;
+
+        let (action_tx, _action_rx) = std::sync::mpsc::channel::<ActionEvent>();
+        let pool = super::WorkerPool::new(1, action_tx, |_index, _rx, _queue_len, _sender, _p| {
+            std::thread::spawn(|| {})
+        });
+        let (raw_tx, bridge) = super::spawn_bridge(pool);
+
+        let (let_go_tx, let_go_rx) = std::sync::mpsc::channel::<()>();
+        let stalled = std::thread::spawn(move || -> Result<(), CaptureError> {
+            let _bridge_sender = raw_tx;
+            let _ = let_go_rx.recv();
+            Ok(())
+        });
+
+        let mut capture = WindowsCapture::new();
+        capture.active.store(true, Ordering::SeqCst);
+        capture.input_thread_id = Some(DEAD_TID);
+        capture.input_thread = Some(stalled);
+        capture.bridge_thread = Some(bridge);
+
+        let (returned_tx, returned_rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let report = capture.stop();
+            let _ = returned_tx.send((report, capture));
+        });
+
+        let returned = returned_rx.recv_timeout(Duration::from_secs(30));
+        // Let the stalled thread go whatever the outcome, so a red run does
+        // not leave it, the stop thread and the bridge running.
+        drop(let_go_tx);
+        let (report, capture) =
+            returned.expect("stop() must return while the input thread is stalled");
+
+        assert!(report.is_ok(), "stop() reports the barrier, not an error");
+        assert!(!capture.active.load(Ordering::SeqCst));
+        assert!(capture.input_thread.is_none() && capture.bridge_thread.is_none());
     }
 
     // -- start()'s input-thread readiness handshake ------------------------
