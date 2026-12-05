@@ -650,7 +650,9 @@ Key rules (the headline guarantees; the clauses below state further ones):
 - **SP-10.** **Baseline advances only on confirmed agreement or adoption, never on push.** A
   push is not proof of agreement (a concurrent client may overwrite it first), so
   the baseline advances only when a later pull confirms incoming equals local, or
-  when the user adopts a change. On adoption it advances to the **resolved-against
+  when the user adopts a change. In a project that differs elsewhere, a unit with a
+  stored review, conflict or dismissal keeps its entry when a pull finds it equal on
+  both sides. On adoption it advances to the **resolved-against
   incoming version** of the adopted unit — a recording's own baseline entry, its
   siblings' entries untouched, or, for the project's own name and metadata, the
   whole project baseline — so the adopted state is re-validated against the server
