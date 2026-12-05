@@ -10,14 +10,9 @@ import assert from 'node:assert/strict';
 import { readdirSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { formatSize } from '../support/size-budget.js';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
-
-function formatSize(bytes) {
-  if (bytes < 1024) return `${bytes}B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)}KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)}MB`;
-}
 
 describe('Build size: Schema files', () => {
   it('each schema file is under 50KB', () => {
