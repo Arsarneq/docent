@@ -655,7 +655,7 @@ Key rules (the headline guarantees; the clauses below state further ones):
   siblings' entries untouched, or, for the project's own name and metadata, the
   whole project baseline — so the adopted state is re-validated against the server
   (and re-detected as a conflict if another client moved it) on the next cycle.
-  A recording's agreement recorded in a project that has no baseline — an adopted recording, or a brand-new one auto-added (SP-9) — records no agreement on the project's own name and metadata: that unit keeps no baseline. Until a pull finds the whole project equal on both sides or the user adopts a side of the project's own unit, three things follow:
+  A recording's agreement recorded in a project that has no baseline — an adopted recording, a brand-new one auto-added (SP-9), or one a pull finds equal on both sides — records no agreement on the project's own name and metadata: that unit keeps no baseline. Until a pull finds the whole project equal on both sides or the user adopts a side of the project's own unit, three things follow:
   - SP-11's no-baseline case classifies the unit when the two sides differ;
   - equal sides converge without recording agreement on that unit (only whole-project convergence does);
   - a deletion of the project on one side is a delete-vs-change conflict (SP-11): the project counts as changed, and it is in the baseline through its recording's entry.
