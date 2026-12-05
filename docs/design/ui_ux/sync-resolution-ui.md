@@ -18,9 +18,9 @@ Both panels derive and render this UI from the shared [`sync-conflict-ui.js`](..
 
 ## The review view
 
-- Titled "Review incoming change". It shows the incoming version only (a review item stores only that side), summarized as the unit's name plus its active-view step list (for a recording) or recording count (for a project).
+- Titled "Review incoming change". It shows the incoming version only (a review item stores only that side), summarized as the unit's name plus its active-view step list (for a recording), or, for a project's own name and metadata, the incoming name and a line saying that accepting changes the project's name and metadata and each recording keeps its own review or conflict.
 - Controls: **Accept** and **Decline**. The renderer can show an "Applied" status with both controls disabled, but the shipped panels never reach it: accepting clears the stored item and both panels leave the view.
-- What the controls do to the data is protocol territory: accepting adopts the incoming version; declining dismisses exactly that incoming version (§SP-18).
+- What the controls do to the data is protocol territory: accepting adopts the incoming version, for a project its name and metadata alone (§SP-10); declining dismisses exactly that incoming version (§SP-18).
 
 ## The conflict view
 
