@@ -25,7 +25,7 @@ import {
   isDismissedIncoming,
 } from './sync-store.js';
 import { classifyProject } from './conflict-detector.js';
-import { getBaseline, advanceBaseline } from './sync-baseline.js';
+import { getBaseline, advanceBaseline, getRecordingBaselineDigest } from './sync-baseline.js';
 import {
   isContentFastForward,
   incomingDismissalDigest,
@@ -200,9 +200,9 @@ export function buildPayloadForProject(project, schema, assembly = null) {
  *   cycle is one the person declined (sync-protocol SP-18): treated as deferred
  * @param {Set<string>} [cycle.deletedHere] - unitRefs of recordings this client
  *   deleted outside a conflict this cycle: left out, and a reason to write
- * `newHere` names the units with no baseline entry (sync-protocol SP-10) that
- * the payload carries at their version here, open or not: each is a unit key
- * ({@link unitKeyOf}) with the digest of the version sent.
+ * `newHere` names the units the payload carries at their version here, open or
+ * not, at a version other than their baseline entry (sync-protocol SP-10):
+ * each is a unit key ({@link unitKeyOf}) with the digest of the version sent.
  *
  * @returns {{ projectMeta: object, recordings: import('./sync-types.js').RecordingCopy[], writeNeeded: boolean, newHere: {unitKey: string, digest: string}[] }}
  */
@@ -232,8 +232,9 @@ function buildProjectPushAssembly(
     projectMeta = projectMetaSkeleton(pulled);
   } else {
     projectMeta = projectMetaSkeleton(project);
-    if (!hasBaselineEntry(baseline, PROJECT_UNIT_KEY)) {
-      newHere.push({ unitKey: PROJECT_UNIT_KEY, digest: digestProjectMetadata(projectMeta) });
+    const digest = digestProjectMetadata(projectMeta);
+    if (digest !== baselineDigestOf(baseline, PROJECT_UNIT_KEY)) {
+      newHere.push({ unitKey: PROJECT_UNIT_KEY, digest });
     }
   }
   if (digestProjectMetadata(projectMeta) !== digestProjectMetadata(pulled)) {
@@ -241,8 +242,12 @@ function buildProjectPushAssembly(
   }
 
   const recordings = [];
-  const keepRecording = (wire) =>
-    newHere.push({ unitKey: wire.recording_id, digest: digestRecording(wire) });
+  const keepRecording = (wire) => {
+    const digest = digestRecording(wire);
+    if (digest !== baselineDigestOf(baseline, wire.recording_id)) {
+      newHere.push({ unitKey: wire.recording_id, digest });
+    }
+  };
   for (const rec of project.recordings ?? []) {
     const unitRef = `${project_id}:${rec.recording_id}`;
     const agreed = pulled ? findRecordingById(pulled, rec.recording_id) : null;
@@ -267,11 +272,11 @@ function buildProjectPushAssembly(
       // pulled version, no baseline entry and no deferral falls back to its
       // local version.
       wire = recordingProjection(agreed ?? rec);
-      if (!agreed && !hasBaselineEntry(baseline, rec.recording_id)) keepRecording(wire);
+      if (!agreed) keepRecording(wire);
     } else {
       // Clean / changed-local-outgoing / already-converged / auto-applied → local.
       wire = recordingProjection(rec);
-      if (!hasBaselineEntry(baseline, rec.recording_id)) keepRecording(wire);
+      keepRecording(wire);
     }
 
     // A write when it has no equal pulled counterpart.
@@ -923,18 +928,20 @@ function unitKeyOf(recording_id) {
 }
 
 /**
- * Whether a unit holds a baseline entry (sync-protocol SP-10): a recording's
- * entry in its project's agreed state, or, for the project's own unit, an
- * agreed state that carries the project's own fields. A baseline recorded
- * through a recording's agreement alone carries only the project id.
+ * The digest of a unit's baseline entry (sync-protocol SP-10), or null when it
+ * has none: a recording's entry in its project's agreed state, or, for the
+ * project's own unit, an agreed state that carries the project's own fields.
+ * A baseline recorded through a recording's agreement alone carries only the
+ * project id.
  *
  * @param {import('./sync-types.js').BaselineRecord | null} baseline
  * @param {string} unitKey - from {@link unitKeyOf}
- * @returns {boolean}
+ * @returns {string | null}
  */
-function hasBaselineEntry(baseline, unitKey) {
-  if (unitKey === PROJECT_UNIT_KEY) return baseline?.agreedState?.created_at != null;
-  return baselineUnitCopy(baseline, unitKey) != null;
+function baselineDigestOf(baseline, unitKey) {
+  if (unitKey !== PROJECT_UNIT_KEY) return getRecordingBaselineDigest(baseline, unitKey);
+  const agreed = baseline?.agreedState;
+  return agreed?.created_at != null ? digestProjectMetadata(agreed) : null;
 }
 
 /**
@@ -986,7 +993,6 @@ function forgetSettledSentVersions(state, incomingById, wasRead) {
     const baseline = getBaseline(state, project_id);
     const kept = {};
     for (const [unitKey, versions] of Object.entries(byUnit ?? {})) {
-      if (hasBaselineEntry(baseline, unitKey)) continue;
       let heldDigest;
       if (unitKey === PROJECT_UNIT_KEY) {
         if (incoming == null) continue;
@@ -996,6 +1002,7 @@ function forgetSettledSentVersions(state, incomingById, wasRead) {
         if (held == null) continue;
         heldDigest = digestRecording(held);
       }
+      if (heldDigest === baselineDigestOf(baseline, unitKey)) continue;
       const list = asVersionList(versions);
       const at = list.indexOf(heldDigest);
       kept[unitKey] = at > 0 ? list.slice(at) : list;
@@ -1063,33 +1070,35 @@ function baselineUnitCopy(baseline, recording_id) {
 }
 
 /**
- * The kind of a unit with no baseline entry (sync-protocol SP-10) that this
- * client keeps versions of, read against those versions:
- *   - one the classifier reads as diverged is here: a pulled version equal to
- *     a kept one means the server holds a version this client sent, so it is
- *     local work, unless its conflict is stored;
- *   - a recording the classifier reads as brand-new is absent here, so it was
- *     deleted here: a pulled version equal to a kept one is a deletion still
- *     to propagate, unless its conflict is stored; any other is a
- *     delete-vs-change conflict (SP-11).
+ * The kind of a unit this client keeps versions of (sync-protocol SP-10), read
+ * against those versions; a pulled version equal to a kept one means the
+ * server holds a version this client sent, unless the unit's review or
+ * conflict is stored:
+ *   - one the classifier reads as diverged is here, so it is local work;
+ *   - a recording absent here that the classifier reads as brand-new, or as a
+ *     delete-vs-change conflict, was deleted here: it is a deletion still to
+ *     propagate, and with any other pulled version a delete-vs-change
+ *     conflict (SP-11).
  * The project's own unit is read only as diverged: a project deleted here is
  * classified at whole-project grain, where kept versions are not read, so with
- * no baseline it comes back (SP-13) and with a baseline recorded through a
- * recording's agreement it is a delete-vs-change conflict (SP-10).
- * Null for every other unit, whose kind stands.
+ * no baseline it comes back (SP-13) and with a baseline it is a deletion case
+ * (SP-9). Null for every other unit, whose kind stands.
  *
  * @param {import('./sync-types.js').SyncState} state
  * @param {import('./sync-types.js').UnitClassification} classification
  * @returns {import('./sync-types.js').ClassKind | null}
  */
 function kindFromSentVersions(state, classification) {
-  const { kind, project_id, recording_id, unitRef, digestIncoming } = classification;
-  const unitKey = unitKeyOf(recording_id);
-  if (hasBaselineEntry(getBaseline(state, project_id), unitKey)) return null;
-  if (kind !== 'diverged' && (recording_id == null || kind !== 'brand-new')) return null;
-  const versions = sentVersionsOf(state, project_id, unitKey);
+  const { kind, project_id, recording_id, unitRef, digestLocal, digestIncoming } = classification;
+  const deletedHere =
+    recording_id != null &&
+    digestLocal == null &&
+    (kind === 'brand-new' || kind === 'conflict-delete-vs-change');
+  if (kind !== 'diverged' && !deletedHere) return null;
+  const versions = sentVersionsOf(state, project_id, unitKeyOf(recording_id));
   if (versions.length === 0) return null;
-  const sentThere = versions.includes(digestIncoming) && !state.conflicts?.[unitRef];
+  const stored = state.reviews?.[unitRef] || state.conflicts?.[unitRef];
+  const sentThere = versions.includes(digestIncoming) && !stored;
   if (kind === 'diverged') return sentThere ? 'changed-local-outgoing' : null;
   return sentThere ? 'deleted-local-clean' : 'conflict-delete-vs-change';
 }
@@ -1853,11 +1862,11 @@ export async function sync(serverUrl, apiKey, localProjects, schema, validator, 
           recordings: assembly.recordings,
         });
         projectsToPush.push(project);
-        // Keep the version sent, at its version here, of each unit with no
-        // baseline entry (`newHere`), so that before a pull confirms it, an
-        // edit here is read as local work and a recording deleted here is not
-        // read as brand-new (SP-10). Kept before the push: a push whose answer
-        // is lost may still have reached the server.
+        // Keep the version sent of each unit at its version here other than
+        // its baseline entry (`newHere`), so that before a pull confirms it,
+        // an edit here is read as local work and a recording deleted here as
+        // a deletion still to propagate (SP-10). Kept before the push: a push
+        // whose answer is lost may still have reached the server.
         for (const sent of assembly.newHere) keepSentVersion(state, project.project_id, sent);
       }
 

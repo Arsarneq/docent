@@ -309,7 +309,7 @@ describe('a project with no baseline whose pulled own fields this client did not
     assert.equal(nameOnServer(), 'New project', 'the server keeps its name');
   });
 
-  it('is a conflict once a resolution gave it a baseline, even at a version this client sent', async () => {
+  it('is pushed once a resolution gave it a baseline, when another device put back a version this client sent', async () => {
     installEmptyServer();
     const store = makeStore();
     const first = await cycle([structuredClone(PROJECT)], store);
@@ -336,8 +336,8 @@ describe('a project with no baseline whose pulled own fields this client did not
     // The other device puts back the version this client first sent.
     kept.set(PROJECT_ID, sent);
     const next = await cycle(resolved.projects, store);
-    assert.deepEqual(next.result.conflicts, [PROJECT_ID], 'both sides moved from the baseline');
-    assert.equal(nameOnServer(), 'New project', 'the server keeps its name');
+    assert.deepEqual(next.result.conflicts, [], 'the server holds a name this client sent');
+    assert.equal(nameOnServer(), 'Renamed here', 'the push sends its name here');
   });
 
   it('stays a conflict when the stored state is from before project versions were kept', async () => {
