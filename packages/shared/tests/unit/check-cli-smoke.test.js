@@ -199,6 +199,14 @@ describe('check-script CLI smoke (deterministic green paths)', () => {
     assert.match(out, /no tracked entry is a symbolic link/);
   });
 
+  it('check-guide-controls: every name a user guide marks is one the panel carries', () => {
+    const out = runScript('check-guide-controls.js');
+    assert.match(
+      out,
+      /user guide\(s\): \d+ bold name\(s\) and \d+ quoted text\(s\) found in the panel's sources/,
+    );
+  });
+
   it('check-workflow-bounds: every job states a bound it stands above, and every cache step takes a guide row', () => {
     // No env pinned: this check and its import closure (the doc-closure
     // boundary it reads the workflow set through, the path-filter's job reader

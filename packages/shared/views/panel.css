@@ -34,6 +34,7 @@
   --color-danger: light-dark(#d93025, #f28b82);
   --color-recording: light-dark(#c5221f, #f28b82);
   --color-accent-on-soft: light-dark(#1558b0, #8ab4f8);
+  --color-on-accent: light-dark(#fff, #202124);
 }
 
 /* Force light */
@@ -51,6 +52,7 @@
   --color-danger: #d93025;
   --color-recording: #c5221f;
   --color-accent-on-soft: #1558b0;
+  --color-on-accent: #fff;
 }
 
 /* Force dark */
@@ -68,6 +70,7 @@
   --color-danger: #f28b82;
   --color-recording: #f28b82;
   --color-accent-on-soft: #8ab4f8;
+  --color-on-accent: #202124;
 }
 
 /* ── Reset & base ─────────────────────────────────────────────────────────── */
@@ -369,7 +372,7 @@ textarea:focus {
 
 .btn--primary {
   background: var(--color-accent);
-  color: #fff;
+  color: var(--color-on-accent);
 }
 
 .btn--primary:hover:not(:disabled) {
