@@ -31,7 +31,8 @@
  *      choice — advances the affected Unit's baseline entry **per-unit** to the
  *      resolved-against incoming version (removing the entry when that side is a
  *      deletion) and pushes nothing; the adopted state propagates on the next
- *      pull-first cycle.
+ *      pull-first cycle, except a project deleted here, which stays on the
+ *      server (sync-protocol SP-16, SP-13).
  *
  * The shared **fast-forward predicate** ({@link isAppendOnlySuperset}) is also
  * exported here for the orchestrator's Auto-Accept-Updates auto-apply path.
@@ -991,7 +992,8 @@ export function resolveConflict(state, projects, unitRef, resolvedState, options
   }
 
   // Clear the Conflict only now that adoption is guaranteed to succeed.
-  // Resolution pushes nothing; the adopted state propagates on the next cycle.
+  // Resolution pushes nothing; the adopted state propagates on the next cycle,
+  // except a project deleted here, which stays on the server (SP-16, SP-13).
   clearItem(state, unitRef);
 
   return { ok: true, kind: 'conflict', reason: null, item, projects: nextProjects, retained };
