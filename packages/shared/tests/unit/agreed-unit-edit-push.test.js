@@ -472,4 +472,22 @@ describe('an agreed unit after the user decided it', () => {
     assert.ok(after.result.conflicts.includes(RECORDING_REF), 'another device moved it');
     assert.equal(recordingOnServer(), 'First edit', 'the server keeps its version');
   });
+
+  it("a recording-level decision keeps the project's own kept versions", async () => {
+    const { store, projects } = await agreed();
+    const first = await cycle(
+      renamed(recordingRenamed(projects, 'First edit'), 'First name'),
+      store,
+    );
+    changeOnServer((payload) => {
+      payload.recordings[0].name = 'Changed elsewhere';
+    });
+    const offered = await cycle(recordingRenamed(first.projects, 'Recording'), store);
+    assert.deepEqual(offered.result.review, [RECORDING_REF]);
+    const state = store.getState();
+    const declined = declineReview(state, offered.projects, RECORDING_REF);
+    assert.equal(declined.ok, true);
+    assert.equal(state.sentVersions[PROJECT_ID]?.[RECORDING_ID], undefined, 'its own dropped');
+    assert.ok(state.sentVersions[PROJECT_ID]?.project, "the project's own still kept");
+  });
 });
