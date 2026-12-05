@@ -967,13 +967,39 @@ function findRecordingById(project, recording_id) {
 }
 
 /**
+ * Record agreed units of one project in its Sync_Baseline with one write: the
+ * project's own name and metadata when `agreements.meta` is given, otherwise
+ * kept as they are, and each agreed recording spliced into the agreed
+ * project's recordings in order, replacing its entry or appended, the other
+ * agreed recordings preserved. The baseline is per-project and every write
+ * re-digests and deep-clones it, so a reconcile step gathers a project's
+ * agreements and writes them once. When the project has no baseline yet, the
+ * agreed project carries only its `project_id` beside its recordings, so the
+ * project's own name and metadata stay without agreement (sync-protocol SP-10).
+ *
+ * @param {import('./sync-types.js').SyncState} state - mutated in place
+ * @param {string} project_id
+ * @param {{ meta: object|null, recordings: import('./sync-types.js').RecordingCopy[] }} agreements
+ *   - `meta`: a project whose own fields are agreed, or null
+ * @returns {void}
+ */
+function recordAgreements(state, project_id, agreements) {
+  const existing = getBaseline(state, project_id);
+  const recordings = existing?.agreedState?.recordings ? [...existing.agreedState.recordings] : [];
+  for (const recordingCopy of agreements.recordings) {
+    const idx = recordings.findIndex((r) => r && r.recording_id === recordingCopy.recording_id);
+    if (idx >= 0) recordings[idx] = recordingCopy;
+    else recordings.push(recordingCopy);
+  }
+  let meta = { project_id };
+  if (agreements.meta) meta = projectMetaSkeleton(agreements.meta);
+  else if (existing) meta = projectMetaSkeleton(existing.agreedState);
+  advanceBaseline(state, project_id, { ...meta, recordings });
+}
+
+/**
  * Record (or refresh) a single recording in a project's Sync_Baseline as agreed
- * state. The baseline is per-project, so a recording is recorded by
- * splicing it into the agreed project's recordings — preserving the other agreed
- * recordings — and re-advancing the baseline (which re-digests and deep-clones).
- * When the project has no baseline yet, the agreed project carries only its
- * `project_id`, so the project's own name and metadata stay without agreement
- * (sync-protocol SP-10).
+ * state ({@link recordAgreements} with that recording alone).
  *
  * @param {import('./sync-types.js').SyncState} state - mutated in place
  * @param {string} project_id
@@ -981,13 +1007,7 @@ function findRecordingById(project, recording_id) {
  * @returns {void}
  */
 function recordRecordingInBaseline(state, project_id, recordingCopy) {
-  const existing = getBaseline(state, project_id);
-  const recordings = existing?.agreedState?.recordings ? [...existing.agreedState.recordings] : [];
-  const idx = recordings.findIndex((r) => r && r.recording_id === recordingCopy.recording_id);
-  if (idx >= 0) recordings[idx] = recordingCopy;
-  else recordings.push(recordingCopy);
-  const meta = existing ? projectMetaSkeleton(existing.agreedState) : { project_id };
-  advanceBaseline(state, project_id, { ...meta, recordings });
+  recordAgreements(state, project_id, { meta: null, recordings: [recordingCopy] });
 }
 
 /**
@@ -1002,25 +1022,6 @@ function recordRecordingInBaseline(state, project_id, recordingCopy) {
  */
 function awaitsDecision(state, unitRef) {
   return Boolean(state.reviews?.[unitRef] || state.conflicts?.[unitRef]);
-}
-
-/**
- * Record the project's own name and metadata in its Sync_Baseline as agreed
- * state, every agreed recording kept as it is (sync-protocol SP-10). Called
- * only for a project whose baseline already holds an agreement on those
- * fields.
- *
- * @param {import('./sync-types.js').SyncState} state - mutated in place
- * @param {string} project_id
- * @param {object} agreedProject - a project whose own fields are agreed
- * @returns {void}
- */
-function recordProjectMetaInBaseline(state, project_id, agreedProject) {
-  const existing = getBaseline(state, project_id);
-  advanceBaseline(state, project_id, {
-    ...projectMetaSkeleton(agreedProject),
-    recordings: existing?.agreedState?.recordings ?? [],
-  });
 }
 
 /**
@@ -1236,6 +1237,20 @@ function kindFromSentVersions(state, classification) {
   if (here) return sentThere ? 'changed-local-outgoing' : null;
   return sentThere ? 'deleted-local-clean' : 'conflict-delete-vs-change';
 }
+
+/**
+ * The kinds whose reconcile outcome neither reads nor writes the project's
+ * Sync_Baseline (an agreement on a unit of a project that differs elsewhere is
+ * gathered, not written, under `already-converged`). Agreements gathered so far
+ * are written before any other kind is reconciled.
+ */
+const LEAVES_BASELINE_ALONE = new Set([
+  'already-converged',
+  'changed-local-outgoing',
+  'locked-skipped',
+  'diverged',
+  'conflict-delete-vs-change',
+]);
 
 /**
  * Run the Conflict_Detector over every Unit and apply ONLY the AUTOMATIC
@@ -1469,9 +1484,21 @@ function applyAutomaticOutcomes(
 
     const classifications = classifyProject(local, incoming, baseline, lockedRecordingIds);
 
+    // Units this project agrees on in a project that differs elsewhere,
+    // written with one baseline write (recordAgreements). They are written
+    // before any outcome that reads or writes the baseline, so each lands in
+    // the order the per-unit writes would give.
+    let agreements = null;
+    const writeAgreements = () => {
+      if (agreements) recordAgreements(state, project_id, agreements);
+      agreements = null;
+    };
+    const agreed = () => (agreements ??= { meta: null, recordings: [] });
+
     for (const classification of classifications) {
       const { recording_id, unitRef } = classification;
       const kind = kindFromSentVersions(state, classification) ?? classification.kind;
+      if (!LEAVES_BASELINE_ALONE.has(kind)) writeAgreements();
 
       switch (kind) {
         case 'already-converged': {
@@ -1494,7 +1521,7 @@ function applyAutomaticOutcomes(
             // project that differs elsewhere: record the agreement on that unit
             // alone, every recording's entry untouched (SP-10). Its kept
             // versions settle below, against this entry.
-            recordProjectMetaInBaseline(state, project_id, incoming);
+            agreed().meta = incoming;
           } else {
             // One recording equal on both sides in a project that differs
             // elsewhere: record the agreement on that recording alone, its
@@ -1502,7 +1529,7 @@ function applyAutomaticOutcomes(
             // below, against this entry.
             const agreedRecording = findRecordingById(incoming, recording_id);
             if (agreedRecording) {
-              recordRecordingInBaseline(state, project_id, recordingProjection(agreedRecording));
+              agreed().recordings.push(recordingProjection(agreedRecording));
             }
           }
           break;
@@ -1731,6 +1758,8 @@ function applyAutomaticOutcomes(
           break;
       }
     }
+
+    writeAgreements();
 
     // A project this cycle classifies as absent on the server (a project-level
     // outcome with nothing incoming) is not pushed by this cycle (SP-13). One

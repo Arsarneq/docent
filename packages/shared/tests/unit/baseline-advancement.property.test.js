@@ -1289,6 +1289,40 @@ describe('a recording equal on both sides while another unit of its project diff
     assert.equal(entry(store, R2), digestRecording(sib0));
   });
 
+  it('records every agreement in one project in the order each outcome lands, beside the other outcomes', async () => {
+    const id = (n) => `018f0000-0000-7000-8000-0000000009${n}`;
+    const rec = (n, steps) => recOf(id(n), `m${n}`, steps.map(s));
+    const [A0, A1] = [rec('b1', [1]), rec('b1', [1, 2])];
+    const [B0, B1] = [rec('b2', [1]), rec('b2', [1, 3])];
+    const [C0, C1, C2] = [rec('b3', [1]), rec('b3', [1, 4]), rec('b3', [1, 5])];
+    const D0 = rec('b4', [1]);
+    const [E0, E1] = [rec('b5', [1]), rec('b5', [1, 6])];
+    const F1 = rec('b6', [1, 7]);
+    const N1 = rec('b7', [1]);
+    const X1 = rec('b8', [1, 8]);
+    const seed = createEmptySyncState();
+    advanceBaseline(seed, ID, projOf(ID, [A0, B0, C0, D0, E0]), FIXED_NOW);
+    setSettings(seed, { autoAcceptUpdates: true });
+    const store = makeStore(seed);
+
+    // The project's own fields, A, B and F agree; C diverges; E is a
+    // fast-forward applied; X is new on the server; D is gone on both sides;
+    // N is new here.
+    await cycle(
+      store,
+      projOf(ID, [A1, B1, N1, C1, E0, F1], '-new'),
+      projOf(ID, [A1, X1, B1, C2, E1, F1], '-new'),
+    );
+
+    const expected = { ...projOf(ID, [A1, B1, C0, E1, F1, X1], '-new') };
+    const baseline = getBaseline(store.getState(), ID);
+    assert.deepEqual(
+      baseline.agreedState.recordings.map((r) => r.recording_id),
+      expected.recordings.map((r) => r.recording_id),
+    );
+    assert.equal(baseline.digest, digestProject(expected));
+  });
+
   it('leaves the entry of a locked recording as it was, also one holding actions not yet committed', async () => {
     const locked = agreedThenEdited();
     await cycle(locked, projOf(ID, [v1, sib0]), projOf(ID, [v1, sib1]), [R]);
