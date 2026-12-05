@@ -1456,7 +1456,7 @@
       "doc": "docs/api/dispatch.md",
       "clause": "DI-12",
       "tag": "check-exists",
-      "check-ref": "The seam contract — lazy fetch default, bound-transport routing, reset, non-function fallback — is pinned by packages/shared/tests/unit/http-transport.test.js (npm run test:shared); the desktop binding is exercised end-to-end by the integration suites driving the real adapter against a mocked sync_http_request command (packages/desktop/tests/integration/panel-dispatch-sync.spec.js; npm run test:integration)."
+      "check-ref": "The seam contract — lazy fetch default, bound-transport routing, reset, non-function fallback — is pinned by packages/shared/tests/unit/http-transport.test.js (npm run test:shared); the desktop binding is exercised end-to-end by the integration suites driving the real adapter against a mocked sync_http_request command (packages/desktop/tests/integration/panel-dispatch-sync.spec.js; npm run test:integration); a request the desktop transport cannot send rejecting with an Error that gives the native reason is pinned by packages/desktop/tests/unit/adapter-tauri.test.js (npm run test:desktop)."
     },
     {
       "doc": "docs/api/dispatch.md",
