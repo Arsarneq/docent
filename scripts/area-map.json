@@ -402,7 +402,7 @@
       "governed-by": ["docs/architecture/system/shared-core.md"]
     },
     {
-      "path": "packages/shared/tests/unit/{session,import-project,validate-import,schema-split,classify-schema-change,field-sensitivity,generated-validators,uuid-v7,regression}.test.js",
+      "path": "packages/shared/tests/unit/{session,import-acceptance,import-project,validate-import,schema-split,classify-schema-change,field-sensitivity,generated-validators,uuid-v7,regression}.test.js",
       "reason": "Format-subject unit suites — they exercise the shared format modules and schema tooling, and the regression suite pins the session model's own history behaviour; their contract is the format area's doctrine as a unit, not the sync protocol their tree-mates ride, and the unit-suite orientation lists them.",
       "governed-by": ["area:format", "docs/test/unit.md"]
     },
@@ -847,6 +847,11 @@
       "path": "packages/shared/tests/fixtures/sufficiency-baseline.json",
       "reason": "The sufficiency baseline — the recorded result of the static predicates over the frozen fixtures and the corpus truth files. It owes the fixture area's whole doc set as a unit: the sufficiency-lint doc owns its both-direction locking and its regeneration rule, and the backward-compat doc names it among this directory's residents, states how its plain .json suffix keeps it out of both discovery sweeps, and carries the command that regenerates it.",
       "governed-by": ["area:test-infra/fixtures"]
+    },
+    {
+      "path": "packages/shared/tests/fixtures/platform-at-version.js",
+      "reason": "The version-setting schema helper — it sets a composed platform schema's version and the stamp const the format doc defines, compiling a validator as the validator build does, so stamp-rule tests can stand a client between lower and higher versions; the format doc that states the stamp rule governs it, and the backward-compat doc enumerates it among this directory's residents.",
+      "governed-by": ["docs/technical/session-format.md", "docs/test/backward-compat.md"]
     },
     {
       "path": "packages/shared/tests/fixtures/stub-schema.js",

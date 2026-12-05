@@ -242,7 +242,7 @@ function buildPayload(project, stamp = LOCAL_STAMP) {
 function incompatibleStamp(mismatchKind) {
   return mismatchKind === 'platform'
     ? { platform: 'other-platform', schema_version: LOCAL_STAMP.schema_version }
-    : { platform: LOCAL_STAMP.platform, schema_version: '9.9.9-other' };
+    : { platform: LOCAL_STAMP.platform, schema_version: '9.9.9' };
 }
 
 /** JSON-normalize a recording spec into the allowlisted shape (plain objects). */
@@ -360,7 +360,7 @@ const arbProjectSpec = fc.record({
   project_id: fc.uuid({ version: 7 }),
   role: arbRole,
   pushOk: fc.boolean(),
-  mismatchKind: fc.constantFrom('platform', 'version'),
+  mismatchKind: fc.constantFrom('platform', 'higher'),
   created_at: arbIso,
   recordings: arbRecordings,
 });

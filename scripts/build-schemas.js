@@ -62,6 +62,7 @@
 import { readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { isSchemaVersion } from '../packages/shared/lib/format-stamp.js';
 
 // NOTE: prettier is imported lazily inside format() (the only place it is used),
 // NOT at module top level. Composition (composePlatform/compose) is pure and
@@ -188,6 +189,13 @@ export function compose(layers) {
       };
     }
     if (meta.version !== undefined) {
+      // The stamp rule reads the client's own version in its version form
+      // (session-format SF-13), so a leaf version outside it is refused here.
+      if (!isSchemaVersion(meta.version)) {
+        throw new Error(
+          `Leaf version ${JSON.stringify(meta.version)} is not MAJOR.MINOR.PATCH (session-format SF-13's version form)`,
+        );
+      }
       mergedDefs.docent_format.properties.schema_version = {
         ...mergedDefs.docent_format.properties.schema_version,
         const: meta.version,
@@ -289,8 +297,9 @@ export function actionTypes(schema) {
  *
  * GUARDRAIL: for in-memory test/lint harness use only — the published schemas
  * (schemas/dist/), the source layers, and the generated import/sync
- * validators keep the `const` intact; strict import-time version-gating is
- * intentional and untouched. The `platform` const is deliberately kept (a
+ * validators keep the `const` intact; import and the sync pull judge the
+ * stamp's version by the stamp rule (session-format SF-13), never by this
+ * relaxation. The `platform` const is deliberately kept (a
  * desktop file must never validate as extension).
  *
  * The single relaxation chokepoint for the repository's verification

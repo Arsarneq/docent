@@ -61,7 +61,7 @@ import { STUB_SCHEMA } from '../fixtures/stub-schema.js';
 
 // The stamp this client expects — derived from the same schema sync() uses, so
 // "compatible" / "incompatible" can never drift from the real check.
-const LOCAL_STAMP = stampFromSchema(STUB_SCHEMA); // { platform: 'stub', schema_version: '0.0.0-stub' }
+const LOCAL_STAMP = stampFromSchema(STUB_SCHEMA); // { platform: 'stub', schema_version: '0.0.0' }
 
 const FIXED_CREATED_AT = '2026-01-01T00:00:00.000Z';
 
@@ -164,7 +164,7 @@ function buildPayload(project_id, name, stamp) {
 function incompatibleStamp(mismatchKind) {
   return mismatchKind === 'platform'
     ? { platform: 'other-platform', schema_version: LOCAL_STAMP.schema_version }
-    : { platform: LOCAL_STAMP.platform, schema_version: '9.9.9-other' };
+    : { platform: LOCAL_STAMP.platform, schema_version: '9.9.9' };
 }
 
 // ─── generators ──────────────────────────────────────────────────────────────
@@ -175,7 +175,7 @@ const arbCategory = fc.constantFrom('valid', 'stamp-incompatible', 'schema-inval
 const arbProjectSpec = fc.record({
   project_id: fc.uuid({ version: 7 }),
   category: arbCategory,
-  mismatchKind: fc.constantFrom('platform', 'version'),
+  mismatchKind: fc.constantFrom('platform', 'higher'),
 });
 
 /** A manifest of 1..8 projects with unique ids and a mix of categories. */
@@ -396,7 +396,7 @@ describe('Existing safeguards compose without becoming conflicts', () => {
         ID,
         {
           category: 'stamp-incompatible',
-          payload: buildPayload(ID, 'only', incompatibleStamp('version')),
+          payload: buildPayload(ID, 'only', incompatibleStamp('higher')),
         },
       ],
     ]);

@@ -352,7 +352,11 @@
       "doc": "docs/technical/session-format.md",
       "clause": "SF-7",
       "tag": "check-exists",
-      "check-ref": "Composition and validator tests derive stamps via stampFromSchema(composePlatform(...)) and pin the const behaviour; every harness relaxation goes through the single clone-only chokepoint relaxVersionStamp (scripts/build-schemas.js), which the backward-compat suite exercises (packages/shared/tests/unit/backward-compat.test.js; run via npm run test:shared); its harness-locality and clone-only behaviour are asserted by no case and stay review-held."
+      "check-ref": "Composition and validator tests derive stamps via stampFromSchema(composePlatform(...)) and pin the const behaviour; every harness relaxation goes through the single clone-only chokepoint relaxVersionStamp (scripts/build-schemas.js), which the backward-compat suite exercises (packages/shared/tests/unit/backward-compat.test.js; run via npm run test:shared); its harness-locality and clone-only behaviour are asserted by no case and stay review-held. That every export and every sync push carries the sending client's own stamp, whatever version the content was imported or pulled at, is pinned for export by the import-then-export case in packages/shared/tests/unit/import-acceptance.test.js and for push by the lower same-major push case in packages/shared/tests/unit/sync-client.test.js, both named in this row's test-cases (npm run test:shared).",
+      "test-cases": [
+        "exports an imported lower same-major file under the client's own stamp (session-format SF-7)",
+        "pushes a local edit of a lower same-major project under the client's own stamp, and leaves an unchanged one on the server as it was"
+      ]
     },
     {
       "doc": "docs/technical/session-format.md",
@@ -388,7 +392,7 @@
       "doc": "docs/technical/session-format.md",
       "clause": "SF-13",
       "tag": "checkable",
-      "check-ref": "Intended: a test pinning the unavailable-validator degradation (logged, unvalidated import) and the validate-before-persist ordering (not built). Existing coverage: the bounds, bounds-before-validation order, and validator delegation are pinned by packages/shared/tests/unit/validate-import.test.js; the stamp const gate by the composed-schema tests (packages/shared/tests/unit/schema-composition.test.js); the sync-pull half's known-field-projection scope by the regression_429_ cases named in this row's test-cases, in packages/shared/tests/unit/sync-client.test.js; all run via npm run test:shared.",
+      "check-ref": "Each row of the stamp rule's outcome table, the version form and each refusal's reason are pinned by packages/shared/tests/unit/stamp-compatibility.test.js; the same rows on import with each platform's real schema, and a lower same-major file the schema refuses with the validation errors as its reason, by packages/shared/tests/unit/import-acceptance.test.js; a leaf version outside the form refused at composition by packages/shared/tests/unit/schema-composition.test.js; the headline the panels show over the reasons by the importFailureMessage case, the validator seeing the client's own version only for a stamp the rule passes, the bounds measured on the file as given, and the two declared exceptions by the checkImportFile and validatePayload cases in packages/shared/tests/unit/validate-import.test.js; the sync-pull half's known-field-projection scope by the regression_429_ cases named in this row's test-cases, in packages/shared/tests/unit/sync-client.test.js; all run via npm run test:shared. Intended: a test that each panel runs checkImportFile before it persists (not built; both panels call it, held by review).",
       "test-cases": [
         "rejects a payload over maxBytes before validating",
         "accepts a payload within maxBytes",
@@ -396,11 +400,26 @@
         "accepts a payload within maxDepth",
         "returns valid when the validator passes",
         "returns the validator errors, formatted, when it fails",
-        "composer pins docent_format platform + schema_version consts per platform",
         "regression_429_bounds_measure_the_projection_on_pull",
         "regression_429_unknown_field_with_stamp_mismatch_still_skipped",
         "regression_429_unknown_field_with_invalid_known_field_still_skipped",
-        "regression_429_absent_known_field_stays_absent_through_the_projection"
+        "regression_429_absent_known_field_stays_absent_through_the_projection",
+        "passes a lower minor of the same major",
+        "refuses a higher patch of the same major and minor, with an update reason",
+        "refuses a higher major",
+        "refuses a lower major, naming the major to open it in",
+        "refuses another platform before judging the version",
+        "refuses a non-string schema_version, a number included",
+        "measures the size bound on the payload as given, not on the re-stamped value",
+        "refuses a lower same-major file that fails validation with the validation errors, not a stamp reason",
+        "still runs the stamp rule when the validator is unavailable, and says the rest was skipped",
+        "validates the file as it stands when the client's own stamp cannot be read off its schema",
+        "refuses a lower same-major file the schema refuses, with the validation errors as the reason",
+        "names another platform even when its version is not of the form",
+        "refuses to compose a leaf whose version is not of the form",
+        "treats a client's own version not of the form as an unreadable own stamp",
+        "refuses a file that is not an object as no Docent export",
+        "puts the reasons under one headline, the first five only"
       ]
     },
     {
@@ -1077,7 +1096,12 @@
       "doc": "docs/api/sync-protocol.md",
       "clause": "SP-8",
       "tag": "check-exists",
-      "check-ref": "The stamp gate (skip-and-report, never a conflict, per-project) is pinned by packages/shared/tests/unit/stamp-compatibility.test.js; pulled-payload schema validation (invalid is an error, never a conflict, per-project) by packages/shared/tests/unit/safeguard-composition.property.test.js; that what the validator is handed is the payload's known-field projection, carrying each known field through as sent, by the pull-side regression_429_ cases in packages/shared/tests/unit/sync-client.test.js; that a project the pull does not accept, or one absent from a manifest that does not name every project (an entry the pull skips for its id included), is not read as deleted nor classified, with its whole sync state untouched, by packages/shared/tests/unit/failed-pull-not-a-deletion.test.js (npm run test:shared)."
+      "check-ref": "The stamp rule on the pull, one project per row of session-format SF-13's outcome table on each platform's real schema, each refused project skipped as a mismatch and left unread with no other member, and a higher one neither pushed, deleted nor classified, by the stamp-rule cases in packages/shared/tests/unit/sync-client.test.js named in this row's test-cases; the reasons by packages/shared/tests/unit/stamp-compatibility.test.js; pulled-payload schema validation (invalid is an error, never a conflict, per-project) by packages/shared/tests/unit/safeguard-composition.property.test.js; that what the validator is handed is the payload's known-field projection, carrying each known field through as sent, by the pull-side regression_429_ cases in packages/shared/tests/unit/sync-client.test.js; that a project the pull does not accept, or one absent from a manifest that does not name every project (an entry the pull skips for its id included), is not read as deleted nor classified, with its whole sync state untouched, by packages/shared/tests/unit/failed-pull-not-a-deletion.test.js (npm run test:shared).",
+      "test-cases": [
+        "accepts the same and a lower same-major version; skips every other row as a mismatch, the schema-refused file as an error",
+        "keeps exactly the refused projects unread, and adds no other member",
+        "neither pushes, deletes nor classifies a project the server holds at a higher version, edited here"
+      ]
     },
     {
       "doc": "docs/api/sync-protocol.md",

@@ -534,15 +534,15 @@ exclude, they do not merely warn):
 2. For each entry, the client fetches `GET /projects/<project_id>` to retrieve the
    full payload.
 3. **SP-8.** Each pulled payload is checked before it is accepted:
-   - **Stamp compatibility** — the payload's `docent_format` MUST match the
-     pulling client's platform and schema version. A project whose stamp does
-     not match — another platform, another schema version, or no stamp at all —
-     is **skipped and reported to the user** (not merged), with the reason
-     (update the client or pin the producing version). A stamp-incompatible
-     project is never turned into a conflict.
+   - **Stamp compatibility** — the payload's `docent_format` MUST pass the
+     stamp rule of [session-format §SF-13](../technical/session-format.md#import-acceptance).
+     A project whose stamp fails it is **skipped and reported to the user**
+     (not merged), with the rule's reason, and is never turned into a
+     conflict.
    - **Schema validation** — the payload's known-field projection
      ([SP-5](#full_project_payload)) MUST validate against the client's platform
-     schema. A payload whose projection fails that check is skipped and reported
+     schema in every part but the stamp's version, which the stamp rule has
+     judged. A payload whose projection fails that check is skipped and reported
      as an error (never as a conflict).
    - Each check, like each project's own read, is per-project. A project the
      manifest lists but the pull does not accept, for any reason short of a
@@ -917,7 +917,9 @@ include, for example:
   and reconciled (no authored work is lost).
 
 Push reads only committed `recording.steps`; uncommitted captured actions live
-in a separate store and never enter the payload.
+in a separate store and never enter the payload. A pushed payload carries the
+pushing client's own stamp
+([session-format §SF-7](../technical/session-format.md#format-stamp)).
 
 A project [SP-8](#pull-phase) leaves unclassified in a cycle is not pushed in
 that cycle.
