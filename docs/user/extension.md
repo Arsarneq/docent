@@ -151,7 +151,7 @@ A sync pulls the server's projects, reconciles them with yours, and pushes your 
 
 Deleting a project removes it from this device only: a sync cannot delete a project on the server, so the server keeps it, and a later sync adds it back here with the recordings the server holds.
 
-- To take a project's recordings off the server, delete the recordings and sync before you delete the project. Once that sync's push has succeeded, the project comes back empty.
+- To take a project's recordings off the server, delete the recordings and sync. If the sync shows a conflict on one of them, keep its deleted side and sync again. Then sync once more, and only then delete the project; each of these syncs must end without an error. A later sync brings the project back empty.
 - To remove a project from every device, remove it on the sync server itself, which Docent cannot do. How you do that depends on the server. After that, each device offers the deletion as a [review](#resolve-a-review), unless **Auto-accept deletions** is on; a device where the project was changed shows a [conflict](#resolve-a-conflict) instead.
 
 When any sync ends, manual or automatic, you stay where you are and the view is refreshed. If it removed the project or recording you had open, capture stops, you are taken to the nearest list that is still there, and you are told what was removed. A review or conflict you had open is shown again as the sync left it, or closed with a message when nothing is left to resolve.

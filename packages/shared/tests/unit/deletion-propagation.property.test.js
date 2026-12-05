@@ -807,6 +807,47 @@ describe('A sync re-adds no deletion it sees and silently applies none', () => {
     );
   });
 
+  it('a project whose recordings were deleted and synced before it was deleted comes back empty', async () => {
+    const ID = '018f0000-0000-7000-8000-000000000017';
+    const KEPT_THERE = '018f0000-0000-7000-8000-0000000000c8';
+    const CHANGED_THERE = '018f0000-0000-7000-8000-0000000000c9';
+    const project = projectWithRecordings(ID, 'Purged', [KEPT_THERE, CHANGED_THERE]);
+    const seed = createEmptySyncState();
+    advanceBaseline(seed, ID, projectProjection(project));
+    const changedThere = structuredClone(project);
+    changedThere.recordings[1].name = 'Renamed There';
+    const payloadById = new Map([[ID, buildPayload(changedThere)]]);
+    installMockFetch([{ project_id: ID, name: 'Purged' }], payloadById);
+    const store = makeStore(seed);
+    const run = (projects) =>
+      sync('https://srv.test', null, projects, STUB_SCHEMA, passValidator, store, makeLiveState());
+
+    // Delete the recordings and sync: the one changed there is a conflict.
+    const first = await run([{ ...structuredClone(project), recordings: [] }]);
+    assert.deepEqual(first.result.conflicts, [`${ID}:${CHANGED_THERE}`]);
+    // Keep its deleted side and sync again, then sync once more.
+    const resolved = resolveConflict(
+      store.getState(),
+      first.projects,
+      first.result.conflicts[0],
+      DELETE_RESOLUTION,
+    );
+    const second = await run(resolved.projects);
+    const third = await run(second.projects);
+    assert.deepEqual(payloadById.get(ID).recordings, [], 'the server holds none of them');
+    assert.deepEqual(third.result.conflicts, []);
+
+    // Delete the project: a later sync brings it back empty.
+    const fourth = await run([]);
+    const fifth = await run(fourth.projects);
+    assert.deepEqual(
+      fifth.projects.map((p) => [p.project_id, p.recordings.length]),
+      [[ID, 0]],
+      'it comes back with no recordings',
+    );
+    assert.deepEqual(fifth.result.conflicts, [], 'with no conflict');
+  });
+
   it('a project the server deleted stays removed when this side keeps the deletion side of its conflict', async () => {
     const ID = '018f0000-0000-7000-8000-000000000016';
     const project = projectWithRecordings(ID, 'Base', ['018f0000-0000-7000-8000-0000000000c7']);
