@@ -569,7 +569,7 @@
         },
         "name": {
           "type": ["string", "null"],
-          "description": "Element name or accessible name. Null when absent."
+          "description": "Element name or accessible name. Null when absent, and where the session-format document states that the platform withholds it."
         },
         "role": {
           "type": ["string", "null"],
@@ -625,7 +625,7 @@
         },
         "redacted": {
           "type": "boolean",
-          "description": "True when the element is sensitive: a password field, an element whose autocomplete value carries a payment, password or one-time-code token, or an element whose name or id matches the shared financial, tax-id, SSN, password-name or secret pattern, or names a card's number, security code or expiry, or a one-time code. Its text is then null, and the action's value, where it has one, is masked. Absent otherwise."
+          "description": "True when the element is sensitive: a password field, an element whose autocomplete value carries a payment, password or one-time-code token, or an element whose name or id matches the shared financial, tax-id, SSN, password-name or secret pattern, or names a card's number, security code or expiry, or a one-time code. Its text is then null, and the action's value, where it has one, is masked; the session-format document states what else a platform leaves out of it. Absent otherwise."
         },
         "locators": {
           "type": "array",

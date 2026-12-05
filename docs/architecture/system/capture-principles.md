@@ -208,7 +208,7 @@ elements its own descriptions reveal. ECP-9 and DCP-11 state each platform's
 inputs and password signal, and what a key typed into a sensitive field is
 recorded as.
 
-Text the application shows ([Session Format: Shown text](../../technical/session-format.md#shown-text)) is recorded as shown, even where it repeats a value typed into a masked field. The one exception is what the masking above covers on a sensitive element: beyond the signals that make one sensitive nothing open to the capture layer marks shown text as a secret, and masking by what a text says would mask text that is no secret (CP-12).
+Text the application shows ([Session Format: Shown text](../../technical/session-format.md#shown-text)) is recorded as shown, even where it repeats a value typed into a masked field. Exactly two exceptions hold: what the masking above covers on a sensitive element, and entered text, which element text and locators never hold ([Session Format: Entered text](../../technical/session-format.md#entered-text)). Beyond the signals that make an element sensitive nothing open to the capture layer marks shown text as a secret, and masking by what a text says would mask text that is no secret (CP-12).
 
 **CP-12.** Detection MUST be conservative — over-masking a legitimate field
 would degrade the captured workflow — so only strong signals trigger masking.

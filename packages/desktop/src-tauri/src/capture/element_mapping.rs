@@ -11,7 +11,8 @@
 //
 // Governance declared in scripts/area-map.json (see its declared-governance entry): the element descriptions and locator candidates mapped here are .docent.json fields; the per-platform schemas are authoritative for field semantics.
 
-use super::{ElementDescription, LocatorEntry, LocatorMatch};
+use super::{ElementDescription, LocatorEntry, LocatorMatch, NameFreePath, UnsettledNames};
+use std::time::{Duration, Instant};
 
 // ---------------------------------------------------------------------------
 // Locator measurement results (filled by the platform, consumed here)
@@ -115,8 +116,9 @@ pub const MAX_TREE_PATH_ANCESTORS: usize = 20;
 /// One node of the accessibility tree, as the tree-path walk reads it. Each
 /// read is total: a failure reads as empty (or handle 0, or no parent).
 pub trait TreePathNode: Sized {
-    /// The node's path segment: `Tag:Name`, or `Tag` when the name is empty.
-    fn segment(&self) -> String;
+    /// The node as the chain records it: its control-type tag, its name, its
+    /// identity and what its provider reports of its editability.
+    fn chain_node(&self) -> ChainNode;
     /// The node's native window handle, `0` when it has none.
     fn native_handle(&self) -> i64;
     /// The language the node declares, empty when none.
@@ -128,8 +130,8 @@ pub trait TreePathNode: Sized {
 /// What the tree-path walk read above an element.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TreePathWalk {
-    /// The segments from the topmost node read down to the element.
-    pub path: Vec<String>,
+    /// The nodes from the topmost one read down to the element.
+    pub path: Vec<ChainNode>,
     /// Index into `path` of the top-level window's node, when the walk
     /// reached it.
     pub window_root_offset: Option<usize>,
@@ -145,13 +147,15 @@ pub struct TreePathWalk {
 /// Walks from `element` up through at most [`MAX_TREE_PATH_ANCESTORS`]
 /// ancestors. `top_level_of(handle)` gives the top-level window of a native
 /// handle; the first node whose handle is that window is the window root.
-/// Once the root is found, nodes above it are not asked for a language: the
-/// desktop is not part of the application.
+/// Once the root is found, the walk does not ask a node above it for its
+/// language and uses none of theirs: the desktop is not part of the
+/// application. (A node type that reads its facts when it is made, as the
+/// Windows one does, has read the culture of such a node already.)
 pub fn walk_tree_path<N: TreePathNode>(
     element: &N,
     mut top_level_of: impl FnMut(i64) -> i64,
 ) -> TreePathWalk {
-    let mut path = vec![element.segment()];
+    let mut path = vec![element.chain_node()];
     let mut root_pre_index: Option<usize> = None;
     let mut root_handle: i64 = 0;
     let mut is_root = |node: &N| -> bool {
@@ -177,7 +181,7 @@ pub fn walk_tree_path<N: TreePathNode>(
             Some(node) => node.parent(),
         };
         let Some(node) = parent else { break };
-        path.push(node.segment());
+        path.push(node.chain_node());
         let within_window = root_pre_index.is_none();
         if is_root(&node) && root_pre_index.is_none() {
             root_pre_index = Some(path.len() - 1);
@@ -209,7 +213,7 @@ pub fn walk_tree_path<N: TreePathNode>(
 /// `None` = the candidate was not measured at all (query failed, zero-length
 /// result, or the describing path deliberately skips measurement — e.g. the
 /// input-hook pre-capture path, which must stay fast).
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct LocatorMeasurements {
     pub automation_id: Option<MeasuredPair>,
     pub role_name: Option<MeasuredPair>,
@@ -243,6 +247,786 @@ fn stats_of(measurement: Option<MeasuredPair>) -> LocatorMatch {
 }
 
 // ---------------------------------------------------------------------------
+// Editable regions and the names beside them
+// ---------------------------------------------------------------------------
+
+/// One node on the path to an element, as its provider reports it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChainNode {
+    /// Human-readable control-type tag (e.g. `"Button"`, `"Edit"`).
+    pub tag: String,
+    /// The accessible name. May be empty.
+    pub name: String,
+    /// Whether the provider reports the node editable as a whole
+    /// ([`Editability::Editable`]): what is below it sits inside an editable
+    /// node.
+    pub editable: bool,
+    /// Whether the provider reports that part of the node is editable
+    /// ([`Editability::HoldsRegion`]): the node holds an editable region, and
+    /// what is below it need not sit inside one.
+    pub holds_editable: bool,
+    /// The provider's identity of the node while it lives (Windows UIA
+    /// RuntimeId). Empty when it reports none.
+    pub runtime_id: Vec<i32>,
+    /// The value of an editable node above the element, as it was read with
+    /// the chain: compared with the element's own text, and then dropped
+    /// ([`mark_own_region`]).
+    pub region_text: RegionText,
+    /// The node is editable and its value is the element's own text: the
+    /// element's own region, as a combo box is with its edit field
+    /// ([`mark_own_region`]). The element is not inside it, and its region's
+    /// text is known.
+    pub own_region: bool,
+}
+
+/// A node's value as it was read, kept only until it is compared with the
+/// element's own text. Its debug form says only whether one was read.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct RegionText(pub Option<String>);
+
+impl std::fmt::Debug for RegionText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.0 {
+            Some(_) => f.write_str("RegionText(read)"),
+            None => f.write_str("RegionText(none)"),
+        }
+    }
+}
+
+/// Mark the editable nodes above the element whose value is the element's
+/// own text as its own region, and drop every value read with the chain. An
+/// empty text (nothing but white space or zero-width characters) matches no
+/// region: two empty values say nothing of where the element is.
+pub fn mark_own_region(props: &mut NativeElementProperties) {
+    let own = own_text(props)
+        .filter(|text| !as_a_name_may_hold_it(text).is_empty())
+        .map(str::to_string);
+    let last = props.chain.len().saturating_sub(1);
+    for (i, node) in props.chain.iter_mut().enumerate() {
+        node.own_region = i < last && node.editable && own.is_some() && node.region_text.0 == own;
+        node.region_text = RegionText(None);
+    }
+}
+
+/// The identities that count as the element's own region in a search: the
+/// element's, and those of the nodes above it [`mark_own_region`] marked.
+fn own_region_ids(chain: &[ChainNode]) -> Vec<Vec<i32>> {
+    let last = chain.len().saturating_sub(1);
+    chain
+        .iter()
+        .enumerate()
+        .filter(|(i, node)| (*i == last || node.own_region) && !node.runtime_id.is_empty())
+        .map(|(_, node)| node.runtime_id.clone())
+        .collect()
+}
+
+impl ChainNode {
+    /// A node that is not editable, with no identity read.
+    pub fn named(tag: &str, name: &str) -> Self {
+        ChainNode {
+            tag: tag.to_string(),
+            name: name.to_string(),
+            ..Default::default()
+        }
+    }
+
+    /// An editable node, with no identity read.
+    pub fn editable(tag: &str, name: &str) -> Self {
+        ChainNode {
+            editable: true,
+            ..ChainNode::named(tag, name)
+        }
+    }
+
+    /// The node with what its provider reports of its editability.
+    pub fn with_editability(mut self, editability: Editability) -> Self {
+        self.editable = editability == Editability::Editable;
+        self.holds_editable = editability == Editability::HoldsRegion;
+        self
+    }
+}
+
+/// What is known of the editable regions the chain's nodes hold beside the
+/// chain itself. The chain's own nodes answer for themselves
+/// ([`ChainNode::editable`]); a region beside the chain is found only by a
+/// search of the window, which a description made inside the input hook's
+/// budget does not run.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum HeldRegions {
+    /// The window was not searched, or the search did not complete. Nothing
+    /// shows that a node holds no editable region.
+    #[default]
+    Unknown,
+    /// The window was searched.
+    Read {
+        /// Index into the chain of the innermost node that holds an editable
+        /// region; every node outside it holds the region too. `None` when
+        /// no node of the chain holds one.
+        innermost_holder: Option<usize>,
+        /// Indexes of the nodes whose name, read again at the search, was no
+        /// longer the name the chain carries, or which were no longer found.
+        renamed: Vec<usize>,
+    },
+}
+
+/// The window class of the desktop's own window.
+pub const DESKTOP_WINDOW_CLASS: &str = "#32769";
+
+/// Whether the window an element is in is searched for the editable regions
+/// beside it: the top-level window `root_handle` (`0`: none was found), of
+/// window class `root_class`. The desktop is no application's window: a
+/// search of it walks every window on screen, and an element that is the
+/// desktop itself (as the focused element can be while a menu is open) has no
+/// region beside it in any application. Neither is searched; what is known of
+/// the regions is then [`HeldRegions::Unknown`].
+pub fn searches_for_regions(root_handle: i64, root_class: &str) -> bool {
+    root_handle != 0 && root_class != DESKTOP_WINDOW_CLASS
+}
+
+impl HeldRegions {
+    /// The window holds an editable region that may be held by any node of
+    /// `chain`: every node is taken to hold one.
+    pub fn every_node(chain: &[ChainNode]) -> Self {
+        HeldRegions::Read {
+            innermost_holder: chain.len().checked_sub(1),
+            renamed: Vec::new(),
+        }
+    }
+
+    /// The window was searched, no node of the chain holds an editable
+    /// region and every name was read again unchanged.
+    pub fn none() -> Self {
+        HeldRegions::Read {
+            innermost_holder: None,
+            renamed: Vec::new(),
+        }
+    }
+}
+
+/// The most characters of another editable element's value kept for the
+/// comparison with the names of a path.
+pub const MAX_TEXT_BESIDE: usize = 4096;
+
+/// The values the search of a window read of its editable elements other
+/// than the described element and password fields: text a person may have
+/// typed there, which a provider can put into a name elsewhere (a label that
+/// holds a field). A name on the path or a labelling element's name that
+/// holds one of them is withheld. Its debug form shows how many, never what.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct TextsBeside(pub Vec<String>);
+
+impl TextsBeside {
+    /// Whether `name` holds one of the texts ([`name_holds_text`]).
+    fn held_by(&self, name: &str) -> bool {
+        self.0.iter().any(|text| name_holds_text(name, text))
+    }
+}
+
+/// What the search of a window read of one editable element it found: its
+/// identity, whether it is a password field, its kind (the platform's tag),
+/// and its value.
+pub struct NodeBeside {
+    pub runtime_id: Vec<i32>,
+    pub is_password: bool,
+    pub tag: &'static str,
+    pub value: Option<String>,
+}
+
+impl NodeBeside {
+    /// An element of `tag` that is not a password field.
+    pub fn new(runtime_id: Vec<i32>, tag: &'static str, value: Option<&str>) -> Self {
+        NodeBeside {
+            runtime_id,
+            is_password: false,
+            tag,
+            value: value.map(str::to_string),
+        }
+    }
+
+    /// Whether the element's value can be text a person entered: not a
+    /// password field's (never read), not a link's (the address it points
+    /// to). The search reads no other value.
+    pub fn may_hold_entered_text(is_password: bool, tag: &str) -> bool {
+        !is_password && tag != "Hyperlink"
+    }
+}
+
+/// The other fields' texts from what the search read of each editable
+/// element it found. The described element (the chain's last node, told by
+/// its identity), values no person entered ([`NodeBeside::may_hold_entered_text`])
+/// and empty or unread values are left out; a
+/// value is kept to its first [`MAX_TEXT_BESIDE`] characters.
+pub fn texts_beside_from(
+    chain: &[ChainNode],
+    hits: impl IntoIterator<Item = NodeBeside>,
+) -> TextsBeside {
+    let own = own_region_ids(chain);
+    TextsBeside(
+        hits.into_iter()
+            .filter(|hit| NodeBeside::may_hold_entered_text(hit.is_password, hit.tag))
+            .filter(|hit| !own.contains(&hit.runtime_id))
+            .filter_map(|hit| hit.value)
+            .filter(|value| !value.trim().is_empty())
+            .map(|value| value.chars().take(MAX_TEXT_BESIDE).collect())
+            .collect(),
+    )
+}
+
+impl std::fmt::Debug for TextsBeside {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "TextsBeside({} texts)", self.0.len())
+    }
+}
+
+/// Cap on the walk from an editable node up to the chain it is searched
+/// against.
+pub const MAX_HOLDER_WALK: usize = 64;
+
+/// How long a search of a window is taken again for a description of the same
+/// path: typing in one field describes the field at every key, and the search
+/// would otherwise run at each.
+pub const REGION_MEMO_TIME: Duration = Duration::from_secs(1);
+
+/// The last completed search of a window, kept for [`REGION_MEMO_TIME`] for
+/// descriptions of the same path (every node told by its identity) in the
+/// same view. The names are read afresh at every description; only what the
+/// search found of the regions beside the path is taken again.
+#[derive(Debug, Default)]
+pub struct RegionMemo {
+    last: Option<KeptSearch>,
+}
+
+/// A kept search: the path's identities, the view, when it was made, what it
+/// found, and its window's changes as they stood when it was made.
+type KeptSearch = (
+    Vec<Vec<i32>>,
+    u8,
+    Instant,
+    HeldRegions,
+    TextsBeside,
+    Option<ChangeMark>,
+);
+
+/// The longest a search is kept in a window whose fields are seen to report
+/// their value changes: until a change in the window drops it, and no longer
+/// than this, so a change no field reports is seen within this time.
+pub const REGION_MEMO_LONGEST: Duration = Duration::from_secs(10);
+
+/// What a window's changes stood at ([`WindowChanges`]): the stamp of the
+/// last change that drops a kept search, and how many value changes were
+/// seen in it, the field's own included.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChangeMark {
+    pub stamp: u64,
+    pub value_changes: u64,
+}
+
+/// The changes seen in each top-level window, for the searches kept of it: a
+/// focus change, an element shown or created, or a value change drops a
+/// search kept of that window, except a value change of the field the search
+/// was made for where that field is a window of its own (typing changes it
+/// at every key, and its own text is read afresh at every description).
+#[derive(Debug, Default)]
+pub struct WindowChanges {
+    last_stamp: u64,
+    windows: std::collections::HashMap<i64, WindowState>,
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+struct WindowState {
+    stamp: u64,
+    value_changes: u64,
+    /// The field window whose own value changes keep the search (0: none).
+    own_field: i64,
+}
+
+/// The object ids of the caret and the cursor (Windows `OBJID_CARET`,
+/// `OBJID_CURSOR`): where the caret or the pointer is, no content of the
+/// window.
+pub const CARET_OBJECT: i32 = -8;
+pub const CURSOR_OBJECT: i32 = -9;
+
+/// Whether an object shown, created or focused is a change in its window
+/// that drops a kept search: every object but the caret and the cursor,
+/// which typing moves at every key.
+pub fn object_changes_window(id_object: i32) -> bool {
+    id_object != CARET_OBJECT && id_object != CURSOR_OBJECT
+}
+
+/// The most windows whose changes are tracked at once; past it the record is
+/// cleared, and every search kept is made again.
+pub const MAX_TRACKED_WINDOWS: usize = 512;
+
+impl WindowChanges {
+    /// A change in `window` that drops what was kept of it.
+    pub fn changed(&mut self, window: i64) {
+        let stamp = self.next_stamp();
+        self.state(window).stamp = stamp;
+    }
+
+    /// A value change of the element `of` (its window handle; 0 where it has
+    /// none of its own) in `window`.
+    pub fn value_changed(&mut self, window: i64, of: i64) {
+        let state = self.state(window);
+        state.value_changes += 1;
+        let own = of != 0 && state.own_field == of;
+        if !own {
+            self.changed(window);
+        }
+    }
+
+    /// Where `window`'s changes stand now, for a search about to be made for
+    /// a field whose own window is `own_field` (0: none).
+    pub fn mark(&mut self, window: i64, own_field: i64) -> ChangeMark {
+        let state = self.state(window);
+        if state.own_field != own_field {
+            // Another field's own changes no longer keep a search: one kept
+            // for it is dropped.
+            state.own_field = own_field;
+            self.changed(window);
+        }
+        let state = self.state(window);
+        ChangeMark {
+            stamp: state.stamp,
+            value_changes: state.value_changes,
+        }
+    }
+
+    /// Where `window`'s changes stand now; `None` where none is tracked.
+    pub fn current(&self, window: i64) -> Option<ChangeMark> {
+        self.windows.get(&window).map(|state| ChangeMark {
+            stamp: state.stamp,
+            value_changes: state.value_changes,
+        })
+    }
+
+    fn next_stamp(&mut self) -> u64 {
+        self.last_stamp += 1;
+        self.last_stamp
+    }
+
+    /// The window's record, made afresh (with a stamp no search was kept
+    /// with) where none is held.
+    fn state(&mut self, window: i64) -> &mut WindowState {
+        if !self.windows.contains_key(&window) {
+            if self.windows.len() >= MAX_TRACKED_WINDOWS {
+                self.windows.clear();
+            }
+            let stamp = self.next_stamp();
+            self.windows.insert(
+                window,
+                WindowState {
+                    stamp,
+                    ..WindowState::default()
+                },
+            );
+        }
+        self.windows.get_mut(&window).expect("inserted above")
+    }
+}
+
+impl RegionMemo {
+    fn path_ids(chain: &[ChainNode]) -> Option<Vec<Vec<i32>>> {
+        if chain.is_empty() || chain.iter().any(|node| node.runtime_id.is_empty()) {
+            return None;
+        }
+        Some(chain.iter().map(|node| node.runtime_id.clone()).collect())
+    }
+
+    /// What the search found for this path in `view`, where it was made less
+    /// than [`REGION_MEMO_TIME`] before `now`.
+    pub fn found(&self, chain: &[ChainNode], view: u8, now: Instant) -> Option<HeldRegions> {
+        self.found_with(chain, view, now)
+            .map(|(regions, _)| regions)
+    }
+
+    /// [`RegionMemo::found`], with the other fields' texts the search read.
+    pub fn found_with(
+        &self,
+        chain: &[ChainNode],
+        view: u8,
+        now: Instant,
+    ) -> Option<(HeldRegions, TextsBeside)> {
+        let ids = Self::path_ids(chain)?;
+        let (kept, kept_view, at, regions, texts, _) = self.last.as_ref()?;
+        (*kept == ids
+            && *kept_view == view
+            && now.saturating_duration_since(*at) < REGION_MEMO_TIME)
+            .then(|| (regions.clone(), texts.clone()))
+    }
+
+    /// [`RegionMemo::found_with`] in a window whose changes are tracked:
+    /// `current` is where they stand now.
+    pub fn found_marked(
+        &self,
+        chain: &[ChainNode],
+        view: u8,
+        now: Instant,
+        current: Option<ChangeMark>,
+    ) -> Option<(HeldRegions, TextsBeside)> {
+        let ids = Self::path_ids(chain)?;
+        let (kept, kept_view, at, regions, texts, mark) = self.last.as_ref()?;
+        if *kept != ids || *kept_view != view {
+            return None;
+        }
+        let longest = match (mark, current) {
+            // Untracked: kept for the short time only.
+            (None, _) => REGION_MEMO_TIME,
+            // Its window changed since, or its record was cleared.
+            (Some(_), None) => return None,
+            (Some(kept), Some(now)) if kept.stamp != now.stamp => return None,
+            // Value changes seen in the window: its fields report them.
+            (Some(kept), Some(now)) if now.value_changes > kept.value_changes => {
+                REGION_MEMO_LONGEST
+            }
+            (Some(_), Some(_)) => REGION_MEMO_TIME,
+        };
+        (now.saturating_duration_since(*at) < longest).then(|| (regions.clone(), texts.clone()))
+    }
+
+    /// Keep what a search made at `at` found for this path; a search that did
+    /// not complete is not kept.
+    pub fn keep(&mut self, chain: &[ChainNode], view: u8, at: Instant, regions: HeldRegions) {
+        self.keep_with(chain, view, at, regions, TextsBeside::default());
+    }
+
+    /// [`RegionMemo::keep`], with the other fields' texts the search read.
+    pub fn keep_with(
+        &mut self,
+        chain: &[ChainNode],
+        view: u8,
+        at: Instant,
+        regions: HeldRegions,
+        texts: TextsBeside,
+    ) {
+        self.keep_marked(chain, view, at, regions, texts, None);
+    }
+
+    /// [`RegionMemo::keep_with`], with where its window's changes stood when
+    /// the search started.
+    pub fn keep_marked(
+        &mut self,
+        chain: &[ChainNode],
+        view: u8,
+        at: Instant,
+        regions: HeldRegions,
+        texts: TextsBeside,
+        mark: Option<ChangeMark>,
+    ) {
+        self.last = match (Self::path_ids(chain), &regions) {
+            (Some(ids), HeldRegions::Read { .. }) => Some((ids, view, at, regions, texts, mark)),
+            _ => None,
+        };
+    }
+}
+
+/// What a search of a window for editable nodes shows of the chain of an
+/// element: the innermost of the chain's nodes that holds one. Each node of
+/// `editable` is followed up (`parent_of`: the node above, `None` where that
+/// read failed or there is none) until it meets a node of the chain, told by
+/// its identity (`id_of`), or a node an earlier walk already passed.
+///
+/// [`HeldRegions::none`] where the window holds no editable node; where it
+/// holds one and the walks do not show which nodes of the chain hold it, every
+/// node is taken to hold one ([`HeldRegions::every_node`]):
+/// - the chain's window root was not found, so a walk need not pass the
+///   chain at all;
+/// - a node of the chain from the window root down has no identity, so a walk
+///   would pass it unrecognised;
+/// - a walk met neither the chain nor an earlier walk: a node on it with no
+///   identity, a node above that could not be read from a node still there,
+///   or more than [`MAX_HOLDER_WALK`] nodes.
+///
+/// A walk that stops at a node no longer there is skipped (`gone`, asked of
+/// the editable node the walk started from and the node it stopped at: both
+/// are no longer there by [`no_longer_there`], and no read of either says
+/// password field, see [`may_skip_gone`]): a node that no longer exists holds
+/// no region at the search, as when an application destroys a field and
+/// makes it anew. A later walk that reaches a node a skipped walk passed is
+/// not met there.
+///
+/// No name is read here: the result carries no renamed node.
+pub fn held_regions_found<N: Clone>(
+    chain: &[ChainNode],
+    window_root_offset: Option<usize>,
+    editable: impl IntoIterator<Item = N>,
+    id_of: impl Fn(&N) -> Vec<i32>,
+    parent_of: impl Fn(&N) -> Option<N>,
+    gone: impl Fn(&N, &N) -> bool,
+) -> HeldRegions {
+    // The element itself is left out, and a node that is its own region: that
+    // region is told by the element's own text.
+    let own = own_region_ids(chain);
+    let editable: Vec<N> = editable
+        .into_iter()
+        .filter(|node| !own.contains(&id_of(node)))
+        .collect();
+    // No editable node in the window: no node holds one.
+    if editable.is_empty() {
+        return HeldRegions::none();
+    }
+    let Some(in_window) = window_root_offset.and_then(|root| chain.get(root..)) else {
+        return HeldRegions::every_node(chain);
+    };
+    if in_window.iter().any(|node| node.runtime_id.is_empty()) {
+        return HeldRegions::every_node(chain);
+    }
+    let chain_index = |id: &[i32]| chain.iter().rposition(|node| node.runtime_id == id);
+    let mut innermost_holder: Option<usize> = None;
+    let mut passed: Vec<Vec<i32>> = Vec::new();
+
+    for node in editable {
+        let start = node.clone();
+        let walk_from = passed.len();
+        let mut current = node;
+        let mut met = false;
+        for _ in 0..MAX_HOLDER_WALK {
+            let id = id_of(&current);
+            if id.is_empty() {
+                return HeldRegions::every_node(chain);
+            }
+            if let Some(index) = chain_index(&id) {
+                innermost_holder = Some(innermost_holder.map_or(index, |held| held.max(index)));
+                met = true;
+                break;
+            }
+            if passed.contains(&id) {
+                met = true;
+                break;
+            }
+            passed.push(id);
+            match parent_of(&current) {
+                Some(parent) => current = parent,
+                None => {
+                    // A node no longer there holds nothing: the walk ends
+                    // with nothing to mark, and a later walk that reaches
+                    // the nodes it passed is not met there.
+                    met = gone(&start, &current);
+                    if met {
+                        passed.truncate(walk_from);
+                    }
+                    break;
+                }
+            }
+        }
+        // A walk inside the window passes the window's root, a node of the
+        // chain: one that met neither the chain nor an earlier walk did not
+        // complete.
+        if !met {
+            return HeldRegions::every_node(chain);
+        }
+        // The element itself holds a region: no node is further in.
+        if innermost_holder.is_some_and(|held| held + 1 == chain.len()) {
+            break;
+        }
+    }
+    HeldRegions::Read {
+        innermost_holder,
+        renamed: Vec::new(),
+    }
+}
+
+/// Whether a node the search holds is no longer there: UI Automation
+/// answered no longer available (`uia_not_available`), or the node reports a
+/// window of its own (`native_handle`, 0: none) and Windows says that window
+/// no longer exists (`window_exists` false). A proxy can still answer for a
+/// control whose window was destroyed.
+pub fn no_longer_there(uia_not_available: bool, native_handle: i64, window_exists: bool) -> bool {
+    uia_not_available || (native_handle != 0 && !window_exists)
+}
+
+/// Whether a walk that stopped at a node may skip it as no longer there:
+/// the stopped node and the editable node the walk started from are both no
+/// longer there by [`no_longer_there`] (`both_gone`), and a read of each was
+/// kept and none said password field (`said_password`). A password field is
+/// never skipped: its walk fails closed.
+pub fn may_skip_gone(both_gone: bool, said_password: bool) -> bool {
+    both_gone && !said_password
+}
+
+/// What is known of a chain read at a click (`chain`) once its window was
+/// searched afterwards (`searched`), `live_chain` being the chain of what is
+/// at the click's point at the search. What a node reported at the click
+/// stays on `chain` and counts as it is; what the same node, told by its
+/// identity, reports at the search counts as well:
+/// - a node editable at the search leaves nothing known, so no name of the
+///   chain is written;
+/// - a node that holds an editable region by its own report at the search is
+///   a holder like one the search found;
+/// - a node keeps its name only where it is found again with the name it had:
+///   one that is gone, renamed or without identity is listed as renamed.
+pub fn settled_regions(
+    chain: &[ChainNode],
+    another_window: bool,
+    live_chain: &[ChainNode],
+    searched: HeldRegions,
+) -> HeldRegions {
+    let live_of = |node: &ChainNode| {
+        live_chain
+            .iter()
+            .find(|live| !node.runtime_id.is_empty() && live.runtime_id == node.runtime_id)
+    };
+    // A node not found again is gone, unless the click closed or covered
+    // its window ([`point_shows_another_window`]): a node not found again
+    // then says nothing of its name. A node found again with another name is
+    // renamed either way.
+    let changed = |node: &ChainNode| match live_of(node) {
+        Some(live) => live.name != node.name,
+        None => !another_window,
+    };
+    // A node found editable now and not at the click: what it holds was
+    // entered, and no text of it is known, so no node of the chain keeps its
+    // name.
+    if chain
+        .iter()
+        .any(|node| !node.editable && live_of(node).is_some_and(|live| live.editable))
+    {
+        return HeldRegions::every_node(chain);
+    }
+    let HeldRegions::Read {
+        innermost_holder, ..
+    } = searched
+    else {
+        // A search that did not complete: a node gone or renamed since may
+        // have been named by what was entered, and no search shows which
+        // nodes hold none, so no node keeps its name.
+        if chain.iter().any(changed) {
+            return HeldRegions::every_node(chain);
+        }
+        return HeldRegions::Unknown;
+    };
+    let holds_at_the_search = chain
+        .iter()
+        .rposition(|node| live_of(node).is_some_and(|live| live.holds_editable));
+    let renamed = chain
+        .iter()
+        .enumerate()
+        .filter(|(_, node)| changed(node))
+        .map(|(index, _)| index)
+        .collect();
+    HeldRegions::Read {
+        innermost_holder: innermost_holder.max(holds_at_the_search),
+        renamed,
+    }
+}
+
+/// Whether the click closed or covered the window its chain was read in, so
+/// that a node of the chain not found again at the point says nothing of its
+/// name: the window is no longer shown (`window_shown` false), or the point
+/// now shows another top-level window, told by the live chain's own window
+/// root. A live read that found nothing, or no window root, shows no other
+/// window.
+pub fn point_shows_another_window(
+    chain: &[ChainNode],
+    window_root_offset: Option<usize>,
+    live_chain: &[ChainNode],
+    live_root_offset: Option<usize>,
+    window_shown: bool,
+) -> bool {
+    if !window_shown {
+        return true;
+    }
+    let root_id = |nodes: &[ChainNode], offset: Option<usize>| {
+        offset
+            .and_then(|root| nodes.get(root))
+            .map(|node| node.runtime_id.clone())
+            .filter(|id| !id.is_empty())
+    };
+    match (
+        root_id(chain, window_root_offset),
+        root_id(live_chain, live_root_offset),
+    ) {
+        (Some(described), Some(live)) => described != live,
+        _ => false,
+    }
+}
+
+/// Where the element a LabeledBy relation names stands.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LabelFacts {
+    /// The labelling element is a node of the chain: it holds the element.
+    pub in_chain: bool,
+    /// The provider reports the labelling element editable, as a whole or
+    /// in part.
+    pub editable: bool,
+    /// Whether the labelling element holds an editable region. `None` when
+    /// its subtree was not searched or the search did not complete.
+    pub holds_editable: Option<bool>,
+}
+
+impl LabelFacts {
+    /// A labelling element of its own: outside the chain, not editable, and
+    /// searched without an editable region found in it.
+    pub fn apart() -> Self {
+        LabelFacts {
+            in_chain: false,
+            editable: false,
+            holds_editable: Some(false),
+        }
+    }
+
+    /// Whether the label's name is written: it is a node of its own, neither
+    /// editable nor holding an editable region.
+    fn is_kept(&self) -> bool {
+        !self.in_chain && !self.editable && self.holds_editable == Some(false)
+    }
+}
+
+/// A provider's answer on whether the text of an element's document range is
+/// read-only (Windows UIA TextPattern, the `IsReadOnly` text attribute).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextReadOnly {
+    /// The whole range is read-only.
+    ReadOnly,
+    /// The whole range can be edited.
+    Editable,
+    /// Part of the range can be edited.
+    Mixed,
+    /// The provider gives no answer for the attribute, or the read failed.
+    NotSupported,
+}
+
+/// What a node's provider reports of its editability.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Editability {
+    /// Nothing the provider reports says a person can enter text in it.
+    NotEditable,
+    /// Part of the node's text can be edited: it holds an editable region.
+    HoldsRegion,
+    /// The node is editable.
+    Editable,
+}
+
+/// A node's editability, from what its provider reports of it. Decided in
+/// this one place:
+/// - a password field is editable;
+/// - a text field is editable whatever it reports of read-only: a field a
+///   person entered text in and the program then switched off still holds
+///   that text;
+/// - `value` is `None` for a node with no value to set, else the provider's
+///   answer whether the value is read-only (`None` inside: it gave none). A
+///   value not reported read-only is editable;
+/// - `text` is `None` for a node with no text range, else the range's
+///   read-only answer. A range reported read-only as a whole is not editable;
+///   one reported editable in part holds an editable region; any other answer,
+///   no answer included, reads as editable.
+pub fn editability(
+    is_password: bool,
+    is_text_field: bool,
+    value: Option<Option<bool>>,
+    text: Option<TextReadOnly>,
+) -> Editability {
+    if is_password || is_text_field || value.is_some_and(|read_only| read_only != Some(true)) {
+        return Editability::Editable;
+    }
+    match text {
+        None | Some(TextReadOnly::ReadOnly) => Editability::NotEditable,
+        Some(TextReadOnly::Mixed) => Editability::HoldsRegion,
+        Some(TextReadOnly::Editable | TextReadOnly::NotSupported) => Editability::Editable,
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Native element property bag
 // ---------------------------------------------------------------------------
 
@@ -258,8 +1042,8 @@ fn stats_of(measurement: Option<MeasuredPair>) -> LocatorMatch {
 /// - `localized_control_type`: localised role description.
 /// - `is_password`: whether the element is a masked/password field.
 /// - `value`: the element's text value.
-/// - `tree_path`: accessibility tree path segments leading to this element.
-#[derive(Debug, Clone, Default)]
+/// - `chain`: the accessibility tree path's nodes leading to this element.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct NativeElementProperties {
     /// Human-readable control-type tag (e.g. `"Button"`, `"Edit"`).
     /// The platform maps its native role/control-type system to this string.
@@ -272,6 +1056,10 @@ pub struct NativeElementProperties {
     pub localized_control_type: String,
     /// Whether the element is a password field.
     pub is_password: bool,
+    /// Whether the element is a text field (Windows: the Edit control type).
+    /// A text field is editable whatever it reports of read-only
+    /// ([`editability`]).
+    pub is_text_field: bool,
     /// The value the element holds: `Some("")` for a field that holds
     /// nothing, `None` for an element that has no value to hold.
     pub value: Option<String>,
@@ -279,12 +1067,15 @@ pub struct NativeElementProperties {
     /// `ValueIsReadOnly`). A value not known to be read-only is taken for
     /// one a person can enter, and is never the element's text.
     pub value_read_only: bool,
-    /// The accessibility tree path segments leading to this element.
-    /// Each entry is `"Tag:Name"` (or just `"Tag"` when the name is empty).
-    /// The last entry is the element itself.
-    ///
-    /// Example: `["Window:Notepad", "Edit:Text Editor"]`
-    pub tree_path: Vec<String>,
+    /// The nodes on the accessibility tree path leading to this element,
+    /// outermost first. The last entry is the element itself.
+    pub chain: Vec<ChainNode>,
+    /// What is known of the editable regions the chain's nodes hold beside
+    /// the chain itself.
+    pub held_regions: HeldRegions,
+    /// The values of the other editable elements the search of the window
+    /// found ([`TextsBeside`]).
+    pub texts_beside: TextsBeside,
     /// The element's window class name (Windows UIA ClassName). May be empty.
     pub class_name: String,
     /// Per-element UI-framework identity (Windows UIA FrameworkId,
@@ -298,12 +1089,15 @@ pub struct NativeElementProperties {
     /// Accessible name of the element referenced by the LabeledBy property.
     /// Empty when the provider reports no label relation.
     pub labeled_by: String,
+    /// Where the labelling element stands to the chain and to editable
+    /// regions.
+    pub label: LabelFacts,
     /// Provider-reported one-based set ordinals; 0 = not reported (the
     /// platform property default).
     pub position_in_set: i32,
     pub size_of_set: i32,
     pub level: i32,
-    /// Index into `tree_path` of the top-level window segment, when the
+    /// Index into `chain` of the top-level window's node, when the
     /// ancestor walk positively identified the window root. `None` when the
     /// walk was cap-terminated or the root could not be confirmed — the
     /// `tree_path` locator entry is then omitted (its value must never
@@ -340,26 +1134,264 @@ pub(crate) fn cut_text(s: &str) -> (String, Option<usize>) {
 // Core mapping
 // ---------------------------------------------------------------------------
 
+/// How many names the other fields' texts withhold that would be written
+/// without them: the names on the path and the labelling element's. A
+/// measure of what the comparison with [`TextsBeside`] costs.
+pub fn names_lost_to_texts_beside(props: &NativeElementProperties) -> usize {
+    let without = NativeElementProperties {
+        texts_beside: TextsBeside::default(),
+        ..props.clone()
+    };
+    let written = |props: &NativeElementProperties| {
+        let path = withheld_nodes(props).iter().filter(|w| !**w).count();
+        let label = build_locators(props)
+            .iter()
+            .filter(|l| matches!(l, LocatorEntry::LabeledBy { .. }))
+            .count();
+        path + label
+    };
+    written(&without).saturating_sub(written(props))
+}
+
+/// Which of the chain's nodes are written without their names. A name is
+/// withheld only where it may hold entered text; a control's own name, such as
+/// an editor's "Text Editor", is kept: a consumer holding only the recording
+/// finds the element by it (CP-18):
+/// - a node that sits inside an editable node is part of what was entered,
+///   and has no name;
+/// - an editable node, and a node that holds an editable region, keeps its
+///   name only where the text of that region is known and the name holds
+///   none of it ([`name_holds_text`]). The text is known for the element's
+///   own region (its value); a region known only from a search, or one above
+///   the element, has no known text, so the nodes holding it have no name;
+/// - a node whose name changed since it was read has no name;
+/// - any other node keeps its name, whether or not its window was searched.
+///
+/// The top-level window keeps its title wherever it is not itself editable.
+/// A node above it (the desktop's pane) is never named, whatever the search
+/// found: it is no part of the application, and its name is the machine's.
+/// Where no window root was found and the window was not searched, no node is
+/// known to be the window or above it, and no name is written.
+fn withheld_nodes(props: &NativeElementProperties) -> Vec<bool> {
+    let count = props.chain.len();
+    let root = props.window_root_offset.filter(|&root| root < count);
+    if root.is_none() && props.held_regions == HeldRegions::Unknown {
+        return vec![true; count];
+    }
+    let own_editable = own_editable(props) || props.chain.last().is_some_and(|node| node.editable);
+    let editable_at = |i: usize| props.chain[i].editable || (i + 1 == count && own_editable);
+    // The outermost editable node: every node below it sits inside it. A node
+    // that is the element's own region holds nothing but the element.
+    let outermost_editable = (0..count).find(|&i| editable_at(i) && !props.chain[i].own_region);
+    // The text of the element's own region, where it is known.
+    let own_text = own_text(props);
+    let (searched_holder, renamed): (Option<usize>, &[usize]) = match &props.held_regions {
+        HeldRegions::Unknown => (None, &[]),
+        HeldRegions::Read {
+            innermost_holder,
+            renamed,
+        } => (*innermost_holder, renamed),
+    };
+    // The innermost node that holds a region whose text is not known: one the
+    // search found, one a node reports of part of itself, or an editable node
+    // above the element.
+    let unknown_region_holder = props
+        .chain
+        .iter()
+        .rposition(|node| node.holds_editable)
+        .max(searched_holder)
+        .max(outermost_editable.filter(|&i| i + 1 < count));
+    let mut withheld: Vec<bool> = (0..count)
+        .map(|i| {
+            let node = &props.chain[i];
+            let inside = outermost_editable.is_some_and(|outer| i > outer);
+            let holds_unknown = unknown_region_holder.is_some_and(|holder| i <= holder);
+            // Where the element is editable every node of its chain is it or
+            // holds it: each keeps its name only where the name holds none of
+            // the element's text.
+            inside
+                || renamed.contains(&i)
+                || props.texts_beside.held_by(&node.name)
+                || holds_unknown
+                || ((editable_at(i) || own_editable)
+                    && own_text.is_none_or(|text| name_holds_text(&node.name, text)))
+        })
+        .collect();
+    if let Some(root) = root {
+        let root_editable = props.chain[root].editable
+            || props.chain[root].holds_editable
+            || (root + 1 == count && own_editable);
+        // The title is the application's own display and the window's
+        // identity: kept wherever the window is not itself editable, also
+        // where another field's value stands in it.
+        withheld[root] = root_editable;
+        withheld[..root].fill(true);
+    }
+    withheld
+}
+
+/// The fewest characters two texts share in a row for a name to count as
+/// holding an entered text it does not hold whole: a provider that cuts a
+/// computed name keeps only the start of the text.
+const SHARED_RUN_HOLDS_TEXT: usize = 8;
+
+/// The fewest characters of the text's start a name must end in to count as
+/// a name the provider cut short of the text (fewer where the text is
+/// shorter), and the fewest a name must have to count as holding a text it is
+/// part of.
+const CUT_NAME_HOLDS_TEXT: usize = 4;
+
+/// A text as a provider may have made a name of it: every run of white space
+/// (a line break, a no-break space among them) one space, no zero-width
+/// character, no space at either end, and lower case.
+fn as_a_name_may_hold_it(text: &str) -> Vec<char> {
+    let mut out: Vec<char> = Vec::new();
+    let mut space = false;
+    for c in text.chars() {
+        if matches!(
+            c,
+            '\u{200b}' | '\u{200c}' | '\u{200d}' | '\u{2060}' | '\u{feff}'
+        ) {
+            continue;
+        }
+        if c.is_whitespace() {
+            space = true;
+            continue;
+        }
+        if space && !out.is_empty() {
+            out.push(' ');
+        }
+        space = false;
+        out.extend(c.to_lowercase());
+    }
+    out
+}
+
+/// Whether `name` may hold the entered `text`, both read as a provider may
+/// have made the name ([`as_a_name_may_hold_it`]): the name holds the text
+/// whole, the text holds the name (a document named by its first line, a
+/// name of at least [`CUT_NAME_HOLDS_TEXT`] characters), the name ends in the
+/// text's start (a name cut short), or the two share a run of
+/// [`SHARED_RUN_HOLDS_TEXT`] characters. An empty text is held by no name.
+fn name_holds_text(name: &str, text: &str) -> bool {
+    let text = as_a_name_may_hold_it(text);
+    let name = as_a_name_may_hold_it(name);
+    if text.is_empty() || name.is_empty() {
+        return false;
+    }
+    let holds = |whole: &[char], part: &[char]| {
+        part.len() <= whole.len() && whole.windows(part.len()).any(|w| w == part)
+    };
+    if holds(&name, &text) {
+        return true;
+    }
+    if name.len() >= CUT_NAME_HOLDS_TEXT && holds(&text, &name) {
+        return true;
+    }
+    let shortest_cut = CUT_NAME_HOLDS_TEXT.min(text.len());
+    if (shortest_cut..=text.len().min(name.len())).any(|k| name.ends_with(&text[..k])) {
+        return true;
+    }
+    if text.len() < SHARED_RUN_HOLDS_TEXT || name.len() < SHARED_RUN_HOLDS_TEXT {
+        return false;
+    }
+    text.windows(SHARED_RUN_HOLDS_TEXT)
+        .any(|run| holds(&name, run))
+}
+
+/// The text of the element's own region, where it is known: the value of an
+/// editable element that is not a password field, where the value is what
+/// was entered (a text field's, read-only or not, or a value a person can
+/// enter). A read-only value of an element editable only by its text range
+/// (an address, say) is not its text.
+fn own_text(props: &NativeElementProperties) -> Option<&str> {
+    let own_editable = own_editable(props) || props.chain.last().is_some_and(|node| node.editable);
+    props
+        .value
+        .as_deref()
+        .filter(|_| own_editable && !props.is_password)
+        .filter(|_| props.is_text_field || !props.value_read_only)
+}
+
+/// Whether the element itself is editable by what was read of it: a password
+/// field, a text field, or a value not reported read-only.
+fn own_editable(props: &NativeElementProperties) -> bool {
+    props.is_password || props.is_text_field || (props.value.is_some() && !props.value_read_only)
+}
+
+/// Whether the element's own name is withheld. An element with no chain read
+/// answers for itself alone: an editable one keeps a name that holds none of
+/// its known text.
+fn own_name_withheld(props: &NativeElementProperties) -> bool {
+    withheld_nodes(props).last().copied().unwrap_or_else(|| {
+        own_editable(props)
+            && props
+                .value
+                .as_deref()
+                .filter(|_| !props.is_password)
+                .is_none_or(|text| name_holds_text(&props.name, text))
+    })
+}
+
+/// One node's segment of a path: `"Tag:Name"`, or `"Tag"` alone when the name
+/// is empty or withheld.
+fn segment(node: &ChainNode, withheld: bool) -> String {
+    if withheld || node.name.is_empty() {
+        node.tag.clone()
+    } else {
+        format!("{}:{}", node.tag, node.name)
+    }
+}
+
+/// The chain's segments, each node named or not as `withheld` says.
+fn segments(chain: &[ChainNode], withheld: &[bool]) -> Vec<String> {
+    chain
+        .iter()
+        .zip(withheld)
+        .map(|(node, &without_name)| segment(node, without_name))
+        .collect()
+}
+
+/// The chain's nodes as the path with no name but the top-level window's
+/// title: every node treated as holding the element.
+fn name_free_nodes(props: &NativeElementProperties) -> Vec<bool> {
+    let count = props.chain.len();
+    let mut withheld = vec![true; count];
+    if let Some(root) = props.window_root_offset.filter(|&root| root + 1 < count) {
+        withheld[root] = props.chain[root].editable || props.chain[root].holds_editable;
+    }
+    withheld
+}
+
+/// The path's value from the window root on, where the root was identified.
+fn path_from_root(segments: &[String], window_root_offset: Option<usize>) -> Option<String> {
+    let offset = window_root_offset.filter(|&offset| offset < segments.len())?;
+    Some(segments[offset..].join(" > "))
+}
+
 /// Convert raw native properties into a platform-agnostic [`ElementDescription`].
 ///
 /// Rules:
 /// - `tag` is taken directly from `props.tag` (the platform supplies it).
 /// - `id` is `automation_id` when non-empty, otherwise `None`.
-/// - `name` is the accessible `name` when non-empty, otherwise `None`.
+/// - `name` is the accessible `name` when non-empty and not withheld
+///   ([`withheld_nodes`]), otherwise `None`.
 /// - `role` is `localized_control_type` when non-empty, otherwise `None`.
 /// - `element_type` is `Some("password")` when `is_password` is true.
-/// - `text` is `None` for password fields; otherwise a read-only `value` (or
-///   `name` as fallback, and always `name` for a value a person can enter)
+/// - `text` is `None` for password fields and for an element whose name is
+///   withheld; otherwise a read-only `value` (or `name` as fallback)
 ///   truncated to 100 characters, or `None` if both are empty.
 /// - `value` (internal, never written) is the value whole, empty
 ///   for a field that holds nothing; `None` for a password field and for an
 ///   element that has no value.
-/// - `selector` is built from `tree_path` segments joined with `" > "`.
+/// - `selector` is built from the chain's segments joined with `" > "`.
 pub fn map_element(props: &NativeElementProperties) -> ElementDescription {
     let tag = props.tag.clone();
+    let withheld = withheld_nodes(props);
+    let own_name_withheld = own_name_withheld(props);
 
     let id = non_empty(&props.automation_id);
-    let name = non_empty(&props.name);
+    let name = non_empty(&props.name).filter(|_| !own_name_withheld);
     let role = non_empty(&props.localized_control_type);
 
     let element_type = if props.is_password {
@@ -368,8 +1400,8 @@ pub fn map_element(props: &NativeElementProperties) -> ElementDescription {
         None
     };
 
-    let (text, text_original_length) = if props.is_password {
-        // Never expose password text.
+    let (text, text_original_length) = if props.is_password || own_name_withheld {
+        // Never expose password text, and no text where the name is withheld.
         (None, None)
     } else {
         // A read-only value, else the name: a value a person can enter is
@@ -377,7 +1409,11 @@ pub fn map_element(props: &NativeElementProperties) -> ElementDescription {
         let held = props
             .value
             .as_deref()
-            .filter(|_| props.value_read_only)
+            .filter(|_| {
+                props.value_read_only
+                    && !own_editable(props)
+                    && !props.chain.last().is_some_and(|node| node.editable)
+            })
             .unwrap_or("");
         let raw = if !held.is_empty() {
             held
@@ -402,7 +1438,9 @@ pub fn map_element(props: &NativeElementProperties) -> ElementDescription {
         .filter(|_| !props.is_password)
         .map(str::to_string);
 
-    let selector = build_selector(&props.tree_path);
+    let path = segments(&props.chain, &withheld);
+    let name_free_path = segments(&props.chain, &name_free_nodes(props));
+    let provider_path = segments(&props.chain, &vec![false; props.chain.len()]);
 
     ElementDescription {
         tag,
@@ -413,7 +1451,7 @@ pub fn map_element(props: &NativeElementProperties) -> ElementDescription {
         text,
         text_truncated: text_original_length.is_some(),
         text_original_length,
-        selector,
+        selector: path.join(" > "),
         position_in_set: (props.position_in_set >= 1).then_some(props.position_in_set),
         size_of_set: (props.size_of_set >= 1).then_some(props.size_of_set),
         level: (props.level >= 1).then_some(props.level),
@@ -423,20 +1461,79 @@ pub fn map_element(props: &NativeElementProperties) -> ElementDescription {
         // Stamped by the worker at the describe site (docent#220) — the
         // mapping layer has no clock and no event timestamp.
         described_after_ms: None,
+        raw_name: non_empty(&props.name).filter(|_| own_name_withheld),
+        name_free: Some(NameFreePath {
+            tree_path: path_from_root(&name_free_path, props.window_root_offset),
+            selector: name_free_path.join(" > "),
+        }),
         value,
-        place_in_window: place_in_window(props),
+        place_in_window: place_in_window(&name_free_path, props.window_root_offset),
+        provider_selector: provider_path.join(" > "),
         // Set by the typing worker, which asks the platform (FieldIdentity).
         identity: Default::default(),
+        unsettled: Default::default(),
     }
 }
 
-/// The element's place under its top-level window: the path's segments below
-/// the window's root, joined by a character no name is split on. The root and
-/// what is above it are left out, whatever kind of element the root is, so
-/// the window's title is no part of it. `None` where the root was not found.
-fn place_in_window(props: &NativeElementProperties) -> Option<String> {
-    let below_root = props.tree_path.get(props.window_root_offset? + 1..)?;
+/// The element's place under its top-level window: the control types of the
+/// path's nodes below the window's root (`path` is the path with no name),
+/// joined by a character no path is split on. It holds no name, so it is the
+/// same whatever the names on the path are and whether or not they are
+/// written. The root and what is above it are left out, whatever kind of
+/// element the root is. `None` where the root was not found.
+fn place_in_window(path: &[String], window_root_offset: Option<usize>) -> Option<String> {
+    let below_root = path.get(window_root_offset? + 1..)?;
     Some(below_root.join("\u{1f}"))
+}
+
+/// The description of an element whose window is searched only after it was
+/// described (the click pre-capture, which the input hook waits on): mapped
+/// with no name but the window's title, and carrying the properties it was
+/// mapped from so that [`settled`] can map it again once the search is done.
+pub fn map_element_unsettled(
+    props: NativeElementProperties,
+    window_handle: i64,
+) -> ElementDescription {
+    // Until its window is searched every node may hold a region.
+    let mut element = map_element(&NativeElementProperties {
+        held_regions: HeldRegions::every_node(&props.chain),
+        ..props.clone()
+    });
+    element.unsettled = UnsettledNames::holding(props, window_handle);
+    element
+}
+
+/// The description [`map_element_unsettled`] made, mapped again with what
+/// the search of its window found; a description that carries no unsettled
+/// names is returned as it is. `held_regions` is `HeldRegions::Unknown` where
+/// the search did not complete: no node is then known to hold a region, and
+/// names are withheld only as [`withheld_nodes`] says for what the chain
+/// itself reports.
+pub fn settled(mut element: ElementDescription, found: Settlement) -> ElementDescription {
+    let Some((mut props, _window)) = element.unsettled.take() else {
+        return element;
+    };
+    props.held_regions = found.held_regions;
+    props.texts_beside = found.texts_beside;
+    props.label.holds_editable = found.label_holds_editable;
+    let mapped = map_element(&props);
+    ElementDescription {
+        // What the worker stamped on the description stays.
+        described_after_ms: element.described_after_ms,
+        identity: element.identity,
+        ..mapped
+    }
+}
+
+/// What the search of an element's window found, for [`settled`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Settlement {
+    pub held_regions: HeldRegions,
+    /// The other fields' texts the search read.
+    pub texts_beside: TextsBeside,
+    /// Whether the labelling element holds an editable region; `None` when
+    /// that was not read.
+    pub label_holds_editable: Option<bool>,
 }
 
 // ---------------------------------------------------------------------------
@@ -451,11 +1548,14 @@ fn place_in_window(props: &NativeElementProperties) -> Option<String> {
 /// tree_path. Empty-valued candidates are omitted entirely. `role_name.role`
 /// is the NON-localized control-type tag (the same value measurement
 /// conditions match on via the raw control-type id); `role_name` is gated on a
-/// non-empty Name. The `tree_path` entry is emitted only when the window root
-/// was positively identified, with the path taken FROM that root — never a
-/// fragment that silently contradicts the schema wording.
+/// non-empty Name that is not withheld, and `labeled_by` on a label that is a
+/// node of its own, neither editable nor holding an editable region. The
+/// `tree_path` entry is emitted only when the window root was positively
+/// identified, with the path taken FROM that root — never a fragment that
+/// silently contradicts the schema wording.
 pub fn build_locators(props: &NativeElementProperties) -> Vec<LocatorEntry> {
     let mut locators = Vec::new();
+    let withheld = withheld_nodes(props);
 
     if !props.automation_id.is_empty() {
         locators.push(LocatorEntry::AutomationId {
@@ -464,7 +1564,7 @@ pub fn build_locators(props: &NativeElementProperties) -> Vec<LocatorEntry> {
         });
     }
 
-    if !props.name.is_empty() {
+    if name_is_written(props) {
         locators.push(LocatorEntry::RoleName {
             role: props.tag.clone(),
             name: props.name.clone(),
@@ -479,21 +1579,29 @@ pub fn build_locators(props: &NativeElementProperties) -> Vec<LocatorEntry> {
         });
     }
 
-    if !props.labeled_by.is_empty() {
+    if !props.labeled_by.is_empty()
+        && props.label.is_kept()
+        && own_text(props).is_none_or(|text| !name_holds_text(&props.labeled_by, text))
+        && !props.texts_beside.held_by(&props.labeled_by)
+    {
         locators.push(LocatorEntry::LabeledBy {
             value: props.labeled_by.clone(),
         });
     }
 
-    if let Some(offset) = props.window_root_offset {
-        if offset < props.tree_path.len() {
-            locators.push(LocatorEntry::TreePath {
-                value: props.tree_path[offset..].join(" > "),
-            });
-        }
+    if let Some(value) =
+        path_from_root(&segments(&props.chain, &withheld), props.window_root_offset)
+    {
+        locators.push(LocatorEntry::TreePath { value });
     }
 
     locators
+}
+
+/// Whether the element's own name is written: it has one, and it is not
+/// withheld. The platform measures the `role_name` candidate only then.
+pub fn name_is_written(props: &NativeElementProperties) -> bool {
+    !props.name.is_empty() && !own_name_withheld(props)
 }
 
 // ---------------------------------------------------------------------------
@@ -530,13 +1638,6 @@ fn non_empty(s: &str) -> Option<String> {
     } else {
         Some(s.to_string())
     }
-}
-
-/// Build a selector string from accessibility tree path segments.
-///
-/// Segments are joined with `" > "`.  An empty path produces `""`.
-fn build_selector(tree_path: &[String]) -> String {
-    tree_path.join(" > ")
 }
 
 // ---------------------------------------------------------------------------
@@ -650,6 +1751,23 @@ pub fn chosen_file_on_disk(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The desktop's own window is never searched for editable regions; an
+    /// application's top-level window is, and no window is where none was
+    /// found.
+    #[test]
+    fn the_desktop_is_not_searched_for_editable_regions() {
+        assert!(!searches_for_regions(0x10010, DESKTOP_WINDOW_CLASS));
+        assert!(searches_for_regions(0x111b0722, "Notepad"));
+        // The icons on the desktop are in Explorer's own top-level windows
+        // (a list view under Progman or WorkerW), which are searched as any
+        // application's window is.
+        assert!(searches_for_regions(0x10070, "Progman"));
+        assert!(searches_for_regions(0x2032a, "WorkerW"));
+        assert!(!searches_for_regions(0, "Notepad"));
+        // A class that could not be read keeps the window searched.
+        assert!(searches_for_regions(0x111b0722, ""));
+    }
 
     // -- scan_for_target: the bounded identity scan ------------------------
 
@@ -820,14 +1938,14 @@ mod tests {
         parent_reads: std::rc::Rc<std::cell::Cell<usize>>,
     }
 
-    struct ChainNode<'a> {
+    struct StandInNode<'a> {
         chain: &'a Chain,
         at: usize,
     }
 
-    impl TreePathNode for ChainNode<'_> {
-        fn segment(&self) -> String {
-            format!("Pane:n{}", self.at)
+    impl TreePathNode for StandInNode<'_> {
+        fn chain_node(&self) -> ChainNode {
+            ChainNode::named("Pane", &format!("n{}", self.at))
         }
         fn native_handle(&self) -> i64 {
             self.chain.nodes[self.at].0
@@ -839,7 +1957,7 @@ mod tests {
             self.chain
                 .parent_reads
                 .set(self.chain.parent_reads.get() + 1);
-            (self.at + 1 < self.chain.nodes.len()).then(|| ChainNode {
+            (self.at + 1 < self.chain.nodes.len()).then(|| StandInNode {
                 chain: self.chain,
                 at: self.at + 1,
             })
@@ -871,7 +1989,7 @@ mod tests {
             parent_reads: Default::default(),
         };
         let walked = walk_tree_path(
-            &ChainNode {
+            &StandInNode {
                 chain: &chain,
                 at: 0,
             },
@@ -884,8 +2002,8 @@ mod tests {
     fn a_window_root_twenty_ancestors_up_is_found_as_the_last_node_read() {
         let (walked, parent_reads) = walk(30, 20);
         assert_eq!(walked.path.len(), 21);
-        assert_eq!(walked.path.first().map(String::as_str), Some("Pane:n20"));
-        assert_eq!(walked.path.last().map(String::as_str), Some("Pane:n0"));
+        assert_eq!(walked.path.first().map(|n| n.name.as_str()), Some("n20"));
+        assert_eq!(walked.path.last().map(|n| n.name.as_str()), Some("n0"));
         assert_eq!(walked.window_root_offset, Some(0));
         assert_eq!(walked.root_handle, ROOT);
         assert_eq!(walked.language, "da");
@@ -896,7 +2014,7 @@ mod tests {
     fn a_window_root_twenty_one_ancestors_up_is_not_found() {
         let (walked, parent_reads) = walk(30, 21);
         assert_eq!(walked.path.len(), 21);
-        assert_eq!(walked.path.first().map(String::as_str), Some("Pane:n20"));
+        assert_eq!(walked.path.first().map(|n| n.name.as_str()), Some("n20"));
         assert_eq!(walked.window_root_offset, None);
         assert_eq!(
             walked.language, "",
@@ -1188,7 +2306,12 @@ mod tests {
             localized_control_type: "button".into(),
             is_password: false,
             value: Some(String::new()),
-            tree_path: vec!["Window:Notepad".into(), "Button:Save".into()],
+            value_read_only: true,
+            chain: vec![
+                ChainNode::named("Window", "Notepad"),
+                ChainNode::named("Button", "Save"),
+            ],
+            held_regions: HeldRegions::none(),
             ..Default::default()
         };
 
@@ -1213,7 +2336,11 @@ mod tests {
             is_password: false,
             value: Some("hello world".into()),
             value_read_only: true,
-            tree_path: vec!["Window:App".into(), "Edit:Search".into()],
+            chain: vec![
+                ChainNode::named("Window", "App"),
+                ChainNode::named("Edit", "Search"),
+            ],
+            held_regions: HeldRegions::none(),
             ..Default::default()
         };
 
@@ -1228,10 +2355,12 @@ mod tests {
             tag: "Edit".into(),
             name: "Search".into(),
             value: Some(String::new()),
+            held_regions: HeldRegions::none(),
             ..Default::default()
         });
         assert_eq!(el.value, Some(String::new()));
         assert_eq!(el.text, Some("Search".into()));
+        assert_eq!(el.name, Some("Search".into()));
     }
 
     // Regression: a field's text was its value, the text the person entered
@@ -1243,6 +2372,7 @@ mod tests {
             tag: "Edit".into(),
             name: "Search".into(),
             value: Some("hello you".into()),
+            held_regions: HeldRegions::none(),
             ..Default::default()
         });
         assert_eq!(named.text, Some("Search".into()));
@@ -1250,6 +2380,7 @@ mod tests {
         let unnamed = map_element(&NativeElementProperties {
             tag: "Edit".into(),
             value: Some("hello you".into()),
+            held_regions: HeldRegions::none(),
             ..Default::default()
         });
         assert_eq!(unnamed.text, None);
@@ -1294,6 +2425,7 @@ mod tests {
             tag: "Edit".into(),
             value: Some("a".repeat(150)),
             value_read_only: true,
+            held_regions: HeldRegions::none(),
             ..Default::default()
         });
         assert_eq!(el.value, Some("a".repeat(150)));
@@ -1326,7 +2458,10 @@ mod tests {
             localized_control_type: "edit".into(),
             is_password: true,
             value: Some("s3cret!".into()),
-            tree_path: vec!["Window:Login".into(), "Edit:Password".into()],
+            chain: vec![
+                ChainNode::named("Window", "Login"),
+                ChainNode::named("Edit", "Password"),
+            ],
             ..Default::default()
         };
 
@@ -1344,7 +2479,7 @@ mod tests {
             localized_control_type: String::new(),
             is_password: false,
             value: Some(String::new()),
-            tree_path: vec![],
+            chain: vec![],
             ..Default::default()
         };
 
@@ -1369,7 +2504,11 @@ mod tests {
             is_password: false,
             value: Some(long_value),
             value_read_only: true,
-            tree_path: vec!["Window:App".into(), "Edit".into()],
+            chain: vec![
+                ChainNode::named("Window", "App"),
+                ChainNode::named("Edit", ""),
+            ],
+            held_regions: HeldRegions::none(),
             ..Default::default()
         };
 
@@ -1414,11 +2553,12 @@ mod tests {
             is_password: false,
             value: Some("Norway".into()),
             value_read_only: true,
-            tree_path: vec![
-                "Window:Settings".into(),
-                "Group:Region".into(),
-                "ComboBox:Country".into(),
+            chain: vec![
+                ChainNode::named("Window", "Settings"),
+                ChainNode::named("Group", "Region"),
+                ChainNode::named("ComboBox", "Country"),
             ],
+            held_regions: HeldRegions::none(),
             ..Default::default()
         };
 
@@ -1443,7 +2583,12 @@ mod tests {
             localized_control_type: "hyperlink".into(),
             is_password: false,
             value: Some(String::new()),
-            tree_path: vec!["Window:Browser".into(), "Hyperlink:Click here".into()],
+            value_read_only: true,
+            chain: vec![
+                ChainNode::named("Window", "Browser"),
+                ChainNode::named("Hyperlink", "Click here"),
+            ],
+            held_regions: HeldRegions::none(),
             ..Default::default()
         };
 
@@ -1461,12 +2606,13 @@ mod tests {
             name: "Documents".into(),
             localized_control_type: "tree item".into(),
             is_password: false,
-            value: Some(String::new()),
-            tree_path: vec![
-                "Window:Explorer".into(),
-                "Tree:Folders".into(),
-                "TreeItem:Documents".into(),
+            value: None,
+            chain: vec![
+                ChainNode::named("Window", "Explorer"),
+                ChainNode::named("Tree", "Folders"),
+                ChainNode::named("TreeItem", "Documents"),
             ],
+            held_regions: HeldRegions::none(),
             ..Default::default()
         };
 
@@ -1499,13 +2645,15 @@ mod tests {
             class_name: "Button".to_string(),
             framework_id: "WPF".to_string(),
             labeled_by: "Actions".to_string(),
+            label: LabelFacts::apart(),
+            held_regions: HeldRegions::none(),
             position_in_set: 2,
             size_of_set: 5,
             level: 1,
-            tree_path: vec![
-                "Window:App".to_string(),
-                "Pane:Toolbar".to_string(),
-                "Button:Save".to_string(),
+            chain: vec![
+                ChainNode::named("Window", "App"),
+                ChainNode::named("Pane", "Toolbar"),
+                ChainNode::named("Button", "Save"),
             ],
             window_root_offset: Some(0),
             measurements: LocatorMeasurements {
@@ -1638,23 +2786,23 @@ mod tests {
         // The window's root is the first segment.
         assert_eq!(
             map_element(&props).place_in_window.as_deref(),
-            Some("Pane:Toolbar\u{1f}Button:Save")
+            Some("Pane\u{1f}Button")
         );
         // Another title, and another kind of root, give the same place.
-        props.tree_path[0] = "Pane:*App - changed".to_string();
+        props.chain[0] = ChainNode::named("Pane", "*App - changed");
         assert_eq!(
             map_element(&props).place_in_window.as_deref(),
-            Some("Pane:Toolbar\u{1f}Button:Save")
+            Some("Pane\u{1f}Button")
         );
         // A segment above the window is left out with it.
-        props.tree_path.insert(0, "Pane:Desktop 1".to_string());
+        props.chain.insert(0, ChainNode::named("Pane", "Desktop 1"));
         props.window_root_offset = Some(1);
         assert_eq!(
             map_element(&props).place_in_window.as_deref(),
-            Some("Pane:Toolbar\u{1f}Button:Save")
+            Some("Pane\u{1f}Button")
         );
         // The window itself is the empty place.
-        props.tree_path.truncate(2);
+        props.chain.truncate(2);
         assert_eq!(map_element(&props).place_in_window.as_deref(), Some(""));
         // No root found on the path: no place is known.
         props.window_root_offset = None;
@@ -1675,7 +2823,7 @@ mod tests {
     #[test]
     fn tree_path_entry_requires_the_window_root_inside_the_path() {
         let mut props = full_props();
-        props.window_root_offset = Some(props.tree_path.len());
+        props.window_root_offset = Some(props.chain.len());
         let el = map_element(&props);
         assert!(!el
             .locators
@@ -1743,20 +2891,17 @@ mod tests {
     }
 
     #[test]
-    fn password_element_keeps_identity_locators_and_no_text() {
+    fn a_password_element_keeps_the_locators_that_hold_no_name_and_has_no_text() {
         let mut props = full_props();
         props.is_password = true;
         props.value = Some("secret".to_string());
         let el = map_element(&props);
         assert_eq!(el.text, None);
-        assert!(el
-            .locators
-            .iter()
-            .any(|l| matches!(l, LocatorEntry::AutomationId { .. })));
-        assert!(el
-            .locators
-            .iter()
-            .any(|l| matches!(l, LocatorEntry::RoleName { .. })));
+        assert_eq!(el.name, None);
+        assert_eq!(
+            locator_strategies(&el),
+            vec!["automation_id", "class_name", "labeled_by", "tree_path"]
+        );
     }
 
     #[test]
@@ -1832,5 +2977,1710 @@ mod tests {
             serde_json::to_value(&class_unmeasured).unwrap(),
             serde_json::json!({ "strategy": "class_name", "value": "Edit" })
         );
+    }
+
+    // -- editable regions and the names beside them --------------------------
+
+    /// The path to an element under the window "T": the root first.
+    fn chain_props(chain: Vec<ChainNode>, held_regions: HeldRegions) -> NativeElementProperties {
+        let own = chain.last().cloned().unwrap_or_default();
+        NativeElementProperties {
+            tag: own.tag,
+            name: own.name,
+            chain,
+            held_regions,
+            window_root_offset: Some(0),
+            ..Default::default()
+        }
+    }
+
+    /// The description as it is stored: the action stream's internal fields,
+    /// which the storage chokepoint deletes, left out.
+    fn stored_json(element: &ElementDescription) -> String {
+        let mut json = serde_json::to_value(element).unwrap();
+        let fields = json.as_object_mut().unwrap();
+        fields.remove("_raw_name");
+        fields.remove("_name_free");
+        json.to_string()
+    }
+
+    fn locator_strategies(element: &ElementDescription) -> Vec<&'static str> {
+        element
+            .locators
+            .iter()
+            .map(|l| match l {
+                LocatorEntry::AutomationId { .. } => "automation_id",
+                LocatorEntry::RoleName { .. } => "role_name",
+                LocatorEntry::ClassName { .. } => "class_name",
+                LocatorEntry::LabeledBy { .. } => "labeled_by",
+                LocatorEntry::TreePath { .. } => "tree_path",
+            })
+            .collect()
+    }
+
+    #[test]
+    fn an_element_inside_a_named_node_is_written_with_no_name_on_its_path() {
+        let props = chain_props(
+            vec![
+                ChainNode::named("Window", "T"),
+                ChainNode::named("Pane", ""),
+                ChainNode::named("Button", "Comment: QXJZ"),
+                ChainNode::editable("Edit", "Comment"),
+            ],
+            HeldRegions::Unknown,
+        );
+        let el = map_element(&props);
+        assert_eq!(el.selector, "Window:T > Pane > Button > Edit");
+        assert_eq!(el.name, None);
+        assert_eq!(el.text, None);
+        assert_eq!(locator_strategies(&el), vec!["tree_path"]);
+        assert!(!stored_json(&el).contains("QXJZ"), "{}", stored_json(&el));
+        // The name it does not write is still there for the sensitivity
+        // judgement, which reads the field's own name.
+        assert_eq!(el.raw_name.as_deref(), Some("Comment"));
+    }
+
+    #[test]
+    fn a_node_holding_an_editable_region_and_every_node_above_it_have_no_name() {
+        // The button itself is the innermost node holding the region.
+        let props = chain_props(
+            vec![
+                ChainNode::named("Window", "T"),
+                ChainNode::named("Pane", "Page QXJZ"),
+                ChainNode::named("Button", "Comment: QXJZ"),
+            ],
+            HeldRegions::Read {
+                innermost_holder: Some(2),
+                renamed: Vec::new(),
+            },
+        );
+        let el = map_element(&props);
+        assert_eq!(el.selector, "Window:T > Pane > Button");
+        assert_eq!(el.name, None);
+        assert_eq!(el.text, None);
+        assert_eq!(locator_strategies(&el), vec!["tree_path"]);
+        assert!(!stored_json(&el).contains("QXJZ"), "{}", stored_json(&el));
+    }
+
+    #[test]
+    fn a_node_beside_an_editable_region_keeps_its_name() {
+        // A button in a cell that also holds a text box: the cell holds the
+        // region, the button does not.
+        let props = chain_props(
+            vec![
+                ChainNode::named("Window", "T"),
+                ChainNode::named("DataItem", "Item QXJZ Post"),
+                ChainNode::named("Button", "Post"),
+            ],
+            HeldRegions::Read {
+                innermost_holder: Some(1),
+                renamed: Vec::new(),
+            },
+        );
+        let el = map_element(&props);
+        assert_eq!(el.selector, "Window:T > DataItem > Button:Post");
+        assert_eq!(el.name.as_deref(), Some("Post"));
+        assert_eq!(el.text.as_deref(), Some("Post"));
+        assert_eq!(locator_strategies(&el), vec!["role_name", "tree_path"]);
+        assert_eq!(el.raw_name, None);
+        assert!(!stored_json(&el).contains("QXJZ"), "{}", stored_json(&el));
+    }
+
+    #[test]
+    fn an_editable_element_named_by_what_it_holds_has_no_name() {
+        // A grid cell whose name is its value.
+        let mut props = chain_props(
+            vec![
+                ChainNode::named("Window", "T"),
+                ChainNode::named("DataGrid", "Orders"),
+                ChainNode::named("Edit", "QXJZ"),
+            ],
+            HeldRegions::none(),
+        );
+        props.value = Some("QXJZ".into());
+        props.value_read_only = false;
+        let el = map_element(&props);
+        // The grid holds the cell, and its own name holds none of the value.
+        assert_eq!(el.selector, "Window:T > DataGrid:Orders > Edit");
+        assert_eq!(el.name, None);
+        assert_eq!(el.text, None);
+        assert_eq!(locator_strategies(&el), vec!["tree_path"]);
+        assert!(!stored_json(&el).contains("QXJZ"), "{}", stored_json(&el));
+        // The value itself stays where a `type` action reads it.
+        assert_eq!(el.value.as_deref(), Some("QXJZ"));
+    }
+
+    #[test]
+    fn the_top_level_windows_title_is_kept_and_a_node_above_it_is_not() {
+        let mut props = chain_props(
+            vec![
+                ChainNode::named("Pane", "Desktop 1"),
+                ChainNode::named("Window", "Notes"),
+                ChainNode::editable("Edit", "Text editor"),
+            ],
+            HeldRegions::Unknown,
+        );
+        props.window_root_offset = Some(1);
+        let el = map_element(&props);
+        assert_eq!(el.selector, "Pane > Window:Notes > Edit");
+        let tree_path = el.locators.iter().find_map(|l| match l {
+            LocatorEntry::TreePath { value } => Some(value.as_str()),
+            _ => None,
+        });
+        assert_eq!(tree_path, Some("Window:Notes > Edit"));
+        // A window that is itself editable has no title to keep.
+        props.chain[1].editable = true;
+        assert_eq!(map_element(&props).selector, "Pane > Window > Edit");
+        // With no window root found, no node is known to be the window.
+        props.chain[1].editable = false;
+        props.window_root_offset = None;
+        assert_eq!(map_element(&props).selector, "Pane > Window > Edit");
+    }
+
+    #[test]
+    fn a_node_above_the_top_level_window_is_written_without_its_name() {
+        // A window that holds no field, searched: every name in it is written.
+        let mut props = chain_props(
+            vec![
+                ChainNode::named("Pane", "Desktop 1"),
+                ChainNode::named("Window", "Plain"),
+                ChainNode::named("Button", "OK"),
+            ],
+            HeldRegions::none(),
+        );
+        props.window_root_offset = Some(1);
+        let el = map_element(&props);
+        assert_eq!(el.selector, "Pane > Window:Plain > Button:OK");
+        assert_eq!(el.name.as_deref(), Some("OK"));
+        assert_eq!(
+            el.name_free.unwrap().selector,
+            "Pane > Window:Plain > Button"
+        );
+        // The window itself, clicked.
+        props.chain.truncate(2);
+        props.tag = "Window".into();
+        props.name = "Plain".into();
+        let el = map_element(&props);
+        assert_eq!(el.selector, "Pane > Window:Plain");
+        assert_eq!(el.name.as_deref(), Some("Plain"));
+        // With no window found, no node is known to be above one: the search
+        // of a window is then never read, and no name is written.
+        props.window_root_offset = None;
+        props.held_regions = HeldRegions::Unknown;
+        assert_eq!(map_element(&props).selector, "Pane > Window");
+    }
+
+    #[test]
+    fn a_label_is_written_only_where_it_is_a_node_of_its_own() {
+        let field = |label: LabelFacts| {
+            let mut props = chain_props(
+                vec![
+                    ChainNode::named("Window", "T"),
+                    ChainNode::named("Group", "Name QXJZ"),
+                    ChainNode::editable("Edit", "Name"),
+                ],
+                HeldRegions::Unknown,
+            );
+            props.labeled_by = "Name QXJZ".into();
+            props.label = label;
+            map_element(&props)
+        };
+        // The label is the group around the field.
+        let wrapped = field(LabelFacts {
+            in_chain: true,
+            editable: false,
+            holds_editable: Some(true),
+        });
+        assert_eq!(locator_strategies(&wrapped), vec!["tree_path"]);
+        assert!(!stored_json(&wrapped).contains("QXJZ"));
+        // A label beside the field is kept.
+        assert_eq!(
+            locator_strategies(&field(LabelFacts::apart())),
+            vec!["labeled_by", "tree_path"]
+        );
+        // One that is editable, holds an editable region, or was not
+        // searched is not.
+        for label in [
+            LabelFacts {
+                editable: true,
+                ..LabelFacts::apart()
+            },
+            LabelFacts {
+                holds_editable: Some(true),
+                ..LabelFacts::apart()
+            },
+            LabelFacts {
+                holds_editable: None,
+                ..LabelFacts::apart()
+            },
+        ] {
+            assert_eq!(locator_strategies(&field(label)), vec!["tree_path"]);
+        }
+    }
+
+    fn unsettled_button() -> ElementDescription {
+        let props = chain_props(
+            vec![
+                ChainNode::named("Window", "T"),
+                ChainNode::named("Pane", "Toolbar"),
+                ChainNode::named("Button", "Save"),
+            ],
+            HeldRegions::Unknown,
+        );
+        map_element_unsettled(props, 42)
+    }
+
+    #[test]
+    fn a_description_made_before_its_window_was_searched_has_no_name_until_settled() {
+        let before = unsettled_button();
+        assert_eq!(before.selector, "Window:T > Pane > Button");
+        assert_eq!(before.name, None);
+        assert_eq!(before.unsettled.held().map(|(_, window)| *window), Some(42));
+
+        let after = settled(
+            ElementDescription {
+                described_after_ms: Some(0),
+                ..before
+            },
+            Settlement {
+                held_regions: HeldRegions::none(),
+                texts_beside: Default::default(),
+                label_holds_editable: None,
+            },
+        );
+        assert_eq!(after.selector, "Window:T > Pane:Toolbar > Button:Save");
+        assert_eq!(after.name.as_deref(), Some("Save"));
+        assert_eq!(after.described_after_ms, Some(0));
+        assert!(after.unsettled.held().is_none());
+    }
+
+    #[test]
+    fn a_name_that_changed_before_the_search_is_withheld() {
+        let after = settled(
+            unsettled_button(),
+            Settlement {
+                held_regions: HeldRegions::Read {
+                    innermost_holder: None,
+                    renamed: vec![1],
+                },
+                texts_beside: Default::default(),
+                label_holds_editable: None,
+            },
+        );
+        assert_eq!(after.selector, "Window:T > Pane > Button:Save");
+    }
+
+    #[test]
+    fn a_search_that_did_not_complete_keeps_every_name_no_region_is_known_to_hold() {
+        // The Save As dialog's Save button: its window is too large for the
+        // search, and nothing shows that a node of its path holds what was
+        // entered.
+        let after = settled(unsettled_button(), Settlement::default());
+        assert_eq!(after.selector, "Window:T > Pane:Toolbar > Button:Save");
+        assert_eq!(after.name.as_deref(), Some("Save"));
+        assert_eq!(after.text.as_deref(), Some("Save"));
+        assert_eq!(locator_strategies(&after), vec!["role_name", "tree_path"]);
+        assert!(after.unsettled.held().is_none());
+    }
+
+    #[test]
+    fn a_chain_that_became_editable_by_the_search_has_no_name() {
+        let mut live = vec![
+            ChainNode::named("Window", "T"),
+            ChainNode::named("Pane", "Toolbar"),
+            ChainNode::named("Button", "Save"),
+        ];
+        for (i, node) in live.iter_mut().enumerate() {
+            node.runtime_id = vec![i as i32 + 1];
+        }
+        let chain = live.clone();
+        live[1].editable = true;
+        let regions = settled_regions(&chain, false, &live, HeldRegions::none());
+        let props = chain_props(chain, regions);
+        assert_eq!(map_element(&props).selector, "Window:T > Pane > Button");
+    }
+
+    #[test]
+    fn an_editable_element_keeps_its_own_name_that_holds_none_of_its_text() {
+        // Notepad's editor, named "Text Editor", holding what was typed.
+        let mut props = chain_props(
+            vec![
+                ChainNode::named("Pane", "Desktop 1"),
+                ChainNode::named("Window", "Untitled - Notepad"),
+                ChainNode::editable("Edit", "Text Editor"),
+            ],
+            HeldRegions::Unknown,
+        );
+        props.window_root_offset = Some(1);
+        props.value = Some("hello QXJZ".into());
+        props.value_read_only = false;
+        let el = map_element(&props);
+        assert_eq!(el.name.as_deref(), Some("Text Editor"));
+        assert_eq!(
+            el.selector,
+            "Pane > Window:Untitled - Notepad > Edit:Text Editor"
+        );
+        // Its text is its name: a value a person can enter is never its text.
+        assert_eq!(el.text.as_deref(), Some("Text Editor"));
+        assert!(locator_strategies(&el).contains(&"role_name"));
+        assert!(!stored_json(&el)
+            .replace("\"value\":\"hello QXJZ\"", "")
+            .contains("QXJZ"));
+        // An empty editor, too.
+        props.value = Some(String::new());
+        assert_eq!(map_element(&props).name.as_deref(), Some("Text Editor"));
+    }
+
+    #[test]
+    fn an_editable_element_whose_text_is_not_known_has_no_name() {
+        let mut props = chain_props(
+            vec![
+                ChainNode::named("Window", "T"),
+                ChainNode::editable("Edit", "Comment"),
+            ],
+            HeldRegions::Unknown,
+        );
+        props.is_text_field = true;
+        assert_eq!(map_element(&props).name, None);
+    }
+
+    #[test]
+    fn a_node_holding_the_element_keeps_a_name_that_holds_none_of_its_text() {
+        let props = |wrapper: &str| {
+            let mut props = chain_props(
+                vec![
+                    ChainNode::named("Window", "T"),
+                    ChainNode::named("Button", wrapper),
+                    ChainNode::editable("Edit", "Comment"),
+                ],
+                HeldRegions::Unknown,
+            );
+            props.value = Some("QXJZ note".into());
+            props.value_read_only = false;
+            props
+        };
+        let el = map_element(&props("Comment"));
+        assert_eq!(el.selector, "Window:T > Button:Comment > Edit:Comment");
+        let el = map_element(&props("Comment: QXJZ note"));
+        assert_eq!(el.selector, "Window:T > Button > Edit:Comment");
+        assert!(!stored_json(&el)
+            .replace("\"value\":\"QXJZ note\"", "")
+            .contains("QXJZ"));
+    }
+
+    /// The Save As dialog's File name field: an Edit inside a combo box whose
+    /// value is the Edit's own text, with the window above the dialog's.
+    fn file_name_field(combo_value: &str, typed: &str) -> NativeElementProperties {
+        let mut combo = ChainNode::editable("ComboBox", "File name:");
+        combo.region_text = RegionText(Some(combo_value.to_string()));
+        let mut chain = vec![
+            ChainNode::named("Pane", "Desktop 1"),
+            ChainNode::named("Window", "Untitled - Notepad"),
+            ChainNode::named("Window", "Save As"),
+            ChainNode::named("Pane", ""),
+            combo,
+            ChainNode::editable("Edit", "File name:"),
+        ];
+        for (i, node) in chain.iter_mut().enumerate() {
+            node.runtime_id = vec![i as i32 + 1];
+        }
+        let mut props = chain_props(chain, HeldRegions::none());
+        props.window_root_offset = Some(2);
+        props.is_text_field = true;
+        props.value = Some(typed.to_string());
+        props.value_read_only = false;
+        mark_own_region(&mut props);
+        props
+    }
+
+    #[test]
+    fn a_combo_box_whose_value_is_the_field_s_own_text_is_the_field_s_own_region() {
+        let typed = "C:\\Users\\QXJZ\\delete_me.txt";
+        let el = map_element(&file_name_field(typed, typed));
+        assert_eq!(
+            el.selector,
+            "Pane > Window > Window:Save As > Pane > ComboBox:File name: > Edit:File name:"
+        );
+        assert_eq!(el.name.as_deref(), Some("File name:"));
+        assert!(!stored_json(&el)
+            .replace(
+                &format!("\"value\":{}", serde_json::to_string(typed).unwrap()),
+                ""
+            )
+            .contains("QXJZ"));
+    }
+
+    #[test]
+    fn an_empty_value_matches_no_region() {
+        for empty in ["", " ", "\n", "\r\n", "\u{200b}"] {
+            let props = file_name_field(empty, empty);
+            assert!(props.chain.iter().all(|node| !node.own_region), "{empty:?}");
+        }
+    }
+
+    #[test]
+    fn a_combo_box_whose_value_is_not_the_field_s_text_is_another_region() {
+        let el = map_element(&file_name_field("QXJZ other", "C:\\delete_me.txt"));
+        assert_eq!(
+            el.selector,
+            "Pane > Window > Window:Save As > Pane > ComboBox > Edit"
+        );
+        assert_eq!(el.name, None);
+    }
+
+    #[test]
+    fn the_search_counts_no_region_of_a_node_that_is_the_element_s_own_region() {
+        let typed = "C:\\delete_me.txt";
+        let props = file_name_field(typed, typed);
+        // The search finds the combo box itself editable, and nothing else.
+        let combo = props.chain[4].runtime_id.clone();
+        let found = held_regions_found(
+            &props.chain,
+            props.window_root_offset,
+            [combo.clone()],
+            |id: &Vec<i32>| id.clone(),
+            |_| None,
+            |_, _| false,
+        );
+        assert_eq!(found, HeldRegions::none());
+        let texts = texts_beside_from(
+            &props.chain,
+            [NodeBeside::new(combo, "ComboBox", Some(typed))],
+        );
+        assert!(texts.0.is_empty());
+        // Another region's value still counts.
+        let other = file_name_field("QXJZ other", typed);
+        let texts = texts_beside_from(
+            &other.chain,
+            [NodeBeside::new(
+                other.chain[4].runtime_id.clone(),
+                "ComboBox",
+                Some("QXJZ other"),
+            )],
+        );
+        assert_eq!(texts.0.len(), 1);
+    }
+
+    #[test]
+    fn a_window_title_is_kept_where_another_field_s_value_stands_in_it() {
+        let mut props = chain_props(
+            vec![
+                ChainNode::named("Pane", "Desktop 1"),
+                ChainNode::named("Window", "QXJZ notes.txt - Notepad"),
+                ChainNode::editable("Edit", "Text Editor"),
+            ],
+            HeldRegions::none(),
+        );
+        props.window_root_offset = Some(1);
+        props.value = Some("hello".into());
+        props.value_read_only = false;
+        assert_eq!(
+            map_element(&props).selector,
+            "Pane > Window:QXJZ notes.txt - Notepad > Edit:Text Editor"
+        );
+        props.texts_beside = TextsBeside(vec!["QXJZ notes.txt".into()]);
+        assert_eq!(
+            map_element(&props).selector,
+            "Pane > Window:QXJZ notes.txt - Notepad > Edit:Text Editor"
+        );
+    }
+
+    fn kept_path() -> Vec<ChainNode> {
+        let mut chain = vec![
+            ChainNode::named("Window", "Save As"),
+            ChainNode::editable("Edit", "File name:"),
+        ];
+        for (i, node) in chain.iter_mut().enumerate() {
+            node.runtime_id = vec![i as i32 + 1];
+        }
+        chain
+    }
+
+    #[test]
+    fn a_search_kept_in_a_window_with_value_changes_lasts_until_a_change_drops_it() {
+        let (window, field) = (100, 101);
+        let chain = kept_path();
+        let now = Instant::now();
+        let mut changes = WindowChanges::default();
+        let mut memo = RegionMemo::default();
+        let mark = changes.mark(window, field);
+        memo.keep_marked(
+            &chain,
+            0,
+            now,
+            HeldRegions::none(),
+            TextsBeside::default(),
+            Some(mark),
+        );
+        // The field's own value changes (typing) keep it, and show that the
+        // window's fields report value changes: kept past 1 s, up to 10 s.
+        changes.value_changed(window, field);
+        let later = now + Duration::from_secs(5);
+        assert!(memo
+            .found_marked(&chain, 0, later, changes.current(window))
+            .is_some());
+        assert!(memo
+            .found_marked(
+                &chain,
+                0,
+                now + REGION_MEMO_LONGEST,
+                changes.current(window)
+            )
+            .is_none());
+        // Another field's value change drops it.
+        changes.value_changed(window, 102);
+        assert!(memo
+            .found_marked(&chain, 0, later, changes.current(window))
+            .is_none());
+    }
+
+    #[test]
+    fn a_search_kept_in_a_window_with_no_value_change_seen_lasts_1_s() {
+        let (window, field) = (100, 101);
+        let chain = kept_path();
+        let now = Instant::now();
+        let mut changes = WindowChanges::default();
+        let mut memo = RegionMemo::default();
+        let mark = changes.mark(window, field);
+        memo.keep_marked(
+            &chain,
+            0,
+            now,
+            HeldRegions::none(),
+            TextsBeside::default(),
+            Some(mark),
+        );
+        let current = changes.current(window);
+        assert!(memo
+            .found_marked(&chain, 0, now + REGION_MEMO_TIME / 2, current)
+            .is_some());
+        assert!(memo
+            .found_marked(&chain, 0, now + REGION_MEMO_TIME, current)
+            .is_none());
+    }
+
+    #[test]
+    fn a_focus_change_or_a_new_element_in_the_window_drops_a_kept_search() {
+        let (window, field) = (100, 101);
+        let chain = kept_path();
+        let now = Instant::now();
+        for change in [0, 1] {
+            let mut changes = WindowChanges::default();
+            let mut memo = RegionMemo::default();
+            let mark = changes.mark(window, field);
+            memo.keep_marked(
+                &chain,
+                0,
+                now,
+                HeldRegions::none(),
+                TextsBeside::default(),
+                Some(mark),
+            );
+            changes.value_changed(window, field);
+            // A change in another window drops nothing.
+            changes.changed(200);
+            assert!(memo
+                .found_marked(&chain, 0, now, changes.current(window))
+                .is_some());
+            if change == 0 {
+                changes.changed(window);
+            } else {
+                changes.value_changed(window, 0);
+            }
+            assert!(memo
+                .found_marked(&chain, 0, now, changes.current(window))
+                .is_none());
+        }
+    }
+
+    #[test]
+    fn a_field_with_no_window_of_its_own_drops_the_search_at_its_own_value_change() {
+        let window = 100;
+        let chain = kept_path();
+        let now = Instant::now();
+        let mut changes = WindowChanges::default();
+        let mut memo = RegionMemo::default();
+        let mark = changes.mark(window, 0);
+        memo.keep_marked(
+            &chain,
+            0,
+            now,
+            HeldRegions::none(),
+            TextsBeside::default(),
+            Some(mark),
+        );
+        changes.value_changed(window, 0);
+        assert!(memo
+            .found_marked(&chain, 0, now, changes.current(window))
+            .is_none());
+    }
+
+    #[test]
+    fn a_window_record_cleared_past_its_cap_drops_every_kept_search() {
+        let chain = kept_path();
+        let now = Instant::now();
+        let mut changes = WindowChanges::default();
+        let mut memo = RegionMemo::default();
+        let mark = changes.mark(1, 0);
+        memo.keep_marked(
+            &chain,
+            0,
+            now,
+            HeldRegions::none(),
+            TextsBeside::default(),
+            Some(mark),
+        );
+        for window in 2..=(MAX_TRACKED_WINDOWS as i64 + 1) {
+            changes.changed(window);
+        }
+        assert!(memo
+            .found_marked(&chain, 0, now, changes.current(1))
+            .is_none());
+        // A window tracked afresh is not mistaken for the one kept.
+        let _ = changes.mark(1, 0);
+        assert!(memo
+            .found_marked(&chain, 0, now, changes.current(1))
+            .is_none());
+    }
+
+    #[test]
+    fn the_caret_and_the_cursor_are_no_change_in_their_window() {
+        assert!(!object_changes_window(CARET_OBJECT));
+        assert!(!object_changes_window(CURSOR_OBJECT));
+        // OBJID_WINDOW, OBJID_CLIENT, a provider's own child id.
+        for other in [0, -4, -25, 12] {
+            assert!(object_changes_window(other));
+        }
+    }
+
+    #[test]
+    fn a_chain_node_s_debug_form_shows_no_region_text() {
+        let mut node = ChainNode::editable("ComboBox", "File name:");
+        node.region_text = RegionText(Some("QXJZ secret".into()));
+        assert!(!format!("{node:?}").contains("QXJZ"));
+    }
+
+    #[test]
+    fn a_name_cut_short_by_its_provider_still_holds_the_text() {
+        let long = "QXJZ ".repeat(80);
+        let mut props = chain_props(
+            vec![
+                ChainNode::named("Window", "T"),
+                ChainNode::named("Button", &format!("Comment: {}", &long[..120])),
+                ChainNode::editable("Edit", "Comment"),
+            ],
+            HeldRegions::Unknown,
+        );
+        props.value = Some(long.clone());
+        props.value_read_only = false;
+        assert_eq!(
+            map_element(&props).selector,
+            "Window:T > Button > Edit:Comment"
+        );
+    }
+
+    /// A wrapper named by the provider around an editable field holding
+    /// `value`: the selector written.
+    fn wrapper_selector(wrapper: &str, value: &str) -> String {
+        let mut props = chain_props(
+            vec![
+                ChainNode::named("Window", "T"),
+                ChainNode::named("Button", wrapper),
+                ChainNode::editable("Edit", "Comment"),
+            ],
+            HeldRegions::none(),
+        );
+        props.value = Some(value.into());
+        props.value_read_only = false;
+        map_element(&props).selector
+    }
+
+    #[test]
+    fn a_name_holds_the_text_whatever_the_provider_made_of_its_spaces_and_case() {
+        let withheld = "Window:T > Button > Edit:Comment";
+        assert_eq!(
+            wrapper_selector("Comment: Thanks! Bo", "Thanks!\nBo"),
+            withheld
+        );
+        assert_eq!(
+            wrapper_selector("Comment: pin 4471 9", "pin  4471\n9"),
+            withheld
+        );
+        assert_eq!(wrapper_selector("Comment: ab cd", "ab\u{a0}cd"), withheld);
+        assert_eq!(wrapper_selector("Comment: QXJZ", "qxjz"), withheld);
+        assert_eq!(
+            wrapper_selector("Comment: ab cd ef", "ab\ncd\nef"),
+            withheld
+        );
+    }
+
+    #[test]
+    fn a_name_that_is_part_of_the_text_holds_it() {
+        // A document named by its first line.
+        assert_eq!(
+            wrapper_selector("Hi Bo", "Hi Bo\nthanks for the call"),
+            "Window:T > Button > Edit:Comment"
+        );
+    }
+
+    #[test]
+    fn a_name_that_ends_in_the_start_of_the_text_holds_it() {
+        // A provider that cut the computed name after a few characters.
+        assert_eq!(
+            wrapper_selector("Comment: meet a", "meet at dock 7 at 9pm"),
+            "Window:T > Button > Edit:Comment"
+        );
+        assert_eq!(
+            wrapper_selector("Comment: hell", "hello"),
+            "Window:T > Button > Edit:Comment"
+        );
+        // A name sharing no start of the text keeps it.
+        assert_eq!(
+            wrapper_selector("Comment", "meet at dock 7 at 9pm"),
+            "Window:T > Button:Comment > Edit:Comment"
+        );
+    }
+
+    #[test]
+    fn a_text_field_reported_read_only_never_has_its_value_as_its_text() {
+        let props = NativeElementProperties {
+            tag: "Edit".into(),
+            name: "Notes".into(),
+            is_text_field: true,
+            value: Some("my QXJZ note".into()),
+            value_read_only: true,
+            chain: vec![
+                ChainNode::named("Window", "T"),
+                ChainNode::named("Edit", "Notes"),
+            ],
+            held_regions: HeldRegions::none(),
+            window_root_offset: Some(0),
+            ..Default::default()
+        };
+        let el = map_element(&props);
+        assert_ne!(el.text.as_deref(), Some("my QXJZ note"));
+        assert!(
+            !stored_json(&el)
+                .replace("\"value\":\"my QXJZ note\"", "")
+                .contains("QXJZ"),
+            "{}",
+            stored_json(&el)
+        );
+    }
+
+    #[test]
+    fn a_read_only_value_is_not_the_text_of_an_element_editable_by_its_text_range() {
+        // A group whose text range is editable, its value a read-only
+        // address, its name computed from what was typed inside it.
+        let mut props = chain_props(
+            vec![
+                ChainNode::named("Window", "T"),
+                ChainNode::editable("Group", "Comment: QXJZ"),
+            ],
+            HeldRegions::none(),
+        );
+        props.value = Some("https://app.example/doc".into());
+        props.value_read_only = true;
+        let el = map_element(&props);
+        assert_eq!(el.selector, "Window:T > Group");
+        assert_eq!(el.name, None);
+    }
+
+    #[test]
+    fn a_label_whose_name_holds_the_elements_text_is_not_written() {
+        let mut props = chain_props(
+            vec![
+                ChainNode::named("Window", "T"),
+                ChainNode::editable("Edit", "Comment"),
+            ],
+            HeldRegions::none(),
+        );
+        props.value = Some("QXJZ note".into());
+        props.value_read_only = false;
+        props.label = LabelFacts::apart();
+        props.labeled_by = "Preview: QXJZ note".into();
+        assert!(!locator_strategies(&map_element(&props)).contains(&"labeled_by"));
+        props.labeled_by = "Comment".into();
+        assert!(locator_strategies(&map_element(&props)).contains(&"labeled_by"));
+    }
+
+    #[test]
+    fn editability_reads_a_password_field_as_editable() {
+        assert_eq!(editability(true, false, None, None), Editability::Editable);
+        assert_eq!(
+            editability(true, false, Some(Some(true)), Some(TextReadOnly::ReadOnly)),
+            Editability::Editable
+        );
+    }
+
+    #[test]
+    fn editability_reads_a_value_by_its_read_only_answer() {
+        assert_eq!(
+            editability(false, false, None, None),
+            Editability::NotEditable
+        );
+        assert_eq!(
+            editability(false, false, Some(Some(true)), None),
+            Editability::NotEditable
+        );
+        assert_eq!(
+            editability(false, false, Some(Some(false)), None),
+            Editability::Editable
+        );
+        // No answer reads as a value a person can enter.
+        assert_eq!(
+            editability(false, false, Some(None), None),
+            Editability::Editable
+        );
+    }
+
+    #[test]
+    fn editability_reads_a_text_range_by_its_read_only_answer() {
+        let of_text = |answer| editability(false, false, None, Some(answer));
+        assert_eq!(of_text(TextReadOnly::ReadOnly), Editability::NotEditable);
+        assert_eq!(of_text(TextReadOnly::Editable), Editability::Editable);
+        // Part of the range can be edited: the node holds an editable region.
+        assert_eq!(of_text(TextReadOnly::Mixed), Editability::HoldsRegion);
+        assert_eq!(of_text(TextReadOnly::NotSupported), Editability::Editable);
+        // A read-only value beside a range editable in part: it holds one.
+        assert_eq!(
+            editability(false, false, Some(Some(true)), Some(TextReadOnly::Mixed)),
+            Editability::HoldsRegion
+        );
+        // A value a person can enter decides, whatever the range answers.
+        assert_eq!(
+            editability(
+                false,
+                false,
+                Some(Some(false)),
+                Some(TextReadOnly::ReadOnly)
+            ),
+            Editability::Editable
+        );
+    }
+
+    #[test]
+    fn a_node_reporting_part_of_itself_editable_holds_a_region_and_what_is_below_it_does_not_sit_in_one(
+    ) {
+        // A document that holds a text field somewhere: the document and what
+        // is above it have no name; a button in it keeps its own.
+        let chain = vec![
+            ChainNode::named("Window", "T"),
+            ChainNode::named("Pane", "Tab QXJZ"),
+            ChainNode::named("Document", "Page QXJZ").with_editability(Editability::HoldsRegion),
+            ChainNode::named("Button", "Post"),
+        ];
+        let el = map_element(&chain_props(chain.clone(), HeldRegions::none()));
+        assert_eq!(el.selector, "Window:T > Pane > Document > Button:Post");
+        assert_eq!(el.name.as_deref(), Some("Post"));
+        assert!(!stored_json(&el).contains("QXJZ"), "{}", stored_json(&el));
+        // With the window not searched, what the document reports is all
+        // that is known: the button keeps its name.
+        let unsearched = map_element(&chain_props(chain, HeldRegions::Unknown));
+        assert_eq!(
+            unsearched.selector,
+            "Window:T > Pane > Document > Button:Post"
+        );
+        // The document itself, described: no name.
+        let document = map_element(&chain_props(
+            vec![
+                ChainNode::named("Window", "T"),
+                ChainNode::named("Document", "Page QXJZ")
+                    .with_editability(Editability::HoldsRegion),
+            ],
+            HeldRegions::none(),
+        ));
+        assert_eq!(document.selector, "Window:T > Document");
+        assert_eq!(document.name, None);
+        assert_eq!(document.text, None);
+    }
+
+    #[test]
+    fn editability_reads_a_text_field_as_editable_whatever_it_reports_of_read_only() {
+        // A field a person typed into and the program then switched off still
+        // holds what was entered.
+        assert_eq!(
+            editability(false, true, Some(Some(true)), None),
+            Editability::Editable
+        );
+        assert_eq!(
+            editability(false, true, Some(Some(true)), Some(TextReadOnly::ReadOnly)),
+            Editability::Editable
+        );
+        assert_eq!(
+            editability(false, true, None, Some(TextReadOnly::ReadOnly)),
+            Editability::Editable
+        );
+        assert_eq!(editability(false, true, None, None), Editability::Editable);
+        // Only a text field: a read-only value elsewhere stays not editable.
+        assert_eq!(
+            editability(false, false, Some(Some(true)), Some(TextReadOnly::ReadOnly)),
+            Editability::NotEditable
+        );
+    }
+
+    #[test]
+    fn a_text_field_reported_read_only_has_no_name_and_no_text() {
+        let props = NativeElementProperties {
+            tag: "Edit".into(),
+            name: "SSN QXJZ".into(),
+            is_text_field: true,
+            value: Some("QXJZ".into()),
+            value_read_only: true,
+            chain: vec![
+                ChainNode::named("Window", "T"),
+                ChainNode::named("Edit", "SSN QXJZ"),
+            ],
+            held_regions: HeldRegions::none(),
+            window_root_offset: Some(0),
+            ..Default::default()
+        };
+        let el = map_element(&props);
+        assert_eq!(el.name, None);
+        assert_eq!(el.text, None);
+        assert_eq!(el.selector, "Window:T > Edit");
+        assert!(!stored_json(&el).contains("QXJZ"), "{}", stored_json(&el));
+    }
+
+    // -- the search of a window, over a tree given by hand ---------------------
+
+    /// A window's nodes by identity: each names the node above it; `0` is no
+    /// node (the read of the node above failed).
+    struct Tree(Vec<(i32, i32)>);
+
+    impl Tree {
+        fn id_of(&self) -> impl Fn(&i32) -> Vec<i32> + '_ {
+            // The node 99 reports no identity.
+            |node| if *node == 99 { Vec::new() } else { vec![*node] }
+        }
+        fn parent_of(&self) -> impl Fn(&i32) -> Option<i32> + '_ {
+            |node| {
+                self.0
+                    .iter()
+                    .find(|(child, _)| child == node)
+                    .map(|(_, parent)| *parent)
+                    .filter(|parent| *parent != 0)
+            }
+        }
+        fn search(&self, chain: &[ChainNode], root: Option<usize>, hits: &[i32]) -> HeldRegions {
+            held_regions_found(
+                chain,
+                root,
+                hits.iter().copied(),
+                self.id_of(),
+                self.parent_of(),
+                |_, _| false,
+            )
+        }
+    }
+
+    fn node_with_id(tag: &str, name: &str, id: i32) -> ChainNode {
+        ChainNode {
+            runtime_id: if id == 0 { Vec::new() } else { vec![id] },
+            ..ChainNode::named(tag, name)
+        }
+    }
+
+    /// Window(1) > Pane(2) > Button(3), the chain of a click on the button.
+    fn clicked_button_chain() -> Vec<ChainNode> {
+        vec![
+            node_with_id("Window", "T", 1),
+            node_with_id("Pane", "Card QXJZ", 2),
+            node_with_id("Button", "Comment: QXJZ", 3),
+        ]
+    }
+
+    fn holder(index: usize) -> HeldRegions {
+        HeldRegions::Read {
+            innermost_holder: Some(index),
+            renamed: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn the_search_marks_the_innermost_node_of_the_chain_an_editable_node_is_under() {
+        // An edit field (10) in a group (11) in the button; another (12)
+        // straight under the pane.
+        let tree = Tree(vec![(10, 11), (11, 3), (3, 2), (12, 2), (2, 1)]);
+        let chain = clicked_button_chain();
+        assert_eq!(tree.search(&chain, Some(0), &[12]), holder(1));
+        assert_eq!(tree.search(&chain, Some(0), &[12, 10]), holder(2));
+        assert_eq!(tree.search(&chain, Some(0), &[10, 12]), holder(2));
+        assert_eq!(tree.search(&chain, Some(0), &[]), HeldRegions::none());
+    }
+
+    #[test]
+    fn a_search_is_taken_again_for_the_same_path_within_its_time() {
+        let chain = clicked_button_chain();
+        let now = Instant::now();
+        let mut memo = RegionMemo::default();
+        assert_eq!(memo.found(&chain, 0, now), None);
+        memo.keep(&chain, 0, now, holder(1));
+        assert_eq!(
+            memo.found(&chain, 0, now + REGION_MEMO_TIME / 2),
+            Some(holder(1))
+        );
+        // Not past its time, not in another view, not for another path.
+        assert_eq!(memo.found(&chain, 0, now + REGION_MEMO_TIME), None);
+        assert_eq!(memo.found(&chain, 1, now), None);
+        let mut other = chain.clone();
+        other[2].runtime_id = vec![4];
+        assert_eq!(memo.found(&other, 0, now), None);
+    }
+
+    #[test]
+    fn a_path_with_a_node_of_no_identity_is_never_taken_again() {
+        let mut chain = clicked_button_chain();
+        chain[1].runtime_id = Vec::new();
+        let now = Instant::now();
+        let mut memo = RegionMemo::default();
+        memo.keep(&chain, 0, now, holder(1));
+        assert_eq!(memo.found(&chain, 0, now), None);
+    }
+
+    #[test]
+    fn a_search_that_did_not_complete_is_not_taken_again() {
+        let chain = clicked_button_chain();
+        let now = Instant::now();
+        let mut memo = RegionMemo::default();
+        memo.keep(&chain, 0, now, HeldRegions::Unknown);
+        assert_eq!(memo.found(&chain, 0, now), None);
+    }
+
+    /// A field labelled by text that holds another field: "Repeat every
+    /// [3] days", where 3 was typed into the other field.
+    fn label_holding_another_field() -> NativeElementProperties {
+        let mut props = chain_props(
+            vec![
+                ChainNode::named("Window", "T"),
+                ChainNode::named("Group", "Repeat every 3 days"),
+                ChainNode::editable("Edit", "Repeat every 3 days"),
+            ],
+            HeldRegions::none(),
+        );
+        props.value = Some(String::new());
+        props.value_read_only = false;
+        props.label = LabelFacts::apart();
+        props.labeled_by = "Repeat every 3 days".into();
+        props
+    }
+
+    #[test]
+    fn a_name_that_holds_another_fields_text_is_withheld() {
+        let mut props = label_holding_another_field();
+        // Without the other field's text, the names stand.
+        let el = map_element(&props);
+        assert_eq!(el.name.as_deref(), Some("Repeat every 3 days"));
+        props.texts_beside = TextsBeside(vec!["3".into()]);
+        let el = map_element(&props);
+        assert_eq!(el.name, None);
+        assert_eq!(el.selector, "Window:T > Group > Edit");
+        assert!(!locator_strategies(&el).contains(&"labeled_by"));
+        assert!(!locator_strategies(&el).contains(&"role_name"));
+        assert!(
+            !stored_json(&el).contains("every 3"),
+            "{}",
+            stored_json(&el)
+        );
+    }
+
+    #[test]
+    fn a_name_that_holds_none_of_the_other_fields_texts_is_kept() {
+        let mut props = label_holding_another_field();
+        props.texts_beside = TextsBeside(vec!["42".into(), String::new()]);
+        let el = map_element(&props);
+        assert_eq!(el.name.as_deref(), Some("Repeat every 3 days"));
+        assert_eq!(names_lost_to_texts_beside(&props), 0);
+        props.texts_beside = TextsBeside(vec!["3".into()]);
+        // The group, the element and its label.
+        assert_eq!(names_lost_to_texts_beside(&props), 3);
+    }
+
+    /// A link's value is the address it points to, entered by no one: it is
+    /// no other field's text, and a name that holds it keeps its name.
+    #[test]
+    fn a_link_s_address_is_no_other_field_s_text() {
+        let mut props = chain_props(
+            vec![
+                ChainNode::named("Pane", "Desktop 1"),
+                ChainNode::named("Window", "Docs - App"),
+                ChainNode::named("Group", "Navigation"),
+                ChainNode::named("Hyperlink", "docs.example.com/guide"),
+            ],
+            HeldRegions::none(),
+        );
+        props.window_root_offset = Some(1);
+        props.tag = "Hyperlink".into();
+        props.name = "docs.example.com/guide".into();
+        props.chain.last_mut().unwrap().runtime_id = vec![9];
+        props.texts_beside = texts_beside_from(
+            &props.chain,
+            [NodeBeside::new(
+                vec![7],
+                "Hyperlink",
+                Some("https://docs.example.com/api"),
+            )],
+        );
+        let el = map_element(&props);
+        assert_eq!(el.name.as_deref(), Some("docs.example.com/guide"));
+        assert_eq!(names_lost_to_texts_beside(&props), 0);
+    }
+
+    #[test]
+    fn the_other_fields_texts_leave_out_the_element_password_fields_and_empty_values() {
+        let chain = clicked_button_chain();
+        let long = "x".repeat(MAX_TEXT_BESIDE + 10);
+        let texts = texts_beside_from(
+            &chain,
+            vec![
+                NodeBeside::new(vec![3], "Edit", Some("own")),
+                NodeBeside {
+                    is_password: true,
+                    ..NodeBeside::new(vec![10], "Edit", Some("secret"))
+                },
+                NodeBeside::new(vec![11], "Edit", Some("")),
+                NodeBeside::new(vec![12], "Edit", None),
+                NodeBeside::new(vec![13], "Edit", Some("3")),
+                NodeBeside::new(vec![14], "Edit", Some(&long)),
+            ],
+        );
+        assert_eq!(texts.0.len(), 2);
+        assert_eq!(texts.0[0], "3");
+        assert_eq!(texts.0[1].chars().count(), MAX_TEXT_BESIDE);
+    }
+
+    #[test]
+    fn the_other_fields_texts_are_not_shown_by_the_debug_form() {
+        let mut props = label_holding_another_field();
+        props.texts_beside = TextsBeside(vec!["QXJZ typed".into()]);
+        let shown = format!("{props:?}");
+        assert!(!shown.contains("QXJZ"), "{shown}");
+    }
+
+    #[test]
+    fn a_search_taken_again_brings_the_other_fields_texts() {
+        let chain = clicked_button_chain();
+        let now = Instant::now();
+        let mut memo = RegionMemo::default();
+        memo.keep_with(&chain, 0, now, holder(1), TextsBeside(vec!["3".into()]));
+        assert_eq!(
+            memo.found_with(&chain, 0, now),
+            Some((holder(1), TextsBeside(vec!["3".into()])))
+        );
+    }
+
+    #[test]
+    fn the_search_leaves_out_the_element_itself() {
+        // The clicked button is itself editable (3): its own region is told by
+        // its own text, so the search counts only the regions beside it.
+        let tree = Tree(vec![(3, 2), (12, 2), (2, 1)]);
+        let chain = clicked_button_chain();
+        assert_eq!(tree.search(&chain, Some(0), &[3]), HeldRegions::none());
+        assert_eq!(tree.search(&chain, Some(0), &[3, 12]), holder(1));
+        // A field inside the element is not the element.
+        let tree = Tree(vec![(10, 3), (3, 2), (2, 1)]);
+        assert_eq!(tree.search(&chain, Some(0), &[3, 10]), holder(2));
+    }
+
+    #[test]
+    fn an_editable_node_that_is_a_node_of_the_chain_is_marked_itself() {
+        let tree = Tree(vec![(3, 2), (2, 1)]);
+        assert_eq!(
+            tree.search(&clicked_button_chain(), Some(0), &[2]),
+            holder(1)
+        );
+    }
+
+    #[test]
+    fn a_walk_that_meets_an_earlier_walk_ends_there() {
+        // Two fields (10, 12) under one group (11) beside the button: the
+        // second walk stops at the group the first passed, whose own way up
+        // is then never read again.
+        let reads = std::cell::RefCell::new(Vec::new());
+        let tree = Tree(vec![(10, 11), (12, 11), (11, 2), (3, 2), (2, 1)]);
+        let found = held_regions_found(
+            &clicked_button_chain(),
+            Some(0),
+            [10, 12],
+            tree.id_of(),
+            |node| {
+                reads.borrow_mut().push(*node);
+                tree.parent_of()(node)
+            },
+            |_, _| false,
+        );
+        assert_eq!(found, holder(1));
+        assert_eq!(*reads.borrow(), vec![10, 11, 12]);
+    }
+
+    #[test]
+    fn a_search_over_a_chain_with_a_node_of_no_identity_takes_every_node_to_hold_what_it_found() {
+        // The button reports no identity: a walk from the field inside it
+        // passes it unrecognised and would mark only the pane above.
+        let tree = Tree(vec![(10, 99), (99, 2), (2, 1)]);
+        let mut chain = clicked_button_chain();
+        chain[2].runtime_id = Vec::new();
+        assert_eq!(
+            tree.search(&chain, Some(0), &[10]),
+            HeldRegions::every_node(&chain)
+        );
+        // Where nothing editable was found, no node holds one.
+        assert_eq!(tree.search(&chain, Some(0), &[]), HeldRegions::none());
+        let el = map_element(&NativeElementProperties {
+            held_regions: tree.search(&chain, Some(0), &[10]),
+            ..chain_props(chain, HeldRegions::Unknown)
+        });
+        assert_eq!(el.selector, "Window:T > Pane > Button");
+        assert!(!stored_json(&el).contains("QXJZ"), "{}", stored_json(&el));
+    }
+
+    #[test]
+    fn a_search_over_a_chain_whose_window_root_was_not_found_takes_every_node_to_hold_what_it_found(
+    ) {
+        // The chain was cut below an editable document (20): the walk from it
+        // goes up past the chain's top and never meets the chain.
+        let tree = Tree(vec![(3, 2), (2, 1), (1, 20), (20, 21)]);
+        let chain = clicked_button_chain();
+        assert_eq!(
+            tree.search(&chain, None, &[20]),
+            HeldRegions::every_node(&chain)
+        );
+        // Also where a walk does meet the chain; with nothing found, no node
+        // holds one.
+        assert_eq!(
+            tree.search(&chain, None, &[2]),
+            HeldRegions::every_node(&chain)
+        );
+        assert_eq!(tree.search(&chain, None, &[]), HeldRegions::none());
+    }
+
+    #[test]
+    fn a_walk_that_does_not_reach_the_chain_takes_every_node_to_hold_a_region() {
+        let chain = clicked_button_chain();
+        // The read of the node above the group (11) failed.
+        let cut = Tree(vec![(10, 11), (11, 0), (3, 2), (2, 1)]);
+        assert_eq!(
+            cut.search(&chain, Some(0), &[10]),
+            HeldRegions::every_node(&chain)
+        );
+        // A node on the walk reports no identity.
+        let unnamed = Tree(vec![(10, 99), (99, 2), (3, 2), (2, 1)]);
+        assert_eq!(
+            unnamed.search(&chain, Some(0), &[10]),
+            HeldRegions::every_node(&chain)
+        );
+        // The walk is longer than its cap.
+        let mut deep: Vec<(i32, i32)> = (100..100 + MAX_HOLDER_WALK as i32)
+            .map(|node| (node, node + 1))
+            .collect();
+        deep.push((100 + MAX_HOLDER_WALK as i32, 3));
+        deep.extend([(3, 2), (2, 1)]);
+        assert_eq!(
+            Tree(deep.clone()).search(&chain, Some(0), &[101]),
+            HeldRegions::every_node(&chain)
+        );
+        // One node fewer and the walk reaches the button.
+        assert_eq!(Tree(deep).search(&chain, Some(0), &[102]), holder(2));
+    }
+
+    #[test]
+    fn a_walk_that_stops_at_a_node_no_longer_there_skips_that_node() {
+        // Notepad destroys its edit control (10) and makes a new one when Word
+        // Wrap is turned on or off: the search can still return the old one,
+        // whose parent no read reaches since it is gone. A node that is no
+        // longer there holds no region; the walk is skipped.
+        let chain = clicked_button_chain();
+        let tree = Tree(vec![(3, 2), (2, 1), (12, 2)]);
+        let search = |hits: &[i32]| {
+            held_regions_found(
+                &chain,
+                Some(0),
+                hits.iter().copied(),
+                tree.id_of(),
+                tree.parent_of(),
+                |_: &i32, node: &i32| *node == 10,
+            )
+        };
+        assert_eq!(search(&[10]), HeldRegions::none());
+        // Another region the search found still counts.
+        assert_eq!(search(&[10, 12]), holder(1));
+        assert_eq!(search(&[12, 10]), holder(1));
+    }
+
+    #[test]
+    fn a_node_is_no_longer_there_where_uia_says_so_or_its_window_is_destroyed() {
+        // UI Automation answers no longer available.
+        assert!(no_longer_there(true, 0, true));
+        // A proxy still answers for a control whose window Windows has
+        // destroyed (Notepad's edit control on Word Wrap).
+        assert!(no_longer_there(false, 0x1234, false));
+        // A live node with a live window, or with no window of its own.
+        assert!(!no_longer_there(false, 0x1234, true));
+        assert!(!no_longer_there(false, 0, false));
+        assert!(!no_longer_there(false, 0, true));
+    }
+
+    #[test]
+    fn a_node_no_longer_there_is_skipped_only_where_no_read_said_password() {
+        assert!(may_skip_gone(true, false));
+        assert!(!may_skip_gone(true, true));
+        assert!(!may_skip_gone(false, false));
+        assert!(!may_skip_gone(false, true));
+    }
+
+    #[test]
+    fn a_walk_that_meets_the_nodes_of_a_skipped_walk_is_not_met_there() {
+        // Two fields (10, 13) under a group (11) that is gone: 10's walk is
+        // skipped. 13 is a password field, so its walk may not be skipped and
+        // must not count as met at the group 10's walk passed: the result
+        // does not hang on the order the search returned them in.
+        let chain = clicked_button_chain();
+        let tree = Tree(vec![(3, 2), (2, 1)]);
+        let search = |hits: &[i32]| {
+            held_regions_found(
+                &chain,
+                Some(0),
+                hits.iter().copied(),
+                tree.id_of(),
+                |node: &i32| match node {
+                    10 | 13 => Some(11),
+                    _ => tree.parent_of()(node),
+                },
+                |start: &i32, stopped: &i32| *stopped == 11 && *start != 13,
+            )
+        };
+        assert_eq!(search(&[13, 10]), HeldRegions::every_node(&chain));
+        assert_eq!(search(&[10, 13]), HeldRegions::every_node(&chain));
+    }
+
+    #[test]
+    fn a_walk_that_stops_at_a_node_still_there_takes_every_node_to_hold_a_region() {
+        // The node above the group (11) could not be read, and the group is
+        // still there: what holds the field is not known.
+        let chain = clicked_button_chain();
+        let cut = Tree(vec![(10, 11), (11, 0), (3, 2), (2, 1)]);
+        let found = held_regions_found(
+            &chain,
+            Some(0),
+            [10],
+            cut.id_of(),
+            cut.parent_of(),
+            |_: &i32, node: &i32| *node == 10,
+        );
+        assert_eq!(found, HeldRegions::every_node(&chain));
+    }
+
+    #[test]
+    fn a_node_whose_only_editable_node_is_a_password_field_has_no_name() {
+        // The provider names the wrapper with one bullet per character.
+        assert_eq!(editability(true, false, None, None), Editability::Editable);
+        let tree = Tree(vec![(10, 3), (3, 2), (2, 1)]);
+        let mut chain = clicked_button_chain();
+        chain[2].name = "Password: \u{2022}\u{2022}\u{2022}\u{2022}".into();
+        let el = map_element(&NativeElementProperties {
+            held_regions: tree.search(&chain, Some(0), &[10]),
+            ..chain_props(chain, HeldRegions::Unknown)
+        });
+        assert_eq!(el.selector, "Window:T > Pane > Button");
+        assert_eq!(el.name, None);
+        assert!(
+            !stored_json(&el).contains('\u{2022}'),
+            "{}",
+            stored_json(&el)
+        );
+    }
+
+    #[test]
+    fn a_field_switched_off_at_the_click_still_leaves_the_node_holding_it_without_a_name() {
+        // A row named by what it holds: a text field a person typed into and
+        // a Submit button. The click on Submit switches the field off, and
+        // the row's name stays as it was.
+        let after_the_click = editability(false, true, Some(Some(true)), None);
+        assert_eq!(after_the_click, Editability::Editable);
+        let tree = Tree(vec![(10, 2), (3, 2), (2, 1)]);
+        let chain = vec![
+            node_with_id("Window", "T", 1),
+            node_with_id("DataItem", "SSN QXJZ Submit", 2),
+            node_with_id("Button", "Submit", 3),
+        ];
+        let el = map_element(&NativeElementProperties {
+            held_regions: tree.search(&chain, Some(0), &[10]),
+            ..chain_props(chain, HeldRegions::Unknown)
+        });
+        assert_eq!(el.selector, "Window:T > DataItem > Button:Submit");
+        assert!(!stored_json(&el).contains("QXJZ"), "{}", stored_json(&el));
+    }
+
+    // -- a chain read at the click, settled when its window is searched --------
+
+    #[test]
+    fn a_settled_chain_keeps_a_name_only_where_the_node_is_found_again_as_it_was() {
+        let chain = clicked_button_chain();
+        let mut live = chain.clone();
+        assert_eq!(
+            settled_regions(&chain, false, &live, HeldRegions::none()),
+            HeldRegions::none()
+        );
+        // Renamed since, and gone since.
+        live[1].name = "Card QXJZ W".into();
+        live.pop();
+        assert_eq!(
+            settled_regions(&chain, false, &live, holder(0)),
+            HeldRegions::Read {
+                innermost_holder: Some(0),
+                renamed: vec![1, 2],
+            }
+        );
+        // A node read with no identity is never found again.
+        let mut unnamed = chain.clone();
+        unnamed[1].runtime_id = Vec::new();
+        assert_eq!(
+            settled_regions(&unnamed, false, &chain, HeldRegions::none()),
+            HeldRegions::Read {
+                innermost_holder: None,
+                renamed: vec![1],
+            }
+        );
+        // A search that did not complete stays unknown where every node is
+        // found again as it was.
+        assert_eq!(
+            settled_regions(&chain, false, &chain, HeldRegions::Unknown),
+            HeldRegions::Unknown
+        );
+    }
+
+    #[test]
+    fn a_search_that_did_not_complete_still_counts_what_the_path_reports_at_the_write() {
+        let chain = clicked_button_chain();
+        // Renamed since, or gone since: no name of the chain is known to hold
+        // no text.
+        let mut renamed = chain.clone();
+        renamed[2].name = "Comment: QXJZ W".into();
+        assert_eq!(
+            settled_regions(&chain, false, &renamed, HeldRegions::Unknown),
+            HeldRegions::every_node(&chain)
+        );
+        let mut gone = chain.clone();
+        gone.pop();
+        assert_eq!(
+            settled_regions(&chain, false, &gone, HeldRegions::Unknown),
+            HeldRegions::every_node(&chain)
+        );
+        // Editable now and not at the click.
+        let mut editable = chain.clone();
+        editable[2].editable = true;
+        assert_eq!(
+            settled_regions(&chain, false, &editable, HeldRegions::Unknown),
+            HeldRegions::every_node(&chain)
+        );
+    }
+
+    #[test]
+    fn a_click_that_closed_its_window_keeps_the_names_of_its_path() {
+        // The Save button of a dialog the click closed: the point now shows
+        // the window below, so no node of the path is gone by its name.
+        let chain = clicked_button_chain();
+        let below = vec![node_with_id("Window", "Untitled - Notepad", 7)];
+        assert!(point_shows_another_window(
+            &chain,
+            Some(0),
+            &below,
+            Some(0),
+            true
+        ));
+        assert!(point_shows_another_window(
+            &chain,
+            Some(0),
+            &chain,
+            Some(0),
+            false
+        ));
+        assert_eq!(
+            settled_regions(&chain, true, &below, HeldRegions::none()),
+            HeldRegions::none()
+        );
+        assert_eq!(
+            settled_regions(&chain, true, &below, HeldRegions::Unknown),
+            HeldRegions::Unknown
+        );
+        // Where the window is still there, a node not found again is gone.
+        let replaced = vec![chain[0].clone(), chain[1].clone()];
+        assert!(!point_shows_another_window(
+            &chain,
+            Some(0),
+            &replaced,
+            Some(0),
+            true
+        ));
+        assert_eq!(
+            settled_regions(&chain, false, &replaced, HeldRegions::none()),
+            HeldRegions::Read {
+                innermost_holder: None,
+                renamed: vec![2],
+            }
+        );
+    }
+
+    #[test]
+    fn a_live_read_that_found_nothing_or_no_window_shows_no_other_window() {
+        let chain = clicked_button_chain();
+        assert!(!point_shows_another_window(
+            &chain,
+            Some(0),
+            &[],
+            None,
+            true
+        ));
+        let cut_short = vec![chain[2].clone()];
+        assert!(!point_shows_another_window(
+            &chain,
+            Some(0),
+            &cut_short,
+            None,
+            true
+        ));
+        // Every node then counts as gone.
+        assert_eq!(
+            settled_regions(&chain, false, &[], HeldRegions::none()),
+            HeldRegions::Read {
+                innermost_holder: None,
+                renamed: vec![0, 1, 2],
+            }
+        );
+    }
+
+    #[test]
+    fn a_node_editable_at_the_click_and_still_editable_is_mapped_by_its_own_text() {
+        let mut chain = clicked_button_chain();
+        chain[2].editable = true;
+        assert_eq!(
+            settled_regions(&chain, false, &chain, HeldRegions::none()),
+            HeldRegions::none()
+        );
+    }
+
+    #[test]
+    fn a_settled_chain_counts_what_its_nodes_report_when_the_window_is_searched_too() {
+        let chain = clicked_button_chain();
+        // The pane reports itself editable by the time the window is
+        // searched: nothing of the chain keeps a name.
+        let mut live = chain.clone();
+        live[1].editable = true;
+        assert_eq!(
+            settled_regions(&chain, false, &live, HeldRegions::none()),
+            HeldRegions::every_node(&chain)
+        );
+        // The pane reports that it holds an editable region by then.
+        let mut live = chain.clone();
+        live[1].holds_editable = true;
+        assert_eq!(
+            settled_regions(&chain, false, &live, HeldRegions::none()),
+            holder(1)
+        );
+        assert_eq!(settled_regions(&chain, false, &live, holder(2)), holder(2));
+        // What the chain reported at the click still counts: `map_element`
+        // reads it from the chain itself.
+        let mut at_click = chain.clone();
+        at_click[2].holds_editable = true;
+        let el = map_element(&NativeElementProperties {
+            held_regions: settled_regions(&at_click, false, &chain, HeldRegions::none()),
+            ..chain_props(at_click, HeldRegions::Unknown)
+        });
+        assert_eq!(el.selector, "Window:T > Pane > Button");
+    }
+
+    #[test]
+    fn the_place_in_the_window_is_the_same_searched_or_not() {
+        // A focused control that does not report itself editable: one key
+        // described with its window searched, the next with the search not
+        // completed.
+        let place = |held_regions| {
+            map_element(&chain_props(
+                vec![
+                    ChainNode::named("Window", "T"),
+                    ChainNode::named("Pane", "Board"),
+                    ChainNode::named("Custom", "Canvas"),
+                ],
+                held_regions,
+            ))
+            .place_in_window
+        };
+        assert_eq!(
+            place(HeldRegions::none()).as_deref(),
+            Some("Pane\u{1f}Custom")
+        );
+        assert_eq!(place(HeldRegions::Unknown), place(HeldRegions::none()));
+    }
+
+    #[test]
+    fn the_place_in_the_window_stays_while_a_name_on_the_path_grows() {
+        let place = |wrapper_name: &str| {
+            let props = chain_props(
+                vec![
+                    ChainNode::named("Window", "T"),
+                    ChainNode::named("Button", wrapper_name),
+                    ChainNode::editable("Edit", ""),
+                ],
+                HeldRegions::Unknown,
+            );
+            map_element(&props).place_in_window
+        };
+        assert_eq!(place("Comment:").as_deref(), Some("Button\u{1f}Edit"));
+        assert_eq!(place("Comment: Q"), place("Comment:"));
+        assert_eq!(place("Comment: QXJZ"), place("Comment:"));
+    }
+
+    #[test]
+    fn the_provider_path_keeps_every_name_and_is_not_written() {
+        let props = chain_props(
+            vec![
+                ChainNode::named("Window", "T"),
+                ChainNode::named("ListItem", "a.txt"),
+                ChainNode::editable("Edit", "a.txt"),
+            ],
+            HeldRegions::Unknown,
+        );
+        let el = map_element(&props);
+        assert_eq!(el.own_path(), "Window:T > ListItem:a.txt > Edit:a.txt");
+        assert_eq!(el.provider_name(), Some("a.txt"));
+        assert!(!serde_json::to_string(&el).unwrap().contains("provider"));
+    }
+
+    #[test]
+    fn the_stream_carries_the_name_free_paths_of_an_element_that_keeps_its_names() {
+        let mut props = full_props();
+        let el = map_element(&props);
+        assert_eq!(el.selector, "Window:App > Pane:Toolbar > Button:Save");
+        let json = serde_json::to_value(&el).unwrap();
+        assert_eq!(
+            json["_name_free"],
+            serde_json::json!({
+                "selector": "Window:App > Pane > Button",
+                "tree_path": "Window:App > Pane > Button"
+            })
+        );
+        assert!(json.get("_raw_name").is_none());
+        // With no window root found there is no tree path to replace.
+        props.window_root_offset = None;
+        let json = serde_json::to_value(map_element(&props)).unwrap();
+        assert_eq!(
+            json["_name_free"],
+            serde_json::json!({ "selector": "Window > Pane > Button" })
+        );
+    }
+
+    #[test]
+    fn properties_that_state_no_search_withhold_the_name() {
+        // What a platform that fills in nothing gets: no name written.
+        let props = NativeElementProperties {
+            tag: "Button".into(),
+            name: "Save".into(),
+            chain: vec![ChainNode::named("Button", "Save")],
+            ..Default::default()
+        };
+        let el = map_element(&props);
+        assert_eq!(el.name, None);
+        assert_eq!(el.selector, "Button");
+        assert!(!name_is_written(&props));
     }
 }

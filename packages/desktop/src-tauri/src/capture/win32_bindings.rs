@@ -5011,6 +5011,433 @@ pub struct IUIAutomationStructureChangedEventHandler_Vtbl {
     HandleStructureChangedEvent: usize,
 }
 windows_core::imp::define_interface!(
+    IUIAutomationTextPattern,
+    IUIAutomationTextPattern_Vtbl,
+    0x32eba289_3583_42c9_9c59_3b6d9a1e9b6a
+);
+windows_core::imp::interface_hierarchy!(IUIAutomationTextPattern, windows_core::IUnknown);
+impl IUIAutomationTextPattern {
+    pub unsafe fn RangeFromPoint(&self, pt: POINT) -> windows_core::Result<IUIAutomationTextRange> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).RangeFromPoint)(
+                windows_core::Interface::as_raw(self),
+                pt,
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::Type::from_abi(result__))
+        }
+    }
+    pub unsafe fn RangeFromChild<P0>(
+        &self,
+        child: P0,
+    ) -> windows_core::Result<IUIAutomationTextRange>
+    where
+        P0: windows_core::Param<IUIAutomationElement>,
+    {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).RangeFromChild)(
+                windows_core::Interface::as_raw(self),
+                child.param().abi(),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::Type::from_abi(result__))
+        }
+    }
+    pub unsafe fn GetSelection(&self) -> windows_core::Result<IUIAutomationTextRangeArray> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).GetSelection)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::Type::from_abi(result__))
+        }
+    }
+    pub unsafe fn GetVisibleRanges(&self) -> windows_core::Result<IUIAutomationTextRangeArray> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).GetVisibleRanges)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::Type::from_abi(result__))
+        }
+    }
+    pub unsafe fn DocumentRange(&self) -> windows_core::Result<IUIAutomationTextRange> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).DocumentRange)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::Type::from_abi(result__))
+        }
+    }
+    pub unsafe fn SupportedTextSelection(&self) -> windows_core::Result<SupportedTextSelection> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).SupportedTextSelection)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .map(|| result__)
+        }
+    }
+}
+#[repr(C)]
+pub struct IUIAutomationTextPattern_Vtbl {
+    pub base__: windows_core::IUnknown_Vtbl,
+    pub RangeFromPoint: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        POINT,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub RangeFromChild: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub GetSelection: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub GetVisibleRanges: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub DocumentRange: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub SupportedTextSelection: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut SupportedTextSelection,
+    ) -> windows_core::HRESULT,
+}
+windows_core::imp::define_interface!(
+    IUIAutomationTextRange,
+    IUIAutomationTextRange_Vtbl,
+    0xa543cc6a_f4ae_494b_8239_c814481187a8
+);
+windows_core::imp::interface_hierarchy!(IUIAutomationTextRange, windows_core::IUnknown);
+impl IUIAutomationTextRange {
+    pub unsafe fn Clone(&self) -> windows_core::Result<Self> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).Clone)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::Type::from_abi(result__))
+        }
+    }
+    pub unsafe fn Compare<P0>(&self, range: P0) -> windows_core::Result<windows_core::BOOL>
+    where
+        P0: windows_core::Param<Self>,
+    {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).Compare)(
+                windows_core::Interface::as_raw(self),
+                range.param().abi(),
+                &mut result__,
+            )
+            .map(|| result__)
+        }
+    }
+    pub unsafe fn CompareEndpoints<P1>(
+        &self,
+        srcendpoint: TextPatternRangeEndpoint,
+        range: P1,
+        targetendpoint: TextPatternRangeEndpoint,
+    ) -> windows_core::Result<i32>
+    where
+        P1: windows_core::Param<Self>,
+    {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).CompareEndpoints)(
+                windows_core::Interface::as_raw(self),
+                srcendpoint,
+                range.param().abi(),
+                targetendpoint,
+                &mut result__,
+            )
+            .map(|| result__)
+        }
+    }
+    pub unsafe fn ExpandToEnclosingUnit(&self, textunit: TextUnit) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).ExpandToEnclosingUnit)(
+                windows_core::Interface::as_raw(self),
+                textunit,
+            )
+        }
+    }
+    pub unsafe fn FindAttribute(
+        &self,
+        attr: TEXTATTRIBUTEID,
+        val: &VARIANT,
+        backward: bool,
+    ) -> windows_core::Result<Self> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).FindAttribute)(
+                windows_core::Interface::as_raw(self),
+                attr,
+                core::mem::transmute_copy(val),
+                backward.into(),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::Type::from_abi(result__))
+        }
+    }
+    pub unsafe fn FindText(
+        &self,
+        text: &windows_core::BSTR,
+        backward: bool,
+        ignorecase: bool,
+    ) -> windows_core::Result<Self> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).FindText)(
+                windows_core::Interface::as_raw(self),
+                core::mem::transmute_copy(text),
+                backward.into(),
+                ignorecase.into(),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::Type::from_abi(result__))
+        }
+    }
+    pub unsafe fn GetAttributeValue(&self, attr: TEXTATTRIBUTEID) -> windows_core::Result<VARIANT> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).GetAttributeValue)(
+                windows_core::Interface::as_raw(self),
+                attr,
+                &mut result__,
+            )
+            .map(|| core::mem::transmute(result__))
+        }
+    }
+    pub unsafe fn GetBoundingRectangles(&self) -> windows_core::Result<*mut SAFEARRAY> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).GetBoundingRectangles)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .map(|| result__)
+        }
+    }
+    pub unsafe fn GetEnclosingElement(&self) -> windows_core::Result<IUIAutomationElement> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).GetEnclosingElement)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::Type::from_abi(result__))
+        }
+    }
+    pub unsafe fn GetText(&self, maxlength: i32) -> windows_core::Result<windows_core::BSTR> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).GetText)(
+                windows_core::Interface::as_raw(self),
+                maxlength,
+                &mut result__,
+            )
+            .map(|| core::mem::transmute(result__))
+        }
+    }
+    pub unsafe fn Move(&self, unit: TextUnit, count: i32) -> windows_core::Result<i32> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).Move)(
+                windows_core::Interface::as_raw(self),
+                unit,
+                count,
+                &mut result__,
+            )
+            .map(|| result__)
+        }
+    }
+    pub unsafe fn MoveEndpointByUnit(
+        &self,
+        endpoint: TextPatternRangeEndpoint,
+        unit: TextUnit,
+        count: i32,
+    ) -> windows_core::Result<i32> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).MoveEndpointByUnit)(
+                windows_core::Interface::as_raw(self),
+                endpoint,
+                unit,
+                count,
+                &mut result__,
+            )
+            .map(|| result__)
+        }
+    }
+    pub unsafe fn MoveEndpointByRange<P1>(
+        &self,
+        srcendpoint: TextPatternRangeEndpoint,
+        range: P1,
+        targetendpoint: TextPatternRangeEndpoint,
+    ) -> windows_core::HRESULT
+    where
+        P1: windows_core::Param<Self>,
+    {
+        unsafe {
+            (windows_core::Interface::vtable(self).MoveEndpointByRange)(
+                windows_core::Interface::as_raw(self),
+                srcendpoint,
+                range.param().abi(),
+                targetendpoint,
+            )
+        }
+    }
+    pub unsafe fn Select(&self) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).Select)(windows_core::Interface::as_raw(self))
+        }
+    }
+    pub unsafe fn AddToSelection(&self) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).AddToSelection)(windows_core::Interface::as_raw(
+                self,
+            ))
+        }
+    }
+    pub unsafe fn RemoveFromSelection(&self) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).RemoveFromSelection)(
+                windows_core::Interface::as_raw(self),
+            )
+        }
+    }
+    pub unsafe fn ScrollIntoView(&self, aligntotop: bool) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).ScrollIntoView)(
+                windows_core::Interface::as_raw(self),
+                aligntotop.into(),
+            )
+        }
+    }
+    pub unsafe fn GetChildren(&self) -> windows_core::Result<IUIAutomationElementArray> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).GetChildren)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::Type::from_abi(result__))
+        }
+    }
+}
+#[repr(C)]
+pub struct IUIAutomationTextRange_Vtbl {
+    pub base__: windows_core::IUnknown_Vtbl,
+    pub Clone: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub Compare: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *mut windows_core::BOOL,
+    ) -> windows_core::HRESULT,
+    pub CompareEndpoints: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        TextPatternRangeEndpoint,
+        *mut core::ffi::c_void,
+        TextPatternRangeEndpoint,
+        *mut i32,
+    ) -> windows_core::HRESULT,
+    pub ExpandToEnclosingUnit:
+        unsafe extern "system" fn(*mut core::ffi::c_void, TextUnit) -> windows_core::HRESULT,
+    pub FindAttribute: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        TEXTATTRIBUTEID,
+        VARIANT,
+        windows_core::BOOL,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub FindText: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        windows_core::BOOL,
+        windows_core::BOOL,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub GetAttributeValue: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        TEXTATTRIBUTEID,
+        *mut VARIANT,
+    ) -> windows_core::HRESULT,
+    pub GetBoundingRectangles: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut SAFEARRAY,
+    ) -> windows_core::HRESULT,
+    pub GetEnclosingElement: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub GetText: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        i32,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub Move: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        TextUnit,
+        i32,
+        *mut i32,
+    ) -> windows_core::HRESULT,
+    pub MoveEndpointByUnit: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        TextPatternRangeEndpoint,
+        TextUnit,
+        i32,
+        *mut i32,
+    ) -> windows_core::HRESULT,
+    pub MoveEndpointByRange: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        TextPatternRangeEndpoint,
+        *mut core::ffi::c_void,
+        TextPatternRangeEndpoint,
+    ) -> windows_core::HRESULT,
+    pub Select: unsafe extern "system" fn(*mut core::ffi::c_void) -> windows_core::HRESULT,
+    pub AddToSelection: unsafe extern "system" fn(*mut core::ffi::c_void) -> windows_core::HRESULT,
+    pub RemoveFromSelection:
+        unsafe extern "system" fn(*mut core::ffi::c_void) -> windows_core::HRESULT,
+    pub ScrollIntoView: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        windows_core::BOOL,
+    ) -> windows_core::HRESULT,
+    pub GetChildren: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+}
+windows_core::imp::define_interface!(
+    IUIAutomationTextRangeArray,
+    IUIAutomationTextRangeArray_Vtbl,
+    0xce4ae76a_e717_4c98_81ea_47371d028eb6
+);
+windows_core::imp::interface_hierarchy!(IUIAutomationTextRangeArray, windows_core::IUnknown);
+#[repr(C)]
+pub struct IUIAutomationTextRangeArray_Vtbl {
+    pub base__: windows_core::IUnknown_Vtbl,
+    Length: usize,
+    GetElement: usize,
+}
+windows_core::imp::define_interface!(
     IUIAutomationTreeWalker,
     IUIAutomationTreeWalker_Vtbl,
     0x4042c624_389c_4afc_a630_9df854a541fc
@@ -5668,7 +6095,13 @@ pub const SW_MINIMIZE: i32 = 6;
 pub const SW_RESTORE: i32 = 9;
 pub const SW_SHOW: i32 = 5;
 pub const S_OK: windows_core::HRESULT = windows_core::HRESULT(0x0_u32 as _);
+pub type SupportedTextSelection = i32;
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct TEXTATTRIBUTEID(pub i32);
 pub const TH32CS_SNAPPROCESS: i32 = 2;
+pub type TextPatternRangeEndpoint = i32;
+pub type TextUnit = i32;
 pub type TreeScope = i32;
 pub const TreeScope_Descendants: TreeScope = 4;
 pub const TreeScope_Element: TreeScope = 1;
@@ -5811,6 +6244,7 @@ pub const VK_LWIN: i32 = 91;
 pub const VK_MENU: i32 = 18;
 pub const VK_RWIN: i32 = 92;
 pub const VK_SHIFT: i32 = 16;
+pub const VT_ARRAY: VARENUM = 8192;
 pub const VT_BOOL: VARENUM = 11;
 pub const VT_BSTR: VARENUM = 8;
 pub const VT_EMPTY: VARENUM = 0;

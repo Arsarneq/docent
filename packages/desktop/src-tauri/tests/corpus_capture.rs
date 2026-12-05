@@ -157,9 +157,13 @@ unsafe fn not_supported() -> ComResult<VARIANT> {
 /// A minimal self-describing UIA element (a custom provider object, NOT a bare
 /// host provider — a host provider fails to marshal cross-apartment as an
 /// element-valued property). It is the target of the EDIT's LabeledBy relation;
-/// its Name mirrors the visible STATIC label so `get_labeled_by_name` reads it.
+/// its Name mirrors the visible STATIC label so the capture's read of the labelling element's name finds it.
+/// It is hosted by that STATIC label's window, so it has the identity (RuntimeId)
+/// every element of a real window has.
 #[implement(IRawElementProviderSimple)]
-struct LabelProvider;
+struct LabelProvider {
+    label: isize,
+}
 
 impl IRawElementProviderSimple_Impl for LabelProvider_Impl {
     fn ProviderOptions(&self) -> ComResult<ProviderOptions> {
@@ -178,7 +182,7 @@ impl IRawElementProviderSimple_Impl for LabelProvider_Impl {
         unsafe { not_supported() }
     }
     fn HostRawElementProvider(&self) -> ComResult<IRawElementProviderSimple> {
-        Err(ComError::empty())
+        unsafe { UiaHostProviderFromHwnd(as_hwnd(self.label)) }
     }
 }
 
@@ -187,6 +191,7 @@ impl IRawElementProviderSimple_Impl for LabelProvider_Impl {
 #[implement(IRawElementProviderSimple)]
 struct EditOverride {
     edit: isize,
+    label: isize,
 }
 
 impl IRawElementProviderSimple_Impl for EditOverride_Impl {
@@ -200,7 +205,7 @@ impl IRawElementProviderSimple_Impl for EditOverride_Impl {
     }
     fn GetPropertyValue(&self, id: PROPERTYID) -> ComResult<VARIANT> {
         if id == UIA_LabeledByPropertyId {
-            let label: IRawElementProviderSimple = LabelProvider.into();
+            let label: IRawElementProviderSimple = LabelProvider { label: self.label }.into();
             return Ok(Variant::from(label.cast::<IUnknown>()?).into_raw());
         }
         if id == UIA_CulturePropertyId {
@@ -226,6 +231,7 @@ impl IRawElementProviderSimple_Impl for EditOverride_Impl {
 struct FixtureRoot {
     parent: isize,
     edit: isize,
+    label: isize,
 }
 
 impl IRawElementProviderSimple_Impl for FixtureRoot_Impl {
@@ -270,6 +276,7 @@ impl IRawElementProviderFragment_Impl for FixtureRoot_Impl {
         Ok(FixtureRoot {
             parent: self.parent,
             edit: self.edit,
+            label: self.label,
         }
         .into())
     }
@@ -287,7 +294,11 @@ impl IRawElementProviderFragmentRoot_Impl for FixtureRoot_Impl {
 impl IRawElementProviderHwndOverride_Impl for FixtureRoot_Impl {
     fn GetOverrideProviderForHwnd(&self, h: HWND) -> ComResult<IRawElementProviderSimple> {
         if h.0 as isize == self.edit {
-            Ok(EditOverride { edit: self.edit }.into())
+            Ok(EditOverride {
+                edit: self.edit,
+                label: self.label,
+            }
+            .into())
         } else {
             Err(ComError::empty())
         }
@@ -295,18 +306,23 @@ impl IRawElementProviderHwndOverride_Impl for FixtureRoot_Impl {
 }
 
 thread_local! {
-    /// (parent_hwnd, edit_hwnd) for the fixture window on this pump thread, set
-    /// after the children are created; read by [`fixture_wndproc`].
-    static FIXTURE_HWNDS: std::cell::Cell<(isize, isize)> = const { std::cell::Cell::new((0, 0)) };
+    /// (parent_hwnd, edit_hwnd, label_hwnd) for the fixture window on this pump
+    /// thread, set after the children are created; read by [`fixture_wndproc`].
+    static FIXTURE_HWNDS: std::cell::Cell<(isize, isize, isize)> = const { std::cell::Cell::new((0, 0, 0)) };
 }
 
 /// The fixture window's WndProc: answers the UIA object request with the
 /// fragment-root provider, forwards everything else to DefWindowProc.
 unsafe extern "system" fn fixture_wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     if m == WM_GETOBJECT as u32 && l.0 == UiaRootObjectId as isize {
-        let (parent, edit) = FIXTURE_HWNDS.with(|c| c.get());
+        let (parent, edit, label) = FIXTURE_HWNDS.with(|c| c.get());
         if parent != 0 && edit != 0 && h.0 as isize == parent {
-            let provider: IRawElementProviderSimple = FixtureRoot { parent, edit }.into();
+            let provider: IRawElementProviderSimple = FixtureRoot {
+                parent,
+                edit,
+                label,
+            }
+            .into();
             return UiaReturnRawElementProvider(h, w, l, Some(&provider));
         }
     }
@@ -455,7 +471,7 @@ impl SessionWindow {
                 assert!(!edit.0.is_null(), "Failed to create fixture edit");
                 // Publish (parent, edit) for fixture_wndproc to build the provider
                 // when UIA requests the window's element.
-                FIXTURE_HWNDS.with(|c| c.set((hwnd.0 as isize, edit.0 as isize)));
+                FIXTURE_HWNDS.with(|c| c.set((hwnd.0 as isize, edit.0 as isize, label.0 as isize)));
             } else if child != Child::None {
                 use docent_desktop_lib::capture::win32_bindings::{
                     SetWindowTextW, ES_AUTOVSCROLL, ES_MULTILINE, ES_PASSWORD, WS_BORDER, WS_CHILD,
@@ -1017,7 +1033,8 @@ unsafe fn prop_i32(element: &IUIAutomationElement, property_id: PROPERTYID) -> i
 }
 
 /// The accessible Name of the element referenced by LabeledBy; empty when none.
-/// Mirrors `capture::windows::get_labeled_by_name`.
+/// Mirrors the capture's read of the labelling element's name
+/// (`capture::windows::labelling_element` and its Name).
 unsafe fn labeled_by_name(element: &IUIAutomationElement) -> String {
     element
         .GetCurrentPropertyValue(UIA_LabeledByPropertyId)

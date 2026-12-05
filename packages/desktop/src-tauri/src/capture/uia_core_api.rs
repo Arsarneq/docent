@@ -17,7 +17,7 @@ use windows_core::{Error, IUnknown, Interface, Result, HRESULT};
 
 use super::win32_bindings::{
     IRawElementProviderSimple, CONTROLTYPEID, E_POINTER, HWND, LPARAM, LRESULT, PATTERNID,
-    PROPERTYID, WPARAM,
+    PROPERTYID, TEXTATTRIBUTEID, WPARAM,
 };
 
 /// `UIAutomationCoreApi.h` line 52 — the `WM_GETOBJECT` object id that asks a
@@ -95,6 +95,8 @@ unsafe fn owned<T: Interface>(hr: HRESULT, raw: *mut c_void) -> Result<T> {
 // declares each as `const long`; `UIAutomationCore.h` lines 824, 826 and 832
 // make the id types `int`. The values are the header's, line by line.
 
+/// `UIAutomationClient.h` line 860.
+pub const UIA_RuntimeIdPropertyId: PROPERTYID = PROPERTYID(30000);
 /// `UIAutomationClient.h` line 866.
 pub const UIA_ControlTypePropertyId: PROPERTYID = PROPERTYID(30003);
 /// `UIAutomationClient.h` line 868.
@@ -121,6 +123,10 @@ pub const UIA_NativeWindowHandlePropertyId: PROPERTYID = PROPERTYID(30020);
 pub const UIA_FrameworkIdPropertyId: PROPERTYID = PROPERTYID(30024);
 /// `UIAutomationClient.h` line 928.
 pub const UIA_IsScrollPatternAvailablePropertyId: PROPERTYID = PROPERTYID(30034);
+/// `UIAutomationClient.h` line 940.
+pub const UIA_IsTextPatternAvailablePropertyId: PROPERTYID = PROPERTYID(30040);
+/// `UIAutomationClient.h` line 946.
+pub const UIA_IsValuePatternAvailablePropertyId: PROPERTYID = PROPERTYID(30043);
 /// `UIAutomationClient.h` line 950.
 pub const UIA_ValueValuePropertyId: PROPERTYID = PROPERTYID(30045);
 /// `UIAutomationClient.h` line 952.
@@ -143,6 +149,11 @@ pub const UIA_LevelPropertyId: PROPERTYID = PROPERTYID(30154);
 /// `UIAutomationClient.h` line 698.
 pub const UIA_SelectionPatternId: PATTERNID = PATTERNID(10001);
 
+/// `UIAutomationClient.h` line 724.
+pub const UIA_TextPatternId: PATTERNID = PATTERNID(10014);
+/// `UIAutomationClient.h`, among the text attribute ids
+/// (`UIA_IsReadOnlyAttributeId`).
+pub const UIA_IsReadOnlyAttributeId: TEXTATTRIBUTEID = TEXTATTRIBUTEID(40015);
 /// `UIAutomationClient.h` line 1326.
 pub const UIA_EditControlTypeId: CONTROLTYPEID = CONTROLTYPEID(50004);
 /// `UIAutomationClient.h` line 1358.

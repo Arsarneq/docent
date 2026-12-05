@@ -1786,9 +1786,7 @@ fn locator_rich_element() -> ElementDescription {
         ],
         // The backend emits no latency; the worker stamps it (docent#220).
         described_after_ms: None,
-        value: None,
-        place_in_window: None,
-        identity: Default::default(),
+        ..Default::default()
     }
 }
 
@@ -2678,6 +2676,61 @@ fn regression_801_context_switch_of_an_exited_process_names_the_event_process_id
     assert_eq!(
         sources,
         vec!["pid:4243"],
+        "a process that cannot be read is named by the id read at the event"
+    );
+}
+
+// A window that opened and closed again before a worker got to its open (a
+// menu chosen from at once, while the worker still describes the click that
+// opened it) is named by the process read at the event, as a switch is.
+#[test]
+fn a_context_open_of_a_window_closed_before_the_worker_names_the_event_process() {
+    let harness = WorkerTestHarness::new(ClosedWindowBackend(MockBackend::new()));
+    let mut raw = make_raw_event(RawEventType::WindowCreate, 66168);
+    raw.sequence_id = 1;
+    raw.process_id = 4242;
+    harness.send_event(raw);
+
+    thread::sleep(Duration::from_millis(200));
+    let events = harness.shutdown();
+
+    let sources: Vec<Option<&str>> = events
+        .iter()
+        .filter_map(|e| match &e.payload {
+            ActionPayload::ContextOpen { source, .. } => Some(source.as_deref()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        sources,
+        vec![Some("notepad.exe")],
+        "the open is named by the process read at the event, not by the closed window"
+    );
+}
+
+// A window that closed before a worker got to its open, of a process that has
+// exited, is named by the id read at the event.
+#[test]
+fn a_context_open_of_an_exited_process_names_the_event_process_id() {
+    let harness = WorkerTestHarness::new(ClosedWindowBackend(MockBackend::new()));
+    let mut raw = make_raw_event(RawEventType::WindowCreate, 66168);
+    raw.sequence_id = 1;
+    raw.process_id = 4243;
+    harness.send_event(raw);
+
+    thread::sleep(Duration::from_millis(200));
+    let events = harness.shutdown();
+
+    let sources: Vec<Option<&str>> = events
+        .iter()
+        .filter_map(|e| match &e.payload {
+            ActionPayload::ContextOpen { source, .. } => Some(source.as_deref()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        sources,
+        vec![Some("pid:4243")],
         "a process that cannot be read is named by the id read at the event"
     );
 }
@@ -5110,6 +5163,14 @@ struct MovingFocusBackend {
     /// The element at any point is the focused one (a drop on the field).
     points_at_focus: bool,
     controls: Arc<Mutex<Controls>>,
+    /// Making a description whole moves the focus, as the person can while
+    /// a large window is searched: the person's half of the count steps on,
+    /// and the whole description names itself `(whole)`.
+    whole_moves_focus: bool,
+    /// What making a description whole reads instead of the first
+    /// description, where the test sets it: the element as it stands at the
+    /// second read.
+    whole_read: Option<fn(&ElementDescription) -> ElementDescription>,
 }
 
 /// The controls (window handles that take the keyboard focus) of the dialog,
@@ -5241,6 +5302,8 @@ impl MovingFocusBackend {
                 no_marks: false,
                 points_at_focus: false,
                 controls: Arc::default(),
+                whole_moves_focus: false,
+                whole_read: None,
             },
             scene,
             queries,
@@ -5287,6 +5350,17 @@ impl AccessibilityBackend for MovingFocusBackend {
         let element = self.focused_element()?;
         *self.marked.lock().unwrap() = element.id.clone();
         Some(element)
+    }
+
+    fn settle_marked(&self, mut first: ElementDescription) -> ElementDescription {
+        if let Some(read) = self.whole_read {
+            return read(&first);
+        }
+        if self.whole_moves_focus {
+            self.scene.lock().unwrap().epoch += 1 << 32;
+            first.selector = format!("{} (whole)", first.selector);
+        }
+        first
     }
 
     fn same_as_marked_before(&self) -> Option<bool> {
@@ -6032,12 +6106,13 @@ fn typing_in_a_password_field_under_a_title_that_changes_below_the_window_is_one
 }
 
 /// Where the platform cannot say whether the element is the one described
-/// before, the place is all there is, and a title that changes below the
-/// window changes it: no value read under the new title is taken for the keys
-/// described under the old one, and they are `key` actions (desktop capture
-/// DCP-9, One field or two).
+/// before, the place is all there is: no value read at another place is taken
+/// for the keys described at the first one, and they are `key` actions
+/// (desktop capture DCP-9, One field or two). The scene moves the place by a
+/// name in it; a field's own place holds control types alone, so there it is
+/// the structure above the field that makes another place.
 #[test]
-fn with_no_identity_answer_a_title_that_changes_below_the_window_parts_the_field() {
+fn with_no_identity_answer_another_place_under_the_window_is_another_field() {
     let (mut backend, scene, _) = MovingFocusBackend::new(field_under_title(""));
     backend.no_marks = true;
     let harness = WorkerTestHarness::new(backend);
@@ -6260,6 +6335,116 @@ fn regression_734_a_value_change_under_another_title_is_the_key_s_where_no_mark_
         vec!["type h on Window:*Untitled - Editor > Edit:Text"],
         "got {events:?}"
     );
+}
+
+/// Two sibling text fields share a place and a selector, both being control
+/// types alone, and the backend cannot say whether the focused element is the
+/// one typed into before. `first` and `second` say what the provider reports
+/// of each. Returns every `type` written, as the provider's name or id of its
+/// element and its value.
+fn types_into_two_sibling_fields_with_no_identity_answer(
+    first: (Option<&str>, Option<&str>),
+    second: (Option<&str>, Option<&str>),
+) -> Vec<(Option<String>, String)> {
+    let sibling = |(name, id): (Option<&str>, Option<&str>), value: &str| {
+        let mut element = scene_element("Edit", "Window:Form > Pane > Edit", Some(value));
+        element.name = None;
+        element.raw_name = name.map(str::to_string);
+        element.id = id.map(str::to_string);
+        element.place_in_window = Some("Pane\u{1f}Edit".to_string());
+        element
+    };
+    let mut field = file_name_field("");
+    field.element = sibling(first, "");
+    let (mut backend, scene, _) = MovingFocusBackend::new(field);
+    backend.no_marks = true;
+    let harness = WorkerTestHarness::new(backend);
+
+    harness.send_event(in_dialog(packet_key(1, now_ms(), u16::from(b'a'))));
+    thread::sleep(Duration::from_millis(150));
+    scene.lock().unwrap().element = sibling(first, "a");
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    // The program moves the focus to the sibling field (a form that advances
+    // by itself): a focus change is counted, and nothing else tells.
+    let after_the_move = |mut raw: RawEvent| {
+        raw.window_handle = DIALOG;
+        raw.focus_epoch = 2;
+        raw
+    };
+    {
+        let mut scene = scene.lock().unwrap();
+        scene.epoch = 2;
+        scene.element = sibling(second, "");
+    }
+    harness.send_event(after_the_move(packet_key(3, now_ms(), u16::from(b'7'))));
+    thread::sleep(Duration::from_millis(150));
+    scene.lock().unwrap().element = sibling(second, "7");
+    harness.send_event(after_the_move(value_change(4, now_ms(), DIALOG)));
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+    // No key is left as a `key` action: each is its field's `type`.
+    assert_eq!(key_names_of(&events), Vec::<String>::new(), "{events:?}");
+    events
+        .iter()
+        .filter_map(|e| match &e.payload {
+            ActionPayload::Type { value, element } => Some((
+                element
+                    .provider_name()
+                    .or(element.id.as_deref())
+                    .map(str::to_string),
+                value.clone(),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The value typed into a field the provider names differently is never the
+/// value of the field typed into before: the field's sensitivity is judged by
+/// the element its `type` names.
+#[test]
+fn sibling_fields_of_one_type_named_differently_stay_two_fields_where_no_identity_tells() {
+    let types = types_into_two_sibling_fields_with_no_identity_answer(
+        (Some("Full name"), None),
+        (Some("Social security number"), None),
+    );
+    assert_eq!(
+        types,
+        vec![
+            (Some("Full name".to_string()), "a".to_string()),
+            (Some("Social security number".to_string()), "7".to_string()),
+        ]
+    );
+}
+
+/// The same where the two fields have no name and differ in the id their
+/// provider reports, which the sensitivity rule reads as well.
+#[test]
+fn sibling_fields_of_one_type_with_different_ids_stay_two_fields_where_no_identity_tells() {
+    let types = types_into_two_sibling_fields_with_no_identity_answer(
+        (None, Some("fullname")),
+        (None, Some("ssn")),
+    );
+    assert_eq!(
+        types,
+        vec![
+            (Some("fullname".to_string()), "a".to_string()),
+            (Some("ssn".to_string()), "7".to_string()),
+        ]
+    );
+}
+
+/// With nothing the provider reports telling the two apart, the place decides
+/// and the typing goes on as one field's.
+#[test]
+fn a_field_described_alike_at_one_place_is_one_field_where_no_identity_tells() {
+    let types = types_into_two_sibling_fields_with_no_identity_answer(
+        (Some("Full name"), Some("fullname")),
+        (Some("Full name"), Some("fullname")),
+    );
+    assert_eq!(types.len(), 1, "got {types:?}");
 }
 
 /// The key's element was described before its place under the window could
@@ -7947,6 +8132,28 @@ fn a_first_text_key_described_after_the_person_moved_focus_is_masked_on_no_eleme
     assert_eq!(
         typed_actions_of(&events),
         vec!["type •••••••• on "],
+        "got {events:?}"
+    );
+}
+
+/// The focused element is read for a key, and the focus stood across that
+/// read; the person moves the focus only while the rest of its description
+/// (the search of a large window) is made. The key is its field's, with its
+/// character and the whole description, not a key on no element.
+#[test]
+fn a_focus_move_while_a_key_s_description_is_made_whole_leaves_the_key_its_field() {
+    let (mut backend, _scene, _) = MovingFocusBackend::new(file_name_field(""));
+    backend.whole_moves_focus = true;
+    let harness = WorkerTestHarness::new(backend);
+
+    harness.send_event(in_dialog(packet_key(1, now_ms(), u16::from(b's'))));
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+
+    assert_eq!(
+        typed_actions_of(&events),
+        vec!["key s on Dialog > Edit:File name (whole)"],
         "got {events:?}"
     );
 }
@@ -16670,4 +16877,141 @@ fn regression_773_a_dead_key_whose_field_was_read_ahead_is_a_key_before_a_later_
             "type a\u{b4}\u{b4}xb"
         ]
     );
+}
+/// The second read of a keystroke's field (the one that makes its
+/// description whole) cannot make a password field less sensitive, nor leave
+/// the keystroke no field.
+mod second_read_of_a_keys_field {
+    use super::*;
+
+    fn password_field() -> FocusScene {
+        let mut element = scene_element("Edit", "Dialog > Edit:Password", None);
+        element.element_type = Some("password".to_string());
+        FocusScene {
+            epoch: 5,
+            foreground: DIALOG,
+            element,
+        }
+    }
+
+    fn keys_typed_with(
+        whole_read: Option<fn(&ElementDescription) -> ElementDescription>,
+    ) -> Vec<ActionEvent> {
+        let (mut backend, _scene, _) = MovingFocusBackend::new(password_field());
+        backend.whole_read = whole_read;
+        let harness = WorkerTestHarness::new(backend);
+        harness.send_event(in_dialog(packet_key(1, now_ms(), u16::from(b's'))));
+        thread::sleep(Duration::from_millis(900));
+        harness.shutdown()
+    }
+
+    fn masked_on_the_password_field() -> Vec<String> {
+        vec!["type •••••••• on Dialog > Edit:Password".to_string()]
+    }
+
+    #[test]
+    fn a_field_gone_by_the_second_read_keeps_the_first_description() {
+        // What the platform's whole read gives of an element gone by then:
+        // its kind and path unknown, every other property at its default.
+        let events = keys_typed_with(Some(|_| ElementDescription {
+            tag: "Unknown".into(),
+            selector: "Unknown".into(),
+            ..Default::default()
+        }));
+        assert_eq!(typed_actions_of(&events), masked_on_the_password_field());
+    }
+
+    #[test]
+    fn a_second_read_that_finds_no_password_style_leaves_the_key_masked() {
+        let events = keys_typed_with(Some(|first| ElementDescription {
+            element_type: None,
+            value: Some("s".into()),
+            text: Some("s".into()),
+            ..first.clone()
+        }));
+        assert_eq!(typed_actions_of(&events), masked_on_the_password_field());
+    }
+
+    /// The same field's value change, a `type`: its element keeps the first
+    /// read's id and name, by which the storage masks a value.
+    #[test]
+    fn a_field_whose_second_read_lost_its_name_and_id_keeps_the_first_reads() {
+        let (mut backend, _scene, _) = MovingFocusBackend::new(FocusScene {
+            epoch: 5,
+            foreground: DIALOG,
+            element: scene_element("Edit", "Dialog > Edit:cardNumber", None),
+        });
+        backend.whole_read = Some(|first| ElementDescription {
+            id: None,
+            name: None,
+            raw_name: None,
+            ..first.clone()
+        });
+        let harness = WorkerTestHarness::new(backend);
+        harness.send_event(in_dialog(packet_key(1, now_ms(), u16::from(b'4'))));
+        thread::sleep(Duration::from_millis(900));
+        let events = harness.shutdown();
+        let facts: Vec<_> = events
+            .iter()
+            .filter_map(|e| match &e.payload {
+                ActionPayload::Type { element, .. } | ActionPayload::Key { element, .. } => Some((
+                    element.id.clone(),
+                    element.provider_name().map(str::to_string),
+                )),
+                _ => None,
+            })
+            .collect();
+        let card = Some("Dialog > Edit:cardNumber".to_string());
+        assert_eq!(facts, vec![(card.clone(), card)]);
+    }
+
+    #[test]
+    fn a_second_read_whose_own_kind_is_unknown_keeps_the_first_description() {
+        let events = keys_typed_with(Some(|first| ElementDescription {
+            tag: "Edit".into(),
+            selector: "Unknown".into(),
+            element_type: None,
+            ..first.clone()
+        }));
+        assert_eq!(typed_actions_of(&events), masked_on_the_password_field());
+    }
+
+    /// A second read that says password where the first did not, its own
+    /// kind unknown: the field is a password field all the same.
+    #[test]
+    fn a_gone_second_read_that_says_password_masks_the_key() {
+        let (mut backend, _scene, _) = MovingFocusBackend::new(FocusScene {
+            epoch: 5,
+            foreground: DIALOG,
+            element: scene_element("Edit", "Dialog > Edit:Password", None),
+        });
+        backend.whole_read = Some(|first| ElementDescription {
+            selector: "Unknown".into(),
+            element_type: Some("password".into()),
+            ..first.clone()
+        });
+        let harness = WorkerTestHarness::new(backend);
+        harness.send_event(in_dialog(packet_key(1, now_ms(), u16::from(b's'))));
+        thread::sleep(Duration::from_millis(900));
+        let events = harness.shutdown();
+        assert_eq!(typed_actions_of(&events), masked_on_the_password_field());
+    }
+
+    #[test]
+    fn a_password_fields_whole_read_keeps_no_text() {
+        let events = keys_typed_with(Some(|first| ElementDescription {
+            text: Some("QXJZ".into()),
+            ..first.clone()
+        }));
+        let texts: Vec<_> = events
+            .iter()
+            .filter_map(|e| match &e.payload {
+                ActionPayload::Type { element, .. } | ActionPayload::Key { element, .. } => {
+                    Some(element.text.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts, vec![None]);
+    }
 }

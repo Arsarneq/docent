@@ -397,8 +397,9 @@ function maskSensitiveElement(el) {
 }
 
 /**
- * The masking both platforms' storage chokepoints apply to an action, in
- * place (core CP-11): each of its element descriptions is judged on its own,
+ * The masking the extension's storage chokepoint applies to an action, in
+ * place (core CP-11; the desktop's applies its own, which also withholds
+ * names): each of its element descriptions is judged on its own,
  * the action's `element` and a `drop`'s dragged element (`source_element`).
  * Where the action's element is masked, a `value` the action carries is
  * masked with it.

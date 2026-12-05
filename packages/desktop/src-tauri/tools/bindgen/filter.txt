@@ -97,6 +97,8 @@ Windows.Win32.IUIAutomationElement
 Windows.Win32.IUIAutomationElementArray
 Windows.Win32.IUIAutomationPropertyChangedEventHandler
 Windows.Win32.IUIAutomationSelectionPattern
+Windows.Win32.IUIAutomationTextPattern
+Windows.Win32.IUIAutomationTextRange
 Windows.Win32.IUIAutomationTreeWalker
 Windows.Win32.ImmGetDefaultIMEWnd
 Windows.Win32.InternalGetWindowText
@@ -204,6 +206,7 @@ Windows.Win32.VK_LWIN
 Windows.Win32.VK_MENU
 Windows.Win32.VK_RWIN
 Windows.Win32.VK_SHIFT
+Windows.Win32.VT_ARRAY
 Windows.Win32.VT_BOOL
 Windows.Win32.VT_BSTR
 Windows.Win32.VT_EMPTY

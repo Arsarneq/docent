@@ -37,12 +37,15 @@ use super::uia_core_api::{
     UIA_AutomationIdPropertyId, UIA_ClassNamePropertyId, UIA_ControlTypePropertyId,
     UIA_CulturePropertyId, UIA_EditControlTypeId, UIA_FrameworkIdPropertyId,
     UIA_IsControlElementPropertyId, UIA_IsKeyboardFocusablePropertyId, UIA_IsPasswordPropertyId,
-    UIA_IsScrollPatternAvailablePropertyId, UIA_LabeledByPropertyId, UIA_LevelPropertyId,
-    UIA_LocalizedControlTypePropertyId, UIA_NamePropertyId, UIA_NativeWindowHandlePropertyId,
-    UIA_PositionInSetPropertyId, UIA_ScrollHorizontalScrollPercentPropertyId,
+    UIA_IsReadOnlyAttributeId, UIA_IsScrollPatternAvailablePropertyId,
+    UIA_IsTextPatternAvailablePropertyId, UIA_IsValuePatternAvailablePropertyId,
+    UIA_LabeledByPropertyId, UIA_LevelPropertyId, UIA_LocalizedControlTypePropertyId,
+    UIA_NamePropertyId, UIA_NativeWindowHandlePropertyId, UIA_PositionInSetPropertyId,
+    UIA_RuntimeIdPropertyId, UIA_ScrollHorizontalScrollPercentPropertyId,
     UIA_ScrollHorizontallyScrollablePropertyId, UIA_ScrollVerticalScrollPercentPropertyId,
     UIA_ScrollVerticallyScrollablePropertyId, UIA_SelectionPatternId, UIA_SizeOfSetPropertyId,
-    UIA_ToolBarControlTypeId, UIA_ValueIsReadOnlyPropertyId, UIA_ValueValuePropertyId,
+    UIA_TextPatternId, UIA_ToolBarControlTypeId, UIA_ValueIsReadOnlyPropertyId,
+    UIA_ValueValuePropertyId,
 };
 use super::value_listener::{
     carried_of, CarriedValue, PasswordAnswer, Registrar, Slot, ValueListener,
@@ -56,11 +59,12 @@ use super::win32_bindings::{
     GetSystemDirectoryW, GetSystemMetrics, GetTickCount, GetUserPreferredUILanguages, GetWindow,
     GetWindowLongW, GetWindowTextW, GetWindowThreadProcessId, IUIAutomation,
     IUIAutomationCondition, IUIAutomationElement, IUIAutomationSelectionPattern,
-    IUIAutomationTreeWalker, ImmGetDefaultIMEWnd, InternalGetWindowText, IsWindow, IsWindowVisible,
-    LCIDToLocaleName, MapVirtualKeyExW, PeekMessageW, PostThreadMessageW, RegCloseKey,
-    RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, SendMessageTimeoutW, SetProcessDpiAwarenessContext,
-    SetWinEventHook, SetWindowsHookExW, TranslateMessage, TreeScope_Descendants, TreeScope_Subtree,
-    UnhookWinEvent, UnhookWindowsHookEx, WindowFromPoint, ACCESS_MASK, CHILDID_SELF, CLSCTX_ALL,
+    IUIAutomationTextPattern, IUIAutomationTreeWalker, ImmGetDefaultIMEWnd, InternalGetWindowText,
+    IsWindow, IsWindowVisible, LCIDToLocaleName, MapVirtualKeyExW, PeekMessageW,
+    PostThreadMessageW, RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW,
+    SendMessageTimeoutW, SetProcessDpiAwarenessContext, SetWinEventHook, SetWindowsHookExW,
+    TranslateMessage, TreeScope_Descendants, TreeScope_Subtree, UnhookWinEvent,
+    UnhookWindowsHookEx, WindowFromPoint, ACCESS_MASK, CHILDID_SELF, CLSCTX_ALL,
     COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
     EVENT_OBJECT_CREATE, EVENT_OBJECT_DESTROY, EVENT_OBJECT_FOCUS, EVENT_OBJECT_SELECTION,
     EVENT_OBJECT_SHOW, EVENT_OBJECT_VALUECHANGE, EVENT_SYSTEM_FOREGROUND, GA_ROOT, GA_ROOTOWNER,
@@ -82,11 +86,15 @@ use super::win32_bindings::{
     TreeScope_Element, VARIANT,
 };
 use super::win32_bindings::{RtlGetVersion, ToUnicodeEx, OSVERSIONINFOW};
-use windows_core::{implement, Error, Interface, BOOL, BSTR, PWSTR};
+use windows_core::{implement, Error, IUnknown, Interface, BOOL, BSTR, PWSTR};
 
 use super::element_mapping::{
-    count_candidates, map_element, walk_tree_path, LocatorMeasurements, NativeElementProperties,
-    TreePathNode, CANDIDATES,
+    count_candidates, editability, held_regions_found, map_element, map_element_unsettled,
+    mark_own_region, may_skip_gone, name_is_written, no_longer_there, object_changes_window,
+    point_shows_another_window, searches_for_regions, settled, settled_regions, texts_beside_from,
+    walk_tree_path, ChainNode, Editability, HeldRegions, LabelFacts, LocatorMeasurements,
+    NativeElementProperties, NodeBeside, RegionMemo, RegionText, Settlement, TextReadOnly,
+    TextsBeside, TreePathNode, WindowChanges, CANDIDATES,
 };
 use super::hook_diagnostics;
 use super::hook_watch::{self, HookWatch};
@@ -2483,8 +2491,9 @@ fn input_forward_flush() {
 
 /// What the mouse hook asks a pre-capture describer (DCP-1).
 enum ClickAsk {
-    /// The element at a screen point, asked at a press.
-    ElementAt(i32, i32),
+    /// The element at a screen point, asked at a press, and until when its
+    /// description may make the reads the hook's budget can spare.
+    ElementAt(i32, i32, timing::ExtraReads),
     /// The file dialog the window is in, asked at the release of the
     /// dialog's Save or Open button, which can close it (DCP-6).
     FileDialog(i64),
@@ -2595,13 +2604,13 @@ fn spawn_click_pre_capture() -> std::io::Result<ClickPreCapture> {
         |client: &PreCaptureClient, ask: ClickAsk| unsafe {
             let uia = client.uia.as_ref()?;
             match ask {
-                ClickAsk::ElementAt(x, y) => {
+                ClickAsk::ElementAt(x, y, reads) => {
                     let element = uia.ElementFromPoint(POINT { x, y }).ok()?;
                     // Unmeasured by design: the hook waits on this call, so
                     // the FindAll-based match measurement is off-limits here.
                     // Locator entries carry values only; the pair ships
                     // absent (= not measured).
-                    uia_element_to_description_unmeasured(uia, &element)
+                    uia_element_to_description_unmeasured(uia, &element, reads)
                         .map(|element| ClickAnswer::Element(Box::new(element)))
                 }
                 ClickAsk::FileDialog(window_handle) => {
@@ -2678,8 +2687,13 @@ fn input_pre_capture_element(pid: u32, x: i32, y: i32) -> Option<super::ElementD
         // A session whose pre-capture could not be started tries again here,
         // without waiting for the new describer: this ask waits for it within
         // the budget.
-        let pre = session.for_click(Instant::now(), || spawn_click_pre_capture().ok());
-        match pre_capture_click(pre, u64::from(pid), ClickAsk::ElementAt(x, y)) {
+        let asked_at = Instant::now();
+        let pre = session.for_click(asked_at, || spawn_click_pre_capture().ok());
+        let reads = timing::ExtraReads::for_pre_capture(
+            asked_at,
+            INPUT_PRE_CAPTURE_BUDGET.with(|b| b.get()),
+        );
+        match pre_capture_click(pre, u64::from(pid), ClickAsk::ElementAt(x, y, reads)) {
             Some(ClickAnswer::Element(element)) => Some(*element),
             _ => None,
         }
@@ -2875,6 +2889,7 @@ unsafe extern "system" fn input_win_event_proc(
     dwms_event_time: u32,
 ) {
     let started = Instant::now();
+    note_window_change(event, hwnd, id_object, id_child);
     input_win_event_handle(
         hook,
         event,
@@ -2885,6 +2900,47 @@ unsafe extern "system" fn input_win_event_proc(
         dwms_event_time,
     );
     hook_diagnostics::win_event_returned(started.elapsed());
+}
+
+/// The changes seen in each top-level window, which drop the searches the
+/// workers kept of it ([`WindowChanges`]).
+static WINDOW_CHANGES: std::sync::LazyLock<std::sync::Mutex<WindowChanges>> =
+    std::sync::LazyLock::new(Default::default);
+
+/// Note a WinEvent in the window it came from, before any filter: a focus
+/// change, an element shown or created, or a value change drops a search kept
+/// of that window. A value change names its element's window as the element
+/// only where the element is the window itself (`CHILDID_SELF`). The caret and
+/// the cursor, which typing moves at every key, are no change.
+unsafe fn note_window_change(event: u32, hwnd: HWND, id_object: i32, id_child: i32) {
+    if hwnd.0.is_null() {
+        return;
+    }
+    let value = event == EVENT_OBJECT_VALUECHANGE as u32;
+    let other = (event == EVENT_OBJECT_FOCUS as u32
+        || event == EVENT_OBJECT_CREATE as u32
+        || event == EVENT_OBJECT_SHOW as u32)
+        && object_changes_window(id_object);
+    if !value && !other {
+        return;
+    }
+    let root = GetAncestor(hwnd, GA_ROOT as u32).0 as i64;
+    if root == 0 {
+        return;
+    }
+    let Ok(mut changes) = WINDOW_CHANGES.lock() else {
+        return;
+    };
+    if value {
+        let of = if id_child == CHILDID_SELF {
+            hwnd.0 as i64
+        } else {
+            0
+        };
+        changes.value_changed(root, of);
+    } else {
+        changes.changed(root);
+    }
 }
 
 /// What the WinEvent callback does with one event. Captures raw event data
@@ -4878,11 +4934,24 @@ pub(crate) fn control_type_name(id: i32) -> &'static str {
     }
 }
 
+/// Cap on the nodes the search of a window for editable regions may return:
+/// every node that may be editable, each then judged by what it reports. A
+/// window with more is not searched through: nothing then shows which of the
+/// chain's nodes hold one, and a name is withheld only where what the chain
+/// itself reports says so.
+const MAX_SEARCH_HITS: i32 = 1024;
+
+/// Cap on the editable nodes among them, each of which is followed up to the
+/// chain. A window with more is not searched through either.
+const MAX_EDITABLE_HITS: usize = 256;
+
 /// Convert a UIA element to an `ElementDescription` using the element mapping
-/// module, INCLUDING measured locator match statistics (docent#139). This is
-/// the worker path: measurement adds bounded work (one search of the window +
-/// a capped identity scan) and must never run inside the low-level input hook
-/// — hook code uses [`uia_element_to_description_unmeasured`] instead.
+/// module, INCLUDING measured locator match statistics (docent#139) and the
+/// search of its window for editable regions, which decides the names that
+/// are written. This is the worker path: both add bounded work (one search of
+/// the window for the statistics and one for the regions, each with a capped
+/// scan) and must never run inside the low-level input hook — hook code uses
+/// [`uia_element_to_description_unmeasured`] instead.
 pub(crate) unsafe fn uia_element_to_description(
     uia: &IUIAutomation,
     element: &IUIAutomationElement,
@@ -4900,13 +4969,82 @@ enum UiaView {
     Raw,
 }
 
+thread_local! {
+    /// The last search of a window this thread made, for
+    /// [`describe_in_view`] ([`RegionMemo`]).
+    static REGION_MEMO: std::cell::RefCell<RegionMemo> = std::cell::RefCell::new(RegionMemo::default());
+}
+
 /// [`uia_element_to_description`] in `view`.
 unsafe fn describe_in_view(
     uia: &IUIAutomation,
     element: &IUIAutomationElement,
     view: UiaView,
 ) -> Option<ElementDescription> {
-    let (mut props, control_type_id, window_root, _) = gather_native_properties(uia, element, view);
+    let Gathered {
+        mut props,
+        control_type_id,
+        window_root,
+        window_handle,
+        label,
+    } = gather_native_properties(uia, element, view, timing::ExtraReads::Always);
+    // The window is searched for the editable regions beside the element;
+    // the element's own region is told by its own text. A search made for the
+    // same path within its time is taken again (typing describes its field
+    // at every key).
+    let searched = searches_for_regions(
+        window_handle,
+        &get_class_name(HWND(window_handle as isize as *mut _)),
+    );
+    if let Some(root) = window_root.as_ref().filter(|_| searched) {
+        let view_key = view as u8;
+        let now = Instant::now();
+        // The search is kept per window until a change in it drops it
+        // ([`WindowChanges`]); a field that is a window of its own keeps it
+        // through its own value changes.
+        let window = window_handle;
+        let current = WINDOW_CHANGES
+            .lock()
+            .ok()
+            .and_then(|changes| changes.current(window));
+        let found = REGION_MEMO.with(|memo| {
+            memo.borrow()
+                .found_marked(&props.chain, view_key, now, current)
+        });
+        let (regions, texts) = match found {
+            Some(found) => found,
+            None => {
+                let own_field = element
+                    .CurrentNativeWindowHandle()
+                    .map(|handle| handle.0 as i64)
+                    .unwrap_or(0);
+                let mark = WINDOW_CHANGES
+                    .lock()
+                    .ok()
+                    .map(|mut changes| changes.mark(window, own_field));
+                let (regions, texts) =
+                    search_held_regions(uia, root, &props.chain, props.window_root_offset, view);
+                REGION_MEMO.with(|memo| {
+                    memo.borrow_mut().keep_marked(
+                        &props.chain,
+                        view_key,
+                        now,
+                        regions.clone(),
+                        texts.clone(),
+                        mark,
+                    )
+                });
+                (regions, texts)
+            }
+        };
+        props.held_regions = regions;
+        props.texts_beside = texts;
+    }
+    if let Some(label) = &label {
+        if !props.label.in_chain && !props.label.editable {
+            props.label.holds_editable = holds_editable_region(uia, label);
+        }
+    }
     if let Some(root) = window_root {
         props.measurements = measure_candidates(uia, &root, element, control_type_id, &props, view);
     }
@@ -4914,55 +5052,84 @@ unsafe fn describe_in_view(
 }
 
 /// Convert a UIA element to an `ElementDescription` WITHOUT measuring match
-/// statistics — candidate values only, pairs absent (the schema's "not
-/// measured"). Used by the click pre-capture's describers, which the
-/// low-level mouse hook waits on for at most a budget below the system's hook
-/// timeout (DCP-1): `FindAll` traversals would spend that budget, so they are
-/// off-limits there.
+/// statistics and without searching its window for editable regions —
+/// candidate values only, pairs absent (the schema's "not measured"), and no
+/// name written but the window's title. Used by the click pre-capture's
+/// describers, which the low-level mouse hook waits on for at most a budget
+/// below the system's hook timeout (DCP-1): `FindAll` traversals would spend
+/// that budget, so they are off-limits there. The description carries the
+/// properties it was mapped from, and the worker that takes the click searches
+/// the window and maps it again ([`settle_pre_captured`]). The text-range
+/// reads are made only while `reads` allows them ([`timing::ExtraReads`]).
 pub(crate) unsafe fn uia_element_to_description_unmeasured(
     uia: &IUIAutomation,
     element: &IUIAutomationElement,
+    reads: timing::ExtraReads,
 ) -> Option<ElementDescription> {
-    let (props, _control_type_id, _window_root, _window_handle) =
-        gather_native_properties(uia, element, UiaView::Control);
-    Some(map_element(&props))
+    let Gathered {
+        props,
+        window_handle,
+        ..
+    } = gather_native_properties(uia, element, UiaView::Control, reads);
+    Some(map_element_unsettled(props, window_handle))
+}
+
+/// What [`gather_native_properties`] read of an element.
+struct Gathered {
+    props: NativeElementProperties,
+    /// The raw control-type id (measurement conditions match on it).
+    control_type_id: i32,
+    /// The top-level window element (the measurement and search scope), when
+    /// resolvable.
+    window_root: Option<IUIAutomationElement>,
+    /// The top-level window handle (`0` when none resolved).
+    window_handle: i64,
+    /// The element the LabeledBy relation names, when there is one.
+    label: Option<IUIAutomationElement>,
 }
 
 /// Read every native property the element description needs (docent#138:
 /// the original six plus ClassName, FrameworkId, LabeledBy-name, and the
-/// provider-reported set ordinals), plus the tree path annotated with the
-/// window-root position. Returns the raw control-type id (measurement
-/// conditions match on it), the top-level window element (the measurement
-/// scope), when resolvable, and the top-level window handle (`0` when none
-/// resolved). The tree path is walked in `view`.
+/// provider-reported set ordinals), plus the chain of nodes leading to the
+/// element, annotated with the window-root position and with which nodes
+/// their providers report editable. Runs no traversal: what the chain's nodes
+/// hold beside the chain, and what the labelling element holds, is left
+/// unknown for the caller to search for. The chain is walked in `view`.
 unsafe fn gather_native_properties(
     uia: &IUIAutomation,
     element: &IUIAutomationElement,
     view: UiaView,
-) -> (
-    NativeElementProperties,
-    i32,
-    Option<IUIAutomationElement>,
-    i64,
-) {
+    reads: timing::ExtraReads,
+) -> Gathered {
     let control_type_id = get_i32_property(element, UIA_ControlTypePropertyId);
     let automation_id = get_string_property(element, UIA_AutomationIdPropertyId);
-    let name = get_string_property(element, UIA_NamePropertyId);
     let localized_type = get_string_property(element, UIA_LocalizedControlTypePropertyId);
     let value = value_held(element);
     // Asked without the property's default (which is read-only): no answer
     // reads as a value a person can enter, so its text is left out.
     let value_read_only = value.is_some() && value_read_only_reported(element);
     let is_password = get_is_password(element);
+    let is_text_field = control_type_id == UIA_EditControlTypeId.0;
     let class_name = get_string_property(element, UIA_ClassNamePropertyId);
     let framework_id = get_string_property(element, UIA_FrameworkIdPropertyId);
-    let labeled_by = get_labeled_by_name(element);
     let position_in_set = get_i32_property(element, UIA_PositionInSetPropertyId);
     let size_of_set = get_i32_property(element, UIA_SizeOfSetPropertyId);
     let level = get_i32_property(element, UIA_LevelPropertyId);
 
-    let (tree_path, window_root_offset, window_root, window_handle, language) =
-        build_tree_path_with_root(uia, element, view);
+    let (chain, window_root_offset, window_root, window_handle, language) =
+        build_tree_path_with_root(uia, element, view, reads);
+    // The name the chain read for the element itself: one read, so the
+    // element's name and its segment never differ.
+    let name = chain
+        .last()
+        .map(|node| node.name.clone())
+        .unwrap_or_default();
+
+    let label = labelling_element(element);
+    let (labeled_by, label_facts) = match &label {
+        Some(label) => label_facts(uia, label, &chain, reads),
+        None => Default::default(),
+    };
 
     let props = NativeElementProperties {
         tag: control_type_name(control_type_id).to_string(),
@@ -4970,20 +5137,492 @@ unsafe fn gather_native_properties(
         name,
         localized_control_type: localized_type,
         is_password,
+        is_text_field,
         value,
         value_read_only,
-        tree_path,
+        chain,
+        held_regions: Default::default(),
+        texts_beside: Default::default(),
         class_name,
         framework_id,
         language,
         labeled_by,
+        label: label_facts,
         position_in_set,
         size_of_set,
         level,
         window_root_offset,
         measurements: Default::default(),
     };
-    (props, control_type_id, window_root, window_handle)
+    // An editable node above the element whose value is its own text is its
+    // own region (a combo box with its edit field); the values read with the
+    // chain are dropped here.
+    let mut props = props;
+    mark_own_region(&mut props);
+    Gathered {
+        props,
+        control_type_id,
+        window_root,
+        window_handle,
+        label,
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Editable regions: what a node reports, and what the nodes of a chain hold
+// ---------------------------------------------------------------------------
+
+/// The cache request the chain's nodes are fetched with: everything the walk
+/// reads of a node, so that a node costs one round trip. `None` when the
+/// request cannot be built whole; the walk then asks each property on its own.
+unsafe fn node_cache_request(
+    uia: &IUIAutomation,
+    view: UiaView,
+) -> Option<IUIAutomationCacheRequest> {
+    let request = uia.CreateCacheRequest().ok()?;
+    // A request filters to the Control view unless told otherwise; a node of
+    // the Raw view the Control view leaves out is fetched in the Raw view.
+    if view == UiaView::Raw {
+        request
+            .SetTreeFilter(&uia.RawViewCondition().ok()?)
+            .ok()
+            .ok()?;
+    }
+    for property in [
+        UIA_ControlTypePropertyId,
+        UIA_NamePropertyId,
+        UIA_NativeWindowHandlePropertyId,
+        UIA_CulturePropertyId,
+        UIA_RuntimeIdPropertyId,
+        UIA_IsPasswordPropertyId,
+        UIA_IsValuePatternAvailablePropertyId,
+        UIA_ValueIsReadOnlyPropertyId,
+        UIA_ValueValuePropertyId,
+        UIA_IsTextPatternAvailablePropertyId,
+    ] {
+        request.AddProperty(property).ok().ok()?;
+    }
+    Some(request)
+}
+
+/// What the walk reads of one node.
+struct NodeFacts {
+    control_type_id: i32,
+    name: String,
+    native_handle: i32,
+    /// The Culture property's locale identifier; 0 when none is reported.
+    locale: u32,
+    runtime_id: Vec<i32>,
+    is_password: bool,
+    /// `None` for a node with no Value pattern, else the provider's answer
+    /// whether the value is read-only (`None` inside: it gave none).
+    value: Option<Option<bool>>,
+    /// The value itself, for a node with a Value pattern: compared with the
+    /// element's own text ([`mark_own_region`]) and then dropped.
+    value_text: Option<String>,
+    has_text_pattern: bool,
+}
+
+/// Read a node's facts: from its cache when it was fetched with
+/// [`node_cache_request`] (`cached`), else asked of the provider now. Total:
+/// a failed read is no answer.
+unsafe fn node_facts(node: &IUIAutomationElement, cached: bool) -> NodeFacts {
+    let read = |property: PROPERTYID, ignore_default: bool| -> Option<Variant> {
+        let answer = match (cached, ignore_default) {
+            (true, false) => node.GetCachedPropertyValue(property),
+            (true, true) => node.GetCachedPropertyValueEx(property, true),
+            (false, false) => node.GetCurrentPropertyValue(property),
+            (false, true) => node.GetCurrentPropertyValueEx(property, true),
+        };
+        answer.ok().map(|v| Variant::from_raw(v))
+    };
+    let number = |property: PROPERTYID| -> i32 {
+        read(property, false).and_then(|v| v.as_i32()).unwrap_or(0)
+    };
+    let has_value_pattern = read(UIA_IsValuePatternAvailablePropertyId, false)
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    let is_password = is_password_value(read(UIA_IsPasswordPropertyId, false).as_ref());
+    NodeFacts {
+        control_type_id: number(UIA_ControlTypePropertyId),
+        name: read(UIA_NamePropertyId, false)
+            .and_then(|v| {
+                v.as_bstr()
+                    .filter(|b| !b.is_empty())
+                    .map(|b| String::from_utf16_lossy(b))
+            })
+            .unwrap_or_default(),
+        native_handle: number(UIA_NativeWindowHandlePropertyId),
+        locale: number(UIA_CulturePropertyId) as u32,
+        runtime_id: read(UIA_RuntimeIdPropertyId, false)
+            .and_then(|v| v.as_i32_array())
+            .unwrap_or_default(),
+        is_password,
+        // Asked without the property's default, which is read-only.
+        value: has_value_pattern
+            .then(|| read(UIA_ValueIsReadOnlyPropertyId, true).and_then(|v| v.as_bool())),
+        // A password field's value is not taken, nor asked of the provider
+        // where the node was not fetched with a cache.
+        value_text: (has_value_pattern && !is_password)
+            .then(|| {
+                read(UIA_ValueValuePropertyId, true)
+                    .and_then(|v| v.as_bstr().map(|b| String::from_utf16_lossy(b)))
+            })
+            .flatten(),
+        has_text_pattern: read(UIA_IsTextPatternAvailablePropertyId, false)
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+    }
+}
+
+/// The read-only answer of a text range, decided in this one place over the
+/// `IsReadOnly` text attribute's value: a `VT_BOOL` reads as itself; the
+/// reserved mixed-attribute value (`mixed`) reads as mixed; anything else —
+/// the reserved not-supported value, a value of another type, no answer —
+/// reads as not supported, which [`editability`] takes for editable.
+/// The `text_read_only_answer_*` unit tests pin each case.
+fn text_read_only_answer(answer: Option<&Variant>, mixed: Option<&IUnknown>) -> TextReadOnly {
+    let Some(answer) = answer else {
+        return TextReadOnly::NotSupported;
+    };
+    match answer.as_bool() {
+        Some(true) => TextReadOnly::ReadOnly,
+        Some(false) => TextReadOnly::Editable,
+        None => match (answer.as_unknown(), mixed) {
+            (Some(got), Some(mixed)) if got.as_raw() == mixed.as_raw() => TextReadOnly::Mixed,
+            _ => TextReadOnly::NotSupported,
+        },
+    }
+}
+
+/// Ask a node that reports a TextPattern whether its document range is
+/// read-only. Three calls to the provider; any that fails is no answer.
+unsafe fn text_read_only(uia: &IUIAutomation, node: &IUIAutomationElement) -> TextReadOnly {
+    let answer = node
+        .GetCurrentPatternAs::<IUIAutomationTextPattern>(UIA_TextPatternId)
+        .ok()
+        .and_then(|pattern| pattern.DocumentRange().ok())
+        .and_then(|range| range.GetAttributeValue(UIA_IsReadOnlyAttributeId).ok())
+        .map(|v| Variant::from_raw(v));
+    let mixed = uia.ReservedMixedAttributeValue().ok();
+    text_read_only_answer(answer.as_ref(), mixed.as_ref())
+}
+
+/// What a node's provider reports of its editability ([`editability`]). The
+/// text range is asked only where the password answer, the control type and
+/// the value answer do not already say the node is editable, and only while
+/// `reads` allows it: past that, a node with a text pattern is not asked, and
+/// its answer reads as not supported, which is editable.
+unsafe fn node_editability(
+    uia: &IUIAutomation,
+    node: &IUIAutomationElement,
+    facts: &NodeFacts,
+    reads: timing::ExtraReads,
+) -> Editability {
+    let is_text_field = facts.control_type_id == UIA_EditControlTypeId.0;
+    if editability(facts.is_password, is_text_field, facts.value, None) == Editability::Editable {
+        return Editability::Editable;
+    }
+    let text = facts.has_text_pattern.then(|| {
+        if reads.allowed_at(Instant::now()) {
+            text_read_only(uia, node)
+        } else {
+            TextReadOnly::NotSupported
+        }
+    });
+    editability(facts.is_password, is_text_field, facts.value, text)
+}
+
+/// The element a LabeledBy relation names. The property's VARIANT wraps an
+/// `IUIAutomationElement` behind `IUnknown`; any failure along the way is no
+/// label.
+unsafe fn labelling_element(element: &IUIAutomationElement) -> Option<IUIAutomationElement> {
+    property_value(element, UIA_LabeledByPropertyId).and_then(|v| {
+        v.as_unknown()
+            .and_then(|unk| unk.cast::<IUIAutomationElement>().ok())
+    })
+}
+
+/// The labelling element's name, and where it stands: whether it is a node of
+/// the element's chain (it then holds the element) and whether it is itself
+/// editable. A label whose identity cannot be read counts as a node of the
+/// chain: nothing shows it is an element of its own. What it holds is left
+/// unknown (a traversal, which the caller runs where it may).
+unsafe fn label_facts(
+    uia: &IUIAutomation,
+    label: &IUIAutomationElement,
+    chain: &[ChainNode],
+    reads: timing::ExtraReads,
+) -> (String, LabelFacts) {
+    let facts = node_facts(label, false);
+    let in_chain =
+        facts.runtime_id.is_empty() || chain.iter().any(|node| node.runtime_id == facts.runtime_id);
+    let label_facts = LabelFacts {
+        in_chain,
+        editable: node_editability(uia, label, &facts, reads) != Editability::NotEditable,
+        holds_editable: None,
+    };
+    (facts.name, label_facts)
+}
+
+/// The condition matching every node that may be editable: a password field,
+/// a text field (the Edit control type), a Value pattern or a TextPattern.
+/// Whether a node it matches is editable is then decided node by node
+/// ([`node_editability`]), from the same answers the chain's nodes are read
+/// by: the condition itself asks for no read-only answer, which a property
+/// condition would compare with the property's default where the provider
+/// gave none.
+unsafe fn may_be_editable_condition(uia: &IUIAutomation) -> Option<IUIAutomationCondition> {
+    let is_true = |property: PROPERTYID| {
+        uia.CreatePropertyCondition(property, Variant::from(true).as_raw())
+            .ok()
+    };
+    let password = is_true(UIA_IsPasswordPropertyId)?;
+    let text_field = uia
+        .CreatePropertyCondition(
+            UIA_ControlTypePropertyId,
+            Variant::from(UIA_EditControlTypeId.0).as_raw(),
+        )
+        .ok()?;
+    let has_value = is_true(UIA_IsValuePatternAvailablePropertyId)?;
+    let has_text = is_true(UIA_IsTextPatternAvailablePropertyId)?;
+    let field = uia.CreateOrCondition(&password, &text_field).ok()?;
+    let pattern = uia.CreateOrCondition(&has_value, &has_text).ok()?;
+    uia.CreateOrCondition(&field, &pattern).ok()
+}
+
+/// The nodes in `scope`'s subtree (`scope` itself included or not, as
+/// `tree_scope` says) that are editable, as a whole or in part, each fetched
+/// with its facts cached where `request` is given. `None` when the search
+/// failed, returned more nodes than [`MAX_SEARCH_HITS`], or found more
+/// editable ones than [`MAX_EDITABLE_HITS`].
+unsafe fn editable_nodes_in(
+    uia: &IUIAutomation,
+    scope: &IUIAutomationElement,
+    tree_scope: super::win32_bindings::TreeScope,
+    request: Option<&IUIAutomationCacheRequest>,
+) -> Option<Vec<IUIAutomationElement>> {
+    let condition = may_be_editable_condition(uia)?;
+    let found = match request {
+        Some(request) => scope.FindAllBuildCache(tree_scope, &condition, request),
+        None => scope.FindAll(tree_scope, &condition),
+    }
+    .ok()?;
+    let count = found.Length().ok()?;
+    if count > MAX_SEARCH_HITS {
+        return None;
+    }
+    let mut editable = Vec::new();
+    for i in 0..count {
+        let node = found.GetElement(i).ok()?;
+        let facts = node_facts(&node, request.is_some());
+        if node_editability(uia, &node, &facts, timing::ExtraReads::Always)
+            != Editability::NotEditable
+        {
+            if editable.len() == MAX_EDITABLE_HITS {
+                return None;
+            }
+            editable.push(node);
+        }
+    }
+    Some(editable)
+}
+
+/// Whether `element` holds an editable region: an editable node below it.
+/// `None` when the search did not complete.
+unsafe fn holds_editable_region(
+    uia: &IUIAutomation,
+    element: &IUIAutomationElement,
+) -> Option<bool> {
+    let request = node_cache_request(uia, UiaView::Control);
+    editable_nodes_in(uia, element, TreeScope_Descendants, request.as_ref())
+        .map(|nodes| !nodes.is_empty())
+}
+
+/// Search the window for editable regions and find, for the chain of an
+/// element, the innermost of its nodes that holds one: ONE `FindAll` over the
+/// window root, then a walk from each editable node up `view`, the view the
+/// chain was walked in, which [`held_regions_found`] matches against the
+/// chain. [`HeldRegions::Unknown`] — nothing is then known — when the search
+/// failed or found more nodes than its caps, and wherever
+/// [`held_regions_found`] says so.
+///
+/// No name is read here: the result carries no renamed node.
+unsafe fn search_held_regions(
+    uia: &IUIAutomation,
+    window_root: &IUIAutomationElement,
+    chain: &[ChainNode],
+    window_root_offset: Option<usize>,
+    view: UiaView,
+) -> (HeldRegions, TextsBeside) {
+    // Nothing a search could find would be matched: no call is made.
+    if window_root_offset.is_none() {
+        return (HeldRegions::Unknown, TextsBeside::default());
+    }
+    // The editable nodes are found in the Control view, and each is walked up
+    // in the chain's view, so a node of the Raw view the Control view leaves
+    // out is reached too. Both requests or neither: a node's facts are read
+    // from its cache only where every node was fetched with one.
+    let (find, up) = match (
+        node_cache_request(uia, UiaView::Control),
+        node_cache_request(uia, view),
+    ) {
+        (Some(find), Some(up)) => (Some(find), Some(up)),
+        _ => (None, None),
+    };
+    // The search reads each hit's value too, for the other fields' texts.
+    if let Some(request) = &find {
+        if request.AddProperty(UIA_ValueValuePropertyId).is_err() {
+            return (HeldRegions::Unknown, TextsBeside::default());
+        }
+    }
+    let Some(editable) = editable_nodes_in(uia, window_root, TreeScope_Subtree, find.as_ref())
+    else {
+        return (HeldRegions::Unknown, TextsBeside::default());
+    };
+    let texts = texts_beside_from(
+        chain,
+        editable.iter().map(|node| {
+            let facts = node_facts(node, find.is_some());
+            let tag = control_type_name(facts.control_type_id);
+            let value = if !NodeBeside::may_hold_entered_text(facts.is_password, tag) {
+                None
+            } else if find.is_some() {
+                node.GetCachedPropertyValueEx(UIA_ValueValuePropertyId, true)
+                    .ok()
+                    .map(|v| Variant::from_raw(v))
+                    .and_then(|v| v.as_bstr().map(|b| String::from_utf16_lossy(b)))
+            } else {
+                value_held(node)
+            };
+            NodeBeside {
+                runtime_id: facts.runtime_id,
+                is_password: facts.is_password,
+                tag,
+                value,
+            }
+        }),
+    );
+    let walker = match view {
+        UiaView::Control => uia.ControlViewWalker(),
+        UiaView::Raw => uia.RawViewWalker(),
+    };
+    let Ok(walker) = walker else {
+        return (HeldRegions::Unknown, TextsBeside::default());
+    };
+    let regions = held_regions_found(
+        chain,
+        window_root_offset,
+        editable,
+        |node| node_facts(node, up.is_some()).runtime_id,
+        |node| {
+            match &up {
+                Some(request) => walker.GetParentElementBuildCache(node, request),
+                None => walker.GetParentElement(node),
+            }
+            .ok()
+        },
+        |start, stopped| {
+            // Only facts the search kept answer for a node no longer there:
+            // a read of it now fails, and would say no password field.
+            let (Some(_), Some(_)) = (&find, &up) else {
+                return false;
+            };
+            let said_password =
+                node_facts(start, true).is_password || node_facts(stopped, true).is_password;
+            may_skip_gone(
+                node_no_longer_there(start) && node_no_longer_there(stopped),
+                said_password,
+            )
+        },
+    );
+    (regions, texts)
+}
+
+/// Whether `element` is no longer there ([`no_longer_there`]): a read of it
+/// now fails with UIA_E_ELEMENTNOTAVAILABLE, or the window handle the search
+/// kept for it names a window Windows no longer has. Any other failure, or a
+/// read that succeeds of a node with no window of its own, says it is.
+unsafe fn node_no_longer_there(element: &IUIAutomationElement) -> bool {
+    const UIA_E_ELEMENTNOTAVAILABLE: i32 = 0x8004_0201_u32 as i32;
+    let uia_not_available =
+        matches!(element.CurrentProcessId(), Err(e) if e.code().0 == UIA_E_ELEMENTNOTAVAILABLE);
+    let handle = node_facts(element, true).native_handle;
+    let window_exists = handle != 0 && IsWindow(Some(HWND(handle as isize as *mut _))).as_bool();
+    no_longer_there(uia_not_available, i64::from(handle), window_exists)
+}
+
+/// Settle the names of a description the click pre-capture made (which ran no
+/// search): search its window now, read the chain of the element now at the
+/// click's point, and report what [`settled`] maps the description again
+/// with ([`settled_regions`]: what the chain's nodes reported at the click
+/// and what they report now both count, and a node keeps its name only where
+/// it is found again with the name it had). `None` when the window is gone.
+unsafe fn settle_pre_captured(
+    uia: &IUIAutomation,
+    props: &NativeElementProperties,
+    window_handle: i64,
+    x: i32,
+    y: i32,
+) -> Option<Settlement> {
+    if !searches_for_regions(
+        window_handle,
+        &get_class_name(HWND(window_handle as isize as *mut _)),
+    ) {
+        return None;
+    }
+    let window_root = uia
+        .ElementFromHandle(UIA_HWND(window_handle as isize as *mut _))
+        .ok()?;
+    let live_element = uia.ElementFromPoint(POINT { x, y }).ok();
+    let (live_chain, live_root_offset) = match &live_element {
+        Some(element) => {
+            let walked = build_tree_path_with_root(
+                uia,
+                element,
+                UiaView::Control,
+                timing::ExtraReads::Always,
+            );
+            (walked.0, walked.1)
+        }
+        None => (Vec::new(), None),
+    };
+    let another_window = point_shows_another_window(
+        &props.chain,
+        props.window_root_offset,
+        &live_chain,
+        live_root_offset,
+        IsWindowVisible(HWND(window_handle as isize as *mut _)).as_bool(),
+    );
+
+    // What the labelling element holds, where the element at the point is
+    // still the one described and still names the same label.
+    let same_element = match (props.chain.last(), live_chain.last()) {
+        (Some(described), Some(live)) => {
+            !described.runtime_id.is_empty() && described.runtime_id == live.runtime_id
+        }
+        _ => false,
+    };
+    let label_holds_editable = live_element
+        .as_ref()
+        .filter(|_| same_element && !props.labeled_by.is_empty())
+        .and_then(|element| labelling_element(element))
+        .filter(|label| get_string_property(label, UIA_NamePropertyId) == props.labeled_by)
+        .and_then(|label| holds_editable_region(uia, &label));
+
+    let (searched, texts_beside) = search_held_regions(
+        uia,
+        &window_root,
+        &props.chain,
+        props.window_root_offset,
+        UiaView::Control,
+    );
+    let held_regions = settled_regions(&props.chain, another_window, &live_chain, searched);
+    Some(Settlement {
+        held_regions,
+        texts_beside,
+        label_holds_editable,
+    })
 }
 
 /// Read one property of a UIA element as an owned [`Variant`]. This is the one
@@ -4997,20 +5636,6 @@ unsafe fn property_value(
         .GetCurrentPropertyValue(property_id)
         .ok()
         .map(|v| Variant::from_raw(v))
-}
-
-/// Read the accessible name of the element referenced by the LabeledBy
-/// property. The property's VARIANT wraps an `IUIAutomationElement` behind
-/// `IUnknown`; any failure along the way yields `""` (total, like every
-/// property helper here).
-unsafe fn get_labeled_by_name(element: &IUIAutomationElement) -> String {
-    property_value(element, UIA_LabeledByPropertyId)
-        .and_then(|v| {
-            v.as_unknown()
-                .and_then(|unk| unk.cast::<IUIAutomationElement>().ok())
-        })
-        .map(|label| get_string_property(&label, UIA_NamePropertyId))
-        .unwrap_or_default()
 }
 
 /// Build a BSTR-typed VARIANT for property conditions on string properties.
@@ -5124,7 +5749,9 @@ unsafe fn measure_candidates(
             .ok()
         })
         .flatten();
-    let role_name = (!props.name.is_empty())
+    // Measured only where the candidate is written: a withheld name is in no
+    // locator, and is put in no query.
+    let role_name = name_is_written(props)
         .then(|| {
             let type_cond = uia
                 .CreatePropertyCondition(
@@ -5288,14 +5915,13 @@ unsafe fn get_is_password(element: &IUIAutomationElement) -> bool {
 }
 
 /// The language a UIA element reports for itself: its Culture property (a
-/// locale identifier, `VT_I4`) as the locale name Windows gives that
-/// identifier. `""` when the element reports none (the property's default, 0),
+/// locale identifier, `VT_I4`, read by the caller) as the locale name Windows
+/// gives that identifier. `""` when the element reports none (the property's default, 0),
 /// when the identifier names no language of its own ([`names_a_language`]),
 /// and when either call fails. A
 /// language-only identifier keeps its language-only name (`en`, not a
 /// regional default).
-unsafe fn get_culture_tag(element: &IUIAutomationElement) -> String {
-    let lcid = get_i32_property(element, UIA_CulturePropertyId) as u32;
+unsafe fn culture_tag(lcid: u32) -> String {
     if !names_a_language(lcid) {
         return String::new();
     }
@@ -5357,35 +5983,59 @@ unsafe fn top_level_hwnd(native_hwnd: i32) -> i64 {
     }
 }
 
-/// Build the tree path for a UIA element (docent#139): [`walk_tree_path`]
+/// Build the chain of nodes leading to a UIA element: [`walk_tree_path`]
 /// over the nodes of `view`, which holds the cap, the
-/// window-root rule and the language rule. Windowless providers (WPF/XAML
-/// children, Chromium content, DirectUI) report `NativeWindowHandle` = 0 for
-/// themselves, so the top-level window is resolved from their hwnd-backed
-/// host on the walk up. Returns the path, the window root's offset in it, the
-/// top-level window ELEMENT (via `ElementFromHandle`, the measurement scope;
-/// `None` when no node had a handle), the top-level handle (`0` when none)
-/// and the declared language (empty when none).
+/// window-root rule and the language rule, each node annotated with which of
+/// its names it reports and whether its provider reports it editable.
+///
+/// Each node is fetched with [`node_cache_request`] in `view`, one round trip for all
+/// the walk reads of it; a node that reports a TextPattern, and is not
+/// already editable by its password or value answer, is asked for its
+/// range's read-only attribute besides. Where the request cannot be built,
+/// each property is asked on its own.
+///
+/// Windowless providers (WPF/XAML children, Chromium content, DirectUI)
+/// report `NativeWindowHandle` = 0 for themselves, so the top-level window is
+/// resolved from their hwnd-backed host on the walk up. Returns the chain,
+/// the window root's offset in it, the top-level window ELEMENT (via
+/// `ElementFromHandle`, the measurement and search scope; `None` when no node
+/// had a handle), the top-level handle (`0` when none) and the declared
+/// language (empty when none).
 unsafe fn build_tree_path_with_root(
     uia: &IUIAutomation,
     element: &IUIAutomationElement,
     view: UiaView,
+    reads: timing::ExtraReads,
 ) -> (
-    Vec<String>,
+    Vec<ChainNode>,
     Option<usize>,
     Option<IUIAutomationElement>,
     i64,
     String,
 ) {
+    let request = node_cache_request(uia, view);
+    // The element with its facts cached, where the request could be built and
+    // the element answered it.
+    let own_cached = request
+        .as_ref()
+        .and_then(|request| element.BuildUpdatedCache(request).ok());
+    let (own, own_is_cached) = match own_cached {
+        Some(cached) => (cached, true),
+        None => (element.clone(), false),
+    };
     let walker = match view {
         UiaView::Control => uia.ControlViewWalker().ok(),
         UiaView::Raw => uia.RawViewWalker().ok(),
     };
     let walked = walk_tree_path(
-        &UiaPathNode {
-            walker: walker.as_ref(),
-            element: element.clone(),
-        },
+        &UiaPathNode::read(
+            uia,
+            walker.as_ref(),
+            request.as_ref(),
+            reads,
+            own,
+            own_is_cached,
+        ),
         |handle| top_level_hwnd(handle as i32),
     );
     let window_root = if walked.root_handle != 0 {
@@ -5406,38 +6056,80 @@ unsafe fn build_tree_path_with_root(
 /// A UI Automation element as the tree-path walk reads it, its parents read
 /// through the walker of the view it is described in.
 struct UiaPathNode<'a> {
+    uia: &'a IUIAutomation,
     walker: Option<&'a IUIAutomationTreeWalker>,
+    request: Option<&'a IUIAutomationCacheRequest>,
+    reads: timing::ExtraReads,
     element: IUIAutomationElement,
+    facts: NodeFacts,
+    chain_node: ChainNode,
+}
+
+impl<'a> UiaPathNode<'a> {
+    /// Read a node: its facts (from its cache when `cached`), and from them
+    /// the chain node it is recorded as.
+    unsafe fn read(
+        uia: &'a IUIAutomation,
+        walker: Option<&'a IUIAutomationTreeWalker>,
+        request: Option<&'a IUIAutomationCacheRequest>,
+        reads: timing::ExtraReads,
+        element: IUIAutomationElement,
+        cached: bool,
+    ) -> Self {
+        let facts = node_facts(&element, cached);
+        let chain_node = ChainNode {
+            tag: control_type_name(facts.control_type_id).to_string(),
+            name: facts.name.clone(),
+            runtime_id: facts.runtime_id.clone(),
+            ..Default::default()
+        }
+        .with_editability(node_editability(uia, &element, &facts, reads));
+        let chain_node = ChainNode {
+            region_text: RegionText(facts.value_text.clone().filter(|_| chain_node.editable)),
+            ..chain_node
+        };
+        UiaPathNode {
+            uia,
+            walker,
+            request,
+            reads,
+            element,
+            facts,
+            chain_node,
+        }
+    }
 }
 
 impl TreePathNode for UiaPathNode<'_> {
-    fn segment(&self) -> String {
-        unsafe {
-            let tag = control_type_name(get_i32_property(&self.element, UIA_ControlTypePropertyId));
-            let name = get_string_property(&self.element, UIA_NamePropertyId);
-            if name.is_empty() {
-                tag.to_string()
-            } else {
-                format!("{tag}:{name}")
-            }
-        }
+    fn chain_node(&self) -> ChainNode {
+        self.chain_node.clone()
     }
 
     fn native_handle(&self) -> i64 {
-        unsafe { get_i32_property(&self.element, UIA_NativeWindowHandlePropertyId) as i64 }
+        self.facts.native_handle as i64
     }
 
     fn language(&self) -> String {
-        unsafe { get_culture_tag(&self.element) }
+        unsafe { culture_tag(self.facts.locale) }
     }
 
     fn parent(&self) -> Option<Self> {
         let walker = self.walker?;
-        let parent = unsafe { walker.GetParentElement(&self.element) }.ok()?;
-        Some(UiaPathNode {
-            walker: self.walker,
-            element: parent,
-        })
+        unsafe {
+            let parent = match self.request {
+                Some(request) => walker.GetParentElementBuildCache(&self.element, request),
+                None => walker.GetParentElement(&self.element),
+            }
+            .ok()?;
+            Some(UiaPathNode::read(
+                self.uia,
+                self.walker,
+                self.request,
+                self.reads,
+                parent,
+                self.request.is_some(),
+            ))
+        }
     }
 }
 
@@ -6375,15 +7067,57 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
         }
     }
 
+    fn settle_names(&self, element: ElementDescription, x: i32, y: i32) -> ElementDescription {
+        let found = match (self.uia.as_ref(), element.unsettled.held()) {
+            (Some(uia), Some((props, window_handle))) => unsafe {
+                settle_pre_captured(uia, props, *window_handle, x, y)
+            },
+            _ => None,
+        };
+        // No answer is a search that did not complete: names are withheld
+        // only as what the chain itself reports says.
+        settled(element, found.unwrap_or_default())
+    }
+
     fn focused_element_marked(&self) -> Option<ElementDescription> {
         // Nothing is marked unless this call describes an element.
         let before = self.marked.borrow_mut().take();
         *self.marked_before.borrow_mut() = before;
         let uia = self.uia.as_ref()?;
         let focused = unsafe { uia.GetFocusedElement().ok()? };
-        let description = unsafe { uia_element_to_description(uia, &focused)? };
+        // The element's own reads only, no name written but the window's
+        // title: the search of its window and the locator counts take long
+        // enough for the focus to move, and are read in `settle_marked`,
+        // after the worker's check of the focus.
+        let description = unsafe {
+            uia_element_to_description_unmeasured(uia, &focused, timing::ExtraReads::Always)?
+        };
         *self.marked.borrow_mut() = Some(focused);
         Some(description)
+    }
+
+    fn settle_marked(&self, first: ElementDescription) -> ElementDescription {
+        let Some(uia) = self.uia.as_ref() else {
+            return first;
+        };
+        let Some(marked) = self.marked.borrow().clone() else {
+            return first;
+        };
+        // A marked element that cannot be read any more (it went with its
+        // window), before or during the read, keeps the first description,
+        // which writes no name but the window's title: a read of a gone
+        // element gives its properties at their defaults.
+        if unsafe { marked.CurrentProcessId() }.is_err() {
+            return first;
+        }
+        let Some(whole) = (unsafe { uia_element_to_description(uia, &marked) }) else {
+            return first;
+        };
+        // Gone during the read: what was read of it is in part defaults.
+        if unsafe { marked.CurrentProcessId() }.is_err() {
+            return first;
+        }
+        whole
     }
 
     fn focused_is_marked(&self) -> Option<bool> {
@@ -7778,6 +8512,53 @@ mod tests {
         // wrapper releases on drop.
         let not_supported = unsafe { UiaGetReservedNotSupportedValue() }.expect("reserved value");
         assert!(is_password_value(Some(&Variant::from(not_supported))));
+    }
+
+    // -- the read-only answer of a text range --------------------------------
+
+    #[test]
+    fn text_read_only_answer_reads_a_bool_answer_as_itself() {
+        use super::{text_read_only_answer, TextReadOnly};
+        assert_eq!(
+            text_read_only_answer(Some(&Variant::from(true)), None),
+            TextReadOnly::ReadOnly
+        );
+        assert_eq!(
+            text_read_only_answer(Some(&Variant::from(false)), None),
+            TextReadOnly::Editable
+        );
+    }
+
+    #[test]
+    fn text_read_only_answer_reads_the_reserved_mixed_value_as_mixed() {
+        use super::{text_read_only_answer, TextReadOnly};
+        // SAFETY: the reserved value is handed over with one reference; a
+        // clone takes another, and each holder releases its own on drop.
+        let mixed = unsafe { UiaGetReservedNotSupportedValue() }.expect("a stand-in value");
+        let answer = Variant::from(mixed.clone());
+        assert_eq!(
+            text_read_only_answer(Some(&answer), Some(&mixed)),
+            TextReadOnly::Mixed
+        );
+    }
+
+    #[test]
+    fn text_read_only_answer_reads_any_other_answer_as_not_supported() {
+        use super::{text_read_only_answer, TextReadOnly};
+        assert_eq!(
+            text_read_only_answer(None, None),
+            TextReadOnly::NotSupported
+        );
+        assert_eq!(
+            text_read_only_answer(Some(&Variant::from(1i32)), None),
+            TextReadOnly::NotSupported
+        );
+        // An interface with no mixed value to tell it by.
+        let other = unsafe { UiaGetReservedNotSupportedValue() }.expect("reserved value");
+        assert_eq!(
+            text_read_only_answer(Some(&Variant::from(other)), None),
+            TextReadOnly::NotSupported
+        );
     }
 
     // -- process-tree helpers (against the live process table) -------------

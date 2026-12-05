@@ -66,7 +66,7 @@
                 "role": "edit",
                 "type": null,
                 "text": null,
-                "selector": "Pane:Desktop 1 > Text:Docent Corpus Session > Edit",
+                "selector": "Pane > Text:Docent Corpus Session > Edit",
                 "framework_id": "Win32",
                 "language": null,
                 "locators": [
@@ -92,7 +92,7 @@
                 "role": "edit",
                 "type": null,
                 "text": null,
-                "selector": "Pane:Desktop 1 > Text:Docent Corpus Session > Edit",
+                "selector": "Pane > Text:Docent Corpus Session > Edit",
                 "framework_id": "Win32",
                 "language": null,
                 "locators": [

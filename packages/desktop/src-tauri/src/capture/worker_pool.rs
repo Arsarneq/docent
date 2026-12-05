@@ -244,10 +244,10 @@ pub struct RawEvent {
 /// left release, to read the dialog before it closes, and by the click's
 /// worker.
 pub fn is_file_dialog_confirm_button(element: &super::ElementDescription) -> bool {
+    // The provider's name: the written one can be withheld (session format).
     element.tag == "Button"
         && element
-            .name
-            .as_deref()
+            .provider_name()
             .is_some_and(|name| matches!(name.to_lowercase().as_str(), "save" | "open"))
 }
 
@@ -2362,9 +2362,24 @@ pub trait AccessibilityBackend: Send + 'static {
     /// Describe the focused element and mark it: the element
     /// [`focused_is_marked`](Self::focused_is_marked) compares against until
     /// the next call. The typing worker describes keystrokes and value
-    /// changes through this.
+    /// changes through this. The description may be a first one, made of the
+    /// element's own reads only: [`settle_marked`](Self::settle_marked) makes
+    /// it whole once the worker has checked that the focus stood.
     fn focused_element_marked(&self) -> Option<ElementDescription> {
         self.focused_element()
+    }
+
+    /// The whole description of the element the last
+    /// [`focused_element_marked`](Self::focused_element_marked) marked, made
+    /// from `first`, the description that call gave: what a platform reads
+    /// beside the element (the search of its window, the locator counts)
+    /// takes long enough for the focus to move, so it is read after the
+    /// worker's check of the focus, of the marked element, not of whatever
+    /// holds the focus by then. `first` as it is where the platform made the
+    /// description whole at once, or when the marked element cannot be read
+    /// any more.
+    fn settle_marked(&self, first: ElementDescription) -> ElementDescription {
+        first
     }
 
     /// Whether the element focused right now is the one last marked by
@@ -2544,6 +2559,18 @@ pub trait AccessibilityBackend: Send + 'static {
     /// `None`.
     fn scroll_position_at_point(&self, _x: i32, _y: i32) -> Option<ScrollPosition> {
         None
+    }
+
+    /// Search the window of a description made before its window could be
+    /// searched (the click pre-capture's, described inside the input hook's
+    /// budget) for editable regions, and map the description again with what
+    /// was found: the names of the nodes that hold none are then written.
+    /// `(x, y)` is the point the description was made at. The default, for a
+    /// platform that runs no search, maps it as a search that did not
+    /// complete: a name is withheld only where what the chain itself reports
+    /// says so.
+    fn settle_names(&self, element: ElementDescription, _x: i32, _y: i32) -> ElementDescription {
+        super::element_mapping::settled(element, Default::default())
     }
 
     /// The control a selection event is about: the list, tree or data grid
@@ -3878,6 +3905,8 @@ struct LastKey {
     place: Option<String>,
     /// The element's identity ([`FieldIdentity`]), where a description gave it.
     identity: FieldIdentity,
+    /// What the element's provider reported of it ([`Reported`]).
+    reported: Reported,
     /// `WorkerState::mark_seq` of the description the element came from;
     /// `None` when the key named no element, or was recorded on its control.
     mark: Option<u64>,
@@ -4950,6 +4979,13 @@ fn describe_focused_for<B: AccessibilityBackend>(
     if !backend.is_foreground_window(raw.window_handle) {
         return None;
     }
+    // The focus is checked across the read of the element only: the rest of
+    // its description is read after, of the element marked, so a focus that
+    // moves while a large window is searched leaves the key its field.
+    let element = element.map(|first| {
+        let whole = backend.settle_marked(first.clone());
+        made_whole(first, whole)
+    });
     let counted = raw.focus_epoch != 0;
     Some(FocusedNow {
         element,
@@ -4959,6 +4995,40 @@ fn describe_focused_for<B: AccessibilityBackend>(
             && (program_half(epoch_before) != program_half(raw.focus_epoch)
                 || program_half(epoch_after) != program_half(raw.focus_epoch)),
     })
+}
+
+/// The description of a keystroke's field from its two reads: `first`, read
+/// while the worker checked the focus, and `whole`, read of the same element
+/// after. The second read cannot make the field less sensitive: the field is
+/// a password field if either read says so, its identity is the first read's,
+/// and a name or id only the first read gave is kept. A second read that found
+/// no element any more (no path, or its own kind unknown, where the first had
+/// them) reads nothing, and the first description stands.
+fn made_whole(first: ElementDescription, mut whole: ElementDescription) -> ElementDescription {
+    let own_kind_unknown = whole.tag == "Unknown"
+        || whole.selector == "Unknown"
+        || whole.selector.ends_with(" > Unknown");
+    let gone = whole.selector.is_empty() || (own_kind_unknown && first.tag != "Unknown");
+    if gone && !first.selector.is_empty() {
+        let mut first = first;
+        if whole.element_type.as_deref() == Some("password") {
+            as_password_field(&mut first);
+        }
+        return first;
+    }
+    if first.element_type.as_deref() == Some("password") {
+        as_password_field(&mut whole);
+    }
+    // A name or id the second read lost is the first read's: the storage
+    // judges a field's sensitivity by them, a typed value's too.
+    if whole.id.is_none() {
+        whole.id = first.id.clone();
+    }
+    if whole.provider_name().is_none() {
+        whole.raw_name = first.provider_name().map(str::to_string);
+    }
+    whole.identity = first.identity;
+    whole
 }
 
 /// The description of a keystroke whose element cannot be described: its
@@ -5122,9 +5192,10 @@ fn process_raw_event<B: AccessibilityBackend>(
         }
         RawEventType::WindowCreate => {
             // The executable path is the documented `source` for desktop
-            // context lifecycle actions; `process_name` returns a `String`,
-            // and an empty read is written as a `None` source below.
-            let process = backend.process_name(raw.window_handle);
+            // context lifecycle actions, read as a switch's is: a window can
+            // close before a worker gets to its open. An empty read is written
+            // as a `None` source below.
+            let process = event_process(raw, backend);
             let _ = action_sender.send(ActionEvent {
                 timestamp: raw.timestamp,
                 context_id,
@@ -5253,7 +5324,7 @@ fn read_file_pick<B: AccessibilityBackend>(
     // Only a click on a list item reads the dialog, so other clicks cost no
     // accessibility query here.
     let items: Vec<&str> = element
-        .selector
+        .own_path()
         .split(" > ")
         .filter_map(|segment| segment.strip_prefix("ListItem:"))
         .collect();
@@ -5369,8 +5440,10 @@ fn handle_click<B: AccessibilityBackend>(
     // 3. Otherwise the coordinate-mode stand-in, named by the title read at
     //    the click
     let (capture_mode, element_desc) = if let Some(ref pre) = raw.pre_captured_element {
-        // The pre-capture described the element pressed — use it.
-        let mut el = pre.clone();
+        // The pre-capture described the element pressed — use it, with the
+        // names the search of its window allows (the pre-capture, which the
+        // hook waits on, runs none).
+        let mut el = backend.settle_names(pre.clone(), raw.screen_x, raw.screen_y);
         // Described at the input, while the hook waited on it.
         el.described_after_ms = Some(0);
         in_its_mode(el)
@@ -5709,7 +5782,14 @@ fn handle_value_change<B: AccessibilityBackend>(
         });
         return false;
     }
-    let key_field = last_key.map(|k| (k.selector.clone(), k.place.clone(), k.identity));
+    let key_field = last_key.map(|k| {
+        (
+            k.selector.clone(),
+            k.place.clone(),
+            k.identity,
+            k.reported.clone(),
+        )
+    });
     let started = state.timing.mark();
     let described = describe_focused_for(
         raw,
@@ -5734,8 +5814,8 @@ fn handle_value_change<B: AccessibilityBackend>(
         return false;
     };
     if same_as_key.is_none()
-        && key_field.is_some_and(|(selector, place, identity)| {
-            !same_field_as(&selector, place.as_deref(), &identity, &element)
+        && key_field.is_some_and(|(selector, place, identity, reported)| {
+            !same_field_as(&selector, place.as_deref(), &identity, &reported, &element)
         })
     {
         if let Some(k) = state.last_key.as_mut() {
@@ -5757,6 +5837,7 @@ fn handle_value_change<B: AccessibilityBackend>(
         k.selector = element.selector.clone();
         k.place = element.place_in_window.clone();
         k.identity = element.identity;
+        k.reported = Reported::of(&element);
     }
     if focus_stands {
         state.typing_focus = Some(TypingFocus {
@@ -6236,6 +6317,7 @@ struct LastValue {
     selector: String,
     place: Option<String>,
     identity: FieldIdentity,
+    reported: Reported,
     value: String,
 }
 
@@ -6246,6 +6328,7 @@ impl LastValue {
             selector: element.selector.clone(),
             place: element.place_in_window.clone(),
             identity: element.identity,
+            reported: Reported::of(element),
             value: value.to_string(),
         }
     }
@@ -6259,33 +6342,65 @@ impl LastValue {
                 &self.selector,
                 self.place.as_deref(),
                 &self.identity,
+                &self.reported,
                 element,
             )
+    }
+}
+
+/// The name and the id an element's provider reports, withheld from what is
+/// written or not. They are what a field's sensitivity is judged by, so two
+/// descriptions that differ in either are never taken for one field on their
+/// place alone (see [`same_field`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Reported {
+    name: Option<String>,
+    id: Option<String>,
+}
+
+impl Reported {
+    fn of(element: &ElementDescription) -> Self {
+        Self {
+            name: element.provider_name().map(str::to_string),
+            id: element.id.clone(),
+        }
     }
 }
 
 /// Whether two descriptions read in one window are of the same element.
 ///
 /// Where the platform's answers say whether they are one element (their
-/// [`FieldIdentity`]), that decides. Otherwise: the selector holds the
-/// window's title, and a title changes while the element stays (an editor
-/// adds or drops its "modified" mark while the person types), so where both
-/// descriptions know their place under the window, the place decides. Where
-/// one does not, the selectors do.
+/// [`FieldIdentity`]), that decides. Otherwise two descriptions whose
+/// providers report another name or another id are two elements: sibling
+/// fields of one control type share their place and their selector. Past
+/// that: the selector holds the window's title, and a title changes while
+/// the element stays (an editor adds or drops its "modified" mark while the
+/// person types), so where both descriptions know their place under the
+/// window, the place decides. Where one does not, the selectors do.
 fn same_field(a: &ElementDescription, b: &ElementDescription) -> bool {
-    same_field_as(&a.selector, a.place_in_window.as_deref(), &a.identity, b)
+    same_field_as(
+        &a.selector,
+        a.place_in_window.as_deref(),
+        &a.identity,
+        &Reported::of(a),
+        b,
+    )
 }
 
-/// [`same_field`], for an element remembered by its selector, its place and
-/// its identity.
+/// [`same_field`], for an element remembered by its selector, its place, its
+/// identity and what its provider reported.
 fn same_field_as(
     selector: &str,
     place: Option<&str>,
     identity: &FieldIdentity,
+    reported: &Reported,
     element: &ElementDescription,
 ) -> bool {
     if let Some(same) = identity.same_element(&element.identity) {
         return same;
+    }
+    if *reported != Reported::of(element) {
+        return false;
     }
     match (place, element.place_in_window.as_deref()) {
         (Some(a_place), Some(b_place)) => a_place == b_place,
@@ -6423,7 +6538,8 @@ fn handle_selection<B: AccessibilityBackend>(
                     if matches!(el.tag.as_str(), "List" | "ComboBox" | "Tree" | "DataGrid") =>
                 {
                     // The first item of the container's selection names the
-                    // value; with none readable, the container's own name does.
+                    // value; with none readable, the container's own name does,
+                    // where it is written.
                     let value = backend
                         .selected_item_name(raw.window_handle)
                         .map(|(_, name)| name)
@@ -6781,6 +6897,7 @@ fn handle_keyboard<B: AccessibilityBackend>(
         selector: element.selector.clone(),
         place: element.place_in_window.clone(),
         identity: element.identity,
+        reported: Reported::of(&element),
         mark,
         control,
         window: raw.window_handle,
@@ -7022,16 +7139,22 @@ fn handle_foreground<B: AccessibilityBackend>(
         .clone()
         .filter(|title| !title.is_empty())
         .unwrap_or_else(|| backend.window_title(raw.window_handle));
-    // The process the Input_Thread read with the event, while the window was
-    // there: a window can close before a worker gets to its switch, and then
-    // it names no process (docent#761). The window names it where the
-    // process cannot be named by its id. An exited process's id can be
-    // reused: a process started under it before the switch is read would
-    // be named instead. Where the process has exited and the window has
-    // closed too, the window names no process ("pid:0"), and the switch is
-    // named by the id read at the event, as a process that cannot be read is
-    // (docent#801).
-    let source = Some(raw.process_id)
+    let source = event_process(raw, backend);
+
+    send_context_switch(raw, source, title, action_sender, context_id, window_rect);
+}
+
+/// The process `raw` names, read as near the event as the reads allow: the
+/// process the Input_Thread read with the event, while the window was there,
+/// since a window can close before a worker gets to it (docent#761). The
+/// window names it where the process cannot be named by its id. An exited
+/// process's id can be reused: a process started under it before the event is
+/// read would be named instead. Where the process has exited and the window
+/// has closed too, the window names no process ("pid:0"), and the event is
+/// named by the id read at it, as a process that cannot be read is
+/// (docent#801).
+fn event_process<B: AccessibilityBackend>(raw: &RawEvent, backend: &B) -> String {
+    Some(raw.process_id)
         .filter(|pid| *pid != 0)
         .and_then(|pid| backend.process_name_of(pid))
         .unwrap_or_else(|| match backend.process_name(raw.window_handle) {
@@ -7039,9 +7162,7 @@ fn handle_foreground<B: AccessibilityBackend>(
                 format!("pid:{}", raw.process_id)
             }
             by_window => by_window,
-        });
-
-    send_context_switch(raw, source, title, action_sender, context_id, window_rect);
+        })
 }
 
 /// Send the `context_switch` for `raw`, named `source` and titled `title`
@@ -7349,6 +7470,26 @@ mod tests {
             },
         );
         (pool, action_rx)
+    }
+
+    /// A file dialog's Save button described before its window's search, its
+    /// written name withheld, is still the confirm button: the hook and the
+    /// worker read the provider's name (DCP-6).
+    #[test]
+    fn a_confirm_button_whose_written_name_is_withheld_is_still_the_confirm_button() {
+        let button = |name: Option<&str>, raw: Option<&str>| ElementDescription {
+            tag: "Button".to_string(),
+            name: name.map(str::to_string),
+            raw_name: raw.map(str::to_string),
+            ..Default::default()
+        };
+        assert!(is_file_dialog_confirm_button(&button(None, Some("Save"))));
+        assert!(is_file_dialog_confirm_button(&button(Some("Open"), None)));
+        assert!(!is_file_dialog_confirm_button(&button(
+            None,
+            Some("Cancel")
+        )));
+        assert!(!is_file_dialog_confirm_button(&button(None, None)));
     }
 
     /// docent#998 (https://github.com/Arsarneq/docent/issues/998): a field
@@ -9559,5 +9700,265 @@ mod tests {
         assert!(!is_repeat(&raw));
         raw.event_type = RawEventType::ValueChange;
         assert_eq!(key_number_of(&raw), 0);
+    }
+
+    // -- names withheld beside editable regions ------------------------------
+
+    /// A backend for the handlers that read a description: what is focused
+    /// comes from a queue, a file dialog reads one path, and `settle_names`
+    /// answers with the description it was told to.
+    #[derive(Default)]
+    struct NamesBackend {
+        focused: Mutex<std::collections::VecDeque<ElementDescription>>,
+        dialog_path: Option<(String, String)>,
+        settles_to: Option<ElementDescription>,
+        settle_asked: Mutex<Vec<(i32, i32)>>,
+    }
+
+    impl AccessibilityBackend for NamesBackend {
+        fn init(&mut self) -> Result<(), CaptureError> {
+            Ok(())
+        }
+        fn cleanup(&mut self) {}
+        fn element_at_point(&self, _x: i32, _y: i32) -> Option<ElementDescription> {
+            None
+        }
+        fn focused_element(&self) -> Option<ElementDescription> {
+            self.focused.lock().unwrap().pop_front()
+        }
+        fn settle_names(&self, element: ElementDescription, x: i32, y: i32) -> ElementDescription {
+            self.settle_asked.lock().unwrap().push((x, y));
+            self.settles_to.clone().unwrap_or(element)
+        }
+        fn window_title(&self, _window_handle: i64) -> String {
+            "T".to_string()
+        }
+        fn process_name(&self, _window_handle: i64) -> String {
+            "app.exe".to_string()
+        }
+        fn read_file_dialog_path(&self, _window_handle: i64) -> Option<(String, String)> {
+            self.dialog_path.clone()
+        }
+        fn root_window_handle(&self, window_handle: i64) -> i64 {
+            window_handle
+        }
+        fn window_rect(&self, _window_handle: i64) -> Option<WindowRect> {
+            None
+        }
+        fn selected_item_name(&self, _window_handle: i64) -> Option<(ElementDescription, String)> {
+            None
+        }
+    }
+
+    fn click_raw_event(pre_captured: Option<ElementDescription>) -> RawEvent {
+        RawEvent {
+            event_type: RawEventType::Click,
+            screen_x: 10,
+            screen_y: 20,
+            pre_captured_element: pre_captured,
+            ..control_key_raw_event(0, 1)
+        }
+    }
+
+    fn written_elements(events: &[ActionEvent]) -> Vec<ElementDescription> {
+        events
+            .iter()
+            .filter_map(|e| match &e.payload {
+                ActionPayload::Click { element, .. } => Some(element.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_pre_captured_click_is_written_as_the_backend_settles_its_names() {
+        use crate::capture::element_mapping::{
+            map_element_unsettled, ChainNode, NativeElementProperties,
+        };
+        let pre_captured = map_element_unsettled(
+            NativeElementProperties {
+                tag: "Button".into(),
+                name: "Save".into(),
+                chain: vec![
+                    ChainNode::named("Window", "T"),
+                    ChainNode::named("Button", "Save"),
+                ],
+                window_root_offset: Some(0),
+                ..Default::default()
+            },
+            42,
+        );
+        let backend = NamesBackend {
+            settles_to: Some(ElementDescription {
+                tag: "Button".into(),
+                name: Some("Save".into()),
+                selector: "Window:T > Button:Save".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let (tx, rx) = mpsc::channel::<ActionEvent>();
+        handle_click(
+            &click_raw_event(Some(pre_captured)),
+            &backend,
+            &tx,
+            Some(42),
+            false,
+            None,
+            &mut None,
+            &NamedPresses::new(),
+        );
+        assert_eq!(*backend.settle_asked.lock().unwrap(), vec![(10, 20)]);
+        let written = written_elements(&drain_events(&rx));
+        assert_eq!(written.len(), 1);
+        assert_eq!(written[0].selector, "Window:T > Button:Save");
+        assert_eq!(written[0].name.as_deref(), Some("Save"));
+        // Described at the click, as every pre-captured element is.
+        assert_eq!(written[0].described_after_ms, Some(0));
+    }
+
+    #[test]
+    fn a_file_dialogs_clicked_item_is_read_from_the_providers_path() {
+        // An item of a file dialog's list holds an edit field, so its name is
+        // withheld from the written path.
+        let item = ElementDescription {
+            tag: "ListItem".into(),
+            selector: "Window:Open > List > ListItem".into(),
+            provider_selector: "Window:Open > List:Items > ListItem:a.txt".into(),
+            raw_name: Some("a.txt".into()),
+            ..Default::default()
+        };
+        let backend = NamesBackend {
+            dialog_path: Some(("open".into(), r"C:\Docs\a.txt".into())),
+            ..Default::default()
+        };
+        let pick = read_file_pick(&click_raw_event(None), &backend, &item, Some(42), &None);
+        assert_eq!(pick.map(|p| p.file_path).as_deref(), Some(r"C:\Docs\a.txt"));
+    }
+
+    #[test]
+    fn a_confirming_button_is_told_by_the_providers_name() {
+        // A dialog's Save button whose window could not be searched: its name
+        // is withheld from what is written and still tells the button.
+        let button = ElementDescription {
+            tag: "Button".into(),
+            selector: "Window:Save As > Button".into(),
+            raw_name: Some("Save".into()),
+            ..Default::default()
+        };
+        let backend = NamesBackend {
+            dialog_path: Some(("save".into(), r"C:\Docs\a.txt".into())),
+            settles_to: Some(button.clone()),
+            ..Default::default()
+        };
+        let (tx, rx) = mpsc::channel::<ActionEvent>();
+        let mut file_pick = None;
+        handle_click(
+            &click_raw_event(Some(button)),
+            &backend,
+            &tx,
+            Some(42),
+            false,
+            None,
+            &mut file_pick,
+            &NamedPresses::new(),
+        );
+        let events = drain_events(&rx);
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e.payload, ActionPayload::FileDialog { .. }))
+                || file_pick.is_some(),
+            "the dialog was read at the click on its Save button"
+        );
+    }
+
+    #[test]
+    fn a_select_in_a_control_whose_name_is_withheld_takes_no_value_from_that_name() {
+        // A list that holds an edit field, named by what it holds, reports a
+        // selection with no item readable: the name it is written without is
+        // not written as the value either.
+        let list = |name: Option<&str>, raw_name: Option<&str>| ElementDescription {
+            tag: "List".into(),
+            name: name.map(str::to_string),
+            selector: "Window:T > List".into(),
+            raw_name: raw_name.map(str::to_string),
+            ..Default::default()
+        };
+        let select_values = |focused: ElementDescription| {
+            let backend = NamesBackend {
+                focused: Mutex::new([focused].into()),
+                ..Default::default()
+            };
+            let (tx, rx) = mpsc::channel::<ActionEvent>();
+            let pending: SharedPendingBuffers = Arc::new(Mutex::new(PendingBuffers::new()));
+            let mut state = WorkerState::new(
+                Arc::new(NamedPresses::new()),
+                Arc::default(),
+                Arc::default(),
+            );
+            handle_selection(
+                &RawEvent {
+                    event_type: RawEventType::Selection,
+                    ..control_key_raw_event(0, 1)
+                },
+                &backend,
+                &tx,
+                Some(42),
+                &pending,
+                &mut state,
+                None,
+            );
+            drain_events(&rx)
+                .into_iter()
+                .filter_map(|e| match e.payload {
+                    ActionPayload::Select { value, .. } => Some(value),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            select_values(list(None, Some("Notes QXJZ"))),
+            vec![String::new()]
+        );
+        // A name that is written is the value, as before.
+        assert_eq!(
+            select_values(list(Some("Colours"), None)),
+            vec!["Colours".to_string()]
+        );
+    }
+
+    #[test]
+    fn two_fields_at_one_place_stay_apart_where_the_platform_says_they_differ() {
+        // Typing is grouped by the written path, which sibling fields share;
+        // the platform's answer that they are two elements keeps them apart.
+        let first = FieldIdentity::after(FieldIdentity::default(), None);
+        let second = FieldIdentity::after(first, Some(false));
+        let field = |identity| ElementDescription {
+            tag: "Edit".into(),
+            selector: "Window:T > Edit".into(),
+            place_in_window: Some("Edit".into()),
+            identity,
+            ..Default::default()
+        };
+        assert!(!same_field(&field(first), &field(second)));
+        assert!(same_field(&field(first), &field(first)));
+        // With no answer the place decides.
+        assert!(same_field(
+            &field(FieldIdentity::default()),
+            &field(FieldIdentity::default())
+        ));
+        // Unless the providers report another name or another id.
+        let named = |name: &str| ElementDescription {
+            raw_name: Some(name.into()),
+            ..field(FieldIdentity::default())
+        };
+        assert!(!same_field(&named("Full name"), &named("Card number")));
+        assert!(same_field(&named("Full name"), &named("Full name")));
+        let with_id = |id: &str| ElementDescription {
+            id: Some(id.into()),
+            ..field(FieldIdentity::default())
+        };
+        assert!(!same_field(&with_id("fullname"), &with_id("ssn")));
     }
 }

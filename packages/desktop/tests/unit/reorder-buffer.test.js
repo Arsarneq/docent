@@ -262,10 +262,11 @@ describe('_insertOrdered redacts sensitive elements', () => {
     assert.equal(adapter.getPendingActions()[0].element.redacted, true);
   });
 
-  // The masking itself is the shared field-sensitivity util's, tested there;
-  // this case holds that ordered insertion applies it to a drop's dragged
-  // element (core CP-11). Regression: no issue. A drop's dragged element is
-  // judged on its own; a flagged one is stored masked.
+  // The desktop chokepoint masks with its own `_redactElement` (it also
+  // withholds names); this case holds that ordered insertion applies it to a
+  // drop's dragged element (core CP-11). Regression: no issue. A drop's dragged
+  // element is judged on its own; a flagged one is stored masked, with no
+  // length of its text.
   it('regression_noissue_a_flagged_dragged_element_is_masked_where_the_drop_is_stored', () => {
     const target = { tag: 'List', name: 'Done', selector: 'Window > List:Done', text: 'Done' };
     insertOrdered({
@@ -283,6 +284,8 @@ describe('_insertOrdered redacts sensitive elements', () => {
         name: 'API secret',
         selector: 'Window > Text:API secret',
         text: 'sk-live-0123456789',
+        text_truncated: true,
+        text_original_length: 300,
       },
       context_id: 7,
       capture_mode: 'accessibility',
@@ -292,6 +295,9 @@ describe('_insertOrdered redacts sensitive elements', () => {
     assert.equal(actions[0].type, 'drop');
     assert.equal(actions[0].source_element.text, null);
     assert.equal(actions[0].source_element.redacted, true);
+    for (const key of ['text_truncated', 'text_original_length']) {
+      assert.equal(key in actions[0].source_element, false, key);
+    }
     // The element dropped on keeps its own judgment.
     assert.deepEqual(actions[0].element, target);
   });
@@ -788,5 +794,266 @@ describe('_insertOrdered redacts sensitive elements', () => {
     assert.equal(a.value, 'alice');
     assert.equal(a.element.text, 'alice');
     assert.equal(a.element.redacted, undefined);
+  });
+});
+
+// ─── names beside an editable region at the storage chokepoint ────────────
+// The native layer writes an element that is editable, sits inside an
+// editable element or holds one without its name, and hands the chokepoint two
+// fields of the action stream: `_raw_name`, the name it withheld, which the
+// sensitivity judgement reads, and `_name_free`, the element's paths with no
+// name but its window's title, which a sensitive element is stored with.
+// Neither is stored.
+
+describe('_insertOrdered and the names beside an editable region', () => {
+  beforeEach(() => {
+    resetReorderState();
+    adapter.clearPendingActions();
+  });
+
+  const TOKEN = 'QXJZ';
+  const stored = () => JSON.stringify(adapter.getPendingActions());
+  const namedPath = 'Window:T > Pane > Button > Edit';
+  // A field named SSN inside a button named from what the field holds, as the
+  // native layer describes it: no name, the paths without names.
+  const ssnField = () => ({
+    tag: 'Edit',
+    id: null,
+    name: null,
+    text: null,
+    selector: namedPath,
+    locators: [{ strategy: 'tree_path', value: namedPath }],
+    _raw_name: `SSN ${TOKEN}`,
+    _name_free: { selector: namedPath, tree_path: namedPath },
+  });
+  const wrapper = () => ({
+    tag: 'Button',
+    id: null,
+    name: null,
+    text: null,
+    selector: 'Window:T > Pane > Button',
+    locators: [{ strategy: 'tree_path', value: 'Window:T > Pane > Button' }],
+    _raw_name: `Comment: ${TOKEN}`,
+    _name_free: {
+      selector: 'Window:T > Pane > Button',
+      tree_path: 'Window:T > Pane > Button',
+    },
+  });
+  const keyOn = (element, key, seq) => ({
+    type: 'key',
+    timestamp: seq,
+    sequence_id: seq,
+    key,
+    modifiers: { ctrl: false, shift: false, alt: false, meta: false },
+    element,
+    context_id: 7,
+  });
+
+  it('stores a masked field and a click on the element around it without a character of the value', () => {
+    insertOrdered(keyOn(ssnField(), 'Q', 1));
+    insertOrdered({
+      type: 'type',
+      timestamp: 2,
+      sequence_id: 2,
+      value: TOKEN,
+      element: ssnField(),
+      context_id: 7,
+    });
+    insertOrdered({
+      type: 'click',
+      timestamp: 3,
+      sequence_id: 3,
+      x: 1,
+      y: 2,
+      element: wrapper(),
+      context_id: 7,
+    });
+    stripSeqFields();
+    assert.ok(!stored().includes(TOKEN), stored());
+    const [typed, click] = adapter.getPendingActions();
+    assert.equal(adapter.getPendingActions().length, 2);
+    assert.equal(typed.value, SENSITIVE_MASK);
+    assert.equal(typed.element.redacted, true);
+    assert.equal(click.type, 'click');
+    assert.equal(click.element.redacted, undefined);
+  });
+
+  it('judges a field by the name the native layer withheld, so its keys are its masked type', () => {
+    const field = () => ({ ...ssnField(), _raw_name: 'SSN' });
+    insertOrdered(keyOn(field(), 'Q', 1));
+    insertOrdered(keyOn(field(), 'X', 2));
+    stripSeqFields();
+    const actions = adapter.getPendingActions();
+    assert.deepEqual(
+      actions.map((a) => `${a.type} ${a.value ?? a.key}`),
+      [`type ${SENSITIVE_MASK}`],
+    );
+    assert.equal(actions[0].element.redacted, true);
+    assert.equal(actions[0].element.name, null);
+    assert.equal(actions[0].element.selector, namedPath);
+  });
+
+  it('stores a sensitive element that is not editable with no name and the paths without names', () => {
+    const cell = 'Window:T > DataGrid:People > DataItem:SSN QXJZ';
+    insertOrdered({
+      type: 'click',
+      timestamp: 1,
+      sequence_id: 1,
+      x: 1,
+      y: 2,
+      element: {
+        tag: 'DataItem',
+        id: null,
+        name: `SSN ${TOKEN}`,
+        text: `SSN ${TOKEN}`,
+        selector: cell,
+        locators: [
+          { strategy: 'automation_id', value: 'row7', match_count: 1, match_index: 0 },
+          { strategy: 'role_name', role: 'DataItem', name: `SSN ${TOKEN}`, match_count: 1 },
+          { strategy: 'labeled_by', value: 'Person' },
+          { strategy: 'tree_path', value: cell },
+        ],
+        _name_free: {
+          selector: 'Window:T > DataGrid > DataItem',
+          tree_path: 'Window:T > DataGrid > DataItem',
+        },
+      },
+      context_id: 7,
+    });
+    stripSeqFields();
+    const [click] = adapter.getPendingActions();
+    assert.ok(!stored().includes(TOKEN), stored());
+    assert.equal(click.element.redacted, true);
+    assert.equal(click.element.name, null);
+    assert.equal(click.element.text, null);
+    assert.equal(click.element.selector, 'Window:T > DataGrid > DataItem');
+    assert.deepEqual(click.element.locators, [
+      { strategy: 'automation_id', value: 'row7', match_count: 1, match_index: 0 },
+      { strategy: 'labeled_by', value: 'Person' },
+      { strategy: 'tree_path', value: 'Window:T > DataGrid > DataItem' },
+    ]);
+  });
+
+  // Two sibling sensitive fields of one control type share their place: each
+  // is stored with the paths that hold no name. What their providers report
+  // tells them apart (desktop capture-principles DCP-9, one field or two).
+  const siblingPath = 'Window:T > Pane > Edit';
+  const sibling = (rawName, id) => ({
+    tag: 'Edit',
+    id,
+    name: null,
+    text: null,
+    selector: siblingPath,
+    locators: [
+      ...(id === null ? [] : [{ strategy: 'automation_id', value: id }]),
+      { strategy: 'tree_path', value: siblingPath },
+    ],
+    ...(rawName === null ? {} : { _raw_name: rawName }),
+    _name_free: { selector: siblingPath, tree_path: siblingPath },
+  });
+  const typeOn = (element, seq) => ({
+    type: 'type',
+    timestamp: seq,
+    sequence_id: seq,
+    value: TOKEN,
+    element,
+    context_id: 7,
+  });
+  // Keys typed into the first field with no value change read in time, then
+  // a key and a value change in the second.
+  const typedInBoth = (first, second) => {
+    insertOrdered(keyOn(first(), 'Q', 1));
+    insertOrdered(keyOn(first(), 'X', 2));
+    insertOrdered(keyOn(second(), 'J', 3));
+    insertOrdered(typeOn(second(), 4));
+    stripSeqFields();
+    return adapter.getPendingActions();
+  };
+  const maskedTypesOf = (actions) => actions.map((a) => [a.type, a.value, a.element.redacted]);
+  const twoMaskedTypes = [
+    ['type', SENSITIVE_MASK, true],
+    ['type', SENSITIVE_MASK, true],
+  ];
+
+  for (const [title, first, second] of [
+    [
+      'another name and another automation id',
+      () => sibling('Card number', 'cardnumber'),
+      () => sibling('CVV', 'cvv'),
+    ],
+    ['another name alone', () => sibling('Card number', null), () => sibling('CVV', null)],
+    ['another automation id alone', () => sibling(null, 'cardnumber'), () => sibling(null, 'cvv')],
+    [
+      'a name where the other reports none',
+      () => sibling('Card number', 'pay'),
+      () => sibling(null, 'secret'),
+    ],
+  ]) {
+    it(`keeps a masked type for each of two sibling sensitive fields at one place whose providers report ${title}`, () => {
+      const firstId = first().id;
+      const secondId = second().id;
+      const actions = typedInBoth(first, second);
+      assert.deepEqual(maskedTypesOf(actions), twoMaskedTypes);
+      assert.deepEqual(
+        actions.map((a) => a.element.id),
+        [firstId, secondId],
+      );
+      assert.ok(!stored().includes(TOKEN), stored());
+      assert.ok(!stored().includes('Card number'), stored());
+    });
+  }
+
+  it('joins the keys and the value change of one sensitive field its provider reports alike each time', () => {
+    const field = () => sibling('Card number', 'cardnumber');
+    const actions = typedInBoth(field, field);
+    assert.deepEqual(maskedTypesOf(actions), [['type', SENSITIVE_MASK, true]]);
+  });
+
+  it('keeps two sibling sensitive fields apart where the keys of the second come ahead of its value change', () => {
+    insertOrdered(typeOn(sibling('Card number', 'cardnumber'), 1));
+    insertOrdered(keyOn(sibling('CVV', 'cvv'), 'J', 2));
+    stripSeqFields();
+    const actions = adapter.getPendingActions();
+    assert.deepEqual(maskedTypesOf(actions), twoMaskedTypes);
+    assert.deepEqual(
+      actions.map((a) => a.element.id),
+      ['cardnumber', 'cvv'],
+    );
+  });
+
+  it('never stores the two fields of the action stream, on any element of any action', () => {
+    const plain = {
+      tag: 'Button',
+      name: 'Save',
+      text: 'Save',
+      selector: 'Window:T > Button:Save',
+      locators: [{ strategy: 'tree_path', value: 'Window:T > Button:Save' }],
+      _name_free: { selector: 'Window:T > Button', tree_path: 'Window:T > Button' },
+    };
+    insertOrdered({
+      type: 'click',
+      timestamp: 1,
+      sequence_id: 1,
+      x: 1,
+      y: 2,
+      element: { ...plain },
+    });
+    insertOrdered({
+      type: 'drop',
+      timestamp: 2,
+      sequence_id: 2,
+      x: 1,
+      y: 2,
+      element: wrapper(),
+      source_element: ssnField(),
+    });
+    insertOrdered({ type: 'focus', timestamp: 3, element: wrapper() });
+    const text = stored();
+    assert.ok(!text.includes('_raw_name'), text);
+    assert.ok(!text.includes('_name_free'), text);
+    // An element that is not sensitive keeps what the native layer wrote.
+    const [click] = adapter.getPendingActions();
+    assert.equal(click.element.name, 'Save');
+    assert.equal(click.element.selector, 'Window:T > Button:Save');
   });
 });

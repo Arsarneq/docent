@@ -571,6 +571,40 @@ describe('snapshot measurement: faithful per-strategy queries (desktop)', () => 
     assert.deepEqual(m({ strategy: 'tree_path', value: 'Window:Wrong > Edit:Amount' }), []);
   });
 
+  it('a bare Type segment matches a node of that type whatever its name (edit-1002)', () => {
+    // The name is withheld from the path, not empty in the tree: w2 is named.
+    assert.deepEqual(m({ strategy: 'tree_path', value: 'Window:Fixture > Edit' }), ['w2']);
+    assert.deepEqual(m({ strategy: 'tree_path', value: 'Window > Edit' }), ['w2']);
+    const vec = JSON.parse(
+      readFileSync(
+        join(CORPUS_DIR, 'sessions/desktop-fixture/vectors/edit-1002.vector.json'),
+        'utf8',
+      ),
+    );
+    assert.deepEqual(
+      measureDesktopStrategyMatches(vec.tree_snapshot, {
+        strategy: 'tree_path',
+        value: 'Window:Docent Vector Fixture > Edit',
+      }),
+      ['d2'],
+    );
+  });
+
+  it('more than one child matching a bare segment reaches no element', () => {
+    const twin = {
+      node_id: 't0',
+      control_type: 'Window',
+      name: 'Fixture',
+      children: [
+        { node_id: 't1', control_type: 'Edit', name: 'Amount', children: [] },
+        { node_id: 't2', control_type: 'Edit', name: 'Note', children: [] },
+      ],
+    };
+    const t = (value) => measureDesktopStrategyMatches(twin, { strategy: 'tree_path', value });
+    assert.deepEqual(t('Window:Fixture > Edit'), []);
+    assert.deepEqual(t('Window:Fixture > Edit:Note'), ['t2']);
+  });
+
   it('an unmatched value selects nothing', () => {
     assert.deepEqual(m({ strategy: 'automation_id', value: '9999' }), []);
   });

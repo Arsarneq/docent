@@ -68,7 +68,7 @@
         },
         "name": {
           "type": "string",
-          "description": "The element's UIA Name (localized where the application localizes it)."
+          "description": "The element's UIA Name (localized where the application localizes it). The entry is absent where the element's name is withheld."
         },
         "match_count": {
           "$ref": "#/$defs/locator_match_count"
@@ -114,7 +114,7 @@
         },
         "value": {
           "type": "string",
-          "description": "UIA Name of the element referenced by this element's LabeledBy property."
+          "description": "UIA Name of the element referenced by this element's LabeledBy property. The entry is absent where that element's name is withheld."
         },
         "match_count": {
           "$ref": "#/$defs/locator_match_count"
@@ -137,7 +137,7 @@
         },
         "value": {
           "type": "string",
-          "description": "Path of control types and names from the window root to the element, in the UI Automation Control view (the Raw view for the element of a scroll) — every ancestor as Type:Name (Type when the name is empty) — segments joined with \" > \"; the walk climbs at most 20 ancestors, and the entry is absent when it did not confirm the window root (an element deeper than that, or a root the walk could not identify)."
+          "description": "Path of control types and names from the window root to the element, in the UI Automation Control view (the Raw view for the element of a scroll) — every ancestor as Type:Name (Type when the name is empty or withheld) — segments joined with \" > \"; the walk climbs at most 20 ancestors, and the entry is absent when it did not confirm the window root (an element deeper than that, or a root the walk could not identify)."
         },
         "match_count": {
           "$ref": "#/$defs/locator_match_count"

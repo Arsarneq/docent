@@ -132,13 +132,13 @@ included, in the UI Automation Control view; for the `element` of a `scroll`,
 in the Raw view over that same window, a view that leaves no element out
 (desktop DCP-13)):
 
-| `strategy`      | Live query                                                                               |
-| --------------- | ---------------------------------------------------------------------------------------- |
-| `automation_id` | elements whose AutomationId equals `value`                                               |
-| `role_name`     | elements whose **non-localized** control type equals `role` AND whose name equals `name` |
-| `class_name`    | elements whose class name equals `value`                                                 |
-| `labeled_by`    | elements whose label relation resolves to an element named `value`                       |
-| `tree_path`     | the element reached by walking `value`'s segments from the window root in that view      |
+| `strategy`      | Live query                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `automation_id` | elements whose AutomationId equals `value`                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| `role_name`     | elements whose **non-localized** control type equals `role` AND whose name equals `name`                                                                                                                                                                                                                                                                                                                                                                                         |
+| `class_name`    | elements whose class name equals `value`                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| `labeled_by`    | elements whose label relation resolves to an element named `value`                                                                                                                                                                                                                                                                                                                                                                                                               |
+| `tree_path`     | the element reached by walking `value`'s segments from the window root in that view. A `Type:Name` segment matches an element of that control type whose name equals `Name`; a segment that is a control type alone matches an element of that type whatever its name, the name being empty or withheld ([Session Format: Entered text](session-format.md#entered-text)). Where more than one child of the element reached so far matches a segment, the path reaches no element |
 
 **LR-11.** Reserved strategies have no application semantics until the capture
 work that emits them lands; conformance vectors cover emitted strategies only.
@@ -321,7 +321,9 @@ carry user-identifying content; it states what the chokepoint does today.
   exactly ids, test attributes, tag names and positions — and carries no rendered
   text; an enrichment that ever embeds rendered text in a selector requires
   re-annotation.
-- Desktop: no desktop strategy is masked by the chokepoint.
+- Desktop: no desktop strategy is masked in place, so none is annotated
+  `true`; the candidates a sensitive element carries are those the `redacted`
+  row of [Session Format: Element](session-format.md#element) leaves it.
 
 Absence of the annotation on a strategy definition means nothing; every
 strategy definition declares it explicitly, and the contract's composition

@@ -905,7 +905,7 @@ describe('the native transport when the request cannot be sent', () => {
   });
 });
 
-describe('_redactSensitive leaves locators and provider facts untouched', () => {
+describe('_redactSensitive stores a sensitive element without names and leaves its provider facts untouched', () => {
   function sensitiveAction() {
     return {
       type: 'type',
@@ -938,6 +938,7 @@ describe('_redactSensitive leaves locators and provider facts untouched', () => 
           { strategy: 'labeled_by', value: 'Card number' },
           { strategy: 'tree_path', value: 'Window:Checkout > Edit:Card number' },
         ],
+        _name_free: { selector: 'Window:Checkout > Edit', tree_path: 'Window:Checkout > Edit' },
       },
     };
   }
@@ -958,18 +959,25 @@ describe('_redactSensitive leaves locators and provider facts untouched', () => 
     }
   });
 
-  it('masks value/text and flags redacted, but locators + facts are deep-equal untouched', () => {
+  it('masks value, name and text, flags redacted, and stores the locators that hold no name with the facts untouched', () => {
     adapter.clearPendingActions();
     _testOnly.resetReorderState();
-    const original = sensitiveAction();
-    const expectedLocators = structuredClone(original.element.locators);
     _testOnly.insertOrdered(sensitiveAction());
 
     const [stored] = adapter.getPendingActions();
     assert.notEqual(stored.value, '4111 1111 1111 1111');
+    assert.equal(stored.element.name, null);
     assert.equal(stored.element.text, null);
     assert.equal(stored.element.redacted, true);
-    assert.deepStrictEqual(stored.element.locators, expectedLocators);
+    assert.equal(stored.element.selector, 'Window:Checkout > Edit');
+    // The element's own name is in no locator; the label, an element of its
+    // own, stays, and the path is the one with no name but the window's title.
+    assert.deepStrictEqual(stored.element.locators, [
+      { strategy: 'automation_id', value: 'card_number', match_count: 1, match_index: 0 },
+      { strategy: 'class_name', value: 'Edit', match_count: 6, match_index: 3 },
+      { strategy: 'labeled_by', value: 'Card number' },
+      { strategy: 'tree_path', value: 'Window:Checkout > Edit' },
+    ]);
     assert.equal(stored.element.position_in_set, 2);
     assert.equal(stored.element.size_of_set, 4);
     assert.equal(stored.element.level, 1);
@@ -1025,14 +1033,17 @@ describe('_redactSensitive leaves locators and provider facts untouched', () => 
       .filter((loc) => loc.masked === true)
       .map((loc) => loc.strategy);
     assert.deepStrictEqual(maskedStrategies.sort(), [...annotated].sort());
-    // Byte-identical pass-through is TODAY'S desktop contract, pinned because
-    // the annotated set is empty. A desktop strategy becoming value-derived
-    // changes this contract: update this pin (to the per-entry shape the
-    // extension guard uses) together with the annotation and the chokepoint.
+    // No entry is masked in place: the annotated set is empty. The entry that
+    // holds the element's own name (`role_name`) is left out, and every other
+    // entry passes through byte-identical (this fixture carries no name-free
+    // path to store in place of its `tree_path`). A desktop strategy becoming
+    // value-derived changes this contract: update this pin (to the per-entry
+    // shape the extension guard uses) together with the annotation and the
+    // chokepoint.
     assert.deepStrictEqual(
       out.element.locators,
-      expectedLocators,
-      'today no desktop strategy is value-derived, so redaction must pass every locator entry through byte-identical — if a strategy just became value-derived, update this pin alongside the annotation',
+      expectedLocators.filter((loc) => loc.strategy !== 'role_name'),
+      'today no desktop strategy is value-derived, so redaction masks no locator entry in place: it leaves out the entry that holds the name and passes every other through byte-identical — if a strategy just became value-derived, update this pin alongside the annotation',
     );
   });
 

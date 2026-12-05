@@ -362,17 +362,18 @@ Three examples of a value change that comes after the action that ended the typi
 
 **A wheel or a drop over an inactive window.** The switch DCP-20 writes ahead of it ends nothing, the window not having come to the front. A person who types "ab", turns the wheel over a second recorded window and types "c" in the same field leaves the `context_switch`, the `scroll` and the one `type` "abc", as the extension does. A DCP-20 switch into the window in front does end the typing. A recorded window that comes to the front with no input that correlates writes no `context_switch` and ends nothing.
 
-**One field or two.** The selector holds the window's title, so the selector alone cannot tell. A closed list; the upper row that fits decides:
+**One field or two.** The selector holds the window's title, so the selector alone cannot tell. A field's place under the window's root is the path of control types from the root down to it, with no name ([Session Format: Entered text](../../../../technical/session-format.md#entered-text)). A closed list; the upper row that fits decides:
 
-| What UI Automation says of the element typed into before, and what changed                                                                | What the file holds                                                                                                                                                                                   |
-| ----------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The same element                                                                                                                          | One field: the typing goes on                                                                                                                                                                         |
-| Another element                                                                                                                           | Two fields: the typing ends                                                                                                                                                                           |
-| No answer; a title held by an element under the root (a page's title in a browser, a document's own window inside an application's frame) | Two fields: a value read under the new title is not the `type` of the keys before it, which stay `key` actions; a departure (core CP-18; [docent#899](https://github.com/Arsarneq/docent/issues/899)) |
-| No answer; the top-level window's title, the field's place under the window's root being known                                            | One field: the typing goes on                                                                                                                                                                         |
-| No answer; the top-level window's title, that place not being known                                                                       | Two fields, since the selector holds the title: a value read under the new title is not the `type` of the keys before it, which stay `key` actions                                                    |
+| What UI Automation says of the element typed into before, and what changed     | What the file holds                                                                                                                                                                           |
+| ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The same element                                                               | One field: the typing goes on                                                                                                                                                                 |
+| Another element                                                                | Two fields: the typing ends                                                                                                                                                                   |
+| No answer; another name or automation id reported by the element's provider    | Two fields, whatever their place: a value read at the other is not the `type` of the keys before it, which stay `key` actions                                                                 |
+| No answer; the field's place under the window's root being known, and the same | One field: the typing goes on, whatever title the window or an element above the field shows                                                                                                  |
+| No answer; that place being known, and another                                 | Two fields: a value read at the other place is not the `type` of the keys before it, which stay `key` actions                                                                                 |
+| No answer; that place not being known                                          | Two fields where the top-level window's title changed, since the selector holds the title: a value read under the new title is not the `type` of the keys before it, which stay `key` actions |
 
-The panel joins the masked typing of a sensitive field by the same place, read from the `tree_path` locator, where a root title that itself holds the path separator leaves the fields apart.
+The panel joins the masked typing of a sensitive field where its provider reports the same name and automation id at the same place, read from the `tree_path` locator, where a root title that itself holds the path separator leaves the fields apart.
 
 ---
 
@@ -547,7 +548,7 @@ A password field's own value-change event can carry a value: measured in Chrome 
 
 A key whose description reads as a password field, or one that types no text into the field, ends the field's watch (DCP-18), so no value an event carries after it is taken. The person types `abc` into a password field, and the file holds the field's masked `type`, and no action and no log holds `abc`.
 
-Every other element the shared detection flags, read from its accessibility name or automation id, is masked at the **adapter chokepoint**, a `drop`'s dragged element as well as the element acted on, as core CP-11 states.
+Every other element the shared detection flags, read from its accessibility name or automation id, is masked at the **adapter chokepoint**, a `drop`'s dragged element as well as the element acted on, as core CP-11 states. The detection reads the name the provider reports, also where the recording withholds it ([Session Format: Entered text](../../../../technical/session-format.md#entered-text)).
 
 No key name carries a character typed into a sensitive field. Exactly these three rules hold it:
 
@@ -561,16 +562,17 @@ The chokepoint leaves exactly these three a `key`:
 - a key whose element could not be described: the `Unknown` element with an empty selector, which has no field name and whose name is the window's title (none for a key attributed to no window, DCP-14);
 - a key on a control that takes no typed text (DCP-9's list of control types), such as the Space that ticks a checkbox whose name holds "password".
 
-Locator candidates (`locators[]`) pass the chokepoint untouched ([LR-24](../../../../technical/locator-resolution.md)). Every desktop strategy is derived from identity (the signals of LR-10's desktop strategies), never from the typed value, which lives in `value` and is masked as above. Masking a label would both destroy the locator and mask a non-secret, so redaction stays conservative.
+What an element the chokepoint flags is stored without is stated by the `redacted` row of [Session Format: Element](../../../../technical/session-format.md#element); no locator candidate is masked in place ([LR-24](../../../../technical/locator-resolution.md)). The typed value lives in `value` and is masked as above.
 
 ---
 
 ## What an element description states
 
-**DCP-15.** An accessibility-described element states how long after the input it was described and the language its provider reports. A coordinate-mode element carries no describe latency and states its language as null. These four rules hold:
+**DCP-15.** An accessibility-described element states how long after the input it was described and the language its provider reports. A coordinate-mode element carries no describe latency and states its language as null. These five rules hold:
 
 - **Describe latency.** Every accessibility-described element carries `described_after_ms`, the measured gap between the input and the moment its description was captured: `0` for a click described on the hook, the real gap for a worker's describe, and for a keystroke recorded on an element described earlier (DCP-16) the gap to the moment it was recorded on that element. That gap can grow under queue backlog, and the number says so.
 - **Locator match statistics.** They are measured on the worker at the moment the element is described, never inside the low-level input hook. A click element described on the hook carries candidate values only, with the `match_count` and `match_index` pair absent.
+- **Names.** Which names an element description writes is stated in [Session Format: Entered text](../../../../technical/session-format.md#entered-text), for a click element described on the hook as for any other. The file-dialog rows of DCP-6 read the provider's names, withheld or not.
 - **Coordinate mode.** A coordinate-mode element describes the container the point fell in, not a specific control. It is the window-level description DCP-3 states (the window or generic pane the point resolved to, its `name` that container's name) or, when nothing resolved, a description whose `name` is the text of the action's attributed window (DCP-14). Coordinate mode records where the user acted and in which window, not which element the accessibility layer resolved (core CP-18).
 - **What coordinate mode leaves out.** Of the fields an accessibility-described desktop element can carry, a coordinate-mode element never carries exactly these: the locators, the provider facts (`position_in_set`, `size_of_set`, `level`, `framework_id`, and `language`, which it states as null) and the describe latency.
 
