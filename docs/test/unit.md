@@ -126,7 +126,7 @@ machinery under `scripts/`.
 | `docs-disposition-audit.test.js` | The weekly disposition audit's probable-miss labeller, and the shapes it deliberately stays quiet on. |
 | `failed-add-isolation.property.test.js` | A failed brand-new add is isolated: that Unit is left unsynced and the rest of the cycle still completes. |
 | `failed-pull-not-a-deletion.test.js` | A project the pull did not accept, or one absent from a manifest that does not name every project, is neither read as deleted nor pushed, its sync state untouched. |
-| `fast-forward-superset.property.test.js` | An auto-applied fast-forward requires an append-only superset that holds every baseline step record with the same identity and content; anything else is held for Review even with the toggle on. |
+| `fast-forward-superset.property.test.js` | An auto-applied fast-forward requires an append-only superset that holds every baseline step record unchanged and no other record under its identity; anything else is held for Review even with the toggle on. |
 | `field-sensitivity.test.js` | The shared sensitive-field and URL redaction: masking on strong signals, no over-masking of legitimate fields, and the masking of each element of an action, a drop's dragged element included. |
 | `gating-parity.property.test.js` | The live-work gating is identical however the cycle was triggered. |
 | `generated-validators.test.js` | The generated standalone validators accept valid payloads and reject the cases that matter, the format stamp included. |

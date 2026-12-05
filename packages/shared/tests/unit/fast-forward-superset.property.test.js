@@ -37,8 +37,8 @@
  *
  * The file also directly unit-tests the two exported predicates: the
  * step-history building block `isAppendOnlySuperset` (a candidate is a superset of
- * a base IFF it holds every step record present in the base with the same uuid
- * and the same content, across both
+ * a base IFF it holds every step record present in the base unchanged and no
+ * other record under its uuid, across both
  * recording- and project-level UnitCopies, with a null/absent base treated as
  * having no records — anything is a superset of nothing); and the predicate the
  * orchestrator's gate ACTUALLY consults, `isContentFastForward` (an append-only
@@ -961,8 +961,8 @@ describe('Auto-applied fast-forward requires an append-only superset', () => {
 // ─── isAppendOnlySuperset predicate (direct unit + property coverage) ─────────
 // The exported predicate is the single source of truth the toggle-ON gate
 // consults. Its defining property: a candidate is a superset of a base IFF it
-// holds every step record present in the base, with the same uuid and the same
-// content.
+// holds every step record present in the base unchanged and no other record
+// under its uuid.
 
 /**
  * Build a recording-level UnitCopy whose steps carry exactly the given uuids.
@@ -1003,7 +1003,7 @@ function projectWithUuids(uuids, changed) {
   };
 }
 
-describe('isAppendOnlySuperset: a candidate is a superset iff it holds every base step record unchanged', () => {
+describe('isAppendOnlySuperset: a candidate is a superset iff it holds every base step record unchanged and no other under its uuid', () => {
   it('holds for arbitrary base/candidate uuid sets (recording- and project-level)', () => {
     const arbUuids = fc.uniqueArray(
       fc.integer({ min: 0, max: 40 }).map((n) => `u-${n}`),
@@ -1052,7 +1052,7 @@ describe('isAppendOnlySuperset: a candidate is a superset iff it holds every bas
     assert.equal(isAppendOnlySuperset(base, candidate), false);
   });
 
-  it('a candidate retaining every base uuid (with extras) is a superset', () => {
+  it('a candidate holding every base record unchanged (with extras) is a superset', () => {
     const base = recordingWithUuids(['b-1', 'b-2']);
     const candidate = recordingWithUuids(['b-1', 'b-2', 'x-1']);
     assert.equal(isAppendOnlySuperset(base, candidate), true);

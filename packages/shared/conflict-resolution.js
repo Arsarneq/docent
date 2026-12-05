@@ -321,8 +321,8 @@ function advanceProjectFieldsBaselineEntry(state, project_id, incomingProjectCop
 
 /**
  * Report whether `candidate` is an **append-only superset** of `base` — i.e. it
- * holds every committed step record present in `base` with the same `uuid` and
- * the same content (sync-protocol SP-12). This is the
+ * holds every committed step record present in `base` unchanged and no other
+ * record under its `uuid` (sync-protocol SP-12). This is the
  * **fast-forward** predicate the orchestrator's Auto-Accept-Updates path uses to
  * decide whether a `changed-incoming` recording may be auto-applied: an incoming
  * version is auto-applied only when it is a true fast-forward of the Sync_Baseline
@@ -337,7 +337,8 @@ function advanceProjectFieldsBaselineEntry(state, project_id, incomingProjectCop
  *
  * @param {import('./sync-types.js').UnitCopy | null | undefined} base - the baseline version
  * @param {import('./sync-types.js').UnitCopy | null | undefined} candidate - the incoming version
- * @returns {boolean} true iff `candidate` holds every step record of `base` unchanged
+ * @returns {boolean} true iff `candidate` holds every step record of `base`
+ *   unchanged and no other record under its uuid
  */
 export function isAppendOnlySuperset(base, candidate) {
   const held = collectStepRecords(candidate);
@@ -377,9 +378,10 @@ function nonStepContent(copy) {
  * edit** leaves the step history identical (a trivial superset), so it would slip
  * through as a "fast-forward" and be silently auto-applied. But the documented
  * contract (sync-protocol SP-12) is that auto-apply happens only when the
- * incoming version holds every baseline step record unchanged, adds new ones and
- * changes nothing else — a pure rename adds nothing to history. A step append is lossless to adopt silently; silently renaming a
- * recording the user has open is a surprising, separate change, so it must go to
+ * incoming version holds every baseline step record unchanged and no other
+ * record under its identity, adds new ones and changes nothing else — a pure
+ * rename adds nothing to history. A step append is lossless to adopt silently;
+ * silently renaming a recording the user has open is a surprising, separate change, so it must go to
  * Review even with the toggle on. This predicate enforces exactly that.
  *
  * @param {import('./sync-types.js').UnitCopy | null | undefined} base - the baseline version
