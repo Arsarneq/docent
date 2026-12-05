@@ -1059,15 +1059,16 @@ function baselineUnitCopy(baseline, recording_id) {
  * against those versions; a pulled version equal to a kept one means the
  * server holds a version this client sent, unless the unit's review or
  * conflict is stored:
- *   - one the classifier reads as diverged is here, so it is local work;
+ *   - one here that the classifier reads as diverged or as changed-incoming
+ *     differs here from that version, so it is local work;
  *   - a recording absent here that the classifier reads as brand-new, or as a
  *     delete-vs-change conflict, was deleted here: it is a deletion still to
  *     propagate, and with any other pulled version a delete-vs-change
  *     conflict (SP-11).
- * The project's own unit is read only as diverged: a project deleted here is
- * classified at whole-project grain, where kept versions are not read, so with
- * no baseline it comes back (SP-13) and with a baseline it is a deletion case
- * (SP-9). Null for every other unit, whose kind stands.
+ * A project deleted here is classified at whole-project grain, where kept
+ * versions are not read, so with no baseline it comes back (SP-13) and with a
+ * baseline it is a deletion case (SP-9). Null for every other unit, whose kind
+ * stands.
  *
  * @param {import('./sync-types.js').SyncState} state
  * @param {import('./sync-types.js').UnitClassification} classification
@@ -1075,16 +1076,17 @@ function baselineUnitCopy(baseline, recording_id) {
  */
 function kindFromSentVersions(state, classification) {
   const { kind, project_id, recording_id, unitRef, digestLocal, digestIncoming } = classification;
+  const here = kind === 'diverged' || kind === 'changed-incoming';
   const deletedHere =
     recording_id != null &&
     digestLocal == null &&
     (kind === 'brand-new' || kind === 'conflict-delete-vs-change');
-  if (kind !== 'diverged' && !deletedHere) return null;
+  if (!here && !deletedHere) return null;
   const versions = sentVersionsOf(state, project_id, unitKeyOf(recording_id));
   if (versions.length === 0) return null;
   const stored = state.reviews?.[unitRef] || state.conflicts?.[unitRef];
   const sentThere = versions.includes(digestIncoming) && !stored;
-  if (kind === 'diverged') return sentThere ? 'changed-local-outgoing' : null;
+  if (here) return sentThere ? 'changed-local-outgoing' : null;
   return sentThere ? 'deleted-local-clean' : 'conflict-delete-vs-change';
 }
 
