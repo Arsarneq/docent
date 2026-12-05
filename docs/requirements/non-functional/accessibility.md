@@ -16,7 +16,7 @@ enumeration lists, and the two automated scans the conformance posture names.
 Docent states no accessibility conformance target for its own UI. Each
 platform's browser-driven suite — the extension's end-to-end suite and the
 desktop's integration suite — runs an automated accessibility scan (axe, the
-WCAG 2.1 A and AA rules) over the panel's views in CI — the extension's in
+WCAG 2.1 A and AA rules) over the panel's views in CI, each view in the light theme and in the dark theme, the recording selector and the send confirmation and result views included — the extension's in
 [`accessibility.spec.js`](../../../packages/extension/tests/e2e/specs/accessibility.spec.js),
 the desktop's in
 [`accessibility-desktop.spec.js`](../../../packages/desktop/tests/integration/accessibility-desktop.spec.js);
@@ -56,7 +56,9 @@ From [`views.html`](../../../packages/shared/views/views.html) and
 - A theme setting offers light, dark, and follow-browser (relabelled
   follow-system on the desktop — the one assembly transform
   [Shared Core](../../architecture/system/shared-core.md#shared-views--one-fragment-two-shells)
-  owns).
+  owns); the text on a
+  primary button is a colour of its own in each theme, so a primary button
+  meets the 4.5 to 1 contrast the scan asks for in both.
 
 Outside the fragment each shell adds markup of its own, which the enumeration
 above leaves to the shell. Both shells carry a header with the recording badge,
