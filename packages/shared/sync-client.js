@@ -1028,9 +1028,13 @@ function awaitsDecision(state, unitRef) {
 /**
  * Settle the stored review or conflict of a unit a pull finds equal on both
  * sides, whose version there digests to `agreedDigest` (null where both sides
- * lack it). The item is cleared, its dismissal kept, when every version it
- * retains digests to `agreedDigest`, a side retained as deleted holding none;
- * one that retains any other version stays (sync-protocol SP-10).
+ * lack it), keeping any dismissal (sync-protocol SP-10). What decides is the
+ * version made on this device that the item holds:
+ *   - a review holds only a version the server offered, which the server has
+ *     since replaced with the version both sides hold, so it is cleared;
+ *   - a conflict is cleared only when its side here equals that version; a
+ *     side here retained as deleted is a version too, equal only where both
+ *     sides lack the unit. Otherwise the conflict stays.
  *
  * @param {import('./sync-types.js').SyncState} state - mutated in place
  * @param {import('./sync-types.js').UnitRef} unitRef
@@ -1038,13 +1042,12 @@ function awaitsDecision(state, unitRef) {
  * @returns {boolean} true when no review or conflict is left stored for the unit
  */
 function settleEqualUnit(state, unitRef, agreedDigest) {
-  const item = getItem(state, unitRef);
-  if (!item) return true;
-  const digestOf = item.recording_id == null ? digestProject : digestRecording;
-  const retainsOther = [item.local, item.incoming].some(
-    (copy) => copy != null && digestOf(copy) !== agreedDigest,
-  );
-  if (retainsOther) return false;
+  const conflict = state.conflicts?.[unitRef];
+  if (conflict) {
+    const digestOf = conflict.recording_id == null ? digestProject : digestRecording;
+    const here = conflict.local == null ? null : digestOf(conflict.local);
+    if (here !== agreedDigest) return false;
+  }
   clearPendingItem(state, unitRef);
   return true;
 }
@@ -1053,9 +1056,9 @@ function settleEqualUnit(state, unitRef, agreedDigest) {
  * Record a project a pull finds equal on both sides as a whole, unit by unit
  * (sync-protocol SP-10). With no review or conflict stored for a unit of it,
  * the whole baseline advances to `incoming`. Otherwise each stored item is
- * settled ({@link settleEqualUnit}); a unit whose item stays, or a locked
- * recording with one, keeps its entry (or its lack of one), and every other
- * unit takes its agreed version.
+ * settled ({@link settleEqualUnit}), the project's own unit by the whole
+ * project; a unit whose item stays, or a locked recording with one, keeps its
+ * entry (or its lack of one), and every other unit takes its agreed version.
  *
  * @param {import('./sync-types.js').SyncState} state - mutated in place
  * @param {string} project_id
@@ -1120,21 +1123,19 @@ function recordEqualProject(state, project_id, incoming, storedRefs, locked) {
  * @param {object} incoming
  * @param {import('./sync-types.js').UnitRef[]} storedRefs
  * @param {Set<import('./sync-types.js').UnitRef>} classified - this cycle's units
- * @param {Set<string>} locked - the Locked_Recording set
  * @returns {void}
  */
-function settleOmittedEqualRecordings(state, local, incoming, storedRefs, classified, locked) {
+function settleOmittedEqualRecordings(state, local, incoming, storedRefs, classified) {
+  // The detector omits a recording present on both sides only when it is
+  // equal on both sides and to its entry, and it classifies every locked one
+  // (classifyProject), so such a recording here is equal and not locked.
   for (const unitRef of storedRefs) {
     if (classified.has(unitRef)) continue;
-    const item = getItem(state, unitRef);
-    const rid = item?.recording_id;
-    if (rid == null || locked.has(rid)) continue;
-    const localRecording = findRecordingById(local, rid);
+    const rid = getItem(state, unitRef)?.recording_id;
+    if (rid == null) continue;
     const incomingRecording = findRecordingById(incoming, rid);
-    if (!localRecording || !incomingRecording) continue;
-    const agreedDigest = digestRecording(incomingRecording);
-    if (digestRecording(localRecording) !== agreedDigest) continue;
-    settleEqualUnit(state, unitRef, agreedDigest);
+    if (!incomingRecording || !findRecordingById(local, rid)) continue;
+    settleEqualUnit(state, unitRef, digestRecording(incomingRecording));
   }
 }
 
@@ -1400,12 +1401,12 @@ const LEAVES_BASELINE_ALONE = new Set([
  *                               on both sides; otherwise one recording's own
  *                               entry, or the project's own name and metadata
  *                               where the baseline holds an agreement on them.
- *                               A review or conflict stored for a unit that
- *                               retains no other version is cleared, its
- *                               dismissal kept; one that retains another
- *                               version stays and leaves its unit's entry as it
- *                               was, as does any item of the project's own unit
- *                               until the whole project is equal (SP-10). The
+ *                               A review stored for the unit is cleared, and a
+ *                               conflict only when its version here is the
+ *                               agreed one, the dismissal kept; a conflict that
+ *                               stays leaves its unit's entry as it was, as
+ *                               does any item of the project's own unit until
+ *                               the whole project is equal (SP-10). The
  *                               items of recordings the detector omits as equal
  *                               to their entries are settled the same way.
  *                               Local is kept (it is content-identical to
@@ -1651,32 +1652,33 @@ function applyAutomaticOutcomes(
           ) {
             // Project-level agreement (both sides fully equal). Advance/repair
             // the baseline to the confirmed-agreed state, unit by unit: an
-            // item that retains another version keeps its unit's entry (SP-10).
+            // conflict that stays keeps its unit's entry (SP-10).
             recordEqualProject(state, project_id, incoming, storedRefsOf(project_id), locked);
-          } else if (
-            recording_id == null
-              ? awaitsDecision(state, unitRef)
-              : !settleEqualUnit(state, unitRef, classification.digestIncoming)
-          ) {
-            // A unit equal on both sides in a project that differs elsewhere,
-            // whose stored review or conflict stays: left as it was, entry and
-            // item; the person's decision on it settles them. The project's own
-            // unit retains the whole project, so its item stays until the whole
-            // project is equal (SP-10).
-          } else if (recording_id == null) {
-            // The project's own name and metadata equal on both sides in a
-            // project that differs elsewhere: record the agreement on that unit
-            // alone, every recording's entry untouched (SP-10). Its kept
-            // versions settle below, against this entry.
-            agreed().meta = incoming;
           } else {
-            // One recording equal on both sides in a project that differs
-            // elsewhere: record the agreement on that recording alone, its
-            // siblings' entries untouched (SP-10). Its kept versions settle
-            // below, against this entry.
-            const agreedRecording = findRecordingById(incoming, recording_id);
-            if (agreedRecording) {
-              agreed().recordings.push(recordingProjection(agreedRecording));
+            // A unit equal on both sides in a project that differs elsewhere.
+            // Its stored review or conflict is settled (settleEqualUnit); one
+            // that stays leaves its entry as it was, for the person's decision
+            // to settle. The project's own unit retains the whole project, so
+            // its item stays until the whole project is equal (SP-10).
+            const itemSettled =
+              recording_id == null
+                ? !awaitsDecision(state, unitRef)
+                : settleEqualUnit(state, unitRef, classification.digestIncoming);
+            if (!itemSettled) {
+              // Left as it was, entry and item.
+            } else if (recording_id == null) {
+              // The project's own name and metadata: record the agreement on
+              // that unit alone, every recording's entry untouched (SP-10).
+              // Its kept versions settle below, against this entry.
+              agreed().meta = incoming;
+            } else {
+              // One recording: record the agreement on that recording alone,
+              // its siblings' entries untouched (SP-10). Its kept versions
+              // settle below, against this entry.
+              const agreedRecording = findRecordingById(incoming, recording_id);
+              if (agreedRecording) {
+                agreed().recordings.push(recordingProjection(agreedRecording));
+              }
             }
           }
           break;
@@ -1738,7 +1740,9 @@ function applyAutomaticOutcomes(
           // from the baseline and is no longer considered last-agreed.
           if (recording_id == null) {
             if (state.baselines) delete state.baselines[project_id];
-          } else {
+          } else if (settleEqualUnit(state, unitRef, null)) {
+            // Its stored review or conflict, if any, is settled as on any
+            // equal pull; one that stays keeps the entry (SP-10).
             clearRecordingFromBaseline(state, project_id, recording_id);
           }
           break;
@@ -1914,14 +1918,7 @@ function applyAutomaticOutcomes(
     if (local && incoming && storedRefsOf(project_id).length > 0) {
       const classified = new Set(classifications.map((c) => c.unitRef));
       if (digestProject(local) !== digestProject(incoming)) {
-        settleOmittedEqualRecordings(
-          state,
-          local,
-          incoming,
-          storedRefsOf(project_id),
-          classified,
-          locked,
-        );
+        settleOmittedEqualRecordings(state, local, incoming, storedRefsOf(project_id), classified);
       }
     }
 

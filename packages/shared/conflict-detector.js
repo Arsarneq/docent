@@ -268,7 +268,7 @@ function makeClassification(
  *     it was excluded; a recording equal on both sides whose baseline entry
  *     differs or is missing is `already-converged`, so the orchestrator can
  *     record the agreement on that recording alone (it leaves the unit as it
- *     was while a review or conflict retaining another version is stored for
+ *     was while a conflict holding another version here is stored for
  *     it); a recording equal on both sides
  *     and to its baseline entry, and a recording that exists only locally with
  *     no baseline (local-new work), are omitted.
@@ -375,7 +375,7 @@ export function classifyProject(local, incoming, baseline, lockedRecordingIds) {
     // the orchestrator records its exclusion. A recording equal on both sides
     // is `already-converged`, so the orchestrator can record the agreement on
     // it (sync-protocol SP-9, SP-10) whatever its siblings' outcomes are,
-    // unless a review or conflict retaining another version is stored for it;
+    // unless a conflict holding another version here is stored for it;
     // one whose baseline entry already holds that agreement is omitted, and
     // the orchestrator reads only the stored items of such recordings.
     const isLocked = locked.has(recording_id);

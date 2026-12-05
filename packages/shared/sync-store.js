@@ -381,8 +381,8 @@ export function clearItem(state, unitRef) {
 
 /**
  * Clear a unit's stored review or conflict and keep its dismissal. The sync
- * cycle calls this when a pull finds the unit equal on both sides and the item
- * retains no other version (sync-protocol SP-10). A dismissal is a decision
+ * cycle calls this when a pull finds the unit equal on both sides and settles
+ * the item (sync-protocol SP-10). A dismissal is a decision
  * already made, so a pull never clears it; {@link clearItem}, for a decision,
  * clears it too.
  *
