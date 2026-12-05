@@ -169,6 +169,8 @@ With Auto-sync off, the **Sync** button in the Projects list header runs one syn
 
 A sync pulls the server's projects, reconciles them with yours, and pushes your changes back. It ends with "Everything up to date" or a summary with counts of pushed and pulled projects, skipped incompatible projects (each with its reason), auto-applied updates and deletions, changes to review, conflicts, and errors. When anything needs your attention, the summary says so and the affected rows are marked in the list.
 
+Deleting a recording that was synced takes it out of your projects at once. Until a sync shows that the server no longer holds it, Docent keeps the versions of it this device knows in its sync records on this device, so that the deletion reaches the server and the recording does not come back here. Those records are not exported, and a sync does not send them.
+
 Deleting a project removes it from this device only: a sync cannot delete a project on the server, so the server keeps it. The first sync that starts after the deletion leaves it out here, and the sync after that adds it back with the recordings the server holds.
 
 - To take a project's recordings off the server, delete the recordings and sync. If the sync shows a conflict on one of them, keep its deleted side and sync again. Then sync once more, and only then delete the project; each of these syncs must end without an error. A later sync brings the project back empty.
