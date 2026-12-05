@@ -50,7 +50,7 @@ function fakeLiveState({ capturing = false } = {}) {
  * notify the host registered through `onDataEvent` once `start()` has run.
  */
 function makeHost(overrides = {}) {
-  const calls = { sync: 0, setProjects: [], cycleComplete: [], authDisable: 0, lastArgs: null };
+  const calls = { sync: 0, cycleComplete: [], authDisable: 0, lastArgs: null };
   const live = overrides.liveState ?? fakeLiveState();
   let dataHook = null;
 
@@ -58,9 +58,6 @@ function makeHost(overrides = {}) {
     serverUrl: 'https://sync.test',
     apiKey: 'tok',
     getProjects: () => overrides.projects ?? [{ project_id: 'p1' }],
-    setProjects: (merged) => {
-      calls.setProjects.push(merged);
-    },
     getSchema: () => ({ schema: true }),
     getValidator: () => () => true,
     store: { async load() {}, async save() {} },
@@ -79,9 +76,9 @@ function makeHost(overrides = {}) {
     // No real backstop timer in these tests — use a no-op interval.
     setIntervalFn: () => 0,
     clearIntervalFn: () => {},
-    syncFn: async (serverUrl, apiKey, projects) => {
+    syncFn: async (serverUrl, apiKey, projects, schema, validator, store, liveState) => {
       calls.sync += 1;
-      calls.lastArgs = { serverUrl, apiKey, projects };
+      calls.lastArgs = { serverUrl, apiKey, projects, liveState };
       return {
         result: overrides.syncResult ?? { halted: false, pushed: [], pulled: [] },
         projects: overrides.mergedProjects ?? projects,
@@ -96,7 +93,7 @@ function makeHost(overrides = {}) {
 
 describe('createAutoSyncHost', () => {
   it('runs one shared cycle on a data event with the manual-path adapters', async () => {
-    const { host, calls, getDataHook } = makeHost();
+    const { host, calls, live, getDataHook } = makeHost();
     host.start();
 
     getDataHook()();
@@ -105,7 +102,11 @@ describe('createAutoSyncHost', () => {
     assert.equal(calls.sync, 1, 'shared sync() invoked exactly once');
     assert.deepEqual(calls.lastArgs.projects, [{ project_id: 'p1' }]);
     assert.equal(calls.lastArgs.serverUrl, 'https://sync.test');
-    assert.equal(calls.setProjects.length, 1, 'merged projects persisted');
+    assert.equal(
+      calls.lastArgs.liveState,
+      live,
+      'the merge reaches the panel through its live state',
+    );
     assert.equal(calls.cycleComplete.length, 1, 'cycle-complete observed');
     host.stop();
   });

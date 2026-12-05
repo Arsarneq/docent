@@ -796,7 +796,7 @@
       "governed-by": ["docs/architecture/system/shared-core.md"]
     },
     {
-      "path": "packages/shared/tests/unit/{agreed-unit-edit-push,connection-test,declined-review-push,dispatch-cooldown,dispatch-core,dispatch-payload,failed-pull-not-a-deletion,held-recording-absent-here-push,http-transport,local-recording-deletion-push,locked-project-deletion,new-project-edit-push,new-recording-edit-push,placement-contract,resolve-conflict-fixtures,revision-r1-scenarios,server-recording-deletion-push,sync-baseline,sync-capture-toggle,sync-interruption,sync-large-payload,sync-scheduler,sync-settings-state-machine,sync-store}.test.js",
+      "path": "packages/shared/tests/unit/{agreed-unit-edit-push,connection-test,declined-review-push,dispatch-cooldown,dispatch-core,dispatch-payload,failed-pull-not-a-deletion,held-recording-absent-here-push,http-transport,local-recording-deletion-push,locked-project-deletion,new-project-edit-push,new-recording-edit-push,placement-contract,project-deletion-decision,reconcile-step-live-work,resolve-conflict-fixtures,revision-r1-scenarios,server-recording-deletion-push,sync-baseline,sync-capture-toggle,sync-interruption,sync-large-payload,sync-scheduler,sync-settings-state-machine,sync-store}.test.js",
       "reason": "Sync-subject example and contract suites — they drive the sync client and its transport, scheduler, store, baseline, and resolution fixtures against a stubbed server; their contract is the sync area's doctrine as a unit — the protocol and dispatch specifications and the user-facing sync guides — and the unit-suite orientation lists them.",
       "governed-by": ["area:sync", "docs/test/unit.md"]
     },
@@ -969,6 +969,11 @@
       "governed-by": ["docs/test/desktop-rust.md"]
     },
     {
+      "path": "packages/extension/tests/e2e/specs/sync-keeps-view.spec.js",
+      "reason": "The extension end-to-end spec for what a panel shows when a sync ends and for work done while a sync runs: the extension test area's documents orient it, and the sync protocol states the behavior the registry names it for (SP-6, SP-7, SP-19).",
+      "governed-by": ["area:extension/tests", "docs/api/sync-protocol.md"]
+    },
+    {
       "path": "packages/extension/tests/e2e/corpus/corpus.spec.js",
       "reason": "The extension leg of the scripted-truth corpus: one test per active catalogue session, driving committed input through a fresh persistent context and asserting the comparator's findings against the session's committed baseline. The corpus doctrine owns the sessions, the truth-diff gate, and the produce-stage vector oracle and the meta-schema validation of each produced vector that precedes it, and its rows name this runner (STC-10, STC-23, STC-24); the end-to-end suite document states the harness contract and the runs that share this tree.",
       "governed-by": ["docs/verification/scripted-truth-corpus.md", "docs/test/e2e.md"]
@@ -989,6 +994,11 @@
         "docs/architecture/application/extension/capture-principles.md",
         "docs/test/strategy/coverage.md"
       ]
+    },
+    {
+      "path": "packages/extension/tests/e2e/helpers/real-side-panel.js",
+      "reason": "The opener of the extension's real side panel: it opens the side panel through a user gesture and lists the panel documents Chrome holds, which the end-to-end suite doc states; the extension runtime document's panel protocol states the reconcile step's wait for every open panel's report that the specs using it assert.",
+      "governed-by": ["docs/test/e2e.md", "docs/architecture/application/extension/runtime.md"]
     },
     {
       "path": "packages/extension/tests/e2e/helpers/frame-ready.js",
@@ -1089,6 +1099,11 @@
       ]
     },
     {
+      "path": "packages/extension/tests/e2e/specs/sync-real-side-panel.spec.js",
+      "reason": "The extension end-to-end spec for a sync with the real side panel open: the extension runtime document's panel protocol states the reconcile step's wait for every open panel to report its view that it asserts, and the end-to-end suite document lists it and states the harness contract.",
+      "governed-by": ["docs/architecture/application/extension/runtime.md", "docs/test/e2e.md"]
+    },
+    {
       "path": "packages/extension/tests/e2e/specs/sync-samples.spec.js",
       "reason": "The client-pull guard against a stale bundled seed sample: the real extension pulls a seeded project from a running reference server, reconciles its own platform's sample, and rejects the other platform's as a stamp mismatch. The sync protocol defines the pull, the stamp check, and the skip-and-report handling it asserts; the end-to-end suite document lists it and states the harness contract.",
       "governed-by": ["docs/api/sync-protocol.md", "docs/test/e2e.md"]
@@ -1099,6 +1114,15 @@
       "governed-by": [
         "docs/architecture/application/extension/runtime.md",
         "docs/architecture/system/shared-core.md",
+        "docs/test/unit.md"
+      ]
+    },
+    {
+      "path": "packages/extension/tests/unit/sync-step-worker.test.js",
+      "reason": "What the extension's service worker knows of the person's live work at a sync cycle's reconcile step, across a start of the worker: the recordings it locks, the bound on the step's wait, and the backstop alarm kept at a start. The sync protocol owns the protections and the cycle's halt; the extension runtime owns the worker's lifecycle, its in-memory state and the panel-worker surface; and the unit-suite orientation lists it.",
+      "governed-by": [
+        "docs/api/sync-protocol.md",
+        "docs/architecture/application/extension/runtime.md",
         "docs/test/unit.md"
       ]
     },
@@ -1167,6 +1191,11 @@
         "docs/api/sync-protocol.md",
         "docs/test/integration/desktop.md"
       ]
+    },
+    {
+      "path": "packages/desktop/tests/integration/panel-advanced-flows.spec.js",
+      "reason": "The desktop panel's advanced-flow integration spec: dispatch send, inline rename, the dispatch selector, re-record cancel and the new-project and new-recording forms, which the desktop test area's documents orient, and the sync flows the sync protocol states and the registry names this spec for: what a sync that ends does to the view, the reconcile step's protections for what the view shows, work done while a sync runs, and a local data change starting an Auto-Sync cycle (SP-6, SP-7, SP-19, SP-21).",
+      "governed-by": ["area:desktop-windows/tests", "docs/api/sync-protocol.md"]
     },
     {
       "path": "packages/desktop/tests/integration/playwright.config.js",
@@ -1249,8 +1278,12 @@
     },
     {
       "path": "packages/desktop/tests/unit/persistence.test.js",
-      "reason": "The session-state round-trip property: serializing a state and reading it back yields an equivalent state. The persistence document owns the session file whose round trip it pins, and the unit-suite orientation lists it.",
-      "governed-by": ["docs/architecture/system/persistence.md", "docs/test/unit.md"]
+      "reason": "The session-state round-trip property: serializing a state and reading it back yields an equivalent state; and the sync-state store over the session, which hands out a copy so a cycle that stops writes nothing. The persistence document owns the session file whose round trip it pins, the sync protocol the cycle atomicity the store's copy keeps (SP-19), and the unit-suite orientation lists it.",
+      "governed-by": [
+        "docs/architecture/system/persistence.md",
+        "docs/api/sync-protocol.md",
+        "docs/test/unit.md"
+      ]
     },
     {
       "path": "packages/desktop/tests/unit/reorder-buffer.test.js",

@@ -71,8 +71,10 @@ import {
 // apart from origin. The shared cooldown-debounced scheduler
 // (sync-scheduler.js) owns coalescing/overlap/capture-drop.
 import { createSyncTrigger, BACKSTOP_INTERVAL_MS } from '../shared/sync-scheduler.js';
-import { sync } from '../shared/sync-client.js';
+import { sync, CycleStopError } from '../shared/sync-client.js';
 import { loadSyncState, saveSyncState, getSettings, setSettings } from '../shared/sync-store.js';
+import { acceptReview, declineReview, resolveConflict } from '../shared/conflict-resolution.js';
+import { buildResolvedState } from '../shared/sync-conflict-ui.js';
 // The generated platform validator, applied to each pulled payload. The
 // panel loads this via dynamic import (adapter-chrome.loadValidator), but a
 // Manifest V3 service worker CANNOT use dynamic import() — so the background
@@ -98,6 +100,10 @@ let activeRecordingId = null;
 // synchronous (it drops triggers while capture is active), so the SW
 // holds the flag in memory rather than awaiting a storage read on every trigger.
 let liveRecording = false;
+// In-memory mirror of `pendingCount`, written with it and restored at each
+// start, so a sync cycle's reconcile step reads it synchronously (sync
+// protocol SP-7).
+let livePendingCount = 0;
 
 // Active-frame registry: tabId → Set<frameId> of the frames registered as
 // trusted — seeded from the browser's frame table at record-start and written
@@ -467,6 +473,7 @@ globalThis.__docentCaptureBookkeeping = Object.freeze({
 chrome.runtime.onInstalled.addListener(async ({ reason }) => {
   if (reason === 'install') {
     await chrome.storage.local.set({ projects: [], pendingActions: [], pendingCount: 0 });
+    livePendingCount = 0;
   }
   console.log(`[Docent] onInstalled (${reason}).`);
 });
@@ -480,9 +487,15 @@ const stateRestored = (async () => {
     'activeProjectId',
     'activeRecordingId',
     'recording',
+    'pendingCount',
     STORAGE_QUOTA_KEY,
   ]);
-  projects = stored.projects ?? [];
+  // A list an earlier version stored can hold null where a decision removed a
+  // project; it is no project, so it is not read. A value that is no list is
+  // taken as it is, so no save writes an empty list over it.
+  projects = Array.isArray(stored.projects)
+    ? stored.projects.filter((project) => project !== null && typeof project === 'object')
+    : (stored.projects ?? []);
   activeProjectId = stored.activeProjectId ?? null;
   activeRecordingId = stored.activeRecordingId ?? null;
   // Do NOT reset recording — the user controls that, not the SW.
@@ -493,6 +506,7 @@ const stateRestored = (async () => {
   // background trigger with the persisted `autoSync` setting so Auto-Sync keeps
   // running with the panel closed across SW restarts.
   liveRecording = stored.recording === true;
+  livePendingCount = stored.pendingCount ?? 0;
 
   // Rehydrate the storage-quota gate (#127) so an MV3 suspension doesn't silently
   // forget the user's "keep recording" override or the warn hysteresis — otherwise
@@ -696,6 +710,7 @@ async function appendToPending(actions) {
   if (updated.length === (pendingActions ?? []).length) return true;
   try {
     await chrome.storage.local.set({ pendingActions: updated, pendingCount: updated.length });
+    livePendingCount = updated.length;
   } catch (err) {
     if (isQuotaError(err)) {
       // Hard quota failure. The failed set leaves prior storage intact (read-
@@ -1016,9 +1031,11 @@ async function persist() {
 }
 
 /**
- * Take in a whole new project list, from a panel's PROJECTS_SET or a background
- * sync cycle. Capture is on only while its recording exists: a list without it
- * (a resolution or a sync that took in its deletion) stops capture.
+ * Take in a whole new project list, from a sync cycle's reconcile step or a
+ * decision on a review or conflict. `projects` is replaced before the first
+ * await. Capture is on only while its recording exists: a decision whose list
+ * leaves it out stops capture. A sync never does: a cycle halts while capture
+ * runs (sync protocol SP-7).
  */
 async function adoptProjects(next) {
   projects = next;
@@ -1040,7 +1057,7 @@ async function setRecording(value) {
   liveRecording = value === true;
   // Drop the active-frame registry the moment capture stops, on every
   // record-stop path (RECORDING_STOP, RECORDING_OPEN, PROJECT_CREATE/OPEN/DELETE,
-  // RECORDING_DELETE, PROJECTS_SET). This chokepoint stays synchronous, ahead of the
+  // RECORDING_DELETE, a decision that took its recording away). This chokepoint stays synchronous, ahead of the
   // storage write below; doubling stated at the recording-flag watch.
   if (value !== true) clearActiveFrames();
   await chrome.storage.local.set({ recording: value });
@@ -1071,6 +1088,7 @@ async function injectContentScript() {
 
 async function clearPending() {
   await chrome.storage.local.set({ pendingActions: [], pendingCount: 0 });
+  livePendingCount = 0;
   // Freeing pending actions may drop usage below the resume threshold — re-evaluate
   // so capture resumes (and the panel banner clears) without waiting for the next write.
   await evaluateStoragePressure();
@@ -1161,11 +1179,19 @@ const autoSyncTrigger = createSyncTrigger({
   wire(notify) {
     autoSyncNotify = notify;
     // Periodic ~60s backstop so a locally-idle client still pulls others'
-    // changes. periodInMinutes is the alarms API unit.
-    chrome.alarms.create(AUTO_SYNC_ALARM, {
-      periodInMinutes: BACKSTOP_INTERVAL_MS / 60000,
+    // changes. periodInMinutes is the alarms API unit. An alarm the browser
+    // already holds keeps its time: setting it again at every worker start
+    // would push its next firing back each time.
+    let wired = true;
+    chrome.alarms.get(AUTO_SYNC_ALARM).then((alarm) => {
+      if (wired && !alarm) {
+        chrome.alarms.create(AUTO_SYNC_ALARM, {
+          periodInMinutes: BACKSTOP_INTERVAL_MS / 60000,
+        });
+      }
     });
     return () => {
+      wired = false;
       autoSyncNotify = null;
       chrome.alarms.clear(AUTO_SYNC_ALARM);
     };
@@ -1203,15 +1229,202 @@ async function reconcileAutoSync() {
   else stopAutoSync();
 }
 
+// ─── The sync cycle ──────────────────────────────────────────────────────────
+// Every sync cycle runs here, a manual one a panel asks for (SYNC_RUN) and an
+// automatic one alike, so the worker is the one writer of the projects and of
+// the durable sync state while a cycle runs (extension runtime).
+
+// The recordings the open panels' views show, with the ones they lock (sync
+// protocol SP-7). Each panel reports its view on a port and the view goes
+// when the panel closes (extension runtime, the panel-worker surface).
+const panelViews = chromeAdapter.watchPanelViews();
+
+// The reconcile step's hold on the panel messages (sync protocol SP-6). A
+// panel message is handled in turns of the worker's model that await storage;
+// the step waits until none is under way and holds new ones off until its
+// persist has ended, so no action of the person comes between its read of the
+// work and the adoption of the merge.
+let messagesInFlight = 0;
+let idleWaiters = [];
+let stepHeld = null;
+let stepAdoptions = [];
+// The longest the step waits for the panel messages under way to end and for
+// every open panel to report its view; past it the cycle halts.
+const STEP_BOUND_MS = 5000;
+
+// A manual sync a panel asks for (SYNC_RUN) runs the cycle every sync runs.
+// The reconcile step does not wait for it: the step is its own.
+const NOT_HELD_BY_THE_STEP = new Set(['SYNC_RUN']);
+
+/** Run a panel message's handler, after any reconcile step under way. */
+async function outsideTheStep(fn) {
+  while (stepHeld) await stepHeld;
+  messagesInFlight += 1;
+  try {
+    return await fn();
+  } finally {
+    messagesInFlight -= 1;
+    if (messagesInFlight === 0) {
+      const waiters = idleWaiters;
+      idleWaiters = [];
+      for (const resolve of waiters) resolve();
+    }
+  }
+}
+
 /**
- * One background Auto-Sync cycle. Invokes the SAME shared `sync()` the manual
- * panel path uses, with the SAME chrome-backed SyncStore, LiveState, schema, and
- * validator, so a background cycle and a manual cycle are identical apart from
- * origin. `sync()` persists the resulting SyncState through the
- * store, so the panel, when next shown, derives its indicators from it. On a 401/403 the cycle disables Auto-Sync rather than retrying bad
- * credentials on the interval; a transient error leaves Auto-Sync
- * enabled to retry on the next trigger, which the scheduler handles by
- * swallowing the rejection.
+ * The LiveState seam's `holdStep` (sync-types.js): holds new panel messages
+ * off, waits for those under way to end and for every open panel to report its
+ * view, and rejects, opening the hold again, when that takes longer than
+ * STEP_BOUND_MS.
+ */
+async function holdStep() {
+  let open;
+  stepHeld = new Promise((resolve) => {
+    open = resolve;
+  });
+  const end = () => {
+    stepHeld = null;
+    open();
+  };
+  let timer;
+  const late = new Promise((resolve) => {
+    timer = setTimeout(resolve, STEP_BOUND_MS, 'late');
+  });
+  try {
+    if (messagesInFlight > 0) {
+      const idle = new Promise((resolve) => idleWaiters.push(resolve));
+      if ((await Promise.race([idle, late])) === 'late') {
+        throw new CycleStopError('A panel message did not end');
+      }
+    }
+    if ((await Promise.race([panelViews.allReported(), late])) === 'late') {
+      throw new CycleStopError('An open panel did not report its view');
+    }
+  } catch (err) {
+    end();
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+  return () => {
+    // The projects adopted in the step are written before the hold ends.
+    const adoptions = stepAdoptions;
+    stepAdoptions = [];
+    Promise.allSettled(adoptions).then(end);
+  };
+}
+
+/** Pending actions belong to the recording capture goes to. */
+function recordingsWithPendingActions() {
+  return livePendingCount > 0 && activeRecordingId ? new Set([activeRecordingId]) : new Set();
+}
+
+/** What the person is doing, read as it stands whenever the cycle asks. */
+const workerLiveState = {
+  isCaptureActive: () => liveRecording === true,
+  // The recordings the panels show, and the one holding pending actions
+  // while it holds them, shown or not.
+  getLockedRecordingIds: () => {
+    const locked = panelViews.shown();
+    for (const id of recordingsWithPendingActions()) locked.add(id);
+    return locked;
+  },
+  recordingsWithPendingActions,
+  readLocal: () => projects,
+  adopt: (next) => {
+    stepAdoptions.push(
+      adoptProjects(next).catch((err) => console.error('[Docent] Failed to keep a sync', err)),
+    );
+  },
+  holdStep,
+};
+
+/**
+ * A cycle's result as plain data, which is what crosses to a panel: the browser
+ * serializes a message as JSON, which drops an error's message, as it is no
+ * field of the error's own. Each skipped or failed project keeps what a panel
+ * reads of it.
+ *
+ * @param {object} result - the shared `sync()`'s result
+ * @returns {object}
+ */
+function plainSyncResult(result) {
+  const plain = (err) => ({
+    name: err.name,
+    message: err.message,
+    status: err.status ?? null,
+    projectName: err.projectName ?? null,
+  });
+  return {
+    ...result,
+    errors: (result.errors ?? []).map(plain),
+    mismatched: (result.mismatched ?? []).map(plain),
+  };
+}
+
+// One cycle at a time, whichever its origin.
+let cycleChain = Promise.resolve();
+
+// The browser stops a worker it finds idle for 30 seconds, and a request under
+// way does not count as activity; a call of an extension API does. A running
+// cycle calls one this often, so a long pull or push is not cut off between
+// its requests.
+const KEEP_BUSY_MS = 20000;
+
+/**
+ * One sync cycle: the shared `sync()` over the worker's model, its sync-state
+ * store and its live state. When it ends, every open panel is told, with the
+ * id of the cycle a panel asked for so that panel knows its own.
+ *
+ * @param {string | null} cycle — the id a panel's SYNC_RUN gave, or null
+ * @returns {Promise<{ ok: boolean, result?: object, error?: string }>}
+ */
+function runSyncCycle(cycle) {
+  const run = cycleChain.then(async () => {
+    const busy = setInterval(() => chrome.runtime.getPlatformInfo().catch(() => {}), KEEP_BUSY_MS);
+    try {
+      return await runCycleBody(cycle);
+    } finally {
+      clearInterval(busy);
+    }
+  });
+  cycleChain = run.catch(() => {});
+  return run;
+}
+
+/** The body of {@link runSyncCycle}: one cycle, its end told to the panels. */
+async function runCycleBody(cycle) {
+  const { serverUrl, apiKey } = await chromeAdapter.loadSyncSettings();
+  if (!serverUrl) return { ok: false, error: 'No sync server is set' };
+  // Schema (push-side docent_format stamp), loaded by URL exactly as the
+  // panel does. The generated validator is imported STATICALLY at module
+  // scope (see the import) because a Manifest V3 service worker cannot use
+  // the dynamic import() that the panel's adapter.loadValidator() relies on.
+  const schema = await chromeAdapter.loadSchema();
+  try {
+    const { result } = await sync(
+      serverUrl,
+      apiKey,
+      projects,
+      schema,
+      validateExtensionPayload,
+      adapterSyncStore,
+      workerLiveState,
+    );
+    return { ok: true, result: plainSyncResult(result) };
+  } finally {
+    // With no panel open there is no receiver and the send rejects; nothing
+    // waits on it.
+    chrome.runtime.sendMessage({ type: SYNC_CYCLE_ENDED, cycle }).catch(() => {});
+  }
+}
+
+/**
+ * One background Auto-Sync cycle. On a 401/403 it disables Auto-Sync rather
+ * than retrying bad credentials on the interval; a transient error leaves
+ * Auto-Sync enabled to retry on the next trigger, which the scheduler handles
+ * by swallowing the rejection.
  */
 async function runAutoSyncCycle() {
   // The projects synced are the stored ones, not the empty list of a worker
@@ -1221,53 +1434,54 @@ async function runAutoSyncCycle() {
   } catch {
     return;
   }
-  const { serverUrl, apiKey } = await chromeAdapter.loadSyncSettings();
-  // No endpoint configured → nothing to sync. (The panel's enable rule forbids
-  // turning Auto-Sync on without an endpoint; this is a defensive guard.)
-  if (!serverUrl) return;
-
-  // Schema (push-side docent_format stamp), loaded by URL exactly as the panel
-  // does. The generated validator is imported STATICALLY at module
-  // scope (see the import) because a Manifest V3 service worker cannot use the
-  // dynamic import() that the panel's adapter.loadValidator() relies on.
-  const schema = await chromeAdapter.loadSchema();
-  const validator = validateExtensionPayload;
-
-  // LiveState — the SW owns `recording` / `activeRecordingId` /
-  // `pendingCount` in chrome.storage.local; snapshot them once and build the
-  // synchronous accessors over a consistent view, identical to the panel.
-  const live = await chromeAdapter.loadLiveState();
-  const lockedRecordingIds = live.activeRecordingId ? new Set([live.activeRecordingId]) : new Set();
-  const pendingRecordingIds =
-    live.pendingCount > 0 && live.activeRecordingId ? new Set([live.activeRecordingId]) : new Set();
-  const liveState = {
-    isCaptureActive: () => live.recording === true,
-    getLockedRecordingIds: () => lockedRecordingIds,
-    recordingsWithPendingActions: () => pendingRecordingIds,
-  };
-
-  const { result, projects: mergedProjects } = await sync(
-    serverUrl,
-    apiKey,
-    projects,
-    schema,
-    validator,
-    adapterSyncStore,
-    liveState,
-  );
-
-  // Take the merged projects in by the same rule as the panel's PROJECTS_SET,
-  // then tell every open panel. `sync()` already persisted the SyncState blob.
-  await adoptProjects(mergedProjects);
-  // With no panel open there is no receiver and the send rejects; nothing waits on it.
-  chrome.runtime.sendMessage({ type: SYNC_CYCLE_ENDED }).catch(() => {});
-
+  const { result } = await runSyncCycle(null);
   // an auth failure disables Auto-Sync and invalidates the
   // Connection_Test so the panel surfaces a needs-attention state and requires a
   // fresh passing test before re-enabling, rather than retrying bad credentials.
-  if (result.halted && result.haltReason === 'auth') {
+  if (result?.halted && result.haltReason === 'auth') {
     await disableAutoSyncOnAuthFailure();
   }
+}
+
+// The worker's own writes of the sync state outside a cycle, one at a time.
+let syncStateWrites = Promise.resolve();
+function writeSyncState(fn) {
+  const run = syncStateWrites.then(fn);
+  syncStateWrites = run.catch(() => {});
+  return run;
+}
+
+/**
+ * A decision on a review or a conflict, taken by the worker so that it is the
+ * one writer of the sync state (sync protocol SP-19). Not applied (`applied:
+ * false`) when the item is gone or needs the other interface; the panel then
+ * redraws it.
+ */
+async function decide(msg) {
+  const state = await loadSyncState(adapterSyncStore);
+  let result;
+  if (msg.action === 'accept') {
+    result = acceptReview(state, projects, msg.unitRef);
+  } else if (msg.action === 'decline') {
+    result = declineReview(state, projects, msg.unitRef);
+  } else if (msg.action === 'resolve' && (msg.side === 'local' || msg.side === 'incoming')) {
+    const item = state.conflicts?.[msg.unitRef];
+    if (!item) return { ok: true, applied: false, unitRef: msg.unitRef, kind: null };
+    result = resolveConflict(state, projects, msg.unitRef, buildResolvedState(item, msg.side));
+  } else {
+    return { ok: false, error: 'Unknown decision' };
+  }
+  if (!result.ok) {
+    return {
+      ok: true,
+      applied: false,
+      unitRef: result.item?.unitRef ?? msg.unitRef,
+      kind: result.kind ?? null,
+    };
+  }
+  await adoptProjects(result.projects);
+  await saveSyncState(adapterSyncStore, state);
+  return { ok: true, applied: true };
 }
 
 /**
@@ -1278,9 +1492,11 @@ async function runAutoSyncCycle() {
 async function disableAutoSyncOnAuthFailure() {
   stopAutoSync();
   try {
-    const state = await loadSyncState(adapterSyncStore);
-    setSettings(state, { autoSync: false, connectionTest: 'auth' });
-    await saveSyncState(adapterSyncStore, state);
+    await writeSyncState(async () => {
+      const state = await loadSyncState(adapterSyncStore);
+      setSettings(state, { autoSync: false, connectionTest: 'auth' });
+      await saveSyncState(adapterSyncStore, state);
+    });
   } catch (err) {
     console.error('[Docent] Failed to persist Auto-Sync auth-disable', err);
   }
@@ -1362,7 +1578,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   // not know its projects: it answers so, and writes nothing over them.
   stateRestored
     .then(
-      () => handle(message),
+      () =>
+        NOT_HELD_BY_THE_STEP.has(message.type)
+          ? handle(message)
+          : outsideTheStep(() => handle(message)),
       () => STATE_NOT_READ,
     )
     .then((response) => {
@@ -1404,9 +1623,26 @@ async function handle(msg) {
       return { ok: true, projects };
     }
 
-    case 'PROJECTS_SET': {
-      await adoptProjects(msg.projects);
-      return { ok: true };
+    // ── Sync decisions and settings (the worker writes the sync state) ──────
+
+    case 'SYNC_RUN': {
+      return runSyncCycle(typeof msg.cycle === 'string' ? msg.cycle : null);
+    }
+
+    case 'SYNC_DECIDE': {
+      return writeSyncState(() => decide(msg));
+    }
+
+    case 'SYNC_SETTINGS_SET': {
+      if (!msg.patch || typeof msg.patch !== 'object') {
+        return { ok: false, error: 'No settings given' };
+      }
+      return writeSyncState(async () => {
+        const state = await loadSyncState(adapterSyncStore);
+        setSettings(state, msg.patch);
+        await saveSyncState(adapterSyncStore, state);
+        return { ok: true };
+      });
     }
 
     case 'PROJECT_CREATE': {
@@ -1483,6 +1719,7 @@ async function handle(msg) {
       await injectContentScript();
       await seedActiveFrames();
       await setRecording(true);
+      panelViews.opened(msg.panel_id, recording.recording_id);
       return { ok: true, recording, project };
     }
 
@@ -1496,6 +1733,7 @@ async function handle(msg) {
       await clearPending();
       await setRecording(false);
       await chrome.storage.local.set({ activeProjectId, activeRecordingId });
+      panelViews.opened(msg.panel_id, recording.recording_id);
       return { ok: true, recording, activeSteps: resolveActiveSteps(recording) };
     }
 

@@ -67,6 +67,8 @@ const sessionData = {};
 const storageChangeListeners = [];
 let alarmListener = null;
 let messageListener = null;
+/** The worker's `chrome.runtime.onConnect` listener, when it registers one. */
+let connectListener = null;
 
 const alarmCreateCalls = [];
 const alarmClearCalls = [];
@@ -93,6 +95,14 @@ globalThis.chrome = {
         messageListener = fn;
       },
     },
+    onConnect: {
+      addListener: (fn) => {
+        connectListener = fn;
+      },
+    },
+    // No panel is open in the browser in these cases but the ones a case
+    // connects, which report their view as they connect.
+    getContexts: async () => [],
     getURL: (path) => {
       // The adapter loads the validator via dynamic import() of this URL. Node's
       // ESM loader rejects a `chrome-extension://` scheme, so hand back an
@@ -156,6 +166,8 @@ globalThis.chrome = {
     clear: (name) => {
       alarmClearCalls.push(name);
     },
+    // The browser holds no alarm when the trigger is wired: each start sets it.
+    get: async () => undefined,
     onAlarm: {
       addListener: (fn) => {
         alarmListener = fn;
@@ -391,9 +403,10 @@ describe('extension background Auto-Sync host (service worker)', () => {
   });
 
   // Regression: #879 — a background cycle whose merge drops the active
-  // recording left capture on and no open panel looked again, where a
-  // panel's PROJECTS_SET of the same projects stops capture.
-  it('regression_879_a_cycle_that_drops_the_active_recording_stops_capture_and_tells_the_panels', async () => {
+  // recording left capture on and no open panel looked again. A capture
+  // started while a cycle runs now halts the cycle in its reconcile step, so
+  // no merge drops the recording it records into; the panels are still told.
+  it('regression_879_a_capture_started_while_a_cycle_is_held_halts_it_and_the_panels_are_told', async () => {
     const ask = (message) => new Promise((resolve) => messageListener(message, {}, resolve));
     const stored = new Map();
     let held = null;
@@ -480,14 +493,356 @@ describe('extension background Auto-Sync host (service worker)', () => {
       held = null;
       release();
 
-      await waitFor(() => (storageData.projects ?? [])[0]?.recordings.length === 0, { tries: 500 });
-      assert.equal(storageData.recording, false, 'capture is off once its recording is gone');
+      // The capture halts the cycle in its reconcile step (sync protocol
+      // SP-7): the recording stays, capture stays on, and the panels are told
+      // the cycle ended.
       await waitFor(() => sentMessages.some((m) => m?.type === 'SYNC_CYCLE_ENDED'), {
         tries: 500,
       });
+      assert.equal(storageData.projects[0].recordings.length, 1, 'the recording stays');
+      assert.equal(storageData.recording, true, 'capture stays on');
     } finally {
       syncServer = null;
       await setAutoSync(false);
     }
+  });
+});
+
+/**
+ * A side panel's long-lived connection to the worker. The panel reports the
+ * recording its recording view shows (`recording_id`, or null on any other
+ * view); closing the panel ends the connection. A worker that registers no
+ * connection listener receives none of it.
+ */
+function connectPanel() {
+  const messageListeners = [];
+  const disconnectListeners = [];
+  const port = {
+    name: 'docent-panel',
+    onMessage: { addListener: (fn) => messageListeners.push(fn) },
+    onDisconnect: { addListener: (fn) => disconnectListeners.push(fn) },
+    postMessage() {},
+  };
+  if (connectListener) connectListener(port);
+  return {
+    show(recording_id) {
+      for (const fn of messageListeners) fn({ type: 'PANEL_VIEW', recording_id }, port);
+    },
+    close() {
+      for (const fn of disconnectListeners) fn(port);
+    },
+  };
+}
+
+// Regression: #912 — the worker locked the recording last opened, also after
+// the person had left it, so a sync neither applied nor offered a change to
+// it. A sync locks the recordings a panel's recording view shows, and a
+// recording the person has left is locked only while pending actions wait
+// for it (sync protocol SP-7; these cases have none).
+describe('the recordings a sync locks', () => {
+  const ask = (message) => new Promise((resolve) => messageListener(message, {}, resolve));
+  let stored;
+
+  /** One whole cycle, the trigger re-armed first so its cooldown lets it run now. */
+  async function cycle() {
+    const blob = storageData[SYNC_STATE_KEY] ?? syncStateBlob(true);
+    for (const autoSync of [false, true]) {
+      const next = {
+        ...blob,
+        settings: { ...blob.settings, autoSync, connectionTest: 'pass' },
+      };
+      storageData[SYNC_STATE_KEY] = next;
+      const before = alarmCreateCalls.length;
+      for (const fn of storageChangeListeners)
+        fn({ [SYNC_STATE_KEY]: { newValue: next } }, 'local');
+      if (autoSync) await waitFor(() => alarmCreateCalls.length > before);
+      else for (let i = 0; i < 5; i++) await tick();
+    }
+    const ended = sentMessages.length;
+    fireBackstopAlarm();
+    await waitFor(() => sentMessages.slice(ended).some((m) => m?.type === 'SYNC_CYCLE_ENDED'), {
+      tries: 500,
+    });
+  }
+
+  /** A project with one recording, agreed with the server; capture off, nothing active. */
+  async function agreedRecording(name) {
+    const { project } = await ask({ type: 'PROJECT_CREATE', name });
+    const { recording } = await ask({
+      type: 'RECORDING_CREATE',
+      project_id: project.project_id,
+      name: `${name} recording`,
+    });
+    const ids = { project_id: project.project_id, recording_id: recording.recording_id };
+    await ask({ type: 'RECORDING_STOP', ...ids });
+    await ask({ type: 'PROJECT_OPEN', project_id: project.project_id });
+    await cycle(); // pushes it
+    await cycle(); // pulls it back: agreed
+    assert.ok(storageData[SYNC_STATE_KEY]?.baselines?.[project.project_id], 'agreed');
+    return ids;
+  }
+
+  /** Another client renames the recording: a change held for review when not locked. */
+  function renameOnServer({ project_id }) {
+    stored.get(project_id).recordings[0].name = 'Renamed elsewhere';
+  }
+
+  const reviewed = ({ project_id, recording_id }) =>
+    Object.keys(storageData[SYNC_STATE_KEY]?.reviews ?? {}).includes(
+      `${project_id}:${recording_id}`,
+    );
+
+  beforeEach(() => {
+    stored = new Map();
+    syncServer = async (pathname, opts) => {
+      const reply = (body, status = 200) => ({
+        ok: status < 400,
+        status,
+        json: async () => body,
+        text: async () => JSON.stringify(body),
+      });
+      const id = pathname.match(/^\/projects\/([^/]+)$/)?.[1];
+      if (id && opts?.method === 'PUT') {
+        stored.set(decodeURIComponent(id), JSON.parse(opts.body));
+        return reply({});
+      }
+      if (id) return stored.has(id) ? reply(structuredClone(stored.get(id))) : reply({}, 404);
+      if (pathname === '/projects')
+        return reply(
+          [...stored.values()].map((p) => ({
+            project_id: p.project.project_id,
+            name: p.project.name,
+            last_modified: '2026-01-01T00:00:00.000Z',
+          })),
+        );
+      return reply({});
+    };
+    storageData[SYNC_URL_KEY] = 'https://sync.test';
+  });
+
+  it('regression_912_a_recording_opened_and_left_takes_incoming_changes', async () => {
+    try {
+      const ids = await agreedRecording('Opened and left');
+      // The person opens the recording and leaves it for the list.
+      await ask({ type: 'RECORDING_OPEN', ...ids });
+      await ask({ type: 'RECORDING_STOP', ...ids });
+      const panel = connectPanel();
+      panel.show(null);
+      renameOnServer(ids);
+
+      await cycle();
+
+      assert.ok(reviewed(ids), 'the change to the recording left is offered for review');
+      panel.close();
+    } finally {
+      syncServer = null;
+      await setAutoSync(false);
+    }
+  });
+
+  // Regression: #948 — accepting the server's deletion of a project put null
+  // in its place in the worker's projects, and every later cycle stopped on it.
+  it('regression_948_a_project_deletion_held_by_a_shown_recording_then_accepted_leaves_the_projects_only', async () => {
+    try {
+      const ids = await agreedRecording('Doomed');
+      const kept = await agreedRecording('Kept');
+      const others = storageData.projects
+        .map((p) => p.project_id)
+        .filter((id) => id !== ids.project_id);
+      assert.ok(others.includes(kept.project_id));
+      const assertOnlyDoomedGone = () =>
+        assert.deepEqual(
+          storageData.projects.map((p) => p?.project_id ?? null),
+          others,
+        );
+      const panel = connectPanel();
+      panel.show(ids.recording_id);
+      stored.delete(ids.project_id);
+
+      await cycle();
+      assert.ok(
+        storageData.projects.some((p) => p?.project_id === ids.project_id),
+        'held whole while its recording is shown',
+      );
+
+      panel.show(null);
+      await cycle();
+      assert.ok(
+        Object.keys(storageData[SYNC_STATE_KEY]?.reviews ?? {}).includes(ids.project_id),
+        'the deletion is offered for review',
+      );
+
+      const decided = await ask({
+        type: 'SYNC_DECIDE',
+        action: 'accept',
+        unitRef: ids.project_id,
+      });
+      assert.equal(decided.applied, true);
+      assertOnlyDoomedGone();
+
+      const run = await ask({ type: 'SYNC_RUN', cycle: 'after-accept' });
+      assert.equal(run.result.halted, false);
+      assertOnlyDoomedGone();
+      panel.close();
+    } finally {
+      syncServer = null;
+      await setAutoSync(false);
+    }
+  });
+
+  it('regression_912_a_recording_a_panel_shows_is_locked_until_the_panel_closes', async () => {
+    try {
+      const other = await agreedRecording('Shown elsewhere');
+      const ids = await agreedRecording('Shown');
+      // A panel shows "Shown"; the recording last opened is another one.
+      await ask({ type: 'RECORDING_OPEN', ...other });
+      await ask({ type: 'RECORDING_STOP', ...other });
+      await ask({ type: 'RECORDING_OPEN', ...ids });
+      await ask({ type: 'RECORDING_STOP', ...ids });
+      await ask({ type: 'RECORDING_OPEN', ...other });
+      await ask({ type: 'RECORDING_STOP', ...other });
+      const panel = connectPanel();
+      panel.show(ids.recording_id);
+      renameOnServer(ids);
+
+      await cycle();
+      assert.equal(reviewed(ids), false, 'the recording a panel shows is locked');
+
+      panel.close();
+      await cycle();
+      assert.ok(reviewed(ids), 'once the panel closes, the change is offered for review');
+    } finally {
+      syncServer = null;
+      await setAutoSync(false);
+    }
+  });
+});
+
+// Every sync runs in the worker: a panel asks for a manual one by SYNC_RUN, and
+// takes decisions and sync-setting changes there too, so the worker is the one
+// writer of the projects and the sync state (extension runtime).
+describe('a sync, a decision or a setting a panel asks the worker for', () => {
+  const ask = (message) => new Promise((resolve) => messageListener(message, {}, resolve));
+
+  beforeEach(() => {
+    storageData[SYNC_URL_KEY] = 'https://sync.test';
+    storageData[SYNC_STATE_KEY] = syncStateBlob(false);
+  });
+
+  it('runs a manual sync as the worker cycle, and the end notice names that cycle', async () => {
+    sentMessages = [];
+    const response = await ask({ type: 'SYNC_RUN', cycle: 'cycle-a' });
+
+    assert.equal(response.ok, true);
+    assert.equal(response.result.halted, false);
+    assert.ok(
+      sentMessages.some((m) => m?.type === 'SYNC_CYCLE_ENDED' && m.cycle === 'cycle-a'),
+      'the notice carries the cycle id',
+    );
+  });
+
+  // Regression: #947 — the panel's sync summary named a skipped project as
+  // "undefined": the result's entries were errors, and an error's message is
+  // lost when the browser serializes the answer for the panel.
+  it('regression_947_a_sync_answer_keeps_what_a_panel_reads_of_a_skipped_and_a_failed_project', async () => {
+    const newer = '0190a3b2-7c1e-7000-8000-000000000001';
+    const broken = '0190a3b2-7c1e-7000-8000-000000000002';
+    syncServer = async (pathname) => {
+      const reply = (body, status = 200) => ({
+        ok: status < 400,
+        status,
+        json: async () => body,
+        text: async () => JSON.stringify(body),
+      });
+      if (pathname === '/projects')
+        return reply([
+          { project_id: newer, name: 'Newer', last_modified: '2026-01-01T00:00:00.000Z' },
+          { project_id: broken, name: 'Broken', last_modified: '2026-01-01T00:00:00.000Z' },
+        ]);
+      if (pathname === `/projects/${newer}`)
+        return reply({
+          docent_format: { platform: STAMP.platform.const, schema_version: '99.0.0' },
+          project: { project_id: newer, name: 'Newer' },
+        });
+      if (pathname === `/projects/${broken}`) return reply({}, 500);
+      return reply({});
+    };
+    try {
+      // What reaches the panel: the answer as the browser serializes a message.
+      const { result } = JSON.parse(
+        JSON.stringify(await ask({ type: 'SYNC_RUN', cycle: 'cycle-plain' })),
+      );
+      const skipped = result.mismatched.find((m) => m.projectName === 'Newer');
+      assert.ok(skipped, `a skipped project is reported: ${JSON.stringify(result.mismatched)}`);
+      assert.match(skipped.message, /^Skipped "Newer": /);
+      assert.equal(skipped.name, 'SyncError');
+      assert.equal(skipped.status, null);
+      const failed = result.errors.find((e) => e.projectName === 'Broken');
+      assert.ok(failed, `a failed project is reported: ${JSON.stringify(result.errors)}`);
+      assert.equal(failed.message, 'Failed to fetch project "Broken" with status 500');
+      assert.equal(failed.status, 500);
+    } finally {
+      syncServer = null;
+    }
+  });
+
+  it('holds a panel message that arrives in the reconcile step until the step ends', async () => {
+    const realGet = globalThis.chrome.storage.local.get;
+    let reached;
+    const atStep = new Promise((resolve) => (reached = resolve));
+    let release;
+    const held = new Promise((resolve) => (release = resolve));
+    // The step reads the sync state once it holds the panel messages off.
+    globalThis.chrome.storage.local.get = async (keys) => {
+      if ([].concat(keys).includes(SYNC_STATE_KEY)) {
+        reached();
+        await held;
+      }
+      return realGet(keys);
+    };
+    try {
+      const run = ask({ type: 'SYNC_RUN', cycle: 'cycle-b' });
+      await atStep;
+      globalThis.chrome.storage.local.get = realGet;
+      let answered = false;
+      const create = ask({ type: 'PROJECT_CREATE', name: 'Made in the step' }).then((r) => {
+        answered = true;
+        return r;
+      });
+      for (let i = 0; i < 20; i++) await tick();
+      assert.equal(answered, false, 'held off while the step runs');
+
+      release();
+      assert.equal((await run).ok, true);
+      assert.equal((await create).ok, true);
+      assert.ok(
+        storageData.projects.some((p) => p.name === 'Made in the step'),
+        'kept',
+      );
+    } finally {
+      globalThis.chrome.storage.local.get = realGet;
+      release();
+    }
+  });
+
+  it('writes a sync-setting change into the sync state', async () => {
+    const response = await ask({
+      type: 'SYNC_SETTINGS_SET',
+      patch: { autoAcceptUpdates: true },
+    });
+
+    assert.equal(response.ok, true);
+    assert.equal(getSettings(storageData[SYNC_STATE_KEY]).autoAcceptUpdates, true);
+    assert.equal((await ask({ type: 'SYNC_SETTINGS_SET' })).ok, false, 'no patch, no change');
+  });
+
+  it('answers a decision on an item that is gone without applying it', async () => {
+    const response = await ask({ type: 'SYNC_DECIDE', action: 'accept', unitRef: 'p:r' });
+    assert.deepEqual(response, { ok: true, applied: false, unitRef: 'p:r', kind: null });
+    assert.equal(
+      (await ask({ type: 'SYNC_DECIDE', action: 'resolve', unitRef: 'p:r', side: 'mine' })).ok,
+      false,
+      'a side that is neither is refused',
+    );
   });
 });

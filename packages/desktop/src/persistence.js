@@ -151,7 +151,12 @@ export async function loadSessionState(invoke) {
  */
 function withDefaults(parsed) {
   return {
-    projects: parsed.projects ?? [],
+    // A file an earlier version wrote can hold null where a decision removed
+    // a project; it is no project, so it is not loaded. A value that is no
+    // list is kept as it is, so no save writes an empty list over it.
+    projects: Array.isArray(parsed.projects)
+      ? parsed.projects.filter((project) => project !== null && typeof project === 'object')
+      : (parsed.projects ?? []),
     // Durable conflict-handling state (baselines/snapshots/reviews/conflicts)
     // for graded sync. Preserved verbatim; the shared loadSyncState normalizes
     // it (or undefined) into a complete SyncState shape when sync reads it.
@@ -216,6 +221,28 @@ export function loadErrorText(err) {
 export async function saveSessionState(invoke, state) {
   const json = serializeState(state);
   await invoke('save_state', { data: json });
+}
+
+/**
+ * The sync-state store (sync-types.js `SyncStore`) over the session state: the
+ * sync state is held as the session's `syncState` and written with the rest of
+ * the session. `load()` hands out a copy, so a change reaches the session only
+ * through `save()` (sync-protocol SP-19: a cycle that stops writes nothing).
+ *
+ * @param {() => SessionState} getSession — the session state as it is now
+ * @param {() => Promise<void>} persist — writes the session state
+ * @returns {import('../shared/sync-types.js').SyncStore}
+ */
+export function createSessionSyncStore(getSession, persist) {
+  return {
+    async load() {
+      return JSON.parse(JSON.stringify(getSession().syncState ?? {}));
+    },
+    async save(state) {
+      getSession().syncState = state;
+      await persist();
+    },
+  };
 }
 
 /**

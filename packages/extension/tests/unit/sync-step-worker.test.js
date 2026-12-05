@@ -1,0 +1,891 @@
+/**
+ * sync-step-worker.test.js: what the service worker knows of the person's live
+ * work at a sync cycle's reconcile step, also across a start of the worker.
+ *
+ * The browser stops an idle worker and starts it again for the next event, so
+ * each case may start the worker module afresh (`startWorker`) over the storage
+ * the previous one left: the listeners the fresh module registers replace the
+ * old ones, as a new worker's do. A panel is a fake document, open as a side
+ * panel or in a tab, that holds a port to the worker and reports the recording
+ * its view shows (`openPanel`); `chrome.runtime.getContexts` lists the panels
+ * open in the browser. The contexts and senders are shaped as Chrome 153 gives
+ * them: a side panel's sender names no document, frame or tab. The sync server
+ * is a map in this file.
+ *
+ * Covered: a recording that holds pending actions is locked while it holds
+ * them, shown or not; a recording a panel shows is locked at a step right after
+ * a start, before the panel's port is back; a panel that does not report its
+ * view, or a panel message that does not end, halts the cycle within the
+ * step's bound with nothing written, and the panels' messages are answered
+ * again; a recording counts as shown from the answer that opened it until its
+ * panel reports its view; a start keeps the backstop alarm it finds; a
+ * conflict resolved while a cycle is held stays resolved; side panels and
+ * panels in tabs are each found among the panels that reported; a cycle the
+ * browser cuts off leaves a state the next cycle pushes from; a running
+ * cycle keeps the worker busy; and a rename or a reorder made while a cycle's
+ * pull or push is held reaches the server.
+ *
+ * Uses the Node.js built-in test runner.
+ */
+
+import { describe, it, beforeEach, afterEach, mock } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+const SYNC_STATE_KEY = 'docentSyncState';
+const SYNC_URL_KEY = 'docentSyncUrl';
+const AUTO_SYNC_ALARM = 'docent-auto-sync-backstop';
+// The longest the worker waits, in the reconcile step, for the panels'
+// messages to end and for each open panel to report its view.
+const STEP_BOUND_MS = 5000;
+// How often a running cycle calls an extension API, below the browser's
+// 30-second idle bound for a worker.
+const KEEP_BUSY_MS = 20000;
+const PANEL_URL = 'chrome-extension://test-id/sidepanel/index.html';
+
+const STAMP = JSON.parse(
+  readFileSync(new URL('../../shared/session.schema.json', import.meta.url), 'utf8'),
+).$defs.docent_format.properties;
+const SCHEMA = {
+  $defs: {
+    docent_format: {
+      properties: {
+        platform: { const: STAMP.platform.const },
+        schema_version: { const: STAMP.schema_version.const },
+      },
+    },
+  },
+};
+
+// ─── Fake chrome.* and fetch ───────────────────────────────────────────────────
+
+let storageData = {};
+let storageChangeListeners = [];
+let messageListener = null;
+let connectListener = null;
+let alarmListener = null;
+/** The alarms the browser holds, by name, kept across worker starts. */
+let alarms = new Map();
+let alarmCreates = [];
+/**
+ * The panels open in the browser: their document ids, each with where it is
+ * open, `'side-panel'` or `'tab'`.
+ */
+let openDocuments = [];
+let panelKinds = new Map();
+let contextQueries = 0;
+/** How often the worker called an extension API that only marks it busy. */
+let platformInfoCalls = 0;
+/** A storage write that a case stalls: `{ key, release }`. */
+let stalledWrite = null;
+
+function getFrom(store, keys) {
+  const result = {};
+  for (const k of keys == null ? Object.keys(store) : [].concat(keys)) {
+    if (k in store) result[k] = store[k];
+  }
+  return result;
+}
+
+globalThis.chrome = {
+  runtime: {
+    id: 'test-id',
+    onInstalled: { addListener() {} },
+    onMessage: { addListener: (fn) => (messageListener = fn) },
+    onConnect: { addListener: (fn) => (connectListener = fn) },
+    getURL: (path) => `chrome-extension://test-id/${path}`,
+    sendMessage: async () => ({}),
+    getPlatformInfo: async () => {
+      platformInfoCalls += 1;
+      return { os: 'linux' };
+    },
+    getContexts: async () => {
+      contextQueries += 1;
+      return openDocuments.map((documentId, i) => contextOf(documentId, i));
+    },
+  },
+  action: { onClicked: { addListener() {} } },
+  storage: {
+    local: {
+      get: async (keys) => getFrom(storageData, keys),
+      set: async (obj) => {
+        if (stalledWrite && stalledWrite.key in obj) {
+          const { held } = stalledWrite;
+          stalledWrite = null;
+          await held;
+        }
+        Object.assign(storageData, obj);
+      },
+      remove: async (keys) => {
+        for (const k of [].concat(keys)) delete storageData[k];
+      },
+      getBytesInUse: async () => 0,
+    },
+    session: {
+      get: async () => ({}),
+      set: async () => {},
+      remove: async () => {},
+    },
+    onChanged: { addListener: (fn) => storageChangeListeners.push(fn) },
+  },
+  webNavigation: {
+    onCompleted: { addListener() {} },
+    onCommitted: { addListener() {} },
+    onBeforeNavigate: { addListener() {} },
+    getAllFrames: async () => [],
+  },
+  tabs: {
+    onActivated: { addListener() {} },
+    onCreated: { addListener() {} },
+    onRemoved: { addListener() {} },
+    query: async () => [],
+    get: async () => ({}),
+  },
+  scripting: { executeScript: async () => {} },
+  windows: { onFocusChanged: { addListener() {} } },
+  alarms: {
+    create: (name, info) => {
+      alarmCreates.push(name);
+      alarms.set(name, { name, ...info });
+    },
+    clear: async (name) => alarms.delete(name),
+    get: async (name) => alarms.get(name),
+    onAlarm: { addListener: (fn) => (alarmListener = fn) },
+  },
+  sidePanel: { open: async () => {} },
+};
+
+/** The server's copy of each project, by id. `held` makes the next request wait. */
+let server = new Map();
+let held = null;
+
+const reply = (body, status = 200) => ({
+  ok: status < 400,
+  status,
+  json: async () => body,
+  text: async () => JSON.stringify(body),
+});
+
+globalThis.fetch = async (url, opts) => {
+  const { pathname } = new URL(String(url), 'http://localhost');
+  if (pathname.endsWith('/session.schema.json')) return reply(SCHEMA);
+  if (held && (!held.method || held.method === (opts?.method ?? 'GET'))) {
+    const { gate, reached } = held;
+    held = null;
+    reached();
+    await gate;
+  }
+  const id = pathname.match(/^\/projects\/([^/]+)$/)?.[1];
+  if (id && opts?.method === 'PUT') {
+    server.set(decodeURIComponent(id), JSON.parse(opts.body));
+    return reply({});
+  }
+  if (id) return server.has(id) ? reply(structuredClone(server.get(id))) : reply({}, 404);
+  if (pathname === '/projects')
+    return reply(
+      [...server.values()].map((p) => ({
+        project_id: p.project.project_id,
+        name: p.project.name,
+        last_modified: '2026-01-01T00:00:00.000Z',
+      })),
+    );
+  return reply({});
+};
+
+// ─── Driving the worker ────────────────────────────────────────────────────────
+
+/** Let promise chains run; untouched by mocked timers. */
+const settle = async (n = 30) => {
+  for (let i = 0; i < n; i++) await new Promise((resolve) => setImmediate(resolve));
+};
+
+let starts = 0;
+/** Start the worker module afresh over the storage as it stands. */
+async function startWorker() {
+  storageChangeListeners = [];
+  connectListener = null;
+  starts += 1;
+  await import(`../../background/service-worker.js?start=${starts}`);
+  await settle();
+}
+
+/**
+ * What Chrome lists for an open panel (`chrome.runtime.getContexts`), as Chrome
+ * 153 gives it: a side panel's context carries its document id but no tab or
+ * window.
+ */
+function contextOf(documentId, i) {
+  const common = {
+    contextId: `context-${documentId}`,
+    documentId,
+    documentOrigin: 'chrome-extension://test-id',
+    documentUrl: PANEL_URL,
+    frameId: 0,
+    incognito: false,
+  };
+  return panelKinds.get(documentId) === 'tab'
+    ? { ...common, contextType: 'TAB', tabId: 100 + i, windowId: 1 }
+    : { ...common, contextType: 'SIDE_PANEL', tabId: -1, windowId: -1 };
+}
+
+/**
+ * The sender Chrome gives a message or a port from a panel document, as Chrome
+ * 153 gives it: from a side panel only the extension's id, the url and the
+ * origin, with no document id, frame or tab; from a panel open in a tab also
+ * those.
+ */
+function senderOf(documentId) {
+  const common = { id: 'test-id', url: PANEL_URL, origin: 'chrome-extension://test-id' };
+  if (panelKinds.get(documentId) !== 'tab') return common;
+  return {
+    ...common,
+    frameId: 0,
+    documentId,
+    documentLifecycle: 'active',
+    tab: { id: 100 + openDocuments.indexOf(documentId), url: PANEL_URL, windowId: 1 },
+  };
+}
+
+/** The messages a panel sends with the id it gave itself (`panel_id`). */
+const NAMING_THE_PANEL = new Set(['RECORDING_OPEN', 'RECORDING_CREATE']);
+
+/**
+ * A panel message, from the panel document `documentId`, which also serves as
+ * the id the panel gave itself.
+ */
+function ask(message, documentId = 'panel-a') {
+  const sent = NAMING_THE_PANEL.has(message.type) ? { ...message, panel_id: documentId } : message;
+  return new Promise((resolve) => messageListener(sent, senderOf(documentId), resolve));
+}
+
+/**
+ * A panel open in the browser, as a side panel or (`in: 'tab'`) in a tab: it
+ * connects its port to the worker now (`connect: false` leaves that to
+ * `reconnect`) and reports its view with `show`.
+ */
+function openPanel(documentId, { connect = true, in: where = 'side-panel' } = {}) {
+  if (!openDocuments.includes(documentId)) openDocuments.push(documentId);
+  panelKinds.set(documentId, where);
+  let listeners = null;
+  const panel = {
+    reconnect() {
+      listeners = { message: [], disconnect: [] };
+      const port = {
+        name: 'docent-panel',
+        sender: senderOf(documentId),
+        onMessage: { addListener: (fn) => listeners.message.push(fn) },
+        onDisconnect: { addListener: (fn) => listeners.disconnect.push(fn) },
+        postMessage() {},
+      };
+      connectListener(port);
+      panel.port = port;
+    },
+    show(recording_id) {
+      for (const fn of listeners.message)
+        fn({ type: 'PANEL_VIEW', recording_id, panel_id: documentId }, panel.port);
+    },
+    close() {
+      openDocuments = openDocuments.filter((d) => d !== documentId);
+      for (const fn of listeners?.disconnect ?? []) fn(panel.port);
+    },
+  };
+  if (connect) panel.reconnect();
+  return panel;
+}
+
+/**
+ * Hold the next request to the server, or the next with `method`, until
+ * `release`; `reached` resolves when it arrives.
+ */
+function holdServer(method) {
+  let release;
+  let reached;
+  const gate = new Promise((resolve) => (release = resolve));
+  const arrived = new Promise((resolve) => (reached = resolve));
+  held = { gate, reached, method };
+  return { release, arrived };
+}
+
+/**
+ * A project P with recording R, agreed with the server; capture off. A panel
+ * made them, left them for the list and was closed.
+ */
+async function agreedRecording() {
+  const setup = openPanel('setup-panel');
+  const from = (message) => ask(message, 'setup-panel');
+  await from({ type: 'PROJECT_CREATE', name: 'P' });
+  const { projects } = await from({ type: 'PROJECTS_GET_ALL' });
+  const project_id = projects.at(-1).project_id;
+  const { recording } = await from({ type: 'RECORDING_CREATE', project_id, name: 'R' });
+  const ids = { project_id, recording_id: recording.recording_id };
+  await from({ type: 'RECORDING_STOP', ...ids });
+  await from({ type: 'PROJECT_OPEN', project_id });
+  setup.show(null);
+  setup.close();
+  assert.equal((await ask({ type: 'SYNC_RUN' })).result.halted, false, 'pushed');
+  assert.equal((await ask({ type: 'SYNC_RUN' })).result.halted, false, 'pulled back');
+  assert.ok(storageData[SYNC_STATE_KEY]?.baselines?.[project_id], 'agreed');
+  return ids;
+}
+
+const renameOnServer = ({ project_id }, name = 'Renamed elsewhere') => {
+  server.get(project_id).recordings[0].name = name;
+};
+const reviewed = ({ project_id, recording_id }) =>
+  `${project_id}:${recording_id}` in (storageData[SYNC_STATE_KEY]?.reviews ?? {});
+const localName = ({ project_id }) =>
+  storageData.projects.find((p) => p.project_id === project_id)?.recordings[0]?.name;
+
+beforeEach(async () => {
+  storageData = {
+    projects: [],
+    pendingActions: [],
+    pendingCount: 0,
+    [SYNC_URL_KEY]: 'https://sync.test',
+  };
+  server = new Map();
+  held = null;
+  alarms = new Map();
+  alarmCreates = [];
+  openDocuments = [];
+  panelKinds = new Map();
+  contextQueries = 0;
+  platformInfoCalls = 0;
+  stalledWrite = null;
+  await startWorker();
+});
+
+afterEach(() => mock.timers.reset());
+
+// ─── Cases ─────────────────────────────────────────────────────────────────────
+
+describe('a recording that holds pending actions (sync protocol SP-7)', () => {
+  it('is locked while it holds them, though no panel shows it, and takes the change once they are discarded', async () => {
+    const ids = await agreedRecording();
+    // The person captured actions into R, paused and left it for the list:
+    // the actions stay pending, and the worker that comes back after a stop
+    // reads them from storage.
+    storageData.activeProjectId = ids.project_id;
+    storageData.activeRecordingId = ids.recording_id;
+    storageData.pendingActions = [{ type: 'click' }];
+    storageData.pendingCount = 1;
+    await startWorker();
+    const panel = openPanel('panel-a');
+    panel.show(null);
+    renameOnServer(ids);
+
+    const { result } = await ask({ type: 'SYNC_RUN' });
+
+    assert.equal(result.halted, false, 'the sync runs');
+    assert.equal(localName(ids), 'R', 'the recording holding them is kept as it is');
+    assert.equal(reviewed(ids), false, 'and its change is not offered');
+
+    // Opening the recording discards them (extension guide, Pending actions);
+    // the person then leaves it.
+    await ask({ type: 'RECORDING_OPEN', ...ids }, 'panel-a');
+    panel.show(null);
+    assert.equal((await ask({ type: 'SYNC_RUN' })).result.halted, false);
+    assert.ok(reviewed(ids), 'once discarded, the change is offered for review');
+  });
+});
+
+describe('pending actions with no active recording', () => {
+  it('lock nothing: opening a project ends the active recording, and the change is offered', async () => {
+    const ids = await agreedRecording();
+    storageData.activeProjectId = ids.project_id;
+    storageData.activeRecordingId = ids.recording_id;
+    storageData.pendingActions = [{ type: 'click' }];
+    storageData.pendingCount = 1;
+    await startWorker();
+    const panel = openPanel('panel-a');
+    panel.show(null);
+    renameOnServer(ids);
+
+    // Opening a project leaves no recording active and the buffer as it was.
+    await ask({ type: 'PROJECT_OPEN', project_id: ids.project_id }, 'panel-a');
+    assert.equal(storageData.pendingCount, 1, 'the actions are still pending');
+    const commit = await ask({ type: 'STEP_COMMIT', project_id: ids.project_id }, 'panel-a');
+    assert.equal(commit.ok, false, 'and no step can take them');
+
+    assert.equal((await ask({ type: 'SYNC_RUN' })).result.halted, false);
+    assert.ok(reviewed(ids), 'the recording that held them is no longer locked');
+  });
+});
+
+describe('the browser the extension needs', () => {
+  it('the manifest states Chrome 116, the first with chrome.runtime.getContexts, which the step uses', () => {
+    const manifest = JSON.parse(
+      readFileSync(new URL('../../manifest.json', import.meta.url), 'utf8'),
+    );
+    assert.equal(manifest.minimum_chrome_version, '116');
+  });
+});
+
+describe('a step right after the worker starts', () => {
+  it('locks a recording a panel shows, waiting for the panel to report its view again', async () => {
+    const ids = await agreedRecording();
+    openPanel('panel-a').show(ids.recording_id);
+    // The browser stops the worker; the panel's port went with it.
+    await startWorker();
+    const panel = openPanel('panel-a', { connect: false });
+    renameOnServer(ids);
+
+    const run = ask({ type: 'SYNC_RUN' });
+    let ended = false;
+    run.then(() => (ended = true));
+    await settle();
+    assert.equal(ended, false, 'the step waits for the open panel');
+    panel.reconnect();
+    panel.show(ids.recording_id);
+    const { result } = await run;
+
+    assert.equal(result.halted, false);
+    assert.equal(localName(ids), 'R', 'the recording the panel shows is kept');
+    assert.equal(reviewed(ids), false, 'and its change is not offered');
+  });
+
+  it('halts the cycle with nothing written when an open panel does not report its view in time', async () => {
+    const ids = await agreedRecording();
+    openPanel('panel-b', { connect: false });
+    renameOnServer(ids);
+    const before = structuredClone(storageData[SYNC_STATE_KEY]);
+    mock.timers.enable({ apis: ['setTimeout'] });
+
+    const run = ask({ type: 'SYNC_RUN' });
+    await settle();
+    mock.timers.tick(STEP_BOUND_MS);
+    const { result } = await run;
+
+    assert.equal(result.halted, true);
+    assert.equal(result.haltReason, 'internal-error');
+    assert.deepEqual(storageData[SYNC_STATE_KEY], before, 'the sync state is as it was');
+    assert.equal(localName(ids), 'R');
+    assert.ok(contextQueries > 0, 'the worker asked which panels are open');
+  });
+});
+
+describe('panels open as a side panel or in a tab', () => {
+  // Regression: #947 — with the extension's real side panel open, every sync
+  // halted: Chrome gives a side panel's port no document id, so the step never
+  // found the side panel among the panels that had reported their view.
+  it('regression_947_a_sync_runs_with_a_side_panel_that_reported_its_view', async () => {
+    const ids = await agreedRecording();
+    openPanel('side').show(ids.recording_id);
+    renameOnServer(ids);
+
+    const { result } = await ask({ type: 'SYNC_RUN' }, 'side');
+
+    assert.equal(result.halted, false);
+    assert.equal(localName(ids), 'R', 'the recording the side panel shows is kept');
+    assert.equal(reviewed(ids), false, 'and its change is not offered');
+  });
+
+  it('a sync runs with a side panel and a panel in a tab, each of which reported its view', async () => {
+    const ids = await agreedRecording();
+    openPanel('side').show(null);
+    openPanel('tab', { in: 'tab' }).show(ids.recording_id);
+    renameOnServer(ids);
+
+    const { result } = await ask({ type: 'SYNC_RUN' }, 'side');
+
+    assert.equal(result.halted, false);
+    assert.equal(reviewed(ids), false, 'the recording the tab shows is locked');
+  });
+
+  it('the step waits for a second side panel that has not reported, and halts at its bound', async () => {
+    await agreedRecording();
+    openPanel('side-1').show(null);
+    openPanel('side-2', { connect: false });
+    const before = structuredClone(storageData[SYNC_STATE_KEY]);
+    mock.timers.enable({ apis: ['setTimeout'] });
+
+    const logged = mock.method(console, 'error', () => {});
+    const run = ask({ type: 'SYNC_RUN' }, 'side-1');
+    await settle();
+    mock.timers.tick(STEP_BOUND_MS);
+    const { result } = await run;
+    logged.mock.restore();
+
+    assert.equal(result.halted, true);
+    assert.equal(result.haltReason, 'internal-error');
+    assert.deepEqual(storageData[SYNC_STATE_KEY], before, 'the sync state is as it was');
+    const text = logged.mock.calls.map((call) => call.arguments.join(' ')).join('\n');
+    assert.match(text, /An open panel did not report its view/, 'the console names the stop');
+  });
+
+  it('a panel in a tab that reported does not stand for a side panel that has not', async () => {
+    await agreedRecording();
+    openPanel('tab', { in: 'tab' }).show(null);
+    openPanel('side', { connect: false });
+    mock.timers.enable({ apis: ['setTimeout'] });
+
+    const run = ask({ type: 'SYNC_RUN' }, 'tab');
+    await settle();
+    mock.timers.tick(STEP_BOUND_MS);
+    const { result } = await run;
+
+    assert.equal(result.halted, true);
+    assert.equal(result.haltReason, 'internal-error');
+  });
+
+  it('a recording one side panel opens stays shown when a side panel in another window reports its view', async () => {
+    const ids = await agreedRecording();
+    const opener = openPanel('side-1');
+    opener.show(null);
+    const other = openPanel('side-2');
+    other.show(null);
+    renameOnServer(ids);
+
+    await ask({ type: 'RECORDING_OPEN', ...ids }, 'side-1');
+    other.show(null);
+    assert.equal((await ask({ type: 'SYNC_RUN' }, 'side-2')).result.halted, false);
+    assert.equal(reviewed(ids), false, 'the recording side-1 just opened is locked');
+
+    opener.show(null);
+    assert.equal((await ask({ type: 'SYNC_RUN' }, 'side-2')).result.halted, false);
+    assert.ok(reviewed(ids), 'once side-1 says it left, the change is offered');
+  });
+
+  it('a side panel that reported does not stand for a panel in a tab that has not', async () => {
+    await agreedRecording();
+    openPanel('side').show(null);
+    openPanel('tab', { in: 'tab', connect: false });
+    mock.timers.enable({ apis: ['setTimeout'] });
+
+    const run = ask({ type: 'SYNC_RUN' }, 'side');
+    await settle();
+    mock.timers.tick(STEP_BOUND_MS);
+    const { result } = await run;
+
+    assert.equal(result.halted, true);
+    assert.equal(result.haltReason, 'internal-error');
+  });
+
+  it('a recording a side panel opens counts as shown until that side panel reports its view', async () => {
+    const ids = await agreedRecording();
+    const panel = openPanel('side');
+    panel.show(null);
+    renameOnServer(ids);
+
+    await ask({ type: 'RECORDING_OPEN', ...ids }, 'side');
+    assert.equal((await ask({ type: 'SYNC_RUN' }, 'side')).result.halted, false);
+    assert.equal(reviewed(ids), false, 'the recording just opened is locked');
+
+    panel.show(null);
+    assert.equal((await ask({ type: 'SYNC_RUN' }, 'side')).result.halted, false);
+    assert.ok(reviewed(ids), 'once the side panel says it left, the change is offered');
+  });
+});
+
+describe('a cycle the browser cuts off', () => {
+  // The browser stops a worker it finds idle, also in the middle of a cycle:
+  // the cycle's requests then never answer, and a new worker starts at the
+  // next event. Whatever point the cycle had reached, the next full cycle
+  // pushes the work made here. The cut cycle never ends, so its timer that
+  // keeps the worker busy is a mocked one, gone with the case.
+  beforeEach(() => mock.timers.enable({ apis: ['setInterval'] }));
+
+  async function stepsCommittedThenCut(method) {
+    const ids = await agreedRecording();
+    const panel = openPanel('side');
+    await ask({ type: 'RECORDING_OPEN', ...ids }, 'side');
+    panel.show(ids.recording_id);
+    storageData.pendingActions = [{ type: 'click', timestamp: 1 }];
+    storageData.pendingCount = 1;
+    const committed = await ask({ type: 'STEP_COMMIT', ...ids, narration: 'Added here' }, 'side');
+    assert.equal(committed.ok, true, 'the step is committed');
+    // The person leaves the recording for the list.
+    panel.show(null);
+
+    const cut = holdServer(method);
+    ask({ type: 'SYNC_RUN' }, 'side');
+    await cut.arrived;
+    // The browser stops the worker; the cycle's request never answers.
+    await startWorker();
+    panel.reconnect();
+    panel.show(null);
+    return ids;
+  }
+  const serverNarrations = ({ project_id }) =>
+    (server.get(project_id)?.recordings?.[0]?.steps ?? []).map((step) => step.narration);
+
+  it(
+    'steps committed while the pull of a cycle runs, which is then cut off, are pushed by the next cycle',
+    { timeout: 8000 },
+    async () => {
+      const ids = await agreedRecording();
+      const panel = openPanel('side');
+      await ask({ type: 'RECORDING_OPEN', ...ids }, 'side');
+      panel.show(ids.recording_id);
+      const cut = holdServer('GET');
+      ask({ type: 'SYNC_RUN' }, 'side');
+      await cut.arrived;
+      storageData.pendingActions = [{ type: 'click', timestamp: 1 }];
+      storageData.pendingCount = 1;
+      const committed = await ask({ type: 'STEP_COMMIT', ...ids, narration: 'Added here' }, 'side');
+      assert.equal(committed.ok, true, 'the step is committed while the pull runs');
+      await startWorker();
+      panel.reconnect();
+      panel.show(ids.recording_id);
+      panel.show(null);
+
+      const { result } = await ask({ type: 'SYNC_RUN' }, 'side');
+
+      assert.equal(result.halted, false);
+      assert.ok(serverNarrations(ids).includes('Added here'), 'the step reached the server');
+    },
+  );
+
+  for (const [where, method] of [
+    ['during the pull', 'GET'],
+    ['during the push, after its state was saved', 'PUT'],
+  ]) {
+    it(
+      `a cycle cut off ${where} leaves a state from which the next cycle pushes the step`,
+      { timeout: 8000 },
+      async () => {
+        const ids = await stepsCommittedThenCut(method);
+
+        const { result } = await ask({ type: 'SYNC_RUN' }, 'side');
+
+        assert.equal(result.halted, false);
+        assert.ok(serverNarrations(ids).includes('Added here'), 'the step reached the server');
+      },
+    );
+  }
+});
+
+describe('a long cycle', () => {
+  // Regression: #956 — an automatic cycle in the extension was cut off when it
+  // took longer than about 30 seconds.
+  // The browser stops a worker it finds idle for 30 seconds, and a request
+  // under way does not count as activity, but a call of an extension API does.
+  it('regression_956_keeps_the_worker_busy_while_the_cycle_runs_and_stops_once_it_ends', async () => {
+    await agreedRecording();
+    const slow = holdServer('GET');
+    mock.timers.enable({ apis: ['setInterval'] });
+    try {
+      const run = ask({ type: 'SYNC_RUN' });
+      await slow.arrived;
+      mock.timers.tick(KEEP_BUSY_MS);
+      await settle();
+      assert.equal(platformInfoCalls, 1, 'an extension API is called within the idle bound');
+      mock.timers.tick(KEEP_BUSY_MS);
+      await settle();
+      assert.equal(platformInfoCalls, 2, 'and again while the cycle still runs');
+
+      slow.release();
+      assert.equal((await run).result.halted, false);
+      mock.timers.tick(KEEP_BUSY_MS * 3);
+      await settle();
+      assert.equal(platformInfoCalls, 2, 'no call once the cycle has ended');
+    } finally {
+      mock.timers.reset();
+    }
+  });
+});
+
+describe('a rename or a reorder while a sync runs (sync protocol SP-6, SP-10)', () => {
+  /** The active steps' narrations of a stored recording, in order. */
+  const activeNarrations = (recording) => {
+    const latest = new Map();
+    for (const step of recording?.steps ?? []) {
+      const seen = latest.get(step.logical_id);
+      if (!seen || step.uuid > seen.uuid) latest.set(step.logical_id, step);
+    }
+    return [...latest.values()]
+      .filter((step) => !step.deleted)
+      .sort((a, b) => a.step_number - b.step_number)
+      .map((step) => step.narration);
+  };
+  const onServer = ({ project_id }) => {
+    const held = server.get(project_id);
+    return {
+      project: held.project.name,
+      recording: held.recordings[0].name,
+      steps: activeNarrations(held.recordings[0]),
+    };
+  };
+  const here = ({ project_id }) => {
+    const project = storageData.projects.find((p) => p.project_id === project_id);
+    return {
+      project: project.name,
+      recording: project.recordings[0].name,
+      steps: activeNarrations(project.recordings[0]),
+    };
+  };
+
+  /** Send `message` while the cycle's first request of `method` is held; the cycle's result. */
+  async function whileHeld(method, message) {
+    const slow = holdServer(method);
+    const run = ask({ type: 'SYNC_RUN' });
+    await slow.arrived;
+    assert.equal((await ask(message)).ok, true, 'the change is answered');
+    slow.release();
+    return (await run).result;
+  }
+
+  /** R with steps s1 and s2, agreed with the server. */
+  async function agreedTwoSteps() {
+    const ids = await agreedRecording();
+    await ask({ type: 'RECORDING_OPEN', ...ids });
+    for (const narration of ['s1', 's2']) {
+      // An action the schema accepts in full, so the pull reads the project back.
+      storageData.pendingActions = [
+        {
+          type: 'navigate',
+          timestamp: 1,
+          capture_mode: 'dom',
+          context_id: 1,
+          url: 'https://example.com',
+          nav_type: 'typed',
+        },
+      ];
+      storageData.pendingCount = 1;
+      assert.equal((await ask({ type: 'STEP_COMMIT', ...ids, narration })).ok, true);
+    }
+    await ask({ type: 'PROJECT_OPEN', project_id: ids.project_id });
+    // The panel that opened R reports that it left it.
+    openPanel('panel-a').show(null);
+    await ask({ type: 'SYNC_RUN' });
+    await ask({ type: 'SYNC_RUN' });
+    assert.deepEqual(onServer(ids).steps, ['s1', 's2']);
+    return ids;
+  }
+  const logicalIds = ({ project_id }) => {
+    const recording = storageData.projects.find((p) => p.project_id === project_id).recordings[0];
+    const latest = new Map();
+    for (const step of recording.steps) latest.set(step.narration, step.logical_id);
+    return latest;
+  };
+
+  for (const kind of ['project', 'recording']) {
+    const rename = (ids, name) =>
+      kind === 'project'
+        ? { type: 'PROJECT_RENAME', project_id: ids.project_id, name }
+        : { type: 'RECORDING_RENAME', ...ids, name };
+
+    it(`a ${kind} renamed while the pull is held is sent by that cycle, and one renamed while the push is held by the next`, async () => {
+      const ids = await agreedRecording();
+
+      assert.equal((await whileHeld('GET', rename(ids, 'Two'))).halted, false);
+      assert.equal(onServer(ids)[kind], 'Two', 'reconciled and sent in that cycle');
+
+      await ask(rename(ids, 'Three'));
+      assert.equal((await whileHeld('PUT', rename(ids, 'Four'))).halted, false);
+      assert.equal(onServer(ids)[kind], 'Three', 'the push sent what the step read');
+      assert.equal(here(ids)[kind], 'Four', 'the rename made meanwhile is kept');
+      await ask({ type: 'SYNC_RUN' });
+      assert.equal(onServer(ids)[kind], 'Four', 'and the next cycle sends it');
+    });
+  }
+
+  it('steps reordered while the pull is held are sent by that cycle, and while the push is held by the next', async () => {
+    const ids = await agreedTwoSteps();
+    const order = (...narrations) => ({
+      type: 'STEPS_REORDER',
+      ...ids,
+      orderedLogicalIds: narrations.map((n) => logicalIds(ids).get(n)),
+    });
+
+    assert.equal((await whileHeld('GET', order('s2', 's1'))).halted, false);
+    assert.deepEqual(onServer(ids).steps, ['s2', 's1'], 'reconciled and sent in that cycle');
+
+    await ask({ type: 'RECORDING_RENAME', ...ids, name: 'Changed' });
+    assert.equal((await whileHeld('PUT', order('s1', 's2'))).halted, false);
+    assert.deepEqual(onServer(ids).steps, ['s2', 's1'], 'the push sent what the step read');
+    assert.deepEqual(here(ids).steps, ['s1', 's2'], 'the reorder made meanwhile is kept');
+    await ask({ type: 'SYNC_RUN' });
+    assert.deepEqual(onServer(ids).steps, ['s1', 's2'], 'and the next cycle sends it');
+  });
+});
+
+describe('a panel message that does not end', () => {
+  it('halts the cycle within the step bound, and the panels are answered again', async () => {
+    await agreedRecording();
+    // A write the browser does not finish holds a panel message under way.
+    let finish;
+    stalledWrite = { key: 'projects', held: new Promise((resolve) => (finish = resolve)) };
+    ask({ type: 'PROJECT_CREATE', name: 'Stuck' });
+    await settle();
+    mock.timers.enable({ apis: ['setTimeout'] });
+
+    const run = ask({ type: 'SYNC_RUN' });
+    await settle();
+    mock.timers.tick(STEP_BOUND_MS);
+    let result;
+    run.then((r) => (result = r.result));
+    await settle();
+
+    try {
+      assert.equal(result?.halted, true, 'the cycle ends');
+      assert.equal(result.haltReason, 'internal-error');
+      const answered = await ask({ type: 'PROJECTS_LIST' });
+      assert.equal(answered.ok, true, 'a panel message is answered after the cycle');
+    } finally {
+      finish();
+      await settle();
+    }
+  });
+});
+
+describe('a recording just opened', () => {
+  it('counts as shown from the answer that opened it until its panel reports its view', async () => {
+    const ids = await agreedRecording();
+    const panel = openPanel('panel-a');
+    panel.show(null);
+    renameOnServer(ids);
+
+    // The panel opened R; the step runs before its view report arrives.
+    await ask({ type: 'RECORDING_OPEN', ...ids }, 'panel-a');
+    assert.equal((await ask({ type: 'SYNC_RUN' })).result.halted, false);
+    assert.equal(reviewed(ids), false, 'the recording just opened is locked');
+
+    // The panel reports it left the recording.
+    panel.show(null);
+    assert.equal((await ask({ type: 'SYNC_RUN' })).result.halted, false);
+    assert.ok(reviewed(ids), 'once the panel says it left, the change is offered');
+  });
+});
+
+describe('the backstop alarm across a start', () => {
+  it('a start keeps the alarm it finds, and sets one only where there is none', async () => {
+    storageData[SYNC_STATE_KEY] = {
+      settings: { autoSync: true, connectionTest: 'pass' },
+    };
+    alarms.set(AUTO_SYNC_ALARM, { name: AUTO_SYNC_ALARM, periodInMinutes: 1 });
+    alarmCreates = [];
+
+    await startWorker();
+    assert.deepEqual(alarmCreates, [], 'the alarm the browser holds keeps its time');
+
+    alarms.clear();
+    await startWorker();
+    assert.deepEqual(alarmCreates, [AUTO_SYNC_ALARM], 'a missing alarm is set');
+    assert.equal(alarms.get(AUTO_SYNC_ALARM).periodInMinutes, 1);
+    assert.equal(typeof alarmListener, 'function');
+  });
+});
+
+describe('a decision while a cycle is held (sync protocol SP-19)', () => {
+  it('a conflict resolved while the pull is held stays resolved', async () => {
+    const ids = await agreedRecording();
+    // Deleted here, changed on the server: a conflict.
+    await ask({ type: 'RECORDING_DELETE', ...ids });
+    renameOnServer(ids, 'Theirs');
+    await ask({ type: 'SYNC_RUN' });
+    const unitRef = `${ids.project_id}:${ids.recording_id}`;
+    assert.ok(storageData[SYNC_STATE_KEY].conflicts?.[unitRef], 'a conflict');
+
+    const { release, arrived } = holdServer();
+    const run = ask({ type: 'SYNC_RUN' });
+    await arrived;
+    const decided = await ask({ type: 'SYNC_DECIDE', action: 'resolve', unitRef, side: 'local' });
+    assert.equal(decided.applied, true);
+    release();
+    assert.equal((await run).result.halted, false);
+
+    assert.equal(storageData[SYNC_STATE_KEY].conflicts?.[unitRef], undefined, 'stays resolved');
+    assert.equal(localName(ids), undefined, 'the deletion kept here stands');
+  });
+});

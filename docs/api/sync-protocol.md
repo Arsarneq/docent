@@ -510,10 +510,29 @@ whole point: pulling first lets the client observe a concurrent server change
 before it pushes, which is the precondition for detecting a divergence rather
 than overwriting it.
 
-**SP-7.** Before any transport, three local protections apply (they block or
-exclude, they do not merely warn):
+The reconcile phase works on the user's work as it stands when that phase runs,
+in one step, the _reconcile step_, that no action of the user's comes between.
+In it the client reads its local projects, the live-work state (SP-7) and its
+durable sync state ([SP-19](#cycle-atomicity-and-halt-outcomes)), reconciles
+them with the pull, and puts the reconciled projects in place of its local
+ones. So the user can keep working while a cycle runs, and the cycle loses
+nothing they do:
 
-- **Capture-active halt** — if a capture is running, no cycle starts.
+- work done before the reconcile step, while the pull runs, is reconciled in
+  this cycle;
+- work done after it, while the push runs, stays here and is not part of this
+  cycle's push. The next cycle reconciles it as local work
+  ([SP-10](#reconcile-phase)).
+
+**SP-7.** Three local protections apply. They block or exclude, they do not
+merely warn. The client applies them before any transport, and again in the
+reconcile step (SP-6) to the live-work state as it stands then. A halt in the
+reconcile step ends the cycle as an internal failure does
+([SP-19](#cycle-atomicity-and-halt-outcomes)): nothing is written, local data
+stays as it is, and nothing is pushed.
+
+- **Capture-active halt** — while a capture is running, no cycle starts and no
+  reconcile step runs.
 - **Pending-actions safety halt** — a recording holding pending actions
   (actions captured but not yet committed into a step) is always protected:
   during capture, by the capture halt above; otherwise it MUST be locked
@@ -521,12 +540,23 @@ exclude, they do not merely warn):
   `pending-actions-unprotected`) rather than sync around it. This is the
   guarantee that uncommitted captured work is never reached by the later
   phases.
-- **Locked recordings** — a recording open in the recording view is _locked_ and
-  excluded from the inbound merge. A project deleted on the server while it holds a
-  locked recording is held whole: the deletion is neither applied nor offered
-  while the lock holds, once the lock is gone the project is classified like any
-  other, and [SP-13](#push-phase) states what the push does with it. Every other
-  unit still syncs.
+- **Locked recordings** — a recording open in a recording view at the reconcile
+  step is _locked_ and excluded from the inbound merge. A recording is open
+  from the moment the user opens it in a recording view of the client, in any
+  of the client's open windows, until the user leaves it; a view opened over
+  it, such as settings, a step's detail, its history or a review, does not
+  leave it. A client MAY also keep a recording that holds pending actions
+  locked while it holds them, open or not; that lock meets the pending-actions
+  halt above. A project deleted on the server while it holds a locked
+  recording is held whole: the deletion is neither applied nor offered while
+  the lock holds, once the lock is gone the project is classified like any
+  other, and [SP-13](#push-phase) states what the push does with it. Every
+  other unit still syncs.
+
+So a cycle never removes or replaces a recording that is open when its
+reconcile step runs, nor one a client keeps locked for its pending actions,
+and never stops a running capture: a capture running at the reconcile step
+halts the cycle instead.
 
 ### Pull phase
 
@@ -666,7 +696,7 @@ and a recording with no baseline entry deleted here meanwhile is read as new on
 the server and added back here.
 
 A locked recording is skipped in this phase entirely: its incoming changes are
-neither applied nor offered until it is closed. SP-7 states how a project that
+neither applied nor offered until a reconcile step finds it no longer open. SP-7 states how a project that
 holds one is held when the server deletes it.
 
 #### What causes a conflict that must be resolved
@@ -857,6 +887,11 @@ overwritten).
 assembles each project's payload **per recording**. "The pull" here is this
 cycle's pull: a project it did not return (one the user kept by resolving its
 server deletion) has no pulled version, and no older copy stands in for one.
+"Here", a recording's local version, and whether it is locked are as the
+reconcile step ([SP-6](#sync-behavior)) found them: each payload is fixed in
+that step, so a change the user makes while the push runs is not in it, and
+the version this client keeps of what it sends (SP-10) is the version the
+payload holds.
 
 | Recording                                                                                                                                                                           | Here | In the pull | The payload holds  |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- | ----------- | ------------------ |
@@ -945,7 +980,13 @@ dismissals and the sent versions SP-10 keeps among them — the client's
 sync-state store holds the set) transitions from its prior state to the
 fully-reconciled state in a single persist, or not at all. The versions SP-10
 keeps for this cycle's push are written in that same persist, before the push
-is sent. Any internal failure during detection or the
+is sent. The state persisted is the one the reconcile step
+([SP-6](#sync-behavior)) read, reconciled. No other change to the durable sync
+state comes between that read and the persist, so the persist overwrites no
+change of the user's: a decision on a review or conflict, or a change to the
+sync settings, taken while a cycle runs lands either before the read, and this
+cycle reconciles it, or after the persist, which it then changes. Any internal
+failure during detection or the
 persist — including a version that cannot be retained in recoverable form
 while a conflict is being recorded — halts the whole cycle with **no
 changes**: no durable state is written, local data is returned untouched (no

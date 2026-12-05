@@ -92,8 +92,9 @@ export function createDesktopWire({
  * The host wraps the shared cooldown-debounced scheduler (via `createSyncTrigger`)
  * and a `runCycle` that invokes the shared `sync()` with the SAME adapters the
  * manual path passes. The host is deliberately ignorant of the DOM: it
- * is given small callbacks to fetch the current local projects, persist the
- * merged projects, fetch the schema/validator, and observe the cycle result —
+ * is given small callbacks to fetch the current local projects, fetch the
+ * schema/validator, and observe the cycle result — the merge reaches the panel
+ * through its live state's `adopt`, in the cycle's reconcile step —
  * so it can run whether or not the window is visible.
  *
  * **Failure policy.** After each cycle the host inspects the
@@ -109,8 +110,6 @@ export function createDesktopWire({
  *   rule checks this before starting).
  * @param {string|null} deps.apiKey — Bearer token, or null.
  * @param {() => object[]} deps.getProjects — current local projects (full shape).
- * @param {(projects: object[]) => (void | Promise<void>)} deps.setProjects —
- *   persist the merged projects (writes the same Tauri blob the panel uses).
  * @param {() => (object | Promise<object>)} deps.getSchema — composed platform schema.
  * @param {() => (Function | Promise<Function>)} deps.getValidator — generated validator.
  * @param {import('../shared/sync-types.js').SyncStore} deps.store — durable
@@ -139,7 +138,6 @@ export function createAutoSyncHost(deps) {
     serverUrl,
     apiKey,
     getProjects,
-    setProjects,
     getSchema,
     getValidator,
     store,
@@ -158,7 +156,7 @@ export function createAutoSyncHost(deps) {
 
   /**
    * Run one Auto-Sync cycle: invoke the shared `sync()` with the manual path's
-   * adapters, persist the merged projects, and surface the result. Triggered and
+   * adapters and surface the result. Triggered and
    * manual cycles are identical apart from origin.
    *
    * @returns {Promise<object>} the SyncResult (also passed to onCycleComplete).
@@ -167,7 +165,7 @@ export function createAutoSyncHost(deps) {
     const schema = await getSchema();
     const validator = await getValidator();
 
-    const { result, projects: mergedProjects } = await syncFn(
+    const { result } = await syncFn(
       serverUrl,
       apiKey,
       getProjects(),
@@ -176,11 +174,6 @@ export function createAutoSyncHost(deps) {
       store,
       liveState,
     );
-
-    // Persist the merged projects through the same seam the panel uses. A
-    // live-work halt returns the projects unchanged, so this is a safe no-op
-    // overwrite in that case.
-    await setProjects(mergedProjects);
 
     if (typeof onCycleComplete === 'function') {
       await onCycleComplete({ result });
