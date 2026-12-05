@@ -184,11 +184,11 @@ function makeStore(initialState) {
 }
 
 /** Permissive {@link LiveState}: capture inactive, nothing locked, nothing pending. */
-function makeLiveState() {
+function makeLiveState(locked = [], pending = []) {
   return {
     isCaptureActive: () => false,
-    getLockedRecordingIds: () => new Set(),
-    recordingsWithPendingActions: () => new Set(),
+    getLockedRecordingIds: () => new Set(locked),
+    recordingsWithPendingActions: () => new Set(pending),
   };
 }
 
@@ -1146,7 +1146,8 @@ describe('Baseline advances only on confirmed agreement or adoption, never on pu
     const store = makeStore(createEmptySyncState());
 
     // Cycle 1: the project's own unit has no baseline and differs → a conflict;
-    // the brand-new recording is auto-added and recorded in the baseline.
+    // the brand-new recording is auto-added and recorded in the baseline, and
+    // so is the recording the pull finds equal on both sides.
     const first = await sync(
       SERVER,
       null,
@@ -1165,8 +1166,8 @@ describe('Baseline advances only on confirmed agreement or adoption, never on pu
     assert.equal(seeded.project_id, ID);
     assert.deepEqual(
       seeded.recordings.map((r) => r.recording_id),
-      [R2],
-      'only the auto-added recording is agreed',
+      [R1, R2],
+      'only the recordings are agreed',
     );
     assert.deepEqual(
       Object.keys(seeded).sort(),
@@ -1188,5 +1189,134 @@ describe('Baseline advances only on confirmed agreement or adoption, never on pu
     assert.deepEqual(second.result.conflicts, [ID]);
     assert.deepEqual(second.result.review, []);
     assert.equal(getItem(store.getState(), ID)?.kind, 'conflict');
+  });
+});
+
+// ─── A recording equal on both sides in a project that differs ───────────────
+
+// Regression: #968 — a recording equal on both sides got no new baseline entry
+// when another unit of its project differed, so a later change to it on the
+// server alone was reported as a conflict instead of a review. A pull that
+// shows a recording equal on both sides confirms agreement on that recording
+// (SP-9 already-converged, SP-10), whatever its siblings do.
+describe('a recording equal on both sides while another unit of its project differs', () => {
+  const ID = '018f0000-0000-7000-8000-000000000968';
+  const R = '018f0000-0000-7000-8000-0000000009a1';
+  const R2 = '018f0000-0000-7000-8000-0000000009a2';
+  const s = (n) => ({ uuid: `u${n}`, logical_id: `l${n}`, step_number: n, deleted: false });
+  const v0 = recOf(R, 'r', [s(1)]);
+  const v1 = recOf(R, 'r', [s(1), s(2)]);
+  const v2 = recOf(R, 'r', [s(1), s(2), s(3)]);
+  const sib0 = recOf(R2, 's', [s(11)]);
+  const sib1 = recOf(R2, 's', [s(11), s(12)]);
+  const entry = (store, rid) => getRecordingBaselineDigest(getBaseline(store.getState(), ID), rid);
+
+  /** One cycle of `local` against `server`, with `locked` recording ids. */
+  async function cycle(store, local, server, locked = [], pending = []) {
+    const putLog = [];
+    installMockFetch(
+      [{ project_id: ID, name: server.name }],
+      new Map([[ID, buildPayload(server)]]),
+      putLog,
+    );
+    const { result } = await sync(
+      SERVER,
+      null,
+      [local],
+      STUB_SCHEMA,
+      () => true,
+      store,
+      makeLiveState(locked, pending),
+    );
+    return { result, putLog };
+  }
+
+  /** Agreed on R at v0 and R2 at sib0; here R moved to v1. */
+  function agreedThenEdited() {
+    const seed = createEmptySyncState();
+    advanceBaseline(seed, ID, projOf(ID, [v0, sib0]), FIXED_NOW);
+    return makeStore(seed);
+  }
+
+  it('regression_968_a_later_server_change_to_it_is_a_review_not_a_conflict', async () => {
+    const store = agreedThenEdited();
+    // R is pushed at v1: the server still shows v0, so the cycle keeps v1 as sent.
+    const pushed = await cycle(store, projOf(ID, [v1, sib0]), projOf(ID, [v0, sib0]));
+    assert.equal(pushed.putLog.length, 1, 'R was pushed');
+    // The next pull shows R at v1 on the server, and R2 changed by another device.
+    const confirmed = await cycle(store, projOf(ID, [v1, sib0]), projOf(ID, [v1, sib1]));
+    assert.deepEqual(confirmed.result.review, [`${ID}:${R2}`]);
+    // Another device then appends to R; R here is as the server confirmed it.
+    const later = await cycle(store, projOf(ID, [v1, sib0]), projOf(ID, [v2, sib1]));
+
+    assert.deepEqual(later.result.conflicts, [], 'no conflict on R');
+    assert.ok(later.result.review.includes(`${ID}:${R}`), 'the change to R is a review');
+  });
+
+  it('advances its own baseline entry, with its sibling entries untouched', async () => {
+    const store = agreedThenEdited();
+
+    await cycle(store, projOf(ID, [v1, sib0]), projOf(ID, [v1, sib1]));
+
+    assert.equal(entry(store, R), digestRecording(v1), 'R agreed at the version both sides hold');
+    assert.equal(entry(store, R2), digestRecording(sib0), 'R2 keeps its entry');
+    assert.equal(
+      getBaseline(store.getState(), ID).agreedState.name,
+      projOf(ID, []).name,
+      "the project's own name and metadata keep their agreement",
+    );
+  });
+
+  it('drops the versions this client kept of it', async () => {
+    const store = agreedThenEdited();
+    await cycle(store, projOf(ID, [v1, sib0]), projOf(ID, [v0, sib0]));
+    assert.ok(store.getState().sentVersions?.[ID], 'a version of R is kept after its push');
+
+    await cycle(store, projOf(ID, [v1, sib0]), projOf(ID, [v1, sib1]));
+
+    assert.equal(store.getState().sentVersions?.[ID], undefined, 'no kept version is left');
+  });
+
+  it('records an entry for it where it had none', async () => {
+    const seed = createEmptySyncState();
+    advanceBaseline(seed, ID, projOf(ID, [sib0]), FIXED_NOW);
+    const store = makeStore(seed);
+
+    await cycle(store, projOf(ID, [v1, sib0]), projOf(ID, [v1, sib1]));
+
+    assert.equal(entry(store, R), digestRecording(v1));
+    assert.equal(entry(store, R2), digestRecording(sib0));
+  });
+
+  it('leaves the entry of a locked recording as it was', async () => {
+    const store = agreedThenEdited();
+
+    await cycle(store, projOf(ID, [v1, sib0]), projOf(ID, [v1, sib1]), [R]);
+
+    assert.equal(entry(store, R), digestRecording(v0));
+  });
+
+  it('leaves the entry of a recording holding actions not yet committed as it was', async () => {
+    const store = agreedThenEdited();
+
+    const { result } = await cycle(store, projOf(ID, [v1, sib0]), projOf(ID, [v1, sib1]), [R], [R]);
+
+    assert.equal(result.halted, false, 'the recording is held, so the cycle runs');
+    assert.equal(entry(store, R), digestRecording(v0));
+  });
+
+  it('leaves the entry, and the item, of a recording whose review or conflict is stored', async () => {
+    for (const store_ of ['review', 'conflict']) {
+      const seed = createEmptySyncState();
+      advanceBaseline(seed, ID, projOf(ID, [v0, sib0]), FIXED_NOW);
+      if (store_ === 'review') upsertReview(seed, `${ID}:${R}`, v1, FIXED_NOW);
+      else upsertConflict(seed, `${ID}:${R}`, v1, v2, FIXED_NOW);
+      const store = makeStore(seed);
+
+      await cycle(store, projOf(ID, [v1, sib0]), projOf(ID, [v1, sib1]));
+
+      assert.equal(entry(store, R), digestRecording(v0), `${store_}: the entry stays`);
+      assert.equal(getItem(store.getState(), `${ID}:${R}`)?.kind, store_, `${store_}: kept`);
+    }
   });
 });

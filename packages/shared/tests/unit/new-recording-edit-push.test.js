@@ -215,7 +215,8 @@ describe('a recording new here, edited before a pull confirmed its push', () => 
     installAgreedServer();
     const store = agreedStore();
     // A server change to another recording waits for review, so the project
-    // is not agreed whole and the new recording gets no baseline entry.
+    // is not agreed whole; the new recording is open at the last pull, so no
+    // pull confirms it and it gets no baseline entry.
     const first = await cycle(withNewRecording(), store);
     const changed = structuredClone(kept.get(PROJECT_ID));
     changed.recordings.find((r) => r.recording_id === OTHER_ID).name = 'Changed elsewhere';
@@ -223,7 +224,7 @@ describe('a recording new here, edited before a pull confirmed its push', () => 
 
     const second = await cycle(editNew(first.projects, renamed('Edited here')), store);
     assert.equal(newOnServer().name, 'Edited here', 'the edit reaches the server');
-    const third = await cycle(second.projects, store);
+    const third = await cycle(second.projects, store, [NEW_ID]);
     assert.deepEqual(third.result.conflicts, [], 'no conflict');
     assert.equal(
       store.getState().sentVersions[PROJECT_ID][NEW_ID].length,

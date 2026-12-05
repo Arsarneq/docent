@@ -287,6 +287,41 @@ describe('Classification decision table is total and correct', () => {
     );
   });
 
+  it('classifyProject reports a recording equal on both sides as already-converged when its baseline entry differs or is missing', () => {
+    const P = '018f0000-0000-7000-8000-000000000969';
+    const MOVED = '018f0000-0000-7000-8000-0000000009b1';
+    const AGREED = '018f0000-0000-7000-8000-0000000009b2';
+    const UNAGREED = '018f0000-0000-7000-8000-0000000009b3';
+    const SIBLING = '018f0000-0000-7000-8000-0000000009b4';
+    const baselineProject = buildProject(P, '1', [
+      buildRecording(MOVED, '1'),
+      buildRecording(AGREED, '1'),
+      buildRecording(SIBLING, '1'),
+    ]);
+    const baseline = { digest: digestProject(baselineProject), agreedState: baselineProject };
+    const both = [buildRecording(MOVED, '2'), buildRecording(AGREED, '1')];
+    const local = buildProject(P, '1', [
+      ...both,
+      buildRecording(UNAGREED, '1'),
+      buildRecording(SIBLING, '1'),
+    ]);
+    const incoming = buildProject(P, '1', [
+      ...both,
+      buildRecording(UNAGREED, '1'),
+      buildRecording(SIBLING, '2'),
+    ]);
+
+    const kinds = Object.fromEntries(
+      classifyProject(local, incoming, baseline, new Set()).map((c) => [c.recording_id, c.kind]),
+    );
+
+    assert.deepEqual(kinds, {
+      [MOVED]: 'already-converged',
+      [UNAGREED]: 'already-converged',
+      [SIBLING]: 'changed-incoming',
+    });
+  });
+
   it('classifies the concurrent-push case as diverged', () => {
     // Two clients edit the same recording from a common baseline; client A edits
     // locally, client B overwrites the server. When A pulls: local != incoming,

@@ -1222,9 +1222,13 @@ function kindFromSentVersions(state, classification) {
  *                               back. Because the lock is only consulted this
  *                               cycle, the Unit becomes eligible again next
  *                               cycle.
- *   - `already-converged`     — advance/repair the per-project baseline to the
- *                               confirmed-agreed state; local is kept (it
- *                               is content-identical to incoming).
+ *   - `already-converged`     — advance/repair the baseline to the
+ *                               confirmed-agreed state: the whole project's
+ *                               when it is equal on both sides, or one
+ *                               recording's own entry when only that recording
+ *                               is, unless its review or conflict is stored;
+ *                               local is kept (it is content-identical to
+ *                               incoming).
  *   - `brand-new`             — auto-add the Unit (a project appended whole, a
  *                               recording appended as a new sibling) and record
  *                               it in the baseline; a
@@ -1431,10 +1435,22 @@ function applyAutomaticOutcomes(
 
       switch (kind) {
         case 'already-converged': {
-          // Project-level agreement (both sides fully equal). Advance/repair the
-          // baseline to the confirmed-agreed state; local is kept unchanged since
-          // it is content-identical to incoming.
-          advanceBaseline(state, project_id, projectProjection(incoming ?? local));
+          // Local is kept unchanged: it is content-identical to incoming.
+          if (recording_id == null) {
+            // Project-level agreement (both sides fully equal). Advance/repair
+            // the baseline to the confirmed-agreed state.
+            advanceBaseline(state, project_id, projectProjection(incoming ?? local));
+          } else if (!state.reviews?.[unitRef] && !state.conflicts?.[unitRef]) {
+            // One recording equal on both sides in a project that differs
+            // elsewhere: record the agreement on that recording alone, its
+            // siblings' entries untouched (SP-10). A recording whose review or
+            // conflict is stored keeps its entry: the person's decision on it
+            // advances it. Its kept versions settle below, against this entry.
+            const agreedRecording = findRecordingById(incoming, recording_id);
+            if (agreedRecording) {
+              recordRecordingInBaseline(state, project_id, recordingProjection(agreedRecording));
+            }
+          }
           break;
         }
 
