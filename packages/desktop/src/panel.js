@@ -564,12 +564,13 @@ function syncAutoSyncHostState() {
 /**
  * What a sync that ends does to the view, for the Sync button and Auto-Sync
  * alike. The panel looks up again, in the projects the sync left, the project
- * and recording it shows. Where both are still there, the view stays: the list
- * in view is re-rendered, and a recording the sync replaced is shown and
- * recorded into from the saved copy. Where either is gone, the panel leaves it
- * as leaving does (capture stopped, a re-record ended), shows the nearest list
- * that is still there and tells the person. An open resolution item is redrawn
- * from the new sync state, or closed with a notice where the sync settled it.
+ * it shows. Where it is still there, the view stays and the list in view is
+ * re-rendered. Where it is gone, the panel shows the projects list and tells
+ * the person. An open resolution item is redrawn from the new sync state, or
+ * closed with a notice where the sync settled it or took its project.
+ *
+ * A recording the panel has open is never gone or replaced here: the cycle's
+ * reconcile step locks it, and halts while capture runs (sync-protocol SP-7).
  *
  * @returns {Promise<void>}
  */
@@ -577,30 +578,11 @@ async function refreshViewAfterSync() {
   const project = activeProject
     ? (sessionState.projects.find((p) => p.project_id === activeProject.project_id) ?? null)
     : null;
-  const recording =
-    project && activeRecording
-      ? (findRecording(project, activeRecording.recording_id) ?? null)
-      : null;
-  const gone =
-    activeProject && !project
-      ? syncRemovedNotice('project', activeProject.name)
-      : activeRecording && !recording
-        ? syncRemovedNotice('recording', activeRecording.name)
-        : null;
 
-  if (gone) {
-    const wasRecordingOpen = activeRecording !== null;
-    await stopCaptureToLeave();
-    activeRecording = null;
-    activeProject = project;
-    updateRecordingUI();
-    if (activeProject) {
-      renderProjectDetail();
-      showView('project');
-    } else {
-      renderProjectsList();
-    }
-    if (wasRecordingOpen) notifyDataEvent(); // recording close
+  if (activeProject && !project) {
+    const gone = syncRemovedNotice('project', activeProject.name);
+    activeProject = null;
+    renderProjectsList();
     // An open resolution item goes with what it was in: one notice says so.
     closeWorkflow();
     alert(gone);
@@ -608,14 +590,6 @@ async function refreshViewAfterSync() {
   }
 
   activeProject = project;
-  if (recording && recording !== activeRecording) {
-    activeRecording = recording;
-    activeSteps = resolveActiveSteps(recording);
-    // Redrawn even while another view covers it, so going back shows it.
-    recordingTitle.textContent = activeRecording.name;
-    renderStepList();
-    if (!views.recording.classList.contains('hidden')) updateBreadcrumb('recording');
-  }
   if (activeProject && !views.project.classList.contains('hidden')) {
     renderProjectDetail();
   } else if (!views.projects.classList.contains('hidden')) {

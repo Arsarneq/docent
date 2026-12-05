@@ -2017,46 +2017,33 @@ async function refreshSyncViews() {
 
 /**
  * What a sync that ends does to the view (the desktop panel follows the same
- * rule). The panel looks up again, in the worker's projects, the project and
- * recording it shows. Where both are still there, the view stays: the list in
- * view is re-rendered, the recording's steps are shown as the worker now holds
- * them, and the badge reads the worker's capture flag. Where either is gone,
- * the panel leaves it as leaving does (capture stopped, a re-record ended),
- * shows the nearest list that is still there and tells the person. An open
- * resolution item is redrawn from the new sync state, or closed with a notice
- * where the sync left nothing to resolve for it.
+ * rule). The panel looks up again, in the worker's projects, the project it
+ * shows. Where it is still there, the view stays: the list in view is
+ * re-rendered, a recording the view shows has its steps shown as the worker
+ * now holds them, and the badge reads the worker's capture flag. Where the
+ * project is gone, the panel shows the projects list and tells the person. An
+ * open resolution item is redrawn from the new sync state, or closed with a
+ * notice where the sync left nothing to resolve for it.
+ *
+ * A recording a panel shows is never gone here: the cycle's reconcile step
+ * locks it, and halts while capture runs (sync protocol SP-7).
  */
 async function refreshViewAfterSync() {
   const project = await reloadOpenProject();
+  if (activeProject && !project) {
+    const gone = syncRemovedNotice('project', activeProject.name);
+    workflowUnitRef = null;
+    activeRecording = null;
+    activeProject = null;
+    await loadProjectsList();
+    alert(gone);
+    return;
+  }
   const recording =
     project && activeRecording
       ? ((project.recordings ?? []).find((r) => r.recording_id === activeRecording.recording_id) ??
         null)
       : null;
-  const gone =
-    activeProject && !project
-      ? syncRemovedNotice('project', activeProject.name)
-      : activeRecording && !recording
-        ? syncRemovedNotice('recording', activeRecording.name)
-        : null;
-
-  if (gone) {
-    await send({ type: 'RECORDING_STOP', ...shownIds() });
-    isRecording = false;
-    endRerecord();
-    workflowUnitRef = null;
-    activeRecording = null;
-    activeProject = project;
-    updateRecordingUI();
-    if (activeProject) {
-      renderProjectDetail();
-      showView('project');
-    } else {
-      await loadProjectsList();
-    }
-    alert(gone);
-    return;
-  }
 
   activeProject = project;
   if (recording) {
