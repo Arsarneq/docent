@@ -12289,6 +12289,51 @@ mod element_found {
         }
     }
 
+    /// A drop whose drag began outside the scope names no source, and leaves
+    /// the element a drag start before it described to that drag's own drop.
+    #[test]
+    fn a_drop_with_no_drag_start_in_the_scope_names_no_source() {
+        let harness = WorkerTestHarness::new(FoundBackend {
+            at_point: Mutex::new(VecDeque::from([
+                Some(described("ListItem", "Apple")),
+                Some(described("List", "Basket")),
+                Some(described("List", "Crate")),
+            ])),
+            focused: None,
+            selected: None,
+        });
+        harness.send_event(raw(
+            RawEventType::DragStart {
+                source_coords: (140, 260),
+            },
+            1,
+        ));
+        harness.send_event(raw(
+            RawEventType::Drop {
+                source_coords: None,
+            },
+            2,
+        ));
+        harness.send_event(raw(
+            RawEventType::Drop {
+                source_coords: Some((140, 260)),
+            },
+            3,
+        ));
+        thread::sleep(Duration::from_millis(200));
+        let events = harness.shutdown();
+        let sources: Vec<_> = events
+            .iter()
+            .filter_map(|e| match &e.payload {
+                ActionPayload::Drop { source_element, .. } => {
+                    Some(source_element.as_ref().map(|s| s.tag.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sources, vec![None, Some("ListItem".to_string())]);
+    }
+
     // Regression: an action's context and window rectangle were read from its
     // window when a worker got to the event, so a window closed in the
     // meantime gave the action its own handle as context (no switch

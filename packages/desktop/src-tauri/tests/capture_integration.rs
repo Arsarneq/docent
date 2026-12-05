@@ -800,16 +800,27 @@ mod user_actions {
     fn regression_noissue_a_drag_from_outside_the_scope_writes_its_drop_alone() {
         use docent_desktop_lib::capture::win32_bindings::FindWindowW;
 
-        let mut other = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "user_actions::a_window_in_its_own_process",
-                "--exact",
-                "--ignored",
-                "--nocapture",
-            ])
-            .env("DOCENT_OTHER_PROCESS_WINDOW", "1")
-            .spawn()
-            .expect("the other process starts");
+        /// Ends the other process however the test ends, so its window,
+        /// which stays on top, is not left over the tests that follow.
+        struct EndsOnDrop(std::process::Child);
+        impl Drop for EndsOnDrop {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let _other = EndsOnDrop(
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "user_actions::a_window_in_its_own_process",
+                    "--exact",
+                    "--ignored",
+                    "--nocapture",
+                ])
+                .env("DOCENT_OTHER_PROCESS_WINDOW", "1")
+                .spawn()
+                .expect("the other process starts"),
+        );
         let title: Vec<u16> = OTHER_PROCESS_TITLE
             .encode_utf16()
             .chain(std::iter::once(0))
@@ -844,8 +855,6 @@ mod user_actions {
 
         drop(target);
         let events = stop_capture_bounded(capture, &rx);
-        let _ = other.kill();
-        let _ = other.wait();
 
         assert!(
             clicks(&events).is_empty(),

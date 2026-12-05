@@ -258,11 +258,10 @@ Whether a switch written ahead of an action stands for the window's activation (
 | The window in front | Yes                                   | A late activation of it is not written again                  |
 | An inactive window  | No                                    | A later click into that window, or its activation, is written |
 
-Four cases stay open:
+Three cases stay open:
 
 - A capture session started again later in a recording begins in its first context with no switch, where its first action is no focus, whether or not the recording's earlier sessions introduced that context.
 - A switch dispatched before an event the worker then does not write (a focus DCP-21 leaves unwritten, for example) is written all the same.
-- An action whose window closed before it was described carries that window's own handle as its context, which no switch introduced.
 - The switch before an action in an inactive window records that window's context, not an activation the person made.
 
 ### Which focus is written, and where
@@ -494,7 +493,15 @@ For example, the person pastes into the field with Ctrl+V and presses Enter, and
 
 ## Pointer gesture classification
 
-**DCP-10.** A left press-move-release is classified at release: movement of more than 5 px on either axis between button-down and button-up records a `drag_start`/`drop` pair (both dispatched at release, the source described from the button-down point); movement within the threshold records a `click`.
+**DCP-10.** A left press-move-release is classified at release, by where the button went down and by the movement between button-down and button-up: more than 5 px on either axis is a drag, 5 px or less is none.
+
+| The press went to          | A drag records                                                                                                                                    | No drag records |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
+| A window the scope keeps   | A `drag_start`/`drop` pair: the `drag_start` in the window pressed in, its source described from the button-down point; the `drop` where released | A `click`       |
+| A window outside the scope | A `drop` alone, with a null `source_element`                                                                                                      | Nothing         |
+| No press seen (DCP-13)     | Nothing                                                                                                                                           | Nothing         |
+
+A release the scope filters drop records nothing (DCP-13).
 
 A middle-button press records a `click` (the format has no separate middle-click type); a right-button press records a `right_click`.
 
@@ -833,5 +840,5 @@ After a typing worker gives its role up at a commit, two things hold for deliver
 - A window activation, opening or close whose causing input fell outside the scope filters (a taskbar or Start-menu switch into a selected target, for example) is classified as programmatic: no `context_switch`, `context_open` or `context_close`. A window that came in front this way and has no context the session introduced takes a `context_switch` before the first action taken in it (DCP-20).
 - An extra mouse button press (the back and forward buttons) is not written, the format having no action type for it; the extension writes none either (ECP-12).
 - A drag that starts inside the captured scope and is released outside it writes nothing: the scope is judged where the button is released (DCP-10). A departure (core CP-18; [docent#859](https://github.com/Arsarneq/docent/issues/859)).
-- A drag that starts outside the captured scope and is released inside it is captured with a caveat: a `click` at the release point, with no `drag_start`/`drop` pair.
+- A left button pressed before capture started and released after it writes nothing (DCP-10): the low-level mouse hook is handed no press made before it was set, and nothing read when capture starts says where the button went down, so the release cannot be told a click from a drop. The extension writes the `drop` of a drag begun before recording that ends on a drop target, since the browser hands it that drop; the two platforms differ there by what each is given (core CP-19).
 - A file chosen in a picker the application draws itself rather than the system's common file dialog produces no `file_dialog`.
