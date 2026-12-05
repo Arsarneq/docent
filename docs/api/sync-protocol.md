@@ -887,7 +887,8 @@ incoming version is neither re-offered for review nor auto-applied, while an
 incoming version with any different content matches no recorded dismissal and
 is classified afresh, so a newer server change is offered normally. A
 dismissal on a project's own unit covers its name and metadata alone, so a
-later change to a recording alone does not offer it again. The
+later change to a recording alone does not offer it again; one stored for a
+whole-project version holds only while the server holds that same version. The
 declined version itself stays retained in recoverable form (the pull snapshot,
 or the review item's own retained copy), so declining loses nothing. A later
 decline replaces the unit's recorded dismissal, and resolving or accepting the
