@@ -350,7 +350,7 @@ describe('an agreed unit after the user decided it', () => {
     const incoming = structuredClone(kept.get(PROJECT_ID).recordings[0]);
     const resolved = resolveConflict(state, conflicted.projects, RECORDING_REF, incoming);
     assert.equal(resolved.ok, true);
-    assert.equal(state.sentVersions?.[PROJECT_ID]?.[RECORDING_ID], undefined, 'dropped with it');
+    assert.equal(state.sentVersions[PROJECT_ID], undefined, 'dropped with it, the last one kept');
     await store.save(state);
 
     kept.set(PROJECT_ID, sentFirst);

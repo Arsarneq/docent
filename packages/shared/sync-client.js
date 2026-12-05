@@ -905,10 +905,9 @@ function asVersionList(stored) {
 /**
  * The digests of a project's baseline entries (sync-protocol SP-10), by unit
  * key ({@link unitKeyOf}); a unit with no entry has none. A recording's entry
- * is its copy in the project's agreed state, the first one where an id repeats;
- * the project's own unit has one when the agreed state carries the project's
- * own fields, which a baseline recorded through a recording's agreement alone
- * does not.
+ * is its copy in the project's agreed state; the project's own unit has one
+ * when the agreed state carries the project's own fields, which a baseline
+ * recorded through a recording's agreement alone does not.
  *
  * @param {import('./sync-types.js').BaselineRecord | null} baseline
  * @returns {Map<string, string>}
@@ -919,9 +918,7 @@ function baselineDigestsOf(baseline) {
   if (agreed == null) return digests;
   if (agreed.created_at != null) digests.set(PROJECT_UNIT_KEY, digestProjectMetadata(agreed));
   for (const recording of Array.isArray(agreed.recordings) ? agreed.recordings : []) {
-    if (recording && !digests.has(recording.recording_id)) {
-      digests.set(recording.recording_id, digestRecording(recording));
-    }
+    if (recording) digests.set(recording.recording_id, digestRecording(recording));
   }
   return digests;
 }
