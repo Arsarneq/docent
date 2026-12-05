@@ -478,7 +478,8 @@ describe('Deletions are never silently resurrected or silently applied', () => {
             assert.ok(mergedRecIds.has(keptId), `kept recording ${keptId} must remain`);
           }
 
-          // The baseline keeps the kept recordings and drops the deleted ones.
+          // The baseline keeps the kept recordings, and each deleted one until a
+          // pull shows the server no longer holds it (sync-protocol SP-10).
           const baseline = state.baselines?.[project_id];
           assert.ok(baseline, `project ${project_id} must still have a baseline`);
           const baselineRecIds = new Set(
@@ -486,8 +487,8 @@ describe('Deletions are never silently resurrected or silently applied', () => {
           );
           for (const deletedId of deletedIds) {
             assert.ok(
-              !baselineRecIds.has(deletedId),
-              `deleted recording ${deletedId} must be cleared from the baseline`,
+              baselineRecIds.has(deletedId),
+              `deleted recording ${deletedId} keeps its baseline entry until a pull confirms`,
             );
           }
           for (const keptId of keptIds) {
@@ -518,6 +519,11 @@ describe('Deletions are never silently resurrected or silently applied', () => {
               `deleted recording ${deletedId} must leave the server`,
             );
             assert.ok(!here.has(deletedId), `deleted recording ${deletedId} must not come back`);
+            const entries = store.getState().baselines?.[project_id]?.agreedState.recordings ?? [];
+            assert.ok(
+              !entries.some((r) => r.recording_id === deletedId),
+              `deleted recording ${deletedId} is cleared from the baseline once the pull confirms`,
+            );
           }
         }
       }),

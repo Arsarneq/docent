@@ -202,12 +202,19 @@ const arbSettings = fc.record({
   testedSettingsFingerprint: fc.oneof(fc.string(), fc.constant(null)),
 });
 
+// `sentVersions` maps a project id, then a recording id, to the digest of the
+// version this client last sent of a recording with no baseline entry.
+const arbSentVersions = fc.dictionary(arbId, fc.dictionary(arbId, arbId, { maxKeys: 3 }), {
+  maxKeys: 3,
+});
+
 /**
  * An arbitrary, well-formed {@link SyncState}: a positive schema version plus all
- * six keyed/recoverable parts populated — the four deferred-state maps
+ * seven keyed/recoverable parts populated: the four deferred-state maps
  * (baselines, snapshots, reviews, conflicts) plus the later additions
- * `dismissedIncoming` (declined incoming digests) and `settings` (client-local
- * reconciliation-policy + Auto-Sync). `schema` ranges over a few positive
+ * `dismissedIncoming` (declined incoming digests), `settings` (client-local
+ * reconciliation-policy + Auto-Sync) and `sentVersions` (versions sent of
+ * recordings with no baseline entry). `schema` ranges over a few positive
  * versions to exercise forward-migration values, which `loadSyncState` must
  * preserve verbatim.
  */
@@ -219,6 +226,7 @@ const arbSyncState = fc.record({
   conflicts: arbUnitKeyedMap(arbConflictItem),
   dismissedIncoming: arbDismissedIncoming,
   settings: arbSettings,
+  sentVersions: arbSentVersions,
 });
 
 describe('SyncState survives a save/load round-trip', () => {
@@ -233,10 +241,10 @@ describe('SyncState survives a save/load round-trip', () => {
         await saveSyncState(store, state);
         const loaded = await loadSyncState(store);
 
-        // Every part — baselines, snapshots, reviews, conflicts, the declined
-        // dismissedIncoming digests, the client-local settings, and the schema
-        // version — comes back equal, so all deferred state and policy persists
-        // across a restart.
+        // Every part (baselines, snapshots, reviews, conflicts, the declined
+        // dismissedIncoming digests, the client-local settings, the sent
+        // versions, and the schema version) comes back equal, so all deferred
+        // state and policy persists across a restart.
         assert.deepStrictEqual(loaded, original);
       }),
       { numRuns: 100 },
@@ -254,7 +262,7 @@ describe('SyncState survives a save/load round-trip', () => {
     assert.equal(loaded.schema, SYNC_STATE_SCHEMA_VERSION);
   });
 
-  it('a populated SyncState with one baseline, review, conflict, dismissal, and settings round-trips (regression example)', async () => {
+  it('a populated SyncState with one baseline, review, conflict, dismissal, settings, and sent version round-trips (regression example)', async () => {
     const store = makeInMemoryStore();
     const recording = {
       recording_id: 'rec-1',
@@ -307,6 +315,9 @@ describe('SyncState survives a save/load round-trip', () => {
         autoSync: true,
         connectionTest: 'pass',
         testedSettingsFingerprint: 'fp-1',
+      },
+      sentVersions: {
+        'proj-1': { 'rec-4': 'digest-sent-1' },
       },
     };
 
