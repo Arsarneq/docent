@@ -65,6 +65,7 @@ import { buildExport } from '../shared/lib/export-project.js';
 import { buildImportedProject } from '../shared/lib/import-project.js';
 import adapter, { commitWithCompleteness, stopWithCompleteness } from './adapter-tauri.js';
 import {
+  deleteProjectQuestionText,
   escapeHtml,
   renderProjectList as renderProjectListHtml,
   renderRecordingList as renderRecordingListHtml,
@@ -739,7 +740,7 @@ function openProject(project_id) {
 async function deleteProject(project_id, name) {
   // Every confirm() here is awaited: the dialog plugin replaces window.confirm
   // with an async one, whose Promise is truthy whatever the user answered.
-  if (!(await confirm(`Delete project "${name}"? This cannot be undone.`))) return;
+  if (!(await confirm(deleteProjectQuestionText(name)))) return;
   sessionState.projects = sessionState.projects.filter((p) => p.project_id !== project_id);
   await saveState();
   notifyDataEvent(); // project delete is a meaningful local data event

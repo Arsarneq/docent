@@ -17,7 +17,7 @@
  * list, as the pipeline's run does (pruneExceptionList in check-schema-guard.js).
  * Because it writes app/release versions, do
  * NOT run it on a content or docs branch — only when cutting a release. A
- * description-only schema edit does not need a manual bump; flag it and let it
+ * description- or title-only schema edit does not need a manual bump; flag it and let it
  * ride the next release bump. See update-version-table.js for the full list of
  * files written.
  *

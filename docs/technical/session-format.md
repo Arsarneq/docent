@@ -75,9 +75,9 @@ source layers and classifies the change, through
 three levels — that classifier is the complete statement of which change takes which level, and the
 kinds below name each level's:
 
-- **Patch** (x.x.1): documentation-only changes (description clarifications)
+- **Patch** (x.x.1): documentation-only changes (description and title clarifications)
 - **Minor** (x.1.0): new optional fields, new action types, new enum values on existing fields, pure type widenings (the old accepted type set is kept and extended — e.g. a string field additionally allowing null), and `additionalProperties` relaxations (a closed object opting to accept unknown keys)
-- **Major** (1.0.0): new required fields, removed or renamed fields, changed semantics, changed or narrowed types, removed enum values, added/removed/changed value constraints, and any change to a field's required status in either direction (a field no longer guaranteed present changes what a consumer may rely on)
+- **Major** (1.0.0): new required fields, removed or renamed fields, changed semantics, changed or narrowed types, removed enum values, added/removed/changed value constraints, a changed `$schema` or `$id`, and any change to a field's required status in either direction (a field no longer guaranteed present changes what a consumer may rely on)
 
 **SF-3.** `x-`-prefixed keys on schema definitions are **annotations** — machine-read
 contract markers, not validation keywords (validators ignore them; `x-value-derived` below
