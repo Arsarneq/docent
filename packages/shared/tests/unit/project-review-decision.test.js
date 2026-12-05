@@ -1,5 +1,5 @@
 /**
- * project-review-decision.test.js — Accepting or declining a review of a
+ * project-review-decision.test.js: accepting or declining a review of a
  * project's own name and metadata decides those fields alone (sync-protocol
  * SP-10, SP-18): every recording keeps its local version, its baseline entry,
  * its own review, conflict or dismissal and its kept versions, and a recording
