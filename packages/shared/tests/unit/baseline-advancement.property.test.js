@@ -1795,13 +1795,14 @@ describe('a review or conflict stored for a unit a pull finds equal on both side
     assert.equal(onServer.name, `proj-${ID}-n3`, 'the rename was sent');
   });
 
-  it('keeps a conflict holding a deletion made here once a project-level accept brings the recording back', async () => {
+  it("keeps a conflict holding a deletion made here, and the recording deleted, once its project's rename is accepted", async () => {
     start(projOf(ID, [v0, sib0], ''));
     onServer = projOf(ID, [v1, sib0], '-n2');
     const out = await cycle(projOf(ID, [sib0]));
     assert.deepEqual(out.result.conflicts, [RR], 'deleted here, changed there');
     const accepted = acceptReview(store.getState(), [out.local], ID);
     assert.equal(accepted.ok, true);
+    assert.equal(findRecording(accepted.projects[0], R), null, 'the recording stays deleted');
 
     await cycle(accepted.projects[0]);
 
@@ -1951,7 +1952,7 @@ describe('a review or conflict stored for a unit a pull finds equal on both side
     assert.equal(onServer.name, `proj-${ID}-there`, 'the server keeps its name');
   });
 
-  it('keeps a recording conflict holding the only copy of an edit after its project-level review is accepted', async () => {
+  it("keeps a recording conflict and its edit made here once its project's rename is accepted", async () => {
     const vA = recOf(R, 'r', [s(1), s(4)]);
     const vB = recOf(R, 'r', [s(1), s(5)]);
     start(projOf(ID, [v0, sib0]));
@@ -1961,6 +1962,11 @@ describe('a review or conflict stored for a unit a pull finds equal on both side
     assert.deepEqual(out.result.conflicts, [RR]);
     const accepted = acceptReview(store.getState(), [out.local], ID);
     assert.equal(accepted.ok, true);
+    assert.equal(
+      digestRecording(findRecording(accepted.projects[0], R)),
+      digestRecording(vA),
+      'the edit stays here',
+    );
 
     out = await cycle(accepted.projects[0]);
 
