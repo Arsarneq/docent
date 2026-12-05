@@ -448,6 +448,27 @@ function renderRedirectNotice(redirected, kind) {
 // ─── Workflow rendering ────────────────────────────────────────────────────────
 
 /**
+ * The body of the review view: the incoming version, or, for a review of a
+ * project's own name and metadata, the incoming name and what accepting it
+ * changes (sync-protocol SP-10). That review carries the whole pulled project,
+ * but accepting it adopts the name and metadata alone, so its recordings are
+ * not shown.
+ *
+ * @param {import('./sync-types.js').ReviewItem} item
+ * @returns {string} HTML string
+ */
+function renderReviewBody(item) {
+  if (item.recording_id != null || item.incoming == null) return renderUnitSummary(item.incoming);
+  return (
+    `<div class="sync-unit-summary sync-unit-summary--project">` +
+    `<p class="sync-unit-name">${escapeHtml(item.incoming.name ?? 'Untitled')}</p>` +
+    `<p class="sync-unit-meta">Accepting changes the project's name and metadata. ` +
+    `Each recording keeps its own review or conflict.</p>` +
+    `</div>`
+  );
+}
+
+/**
  * Render the accept/decline view for a Review-and-Accept item. Presents
  * the incoming change and the Accept / Decline controls; only the incoming
  * version is stored on a Review item, so only it is shown.
@@ -465,7 +486,7 @@ export function renderReviewWorkflow(item, redirected = false) {
     `<h3 class="sync-workflow-title">Review incoming change</h3>` +
     `<p class="sync-workflow-desc">An incoming change is ready for your review. ` +
     `Accept it to apply the change, or decline to keep your local version.</p>` +
-    `<div class="sync-workflow-body">${renderUnitSummary(item.incoming)}</div>` +
+    `<div class="sync-workflow-body">${renderReviewBody(item)}</div>` +
     `<div class="sync-workflow-actions">` +
     `<button type="button" class="btn btn--primary" data-action="${UI_ACTIONS.ACCEPT_REVIEW}"` +
     ` data-unit-ref="${ref}"${applied ? ' disabled' : ''}>Accept</button>` +

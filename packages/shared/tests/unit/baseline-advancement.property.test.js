@@ -61,7 +61,9 @@
  * review (`acceptReview`) or resolving the conflict (`resolveConflict`, keeping
  * or merging a version, or accepting the deletion) advances the baseline
  * PER-UNIT to the **resolved-against incoming version**: a recording's own
- * entry with its siblings' entries untouched, or the whole project baseline.
+ * entry with its siblings' entries untouched; for the project's own unit the
+ * agreement on its own fields alone when a review is accepted, every recording
+ * entry untouched, or the whole project baseline when a conflict is resolved.
  * For an accept that equals the adopted state, but for a resolution it is the
  * incoming version, NOT the state the user adopted. Adoption does so with NO
  * sync transport at all (no push/pull). Beside the property, the accepted
@@ -110,7 +112,7 @@ import {
   recordDismissedIncoming,
 } from '../../sync-store.js';
 import { advanceBaseline, getBaseline, getRecordingBaselineDigest } from '../../sync-baseline.js';
-import { digestProject, digestRecording } from '../../sync-digest.js';
+import { digestProject, digestProjectMetadata, digestRecording } from '../../sync-digest.js';
 import { stampFromSchema } from '../../lib/format-stamp.js';
 import { STUB_SCHEMA } from '../fixtures/stub-schema.js';
 
@@ -717,9 +719,9 @@ describe('Baseline advances only on confirmed agreement or adoption, never on pu
         const incomingProject = projOf(project_id, [localRecording, siblingRec], '-incoming');
 
         const state = createEmptySyncState();
+        const stale = [recOf(recording_id, 'stale', localSteps), siblingRec];
+        if (projectLevel) stale.push(recOf(staleOnly_id, 'stale-only', []));
         if (seedStaleBaseline) {
-          const stale = [recOf(recording_id, 'stale', localSteps), siblingRec];
-          if (projectLevel) stale.push(recOf(staleOnly_id, 'stale-only', []));
           advanceBaseline(state, project_id, projOf(project_id, stale, '-stale'), FIXED_NOW);
         }
 
@@ -736,7 +738,9 @@ describe('Baseline advances only on confirmed agreement or adoption, never on pu
         if (adopt === 'accept') {
           upsertReview(state, unitRef, incoming, FIXED_NOW);
           result = acceptReview(state, [localProject], unitRef, { now: FIXED_NOW });
-          adopted = incoming;
+          // A review of the project's own name and metadata adopts those
+          // fields alone, every recording kept as it is (SP-10).
+          adopted = projectLevel ? { ...localProject, name: incomingProject.name } : incoming;
         } else {
           // A deletion resolves a delete-vs-change conflict at either level:
           // the local side is null and the unit absent locally (the project
@@ -776,7 +780,13 @@ describe('Baseline advances only on confirmed agreement or adoption, never on pu
             'the baseline does not advance to the adopted state',
           );
         }
-        if (projectLevel) {
+        if (projectLevel && adopt === 'accept') {
+          assert.equal(
+            baseline.digest,
+            digestProject({ ...incomingProject, recordings: seedStaleBaseline ? stale : [] }),
+            'the agreement on the own fields alone advances, every recording entry as it was',
+          );
+        } else if (projectLevel) {
           assert.equal(
             baseline.digest,
             digestProject(incomingProject),
@@ -1568,7 +1578,7 @@ describe("a project's own name and metadata equal on both sides while a recordin
   async function dismissedThenEqual() {
     const seed = createEmptySyncState();
     advanceBaseline(seed, ID, projOf(ID, [r0, sib0]), FIXED_NOW);
-    recordDismissedIncoming(seed, ID, digestProject(declinedProject));
+    recordDismissedIncoming(seed, ID, digestProjectMetadata(declinedProject));
     store_ = makeStore(seed);
     await cycle(projOf(ID, [r0, sib0], '-renamed'), projOf(ID, [r0, sib1], '-renamed'));
   }
@@ -1577,7 +1587,7 @@ describe("a project's own name and metadata equal on both sides while a recordin
     await dismissedThenEqual();
 
     assert.equal(agreed().name, `proj-${ID}-renamed`);
-    assert.equal(store_.getState().dismissedIncoming[ID], digestProject(declinedProject));
+    assert.equal(store_.getState().dismissedIncoming[ID], digestProjectMetadata(declinedProject));
   });
 
   it('offer a later server rename of a project that has only a dismissal stored as a review', async () => {
