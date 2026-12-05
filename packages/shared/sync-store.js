@@ -380,6 +380,23 @@ export function clearItem(state, unitRef) {
 }
 
 /**
+ * Clear a unit's stored review or conflict and keep its dismissal. The sync
+ * cycle calls this when a pull finds the unit equal on both sides and the item
+ * retains no other version (sync-protocol SP-10). A dismissal is a decision
+ * already made, so a pull never clears it; {@link clearItem}, for a decision,
+ * clears it too.
+ *
+ * @param {import('./sync-types.js').SyncState} state - its `reviews` and
+ *   `conflicts` maps are mutated in place
+ * @param {import('./sync-types.js').UnitRef} unitRef
+ * @returns {void}
+ */
+export function clearPendingItem(state, unitRef) {
+  if (state.reviews) delete state.reviews[unitRef];
+  if (state.conflicts) delete state.conflicts[unitRef];
+}
+
+/**
  * The key under which a project's own name and metadata keep their sent
  * versions within the project's `sentVersions` entry. A recording id is a
  * UUIDv7, so no recording shares it.

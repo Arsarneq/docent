@@ -247,7 +247,9 @@ function makeClassification(
  *
  * What is returned, by case:
  *   - Whole-project converged (both present, full digests equal) ⇒ a single
- *     project-level `already-converged` (so the baseline is advanced/repaired). No sub-units are emitted.
+ *     project-level `already-converged` (so the baseline is advanced/repaired,
+ *     unit by unit where the orchestrator holds a stored item). No sub-units
+ *     are emitted.
  *   - A side is absent (deletion or brand-new project) ⇒ a single project-level
  *     classification from the decision table. No sub-units are
  *     emitted: a brand-new project carries its recordings with it and a deleted
@@ -266,7 +268,8 @@ function makeClassification(
  *     it was excluded; a recording equal on both sides whose baseline entry
  *     differs or is missing is `already-converged`, so the orchestrator can
  *     record the agreement on that recording alone (it leaves the unit as it
- *     was while a review or conflict is stored for it); a recording equal on both sides
+ *     was while a review or conflict retaining another version is stored for
+ *     it); a recording equal on both sides
  *     and to its baseline entry, and a recording that exists only locally with
  *     no baseline (local-new work), are omitted.
  *
@@ -337,7 +340,8 @@ export function classifyProject(local, incoming, baseline, lockedRecordingIds) {
   //     is `already-converged` only where the baseline holds an agreement on
   //     the project's own fields that differs, so the orchestrator can record
   //     the agreement on that unit alone, unless a review or conflict is stored
-  //     for it (sync-protocol SP-9, SP-10); a baseline
+  //     for it, which stays until the whole project is equal (sync-protocol
+  //     SP-9, SP-10); a baseline
   //     recorded through a recording's agreement alone holds none, and the
   //     project's own fields then agree only when the whole project does.
   const metaLocal = digestProjectMetadata(local);
@@ -371,8 +375,9 @@ export function classifyProject(local, incoming, baseline, lockedRecordingIds) {
     // the orchestrator records its exclusion. A recording equal on both sides
     // is `already-converged`, so the orchestrator can record the agreement on
     // it (sync-protocol SP-9, SP-10) whatever its siblings' outcomes are,
-    // unless a review or conflict is stored for it; one
-    // whose baseline entry already holds that agreement needs no action.
+    // unless a review or conflict retaining another version is stored for it;
+    // one whose baseline entry already holds that agreement is omitted, and
+    // the orchestrator reads only the stored items of such recordings.
     const isLocked = locked.has(recording_id);
     const kind = classifyUnit(dl, di, db, isLocked);
     if (kind === 'already-converged' && db === di) continue;

@@ -576,10 +576,12 @@ describe('Detection is idempotent across repeated cycles', () => {
   });
 
   it('preserves a pre-existing Conflict when a later cycle re-syncs without re-detecting it', async () => {
-    // A project that is now FULLY converged on both sides: the cycle advances its
-    // baseline (already-converged) but does NOT re-detect the recording, so a
-    // Conflict already recorded for it must be left untouched — clearing happens
-    // only via resolution, never silently during a sync cycle.
+    // A project that is now FULLY converged on both sides: the cycle records its
+    // agreement (already-converged) but does NOT re-detect the recording. A
+    // Conflict already recorded for it that retains versions other than the
+    // agreed one must be left untouched: a cycle clears only an item that
+    // retains no other version (sync-protocol SP-10), and resolution settles
+    // the rest.
     const PID = '018f0000-0000-7000-8000-000000000202';
     const REC_ID = '018f0000-0000-7000-8000-0000000000b1';
     const ref = `${PID}:${REC_ID}`;
