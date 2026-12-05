@@ -88,7 +88,21 @@ function copyTree({ entries, change = 'none' }) {
     const shared = readJson(dir, SHARED);
     const step = shared.$defs.step.properties;
     if (change === 'minor') step.prune_probe = { type: 'string' };
-    else {
+    else if (change === 'title') {
+      const key = Object.keys(step).find((k) => step[k].type === 'string');
+      step[key].title = 'Probe title';
+    } else if (change === 'nested-version') {
+      // released with the probe at version 1, then changed to 2
+      step.version_probe = { type: 'string', default: { version: 1 } };
+      writeJson(dir, SHARED, shared);
+      runScript(dir, ['scripts/build-schemas.js']);
+      step.version_probe.default.version = 2;
+    } else if (change === 'schema') {
+      shared.$schema = 'https://example.invalid/probe';
+    } else if (change === 'id') {
+      const delta = readJson(dir, DELTAS.extension);
+      writeJson(dir, DELTAS.extension, { ...delta, $id: `${delta.$id}-probe` });
+    } else {
       const key = Object.keys(step).find((k) => step[k].type === 'string');
       step[key].type = 'integer';
     }
@@ -145,4 +159,27 @@ describe('every release run empties the exception list', () => {
       );
     }
   });
+});
+
+describe('a release run leaves the guard green for a change the classifier once read as none', () => {
+  const guardExit = (dir) => {
+    try {
+      execFileSync(process.execPath, ['scripts/check-schema-guard.js'], {
+        cwd: dir,
+        stdio: 'pipe',
+      });
+      return { code: 0, out: '' };
+    } catch (error) {
+      return { code: error.status, out: `${error.stdout}${error.stderr}` };
+    }
+  };
+
+  for (const change of ['title', 'schema', 'id', 'nested-version']) {
+    it(`a changed ${change} under a plain whole-schema entry: after the release run the guard is green`, () => {
+      const dir = copyTree({ entries: [entry('extension'), entry('desktop-windows')], change });
+      runScript(dir, ['scripts/auto-version-schemas.js']);
+      const { code, out } = guardExit(dir);
+      assert.equal(code, 0, out);
+    });
+  }
 });
