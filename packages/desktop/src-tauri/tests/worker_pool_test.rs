@@ -11974,3 +11974,288 @@ fn a_look_ahead_at_a_gone_control_counts_under_gone() {
         "{lines:?}"
     );
 }
+
+// ---------------------------------------------------------------------------
+// The element the desktop found and the mode it used (drag, drop, select)
+// ---------------------------------------------------------------------------
+
+mod element_found {
+    use super::*;
+    use docent_desktop_lib::capture::{LocatorEntry, LocatorMatch};
+
+    /// A backend that answers each question with what the case gives it.
+    struct FoundBackend {
+        /// What each point query gives, in order; the last answer repeats.
+        at_point: Mutex<VecDeque<Option<ElementDescription>>>,
+        focused: Option<ElementDescription>,
+        selected: Option<(ElementDescription, String)>,
+    }
+
+    impl AccessibilityBackend for FoundBackend {
+        fn init(&mut self) -> Result<(), CaptureError> {
+            Ok(())
+        }
+        fn cleanup(&mut self) {}
+        fn element_at_point(&self, _x: i32, _y: i32) -> Option<ElementDescription> {
+            let mut answers = self.at_point.lock().unwrap();
+            if answers.len() > 1 {
+                answers.pop_front().flatten()
+            } else {
+                answers.front().cloned().flatten()
+            }
+        }
+        fn focused_element(&self) -> Option<ElementDescription> {
+            self.focused.clone()
+        }
+        fn window_title(&self, _window_handle: i64) -> String {
+            "Fruit Picker".to_string()
+        }
+        fn process_name(&self, _window_handle: i64) -> String {
+            "picker.exe".to_string()
+        }
+        fn read_file_dialog_path(&self, _window_handle: i64) -> Option<(String, String)> {
+            None
+        }
+        fn root_window_handle(&self, window_handle: i64) -> i64 {
+            window_handle
+        }
+        fn window_rect(
+            &self,
+            _window_handle: i64,
+        ) -> Option<docent_desktop_lib::capture::WindowRect> {
+            None
+        }
+        fn selected_item_name(&self, _window_handle: i64) -> Option<(ElementDescription, String)> {
+            self.selected.clone()
+        }
+    }
+
+    fn described(tag: &str, name: &str) -> ElementDescription {
+        ElementDescription {
+            tag: tag.to_string(),
+            name: Some(name.to_string()),
+            role: Some(tag.to_lowercase()),
+            selector: format!("Window:Fruit Picker > {tag}:{name}"),
+            framework_id: Some("Win32".to_string()),
+            language: Some("da-DK".to_string()),
+            position_in_set: Some(1),
+            size_of_set: Some(3),
+            locators: vec![LocatorEntry::AutomationId {
+                value: format!("{tag}1"),
+                stats: LocatorMatch {
+                    match_count: Some(1),
+                    match_index: Some(Some(0)),
+                },
+            }],
+            ..Default::default()
+        }
+    }
+
+    fn raw(event_type: RawEventType, sequence_id: u64) -> RawEvent {
+        RawEvent {
+            event_type,
+            sequence_id,
+            timestamp: 1000 + sequence_id,
+            screen_x: 140,
+            screen_y: 260,
+            window_handle: 4242,
+            process_id: 7,
+            key_code: 0,
+            modifiers: (false, false, false, false),
+            ctrl_alt_read: None,
+            scroll_delta: 0.0,
+            callback_params: [0; 4],
+            key_value: 0,
+            keyboard_layout: 0,
+            keyboard_thread: 0,
+            caps_lock: false,
+            pre_captured_element: None,
+            focus_epoch: 0,
+            held: Vec::new(),
+            window_title: None,
+        }
+    }
+
+    /// Runs a drag that begins on `from` and is dropped on `to`, and gives
+    /// the two actions.
+    fn drag_and_drop(
+        from: Option<ElementDescription>,
+        to: Option<ElementDescription>,
+    ) -> (ActionEvent, ActionEvent) {
+        let harness = WorkerTestHarness::new(FoundBackend {
+            at_point: Mutex::new(VecDeque::from([from, to])),
+            focused: None,
+            selected: None,
+        });
+        harness.send_event(raw(
+            RawEventType::DragStart {
+                source_coords: (140, 260),
+            },
+            1,
+        ));
+        harness.send_event(raw(
+            RawEventType::Drop {
+                source_coords: (140, 260),
+            },
+            2,
+        ));
+        thread::sleep(Duration::from_millis(200));
+        let events = harness.shutdown();
+        let start = events
+            .iter()
+            .find(|e| matches!(e.payload, ActionPayload::DragStart { .. }))
+            .expect("a drag_start")
+            .clone();
+        let drop = events
+            .iter()
+            .find(|e| matches!(e.payload, ActionPayload::Drop { .. }))
+            .expect("a drop")
+            .clone();
+        (start, drop)
+    }
+
+    fn select_with(
+        focused: Option<ElementDescription>,
+        selected: Option<(ElementDescription, String)>,
+    ) -> (ElementDescription, String, CaptureMode) {
+        let harness = WorkerTestHarness::new(FoundBackend {
+            at_point: Mutex::new(VecDeque::from([None])),
+            focused,
+            selected,
+        });
+        harness.send_event(raw(RawEventType::Selection, 1));
+        thread::sleep(Duration::from_millis(200));
+        let events = harness.shutdown();
+        let select = events
+            .iter()
+            .find(|e| matches!(e.payload, ActionPayload::Select { .. }))
+            .expect("a select");
+        match &select.payload {
+            ActionPayload::Select { element, value } => {
+                (element.clone(), value.clone(), select.capture_mode.clone())
+            }
+            _ => unreachable!(),
+        }
+    }
+
+    fn element_of(event: &ActionEvent) -> &ElementDescription {
+        match &event.payload {
+            ActionPayload::DragStart { element, .. } | ActionPayload::Drop { element, .. } => {
+                element
+            }
+            _ => panic!("not a drag action"),
+        }
+    }
+
+    // Regression: a drag or drop with no control at its point was written under
+    // capture_mode accessibility, which the desktop capture document (DCP-3)
+    // keeps for a resolved control; a click in the same place is coordinate.
+    #[test]
+    fn regression_noissue_drag_and_drop_with_nothing_at_the_point_are_coordinate_mode() {
+        let (start, drop) = drag_and_drop(None, None);
+        for action in [&start, &drop] {
+            assert_eq!(action.capture_mode, CaptureMode::Coordinate);
+            let element = element_of(action);
+            assert_eq!(element.selector, "coord:140,260");
+            assert_eq!(element.described_after_ms, None);
+        }
+    }
+
+    // Regression: a drop over a window or a generic pane was written under
+    // capture_mode accessibility with the pane's locators, where a click there
+    // is coordinate mode without them (DCP-3). The dragged item keeps the
+    // description its drag_start wrote.
+    #[test]
+    fn regression_noissue_a_drop_over_a_pane_is_coordinate_mode() {
+        let (start, drop) = drag_and_drop(
+            Some(described("ListItem", "Apple")),
+            Some(described("Pane", "Canvas")),
+        );
+        assert_eq!(start.capture_mode, CaptureMode::Accessibility);
+        assert_eq!(drop.capture_mode, CaptureMode::Coordinate);
+        let element = element_of(&drop);
+        assert_eq!(element.tag, "Pane");
+        assert!(element.locators.is_empty());
+        assert_eq!(element.position_in_set, None);
+        assert_eq!(element.framework_id, None);
+        assert_eq!(element.language, None);
+        assert_eq!(element.described_after_ms, None);
+        match &drop.payload {
+            ActionPayload::Drop {
+                source_element: Some(source),
+                ..
+            } => {
+                assert_eq!(source.tag, "ListItem");
+                assert_eq!(source.locators.len(), 1);
+                assert!(source.described_after_ms.is_some());
+            }
+            _ => panic!("the drop names the dragged item"),
+        }
+    }
+
+    /// A drag_start has no point in the format: one begun on a pane keeps
+    /// the pane's locators under accessibility mode (a departure the session
+    /// format's `drag_start` row states), so the recording still says where.
+    #[test]
+    fn a_drag_begun_on_a_pane_keeps_its_locators() {
+        let (start, _) = drag_and_drop(Some(described("Pane", "Canvas")), None);
+        assert_eq!(start.capture_mode, CaptureMode::Accessibility);
+        assert_eq!(element_of(&start).locators.len(), 1);
+    }
+
+    /// A drag between resolved controls stays in accessibility mode with
+    /// their locators.
+    #[test]
+    fn a_drag_and_drop_between_controls_are_accessibility_mode() {
+        let (start, drop) = drag_and_drop(
+            Some(described("ListItem", "Apple")),
+            Some(described("List", "Basket")),
+        );
+        for action in [&start, &drop] {
+            assert_eq!(action.capture_mode, CaptureMode::Accessibility);
+            assert_eq!(element_of(action).locators.len(), 1);
+        }
+    }
+
+    // Regression: a select whose control could not be described wrote an
+    // invented element (tag ListItem, role listitem), facts nobody observed.
+    // It now writes the stand-in a key with no element writes, a departure
+    // that docent#713 tracks for the key.
+    #[test]
+    fn regression_noissue_select_with_no_control_writes_the_unknown_stand_in() {
+        let (element, value, _) = select_with(None, None);
+        assert_eq!(element.tag, "Unknown");
+        assert_eq!(element.role, None);
+        assert_eq!(element.selector, "");
+        assert_eq!(element.name.as_deref(), Some("Fruit Picker"));
+        assert!(element.locators.is_empty());
+        assert_eq!(value, "");
+    }
+
+    // Regression: a select in a list wrote the selected item as its element;
+    // the select's element is the control, its value the item, as on the
+    // extension (core CP-19).
+    #[test]
+    fn regression_noissue_select_element_is_the_list_and_value_its_item() {
+        let (element, value, mode) = select_with(
+            Some(described("List", "Fruit")),
+            Some((described("ListItem", "Banana"), "Banana".to_string())),
+        );
+        assert_eq!(element.tag, "List");
+        assert_eq!(element.name.as_deref(), Some("Fruit"));
+        assert_eq!(value, "Banana");
+        assert_eq!(mode, CaptureMode::Accessibility);
+    }
+
+    /// With the control undescribed, an item still read gives the value, and
+    /// the element is the stand-in, not the item.
+    #[test]
+    fn a_select_with_no_control_but_an_item_writes_the_stand_in_and_the_item() {
+        let (element, value, _) = select_with(
+            None,
+            Some((described("ListItem", "Banana"), "Banana".to_string())),
+        );
+        assert_eq!(element.tag, "Unknown");
+        assert_eq!(value, "Banana");
+    }
+}

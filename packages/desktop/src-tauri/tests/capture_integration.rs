@@ -324,6 +324,7 @@ fn assert_captured_element_locators_well_formed(events: &[ActionEvent]) {
         }
     }
 
+    let mut drag_start_mode: Option<CaptureMode> = None;
     for e in events {
         match &e.payload {
             ActionPayload::Click { element, .. }
@@ -331,16 +332,24 @@ fn assert_captured_element_locators_well_formed(events: &[ActionEvent]) {
             | ActionPayload::Type { element, .. }
             | ActionPayload::Select { element, .. }
             | ActionPayload::Key { element, .. }
-            | ActionPayload::Focus { element }
-            | ActionPayload::DragStart { element, .. } => check_element(element, &e.capture_mode),
+            | ActionPayload::Focus { element } => check_element(element, &e.capture_mode),
+            ActionPayload::DragStart { element, .. } => {
+                check_element(element, &e.capture_mode);
+                drag_start_mode = Some(e.capture_mode.clone());
+            }
             ActionPayload::Drop {
                 element,
                 source_element,
                 ..
             } => {
                 check_element(element, &e.capture_mode);
+                // The dragged item keeps the mode its `drag_start` wrote
+                // it under, whatever the drop point gave the drop.
                 if let Some(src) = source_element {
-                    check_element(src, &e.capture_mode);
+                    let source_mode = drag_start_mode
+                        .take()
+                        .expect("a drop naming its source follows its drag_start");
+                    check_element(src, &source_mode);
                 }
             }
             _ => {}

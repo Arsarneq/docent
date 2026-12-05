@@ -300,3 +300,170 @@ fn round_trip_preserves_valid_json() {
     let parsed: serde_json::Value = serde_json::from_str(&loaded).unwrap();
     assert_eq!(parsed, state);
 }
+
+// ── a failed key-store read keeps the configured keys (DSH-2) ──────────────
+//
+// These use an enabled in-memory store whose reads can be made to fail, so the
+// strip/inject path runs on every platform without the machine's credential
+// manager.
+
+use docent_desktop_lib::secret_store::SecretStore;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+
+#[derive(Default)]
+struct FlakyStore {
+    map: Mutex<HashMap<String, String>>,
+    reads_fail: AtomicBool,
+}
+
+impl FlakyStore {
+    fn holding(api: &str, sync: &str) -> Self {
+        let s = FlakyStore::default();
+        s.set("apiKey", api).unwrap();
+        s.set("syncApiKey", sync).unwrap();
+        s
+    }
+    fn fail_reads(&self, fail: bool) {
+        self.reads_fail.store(fail, Ordering::SeqCst);
+    }
+    fn held(&self, name: &str) -> Option<String> {
+        self.map.lock().unwrap().get(name).cloned()
+    }
+}
+
+impl SecretStore for FlakyStore {
+    fn set(&self, name: &str, value: &str) -> Result<(), String> {
+        self.map.lock().unwrap().insert(name.into(), value.into());
+        Ok(())
+    }
+    fn get(&self, name: &str) -> Result<Option<String>, String> {
+        if self.reads_fail.load(Ordering::SeqCst) {
+            return Err("the credential store is locked".into());
+        }
+        Ok(self.map.lock().unwrap().get(name).cloned())
+    }
+    fn delete(&self, name: &str) -> Result<(), String> {
+        self.map.lock().unwrap().remove(name);
+        Ok(())
+    }
+}
+
+/// What the panel saves after a load that carried no keys: `persistence.js`
+/// defaults an absent key to null and writes the whole settings object back.
+fn panel_save_after(loaded: &str) -> String {
+    let mut state: serde_json::Value = serde_json::from_str(loaded).unwrap();
+    let settings = state
+        .as_object_mut()
+        .unwrap()
+        .entry("settings")
+        .or_insert_with(|| serde_json::json!({}))
+        .as_object_mut()
+        .unwrap();
+    for key in ["apiKey", "syncApiKey"] {
+        let held = settings.get(key).cloned();
+        settings.insert(key.into(), held.unwrap_or(serde_json::Value::Null));
+    }
+    serde_json::to_string(&state).unwrap()
+}
+
+#[test]
+#[serial]
+fn regression_keys_survive_a_save_after_a_failed_key_store_read_on_load() {
+    let _tmp = with_temp_appdata("keys-read-fails");
+    let keys = FlakyStore::holding("k1", "k2");
+    let g = guard();
+    save_state_impl(
+        r#"{"settings":{"endpointUrl":"https://api.test","apiKey":"k1","syncApiKey":"k2"}}"#.into(),
+        &keys,
+        &g,
+    )
+    .unwrap();
+
+    // A fresh run whose first read of the key store fails.
+    let g = guard();
+    keys.fail_reads(true);
+    let loaded = load_state_impl(&keys, &g).unwrap();
+    keys.fail_reads(false);
+    save_state_impl(panel_save_after(&loaded), &keys, &g).unwrap();
+
+    assert_eq!(keys.held("apiKey").as_deref(), Some("k1"));
+    assert_eq!(keys.held("syncApiKey").as_deref(), Some("k2"));
+}
+
+#[test]
+#[serial]
+fn regression_keys_survive_a_save_after_a_failed_read_when_the_file_was_set_aside() {
+    let _tmp = with_temp_appdata("keys-read-fails-set-aside");
+    let keys = FlakyStore::holding("k1", "k2");
+    write_session_file(b"not json");
+
+    let g = guard();
+    keys.fail_reads(true);
+    let loaded = match load_state_impl(&keys, &g) {
+        Err(LoadError::SetAside { state, .. }) => state,
+        other => panic!("expected a set-aside, got {other:?}"),
+    };
+    keys.fail_reads(false);
+    save_state_impl(panel_save_after(&loaded), &keys, &g).unwrap();
+
+    assert_eq!(keys.held("apiKey").as_deref(), Some("k1"));
+    assert_eq!(keys.held("syncApiKey").as_deref(), Some("k2"));
+}
+
+#[test]
+#[serial]
+fn a_key_typed_after_a_failed_read_is_still_stored() {
+    let _tmp = with_temp_appdata("keys-read-fails-new-key");
+    let keys = FlakyStore::holding("k1", "k2");
+    write_session_file(br#"{"settings":{"endpointUrl":"https://api.test"}}"#);
+
+    let g = guard();
+    keys.fail_reads(true);
+    let loaded = load_state_impl(&keys, &g).unwrap();
+    keys.fail_reads(false);
+    let mut state: serde_json::Value = serde_json::from_str(&panel_save_after(&loaded)).unwrap();
+    state["settings"]["apiKey"] = serde_json::json!("k3");
+    save_state_impl(state.to_string(), &keys, &g).unwrap();
+
+    assert_eq!(keys.held("apiKey").as_deref(), Some("k3"));
+    assert_eq!(keys.held("syncApiKey").as_deref(), Some("k2"));
+}
+
+#[test]
+#[serial]
+fn clearing_a_key_still_clears_it_after_a_successful_read() {
+    let _tmp = with_temp_appdata("keys-clear-after-good-read");
+    let keys = FlakyStore::holding("k1", "k2");
+    write_session_file(br#"{"settings":{"endpointUrl":"https://api.test"}}"#);
+
+    let g = guard();
+    let loaded = load_state_impl(&keys, &g).unwrap();
+    let mut state: serde_json::Value = serde_json::from_str(&loaded).unwrap();
+    state["settings"]["apiKey"] = serde_json::Value::Null;
+    save_state_impl(state.to_string(), &keys, &g).unwrap();
+
+    assert_eq!(keys.held("apiKey"), None);
+    assert_eq!(keys.held("syncApiKey").as_deref(), Some("k2"));
+}
+
+#[test]
+#[serial]
+fn a_key_clears_once_a_later_load_reads_the_store_again() {
+    let _tmp = with_temp_appdata("keys-store-recovers");
+    let keys = FlakyStore::holding("k1", "k2");
+    write_session_file(br#"{"settings":{"endpointUrl":"https://api.test"}}"#);
+
+    let g = guard();
+    keys.fail_reads(true);
+    load_state_impl(&keys, &g).unwrap();
+    keys.fail_reads(false);
+    let loaded = load_state_impl(&keys, &g).unwrap();
+    let mut state: serde_json::Value = serde_json::from_str(&loaded).unwrap();
+    state["settings"]["apiKey"] = serde_json::Value::Null;
+    save_state_impl(state.to_string(), &keys, &g).unwrap();
+
+    assert_eq!(keys.held("apiKey"), None);
+    assert_eq!(keys.held("syncApiKey").as_deref(), Some("k2"));
+}
