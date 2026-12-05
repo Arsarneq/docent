@@ -1800,6 +1800,53 @@ describe('a review or conflict stored for a unit a pull finds equal on both side
     assert.equal(item.local, null, 'it holds the deletion made here');
   });
 
+  it('clears a conflict holding a deletion made here of a recording with no entry once it is gone from both sides', async () => {
+    const OTHER = '018f0000-0000-7000-8000-000000000971';
+    start(projOf(ID, [sib0]), (seed) => {
+      upsertReview(seed, ID, projOf(ID, [sib0], '-offered'), FIXED_NOW);
+      upsertConflict(seed, `${OTHER}:${R}`, null, v1, FIXED_NOW);
+    });
+    // R is new here and sent: this client keeps the version it sent, and R
+    // has no entry.
+    await cycle(projOf(ID, [v0, sib0]));
+    assert.ok(store.getState().sentVersions?.[ID], 'a version of R is kept');
+    // R is deleted here while another device changes it: a delete-vs-change
+    // conflict holding the deletion made here.
+    onServer = projOf(ID, [v1, sib0]);
+    const out = await cycle(projOf(ID, [sib0]));
+    assert.deepEqual(out.result.conflicts, [RR]);
+    assert.equal(getItem(store.getState(), RR).local, null);
+    assert.equal(entry(R), null, 'R has no entry');
+    // R is then gone from the server too, and R2 differs.
+    onServer = projOf(ID, [sib1]);
+
+    await cycle(projOf(ID, [sib0]));
+
+    assert.equal(getItem(store.getState(), RR), null, 'the conflict is cleared');
+    assert.ok(getItem(store.getState(), ID), "the project's own review stays");
+    assert.ok(getItem(store.getState(), `${OTHER}:${R}`), "another project's conflict stays");
+  });
+
+  it('keeps a conflict holding a version made here of a recording with no entry once it is gone from both sides', async () => {
+    start(projOf(ID, [sib0]));
+    // R is new on both sides with different content: a conflict with no entry.
+    onServer = projOf(ID, [v1, sib0]);
+    const out = await cycle(projOf(ID, [vX, sib0]));
+    assert.deepEqual(out.result.conflicts, [RR]);
+    // R is then gone from both sides, and R2 differs.
+    onServer = projOf(ID, [sib1]);
+
+    await cycle(projOf(ID, [sib0]));
+
+    const item = getItem(store.getState(), RR);
+    assert.ok(item, 'the conflict stays');
+    assert.equal(
+      digestRecording(item.local),
+      digestRecording(vX),
+      'it holds the version made here',
+    );
+  });
+
   it('settles the item of a recording gone from both sides as an equal pull does', async () => {
     const cases = [
       [

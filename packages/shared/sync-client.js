@@ -1112,10 +1112,11 @@ function recordEqualProject(state, project_id, incoming, storedRefs, locked) {
 }
 
 /**
- * Settle the stored items of recordings a pull finds equal on both sides and
- * equal to their entries, in a project that differs elsewhere: the detector
- * omits those recordings, so their items are read here (sync-protocol SP-10).
- * Only units with an item stored before this cycle are read.
+ * Settle the stored items of recordings the detector omits in a project that
+ * differs elsewhere (sync-protocol SP-10): one equal on both sides and to its
+ * entry, settled against that version, and one gone from both sides with no
+ * entry, settled against none. Only the project's recordings with an item
+ * stored before this cycle are read; the project's own unit is not.
  *
  * @param {import('./sync-types.js').SyncState} state - mutated in place
  * @param {object} local
@@ -1126,15 +1127,22 @@ function recordEqualProject(state, project_id, incoming, storedRefs, locked) {
  */
 function settleOmittedEqualRecordings(state, local, incoming, storedRefs, classified) {
   // The detector omits a recording present on both sides only when it is
-  // equal on both sides and to its entry, and it classifies every locked one
-  // (classifyProject), so such a recording here is equal and not locked.
+  // equal on both sides and to its entry, and one absent from both only when
+  // it has no entry; it classifies every locked one (classifyProject). So such
+  // a recording here is equal, or gone from both, and not locked. A recording
+  // present on one side alone with no entry is local-new work: left alone.
   for (const unitRef of storedRefs) {
     if (classified.has(unitRef)) continue;
     const rid = getItem(state, unitRef)?.recording_id;
     if (rid == null) continue;
     const incomingRecording = findRecordingById(incoming, rid);
-    if (!incomingRecording || !findRecordingById(local, rid)) continue;
-    settleEqualUnit(state, unitRef, digestRecording(incomingRecording));
+    const here = findRecordingById(local, rid) != null;
+    if (incomingRecording && here) {
+      settleEqualUnit(state, unitRef, digestRecording(incomingRecording));
+    } else if (!incomingRecording && !here) {
+      // Gone from both sides with no entry, so never classified.
+      settleEqualUnit(state, unitRef, null);
+    }
   }
 }
 
