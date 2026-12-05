@@ -1057,8 +1057,8 @@ function baselineUnitCopy(baseline, recording_id) {
  * baseline) that this client sent a version of, read against the versions it
  * kept:
  *   - one the classifier reads as diverged is here: a pulled version equal to
- *     a kept one means only this side moved since, so it is local work, unless
- *     its conflict is stored;
+ *     a kept one means the server holds a version this client sent, so it is
+ *     local work, unless its conflict is stored;
  *   - a recording the classifier reads as brand-new is absent here, so it was
  *     deleted here: a pulled version equal to a kept one is a deletion still
  *     to propagate, unless its conflict is stored; any other is a

@@ -4,9 +4,10 @@
  *
  * A push records no agreement (SP-10), so a recording new here has no baseline
  * entry until a pull confirms it. The client keeps the versions it sends of such
- * a recording, and a pulled version equal to one of them means only this side
- * moved since: the recording is local work and is pushed (SP-10). A pulled
- * version this client did not send stays a conflict.
+ * a recording, and a pulled version equal to one of them means the server holds
+ * a version this client sent: the recording is local work and is pushed
+ * (SP-10), also when another device put that version back. A pulled version
+ * this client did not send stays a conflict.
  *
  * The server here keeps what is pushed, unless a case makes one push fail.
  *
@@ -241,6 +242,21 @@ describe('a recording new here, edited before a pull confirmed its push', () => 
     const third = await cycle(editNew(second.projects, renamed('Third version')), store);
     assert.deepEqual(third.result.conflicts, [], 'no conflict with its own second version');
     assert.equal(newOnServer().name, 'Third version', 'the latest edit reaches the server');
+  });
+
+  it('is pushed when another device put back a version this client sent', async () => {
+    installAgreedServer();
+    const store = agreedStore();
+    const first = await cycle(withNewRecording(), store);
+    const sentFirst = structuredClone(kept.get(PROJECT_ID));
+    const second = await cycle(editNew(first.projects, renamed('Second version')), store);
+    assert.equal(newOnServer().name, 'Second version');
+
+    // Another device puts back the first version this client sent.
+    kept.set(PROJECT_ID, sentFirst);
+    const third = await cycle(editNew(second.projects, renamed('Third version')), store);
+    assert.deepEqual(third.result.conflicts, [], "read as this side's change");
+    assert.equal(newOnServer().name, 'Third version', 'the edit reaches the server');
   });
 
   it('keeps at most the version the server holds and the newest one sent', async () => {
