@@ -82,6 +82,7 @@ use super::pre_capture::{
     pre_capture_click, Built, PreCapture, Readiness, SessionPreCapture, PROCESS_DESCRIBERS,
 };
 use super::scroll::KeyAttribution;
+use super::selection_input::SelectionInput;
 use super::timing;
 use super::timing_lines::Timings;
 use super::waiting_accents::NoList;
@@ -581,14 +582,15 @@ thread_local! {
 
     /// Timestamp of the most recent left click — stamped at WM_LBUTTONDOWN (a
     /// selection can fire between down and up) and again when WM_LBUTTONUP
-    /// classifies a click. Focus and selection WinEvents within
-    /// `timing::CLICK_REDUNDANCY_MS` of it are suppressed as redundant (DCP-7).
+    /// classifies a click. Focus WinEvents within `timing::CLICK_REDUNDANCY_MS`
+    /// of it are suppressed as redundant; a selection within it is the click's
+    /// (DCP-7).
     static INPUT_LAST_CLICK_TIMESTAMP: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 
     /// Selections made while the left button was down, held until its
     /// release has dispatched the click or drag they follow (DCP-7).
-    static INPUT_SELECTIONS_BEHIND_PRESS: std::cell::RefCell<Vec<RawEvent>> =
-        const { std::cell::RefCell::new(Vec::new()) };
+    static INPUT_SELECTIONS_BEHIND_PRESS: std::cell::RefCell<super::selection_input::HeldSelections> =
+        const { std::cell::RefCell::new(super::selection_input::HeldSelections::new()) };
 }
 
 /// Record a low-level input event (a left, right or middle button press, the
@@ -1525,7 +1527,7 @@ fn input_thread_main(
     INPUT_CONTEXTS.with(|c| *c.borrow_mut() = Default::default());
     CONTEXTS_INTRODUCED_AT.clear();
     INPUT_MOUSE_DOWN_POS.with(|p| p.set(None));
-    INPUT_SELECTIONS_BEHIND_PRESS.with(|held| held.borrow_mut().clear());
+    INPUT_SELECTIONS_BEHIND_PRESS.with(|held| held.borrow_mut().forget());
     INPUT_OPENED_WINDOWS.with(|s| s.borrow_mut().clear());
     INPUT_PID_CACHE.with(|c| c.borrow_mut().clear());
     end_click_pre_capture();
@@ -2442,22 +2444,24 @@ unsafe fn input_win_event_handle(
                 }
             }
 
-            // The input the choice was made by: the click it followed (its
-            // press or its release, DCP-7), else the key, where the last input
-            // was a key. The worker writes one `select` per control and input.
-            let mouse_down = INPUT_MOUSE_DOWN_POS.with(|p| p.get().is_some());
-            let last_click = INPUT_LAST_CLICK_TIMESTAMP.with(|t| t.get());
-            let after_click = mouse_down || timing::is_click_redundant(timestamp, last_click);
-            let key_number = if after_click {
-                0
-            } else {
-                let last_key = INPUT_LAST_KEYBOARD_TIMESTAMP.with(|t| t.get());
-                let last_input = INPUT_LAST_INPUT_TIMESTAMP.with(|t| t.get());
-                if last_key != 0 && last_key == last_input {
-                    KEYS_DISPATCHED.latest(INPUT_LAST_KEYBOARD_WINDOW.with(|w| w.get()))
-                } else {
-                    0
-                }
+            // The input the choice was made by, which the worker writes one
+            // `select` per control for (DCP-7).
+            let input = super::selection_input::selection_input(
+                timestamp,
+                INPUT_MOUSE_DOWN_POS.with(|p| p.get().is_some()),
+                INPUT_LAST_CLICK_TIMESTAMP.with(|t| t.get()),
+                INPUT_LAST_KEYBOARD_TIMESTAMP.with(|t| t.get()),
+                INPUT_LAST_INPUT_TIMESTAMP.with(|t| t.get()),
+            );
+            let (key_number, click) = match input {
+                SelectionInput::Key => (
+                    KEYS_DISPATCHED.latest(INPUT_LAST_KEYBOARD_WINDOW.with(|w| w.get())),
+                    0,
+                ),
+                SelectionInput::Click(at) => (0, at.max(1)),
+                // Stamped with the release's click when it is released.
+                SelectionInput::HeldBehindPress => (0, 1),
+                SelectionInput::Other => (0, 0),
             };
             let selection = RawEvent {
                 event_type: RawEventType::Selection,
@@ -2475,7 +2479,7 @@ unsafe fn input_win_event_handle(
                     id_object as i64,
                     id_child as i64,
                     key_number,
-                    if after_click { last_click.max(1) } else { 0 },
+                    click,
                 ),
                 key_value: 0,
                 keyboard_layout: 0,
@@ -2488,8 +2492,8 @@ unsafe fn input_win_event_handle(
             };
             // A selection made while the button is down follows the click
             // that the release dispatches (DCP-7): it waits for it.
-            if mouse_down {
-                INPUT_SELECTIONS_BEHIND_PRESS.with(|held| held.borrow_mut().push(selection));
+            if input == SelectionInput::HeldBehindPress {
+                INPUT_SELECTIONS_BEHIND_PRESS.with(|held| held.borrow_mut().hold(selection));
                 return;
             }
             input_dispatch_raw_event(selection);
@@ -2795,10 +2799,9 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
 
                     // The selections the press made follow what the release
                     // dispatched, at its time and as part of its click.
-                    let held = INPUT_SELECTIONS_BEHIND_PRESS.with(|held| held.take());
-                    for mut selection in held {
-                        selection.timestamp = timestamp;
-                        selection.callback_params[3] = timestamp.max(1) as i64;
+                    let held = INPUT_SELECTIONS_BEHIND_PRESS
+                        .with(|held| held.borrow_mut().release(timestamp));
+                    for selection in held {
                         input_dispatch_raw_event(selection);
                     }
                     INPUT_MOUSE_DOWN_POS.with(|p| p.set(None));
@@ -2899,8 +2902,9 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
             }
         } else if msg == WM_LBUTTONUP as u32 {
             // Excluded PID — clear drag state, and pair no double-click across
-            // the excluded window.
+            // the excluded window. The press's selections follow no click.
             INPUT_MOUSE_DOWN_POS.with(|p| p.set(None));
+            INPUT_SELECTIONS_BEHIND_PRESS.with(|held| held.borrow_mut().forget());
             INPUT_LEFT_PRESS.with(|p| p.set(None));
             double_click_break_pair();
         }
@@ -5277,13 +5281,15 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
 /// `UIA_ListControlTypeId` (`UIAutomationClient.h`).
 const UIA_LIST_CONTROL_TYPE: i32 = 50008;
 
-/// How many ancestors are walked to tell whether the focus is inside a
-/// control: a combo box's edit field sits one level down, a list item one.
-const SELECTION_FOCUS_DEPTH: usize = 4;
+/// How far up the tree a walk from an element to its control or its window
+/// goes at most: a bound against a provider whose parents never end, deeper
+/// than any control's items nest.
+const SELECTION_WALK_LIMIT: usize = 64;
 
-/// The control a selection in `element` is made in: a list, tree or data
-/// grid itself, the one an item belongs to, and the combo box where the list
-/// (or the focused edit field) is part of one; `None` for anything else.
+/// The control a selection in `element` is made in: the nearest list, combo
+/// box, tree or data grid at or above it within its window, and the combo
+/// box where that is a list belonging to one; `None` when there is none
+/// below the window.
 unsafe fn selection_container_of(
     walker: &IUIAutomationTreeWalker,
     element: &IUIAutomationElement,
@@ -5291,23 +5297,24 @@ unsafe fn selection_container_of(
     let tag_of = |e: &IUIAutomationElement| {
         control_type_name(get_i32_property(e, UIA_ControlTypePropertyId))
     };
-    let parent_of = |e: &IUIAutomationElement| walker.GetParentElement(e).ok();
     let mut current = element.clone();
-    if matches!(tag_of(&current), "ListItem" | "TreeItem" | "DataItem") {
-        current = parent_of(&current)?;
+    for _ in 0..SELECTION_WALK_LIMIT {
+        match tag_of(&current) {
+            "List" => {
+                return match walker.GetParentElement(&current).ok() {
+                    Some(parent) if tag_of(&parent) == "ComboBox" => Some(parent),
+                    _ => Some(current),
+                }
+            }
+            "ComboBox" | "Tree" | "DataGrid" => return Some(current),
+            "Window" => return None,
+            _ => current = walker.GetParentElement(&current).ok()?,
+        }
     }
-    match tag_of(&current) {
-        "List" | "Edit" => match parent_of(&current) {
-            Some(parent) if tag_of(&parent) == "ComboBox" => Some(parent),
-            _ if tag_of(&current) == "List" => Some(current),
-            _ => None,
-        },
-        "ComboBox" | "Tree" | "DataGrid" => Some(current),
-        _ => None,
-    }
+    None
 }
 
-/// Whether `element` is `control` or lies within a few levels of it.
+/// Whether `element` is `control` or lies anywhere under it.
 unsafe fn is_or_is_within(
     uia: &IUIAutomation,
     walker: &IUIAutomationTreeWalker,
@@ -5315,7 +5322,7 @@ unsafe fn is_or_is_within(
     control: &IUIAutomationElement,
 ) -> bool {
     let mut current = element.clone();
-    for _ in 0..=SELECTION_FOCUS_DEPTH {
+    for _ in 0..SELECTION_WALK_LIMIT {
         if uia
             .CompareElements(&current, control)
             .map(|same| same.as_bool())

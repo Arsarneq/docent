@@ -184,20 +184,18 @@ dispatched only when correlated with a preceding low-level input event.
 | `EVENT_OBJECT_CREATE`      | Any low-level input | A real, visible top-level window with no parent (no `WS_CHILD` style; `GetParent` returns nothing — for a popup window that is its owner); within `WINDOW_LIFECYCLE_CORRELATION_MS`                                                                                |
 | `EVENT_OBJECT_DESTROY`     | Any low-level input | A titled, unowned top-level window whose open was dispatched and whose root is not the foreground window; within `WINDOW_LIFECYCLE_CORRELATION_MS`                                                                                                                 |
 | `EVENT_OBJECT_VALUECHANGE` | Keyboard input only | Same root window as keyboard                                                                                                                                                                                                                                       |
-| `EVENT_OBJECT_SELECTION`   | Any low-level input | Same root window as the input; one made while the left button is held waits for the release and follows the click or drag it dispatches; one behind a click is written only for a list, combo box, tree or data grid the focus is in (session format, `select`)    |
+| `EVENT_OBJECT_SELECTION`   | Any low-level input | Same root window as the input; one a press made is written after that press's `click` or drag pair, and behind a click only in a list or combo box the focus is in (session format, `select`)                                                                      |
 
-Both click gates treat a focus event as an effect of the left press, which the
-press's own action records (a `click`, or the `drag_start`/`drop` pair DCP-10
-states) when the scope filters keep its release. A selection behind the press is
-its effect too, and is written beside the click only where the press chose an
-item in a list, combo box, tree or data grid, as a mouse choice is written on
-the extension (session format, `select`). The held-button gate runs from a left
-button-down that the scope filters keep to that button's release, whatever the
-time between them, so a press held past `CLICK_REDUNDANCY_MS` (a drag, for
-example) still counts. The click-redundancy window is measured from the most
-recent left click, stamped at left button-down and again when the release
-classifies as a click; its boundary is inclusive, so a focus or selection event
-arriving exactly `CLICK_REDUNDANCY_MS` after that stamp is behind the click.
+Both click gates treat a focus event as an effect of the left
+press, which the press's own action records (a `click`, or the
+`drag_start`/`drop` pair DCP-10 states) when the scope filters keep its release.
+The held-button gate runs from a left button-down that the scope filters keep to
+that button's release, whatever the time between them, so a press held past
+`CLICK_REDUNDANCY_MS` (a drag, for example) still suppresses focus events. The
+click-redundancy window is measured from the most recent left click, stamped at
+left button-down and again when the release classifies as a click; its boundary
+is inclusive, so a focus event arriving exactly `CLICK_REDUNDANCY_MS` after that
+stamp is suppressed.
 
 By the foreground row, a foreground change is recorded as a `context_switch` whenever it
 passes the scope filters (DCP-5), follows a low-level input within
@@ -828,7 +826,7 @@ After a typing worker gives its role up at a commit, two things hold for deliver
 - An owned popup window (a dialog such as Find, for example): its creation records no `context_open` and its title-bar close no `context_close` (DCP-7); a `context_switch` introduces it when its activation correlates, and otherwise before the first action taken in it (DCP-20). A departure (core CP-18; [docent#857](https://github.com/Arsarneq/docent/issues/857)).
 - An owned top-level window without the popup style: its creation, when DCP-7's create test passes, records a `context_open`, and its close records no `context_close`: an owned window does not pass DCP-7's destroy test. A departure (core CP-18; [docent#857](https://github.com/Arsarneq/docent/issues/857)).
 - A window whose title is empty when it closes: its creation, when DCP-7's create test passes, records a `context_open`, and its close none (the destroy test requires a title). A departure (core CP-18; [docent#857](https://github.com/Arsarneq/docent/issues/857)).
-- A selection the application changes within 1000 ms (`SELECTION_CORRELATION_MS` in `src/capture/timing.rs`) of an input is recorded as a `select`: UI Automation carries no per-event trust flag, so a correlated application-fired selection cannot be told from the user's (the inverse of the assistive-technology limit above).
+- A selection the application changes within 1000 ms (`SELECTION_CORRELATION_MS` in `src/capture/timing.rs`) of an input, in the control the focus is in, is recorded as a `select`: UI Automation carries no per-event trust flag, so a correlated application-fired selection cannot be told from the user's (the inverse of the assistive-technology limit above). One the application makes in another control (a list refilled for the choice made in another) is not recorded.
 - Typing, focus and selection in the web content of a WebView2-based application other than Docent: no `focus`, `type` or `select` is written in any filter setting, since the content windows belong to the webview runtime's process and not to the host's (DCP-14). The key presses, attributed to the host's foreground window, are written as `key` actions one by one, with no `type`. A departure (core CP-18; [docent#858](https://github.com/Arsarneq/docent/issues/858)).
 - Clicks, wheel and drags over that web content are not written while the self-capture exclusion is on (its default, DCP-5) or the application is the selected target: the content window under the pointer belongs to the webview runtime's process, though the content lies within the default or the selected scope. A departure (core CP-18; [docent#858](https://github.com/Arsarneq/docent/issues/858)).
 - A window activation, opening or close that follows its causing input by more than its correlation window, 100 ms for an activation (`FOREGROUND_CORRELATION_MS`) and 200 ms for an opening or a close (`WINDOW_LIFECYCLE_CORRELATION_MS`) (an Alt+Tab whose Alt is released late, a slow-starting application, a window closed late after its click, for example) is classified as programmatic: the `key` or `click` is written, the `context_switch`, `context_open` or `context_close` is not. A window that came in front this way and has no context the session introduced takes a `context_switch` before the first action taken in it (DCP-20). A departure (core CP-18; [docent#857](https://github.com/Arsarneq/docent/issues/857)).

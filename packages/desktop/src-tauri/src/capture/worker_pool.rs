@@ -2961,6 +2961,9 @@ struct LastKey {
     /// among that window's keys (see [`KeyNumbers`]); `0` when not numbered.
     window: i64,
     number: u64,
+    /// The key can enter text ([`is_printable_key`]): its value change is
+    /// typing, whatever else the key did.
+    enters_text: bool,
 }
 
 /// A control keys were pressed in: a window handle that held the keyboard
@@ -4342,9 +4345,11 @@ fn handle_value_change<B: AccessibilityBackend>(
         if value_change_control(raw) != key_control {
             return false;
         }
-        // A combo box's own edit field showing the item its key chose: the
-        // key's `select` is the record (see `handle_selection`).
-        if last_key.is_some_and(|k| state.select_shown_in == Some((key_control, k.number))) {
+        // A combo box's own edit field showing the item an arrow key chose:
+        // the key's `select` is the record (see `handle_selection`).
+        if last_key.is_some_and(|k| {
+            !k.enters_text && state.select_shown_in == Some((key_control, k.number))
+        }) {
             return false;
         }
         let Some(mut element) = state
@@ -4819,6 +4824,15 @@ fn handle_selection<B: AccessibilityBackend>(
         // A control the person is not acting in changed by the program's
         // doing (a dialog refilling one list for the choice made in another).
         Some(control) if !control.holds_focus => return,
+        // A mouse choice is written as its click and a `select` in a list or
+        // a combo box, the controls a page's `<select>` is; a click on an
+        // item of a tree or a data grid is the click alone, as on the
+        // extension.
+        Some(control)
+            if click != 0 && !matches!(control.element.tag.as_str(), "List" | "ComboBox") =>
+        {
+            return
+        }
         Some(control) => {
             let value = control
                 .item
@@ -4877,21 +4891,25 @@ fn handle_selection<B: AccessibilityBackend>(
         return;
     }
     state.last_select = Some(this);
-    // A combo box's own edit field shows the item a key chose: its value
-    // change for that key is this select, and no `type` (NOTES (uu)(5)). The
-    // key ended any typing before it, so a `type` pending for the field now
-    // holds only that value change, where it came first.
-    if own_edit != 0 && key_number != 0 {
-        state.select_shown_in = Some((own_edit, key_number));
-        let by_this_key = state
+    // A combo box's own edit field shows the item a key that enters no text
+    // (an arrow key) chose: its value change for that key is this select,
+    // and no `type`, as on the extension. That key ended any typing before
+    // it, so a `type` pending for the field now holds only that value
+    // change, where it came first. A key that enters text is typing,
+    // whatever item the list moved to.
+    let by_this_key = own_edit != 0
+        && key_number != 0
+        && state
             .last_key
             .as_ref()
-            .is_some_and(|k| k.control == own_edit && k.number == key_number);
-        let field = state
+            .is_some_and(|k| k.control == own_edit && k.number == key_number && !k.enters_text);
+    if by_this_key {
+        state.select_shown_in = Some((own_edit, key_number));
+        if let Some(field) = state
             .controls
             .get(&own_edit)
-            .and_then(|known| known.element.clone());
-        if let (true, Some(field)) = (by_this_key, field) {
+            .and_then(|known| known.element.clone())
+        {
             let mut buffers = lock_buffers(pending);
             if buffers
                 .pending_type
@@ -5113,6 +5131,7 @@ fn handle_keyboard<B: AccessibilityBackend>(
         control,
         window: raw.window_handle,
         number: key_number_of(raw),
+        enters_text: is_printable_key(raw),
     });
 
     // Typing into a password field is its masked type, never a key: a key is

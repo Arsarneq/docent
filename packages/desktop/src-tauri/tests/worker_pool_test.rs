@@ -12309,10 +12309,10 @@ mod element_found {
 }
 
 // ---------------------------------------------------------------------------
-// Selections: the control the choice was made in (R15 of the platform-drift
-// audit). Measured on Notepad's Font dialog (docent-private PC run
-// 47546018857): an arrow key in the Font combo box wrote three `select`s and a
-// `type`, all on the combo's edit field, and a mouse pick wrote no `select`.
+// Selections: the control the choice was made in, as on the extension.
+// Measured on Notepad's Font dialog on Windows: an arrow key in the Font combo
+// box wrote three `select`s and a `type`, all on the combo's edit field, and a
+// mouse pick wrote no `select`.
 // ---------------------------------------------------------------------------
 
 mod selection_control {
@@ -12503,7 +12503,7 @@ mod selection_control {
     }
 
     // Regression: a mouse pick in a list wrote no `select`; the extension
-    // writes the click and the select (R15). The select names the list.
+    // writes the click and the select. The select names the list.
     #[test]
     fn regression_noissue_a_mouse_pick_in_a_list_writes_its_select() {
         let t = now_ms();
@@ -12525,5 +12525,91 @@ mod selection_control {
         let t = now_ms();
         let events = run(controls_with(None, &[]), vec![after_click(1, t, t - 5)]);
         assert_eq!(selects_of(&events), Vec::new(), "got {events:?}");
+    }
+
+    /// A tree of its own.
+    fn folder_tree() -> SelectionControl {
+        let mut element = scene_element("Tree", "Dialog > Tree:Folders", None);
+        element.name = Some("Folders".to_string());
+        SelectionControl {
+            element,
+            item: Some("Documents".to_string()),
+            holds_focus: true,
+            own_edit: 0,
+        }
+    }
+
+    /// A click on an item of a tree is the click alone, as on the extension.
+    #[test]
+    fn a_mouse_pick_in_a_tree_writes_no_select() {
+        let t = now_ms();
+        let events = run(
+            controls_with(Some(folder_tree()), &[]),
+            vec![after_click(1, t, t - 5)],
+        );
+        assert_eq!(selects_of(&events), Vec::new(), "got {events:?}");
+    }
+
+    /// A key in a tree still writes its select.
+    #[test]
+    fn a_key_in_a_tree_writes_its_select() {
+        let t = now_ms();
+        let events = run(
+            controls_with(Some(folder_tree()), &[]),
+            vec![after_key(1, t, 1)],
+        );
+        assert_eq!(
+            selects_of(&events),
+            vec![("Dialog > Tree:Folders".to_string(), "Documents".to_string())],
+            "got {events:?}"
+        );
+    }
+
+    /// `C`, `u` typed into the combo box's edit field, its list moving to the
+    /// item they start, each selection reported before or after the edit
+    /// field's change, then Tab.
+    fn type_cu_in_the_combo(selection_first: bool) -> Vec<ActionEvent> {
+        let t = now_ms();
+        let mut events = Vec::new();
+        let mut seq = 0;
+        for (n, (letter, read)) in [(b'C', "C"), (b'u', "Cu")].into_iter().enumerate() {
+            let number = n as u64 + 1;
+            let _ = read;
+            seq += 1;
+            events.push(numbered_in_field(
+                packet_key(seq, t + seq, u16::from(letter)),
+                number,
+            ));
+            let select = after_key(seq + 1, t + seq + 1, number);
+            let change = control_value_change(seq + 2, t + seq + 2, FIELD);
+            if selection_first {
+                events.extend([select, change]);
+            } else {
+                events.extend([change, select]);
+            }
+            seq += 2;
+        }
+        seq += 1;
+        events.push(numbered_in_field(layout_key(seq, t + seq, 0x09), 3));
+        run(
+            controls_with(Some(font_combo(true)), &[("C", 1), ("Cu", 2)]),
+            events,
+        )
+    }
+
+    // Review finding: letters typed into a combo box's edit field whose list
+    // moves to the item they start were written as keys, or lost, where the
+    // rule for an arrow key's select was applied to them. Typing stays a
+    // `type`.
+    #[test]
+    fn letters_typed_in_a_combo_box_stay_their_type_when_the_selection_comes_first() {
+        let events = type_cu_in_the_combo(true);
+        assert_eq!(type_values_of(&events), vec!["Cu"], "got {events:?}");
+    }
+
+    #[test]
+    fn letters_typed_in_a_combo_box_stay_their_type_when_the_value_change_comes_first() {
+        let events = type_cu_in_the_combo(false);
+        assert_eq!(type_values_of(&events), vec!["Cu"], "got {events:?}");
     }
 }

@@ -44,9 +44,11 @@ pub const SELECTION_CORRELATION_MS: u64 = VALUE_CHANGE_CORRELATION_MS;
 
 /// Click-redundancy window. A focus or selection WinEvent arriving within this
 /// many ms of the most recent left click (stamped at left button-down and
-/// again when the release classifies as a click) is the click's own effect —
-/// the click action already records the interaction — so the Input_Thread
-/// suppresses it as redundant. The boundary is inclusive; the gate is
+/// again when the release classifies as a click), with no key pressed since,
+/// is the click's own effect. The Input_Thread suppresses such a focus event
+/// as redundant, the click action recording the interaction; such a selection
+/// is the click's, written beside it only in a list or a combo box (DCP-7,
+/// [`super::selection_input`]). The boundary is inclusive; the gate is
 /// [`is_click_redundant`].
 pub const CLICK_REDUNDANCY_MS: u64 = 200;
 
