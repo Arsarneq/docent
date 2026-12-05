@@ -460,6 +460,15 @@ jobs:
       - name: Validate proptest seed files
         run: npm run lint:proptest-seeds
 
+      # The user guides mark what a person clicks in bold and what the panel
+      # says in double quotes. A button renamed in the panel and not in the
+      # guide sends a person looking for a button that is gone, so each marked
+      # name is held to the panel's own sources (the shared views, the platform
+      # shells, the scripts that fill the panel, the tray menu).
+      # scripts/check-guide-controls.js holds the form and the admitted spans.
+      - name: Validate guide control names against the panel
+        run: npm run lint:guide-controls
+
       # The Clippy gate's invocation has one home (docs/guides/ci.md §CI-1), which
       # any other statement of it repeats exactly, and is run in the Rust jobs
       # below. This admission test holds them together —
