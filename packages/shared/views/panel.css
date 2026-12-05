@@ -177,7 +177,8 @@ header {
 
 .bc-item {
   color: var(--color-muted);
-  white-space: nowrap;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .bc-link {
@@ -187,6 +188,7 @@ header {
   font-size: 12px;
   padding: 0;
   color: var(--color-muted);
+  text-align: left;
 }
 
 .bc-link:hover {
@@ -268,10 +270,17 @@ header {
   justify-content: space-between;
   margin-bottom: 14px;
   gap: 8px;
+  flex-wrap: wrap;
+}
+
+.view-header h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .view-header-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
 }
 
@@ -283,6 +292,11 @@ header {
   font-weight: 600;
   font-size: 13px;
   color: var(--color-text);
+}
+
+.view-back-header > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* ── Inputs ───────────────────────────────────────────────────────────────── */
@@ -635,6 +649,10 @@ textarea:focus {
   padding: 10px 12px;
 }
 
+.history-narration {
+  overflow-wrap: anywhere;
+}
+
 .history-item--active {
   border-color: var(--color-accent);
 }
@@ -881,6 +899,11 @@ input[type='password']:focus {
   align-items: baseline;
 }
 
+.confirm-row > span:not(.confirm-label) {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .confirm-label {
   font-size: 11px;
   text-transform: uppercase;
@@ -895,6 +918,7 @@ input[type='password']:focus {
   color: var(--color-text);
   line-height: 1.6;
   padding: 4px 0;
+  overflow-wrap: anywhere;
 }
 
 /* ── Metadata editor ──────────────────────────────────────────────────────── */
