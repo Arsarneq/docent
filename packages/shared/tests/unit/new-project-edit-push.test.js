@@ -7,7 +7,8 @@
  * on both sides. The client keeps the versions it sends of them, and a pulled
  * version equal to one of them means only this side moved since: the change is
  * local work and is pushed (SP-10). A pulled version this client did not send
- * stays a conflict, and a project deleted here still comes back (SP-13).
+ * stays a conflict, and a project deleted here while it has no baseline at all
+ * still comes back (SP-13).
  *
  * The server here keeps what is pushed, unless a case makes one push fail.
  *
