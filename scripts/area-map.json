@@ -964,6 +964,11 @@
       "governed-by": ["docs/test/desktop-rust.md"]
     },
     {
+      "path": "packages/extension/tests/e2e/specs/sync-keeps-view.spec.js",
+      "reason": "The extension end-to-end spec for what a panel shows when a sync ends and for work done while a sync runs: the extension test area's documents orient it, and the sync protocol states the behavior the registry names it for (SP-6, SP-7, SP-19).",
+      "governed-by": ["area:extension/tests", "docs/api/sync-protocol.md"]
+    },
+    {
       "path": "packages/extension/tests/e2e/corpus/corpus.spec.js",
       "reason": "The extension leg of the scripted-truth corpus: one test per active catalogue session, driving committed input through a fresh persistent context and asserting the comparator's findings against the session's committed baseline. The corpus doctrine owns the sessions, the truth-diff gate, and the produce-stage vector oracle and the meta-schema validation of each produced vector that precedes it, and its rows name this runner (STC-10, STC-23, STC-24); the end-to-end suite document states the harness contract and the runs that share this tree.",
       "governed-by": ["docs/verification/scripted-truth-corpus.md", "docs/test/e2e.md"]
@@ -1155,6 +1160,11 @@
       ]
     },
     {
+      "path": "packages/desktop/tests/integration/panel-advanced-flows.spec.js",
+      "reason": "The desktop panel's advanced-flow integration spec: dispatch send, inline rename, the dispatch selector, re-record cancel and the new-project and new-recording forms, which the desktop test area's documents orient, and the sync flows the sync protocol states and the registry names this spec for: what a sync that ends does to the view, the reconcile step's protections for what the view shows, work done while a sync runs, and a local data change starting an Auto-Sync cycle (SP-6, SP-7, SP-19, SP-21).",
+      "governed-by": ["area:desktop-windows/tests", "docs/api/sync-protocol.md"]
+    },
+    {
       "path": "packages/desktop/tests/integration/playwright.config.js",
       "reason": "The desktop integration run's configuration — the single worker, the retry budget, headless mode, and the shared teardown that merges the run's coverage. The integration-suite document states that harness contract; the specs the run collects carry their own governing set — declared per spec where its inherited governance reaches past what the desktop test area supplies, and that area's own doc set otherwise.",
       "governed-by": ["docs/test/integration/desktop.md"]
@@ -1226,8 +1236,12 @@
     },
     {
       "path": "packages/desktop/tests/unit/persistence.test.js",
-      "reason": "The session-state round-trip property: serializing a state and reading it back yields an equivalent state. The persistence document owns the session file whose round trip it pins, and the unit-suite orientation lists it.",
-      "governed-by": ["docs/architecture/system/persistence.md", "docs/test/unit.md"]
+      "reason": "The session-state round-trip property: serializing a state and reading it back yields an equivalent state; and the sync-state store over the session, which hands out a copy so a cycle that stops writes nothing. The persistence document owns the session file whose round trip it pins, the sync protocol the cycle atomicity the store's copy keeps (SP-19), and the unit-suite orientation lists it.",
+      "governed-by": [
+        "docs/architecture/system/persistence.md",
+        "docs/api/sync-protocol.md",
+        "docs/test/unit.md"
+      ]
     },
     {
       "path": "packages/desktop/tests/unit/reorder-buffer.test.js",

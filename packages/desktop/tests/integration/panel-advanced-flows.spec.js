@@ -592,6 +592,21 @@ test.describe('Desktop Panel — A sync that ends looks up again what the view s
     await expect(page.locator('.step-item')).toHaveCount(1);
     expect(await savedNarrations(page, 'P', 'R')).toEqual(['a1']);
   });
+
+  // The lock is the recording the panel shows when the reconcile step runs: one
+  // opened and left for the list while the pull runs is not locked (sync
+  // protocol SP-7).
+  test('a_recording_opened_and_left_while_the_pull_runs_takes_the_change', async ({ page }) => {
+    const syncServer = await syncedProject(page, ['updates']);
+    await syncServer.edit(appendServerStep);
+    await syncServer.syncWhile(async () => {
+      await openFromList(page, 'P', 'R');
+      await page.click('#bc-projects');
+      await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 5000 });
+    });
+
+    await expect.poll(() => savedNarrations(page, 'P', 'R')).toEqual(['a1', 'from the server']);
+  });
 });
 
 /** Another client adds a recording to P, so the merge takes in a new copy of P. */

@@ -520,7 +520,7 @@ describe('callers that pass no readLocal and adopt', () => {
 });
 
 describe('a cycle that stops (SP-19)', () => {
-  it('regression_910_leaves_the_local_projects_as_they_were_when_the_persist_fails', async () => {
+  it('a_persist_that_fails_puts_the_local_projects_read_back', async () => {
     installServer();
     serverHolds(project(S_ID, 'S', [recording(R3_ID, 'R3', [STEP_A])]));
     const store = {

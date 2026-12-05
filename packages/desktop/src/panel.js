@@ -330,10 +330,10 @@ const syncStore = createSessionSyncStore(() => sessionState, saveState);
  *   - `readLocal()` / `adopt(projects)` ← `sessionState.projects`. The cycle's
  *     reconcile step reads the projects as they stand then and puts the merge
  *     in their place, with no await in between (sync-protocol SP-6). `adopt`
- *     also looks up again, in the adopted projects, the project and recording
- *     the panel has open, so what the person does while the push runs lands in
- *     the projects kept. A project or recording the merge took away is left
- *     for {@link refreshViewAfterSync} to handle when the cycle ends.
+ *     also looks up again, in the adopted projects, the project the panel has
+ *     open, so what the person does while the push runs lands in the projects
+ *     kept. A project the merge took away is left for
+ *     {@link refreshViewAfterSync} to handle when the cycle ends.
  *
  * @type {import('../shared/sync-types.js').LiveState}
  */
@@ -363,13 +363,9 @@ const liveState = {
     const project = activeProject
       ? projects.find((p) => p.project_id === activeProject.project_id)
       : null;
-    if (!project) return;
-    activeProject = project;
-    const recording = activeRecording ? findRecording(project, activeRecording.recording_id) : null;
-    if (recording && recording !== activeRecording) {
-      activeRecording = recording;
-      activeSteps = resolveActiveSteps(recording);
-    }
+    // The open recording is locked, so the merge keeps it as it is; the project
+    // holding it, or the one open in the project view, can be a new copy.
+    if (project) activeProject = project;
   },
 };
 

@@ -556,6 +556,82 @@ describe('adapter.onBackgroundSyncEnd()', () => {
   });
 });
 
+describe('the cycle a notice names', () => {
+  it('hands the callback the cycle id the notice carries, or null', () => {
+    const cycles = [];
+    adapter.onBackgroundSyncEnd((cycle) => cycles.push(cycle));
+    for (const listener of runtimeListeners) {
+      listener({ type: 'SYNC_CYCLE_ENDED', cycle: 'c-1' }, {});
+      listener({ type: 'SYNC_CYCLE_ENDED' }, {});
+    }
+    assert.deepEqual(cycles.slice(-2), ['c-1', null]);
+  });
+});
+
+describe('adapter.showPanelView()', () => {
+  /** A fake runtime port; `drop()` disconnects it as a worker restart does. */
+  function fakePorts() {
+    const ports = [];
+    globalThis.chrome.runtime.connect = ({ name }) => {
+      const disconnects = [];
+      const port = {
+        name,
+        posted: [],
+        postMessage: (m) => port.posted.push(m),
+        onDisconnect: { addListener: (fn) => disconnects.push(fn) },
+        drop: () => disconnects.forEach((fn) => fn()),
+      };
+      ports.push(port);
+      return port;
+    };
+    return ports;
+  }
+
+  it('reports each view on one docent-panel port, and on a new one after a disconnect', () => {
+    const ports = fakePorts();
+    try {
+      adapter.showPanelView('rec-1');
+      adapter.showPanelView(null);
+      assert.equal(ports.length, 1, 'one port');
+      assert.equal(ports[0].name, 'docent-panel');
+      assert.deepEqual(ports[0].posted, [
+        { type: 'PANEL_VIEW', recording_id: 'rec-1' },
+        { type: 'PANEL_VIEW', recording_id: null },
+      ]);
+
+      adapter.showPanelView('rec-2');
+      ports[0].drop();
+      assert.equal(ports.length, 2, 'connected again');
+      assert.deepEqual(ports[1].posted, [{ type: 'PANEL_VIEW', recording_id: 'rec-2' }]);
+    } finally {
+      // Leave no port behind for the next case.
+      globalThis.chrome.runtime.connect = () => {
+        throw new Error('gone');
+      };
+      ports.at(-1).drop();
+      delete globalThis.chrome.runtime.connect;
+    }
+  });
+
+  it('tells nothing once the extension context is gone', () => {
+    const ports = fakePorts();
+    adapter.showPanelView('rec-1');
+    let tried = 0;
+    globalThis.chrome.runtime.connect = () => {
+      tried += 1;
+      throw new Error('Extension context invalidated.');
+    };
+    try {
+      assert.doesNotThrow(() => ports.at(-1).drop());
+      assert.equal(tried, 1, 'one try to connect again');
+      assert.doesNotThrow(() => adapter.showPanelView('rec-2'));
+      assert.equal(tried, 2);
+    } finally {
+      delete globalThis.chrome.runtime.connect;
+    }
+  });
+});
+
 describe('adapter.hasNativeFileDialog', () => {
   it('is false for the Chrome extension', () => {
     assert.equal(adapter.hasNativeFileDialog, false);

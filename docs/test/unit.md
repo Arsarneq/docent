@@ -134,7 +134,7 @@ machinery under `scripts/`.
 | `placement-contract.test.js` | Placement and protocol contracts: where the shared logic lives, that both panels import it, the endpoints a cycle uses, the connection probe's use of the read endpoint alone, and the trigger's addition of no request of its own. |
 | `policy-settings-scope.property.test.js` | The reconciliation-policy settings move only the local-unchanged cases and never auto-resolve a divergence. |
 | `pull-precedes-push.property.test.js` | Every pull precedes every push, and a push runs only after a reconcile that did not halt. |
-| `reconcile-step-live-work.test.js` | Work done while a sync runs, over a host holding its projects and a server whose pull or push is held: work done while the pull is held is reconciled and pushed, and work done while the push is held stays here and the next cycle pushes it; each payload is the version the reconcile step read; a recording opened or left, a capture started and pending actions while the pull is held are read in the reconcile step; a decision on a review or a settings change taken while the cycle runs is kept; callers that pass no read and adopt keep the projects they hand over; and a cycle that stops leaves a store that hands out its own state unchanged. |
+| `reconcile-step-live-work.test.js` | Work done while a sync runs, over a host holding its projects and a server whose pull or push is held: work done while the pull is held is reconciled and pushed, and work done while the push is held stays here and the next cycle pushes it; each payload is the version the reconcile step read; a recording opened or left, a capture started and pending actions while the pull is held are read in the reconcile step; a decision on a review or a settings change taken while the cycle runs is kept; callers that pass no read and adopt keep the projects they hand over; a persist that fails puts the projects read back; and a host that holds its model off has the sync state read only once the hold is granted. |
 | `regression.test.js` | Regression cases for the session model: fixes named by the PR that landed them, edge cases by the behaviour they hold. |
 | `render-views.test.js` | The shared list and detail rendering functions, and the structure of the fragment they render into. |
 | `render.test.js` | The shared rendering helpers: escaping, action description, and the canonical active-view resolver they run through. |
@@ -183,14 +183,14 @@ application has its own suite, documented in
 | Test file | Covers |
 | --- | --- |
 | `adapter-tauri.test.js` | The Tauri adapter: settings, theme, recording mode, schema loading, send, the completeness-barrier wrappers, redaction, and the panel's mirror-back beside a seam save over one shared session store — the interleave between the adapter's round-trip and the panel's whole-blob save. |
-| `auto-sync-host.test.js` | The desktop background sync host: one shared cycle, coalesced triggers, triggers dropped while capture runs, and the failure policy. |
+| `auto-sync-host.test.js` | The desktop background sync host: one shared cycle that hands the merge to the panel's live state, coalesced triggers, triggers dropped while capture runs, and the failure policy. |
 | `build-size.test.js` | Size tripwires over the built desktop bundle: the JavaScript budget and the total. |
 | `coverage-lcov.test.js` | The desktop integration suite's coverage conversion: a V8 range in the served `dist/` text is reported on the same lines of the `src/` file the record names, and every tracked file has as many lines in `dist/` as in `src/`. |
 | `export.test.js` | A built export validates against the desktop schema contract and carries every recording, full step history, and project metadata. |
 | `import.test.js` | A duplicate import produces a distinct copy, and a non-conforming file is rejected with the local list unchanged. |
 | `integration-suite-locks.test.js` | Locks over the desktop integration suite: specs read the fixture's shared shapes and its invoke record only where allowed, the helper lists, the guide's config sentence, plain UTF-8, and the coverage report converting only through `coverage-lcov.js`. |
 | `persistence-unit.test.js` | The persistence module's public surface, from the empty state through the load and save paths. |
-| `persistence.test.js` | Serializing a session state and reading it back yields an equivalent state. |
+| `persistence.test.js` | Serializing a session state and reading it back yields an equivalent state; the sync-state store over the session hands out a copy, so a change reaches the session only when saved. |
 | `reorder-buffer.test.js` | Ordered insertion over the adapter: sequence ordering, immediate delivery, completeness, id stripping, in-place redaction, and the held keys an action names once its step is complete. |
 | `rust-action-types-lock.test.js` | The Rust action-mapping test's `VALID_ACTION_TYPES` list equals, as a set, the action types the composed desktop schema declares. |
 | `schema-validation.test.js` | Desktop export data validates against the desktop schema composed from its source layers, negative cases included. |
@@ -209,8 +209,8 @@ half of the extension is documented in
 <!-- prettier-ignore -->
 | Test file | Covers |
 | --- | --- |
-| `adapter-chrome.test.js` | The Chrome adapter: settings, theme, recording mode, schema loading, the pending-count, action-event and background-sync-end subscriptions, and send. |
-| `auto-sync-host.test.js` | The background sync host wired in the service worker: one shared cycle, run headless, with its state persisted for the panel, a cycle requested by a stop the panel sends while capture is off, and a cycle that drops the active recording stopping capture and sending the panels its notice; a sync locks exactly the recordings a panel's recording view shows, over the panels' connections. |
+| `adapter-chrome.test.js` | The Chrome adapter: settings, theme, recording mode, schema loading, the pending-count, action-event and sync-end subscriptions (with the cycle a notice names), the panel's view reported on its port and again after a disconnect, and send. |
+| `auto-sync-host.test.js` | The background sync host wired in the service worker: one shared cycle, run headless, with its state persisted for the panel, a cycle requested by a stop the panel sends while capture is off, and a capture started while a cycle is held halting it, with the panels told; a sync locks exactly the recordings a panel's recording view shows, over the panels' connections; a manual sync a panel asks for runs as the worker's cycle and its end notice names it, a panel message arriving in the reconcile step waits for the step, and the worker writes sync-setting changes and answers a decision on an item that is gone. |
 | `build-size.test.js` | Size tripwires over the extension bundle, per type and in total. |
 | `capture-timing.test.js` | The capture-timing constants' validity and relative ordering, and the recent-user-action decision they drive. |
 | `control-channel-host.test.js` | The local control channel's host, run against the shipped module with a fake socket: off by default, one code per turn-on, the export grant fixed at turn-on and the trace of each export, redialling and its cap, and every route that turns the channel off. |
@@ -237,5 +237,5 @@ half of the extension is documented in
 | `service-worker-static-import.test.js` | A static-source guard that the background path uses the statically imported validator, never a dynamic import. |
 | `service-worker-wake-unread.test.js` | A worker whose read of its stored state failed, through its registered listener: it answers every panel request with that error and writes nothing over the stored projects. |
 | `service-worker-wake.test.js` | The worker's first messages after a wake, behind a storage that answers late: projects listed and created before the stored state is read are kept with the stored ones, and a recording can be created in such a project. |
-| `service-worker.test.js` | The worker's message handlers: the panel protocol, import and export, the trusted-sender gate, redaction (a character key on a sensitive field stored as its one masked `type`), storage-failure recovery, and the end of typing asked of every frame. |
+| `service-worker.test.js` | The worker's message handlers: the panel protocol, import and export, the trusted-sender gate, redaction (a character key on a sensitive field stored as its one masked `type`), storage-failure recovery, the end of typing asked of every frame, and a decision on a review that removes the capturing recording stopping capture. |
 | `storage-quota.test.js` | The storage-pressure classifier: the warn band's threshold and the resume hysteresis. |

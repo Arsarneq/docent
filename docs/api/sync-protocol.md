@@ -549,6 +549,10 @@ stays as it is, and nothing is pushed.
   is classified like any other, and [SP-13](#push-phase) states what the push
   does with it. Every other unit still syncs.
 
+So a cycle never removes or replaces a recording that a recording view shows
+when its reconcile step runs, and never stops a running capture: a capture
+running at the reconcile step halts the cycle instead.
+
 ### Pull phase
 
 1. The client fetches `GET /projects` to retrieve the manifest.

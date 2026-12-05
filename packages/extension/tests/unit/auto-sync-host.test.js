@@ -661,3 +661,87 @@ describe('the recordings a sync locks', () => {
     }
   });
 });
+
+// Every sync runs in the worker: a panel asks for a manual one by SYNC_RUN, and
+// takes decisions and sync-setting changes there too, so the worker is the one
+// writer of the projects and the sync state (extension runtime).
+describe('a sync, a decision or a setting a panel asks the worker for', () => {
+  const ask = (message) => new Promise((resolve) => messageListener(message, {}, resolve));
+
+  beforeEach(() => {
+    storageData[SYNC_URL_KEY] = 'https://sync.test';
+    storageData[SYNC_STATE_KEY] = syncStateBlob(false);
+  });
+
+  it('runs a manual sync as the worker cycle, and the end notice names that cycle', async () => {
+    sentMessages = [];
+    const response = await ask({ type: 'SYNC_RUN', cycle: 'cycle-a' });
+
+    assert.equal(response.ok, true);
+    assert.equal(response.result.halted, false);
+    assert.ok(
+      sentMessages.some((m) => m?.type === 'SYNC_CYCLE_ENDED' && m.cycle === 'cycle-a'),
+      'the notice carries the cycle id',
+    );
+  });
+
+  it('holds a panel message that arrives in the reconcile step until the step ends', async () => {
+    const realGet = globalThis.chrome.storage.local.get;
+    let reached;
+    const atStep = new Promise((resolve) => (reached = resolve));
+    let release;
+    const held = new Promise((resolve) => (release = resolve));
+    // The step reads the sync state once it holds the panel messages off.
+    globalThis.chrome.storage.local.get = async (keys) => {
+      if ([].concat(keys).includes(SYNC_STATE_KEY)) {
+        reached();
+        await held;
+      }
+      return realGet(keys);
+    };
+    try {
+      const run = ask({ type: 'SYNC_RUN', cycle: 'cycle-b' });
+      await atStep;
+      globalThis.chrome.storage.local.get = realGet;
+      let answered = false;
+      const create = ask({ type: 'PROJECT_CREATE', name: 'Made in the step' }).then((r) => {
+        answered = true;
+        return r;
+      });
+      for (let i = 0; i < 20; i++) await tick();
+      assert.equal(answered, false, 'held off while the step runs');
+
+      release();
+      assert.equal((await run).ok, true);
+      assert.equal((await create).ok, true);
+      assert.ok(
+        storageData.projects.some((p) => p.name === 'Made in the step'),
+        'kept',
+      );
+    } finally {
+      globalThis.chrome.storage.local.get = realGet;
+      release();
+    }
+  });
+
+  it('writes a sync-setting change into the sync state', async () => {
+    const response = await ask({
+      type: 'SYNC_SETTINGS_SET',
+      patch: { autoAcceptUpdates: true },
+    });
+
+    assert.equal(response.ok, true);
+    assert.equal(getSettings(storageData[SYNC_STATE_KEY]).autoAcceptUpdates, true);
+    assert.equal((await ask({ type: 'SYNC_SETTINGS_SET' })).ok, false, 'no patch, no change');
+  });
+
+  it('answers a decision on an item that is gone without applying it', async () => {
+    const response = await ask({ type: 'SYNC_DECIDE', action: 'accept', unitRef: 'p:r' });
+    assert.deepEqual(response, { ok: true, applied: false, unitRef: 'p:r', kind: null });
+    assert.equal(
+      (await ask({ type: 'SYNC_DECIDE', action: 'resolve', unitRef: 'p:r', side: 'mine' })).ok,
+      false,
+      'a side that is neither is refused',
+    );
+  });
+});
