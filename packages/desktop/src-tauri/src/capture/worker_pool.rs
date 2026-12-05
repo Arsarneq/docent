@@ -4899,15 +4899,18 @@ fn keep_keys_after_late_read(pending: &SharedPendingBuffers) {
 }
 
 /// A value change that is no `type` supersedes no keystroke. A `type` already
-/// pending would discard the buffered keys when it is written, so it is
-/// written now, ahead of them; the keys stay buffered and are written as keys.
+/// pending would discard the buffered keys when it is written, so it alone is
+/// written now. Every buffered key stays buffered, those after the `type`
+/// among them: a value taken later in the same typing covers every key up to
+/// its own, and otherwise they are written as keys when the typing ends or
+/// their wait for a value change is over.
 fn keep_keys_of_dropped_value_change(
     pending: &SharedPendingBuffers,
     action_sender: &mpsc::Sender<ActionEvent>,
 ) {
     let mut buffers = lock_buffers(pending);
     if !buffers.pending_keys.is_empty() {
-        buffers.flush_pending_type_only(action_sender);
+        flush_pending_type(&mut buffers.pending_type, action_sender);
     }
 }
 
