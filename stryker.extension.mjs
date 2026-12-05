@@ -18,6 +18,7 @@ export default {
       'packages/extension/tests/unit/service-worker.test.js',
       'packages/extension/tests/unit/service-worker-held-keys.test.js',
       'packages/extension/tests/unit/service-worker-navigation.test.js',
+      'packages/extension/tests/unit/service-worker-stored-non-list-projects.test.js',
       'packages/extension/tests/unit/service-worker-stored-null-project.test.js',
       'packages/extension/tests/unit/service-worker-wake.test.js',
       'packages/extension/tests/unit/service-worker-wake-unread.test.js',

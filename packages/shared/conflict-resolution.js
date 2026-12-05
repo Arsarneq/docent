@@ -73,7 +73,12 @@
 // Governance declared in scripts/area-map.json (see its declared-governance entry): the adoption chokepoint appends step-history records and enforces the append-only superset rule, so it is bound by the format's step-history rules; the per-platform schemas are authoritative for field semantics.
 
 import { advanceBaseline } from './sync-baseline.js';
-import { clearItem, forgetKeptVersions, recordDismissedIncoming } from './sync-store.js';
+import {
+  clearItem,
+  forgetKeptVersions,
+  forgetProject,
+  recordDismissedIncoming,
+} from './sync-store.js';
 import { canonicalize, digestProject, digestRecording } from './sync-digest.js';
 import { resolveActiveSteps } from './lib/session.js';
 import { uuidv7 } from './lib/uuid-v7.js';
@@ -387,8 +392,10 @@ function clearDecidedItem(state, unitRef, item) {
  *          or, when the incoming side is a deletion (`deleted-remote-review`,
  *          `incoming == null`), REMOVE the recording from its project;
  *        • project-level item → the incoming {@link ProjectCopy} *is* the adopted
- *          project state, or the project slot becomes `null` when the incoming
- *          side is a whole-project deletion.
+ *          project state, or, when the incoming side is a whole-project
+ *          deletion, the project leaves the list and every unit of it is
+ *          settled (no review, conflict, dismissal or kept version of its
+ *          recordings stays).
  *      A missing local project (recording-level) or an unclonable copy aborts
  *      with `reason: 'apply-failed'`, store unchanged.
  *   3. Advance the baseline **per-unit** to the **resolved-against incoming
@@ -505,6 +512,7 @@ export function acceptReview(state, projects, unitRef, options = {}) {
   //    transition even though it no longer needs attention.
   const appliedItem = { ...item, status: 'APPLIED' };
   clearDecidedItem(state, unitRef, item);
+  if (!isRecordingLevel && isDeletion) forgetProject(state, item.project_id);
 
   return { ok: true, kind: 'review', reason: null, item: appliedItem, projects: nextProjects };
 }
@@ -886,6 +894,7 @@ export function resolveConflict(state, projects, unitRef, resolvedState, options
     );
     advanceProjectBaselineEntry(state, item.project_id, item.incoming, now);
     clearDecidedItem(state, unitRef, item);
+    forgetProject(state, item.project_id);
     return {
       ok: true,
       kind: 'conflict',

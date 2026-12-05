@@ -152,10 +152,11 @@ export async function loadSessionState(invoke) {
 function withDefaults(parsed) {
   return {
     // A file an earlier version wrote can hold null where a decision removed
-    // a project; it is no project, so it is not loaded.
+    // a project; it is no project, so it is not loaded. A value that is no
+    // list is kept as it is, so no save writes an empty list over it.
     projects: Array.isArray(parsed.projects)
       ? parsed.projects.filter((project) => project !== null && typeof project === 'object')
-      : [],
+      : (parsed.projects ?? []),
     // Durable conflict-handling state (baselines/snapshots/reviews/conflicts)
     // for graded sync. Preserved verbatim; the shared loadSyncState normalizes
     // it (or undefined) into a complete SyncState shape when sync reads it.

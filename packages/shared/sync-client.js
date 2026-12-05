@@ -21,6 +21,7 @@ import {
   upsertReview,
   upsertConflict,
   clearItem,
+  forgetProject,
   PROJECT_UNIT_KEY,
   unitKeyOf,
   getSettings,
@@ -295,26 +296,26 @@ function buildProjectPushAssembly(
 }
 
 /**
+ * The projects of a host's list, in order. A list written by an earlier
+ * version can hold null where a decision removed a project; it is no project
+ * and is left out, so no stored list keeps a cycle from running. A list that
+ * holds projects only, and a value that is no list, are handed back as they
+ * are, so a cycle that halts hands back what it was given.
+ *
+ * @param {unknown} list
+ * @returns {unknown}
+ */
+function projectsOf(list) {
+  if (!Array.isArray(list)) return list;
+  const isProject = (project) => project !== null && typeof project === 'object';
+  return list.every(isProject) ? list : list.filter(isProject);
+}
+
+/**
  * Returns true if the status code indicates an auth failure (401 or 403).
  * @param {number|null} status
  * @returns {boolean}
  */
-/**
- * The projects of a host's list, in order. A list written by an earlier
- * version can hold null where a decision removed a project; it is no project
- * and is left out, so no stored list keeps a cycle from running.
- *
- * @param {unknown} list
- * @returns {object[]}
- */
-function projectsOf(list) {
-  if (!Array.isArray(list)) return [];
-  const isProject = (project) => project !== null && typeof project === 'object';
-  // The list itself where it holds projects only, so a cycle that halts hands
-  // back what it was given.
-  return list.every(isProject) ? list : list.filter(isProject);
-}
-
 function isAuthError(status) {
   return status === 401 || status === 403;
 }
@@ -1551,6 +1552,7 @@ function applyAutomaticOutcomes(
                 if (idx >= 0) order.splice(idx, 1);
               }
               if (state.baselines) delete state.baselines[project_id];
+              forgetProject(state, project_id);
             } else {
               removeRecordingFromMerged(project_id, recording_id);
               clearRecordingFromBaseline(state, project_id, recording_id);

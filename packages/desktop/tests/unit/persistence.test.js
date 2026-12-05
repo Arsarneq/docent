@@ -352,6 +352,13 @@ describe('the sync-state store over the session state', () => {
 describe('a session file holding null where a project was removed', () => {
   // Regression: #948 — accepting the server's deletion of a project saved null
   // in its place, and the panel and every later sync stopped on it.
+  it('keeps a projects value that is no list as it is, not an empty list', async () => {
+    const { state } = await loadSessionState(async () =>
+      JSON.stringify({ projects: { kept: 'as it was' } }),
+    );
+    assert.deepEqual(state.projects, { kept: 'as it was' });
+  });
+
   it('regression_948_loads_the_projects_alone', async () => {
     const P = {
       project_id: 'p',

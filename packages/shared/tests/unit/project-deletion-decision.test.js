@@ -19,7 +19,12 @@ import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { sync } from '../../sync-client.js';
-import { createEmptySyncState, loadSyncState, saveSyncState } from '../../sync-store.js';
+import {
+  createEmptySyncState,
+  loadSyncState,
+  saveSyncState,
+  setSettings,
+} from '../../sync-store.js';
 import {
   acceptReview,
   declineReview,
@@ -230,5 +235,118 @@ describe('a host list that holds something other than a project', () => {
     const result = await runCycle(host, store);
     assert.equal(result.halted, false);
     assert.deepEqual(ids(host.projects), [P_ID, Q_ID]);
+  });
+
+  it('a_cycle_with_no_sync_state_runs_over_such_a_list_and_returns_the_projects_alone', async () => {
+    installServer();
+    const P = project(P_ID, 'P', [
+      recording(R_ID, 'R', [step('01900000-0000-7000-8000-0000000003a1')]),
+    ]);
+    const { result, projects } = await sync(
+      'https://srv.test',
+      null,
+      [P, null],
+      STUB_SCHEMA,
+      passValidator,
+    );
+    assert.equal(result.halted, false);
+    assert.deepEqual(ids(projects), [P_ID]);
+  });
+});
+
+/** What the sync state keeps of project `id`'s units, other than its baseline and snapshot. */
+async function itemsOf(store, id) {
+  const state = await loadSyncState(store);
+  const of = (map) => Object.keys(map ?? {}).filter((key) => key.split(':')[0] === id);
+  return {
+    reviews: of(state.reviews),
+    conflicts: of(state.conflicts),
+    dismissedIncoming: of(state.dismissedIncoming),
+    sentVersions: of(state.sentVersions),
+  };
+}
+const NONE = { reviews: [], conflicts: [], dismissedIncoming: [], sentVersions: [] };
+
+/** Another client renames R on the server: a review of R, left pending here. */
+async function pendingRecordingReview(host, store) {
+  kept.get(P_ID).recordings[0].name = 'Renamed elsewhere';
+  const result = await runCycle(host, store);
+  assert.deepEqual(result.review, [`${P_ID}:${R_ID}`]);
+  return structuredClone(kept.get(P_ID));
+}
+
+// An outcome that removes a whole project here settles every unit of it: no
+// review, conflict, dismissal or kept version of its recordings stays behind
+// to defer them when the project comes back (sync-protocol SP-16).
+describe('removing a whole project settles every unit of it', () => {
+  it('regression_948_accepting_its_server_deletion_leaves_no_item_of_its_recordings', async () => {
+    const { host, store } = await agreedHost();
+    const before = await pendingRecordingReview(host, store);
+    kept.delete(P_ID);
+    assert.deepEqual((await runCycle(host, store)).review, [P_ID]);
+
+    await decide(host, store, (state, projects) => acceptReview(state, projects, P_ID));
+    assert.deepEqual(await itemsOf(store, P_ID), NONE);
+
+    // Another device puts P back as it was; it comes back here as new, and a
+    // step added to R here is sent.
+    before.recordings[0].name = 'R';
+    kept.set(P_ID, before);
+    const back = await runCycle(host, store);
+    assert.deepEqual(back.review, []);
+    host.projects
+      .find((p) => p.project_id === P_ID)
+      .recordings[0].steps.push(step('01900000-0000-7000-8000-0000000003c1', 2));
+    await runCycle(host, store);
+    assert.equal(kept.get(P_ID).recordings[0].steps.length, 2);
+  });
+
+  it('regression_948_resolving_its_deletion_conflict_by_the_deletion_leaves_no_item_of_its_recordings', async () => {
+    const { host, store } = await agreedHost();
+    await pendingRecordingReview(host, store);
+    kept.delete(P_ID);
+    host.projects[0].name = 'P changed';
+    assert.deepEqual((await runCycle(host, store)).conflicts, [P_ID]);
+
+    await decide(host, store, (state, projects) =>
+      resolveConflict(state, projects, P_ID, DELETE_RESOLUTION),
+    );
+    assert.deepEqual(await itemsOf(store, P_ID), NONE);
+  });
+
+  it('regression_948_auto_accepting_its_server_deletion_leaves_no_item_of_its_recordings', async () => {
+    const { host, store } = await agreedHost();
+    await pendingRecordingReview(host, store);
+    const state = await loadSyncState(store);
+    setSettings(state, { autoAcceptDeletions: true });
+    await saveSyncState(store, state);
+    kept.delete(P_ID);
+
+    const result = await runCycle(host, store);
+    assert.deepEqual(result.autoAppliedDeletions, [P_ID]);
+    assert.deepEqual(ids(host.projects), [Q_ID]);
+    assert.deepEqual(await itemsOf(store, P_ID), NONE);
+  });
+  // A project deleted here while the server changed one of its recordings is
+  // a delete-vs-change conflict (SP-11), so it is settled through the
+  // conflict's resolution: kept deleted, nothing of it stays, and it comes back
+  // as new from the server, which keeps it (SP-13).
+  it('a_project_deleted_here_with_a_recording_review_pending_is_settled_through_its_conflict', async () => {
+    const { host, store } = await agreedHost();
+    await pendingRecordingReview(host, store);
+    host.projects = host.projects.filter((p) => p.project_id !== P_ID);
+    assert.deepEqual((await runCycle(host, store)).conflicts, [P_ID]);
+
+    await decide(host, store, (state, projects) =>
+      resolveConflict(state, projects, P_ID, DELETE_RESOLUTION),
+    );
+    assert.deepEqual(await itemsOf(store, P_ID), NONE);
+    // The first cycle reads the deletion here; the next adds P back as new.
+    await runCycle(host, store);
+    assert.deepEqual(ids(host.projects), [Q_ID]);
+    const back = await runCycle(host, store);
+    assert.deepEqual(back.review, []);
+    assert.deepEqual(ids(host.projects).sort(), [P_ID, Q_ID].sort());
+    assert.deepEqual(await itemsOf(store, P_ID), NONE);
   });
 });
