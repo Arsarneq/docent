@@ -175,8 +175,9 @@ test.describe('Desktop Panel — Cancel keeps what the confirmation guards', () 
     expect(await shown).toEqual({
       type: 'confirm',
       message:
-        'Delete project "Keep me" from this device? If the sync server holds it, it stays ' +
-        'there and a later sync adds it back here. Otherwise this cannot be undone.',
+        'Delete project "Keep me" from this device? If a sync server holds it, a later sync ' +
+        "adds back the server's copy, and changes here not yet synced are lost. Otherwise " +
+        'this cannot be undone.',
     });
     await settle(page);
 
