@@ -5256,10 +5256,12 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
                 .as_ref()
                 .is_some_and(|element| is_or_is_within(uia, &walker, element, &control));
             let element = uia_element_to_description(uia, &control)?;
-            let item = first_selected_name(&control).or_else(|| {
+            let read = first_selected_name(&control).or_else(|| {
                 let list = first_descendant_of_type(uia, &control, UIA_LIST_CONTROL_TYPE)?;
                 first_selected_name(&list)
             });
+            let nothing_chosen = matches!(read, Some(None));
+            let item = read.flatten();
             let own_edit = if element.tag == "ComboBox" {
                 first_descendant_of_type(uia, &control, UIA_EditControlTypeId.0)
                     .map(|edit| {
@@ -5272,6 +5274,7 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
             Some(SelectionControl {
                 element,
                 item,
+                nothing_chosen,
                 holds_focus,
                 own_edit,
             })
@@ -5339,8 +5342,9 @@ unsafe fn is_or_is_within(
     false
 }
 
-/// The Name of the first item of `control`'s selection, where it has one.
-unsafe fn first_selected_name(control: &IUIAutomationElement) -> Option<String> {
+/// `control`'s selection as read: the Name of its first item, `Some(None)`
+/// where it holds none, and `None` where it could not be read.
+unsafe fn first_selected_name(control: &IUIAutomationElement) -> Option<Option<String>> {
     let pattern: IUIAutomationSelectionPattern = control
         .GetCurrentPattern(UIA_SelectionPatternId)
         .ok()?
@@ -5348,10 +5352,10 @@ unsafe fn first_selected_name(control: &IUIAutomationElement) -> Option<String> 
         .ok()?;
     let selection = pattern.GetCurrentSelection().ok()?;
     if selection.Length().ok()? == 0 {
-        return None;
+        return Some(None);
     }
     let item = selection.GetElement(0).ok()?;
-    Some(get_string_property(&item, UIA_NamePropertyId))
+    Some(Some(get_string_property(&item, UIA_NamePropertyId)))
 }
 
 /// The first element of control type `control_type` under `parent`.

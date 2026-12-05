@@ -12325,6 +12325,7 @@ mod selection_control {
         SelectionControl {
             element,
             item: Some("Curlz MT".to_string()),
+            nothing_chosen: false,
             holds_focus,
             own_edit: FIELD,
         }
@@ -12337,6 +12338,7 @@ mod selection_control {
         SelectionControl {
             element,
             item: Some("Banana".to_string()),
+            nothing_chosen: false,
             holds_focus: true,
             own_edit: 0,
         }
@@ -12534,6 +12536,7 @@ mod selection_control {
         SelectionControl {
             element,
             item: Some("Documents".to_string()),
+            nothing_chosen: false,
             holds_focus: true,
             own_edit: 0,
         }
@@ -12611,5 +12614,28 @@ mod selection_control {
     fn letters_typed_in_a_combo_box_stay_their_type_when_the_value_change_comes_first() {
         let events = type_cu_in_the_combo(false);
         assert_eq!(type_values_of(&events), vec!["Cu"], "got {events:?}");
+    }
+
+    // Measured on Windows (Notepad's Font box, `c` then `o` typed): the combo
+    // box's list followed the letters, cleared its choice, and each letter
+    // wrote a `select` whose value was the combo box's own name. Letters are
+    // typing, and the `type` is their record, as on the extension.
+    #[test]
+    fn regression_noissue_letters_typed_in_a_combo_box_write_no_select() {
+        let events = type_cu_in_the_combo(true);
+        assert_eq!(selects_of(&events), Vec::new(), "got {events:?}");
+        assert_eq!(type_values_of(&events), vec!["Cu"], "got {events:?}");
+    }
+
+    // A control whose selection holds no item had nothing chosen: no
+    // `select`, rather than one whose value is the control's own name.
+    #[test]
+    fn regression_noissue_a_control_left_with_no_item_chosen_writes_no_select() {
+        let mut combo = font_combo(true);
+        combo.item = None;
+        combo.nothing_chosen = true;
+        let t = now_ms();
+        let events = run(controls_with(Some(combo), &[]), vec![after_key(1, t, 1)]);
+        assert_eq!(selects_of(&events), Vec::new(), "got {events:?}");
     }
 }

@@ -1752,6 +1752,9 @@ pub struct SelectionControl {
     /// The name of the first item of the control's selection, where one is
     /// readable.
     pub item: Option<String>,
+    /// The control's selection was read and holds no item: nothing is
+    /// chosen in it.
+    pub nothing_chosen: bool,
     /// The keyboard focus is on the control or inside it: the control the
     /// person acts in. A change in any other control is the program's.
     pub holds_focus: bool,
@@ -4824,6 +4827,20 @@ fn handle_selection<B: AccessibilityBackend>(
         // A control the person is not acting in changed by the program's
         // doing (a dialog refilling one list for the choice made in another).
         Some(control) if !control.holds_focus => return,
+        // Nothing is chosen in it (a combo box's list cleared by the text
+        // typed over it): no choice to write.
+        Some(control) if control.nothing_chosen => return,
+        // Letters typed into a combo box's own edit field move its list: the
+        // typing is the record, its `type`, as on the extension.
+        Some(control)
+            if control.own_edit != 0
+                && key_number != 0
+                && state.last_key.as_ref().is_some_and(|k| {
+                    k.control == control.own_edit && k.number == key_number && k.enters_text
+                }) =>
+        {
+            return
+        }
         // A mouse choice is written as its click and a `select` in a list or
         // a combo box, the controls a page's `<select>` is; a click on an
         // item of a tree or a data grid is the click alone, as on the
