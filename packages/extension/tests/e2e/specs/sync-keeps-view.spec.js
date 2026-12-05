@@ -30,6 +30,10 @@
  * with nothing said about them, and offers its change once the actions are
  * gone.
  *
+ * The review of a project's rename (#977): for a project held here it shows the
+ * incoming name and says accepting changes the name and metadata alone, which
+ * the panel can say only once the worker has told it the projects held here.
+ *
  * The manual hold takes the first request to the server from either side of
  * the extension, so it holds a manual sync wherever the extension runs it.
  */
@@ -1368,5 +1372,46 @@ test.describe('a recording that holds uncommitted actions is locked while it hol
     await expect(syncedBadge(page)).toHaveCount(1);
     expect(await storedNarrations(serviceWorker, 'Synced', 'Flow')).toEqual(['Before the sync']);
     await page.close();
+  });
+});
+
+// Regression: #977 — the review of a project's name and metadata, for a project
+// held here, says that accepting it leaves the recordings as they are. The panel
+// asks the worker for the projects held here before it draws the review; without
+// them the view would summarize the incoming project as one not held here.
+test.describe('regression_977: the review of a project held here', () => {
+  let server;
+  test.beforeEach(async () => {
+    server = await startReferenceServer();
+  });
+  test.afterEach(async () => {
+    await server?.stop();
+  });
+
+  test('regression_977_the_review_of_a_project_rename_says_the_recordings_are_not_changed', async ({
+    panelPage,
+    serviceWorker,
+  }) => {
+    const dialogs = collectDialogs(panelPage);
+    await prepare(panelPage, serviceWorker, server.baseUrl);
+    await converge(panelPage);
+    await editOnServer(server.baseUrl, (payload) => {
+      payload.project.name = 'Synced renamed';
+    });
+    await syncNow(panelPage);
+    expect(dialogs.at(-1)).toMatch(/1 change to review/);
+
+    await panelPage
+      .locator('#view-projects li', { hasText: 'Synced' })
+      .locator('.attention-badge')
+      .click();
+
+    const workflow = panelPage.locator('#view-sync-workflow');
+    await expect(workflow).toBeVisible();
+    await expect(workflow.locator('.sync-unit-name')).toHaveText('Synced renamed');
+    await expect(workflow).toContainText(
+      "Accepting changes the project's name and metadata. Your recordings are not changed; each keeps its own badge.",
+    );
+    await expect(workflow).not.toContainText(/\d+ recordings?\b/);
   });
 });
