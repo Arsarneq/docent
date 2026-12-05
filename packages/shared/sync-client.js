@@ -21,6 +21,8 @@ import {
   upsertReview,
   upsertConflict,
   clearItem,
+  PROJECT_UNIT_KEY,
+  unitKeyOf,
   getSettings,
   isDismissedIncoming,
 } from './sync-store.js';
@@ -908,23 +910,6 @@ function clearRecordingFromBaseline(state, project_id, recording_id) {
 function asVersionList(stored) {
   if (typeof stored === 'string') return [stored];
   return Array.isArray(stored) ? stored : [];
-}
-
-/**
- * The key under which a project's own name and metadata keep their sent
- * versions. A recording id is a UUIDv7, so no recording shares it.
- */
-const PROJECT_UNIT_KEY = 'project';
-
-/**
- * The key of a unit's kept versions within its project's entry: the
- * `recording_id`, or {@link PROJECT_UNIT_KEY} for the project's own unit.
- *
- * @param {string|null} recording_id - null for the project's own unit
- * @returns {string}
- */
-function unitKeyOf(recording_id) {
-  return recording_id ?? PROJECT_UNIT_KEY;
 }
 
 /**

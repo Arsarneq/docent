@@ -73,7 +73,7 @@
 // Governance declared in scripts/area-map.json (see its declared-governance entry): the adoption chokepoint appends step-history records and enforces the append-only superset rule, so it is bound by the format's step-history rules; the per-platform schemas are authoritative for field semantics.
 
 import { advanceBaseline } from './sync-baseline.js';
-import { clearItem, recordDismissedIncoming } from './sync-store.js';
+import { clearItem, forgetKeptVersions, recordDismissedIncoming } from './sync-store.js';
 import { canonicalize, digestProject, digestRecording } from './sync-digest.js';
 import { resolveActiveSteps } from './lib/session.js';
 import { uuidv7 } from './lib/uuid-v7.js';
@@ -358,6 +358,21 @@ export function isContentFastForward(base, candidate) {
 }
 
 /**
+ * Clear the user's decided item and drop the versions this client keeps of its
+ * unit: a version sent before the decision that the server holds again is
+ * another device's change (sync-protocol SP-10).
+ *
+ * @param {import('./sync-types.js').SyncState} state - mutated in place
+ * @param {import('./sync-types.js').UnitRef} unitRef
+ * @param {{project_id: string, recording_id: string|null}} item - the decided item
+ * @returns {void}
+ */
+function clearDecidedItem(state, unitRef, item) {
+  clearItem(state, unitRef);
+  forgetKeptVersions(state, item.project_id, item.recording_id);
+}
+
+/**
  * Accept a PENDING Review-and-Accept item: adopt the retained incoming change.
  *
  * Steps, in an order that keeps the store untouched
@@ -491,7 +506,7 @@ export function acceptReview(state, projects, unitRef, options = {}) {
   //    item is returned in its APPLIED form so the caller can observe the
   //    transition even though it no longer needs attention.
   const appliedItem = { ...item, status: 'APPLIED' };
-  clearItem(state, unitRef);
+  clearDecidedItem(state, unitRef, item);
 
   return { ok: true, kind: 'review', reason: null, item: appliedItem, projects: nextProjects };
 }
@@ -608,7 +623,7 @@ export function declineReview(state, projects, unitRef) {
   // Keep the local version unchanged; do NOT push and do NOT advance the baseline.
   // Clear the Review item FIRST: `clearItem` returns the Unit fully
   // to NONE, which also wipes any prior dismissed-incoming marker for it.
-  clearItem(state, unitRef);
+  clearDecidedItem(state, unitRef, item);
 
   // Record the declined incoming version as dismissed AFTER the clear, so the
   // dismissal survives and the same incoming version is not re-offered next cycle.
@@ -853,7 +868,7 @@ export function resolveConflict(state, projects, unitRef, resolvedState, options
       // incoming side is itself a deletion so the settled deletion (or
       // the kept survivor) reads correctly on the next cycle. Siblings untouched.
       advanceRecordingBaselineEntry(state, item.project_id, item.recording_id, item.incoming, now);
-      clearItem(state, unitRef);
+      clearDecidedItem(state, unitRef, item);
       return {
         ok: true,
         kind: 'conflict',
@@ -872,7 +887,7 @@ export function resolveConflict(state, projects, unitRef, resolvedState, options
       (project) => !(project && project.project_id === item.project_id),
     );
     advanceProjectBaselineEntry(state, item.project_id, item.incoming, now);
-    clearItem(state, unitRef);
+    clearDecidedItem(state, unitRef, item);
     return {
       ok: true,
       kind: 'conflict',
@@ -994,7 +1009,7 @@ export function resolveConflict(state, projects, unitRef, resolvedState, options
   // Clear the Conflict only now that adoption is guaranteed to succeed.
   // Resolution pushes nothing; the adopted state propagates on the next cycle,
   // except a project deleted here, which stays on the server (SP-16, SP-13).
-  clearItem(state, unitRef);
+  clearDecidedItem(state, unitRef, item);
 
   return { ok: true, kind: 'conflict', reason: null, item, projects: nextProjects, retained };
 }
