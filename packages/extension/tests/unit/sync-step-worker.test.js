@@ -21,8 +21,9 @@
  * panel reports its view; a start keeps the backstop alarm it finds; a
  * conflict resolved while a cycle is held stays resolved; side panels and
  * panels in tabs are each found among the panels that reported; a cycle the
- * browser cuts off leaves a state the next cycle pushes from; and a running
- * cycle keeps the worker busy.
+ * browser cuts off leaves a state the next cycle pushes from; a running
+ * cycle keeps the worker busy; and a rename or a reorder made while a cycle's
+ * pull or push is held reaches the server.
  *
  * Uses the Node.js built-in test runner.
  */
@@ -681,6 +682,121 @@ describe('a long cycle', () => {
     } finally {
       mock.timers.reset();
     }
+  });
+});
+
+describe('a rename or a reorder while a sync runs (sync protocol SP-6, SP-10)', () => {
+  /** The active steps' narrations of a stored recording, in order. */
+  const activeNarrations = (recording) => {
+    const latest = new Map();
+    for (const step of recording?.steps ?? []) {
+      const seen = latest.get(step.logical_id);
+      if (!seen || step.uuid > seen.uuid) latest.set(step.logical_id, step);
+    }
+    return [...latest.values()]
+      .filter((step) => !step.deleted)
+      .sort((a, b) => a.step_number - b.step_number)
+      .map((step) => step.narration);
+  };
+  const onServer = ({ project_id }) => {
+    const held = server.get(project_id);
+    return {
+      project: held.project.name,
+      recording: held.recordings[0].name,
+      steps: activeNarrations(held.recordings[0]),
+    };
+  };
+  const here = ({ project_id }) => {
+    const project = storageData.projects.find((p) => p.project_id === project_id);
+    return {
+      project: project.name,
+      recording: project.recordings[0].name,
+      steps: activeNarrations(project.recordings[0]),
+    };
+  };
+
+  /** Send `message` while the cycle's first request of `method` is held; the cycle's result. */
+  async function whileHeld(method, message) {
+    const slow = holdServer(method);
+    const run = ask({ type: 'SYNC_RUN' });
+    await slow.arrived;
+    assert.equal((await ask(message)).ok, true, 'the change is answered');
+    slow.release();
+    return (await run).result;
+  }
+
+  /** R with steps s1 and s2, agreed with the server. */
+  async function agreedTwoSteps() {
+    const ids = await agreedRecording();
+    await ask({ type: 'RECORDING_OPEN', ...ids });
+    for (const narration of ['s1', 's2']) {
+      // An action the schema accepts in full, so the pull reads the project back.
+      storageData.pendingActions = [
+        {
+          type: 'navigate',
+          timestamp: 1,
+          capture_mode: 'dom',
+          context_id: 1,
+          url: 'https://example.com',
+          nav_type: 'typed',
+        },
+      ];
+      storageData.pendingCount = 1;
+      assert.equal((await ask({ type: 'STEP_COMMIT', ...ids, narration })).ok, true);
+    }
+    await ask({ type: 'PROJECT_OPEN', project_id: ids.project_id });
+    // The panel that opened R reports that it left it.
+    openPanel('panel-a').show(null);
+    await ask({ type: 'SYNC_RUN' });
+    await ask({ type: 'SYNC_RUN' });
+    assert.deepEqual(onServer(ids).steps, ['s1', 's2']);
+    return ids;
+  }
+  const logicalIds = ({ project_id }) => {
+    const recording = storageData.projects.find((p) => p.project_id === project_id).recordings[0];
+    const latest = new Map();
+    for (const step of recording.steps) latest.set(step.narration, step.logical_id);
+    return latest;
+  };
+
+  for (const kind of ['project', 'recording']) {
+    const rename = (ids, name) =>
+      kind === 'project'
+        ? { type: 'PROJECT_RENAME', project_id: ids.project_id, name }
+        : { type: 'RECORDING_RENAME', ...ids, name };
+
+    it(`a ${kind} renamed while the pull is held is sent by that cycle, and one renamed while the push is held by the next`, async () => {
+      const ids = await agreedRecording();
+
+      assert.equal((await whileHeld('GET', rename(ids, 'Two'))).halted, false);
+      assert.equal(onServer(ids)[kind], 'Two', 'reconciled and sent in that cycle');
+
+      await ask(rename(ids, 'Three'));
+      assert.equal((await whileHeld('PUT', rename(ids, 'Four'))).halted, false);
+      assert.equal(onServer(ids)[kind], 'Three', 'the push sent what the step read');
+      assert.equal(here(ids)[kind], 'Four', 'the rename made meanwhile is kept');
+      await ask({ type: 'SYNC_RUN' });
+      assert.equal(onServer(ids)[kind], 'Four', 'and the next cycle sends it');
+    });
+  }
+
+  it('steps reordered while the pull is held are sent by that cycle, and while the push is held by the next', async () => {
+    const ids = await agreedTwoSteps();
+    const order = (...narrations) => ({
+      type: 'STEPS_REORDER',
+      ...ids,
+      orderedLogicalIds: narrations.map((n) => logicalIds(ids).get(n)),
+    });
+
+    assert.equal((await whileHeld('GET', order('s2', 's1'))).halted, false);
+    assert.deepEqual(onServer(ids).steps, ['s2', 's1'], 'reconciled and sent in that cycle');
+
+    await ask({ type: 'RECORDING_RENAME', ...ids, name: 'Changed' });
+    assert.equal((await whileHeld('PUT', order('s1', 's2'))).halted, false);
+    assert.deepEqual(onServer(ids).steps, ['s2', 's1'], 'the push sent what the step read');
+    assert.deepEqual(here(ids).steps, ['s1', 's2'], 'the reorder made meanwhile is kept');
+    await ask({ type: 'SYNC_RUN' });
+    assert.deepEqual(onServer(ids).steps, ['s1', 's2'], 'and the next cycle sends it');
   });
 });
 

@@ -2,7 +2,8 @@
  * Desktop Panel — Advanced Flow Tests
  *
  * Tests dispatch send with mocked fetch, sync flow, a sync that ends while a
- * recording or a re-record is open, inline rename,
+ * recording or a re-record is open, a rename or a reorder made while a sync
+ * runs, inline rename,
  * recording selector (multi-recording dispatch), re-record cancel, project and
  * recording creation by the Enter key, and cancelling the new-project and
  * new-recording forms.
@@ -1224,6 +1225,142 @@ test.describe('Desktop Panel — Auto-Sync starts a cycle on a data change', () 
         { timeout: 10000 },
       )
       .toContain('L');
+  });
+});
+
+/** Answer the next prompt with `answer`, then click `selector` to rename. */
+async function renameBy(page, selector, answer) {
+  await page.evaluate((value) => {
+    window.prompt = () => value;
+  }, answer);
+  await page.click(selector);
+  await expect(page.locator(selector)).toHaveText(answer);
+}
+
+/** Back to the projects list from any view. */
+async function toList(page) {
+  await page.click('#bc-projects');
+  await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 5000 });
+}
+
+/**
+ * What the server and this client hold for the one project and its first
+ * recording: the names, and the narrations of the active steps in order.
+ */
+async function heldBoth(page) {
+  return page.evaluate(() => {
+    const active = (recording) => {
+      const latest = new Map();
+      for (const step of recording.steps) {
+        const seen = latest.get(step.logical_id);
+        if (!seen || step.uuid > seen.uuid) latest.set(step.logical_id, step);
+      }
+      return [...latest.values()]
+        .filter((step) => !step.deleted)
+        .sort((a, b) => a.step_number - b.step_number)
+        .map((step) => step.narration);
+    };
+    const describe = (project, recordings) => ({
+      project: project.name,
+      recording: recordings[0].name,
+      steps: active(recordings[0]),
+    });
+    const saved = JSON.parse(window.__TAURI__._getSavedState()).projects[0];
+    const stored = [...window.__syncServer.stored.values()][0];
+    return {
+      here: describe(saved, saved.recordings),
+      server: describe(stored.project, stored.recordings),
+    };
+  });
+}
+
+// A rename or a reorder is work like any other: made while the pull runs, the
+// cycle's reconcile step reads it and its push sends it; made while the push
+// runs, it is kept here and the next cycle sends it (sync protocol SP-6,
+// SP-10).
+test.describe('Desktop Panel — A rename or a reorder made while a sync runs', () => {
+  test('a_project_renamed_while_the_pull_or_the_push_is_held_reaches_the_server', async ({
+    page,
+  }) => {
+    const syncServer = await syncedProject(page, []);
+    await syncServer.syncWhile(async () => {
+      await openFromList(page, 'P');
+      await renameBy(page, '#project-title', 'P2');
+      await toList(page);
+    });
+    expect((await heldBoth(page)).server.project).toBe('P2');
+
+    await openFromList(page, 'P2', 'R');
+    await commitStep(page, 'a2');
+    await toList(page);
+    await syncServer.syncWhile(async () => {
+      await openFromList(page, 'P2');
+      await renameBy(page, '#project-title', 'P3');
+      await toList(page);
+    }, 'push');
+    expect(await heldBoth(page)).toMatchObject({
+      here: { project: 'P3' },
+      server: { project: 'P2' },
+    });
+    await syncServer.sync();
+    expect((await heldBoth(page)).server.project).toBe('P3');
+  });
+
+  test('a_recording_renamed_while_the_pull_or_the_push_is_held_reaches_the_server', async ({
+    page,
+  }) => {
+    const syncServer = await syncedProject(page, []);
+    await syncServer.syncWhile(async () => {
+      await openFromList(page, 'P', 'R');
+      await renameBy(page, '#recording-title', 'R2');
+      await toList(page);
+    });
+    expect((await heldBoth(page)).server.recording).toBe('R2');
+
+    await openFromList(page, 'P', 'R2');
+    await commitStep(page, 'a2');
+    await toList(page);
+    await syncServer.syncWhile(async () => {
+      await openFromList(page, 'P', 'R2');
+      await renameBy(page, '#recording-title', 'R3');
+      await toList(page);
+    }, 'push');
+    expect(await heldBoth(page)).toMatchObject({
+      here: { recording: 'R3' },
+      server: { recording: 'R2' },
+    });
+    await syncServer.sync();
+    expect((await heldBoth(page)).server.recording).toBe('R3');
+  });
+
+  test('steps_reordered_while_the_pull_or_the_push_is_held_reach_the_server', async ({ page }) => {
+    const syncServer = await syncedProject(page, []);
+    await openFromList(page, 'P', 'R');
+    await commitStep(page, 'a2');
+    await toList(page);
+    await syncServer.sync();
+    await syncServer.sync();
+    const moveSecondUp = async () => {
+      await openFromList(page, 'P', 'R');
+      await page.focus('.step-item:nth-child(2) .step-narration');
+      await page.keyboard.press('Alt+ArrowUp');
+      await expect(page.locator('.step-item:nth-child(1) .step-narration')).toBeFocused();
+      await toList(page);
+    };
+
+    await syncServer.syncWhile(moveSecondUp);
+    expect((await heldBoth(page)).server.steps).toEqual(['a2', 'a1']);
+
+    await openFromList(page, 'P', 'R');
+    await commitStep(page, 'a3');
+    await toList(page);
+    await syncServer.syncWhile(moveSecondUp, 'push');
+    expect(await heldBoth(page)).toMatchObject({
+      here: { steps: ['a1', 'a2', 'a3'] },
+      server: { steps: ['a2', 'a1', 'a3'] },
+    });
+    await syncServer.sync();
+    expect((await heldBoth(page)).server.steps).toEqual(['a1', 'a2', 'a3']);
   });
 });
 
