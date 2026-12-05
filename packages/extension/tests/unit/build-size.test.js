@@ -9,21 +9,32 @@
  * Two kinds of limit live here — do not conflate them:
  *
  *   HARD limit (external, non-negotiable): the Chrome Web Store caps an
- *   extension at 10MB ZIPPED. The "total under 1MB uncompressed" check is the
- *   guard for this — with compression on top it leaves an enormous margin, so
- *   the real platform ceiling is never actually in play.
+ *   extension at 10MB ZIPPED. The whole-package check (every shipped file,
+ *   uncompressed, under TOTAL_BUDGET_KB) is the guard for this: its budget
+ *   sits about a tenth of the way to that cap before any compression, so the
+ *   real platform ceiling is never in play.
  *
  *   SOFT limits (self-imposed guardrails): the per-type JS/CSS/HTML budgets
  *   below. They are NOT platform requirements — they are tripwires we own and
  *   may deliberately raise when a legitimate, intentional artifact grows the
  *   bundle. When raising one, update the number AND the rationale so the
  *   tripwire keeps catching *unexpected* growth.
- *   Headroom target (the per-type soft budgets; the whole-package limit above
- *   is not one): a raise sets the budget to the measured size plus 3%, rounded
- *   up to the next whole KB; its history entry records the measured size in
- *   bytes and the install layout it was measured in, the margin the new budget
- *   leaves, and the files whose size changed since the previously recorded
- *   size, with their byte deltas; a raise that departs from the 3% states why.
+ *
+ *   Headroom target (the JS budget and the whole-package budget): a raise
+ *   sets the budget to the measured size plus 3%, rounded up to the next
+ *   whole KB; its history entry records the measured size in bytes and the
+ *   install layout it was measured in, the margin the new budget leaves, and
+ *   the files whose size changed since the previously recorded size, with
+ *   their byte deltas; a raise that departs from the 3% states why.
+ *
+ * Whole-package budget history:
+ *   - Originally 1MB (1,024KB), with no size recorded.
+ *   - Raised to 1043KB: measured 1,036,698 B (`node_modules` linked inside
+ *     the checkout), which left 11,878 B under 1MB; margin 31,334 B; no
+ *     earlier size is recorded to give growth against. The largest files are
+ *     the generated validator (153,528 B), `content/recorder.js` (95,697 B),
+ *     `shared/sync-client.js` (93,763 B) and `sidepanel/panel.js`
+ *     (93,528 B); no new dependency.
  *
  * JS budget history:
  *   - Originally 200KB (hand-written ES modules only).
@@ -248,6 +259,7 @@ function formatSize(bytes) {
 const extensionExcludes = ['node_modules', 'tests', '.git', 'coverage'];
 
 const JS_BUDGET_KB = 891;
+const TOTAL_BUDGET_KB = 1043;
 
 /** The headroom rule's figures for a measured size: the next budget and its margin. */
 function nextBudget(bytes) {
@@ -277,12 +289,12 @@ describe('Build size: Extension', () => {
     assert.ok(size < 100 * 1024, `Extension HTML is ${formatSize(size)} (limit: 100KB).`);
   });
 
-  it('total extension size (shipped files) is under 1MB uncompressed', () => {
+  it(`total extension size (shipped files) is under ${TOTAL_BUDGET_KB}KB uncompressed`, () => {
     const size = getDirSize(extensionDir, null, extensionExcludes);
     assert.ok(size > 0, 'Extension directory appears empty');
     assert.ok(
-      size < 1024 * 1024,
-      `Extension total is ${formatSize(size)} (limit: 1MB uncompressed). This guards the HARD external limit: Chrome Web Store caps extensions at 10MB zipped, so 1MB uncompressed leaves a large margin after compression.`,
+      size < TOTAL_BUDGET_KB * 1024,
+      `Extension total is ${formatSize(size)} (${nextBudget(size)}; limit: ${TOTAL_BUDGET_KB}KB uncompressed). This guards the HARD external limit: the Chrome Web Store caps extensions at 10MB zipped, and this budget sits far below it before compression. Raise it by the headroom rule in this file's header, with its history entry.`,
     );
   });
 });
