@@ -99,6 +99,17 @@
  *     `adapter-tauri.js` by 535 B with reading AltGr in the shortcut test of
  *     a key on a sensitive field; the rest is earlier growth that stayed
  *     under the last budget; no new dependency.
+ *   - Raised to 631KB for import and the sync pull accepting a file of the
+ *     same schema major: measured 626,926 B (`node_modules` inside the
+ *     checkout); margin 19,218 B; growth since 618,307 B at e5186911
+ *     (origin/main, rebuilt with `node_modules` linked into the checkout,
+ *     which measures 105 B more, all in `tauri-bridge.js`; growth from the
+ *     606,192 B the entry above records landed inside the last budget):
+ *     `shared/lib/validate-import.js` +4,716 B, `shared/lib/format-stamp.js`
+ *     +3,791 B, `shared/sync-client.js` +140 B, `adapter-tauri.js` +30 B,
+ *     `panel.js` −58 B. Deliberate: the shared stamp rule, which compares
+ *     versions and words each refusal for the person, and the import check
+ *     both panels run; no new dependency.
  *
  * Requires `npm run build:desktop-dist` to have been run first.
  */
@@ -112,7 +123,7 @@ import { fileURLToPath } from 'node:url';
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
 const desktopDistDir = resolve(__dirname, '../../dist');
 
-const JS_BUDGET_KB = 610;
+const JS_BUDGET_KB = 631;
 
 /** The headroom rule's figures for a measured size: the next budget and its margin. */
 function nextBudget(bytes) {

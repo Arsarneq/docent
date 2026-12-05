@@ -123,6 +123,7 @@ export const DELTA_RE = /^schemas\/.*\.delta\.json$/;
 
 const ALLOWED_RELEASE_OUTPUTS = [
   'schemas/dist/', // composed published schemas (build artifacts)
+  'scripts/schema-change-exceptions.json', // emptied by the release run; a feature branch may edit it too
   'README.md', // version table + desktop badge
   'docs/technical/session-format.md', // version table
   'packages/extension/manifest.json', // extension app version

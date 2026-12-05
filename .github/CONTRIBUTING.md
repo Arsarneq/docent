@@ -164,6 +164,8 @@ The import validators under `packages/shared/generated/` are generated, eval-fre
 
 Edit a source layer, never a file under `schemas/dist/` directly: those files are build output ([session-format](../docs/technical/session-format.md#json-schema-files) has the composition model). A CI guard blocks `schemas/dist/` edits and leaf-`version` bumps in feature PRs ([PUBLISHING](PUBLISHING.md#test-gating-and-the-version-pr)).
 
+To change a schema beyond a description, add a dated entry to [`scripts/schema-change-exceptions.json`](../scripts/schema-change-exceptions.json) that names the issue or pull request where the change was agreed ([CI gates](../docs/guides/ci.md#the-lint-and-freshness-gates), the Schema changes row).
+
 A schema **major version bump needs no manual test-fixture re-stamping**, because the backward-compatibility corpus validates by shape ([backward-compat](../docs/test/backward-compat.md#validation-is-by-shape-not-by-version-stamp)).
 
 ## Running Tests
