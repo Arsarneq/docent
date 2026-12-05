@@ -849,10 +849,11 @@ conflict):
 
 - **SP-12.** **Auto-accept updates** — a `changed-incoming` review is applied automatically
   **only** when the incoming version is an _append-only fast-forward_ of your
-  baseline: it strictly adds new step records, dropping none of the baseline's
-  records (retention is checked by record identity), **and changes nothing
-  else** — same name, same metadata. A change that drops or replaces step
-  records, renames the unit, or edits metadata — any change beyond appending
+  baseline: it strictly adds new step records, dropping or changing none of the
+  baseline's records (a baseline step record counts as kept only when the
+  incoming version holds it with the same identity and the same content),
+  **and changes nothing else** — same name, same metadata. A change that drops,
+  replaces or changes step records, renames the unit, or edits metadata — any change beyond appending
   steps — still becomes a review even with this on (a step append is lossless to
   adopt silently; a rename of a unit you may have open is a separate, surprising
   change). The predicate is a

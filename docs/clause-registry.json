@@ -1747,7 +1747,7 @@
       "doc": "docs/api/sync-protocol.md",
       "clause": "SP-12",
       "tag": "check-exists",
-      "check-ref": "The identity-based append-only-and-nothing-else predicate is pinned by packages/shared/tests/unit/fast-forward-superset.property.test.js; the deletions toggle’s auto-apply outcomes by packages/shared/tests/unit/reported-counts.property.test.js; recording-level scoping (project metadata never a fast-forward candidate) by packages/shared/tests/unit/interaction-free-automatic.property.test.js (npm run test:shared). The declined-version-is-never-auto-applied cross-reference shares SP-18's named gap.",
+      "check-ref": "The append-only-and-nothing-else predicate, a baseline step record kept only when the incoming version holds it with the same identity and the same content, is pinned by packages/shared/tests/unit/fast-forward-superset.property.test.js, with a full cycle in which a step record held with other content beside an appended one is held for Review; the deletions toggle’s auto-apply outcomes by packages/shared/tests/unit/reported-counts.property.test.js; recording-level scoping (project metadata never a fast-forward candidate) by packages/shared/tests/unit/interaction-free-automatic.property.test.js (npm run test:shared). The declined-version-is-never-auto-applied cross-reference shares SP-18's named gap.",
       "test-cases": [
         "with Auto-Accept-Updates ON, auto-applies ONLY the append-only-superset incoming versions and defers every non-superset to Review",
         "a candidate that drops a base uuid is NOT a superset",
@@ -1756,7 +1756,9 @@
         "a metadata-only change (identical steps) is NOT a content fast-forward",
         "a history-dropping change is NOT a content fast-forward even with the same name",
         "reports pushed / pulled / mismatched / errors / review / conflicts / autoAppliedUpdates / autoAppliedDeletions equal to the sets the cycle actually produced",
-        "runs a full sync cycle over an arbitrary mix of fates and policies without ever requesting user input — auto-pushing changed-local-outgoing units and running settings-gated auto-applies, while adopting no deferred change into a local recording"
+        "runs a full sync cycle over an arbitrary mix of fates and policies without ever requesting user input — auto-pushing changed-local-outgoing units and running settings-gated auto-applies, while adopting no deferred change into a local recording",
+        "regression_noissue_auto_accept_holds_a_step_record_changed_in_place_for_review",
+        "a candidate holding a base uuid with other content does not keep that record"
       ]
     },
     {

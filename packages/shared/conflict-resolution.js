@@ -321,7 +321,8 @@ function advanceProjectFieldsBaselineEntry(state, project_id, incomingProjectCop
 
 /**
  * Report whether `candidate` is an **append-only superset** of `base` — i.e. it
- * RETAINS every committed step record (by `uuid`) present in `base`. This is the
+ * holds every committed step record present in `base` with the same `uuid` and
+ * the same content (sync-protocol SP-12). This is the
  * **fast-forward** predicate the orchestrator's Auto-Accept-Updates path uses to
  * decide whether a `changed-incoming` recording may be auto-applied: an incoming
  * version is auto-applied only when it is a true fast-forward of the Sync_Baseline
@@ -329,18 +330,23 @@ function advanceProjectFieldsBaselineEntry(state, project_id, incomingProjectCop
  * rewritten or records dropped) is still held for explicit Review.
  *
  * Exported for reuse by the orchestrator. It is total over both granularities
- * (recording- and project-level {@link UnitCopy}) via {@link collectStepUuids},
+ * (recording- and project-level {@link UnitCopy}) via {@link collectStepRecords},
  * and treats a `null`/absent `base` as having no records (so anything is a
- * superset of nothing).
+ * superset of nothing). A record is compared in its canonical form, the one the
+ * unit digests read, so key order never matters.
  *
  * @param {import('./sync-types.js').UnitCopy | null | undefined} base - the baseline version
  * @param {import('./sync-types.js').UnitCopy | null | undefined} candidate - the incoming version
- * @returns {boolean} true iff `candidate` retains every step record present in `base`
+ * @returns {boolean} true iff `candidate` holds every step record of `base` unchanged
  */
 export function isAppendOnlySuperset(base, candidate) {
-  const present = collectStepUuids(candidate);
-  for (const uuid of collectStepUuids(base)) {
-    if (!present.has(uuid)) return false;
+  const held = collectStepRecords(candidate);
+  for (const [uuid, contents] of collectStepRecords(base)) {
+    // A record is kept only when every record the candidate holds under its
+    // uuid is that record, content included.
+    const there = held.get(uuid);
+    if (!there || there.size !== contents.size) return false;
+    for (const content of there) if (!contents.has(content)) return false;
   }
   return true;
 }
@@ -772,6 +778,30 @@ export function declineReview(state, projects, unitRef) {
  * @type {{ deleted: true }}
  */
 export const DELETE_RESOLUTION = Object.freeze({ deleted: true });
+
+/**
+ * Every step record of a {@link UnitCopy}, recording- or project-level, as a map
+ * from its `uuid` to the canonical forms of the records that carry it.
+ *
+ * @param {import('./sync-types.js').UnitCopy | null | undefined} unitCopy
+ * @returns {Map<string, Set<string>>}
+ */
+function collectStepRecords(unitCopy) {
+  const records = new Map();
+  const add = (step) => {
+    if (!step || step.uuid == null) return;
+    if (!records.has(step.uuid)) records.set(step.uuid, new Set());
+    records.get(step.uuid).add(canonicalize(step));
+  };
+  if (!unitCopy || typeof unitCopy !== 'object') return records;
+  if (Array.isArray(unitCopy.steps)) unitCopy.steps.forEach(add);
+  if (Array.isArray(unitCopy.recordings)) {
+    for (const recording of unitCopy.recordings) {
+      if (recording && Array.isArray(recording.steps)) recording.steps.forEach(add);
+    }
+  }
+  return records;
+}
 
 /**
  * Collect the set of step-record `uuid`s contained in a {@link UnitCopy}, across
