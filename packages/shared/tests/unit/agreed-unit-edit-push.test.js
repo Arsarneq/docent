@@ -213,27 +213,6 @@ describe('an agreed unit changed here again before a pull brought its push back'
     assert.deepEqual(kept.get(PROJECT_ID).recordings, [], 'the deletion reaches the server');
   });
 
-  it('regression_937_a_recording_set_back_here_to_its_agreed_version_after_its_push_is_pushed', async () => {
-    const { store, projects } = await agreed();
-    const first = await cycle(recordingRenamed(projects, 'First edit'), store);
-
-    const back = await cycle(recordingRenamed(first.projects, 'Recording'), store);
-    assert.deepEqual(back.result.review, [], 'its own pushed version is not offered');
-    assert.deepEqual(back.result.conflicts, []);
-    assert.equal(recordingOnServer(), 'Recording', 'the agreed version reaches the server');
-
-    await cycle(back.projects, store);
-    assert.equal(store.getState().sentVersions[PROJECT_ID], undefined, 'dropped once agreed again');
-  });
-
-  it('regression_937_a_project_renamed_back_here_to_its_agreed_name_after_its_push_is_pushed', async () => {
-    const { store, projects } = await agreed();
-    const first = await cycle(renamed(projects, 'First name'), store);
-    const back = await cycle(renamed(first.projects, 'New project'), store);
-    assert.deepEqual(back.result.review, [], 'its own pushed name is not offered');
-    assert.equal(nameOnServer(), 'New project', 'the agreed name reaches the server');
-  });
-
   it('keeps no version of a unit sent at its baseline entry, and none once the server holds that entry', async () => {
     const { store, projects } = await agreed();
     assert.equal(store.getState().sentVersions[PROJECT_ID], undefined, 'nothing kept once agreed');
@@ -278,7 +257,20 @@ describe('an agreed unit whose pulled version this client did not send, or whose
     assert.equal(recordingOnServer(), 'First edit', 'the server keeps its version');
   });
 
-  it('stays in its stored review when the server is back at a version this client sent', async () => {
+  it('offers its own pushed version for review when it is set back here to its agreed version', async () => {
+    const { store, projects } = await agreed();
+    const first = await cycle(recordingRenamed(projects, 'First edit'), store);
+
+    const back = await cycle(recordingRenamed(first.projects, 'Recording'), store);
+    assert.deepEqual(back.result.review, [RECORDING_REF], 'the pushed version is offered');
+    assert.equal(recordingOnServer(), 'First edit', 'the server keeps its version');
+
+    const next = await cycle(recordingRenamed(back.projects, 'Second edit'), store);
+    assert.deepEqual(next.result.conflicts, [RECORDING_REF], 'its stored review is changed here');
+    assert.equal(recordingOnServer(), 'First edit', 'the server keeps its version');
+  });
+
+  it('is a conflict when edited here while its review waits and the server is back at a version this client sent', async () => {
     const { store, projects } = await agreed();
     const first = await cycle(recordingRenamed(projects, 'First edit'), store);
     const sent = structuredClone(kept.get(PROJECT_ID));
@@ -289,8 +281,8 @@ describe('an agreed unit whose pulled version this client did not send, or whose
     assert.deepEqual(offered.result.review, [RECORDING_REF]);
 
     kept.set(PROJECT_ID, sent);
-    await cycle(offered.projects, store);
-    assert.ok(store.getState().reviews[RECORDING_REF], 'the review still waits');
+    const next = await cycle(recordingRenamed(offered.projects, 'Third edit'), store);
+    assert.deepEqual(next.result.conflicts, [RECORDING_REF], 'its review is stored');
     assert.equal(recordingOnServer(), 'First edit', 'the server keeps its version');
   });
 
@@ -343,7 +335,7 @@ function keptOfRecording(store) {
 }
 
 describe('an agreed unit after the user decided it', () => {
-  it('is a conflict when another device puts back a version sent before a resolution', async () => {
+  it('is a conflict when another device puts back a version sent before a resolution, and it is edited here', async () => {
     const { store, next: conflicted, sentFirst } = await pushedThenChangedElsewhere('Second edit');
     assert.deepEqual(conflicted.result.conflicts, [RECORDING_REF]);
     const state = store.getState();
@@ -359,7 +351,7 @@ describe('an agreed unit after the user decided it', () => {
     assert.equal(recordingOnServer(), 'First edit', 'the server keeps its version');
   });
 
-  it('is a conflict when another device puts back a version sent before an accepted review', async () => {
+  it('is a conflict when another device puts back a version sent before an accepted review, and it is edited here', async () => {
     const { store, next: offered, sentFirst } = await pushedThenChangedElsewhere('Recording');
     assert.deepEqual(offered.result.review, [RECORDING_REF]);
     const state = store.getState();
@@ -374,7 +366,7 @@ describe('an agreed unit after the user decided it', () => {
     assert.equal(recordingOnServer(), 'First edit', 'the server keeps its version');
   });
 
-  it('is a conflict when another device puts back a version sent before a declined review', async () => {
+  it('is a conflict when another device puts back a version sent before a declined review, and it is edited here', async () => {
     const { store, next: offered, sentFirst } = await pushedThenChangedElsewhere('Recording');
     assert.deepEqual(offered.result.review, [RECORDING_REF]);
     const state = store.getState();
@@ -411,5 +403,73 @@ describe('an agreed unit after the user decided it', () => {
     const after = await cycle(withoutIt, store);
     assert.deepEqual(after.result.conflicts, [RECORDING_REF], 'its review is stored');
     assert.equal(recordingOnServer(), 'First edit', 'the deletion does not reach the server');
+  });
+
+  it('a project-level resolution drops the kept versions of its recordings', async () => {
+    const { store, projects } = await agreed();
+    const first = await cycle(recordingRenamed(projects, 'First edit'), store);
+    const sentFirst = structuredClone(kept.get(PROJECT_ID));
+    changeOnServer((payload) => {
+      payload.recordings[0].name = 'Changed elsewhere';
+    });
+    const deleted = await cycle([], store);
+    assert.deepEqual(deleted.result.conflicts, [PROJECT_ID]);
+    const state = store.getState();
+    const incoming = structuredClone(state.conflicts[PROJECT_ID].incoming);
+    const resolved = resolveConflict(state, deleted.projects, PROJECT_ID, incoming);
+    assert.equal(resolved.ok, true);
+    assert.equal(state.sentVersions[PROJECT_ID], undefined, 'every unit of the project');
+    await store.save(state);
+
+    kept.set(PROJECT_ID, sentFirst);
+    const after = await cycle(recordingRenamed(resolved.projects, 'Third edit'), store);
+    assert.deepEqual(after.result.conflicts, [RECORDING_REF], 'another device moved it');
+    assert.equal(recordingOnServer(), 'First edit', 'the server keeps its version');
+  });
+
+  it('a project-level deletion drops the kept versions of its recordings', async () => {
+    const { store, projects } = await agreed();
+    await cycle(recordingRenamed(projects, 'First edit'), store);
+    changeOnServer((payload) => {
+      payload.recordings[0].name = 'Changed elsewhere';
+    });
+    const deleted = await cycle([], store);
+    assert.deepEqual(deleted.result.conflicts, [PROJECT_ID]);
+    const state = store.getState();
+    const resolved = resolveConflict(state, deleted.projects, PROJECT_ID, DELETE_RESOLUTION);
+    assert.equal(resolved.ok, true);
+    assert.equal(state.sentVersions[PROJECT_ID], undefined, 'every unit of the project');
+  });
+
+  it('a project-level accepted review drops the kept versions of its recordings', async () => {
+    const { store, projects } = await agreed();
+    const first = await cycle(recordingRenamed(projects, 'First edit'), store);
+    const sentFirst = structuredClone(kept.get(PROJECT_ID));
+    changeOnServer((payload) => {
+      payload.project.name = 'Renamed elsewhere';
+      payload.recordings[0].name = 'Changed elsewhere';
+    });
+    // The recording is open here, so only the project's own unit is offered.
+    const open = { ...liveState, getLockedRecordingIds: () => new Set([RECORDING_ID]) };
+    const offered = await sync(
+      'https://srv.test',
+      null,
+      first.projects,
+      STUB_SCHEMA,
+      passValidator,
+      store,
+      open,
+    );
+    assert.deepEqual(offered.result.review, [PROJECT_ID]);
+    const state = store.getState();
+    const accepted = acceptReview(state, offered.projects, PROJECT_ID);
+    assert.equal(accepted.ok, true);
+    assert.equal(state.sentVersions[PROJECT_ID], undefined, 'every unit of the project');
+    await store.save(state);
+
+    kept.set(PROJECT_ID, sentFirst);
+    const after = await cycle(recordingRenamed(accepted.projects, 'Third edit'), store);
+    assert.ok(after.result.conflicts.includes(RECORDING_REF), 'another device moved it');
+    assert.equal(recordingOnServer(), 'First edit', 'the server keeps its version');
   });
 });
