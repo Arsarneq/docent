@@ -593,14 +593,14 @@ presence rather than defaulting it: an absent `metadata` and an empty one are
 distinct inputs and yield distinct digests, so a client that materializes one
 into the other before comparing reads a round-tripped unit as changed.
 
-| Classification         | Condition                                                                                                 | Outcome                                                                                                 |
-| ---------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| Already-converged      | Incoming equals local                                                                                     | Advance/repair baseline. Nothing to do.                                                                 |
-| Brand-new              | No local counterpart, none in baseline, and no version SP-10 keeps of it                                  | Auto-add the project/recording; record it in the baseline.                                              |
-| Changed-local-outgoing | Local moved, incoming still equals baseline                                                               | Auto-push the local version (see [Push phase](#push-phase)).                                            |
-| Changed-incoming       | Local equals baseline, incoming moved                                                                     | Hold for **review-and-accept** (or auto-apply a fast-forward if the user opted in).                     |
-| Diverged               | Both local and incoming differ from baseline (or no baseline)                                             | Record a **conflict**; defer to the user.                                                               |
-| Deletion case          | A unit present in baseline, or a recording deleted here with a version SP-10 keeps, is absent on one side | Propagate an agreed deletion, hold a server deletion for review, or record a delete-vs-change conflict. |
+| Classification         | Condition                                                                                                 | Outcome                                                                                                                                                                     |
+| ---------------------- | --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Already-converged      | Incoming equals local                                                                                     | Advance/repair baseline. Nothing to do.                                                                                                                                     |
+| Brand-new              | No local counterpart, none in baseline, and no version SP-10 keeps of it                                  | Auto-add the project/recording; record it in the baseline.                                                                                                                  |
+| Changed-local-outgoing | Local moved, incoming still equals baseline                                                               | Auto-push the local version (see [Push phase](#push-phase)).                                                                                                                |
+| Changed-incoming       | Local equals baseline, incoming moved                                                                     | Hold for **review-and-accept** (or auto-apply a fast-forward if the user opted in).                                                                                         |
+| Diverged               | Both local and incoming differ from baseline (or no baseline)                                             | Record a **conflict**; defer to the user.                                                                                                                                   |
+| Deletion case          | A unit present in baseline, or a recording deleted here with a version SP-10 keeps, is absent on one side | Propagate an agreed deletion (of a recording; a project deleted here stays on the server, SP-13), hold a server deletion for review, or record a delete-vs-change conflict. |
 
 Key rules (the headline guarantees; the clauses below state further ones):
 
@@ -704,7 +704,7 @@ so these illustrate the rest:
 - **Both sides made the identical change.** Already-converged — the baseline is
   advanced, nothing to do.
 - **Brand-new unit** on either side — auto-added.
-- **Agreed deletion** — a unit deleted on one side and unchanged since its baseline on the other is propagated (a server-side deletion of an unchanged unit is a **review**, not a conflict, unless "Auto-accept deletions" is on).
+- **Agreed deletion** — a unit deleted on one side and unchanged since its baseline on the other is propagated, except a project deleted here, which stays on the server (SP-13); a server-side deletion of an unchanged unit is a **review**, not a conflict, unless "Auto-accept deletions" is on.
 - **Same-metadata / same-rename on both sides** — identical content is convergence,
   not divergence.
 
@@ -732,8 +732,9 @@ outcome is one of two:
   history itself. "Keep the changed version" of a delete-vs-change conflict is
   this same path with the surviving version as the chosen state.
 - **Accept the deletion.** The delete side of a delete-vs-change conflict is
-  adopted only through an explicit delete choice: the unit is removed locally
-  and the deletion propagates on a later push.
+  adopted only through an explicit delete choice: the unit is removed locally.
+  A recording's deletion propagates on a later push; a project's does not
+  (SP-13).
 
 Resolution itself pushes nothing; the baseline advances per-unit to the
 resolved-against incoming version (SP-10), so the adopted state is
@@ -875,6 +876,17 @@ by resolving its deletion is no longer classified that way, and is pushed as
 local work (SP-16). It has no pulled version and no baseline, so within it a
 deferred recording stays out until its review or conflict is decided, and a
 locked recording goes at its local version.
+
+The push has no way to delete a project on the server: it writes whole
+projects, and no request removes one. So a project deleted here stays on the
+server, and a later sync reads it as new there and adds it back here as the
+server holds it. A project deleted by accepting the deletion side of its
+conflict (SP-16) comes back the same way. So does a project deleted here while
+the server still holds one of its recordings deleted here, because the push
+carrying that recording's deletion failed (SP-10): the project comes back with
+that recording. A project leaves every client only when it is removed on the
+server itself, outside this protocol; each client that holds it then
+reconciles it as deleted on the server (SP-9).
 
 A project with **nothing to write** is skipped rather than re-sending an
 unchanged payload: its payload holds exactly the pulled version's recordings,

@@ -1,6 +1,6 @@
 /**
  * deletion-propagation.property.test.js — Property test that a sync cycle never
- * silently RESURRECTS a deletion and never silently APPLIES one, driving the
+ * re-adds a deletion it sees and never silently APPLIES one, driving the
  * full `sync()` orchestrator over a large space of deletion scenarios.
  *
  * The data model has step-level tombstones but NO recording-level or
@@ -12,9 +12,11 @@
  * property pins the three AUTOMATIC deletion outcomes the cycle must produce:
  *
  *   - `deleted-local-clean` — present in the baseline, absent locally,
- *     and UNCHANGED on the server (incoming == baseline): the deletion is
- *     propagated. The Unit is NOT re-added to the merged list and is cleared
- *     from the baseline; it is never a Review or a Conflict.
+ *     and UNCHANGED on the server (incoming == baseline): the cycle does NOT
+ *     re-add the Unit and never makes it a Review or a Conflict. A recording
+ *     keeps its baseline entry until a pull confirms, and the push deletes it
+ *     on the server; a project is cleared from the baseline and stays on the
+ *     server, so a later sync adds it back (sync-protocol SP-13).
  *   - `deleted-both` — present in the baseline, absent on BOTH sides:
  *     the deletion is agreed and cleared from the baseline, with no Conflict
  *     (and no Review).
@@ -45,7 +47,7 @@
  * See LICENSE in the project root for license information.
  */
 
-// Deletions are never silently resurrected or silently applied
+// A sync re-adds no deletion it sees and silently applies none
 
 import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
@@ -290,8 +292,8 @@ function materializeProjectScenario(specs) {
   return { seed, payloadById, manifest, localProjects, groups };
 }
 
-describe('Deletions are never silently resurrected or silently applied', () => {
-  it('project-level: propagates clean/agreed deletions and reviews a server-side deletion', async () => {
+describe('A sync re-adds no deletion it sees and silently applies none', () => {
+  it('project-level: within one sync, re-adds no clean or agreed deletion and reviews a server-side deletion', async () => {
     await fc.assert(
       fc.asyncProperty(arbProjectDeletionScenario, async (specs) => {
         const { seed, payloadById, manifest, localProjects, groups } =
@@ -369,7 +371,7 @@ describe('Deletions are never silently resurrected or silently applied', () => {
         }
 
         // The reported review set is EXACTLY the server-side deletions; the
-        // clean/agreed deletions are propagated automatically and never deferred.
+        // clean/agreed deletions are never deferred.
         assert.deepEqual(
           [...result.review].sort(),
           [...groups.remoteReview].sort(),
@@ -659,7 +661,7 @@ describe('Deletions are never silently resurrected or silently applied', () => {
 
   // ─── Deterministic regression examples ──────────────────────────────────────
 
-  it('a project absent locally but present in the baseline and unchanged on the server is propagated, not resurrected', async () => {
+  it('a project absent locally but present in the baseline and unchanged on the server is not re-added by that sync', async () => {
     const ID = '018f0000-0000-7000-8000-000000000010';
     const project = cleanProject(ID, 'Deleted Locally', '2026-01-01T00:00:00.000Z', [
       {
@@ -691,7 +693,46 @@ describe('Deletions are never silently resurrected or silently applied', () => {
     assert.deepEqual(projects, [], 'the deleted project is not re-added');
     assert.deepEqual(result.review, []);
     assert.deepEqual(result.conflicts, []);
-    assert.equal(store.getState().baselines[ID], undefined, 'baseline cleared, not resurrected');
+    assert.equal(store.getState().baselines[ID], undefined, 'baseline cleared');
+  });
+
+  /**
+   * The push has no way to delete a project on the server, so a project deleted
+   * here stays there and a later sync adds it back (sync-protocol SP-13). The
+   * protocol change that would delete it on the server is tracked in
+   * https://github.com/Arsarneq/docent/issues/927.
+   */
+  it('a project deleted here stays on the server and a later sync adds it back', async () => {
+    const ID = '018f0000-0000-7000-8000-000000000013';
+    const project = cleanProject(ID, 'Deleted Here', '2026-01-01T00:00:00.000Z', [
+      {
+        recording_id: '018f0000-0000-7000-8000-0000000000c3',
+        name: 'r',
+        created_at: '2026-01-01T00:00:00.000Z',
+        steps: [],
+      },
+    ]);
+    const seed = createEmptySyncState();
+    advanceBaseline(seed, ID, projectProjection(project));
+    const payloadById = new Map([[ID, buildPayload(project)]]);
+    installMockFetch([{ project_id: ID, name: 'Deleted Here' }], payloadById);
+    const store = makeStore(seed);
+    const run = (projects) =>
+      sync('https://srv.test', null, projects, STUB_SCHEMA, passValidator, store, makeLiveState());
+
+    const first = await run([]);
+    assert.deepEqual(first.projects, [], 'first sync: it stays deleted here');
+    assert.deepEqual(first.result.pushed, [], 'first sync: nothing is pushed for it');
+    assert.ok(payloadById.has(ID), 'first sync: the server keeps it');
+
+    const second = await run(first.projects);
+    assert.deepEqual(
+      second.projects.map((p) => p.project_id),
+      [ID],
+      'second sync: it is added back here as the server holds it',
+    );
+    assert.deepEqual(second.result.review, [], 'with nothing to review');
+    assert.deepEqual(second.result.conflicts, [], 'and no conflict');
   });
 
   it('a project deleted on both sides is treated as agreed and cleared from the baseline', async () => {
