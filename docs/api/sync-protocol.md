@@ -651,11 +651,10 @@ Key rules (the headline guarantees; the clauses below state further ones):
   push is not proof of agreement (a concurrent client may overwrite it first), so
   the baseline advances only when a later pull confirms incoming equals local, or
   when the user adopts a change. When a pull finds a unit equal on both sides (or gone
-  from both), its stored review is cleared, since the server has replaced the
-  version it offered. Its stored conflict is cleared only when the conflict's
+  from both), its stored review is cleared. Its stored conflict is cleared only when the conflict's
   version from this device, a deletion counting as one, is what both sides now
   hold; otherwise the conflict stays. A unit whose item is cleared has its entry
-  advance; a unit whose conflict stays keeps its entry, also when the whole
+  advance; a unit whose item stays keeps its entry, also when the whole
   project is equal. A dismissal stays. The project's own unit is settled this way
   only when the whole project is equal; until then its item stays. On adoption the baseline advances to the **resolved-against
   incoming version** of the adopted unit — a recording's own baseline entry, its
@@ -769,8 +768,8 @@ units never force a choice.
 a conflicted unit's data changes only through resolution, resolution never
 runs as part of a sync cycle, and an absent choice resolves nothing — in
 particular, a conflict MUST NOT resolve to a deletion on its own. A conflict
-that SP-10 clears on a pull is not a resolution: nothing is adopted, no data
-changes, and a dismissal stays. The chosen outcome is one of two:
+that SP-10 clears on a pull is not a resolution: nothing is adopted and no data
+changes. The chosen outcome is one of two:
 
 - **Keep a version (local or incoming).** The adopted state MUST retain every
   step record present in both conflicting histories — it is an append-only

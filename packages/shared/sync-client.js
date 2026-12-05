@@ -1030,8 +1030,7 @@ function awaitsDecision(state, unitRef) {
  * sides, whose version there digests to `agreedDigest` (null where both sides
  * lack it), keeping any dismissal (sync-protocol SP-10). What decides is the
  * version made on this device that the item holds:
- *   - a review holds only a version the server offered, which the server has
- *     since replaced with the version both sides hold, so it is cleared;
+ *   - a review holds only a version the server offered, so it is cleared;
  *   - a conflict is cleared only when its side here equals that version; a
  *     side here retained as deleted is a version too, equal only where both
  *     sides lack the unit. Otherwise the conflict stays.
@@ -1423,7 +1422,8 @@ const LEAVES_BASELINE_ALONE = new Set([
  *                               a delete-vs-change conflict is this case when
  *                               its pulled version is a kept version (SP-10).
  *   - `deleted-both`: the deletion is agreed, so the Unit is cleared from
- *                               the baseline.
+ *                               the baseline, unless a conflict stored for it
+ *                               stays (SP-10), which keeps its entry.
  *   - `changed-local-outgoing`— a routine one-sided LOCAL change (local
  *                               differs from the server, which is still at
  *                               the last-agreed state or at a kept version,
