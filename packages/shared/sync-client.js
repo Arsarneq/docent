@@ -991,6 +991,24 @@ function recordRecordingInBaseline(state, project_id, recordingCopy) {
 }
 
 /**
+ * Whether a unit holds the person's decision, pending or made: a review, a
+ * conflict or a dismissal is stored for it. A pull that finds such a unit equal
+ * on both sides, in a project that differs elsewhere, leaves it as it was
+ * (sync-protocol SP-10).
+ *
+ * @param {import('./sync-types.js').SyncState} state
+ * @param {import('./sync-types.js').UnitRef} unitRef
+ * @returns {boolean}
+ */
+function awaitsDecision(state, unitRef) {
+  return Boolean(
+    state.reviews?.[unitRef] ||
+    state.conflicts?.[unitRef] ||
+    state.dismissedIncoming?.[unitRef] !== undefined,
+  );
+}
+
+/**
  * Record the project's own name and metadata in its Sync_Baseline as agreed
  * state, every agreed recording kept as it is (sync-protocol SP-10). Called
  * only for a project whose baseline already holds an agreement on those
@@ -1247,11 +1265,14 @@ function kindFromSentVersions(state, classification) {
  *                               cycle, the Unit becomes eligible again next
  *                               cycle.
  *   - `already-converged`     — advance/repair the baseline to the
- *                               confirmed-agreed state: the whole project's
- *                               when it is equal on both sides, or one
- *                               recording's own entry when only that recording
- *                               is; local is kept (it is content-identical to
- *                               incoming).
+ *                               confirmed-agreed state at the unit's grain: the
+ *                               whole project's when it is equal on both sides;
+ *                               otherwise one recording's own entry, or the
+ *                               project's own name and metadata where the
+ *                               baseline holds an agreement on them, unless a
+ *                               review, conflict or dismissal is stored for
+ *                               that unit, which leaves it as it was. Local is
+ *                               kept (it is content-identical to incoming).
  *   - `brand-new`             — auto-add the Unit (a project appended whole, a
  *                               recording appended as a new sibling) and record
  *                               it in the baseline; a
@@ -1463,23 +1484,27 @@ function applyAutomaticOutcomes(
             recording_id == null &&
             local &&
             incoming &&
-            digestProject(local) !== digestProject(incoming)
+            digestProject(local) === digestProject(incoming)
           ) {
+            // Project-level agreement (both sides fully equal). Advance/repair
+            // the baseline to the confirmed-agreed state.
+            advanceBaseline(state, project_id, projectProjection(incoming ?? local));
+          } else if (awaitsDecision(state, unitRef)) {
+            // A unit equal on both sides in a project that differs elsewhere,
+            // with a review, conflict or dismissal stored for it: left as it
+            // was, entry, item and dismissal; the person's decision on it
+            // settles them (SP-10).
+          } else if (recording_id == null) {
             // The project's own name and metadata equal on both sides in a
             // project that differs elsewhere: record the agreement on that unit
             // alone, every recording's entry untouched (SP-10). Its kept
             // versions settle below, against this entry.
             recordProjectMetaInBaseline(state, project_id, incoming);
-          } else if (recording_id == null) {
-            // Project-level agreement (both sides fully equal). Advance/repair
-            // the baseline to the confirmed-agreed state.
-            advanceBaseline(state, project_id, projectProjection(incoming ?? local));
           } else {
             // One recording equal on both sides in a project that differs
             // elsewhere: record the agreement on that recording alone, its
-            // siblings' entries untouched (SP-10), as the whole project's is
-            // recorded, a stored review or conflict left in place. Its kept
-            // versions settle below, against this entry.
+            // siblings' entries untouched (SP-10). Its kept versions settle
+            // below, against this entry.
             const agreedRecording = findRecordingById(incoming, recording_id);
             if (agreedRecording) {
               recordRecordingInBaseline(state, project_id, recordingProjection(agreedRecording));
