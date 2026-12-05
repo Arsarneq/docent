@@ -346,18 +346,26 @@ mod tests {
     /// What a stand-in platform was asked, in order.
     type Asked = Arc<Mutex<Vec<String>>>;
 
-    /// A stand-in platform: it notes each watch and unwatch, and where `held`
-    /// is given, the first watch waits until the test lets it go.
+    /// A stand-in platform: it notes each watch and unwatch, and the thread
+    /// each was asked on, and where `held` is given, the first watch waits
+    /// until the test lets it go.
     struct Recorder {
         asked: Asked,
+        threads: Asked,
         watching: Option<String>,
         held: Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>,
+    }
+
+    /// The name of the thread this runs on.
+    fn this_thread() -> String {
+        std::thread::current().name().unwrap_or("").to_string()
     }
 
     impl Registrar for Recorder {
         type Field = String;
 
         fn watch(&mut self, field: String, watch: u64, _window: i64, _slot: &Arc<Slot>) {
+            self.threads.lock().unwrap().push(this_thread());
             if let Some((entered, release)) = self.held.take() {
                 let _ = entered.send(());
                 let _ = release.recv();
@@ -370,6 +378,7 @@ mod tests {
         }
 
         fn unwatch(&mut self) {
+            self.threads.lock().unwrap().push(this_thread());
             if let Some(field) = self.watching.take() {
                 self.asked.lock().unwrap().push(format!("unwatch {field}"));
             }
@@ -391,6 +400,7 @@ mod tests {
         let asked: Asked = Arc::default();
         let recorder = Recorder {
             asked: Arc::clone(&asked),
+            threads: Arc::default(),
             watching: None,
             held: None,
         };
@@ -444,6 +454,7 @@ mod tests {
         let (release, release_rx) = mpsc::channel();
         let recorder = Recorder {
             asked: Arc::default(),
+            threads: Arc::default(),
             watching: None,
             held: Some((entered_tx, release_rx)),
         };
@@ -472,5 +483,55 @@ mod tests {
             "the stop returned while the platform held the watch, and keeps nothing"
         );
         drop(stopping.join());
+    }
+
+    /// The platform is asked to watch and to unwatch on the listener's own
+    /// thread only, and while it holds a watch, a new watch, an unwatch and a
+    /// stop each return at once on the caller's thread.
+    #[test]
+    fn the_platform_is_asked_on_the_listeners_thread_only_and_a_held_watch_holds_no_caller() {
+        let (entered_tx, entered) = mpsc::channel();
+        let (release, release_rx) = mpsc::channel();
+        let asked: Asked = Arc::default();
+        let threads: Asked = Arc::default();
+        let recorder = Recorder {
+            asked: Arc::clone(&asked),
+            threads: Arc::clone(&threads),
+            watching: None,
+            held: Some((entered_tx, release_rx)),
+        };
+        let listener = ValueListener::start("test-value-listener", move || Some(recorder))
+            .expect("the thread starts");
+        listener.watch("a".to_string(), 7);
+        entered
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the platform was asked to watch");
+
+        let (done_tx, done) = mpsc::channel();
+        let caller = std::thread::Builder::new()
+            .name("test-caller".to_string())
+            .spawn(move || {
+                listener.watch("b".to_string(), 7);
+                listener.unwatch();
+                listener.stop();
+                let _ = done_tx.send(());
+                listener
+            })
+            .expect("the caller starts");
+        let returned = done.recv_timeout(Duration::from_secs(2));
+        let _ = release.send(());
+        assert_eq!(
+            returned,
+            Ok(()),
+            "a watch, an unwatch and a stop returned while the platform held the watch"
+        );
+        drop(caller.join());
+        let seen = asked_until(&asked, 2);
+        assert!(!seen.is_empty(), "the platform was asked nothing");
+        let threads = threads.lock().unwrap().clone();
+        assert!(
+            threads.iter().all(|name| name == "test-value-listener"),
+            "asked on {threads:?}"
+        );
     }
 }
