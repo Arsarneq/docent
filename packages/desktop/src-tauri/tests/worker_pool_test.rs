@@ -5224,6 +5224,9 @@ struct Controls {
     watched: Vec<String>,
     /// How many times the worker asked to watch no field.
     ended: u64,
+    /// How many of the next control reads answer nothing, ahead of the
+    /// scripted reads.
+    no_answer_next: u64,
 }
 
 /// One value a field's own value-change event carried, as [`Controls`]
@@ -5375,6 +5378,10 @@ impl AccessibilityBackend for MovingFocusBackend {
     fn control_value(&self, control: i64) -> Option<String> {
         let mut controls = self.controls.lock().unwrap();
         controls.value_reads += 1;
+        if controls.no_answer_next > 0 {
+            controls.no_answer_next -= 1;
+            return None;
+        }
         if let Some((value, latest)) = controls.reads.pop_front() {
             controls
                 .latest_keys
@@ -11133,6 +11140,132 @@ fn a_carried_value_received_after_the_read_changes_nothing() {
     assert_eq!(
         typed_actions_of(&events),
         on_field(&["type ab", "key Enter"]),
+        "got {events:?}"
+    );
+}
+
+// A value change that is no `type` leaves the keys typed before it buffered:
+// a value taken later in the same typing covers every key up to its own, so
+// none of them is written beside it (DCP-18).
+
+/// `a` and `b` typed into the field's control: `a`'s value is read after `b`
+/// was dispatched, and `b`'s value change finds the control answering
+/// nothing. Then `c` and its value change, whose value the scripted reads
+/// or the `carried` values give.
+fn type_abc_with_a_dropped_change(arranged: Controls, carried: &[Carried]) -> Vec<ActionEvent> {
+    let (backend, _scene, _queries, controls) =
+        MovingFocusBackend::with_controls(save_button_focused(), arranged);
+    controls.lock().unwrap().carried.extend_from_slice(carried);
+    let harness = WorkerTestHarness::new(backend);
+    let t = now_ms();
+    harness.send_event(numbered_in_field(packet_key(1, t, u16::from(b'a')), 1));
+    harness.send_event(control_value_change(2, t + 1, FIELD)); // read after `b`
+    harness.send_event(numbered_in_field(packet_key(3, t + 2, u16::from(b'b')), 2));
+    thread::sleep(Duration::from_millis(100));
+    controls.lock().unwrap().no_answer_next = 1;
+    harness.send_event(control_value_change(4, t + 3, FIELD)); // answers nothing
+    thread::sleep(Duration::from_millis(100));
+    harness.send_event(numbered_in_field(packet_key(5, t + 4, u16::from(b'c')), 3));
+    harness.send_event(control_value_change(6, t + 5, FIELD));
+    thread::sleep(Duration::from_millis(300));
+    harness.shutdown()
+}
+
+/// The value of `c`, read in time, holds what `a` and `b` entered: it is the
+/// one `type`, and no key of the typing is written beside it.
+#[test]
+fn a_dropped_value_change_leaves_earlier_keys_to_a_value_read_in_time() {
+    let events = type_abc_with_a_dropped_change(field_with_reads(&[("a", 2), ("abc", 3)]), &[]);
+    assert_eq!(
+        typed_in_recorded_order(&events),
+        on_field(&["type abc"]),
+        "got {events:?}"
+    );
+}
+
+/// The same with the value of `c` carried by the field's own event.
+#[test]
+fn a_dropped_value_change_leaves_earlier_keys_to_a_carried_value() {
+    let events = type_abc_with_a_dropped_change(
+        field_with_reads(&[("a", 2)]),
+        &[(FIELD_ID, 3, Ev::Text("abc"))],
+    );
+    assert_eq!(
+        typed_in_recorded_order(&events),
+        on_field(&["type abc"]),
+        "got {events:?}"
+    );
+}
+
+/// On a field described by focus: `b`'s value change finds the focus moved
+/// off the field by the program, and is no `type`. The value of `c`, read in
+/// time once the focus is back, is the one `type`.
+#[test]
+fn a_value_change_dropped_off_the_marked_field_leaves_earlier_keys_to_a_later_value() {
+    let (backend, scene, _queries, controls) =
+        MovingFocusBackend::with_controls(file_name_field(""), Controls::default());
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(numbered_in_dialog(
+        packet_key(1, now_ms(), u16::from(b'a')),
+        1,
+    ));
+    thread::sleep(Duration::from_millis(100));
+    show_value(&scene, "a");
+    controls.lock().unwrap().latest_keys.insert(DIALOG, 2); // read after `b`
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(100));
+    harness.send_event(numbered_in_dialog(
+        packet_key(3, now_ms(), u16::from(b'b')),
+        2,
+    ));
+    thread::sleep(Duration::from_millis(100));
+    let field = scene.lock().unwrap().element.clone();
+    scene.lock().unwrap().element = scene_element("Button", "Dialog > Button:Save", None);
+    harness.send_event(in_dialog(value_change(4, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(100));
+    scene.lock().unwrap().element = field;
+    show_value(&scene, "abc");
+    controls.lock().unwrap().latest_keys.insert(DIALOG, 3);
+    harness.send_event(numbered_in_dialog(
+        packet_key(5, now_ms(), u16::from(b'c')),
+        3,
+    ));
+    thread::sleep(Duration::from_millis(100));
+    harness.send_event(in_dialog(value_change(6, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(300));
+    let events = harness.shutdown();
+    assert_eq!(
+        typed_in_recorded_order(&events),
+        on_field(&["type abc"]),
+        "got {events:?}"
+    );
+}
+
+/// With no later value taken, the keys come out when the typing ends, after
+/// the `type` taken before them, in the order pressed: `a` read in time, `b`
+/// read after `c`, `c`'s value change answering nothing, then Enter.
+#[test]
+fn keys_a_dropped_value_change_leaves_come_out_when_the_typing_ends() {
+    let (backend, _scene, _queries, controls) = MovingFocusBackend::with_controls(
+        save_button_focused(),
+        field_with_reads(&[("a", 1), ("ab", 3)]),
+    );
+    let harness = WorkerTestHarness::new(backend);
+    let t = now_ms();
+    harness.send_event(numbered_in_field(packet_key(1, t, u16::from(b'a')), 1));
+    harness.send_event(control_value_change(2, t + 1, FIELD)); // in time
+    harness.send_event(numbered_in_field(packet_key(3, t + 2, u16::from(b'b')), 2));
+    harness.send_event(control_value_change(4, t + 3, FIELD)); // read after `c`
+    thread::sleep(Duration::from_millis(100));
+    controls.lock().unwrap().no_answer_next = 1;
+    harness.send_event(numbered_in_field(packet_key(5, t + 4, u16::from(b'c')), 3));
+    harness.send_event(control_value_change(6, t + 5, FIELD)); // answers nothing
+    harness.send_event(numbered_in_field(layout_key(7, t + 6, 0x0D), 4)); // Enter
+    thread::sleep(Duration::from_millis(300));
+    let events = harness.shutdown();
+    assert_eq!(
+        typed_in_recorded_order(&events),
+        on_field(&["type a", "key b", "key c", "key Enter"]),
         "got {events:?}"
     );
 }
