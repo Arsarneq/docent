@@ -426,6 +426,8 @@ function updateBreadcrumb(viewKey) {
 bcProjects.addEventListener('click', async () => {
   await send({ type: 'RECORDING_STOP', ...shownIds() });
   isRecording = false;
+  // What a re-record captured goes with it, as on Cancel.
+  if (rerecordLogicalId) await send({ type: 'RECORDING_CLEAR', ...shownIds() });
   endRerecord();
   activeProject = null;
   activeRecording = null;
@@ -436,6 +438,8 @@ bcProjects.addEventListener('click', async () => {
 bcProject.addEventListener('click', async () => {
   await send({ type: 'RECORDING_STOP', ...shownIds() });
   isRecording = false;
+  // What a re-record captured goes with it, as on Cancel.
+  if (rerecordLogicalId) await send({ type: 'RECORDING_CLEAR', ...shownIds() });
   endRerecord();
   activeRecording = null;
   updateRecordingUI();
@@ -1206,11 +1210,24 @@ function endRerecord() {
   clearLiveActionList();
 }
 
+/**
+ * Discard what a re-record captured, which belongs to the step it targeted.
+ * Sent after any stop the caller makes, so the typing that stop ends is
+ * discarded too. A refusal because another panel has the active recording
+ * leaves this panel's capture, as Clear does.
+ */
+async function discardRerecordActions() {
+  const cleared = await send({ type: 'RECORDING_CLEAR', ...shownIds() });
+  if (refusedAsNotActive(cleared)) leaveCapture();
+  pendingCount = 0;
+}
+
 btnRerecordCancel.addEventListener('click', async () => {
   // Restore recording state to what it was before entering re-record
   const wasRecordingBefore = previousRecordingView;
-  endRerecord();
   if (!wasRecordingBefore) await stopCapture();
+  await discardRerecordActions();
+  endRerecord();
   updateRecordingUI();
   updateCommitButton();
 });

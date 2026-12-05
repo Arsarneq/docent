@@ -106,4 +106,38 @@ test.describe('Desktop Re-record — leaving drains before it discards', () => {
       await expect(page.locator('#btn-commit-step')).toBeDisabled();
     });
   }
+
+  // Cancel on a re-record opened while paused ends its capture: the stop's
+  // drained action arrives after the stop's result, and is discarded with the
+  // re-record all the same.
+  test('an action drained by the stop Cancel makes is discarded with the re-record', async ({
+    page,
+  }) => {
+    await openPanel(page, server);
+    await seedRecordedStep(page, {
+      project: 'P',
+      recording: 'A',
+      actions: [click('a')],
+      narration: 'a1',
+    });
+    await page.click('#btn-toggle-recording');
+    await expect(page.locator('#recording-badge')).toHaveText('Paused');
+    await page.locator('[data-action="edit"]').first().click();
+    await expect(page.locator('#rerecord-banner')).toBeVisible();
+
+    await page.evaluate(
+      (drained) => {
+        window.__drainOnNextStop = drained;
+      },
+      { ...click('held for the re-record'), timestamp: Date.now() },
+    );
+    await page.click('#btn-rerecord-cancel');
+    await expect(page.locator('#rerecord-banner')).toBeHidden();
+    // Past the drain's delivery, whichever order the panel took.
+    await page.waitForTimeout(300);
+
+    await expect(page.locator('#pending-action-count')).toHaveText('0');
+    await page.fill('#narration-input', 'a2');
+    await expect(page.locator('#btn-commit-step')).toBeDisabled();
+  });
 });

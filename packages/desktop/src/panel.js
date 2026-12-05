@@ -86,6 +86,7 @@ import {
   reorderSteps,
   getStepHistory,
   findRecording,
+  committedStepNumber,
 } from '../shared/lib/session.js';
 import { invoke } from './tauri-bridge.js';
 
@@ -924,6 +925,9 @@ function openRecording(recording_id) {
   activeRecording = recording;
   activeSteps = resolveActiveSteps(recording);
   isRecording = false;
+  // Actions pending when a recording opens belong to no step of it: opening
+  // discards them, as creating a recording does.
+  adapter.clearPendingActions();
   enterRecordingView();
 }
 
@@ -1209,9 +1213,7 @@ async function commitStepSimple(logicalId) {
     }
 
     const actions = adapter.getPendingActions();
-    const nextStepNumber = logicalId
-      ? (activeSteps.find((s) => s.logical_id === logicalId)?.step_number ?? activeSteps.length + 1)
-      : activeSteps.length + 1;
+    const nextStepNumber = committedStepNumber(activeSteps, logicalId);
 
     const stepData = {
       step_type: stepType,
@@ -1294,9 +1296,7 @@ async function commitStep(inputEl, source, logicalId) {
     }
 
     const actions = adapter.getPendingActions();
-    const nextStepNumber = logicalId
-      ? (activeSteps.find((s) => s.logical_id === logicalId)?.step_number ?? activeSteps.length + 1)
-      : activeSteps.length + 1;
+    const nextStepNumber = committedStepNumber(activeSteps, logicalId);
 
     const step = createStep({
       narration,
@@ -1437,13 +1437,19 @@ function discardRerecord() {
 
 btnRerecordCancel.addEventListener('click', async () => {
   const wasRecordingBefore = previousRecordingView;
+  // A capture the cancel ends is stopped first and waited for (DCP-2: what its
+  // stop drains arrives apart from the stop's result), so the discard below
+  // also discards what the stop drains.
+  if (!wasRecordingBefore) {
+    if (isRecording) await stopWithCompleteness();
+    else await invoke('stop_capture');
+  }
   endRerecord();
   clearLiveActionList();
   adapter.clearPendingActions();
   pendingCount = 0;
 
   if (!wasRecordingBefore) {
-    await invoke('stop_capture');
     isRecording = false;
   } else {
     // The capture keeps running as the recording's own: it measures again.
