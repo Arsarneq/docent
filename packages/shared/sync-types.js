@@ -226,7 +226,7 @@
  *
  *   - `'locked-skipped'`            a recording open in the Recording_View, or a project absent on a side that holds one; excluded this cycle
  *   - `'already-converged'`         local and incoming present and equal, regardless of baseline
- *   - `'deleted-local-clean'`       absent locally, present in baseline, incoming == baseline → propagate deletion
+ *   - `'deleted-local-clean'`       absent locally, present in baseline, incoming == baseline → a recording's deletion is pushed; a project's stays on the server (SP-13)
  *   - `'deleted-both'`              absent locally and on server, present in baseline → agreed deletion
  *   - `'deleted-remote-review'`     absent on server, present in baseline, local == baseline → review or auto-apply the delete
  *   - `'conflict-delete-vs-change'` deleted on one side, changed on the other

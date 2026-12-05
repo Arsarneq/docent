@@ -1546,8 +1546,9 @@ function applyAutomaticOutcomes(
  * by `project_id`, then `classifyProject` classifies every Unit against
  * its Sync_Baseline and only the AUTOMATIC outcomes are applied — auto-add a
  * brand-new project/recording and record it in the baseline;
- * advance/repair the baseline on confirmed agreement; propagate a clean
- * local/agreed deletion and clear it from the baseline; and skip
+ * advance/repair the baseline on confirmed agreement; settle a clean
+ * local/agreed deletion (a recording's deletion is pushed; a project's stays
+ * on the server, SP-13); and skip
  * locked recordings entirely, which makes them eligible again next
  * cycle. Deferred outcomes are recorded as durable, idempotent store
  * items and surfaced in the result counts: `changed-incoming` /
@@ -1685,7 +1686,8 @@ export async function sync(serverUrl, apiKey, localProjects, schema, validator, 
   //     landed into retained Sync_Snapshots, then `classifyProject`
   //     classifies every Unit against its Sync_Baseline and the AUTOMATIC
   //     outcomes are applied (auto-add brand-new, advance/repair the baseline on
-  //     agreement, propagate a clean deletion, skip locked recordings). Local
+  //     agreement, settle a clean deletion (a recording's is pushed, a project's
+  //     stays on the server, SP-13), skip locked recordings). Local
   //     work is never blindly overwritten; deferred outcomes are recorded as
   //     durable, idempotent Review-and-Accept / Conflict store items (their
   //     unitRefs returned in `review`/`conflicts`) and leave local data

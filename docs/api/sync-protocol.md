@@ -642,13 +642,14 @@ push sends its version here (SP-13), and that version is kept in turn. One
 whose conflict is stored stays in it until the user resolves it (SP-16).
 
 A recording deleted here, of which this client knows a version the server
-held, stays deleted until a pull shows that the server no longer holds it. The
-version it knows is its baseline entry, which a deletion here does not clear,
-or, with none, a kept version. Until then, each cycle compares the pulled
-recording with that version. An equal one is a deletion still to propagate: it
-is not added back here, and the push leaves it out again (SP-13). A different
-one, or an equal one for a recording with no baseline entry whose conflict is
-stored, is a delete-vs-change conflict (SP-11).
+held, stays deleted while its project is here, until a pull shows that the
+server no longer holds it; SP-13 states what comes back with a project deleted
+here. The version it knows is its baseline entry, which a deletion here does
+not clear, or, with none, a kept version. Until then, each cycle compares the
+pulled recording with that version. An equal one is a deletion still to
+propagate: it is not added back here, and the push leaves it out again (SP-13).
+A different one, or an equal one for a recording with no baseline entry whose
+conflict is stored, is a delete-vs-change conflict (SP-11).
 
 A recording this client sent before it kept the versions it sends has no kept
 version: an edit to it before a pull confirms its push is a conflict (SP-11),
@@ -736,8 +737,9 @@ outcome is one of two:
   this same path with the surviving version as the chosen state.
 - **Accept the deletion.** The delete side of a delete-vs-change conflict is
   adopted only through an explicit delete choice: the unit is removed locally.
-  A recording's deletion propagates on a later push; a project's does not
-  (SP-13).
+  Where this side deleted it, a recording's deletion propagates on a later
+  push, and a project comes back on a later sync (SP-13). Where the server
+  deleted it, the server already holds the deletion.
 
 Resolution itself pushes nothing; the baseline advances per-unit to the
 resolved-against incoming version (SP-10), so the adopted state is
@@ -880,16 +882,19 @@ local work (SP-16). It has no pulled version and no baseline, so within it a
 deferred recording stays out until its review or conflict is decided, and a
 locked recording goes at its local version.
 
-The push has no way to delete a project on the server: it writes whole
-projects, and no request removes one. So a project deleted here stays on the
-server, and a later sync reads it as new there and adds it back here as the
-server holds it. A project deleted by accepting the deletion side of its
-conflict (SP-16) comes back the same way. So does a project deleted here while
-the server still holds one of its recordings deleted here, because the push
-carrying that recording's deletion failed (SP-10): the project comes back with
-that recording. A project leaves every client only when it is removed on the
-server itself, outside this protocol; each client that holds it then
-reconciles it as deleted on the server (SP-9).
+No request removes a project on the server
+([docent#927](https://github.com/Arsarneq/docent/issues/927)), so one deleted
+here stays there, and a later sync adds it back here as the server holds it
+(SP-9). That holds for a project deleted:
+
+- outside a conflict;
+- by keeping the deletion side of its conflict, where this side deleted it
+  (SP-16);
+- while one of its recording deletions had not reached the server (SP-10):
+  that recording comes back too.
+
+A project leaves every client only once the server removes it, outside this
+protocol; each client then reconciles it as deleted there (SP-9).
 
 A project with **nothing to write** is skipped rather than re-sending an
 unchanged payload: its payload holds exactly the pulled version's recordings,

@@ -149,7 +149,10 @@ With Auto-sync off, the **Sync** button in the Projects list header runs one syn
 
 A sync pulls the server's projects, reconciles them with yours, and pushes your changes back. It ends with "Everything up to date" or a summary with counts of pushed and pulled projects, skipped incompatible projects (each with its reason), auto-applied updates and deletions, changes to review, conflicts, and errors. When anything needs your attention, the summary says so and the affected rows are marked in the list.
 
-Deleting a project removes it from this device only: a sync cannot delete a project on the server, so the server keeps it, and a later sync adds it back here. A project leaves every device only once it is removed on the sync server itself, which Docent cannot do; each device then treats it as deleted on the server.
+Deleting a project removes it from this device only: a sync cannot delete a project on the server, so the server keeps it, and a later sync adds it back here with the recordings the server holds.
+
+- To take a project's recordings off the server, delete the recordings and sync before you delete the project. Once that sync's push has succeeded, the project comes back empty.
+- To remove a project from every device, remove it on the sync server itself, which Docent cannot do. How you do that depends on the server. After that, each device offers the deletion as a [review](#resolve-a-review), unless **Auto-accept deletions** is on; a device where the project was changed shows a [conflict](#resolve-a-conflict) instead.
 
 When any sync ends, manual or automatic, you stay where you are and the view is refreshed. If it removed the project or recording you had open, capture stops, you are taken to the nearest list that is still there, and you are told what was removed. A review or conflict you had open is shown again as the sync left it, or closed with a message when nothing is left to resolve.
 
@@ -180,7 +183,7 @@ The review view shows the incoming version. **Accept** applies it to your data a
 The conflict view shows **Your version** and **Incoming version** side by side. In a delete-vs-change conflict, the absent side reads "Deleted (no version on this side)". Choose **Keep your version** or **Keep incoming version**. The kept version becomes the active one:
 
 - When both sides carry a version, the recording's step history keeps the committed steps of both. A replaced step's earlier versions stay reachable through its History view.
-- Keeping a deleted side removes the recording or project. A project removed this way comes back on a later sync, as [What a sync does](#what-a-sync-does) says.
+- Keeping a deleted side removes the recording or project. A project you deleted on this device then comes back on a later sync, as [What a sync does](#what-a-sync-does) says; a project deleted on the server stays removed.
 
 Accepting a deletion is always an explicit choice: a conflict never resolves to one on its own.
 
