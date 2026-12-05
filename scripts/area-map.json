@@ -246,6 +246,7 @@
         "scripts/docs-disposition-audit.js",
         "scripts/{release-context,next-release-version,sync-shared,inject-shared-views,build-desktop-dist,strip-ai-coauthor,governance-data}.js",
         "scripts/area-map.json",
+        "scripts/schema-change-exceptions.json",
         "docs/clause-registry.json",
         "lefthook.yml",
         "package.json",
@@ -666,6 +667,11 @@
       "path": "scripts/{update-version-table,bump-schema,auto-version-schemas}.js",
       "reason": "The release-output writers: they write the version bumps, the version tables and badges, and the app manifests the release pipeline regenerates. They owe the format area's whole doc set as a unit; beyond it, the release process doc states the lockstep rule binding these writers to the release-output enumeration — a release output added outside the enumerated paths extends the enumeration in the same change.",
       "governed-by": ["area:format", ".github/PUBLISHING.md"]
+    },
+    {
+      "path": "packages/shared/tests/unit/schema-release-prune.test.js",
+      "reason": "The release writers' pruning of the schema exception list, run over a copy of the tree — it owes the ci/release area's whole doc set as a unit, and the release process doc that states what the release run does with the list.",
+      "governed-by": ["area:ci/release", ".github/PUBLISHING.md"]
     },
     {
       "path": "schemas/dist/*.schema.json",

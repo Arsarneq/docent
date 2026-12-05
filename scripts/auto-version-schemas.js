@@ -16,7 +16,9 @@
  * Modes:
  *   (default)   apply — write the computed version into each leaf delta that
  *               needs a bump, then recompose schemas/dist/ and propagate version
- *               tables. Intended for the release pipeline.
+ *               tables. In a release context it also empties the schema
+ *               exception list (pruneExceptionList), bump or no bump.
+ *               Intended for the release pipeline.
  *   --check     report only; exit 1 if any delta's declared version is LOWER
  *               than the change requires (i.e. a release would ship an
  *               under-versioned schema). Intended as a CI advisory gate.
@@ -32,7 +34,8 @@ import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { PLATFORMS, composePlatform } from './build-schemas.js';
 import { classifyChange } from './classify-schema-change.js';
-import { assertReleaseContext } from './release-context.js';
+import { assertReleaseContext, isReleaseContext } from './release-context.js';
+import { pruneExceptionList } from './check-schema-guard.js';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const SCHEMAS_DIR = join(ROOT, 'schemas');
@@ -177,29 +180,37 @@ function run() {
     return;
   }
 
-  if (!needWrite) {
+  if (needWrite) {
+    // Past this point we WRITE release outputs (delta version, dist, tables,
+    // manifests). Guard against a stray run on a feature branch.
+    assertReleaseContext('auto-version schemas (apply mode)');
+
+    for (const e of entries) {
+      if (cmpSemver(e.declaredVersion, e.requiredVersion) >= 0) continue;
+      const deltaPath = join(SCHEMAS_DIR, DELTA_FILE[e.platform]);
+      const delta = readJson(deltaPath);
+      delta.version = e.requiredVersion;
+      writeFileSync(deltaPath, JSON.stringify(delta, null, 2) + '\n', 'utf8');
+      console.log(`✓ ${DELTA_FILE[e.platform]}: ${e.declaredVersion} → ${e.requiredVersion}`);
+    }
+
+    // Recompose dist with the new versions, then propagate to doc tables/manifests.
+    execFileSync(process.execPath, [join(ROOT, 'scripts', 'build-schemas.js')], {
+      stdio: 'inherit',
+    });
+    execFileSync(process.execPath, [join(ROOT, 'scripts', 'update-version-table.js')], {
+      stdio: 'inherit',
+    });
+  } else {
     console.log('\n✓ No version bumps needed.');
-    return;
   }
 
-  // Past this point we WRITE release outputs (delta version, dist, tables,
-  // manifests). Guard against a stray run on a feature branch.
-  assertReleaseContext('auto-version schemas (apply mode)');
-
-  for (const e of entries) {
-    if (cmpSemver(e.declaredVersion, e.requiredVersion) >= 0) continue;
-    const deltaPath = join(SCHEMAS_DIR, DELTA_FILE[e.platform]);
-    const delta = readJson(deltaPath);
-    delta.version = e.requiredVersion;
-    writeFileSync(deltaPath, JSON.stringify(delta, null, 2) + '\n', 'utf8');
-    console.log(`✓ ${DELTA_FILE[e.platform]}: ${e.declaredVersion} → ${e.requiredVersion}`);
+  // Every release run, with or without a bump, leaves the schema exception list
+  // as the release it prepares needs it (scripts/check-schema-guard.js).
+  if (isReleaseContext()) {
+    const { before, after } = pruneExceptionList();
+    console.log(`✓ schema-change-exceptions.json: ${before} → ${after} entr(ies)`);
   }
-
-  // Recompose dist with the new versions, then propagate to doc tables/manifests.
-  execFileSync(process.execPath, [join(ROOT, 'scripts', 'build-schemas.js')], { stdio: 'inherit' });
-  execFileSync(process.execPath, [join(ROOT, 'scripts', 'update-version-table.js')], {
-    stdio: 'inherit',
-  });
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

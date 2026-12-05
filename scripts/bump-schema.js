@@ -13,7 +13,9 @@
  * build output, then runs update-version-table.js — which propagates that
  * version not just to the README + session-format version tables, but also to
  * the README desktop badge/release link AND the platform app manifests
- * (manifest.json, tauri.conf.json). Because it writes app/release versions, do
+ * (manifest.json, tauri.conf.json), and finally empties the schema exception
+ * list, as the pipeline's run does (pruneExceptionList in check-schema-guard.js).
+ * Because it writes app/release versions, do
  * NOT run it on a content or docs branch — only when cutting a release. A
  * description-only schema edit does not need a manual bump; flag it and let it
  * ride the next release bump. See update-version-table.js for the full list of
@@ -38,6 +40,7 @@ import { resolve, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { assertReleaseContext } from './release-context.js';
 import { PLATFORMS } from './build-schemas.js';
+import { pruneExceptionList } from './check-schema-guard.js';
 
 const ROOT = resolve(import.meta.dirname, '..');
 
@@ -128,3 +131,8 @@ execFileSync(process.execPath, [join(ROOT, 'scripts', 'build-schemas.js')], {
 execFileSync(process.execPath, [join(ROOT, 'scripts', 'update-version-table.js')], {
   stdio: 'inherit',
 });
+
+// ─── Empty the schema exception list, as the pipeline's run does ─────────────
+
+const { before, after } = pruneExceptionList();
+console.log(`✓ schema-change-exceptions.json: ${before} → ${after} entr(ies)`);
