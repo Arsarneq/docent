@@ -3,23 +3,25 @@
  * composed platform schemas as none / patch / minor / major, per the rules in
  * docs/technical/session-format.md:
  *
- *   patch — documentation-only changes (description clarifications), and
- *           introduction of a known x- annotation
+ *   patch — documentation-only changes (description and title
+ *           clarifications), and introduction of a known x- annotation
  *   minor — new OPTIONAL fields, new action types, new enum values, pure
  *           type widenings, additionalProperties relaxations
  *   major — new REQUIRED fields, removed fields, renamed fields (= remove+add),
  *           changed semantics, changed/narrowed types, removed enum values,
  *           introduced/removed/changed value constraints, required-status
- *           changes
+ *           changes, a changed $schema or $id
  *
  * Design bias: a version classifier must NEVER under-report. Shipping a breaking
  * change as a "minor" silently breaks consumers; an over-eager "major" is merely
  * annoying. So anything this code cannot confidently classify as patch/minor is
  * escalated to MAJOR. Every decision is recorded in `reasons` for transparency.
  *
- * `version` is ignored at every depth: it is the very thing we compute. `title`
- * is wording, like `description` (patch); `$schema` (the dialect) and `$id` are
- * major, which the classifier cannot judge further.
+ * The root `version` is ignored: it is the very thing we compute. `title` is
+ * wording, like `description` (patch); `$schema` (the dialect) and `$id` are
+ * major, which the classifier cannot judge further. A keyword is read as a
+ * keyword only where a schema holds one: a name in a schema map, and a key in
+ * `default`, `const` or `examples`, are names and data, compared as values.
  *
  * Pure and dependency-free so it is trivially unit-testable.
  */
@@ -27,8 +29,36 @@
 export const LEVELS = ['none', 'patch', 'minor', 'major'];
 const RANK = { none: 0, patch: 1, minor: 2, major: 3 };
 
-// The key the tool itself computes: a difference here never drives a bump.
-const IGNORED_KEYS = new Set(['version']);
+// The key the tool itself computes, at the root: a difference there never drives a bump.
+const IGNORED_ROOT_KEYS = new Set(['version']);
+
+// Where a schema keyword holds sub-schemas: a MAP of them (its keys are names,
+// not keywords), ONE, or a LIST. Everything else a schema holds (`default`,
+// `const`, `examples`, `x-` annotations) is data, compared as a value. The
+// schema-change guard reads the same three lists.
+export const SCHEMA_MAPS = [
+  'properties',
+  'patternProperties',
+  '$defs',
+  'definitions',
+  'dependentSchemas',
+];
+export const SCHEMA_ONE = [
+  'items',
+  'additionalProperties',
+  'contains',
+  'not',
+  'if',
+  'then',
+  'else',
+  'propertyNames',
+  'unevaluatedItems',
+  'unevaluatedProperties',
+];
+export const SCHEMA_LISTS = ['allOf', 'anyOf', 'oneOf', 'prefixItems'];
+
+// Wording keywords: a string in a schema object, read as wording (patch).
+export const WORDING_KEYS = ['description', 'title'];
 
 // `x-`-prefixed annotations whose INTRODUCTION is known to document behaviour
 // that already ships, verified outside this classifier (for `x-value-derived`,
@@ -134,7 +164,7 @@ function walk(oldNode, newNode, path, add) {
   const keys = new Set([...Object.keys(oldNode), ...Object.keys(newNode)]);
 
   for (const key of keys) {
-    if (IGNORED_KEYS.has(key)) continue;
+    if (path === '(root)' && IGNORED_ROOT_KEYS.has(key)) continue;
 
     const inOld = key in oldNode;
     const inNew = key in newNode;
@@ -168,8 +198,12 @@ function walk(oldNode, newNode, path, add) {
     switch (key) {
       case 'description':
       case 'title': {
-        // Wording-only change anywhere → patch (per docs: description clarifications).
-        if (!inOld || !inNew || ov !== nv) add('patch', childPath, `${key} changed`);
+        // Wording of a schema → patch (per docs: description and title
+        // clarifications). A value that is not a string on both sides (or on
+        // the side that has one) is not wording: major.
+        const strings = [ov, nv].filter((v) => v !== undefined).every((v) => typeof v === 'string');
+        if (strings) add('patch', childPath, `${key} changed`);
+        else add('major', childPath, `${key} is not a string`);
         break;
       }
       case '$schema': {
@@ -209,6 +243,12 @@ function walk(oldNode, newNode, path, add) {
         diffDefs(ov || {}, nv || {}, childPath, add);
         break;
       }
+      case 'patternProperties':
+      case 'definitions':
+      case 'dependentSchemas': {
+        diffSchemaMap(ov, nv, childPath, add);
+        break;
+      }
       case 'oneOf':
       case 'anyOf':
       case 'allOf': {
@@ -245,11 +285,11 @@ function walk(oldNode, newNode, path, add) {
         break;
       }
       default: {
-        // Any other key: recurse into nested schema objects; otherwise treat a
-        // changed/added/removed validation keyword conservatively as major
-        // (covers pattern, minimum, minLength, format, etc. — all tightenings
-        // in practice).
-        if (isObject(ov) && isObject(nv)) {
+        // Any other key: recurse into a nested schema; otherwise (a data value
+        // such as `default` or `examples` included) treat a changed/added/
+        // removed keyword conservatively as major (covers pattern, minimum,
+        // minLength, format, etc. — all tightenings in practice).
+        if (SCHEMA_ONE.includes(key) && isObject(ov) && isObject(nv)) {
           walk(ov, nv, childPath, add);
         } else if (!inOld) {
           add('major', childPath, `constraint added`);
@@ -260,6 +300,24 @@ function walk(oldNode, newNode, path, add) {
         }
       }
     }
+  }
+}
+
+/**
+ * A map of named sub-schemas other than properties and $defs: a name is a name,
+ * never a keyword. A name added or removed is major; a name in both is a schema.
+ */
+function diffSchemaMap(oldMap, newMap, path, add) {
+  if (!isObject(oldMap) || !isObject(newMap)) {
+    add('major', path, 'constraint changed');
+    return;
+  }
+  for (const name of new Set([...Object.keys(oldMap), ...Object.keys(newMap)])) {
+    const childPath = `${path}/${segment(name)}`;
+    if (!(name in oldMap)) add('major', childPath, 'constraint added');
+    else if (!(name in newMap)) add('major', childPath, 'constraint removed');
+    else if (!deepEqual(oldMap[name], newMap[name]))
+      walk(oldMap[name], newMap[name], childPath, add);
   }
 }
 

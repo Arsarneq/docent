@@ -1,7 +1,7 @@
 /**
  * check-schema-guard.test.js — Unit tests for the schema-change guard
  * (scripts/check-schema-guard.js): the composed schema of each platform is
- * compared with the last released one, a difference that is only a description
+ * compared with the last released one, a difference that is only wording (a description or a title)
  * passes, and any other difference fails unless a dated entry of the exception
  * list covers it. The suite drives the verdicts through `checkSchemaGuard` over
  * injected schemas and an injected list, the pruning the release run does
@@ -582,7 +582,7 @@ describe('check-schema-guard: a difference next to a covered one is still seen',
       composed: { alpha: composed, beta: released },
       entries: covering,
     });
-    assert.ok(problems.some((p) => /\/properties\/name\/default\/description/.test(p)));
+    assert.ok(problems.some((p) => /\/properties\/name\/default/.test(p)));
   });
 
   it('passes when everything that differs is covered', () => {

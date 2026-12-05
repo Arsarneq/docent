@@ -37,7 +37,16 @@ import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { resolve, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { PLATFORMS, composePlatform } from './build-schemas.js';
-import { classifyChange, isWordingOnly, reasonPointer, segment } from './classify-schema-change.js';
+import {
+  classifyChange,
+  isWordingOnly,
+  reasonPointer,
+  segment,
+  SCHEMA_LISTS,
+  SCHEMA_MAPS,
+  SCHEMA_ONE,
+  WORDING_KEYS,
+} from './classify-schema-change.js';
 
 const ROOT = resolve(import.meta.dirname, '..');
 const DIST_DIR = join(ROOT, 'schemas', 'dist');
@@ -50,25 +59,8 @@ const ENTRY_KEYS = ['platform', 'date', 'ruling', 'covers', 'until_major'];
 // A ruling names an issue or pull request by number, or a dated maintainer decision.
 const RULING_RE = /#\d+|maintainer decision \d{4}-\d{2}-\d{2}/;
 
-// Where a schema keyword holds sub-schemas: a map of them, one, or a list.
-const SCHEMA_MAPS = ['properties', 'patternProperties', '$defs', 'definitions', 'dependentSchemas'];
-const SCHEMA_ONE = [
-  'items',
-  'additionalProperties',
-  'contains',
-  'not',
-  'if',
-  'then',
-  'else',
-  'propertyNames',
-  'unevaluatedItems',
-  'unevaluatedProperties',
-];
-const SCHEMA_LISTS = ['allOf', 'anyOf', 'oneOf', 'prefixItems'];
 // Arrays the classifier reads as sets, so an order change is no change.
 const SET_ARRAYS = new Set(['enum', 'required', 'type', 'allOf', 'anyOf', 'oneOf']);
-// Keys whose string value is wording, not contract, in a schema object.
-const WORDING_KEYS = ['description', 'title'];
 const STAMP_SUFFIX = '/docent_format/properties/schema_version';
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -79,7 +71,7 @@ const message = (error) => (error instanceof Error ? error.message : String(erro
  * `default`, `examples`) and never into a map's own keys. Returns a copy with
  * every annotation `description` or `title` (a string, in a schema object) removed and the
  * stamp's `const`, which follows the version by design, removed; `onAnnotation`
- * is called with the pointer of each description removed.
+ * is called with the pointer of each wording key removed.
  */
 function stripAnnotations(node, pointer, onAnnotation) {
   if (!isObject(node)) return node;
@@ -305,11 +297,11 @@ export function checkSchemaGuard({
     const annotations = new Set();
     const strippedReleased = stripAnnotations(released, '', (p) => annotations.add(p));
     const strippedComposed = stripAnnotations(composed, '', (p) => annotations.add(p));
-    const counts = { platform, descriptionOnly: 0, covered: 0 };
+    const counts = { platform, wordingOnly: 0, covered: 0 };
     const differences = [];
     for (const reason of classifyChange(released, composed).reasons) {
       const pointer = reasonPointer(reason);
-      if (isWordingOnly(reason) && annotations.has(pointer)) counts.descriptionOnly += 1;
+      if (isWordingOnly(reason) && annotations.has(pointer)) counts.wordingOnly += 1;
       else differences.push({ pointer, text: reason.message.slice(reason.path.length + 2) });
     }
     // What is left once every placed difference and every pointer an entry
@@ -337,7 +329,7 @@ export function checkSchemaGuard({
       }
     }
     // An entry is also used when what it covers differs from the released
-    // schema in anything but a description, whether or not a reason places it.
+    // schema in anything but wording, whether or not a reason places it.
     for (const e of own) {
       if (
         canonical(getAt(strippedReleased, e.covers)) !==
@@ -499,14 +491,18 @@ export function main({
     entries: loaded.entries,
   });
   for (const s of summary) {
-    log(`• ${s.platform}: ${s.descriptionOnly} description-only, ${s.covered} covered by an entry`);
+    log(
+      `• ${s.platform}: ${s.wordingOnly} wording-only (description or title), ${s.covered} covered by an entry`,
+    );
   }
   if (problems.length > 0) {
     for (const p of problems) error(`✗ ${p}`);
     if (closing) error(`\n${closing}`);
     return 1;
   }
-  log('✓ Every difference from the released schemas is a description or on the exception list.');
+  log(
+    '✓ Every difference from the released schemas is wording (a description or a title) or on the exception list.',
+  );
   return 0;
 }
 

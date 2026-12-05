@@ -63,7 +63,7 @@ describe('classifyChange: none', () => {
   });
 });
 
-describe('classifyChange: patch (description-only)', () => {
+describe('classifyChange: patch (wording-only)', () => {
   it('changed description on a def → patch', () => {
     const a = baseSchema();
     const b = baseSchema();
