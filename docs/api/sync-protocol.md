@@ -672,10 +672,9 @@ name+metadata, or one recording):
    baseline on _both_ the local and the incoming side (and the two sides are not
    identical to each other). Neither change can be applied without discarding the
    other, so the user picks which version to keep.
-   - The no-baseline case counts here too: if there is no agreed baseline for the
-     unit and local ≠ incoming, the change cannot be attributed to one side, so it
-     is treated as diverged, except where SP-10 states that only this side
-     moved.
+   - The no-baseline case counts here too: a unit with no agreed baseline whose
+     local and incoming versions differ is diverged, unless SP-10 attributes the
+     change to this side.
 2. **Delete-vs-change.** The unit existed in the baseline, and one side **deleted**
    it while the other side **changed** it. Deleting and editing are
    irreconcilable, so the user chooses delete or keep-the-change.
