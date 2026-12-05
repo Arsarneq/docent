@@ -255,12 +255,21 @@ impl LoadError {
 pub struct SessionGuard {
     /// `Some(error)` once saves are refused: the load error that refused them.
     refused: Mutex<Option<LoadError>>,
+    /// Set while the latest load could not read the credential store. The panel then
+    /// holds no keys, so a save must not read its empty key fields as a
+    /// request to clear them (DSH-2).
+    keys_unread: AtomicBool,
 }
 
 impl SessionGuard {
     /// Whether every save is refused for the rest of the run.
     pub fn saves_refused(&self) -> bool {
         self.refused.lock().map(|r| r.is_some()).unwrap_or(true)
+    }
+
+    /// Whether a load of this run could not read the credential store.
+    pub fn keys_unread(&self) -> bool {
+        self.keys_unread.load(Ordering::SeqCst)
     }
 }
 
@@ -271,22 +280,54 @@ impl SessionGuard {
 /// `settings.syncApiKey` (they are stored in the credential manager); this
 /// restores them so the frontend sees the shape it always has. If the JSON is
 /// not a parseable object — or secret storage is disabled on this target — the
-/// string is returned unchanged.
-fn inject_secrets_into_json(contents: String, store: &dyn SecretStore) -> String {
+/// string is returned unchanged. When the credential store cannot be read the
+/// string is returned unchanged too, and `keys_unread` is set so that the
+/// next save leaves the stored keys alone; a later load that reads the store
+/// clears it again.
+fn inject_secrets_into_json(
+    contents: String,
+    store: &dyn SecretStore,
+    keys_unread: &AtomicBool,
+) -> String {
     if !store.enabled() {
         return contents;
     }
     match serde_json::from_str::<serde_json::Value>(&contents) {
         Ok(mut state) if state.is_object() => match secret_store::inject_secrets(&mut state, store)
         {
-            Ok(()) => serde_json::to_string(&state).unwrap_or(contents),
+            Ok(()) => {
+                keys_unread.store(false, Ordering::SeqCst);
+                serde_json::to_string(&state).unwrap_or(contents)
+            }
             Err(e) => {
                 eprintln!("Warning: failed to load API keys from credential store: {e}");
+                keys_unread.store(true, Ordering::SeqCst);
                 contents
             }
         },
         // Not an object (or parse failure) — nothing to inject into.
         _ => contents,
+    }
+}
+
+/// A [`SecretStore`] that reads and writes through `inner` but never deletes.
+/// A save uses it after a load that could not read the credential store: the
+/// panel's key fields are empty then because it never saw the keys, not
+/// because the user cleared them.
+struct KeepStoredKeys<'a>(&'a dyn SecretStore);
+
+impl SecretStore for KeepStoredKeys<'_> {
+    fn enabled(&self) -> bool {
+        self.0.enabled()
+    }
+    fn set(&self, name: &str, value: &str) -> Result<(), String> {
+        self.0.set(name, value)
+    }
+    fn get(&self, name: &str) -> Result<Option<String>, String> {
+        self.0.get(name)
+    }
+    fn delete(&self, _name: &str) -> Result<(), String> {
+        Ok(())
     }
 }
 
@@ -315,7 +356,7 @@ fn load_guarded(
         return Err(err.clone());
     }
     let result = match path {
-        Ok(path) => load_from(&path, store, rename),
+        Ok(path) => load_from(&path, store, &guard.keys_unread, rename),
         Err(reason) => Err(LoadError::NoLocation { reason }),
     };
     if let Err(err @ (LoadError::KeptInPlace { .. } | LoadError::NoLocation { .. })) = &result {
@@ -333,6 +374,7 @@ fn load_guarded(
 fn load_from(
     path: &Path,
     store: &dyn SecretStore,
+    keys_unread: &AtomicBool,
     rename: &dyn Fn(&Path, &Path) -> std::io::Result<()>,
 ) -> Result<String, LoadError> {
     let reason = match fs::read(path) {
@@ -345,7 +387,7 @@ fn load_from(
             Err(_) => "it is not text".to_string(),
             Ok(contents) => match serde_json::from_str::<serde_json::Value>(&contents) {
                 Ok(value) if value.is_object() => {
-                    return Ok(inject_secrets_into_json(contents, store));
+                    return Ok(inject_secrets_into_json(contents, store, keys_unread));
                 }
                 Ok(_) => "it does not hold a JSON object".to_string(),
                 Err(e) => format!("it is not valid JSON: {e}"),
@@ -360,7 +402,7 @@ fn load_from(
             path: shown,
             kept_as: kept_as.display().to_string(),
             reason,
-            state: inject_secrets_into_json("{}".to_string(), store),
+            state: inject_secrets_into_json("{}".to_string(), store, keys_unread),
         }),
         Err(e) => Err(LoadError::KeptInPlace {
             path: shown,
@@ -445,7 +487,11 @@ pub fn save_state_impl(
             err.reason()
         ));
     }
-    let sanitized = strip_secrets_from_json(data, store)?;
+    let sanitized = if guard.keys_unread() {
+        strip_secrets_from_json(data, &KeepStoredKeys(store))?
+    } else {
+        strip_secrets_from_json(data, store)?
+    };
 
     ensure_session_dir()?;
     let path = session_file_path()?;
@@ -1333,9 +1379,32 @@ mod tests {
             store.set("apiKey", "secret").unwrap();
             let on_disk = r#"{"settings":{"endpointUrl":"https://api.test"}}"#.to_string();
 
-            let out = inject_secrets_into_json(on_disk, &store);
+            let out = inject_secrets_into_json(on_disk, &store, &AtomicBool::new(false));
 
             assert!(out.contains("secret"), "apiKey restored on load");
+        }
+
+        #[test]
+        fn unreadable_store_returns_the_json_unchanged_and_marks_the_keys_unread() {
+            struct Locked;
+            impl SecretStore for Locked {
+                fn set(&self, _: &str, _: &str) -> Result<(), String> {
+                    Ok(())
+                }
+                fn get(&self, _: &str) -> Result<Option<String>, String> {
+                    Err("locked".into())
+                }
+                fn delete(&self, _: &str) -> Result<(), String> {
+                    Ok(())
+                }
+            }
+            let unread = AtomicBool::new(false);
+            let on_disk = r#"{"settings":{"endpointUrl":"https://api.test"}}"#.to_string();
+
+            let out = inject_secrets_into_json(on_disk.clone(), &Locked, &unread);
+
+            assert_eq!(out, on_disk);
+            assert!(unread.load(Ordering::SeqCst));
         }
 
         #[test]
@@ -1350,7 +1419,10 @@ mod tests {
                 strip_secrets_from_json(data.clone(), &DisabledStore).unwrap(),
                 data
             );
-            assert_eq!(inject_secrets_into_json(data.clone(), &DisabledStore), data);
+            assert_eq!(
+                inject_secrets_into_json(data.clone(), &DisabledStore, &AtomicBool::new(false)),
+                data
+            );
         }
 
         #[test]
@@ -1360,7 +1432,10 @@ mod tests {
                 strip_secrets_from_json("not json".to_string(), &store).unwrap(),
                 "not json"
             );
-            assert_eq!(inject_secrets_into_json("[]".to_string(), &store), "[]");
+            assert_eq!(
+                inject_secrets_into_json("[]".to_string(), &store, &AtomicBool::new(false)),
+                "[]"
+            );
         }
 
         #[test]
@@ -1368,7 +1443,10 @@ mod tests {
             // Regression: inject must not synthesise an empty `settings` object
             // when the store holds no secrets — `"{}"` must stay `"{}"`.
             let store = MemStore::default();
-            assert_eq!(inject_secrets_into_json("{}".to_string(), &store), "{}");
+            assert_eq!(
+                inject_secrets_into_json("{}".to_string(), &store, &AtomicBool::new(false)),
+                "{}"
+            );
         }
 
         #[test]
@@ -1379,7 +1457,7 @@ mod tests {
                     .to_string();
 
             let on_disk = strip_secrets_from_json(original.clone(), &store).unwrap();
-            let restored = inject_secrets_into_json(on_disk, &store);
+            let restored = inject_secrets_into_json(on_disk, &store, &AtomicBool::new(false));
 
             let a: serde_json::Value = serde_json::from_str(&original).unwrap();
             let b: serde_json::Value = serde_json::from_str(&restored).unwrap();
