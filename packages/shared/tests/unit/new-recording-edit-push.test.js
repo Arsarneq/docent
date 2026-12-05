@@ -5,7 +5,7 @@
  * A push records no agreement (SP-10), so a recording new here has no baseline
  * entry until a pull confirms it. The client keeps the versions it sends of such
  * a recording, and a pulled version equal to one of them means only this side
- * moved since: the recording is local work and is pushed (SP-11). A pulled
+ * moved since: the recording is local work and is pushed (SP-10). A pulled
  * version this client did not send stays a conflict.
  *
  * The server here keeps what is pushed, unless a case makes one push fail.
@@ -21,6 +21,7 @@ import assert from 'node:assert/strict';
 import { sync, buildPayloadForProject } from '../../sync-client.js';
 import { createEmptySyncState } from '../../sync-store.js';
 import { advanceBaseline } from '../../sync-baseline.js';
+import { resolveConflict } from '../../conflict-resolution.js';
 import { STUB_SCHEMA } from '../fixtures/stub-schema.js';
 
 const PROJECT_ID = '01900000-0000-7000-8000-000000000001';
@@ -229,6 +230,41 @@ describe('a recording new here, edited before a pull confirmed its push', () => 
       'only the version the server holds is kept',
     );
   });
+
+  it('is pushed when the server holds a version sent after the first one kept', async () => {
+    installAgreedServer();
+    const store = agreedStore();
+    const first = await cycle(withNewRecording(), store);
+    const second = await cycle(editNew(first.projects, renamed('Second version')), store);
+    assert.equal(newOnServer().name, 'Second version');
+
+    const third = await cycle(editNew(second.projects, renamed('Third version')), store);
+    assert.deepEqual(third.result.conflicts, [], 'no conflict with its own second version');
+    assert.equal(newOnServer().name, 'Third version', 'the latest edit reaches the server');
+  });
+
+  it('keeps at most the version the server holds and the newest one sent', async () => {
+    installAgreedServer();
+    const store = agreedStore();
+    let projects = (await cycle(withNewRecording(), store)).projects;
+    const keptCount = () => store.getState().sentVersions[PROJECT_ID][NEW_ID].length;
+
+    for (const name of ['Refused 1', 'Refused 2', 'Refused 3']) {
+      nextPushFails = 413;
+      projects = (await cycle(editNew(projects, renamed(name)), store)).projects;
+      assert.ok(keptCount() <= 2, `after "${name}": at most two versions kept`);
+    }
+    assert.equal(newOnServer().name, 'New here', 'the server still holds the first version');
+
+    nextPushFails = 'answer-lost';
+    projects = (await cycle(editNew(projects, renamed('Answer lost')), store)).projects;
+    assert.equal(newOnServer().name, 'Answer lost', 'the push reached the server');
+    assert.ok(keptCount() <= 2, 'still at most two versions kept');
+
+    const next = await cycle(editNew(projects, renamed('Edited again')), store);
+    assert.deepEqual(next.result.conflicts, [], 'no conflict with the newest version sent');
+    assert.equal(newOnServer().name, 'Edited again', 'the edit reaches the server');
+  });
 });
 
 describe('a recording with no baseline entry whose pulled version this client did not send', () => {
@@ -273,6 +309,34 @@ describe('a recording with no baseline entry whose pulled version this client di
     const result = await cycle(withNewRecording([PROJECT], 'Imported here'), store);
     assert.deepEqual(result.result.conflicts, [`${PROJECT_ID}:${NEW_ID}`], 'never agreed');
     assert.equal(newOnServer().name, 'Imported on another device', 'the server keeps its version');
+  });
+
+  it('is a conflict once a resolution gave it a baseline entry, even at a version this client sent', async () => {
+    installAgreedServer();
+    const store = agreedStore();
+    const first = await cycle(withNewRecording(), store);
+    const sent = structuredClone(kept.get(PROJECT_ID));
+    const changed = structuredClone(sent);
+    changed.recordings.find((r) => r.recording_id === NEW_ID).name = 'Changed elsewhere';
+    kept.set(PROJECT_ID, changed);
+    const local = editNew(first.projects, renamed('Edited here'));
+    const conflicted = await cycle(local, store);
+    const ref = `${PROJECT_ID}:${NEW_ID}`;
+    assert.deepEqual(conflicted.result.conflicts, [ref]);
+
+    // Keeping this side's version gives the recording a baseline entry at the
+    // other device's version; the versions this client sent are still kept.
+    const state = store.getState();
+    const kept_ = local[0].recordings.find((r) => r.recording_id === NEW_ID);
+    const resolved = resolveConflict(state, conflicted.projects, ref, structuredClone(kept_));
+    assert.equal(resolved.ok, true);
+    await store.save(state);
+
+    // The other device puts back the version this client first sent.
+    kept.set(PROJECT_ID, sent);
+    const next = await cycle(resolved.projects, store);
+    assert.deepEqual(next.result.conflicts, [ref], 'both sides moved from the baseline entry');
+    assert.equal(newOnServer().name, 'New here', 'the server keeps its version');
   });
 
   it('stays a conflict when the stored state is from before versions were kept', async () => {

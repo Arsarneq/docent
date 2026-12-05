@@ -207,7 +207,7 @@
  * @property {Object<UnitRef, ConflictItem>} conflicts - per-`unitRef` Conflict items
  * @property {Object<UnitRef, string>} dismissedIncoming - per-`unitRef` digest of the last declined incoming version, so the same incoming version is not re-offered as a Review
  * @property {ReconciliationSettings} settings - client-local reconciliation-policy and Auto-Sync settings; never transmitted to the server
- * @property {Object<string, Object<string, string[]>>} sentVersions - per-`project_id`, per-`recording_id` digests of the versions this client sent of a recording with no baseline entry, oldest first, kept until the recording enters the baseline or a pull shows the server does not hold it, those sent before the one a pull shows the server holding dropped; read only for a recording with no baseline entry (sync-protocol SP-10)
+ * @property {Object<string, Object<string, string[]>>} sentVersions - per-`project_id`, per-`recording_id` digests of the versions this client sent at its version here of a recording with no baseline entry, oldest first, at most the oldest and the newest, kept until the recording enters the baseline or a pull shows the server does not hold it, those sent before the one a pull shows the server holding dropped; read only for a recording with no baseline entry (sync-protocol SP-10)
  */
 
 // ─── Classification (Conflict_Detector output) ───────────────────────────────

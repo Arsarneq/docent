@@ -8,7 +8,7 @@
  * does not bring it back here. When it fails or halts, the recording stays
  * deleted here and the next sync pushes the deletion again (SP-10). A
  * recording new here, pushed, and deleted before a pull confirmed it is
- * compared with the version this client sent, so it does not come back
+ * compared with the versions this client sent, so it does not come back
  * either. While the server still holds it, a change there is a
  * delete-vs-change conflict.
  *
@@ -623,6 +623,49 @@ describe('a recording new here, pushed, and deleted before a pull confirmed it',
       other.getState().sentVersions,
       {},
       'forgotten once a pull shows the server does not hold it',
+    );
+  });
+
+  it('is deleted on the server when the server holds an older version this client sent', async () => {
+    installAgreedServer();
+    const store = agreedStore();
+    const first = await pushNewRecording(store);
+    const edited = structuredClone(first.projects);
+    edited[0].recordings.find((r) => r.recording_id === NEW_ID).name = 'Edit that failed';
+    nextPushFails = 500;
+    const failed = await cycle(edited, store);
+    assert.ok(serverRecordings().some(([id, name]) => id === NEW_ID && name === 'New here'));
+
+    const deleted = await cycle(withoutRecording(failed.projects, NEW_ID), store);
+    assert.deepEqual(deleted.result.conflicts, [], 'no conflict');
+    assert.deepEqual(localRecordingIds(deleted.projects), [OTHER_ID, DELETED_ID]);
+    assert.deepEqual(
+      serverRecordings().map(([id]) => id),
+      [OTHER_ID, DELETED_ID],
+      'the deletion reaches the server',
+    );
+  });
+
+  it('reads a version stored in the single-version shape as one kept version', async () => {
+    installAgreedServer();
+    const store = agreedStore();
+    const first = await pushNewRecording(store);
+    // The shape a client that kept one version per recording stored.
+    const single = structuredClone(store.getState());
+    single.sentVersions[PROJECT_ID][NEW_ID] = single.sentVersions[PROJECT_ID][NEW_ID][0];
+    await store.save(single);
+
+    const second = await cycle(withoutRecording(first.projects, NEW_ID), store);
+    assert.deepEqual(second.result.conflicts, [], 'no conflict');
+    assert.deepEqual(
+      localRecordingIds(second.projects),
+      [OTHER_ID, DELETED_ID],
+      'it is not added back here',
+    );
+    assert.deepEqual(
+      serverRecordings().map(([id]) => id),
+      [OTHER_ID, DELETED_ID],
+      'the deletion reaches the server',
     );
   });
 

@@ -888,6 +888,19 @@ function clearRecordingFromBaseline(state, project_id, recording_id) {
 }
 
 /**
+ * A stored entry of kept versions as a list, oldest first: a single digest,
+ * the shape an earlier client stored, is one kept version; anything else is
+ * none.
+ *
+ * @param {unknown} stored
+ * @returns {string[]}
+ */
+function asVersionList(stored) {
+  if (typeof stored === 'string') return [stored];
+  return Array.isArray(stored) ? stored : [];
+}
+
+/**
  * The digests of the versions this client sent of a recording with no
  * baseline entry (sync-protocol SP-10), oldest first, or an empty list when
  * it keeps none.
@@ -898,13 +911,14 @@ function clearRecordingFromBaseline(state, project_id, recording_id) {
  * @returns {string[]}
  */
 function sentVersionsOf(state, project_id, recording_id) {
-  const versions = state.sentVersions?.[project_id]?.[recording_id];
-  return Array.isArray(versions) ? versions : [];
+  return asVersionList(state.sentVersions?.[project_id]?.[recording_id]);
 }
 
 /**
- * Keep the version this client is about to send of a recording with no
- * baseline entry (sync-protocol SP-10), after those it kept before.
+ * Keep the version this client is about to send, at its version here, of a
+ * recording with no baseline entry (sync-protocol SP-10). At most two are
+ * kept: the oldest, which this cycle's pull showed the server holding or the
+ * first one sent, and the newest; one between them is dropped.
  *
  * @param {import('./sync-types.js').SyncState} state - mutated in place
  * @param {string} project_id
@@ -918,7 +932,7 @@ function keepSentVersion(state, project_id, recordingCopy) {
   if (!state.sentVersions) state.sentVersions = {};
   state.sentVersions[project_id] = {
     ...(state.sentVersions[project_id] ?? {}),
-    [recordingCopy.recording_id]: [...versions, digest],
+    [recordingCopy.recording_id]: versions.length === 0 ? [digest] : [versions[0], digest],
   };
 }
 
@@ -943,7 +957,7 @@ function forgetSettledSentVersions(state, incomingById, wasRead) {
     for (const [recording_id, versions] of Object.entries(byRecording ?? {})) {
       const held = findRecordingById(incoming, recording_id);
       if (held == null || baselineUnitCopy(baseline, recording_id) != null) continue;
-      const list = Array.isArray(versions) ? versions : [];
+      const list = asVersionList(versions);
       const at = list.indexOf(digestRecording(held));
       kept[recording_id] = at > 0 ? list.slice(at) : list;
     }
@@ -1347,7 +1361,8 @@ function applyAutomaticOutcomes(
 
         case 'changed-local-outgoing': {
           // A routine ONE-SIDED local change: the local version moved while the
-          // server is still at the last-agreed baseline. It is an
+          // server is still at the last-agreed baseline or, with no baseline
+          // entry, at a version this client sent (SP-10). It is an
           // AUTOMATIC, non-deferred outcome — never a Review or a
           // Conflict — so nothing is recorded in the store. The local version is
           // already present unchanged in the merged-projects list, which is what
@@ -1795,10 +1810,10 @@ export async function sync(serverUrl, apiKey, localProjects, schema, validator, 
           recordings: assembly.recordings,
         });
         projectsToPush.push(project);
-        // Keep the version sent of each recording with no baseline entry, so a
-        // deletion here before a pull confirms it is not read as brand-new
-        // (SP-10). Kept before the push: a push whose answer is lost may
-        // still have reached the server.
+        // Keep the version sent, at its version here, of each recording with
+        // no baseline entry (`newHere`), so that before a pull confirms it, an edit here is read as local work
+        // and a deletion here is not read as brand-new (SP-10). Kept before the
+        // push: a push whose answer is lost may still have reached the server.
         for (const wire of assembly.newHere) keepSentVersion(state, project.project_id, wire);
       }
 
