@@ -675,6 +675,215 @@ mod user_actions {
         );
     }
 
+    /// The left, top, width and height of the window under `point`'s
+    /// top-level window, as the system holds it now.
+    fn top_level_rect_at(point: (i32, i32)) -> (i64, docent_desktop_lib::capture::WindowRect) {
+        use docent_desktop_lib::capture::win32_bindings::{
+            GetAncestor, GetWindowRect, WindowFromPoint, GA_ROOT, POINT, RECT,
+        };
+        unsafe {
+            let hwnd = WindowFromPoint(POINT {
+                x: point.0,
+                y: point.1,
+            });
+            let root = GetAncestor(hwnd, GA_ROOT as u32);
+            let mut rect = RECT::default();
+            GetWindowRect(root, &mut rect).unwrap();
+            (
+                root.0 as i64,
+                docent_desktop_lib::capture::WindowRect {
+                    x: rect.left,
+                    y: rect.top,
+                    width: rect.right - rect.left,
+                    height: rect.bottom - rect.top,
+                },
+            )
+        }
+    }
+
+    /// Drags with the left button from `from` to `to`, in steps.
+    fn drag(enigo: &mut Enigo, from: (i32, i32), to: (i32, i32)) {
+        enigo.move_mouse(from.0, from.1, Coordinate::Abs).unwrap();
+        thread::sleep(Duration::from_millis(50));
+        enigo.button(enigo::Button::Left, Direction::Press).unwrap();
+        thread::sleep(Duration::from_millis(50));
+        for step in 1..=4 {
+            let x = from.0 + (to.0 - from.0) * step / 4;
+            let y = from.1 + (to.1 - from.1) * step / 4;
+            enigo.move_mouse(x, y, Coordinate::Abs).unwrap();
+            thread::sleep(Duration::from_millis(30));
+        }
+        enigo
+            .button(enigo::Button::Left, Direction::Release)
+            .unwrap();
+    }
+
+    // Regression: a drag pair took the release point's window for both of its
+    // actions, so the drag_start said the drag began in the window it ended
+    // in (DCP-10).
+    #[test]
+    #[serial]
+    fn regression_noissue_a_drag_between_two_windows_starts_in_the_window_pressed_in() {
+        let (tx, rx) = mpsc::channel::<ActionEvent>();
+        let mut capture = WindowsCapture::new();
+        capture.set_excluded_pid(None);
+        capture.start(tx).expect("Failed to start capture");
+        thread::sleep(Duration::from_millis(200));
+
+        let from_window = ResponsiveWindow::at("Drag From", (100, 200, 400, 300));
+        let to_window = ResponsiveWindow::at("Drag To", (600, 200, 400, 300));
+        thread::sleep(Duration::from_millis(200));
+        let (from_root, from_rect) = top_level_rect_at(from_window.center());
+        let (to_root, to_rect) = top_level_rect_at(to_window.center());
+        assert_ne!(from_root, to_root, "two windows side by side");
+
+        let mut enigo = Enigo::new(&Settings::default()).unwrap();
+        drag(&mut enigo, from_window.center(), to_window.center());
+        thread::sleep(Duration::from_millis(500));
+
+        drop(to_window);
+        drop(from_window);
+        let events = stop_capture_bounded(capture, &rx);
+        let start = events
+            .iter()
+            .find(|e| matches!(&e.payload, ActionPayload::DragStart { .. }))
+            .expect("a drag_start");
+        let dropped = events
+            .iter()
+            .find(|e| matches!(&e.payload, ActionPayload::Drop { .. }))
+            .expect("a drop");
+        assert_eq!(
+            start.context_id,
+            Some(from_root),
+            "drag_start in the window pressed in"
+        );
+        assert_eq!(
+            start.window_rect,
+            Some(from_rect),
+            "and that window's rectangle"
+        );
+        assert_eq!(
+            dropped.context_id,
+            Some(to_root),
+            "drop in the window released in"
+        );
+        assert_eq!(
+            dropped.window_rect,
+            Some(to_rect),
+            "and that window's rectangle"
+        );
+    }
+
+    /// The title the window of [`a_window_in_its_own_process`] carries.
+    const OTHER_PROCESS_TITLE: &str = "Docent Drag Source In Another Process";
+
+    /// Not a test of its own: the window another process shows for
+    /// [`regression_noissue_a_drag_from_outside_the_scope_writes_its_drop_alone`],
+    /// which starts this test binary again with `DOCENT_OTHER_PROCESS_WINDOW`
+    /// set. Without it, this does nothing.
+    #[test]
+    #[ignore = "run by another test, in its own process"]
+    fn a_window_in_its_own_process() {
+        if std::env::var_os("DOCENT_OTHER_PROCESS_WINDOW").is_none() {
+            return;
+        }
+        let _window = ResponsiveWindow::at(OTHER_PROCESS_TITLE, (100, 200, 400, 300));
+        thread::sleep(Duration::from_secs(60));
+    }
+
+    // Regression: a drag from a window outside the captured scope (a file
+    // dragged from Explorer) released over a captured window was written as a
+    // click at the release, and no drag at all (DCP-13). The drop is the
+    // person's action; where the drag began is outside the recording.
+    #[test]
+    #[serial]
+    fn regression_noissue_a_drag_from_outside_the_scope_writes_its_drop_alone() {
+        use docent_desktop_lib::capture::win32_bindings::FindWindowW;
+
+        /// Ends the other process however the test ends, so its window,
+        /// which stays on top, is not left over the tests that follow.
+        struct EndsOnDrop(std::process::Child);
+        impl Drop for EndsOnDrop {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let _other = EndsOnDrop(
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "user_actions::a_window_in_its_own_process",
+                    "--exact",
+                    "--ignored",
+                    "--nocapture",
+                ])
+                .env("DOCENT_OTHER_PROCESS_WINDOW", "1")
+                .spawn()
+                .expect("the other process starts"),
+        );
+        let title: Vec<u16> = OTHER_PROCESS_TITLE
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let shown = Instant::now();
+        while unsafe { FindWindowW(None, windows_core::PCWSTR(title.as_ptr())) }
+            .0
+            .is_null()
+        {
+            assert!(
+                shown.elapsed() < Duration::from_secs(20),
+                "the other process shows its window"
+            );
+            thread::sleep(Duration::from_millis(50));
+        }
+
+        // Only this process's windows are captured: the other one is outside
+        // the scope.
+        let (tx, rx) = mpsc::channel::<ActionEvent>();
+        let mut capture = WindowsCapture::new();
+        capture.set_excluded_pid(None);
+        capture.set_included_pid(Some(std::process::id()));
+        capture.start(tx).expect("Failed to start capture");
+        thread::sleep(Duration::from_millis(200));
+
+        let target = ResponsiveWindow::at("Drop Target", (600, 200, 400, 300));
+        thread::sleep(Duration::from_millis(200));
+
+        let mut enigo = Enigo::new(&Settings::default()).unwrap();
+        drag(&mut enigo, (300, 350), target.center());
+        thread::sleep(Duration::from_millis(500));
+
+        drop(target);
+        let events = stop_capture_bounded(capture, &rx);
+
+        assert!(
+            clicks(&events).is_empty(),
+            "no click was made in the captured window: {:?}",
+            events.iter().map(|e| &e.payload).collect::<Vec<_>>()
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(&e.payload, ActionPayload::DragStart { .. })),
+            "the drag began outside the scope"
+        );
+        let drops: Vec<_> = events
+            .iter()
+            .filter(|e| matches!(&e.payload, ActionPayload::Drop { .. }))
+            .collect();
+        assert_eq!(drops.len(), 1, "one drop, at the release");
+        assert!(
+            matches!(
+                &drops[0].payload,
+                ActionPayload::Drop {
+                    source_element: None,
+                    ..
+                }
+            ),
+            "no drag start was observed for it"
+        );
+    }
+
     #[test]
     #[serial]
     fn modifier_key_combo_is_captured() {
