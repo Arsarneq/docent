@@ -39,6 +39,7 @@ import {
 import {
   isContentFastForward,
   incomingDismissalDigest,
+  isDeclinedIncoming,
   projectMetaSkeleton,
 } from './conflict-resolution.js';
 import { digestProject, digestRecording, digestProjectMetadata } from './sync-digest.js';
@@ -1800,8 +1801,7 @@ function applyAutomaticOutcomes(
           // exact same incoming version is never re-offered NOR auto-applied:
           // it is dropped from this cycle's attention entirely.
           const incomingCopy = unitCopyForSide(incoming, recording_id);
-          const dismissalDigest = incomingDismissalDigest(incomingCopy, recording_id);
-          if (isDismissedIncoming(state, unitRef, dismissalDigest)) {
+          if (isDeclinedIncoming(state, unitRef, incomingCopy, recording_id)) {
             // The user already declined this exact incoming version — keep local
             // unchanged and do not re-offer. A DIFFERENT incoming version
             // would not match the recorded digest and would be classified afresh.

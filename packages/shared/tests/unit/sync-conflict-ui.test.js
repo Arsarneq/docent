@@ -161,6 +161,41 @@ describe('Review workflow rendering', () => {
     assert.ok(html.includes(`data-action="${UI_ACTIONS.DECLINE_REVIEW}"`));
     assert.ok(html.includes(`data-unit-ref="${REVIEW_REF}"`));
   });
+
+  /** A state holding a review of a project's own unit, renamed on the server. */
+  function projectReviewState(pid) {
+    const state = createEmptySyncState();
+    upsertReview(state, pid, {
+      project_id: pid,
+      name: 'Renamed elsewhere',
+      created_at: '2026-01-01T00:00:00.000Z',
+      recordings: [{ recording_id: 'r', name: 'r', created_at: 'x', steps: [] }],
+    });
+    return state;
+  }
+
+  it("a review of a project's own unit for a project held here shows its name and that the recordings are not changed", () => {
+    const pid = '018f0000-0000-7000-8000-000000000977';
+    const held = [{ project_id: pid, name: 'p', created_at: 'x', recordings: [] }];
+    const { html } = renderWorkflow(projectReviewState(pid), pid, null, held);
+
+    assert.ok(html.includes('Renamed elsewhere'));
+    assert.ok(
+      html.includes(
+        "Accepting changes the project's name and metadata. Your recordings are not changed; each keeps its own badge.",
+      ),
+    );
+    assert.ok(!/\d+ recordings?</.test(html), 'no recording count');
+  });
+
+  it("a review of a project's own unit for a project no longer held here shows its name and recording count", () => {
+    const pid = '018f0000-0000-7000-8000-000000000977';
+    const { html } = renderWorkflow(projectReviewState(pid), pid, null, []);
+
+    assert.ok(html.includes('Renamed elsewhere'));
+    assert.ok(html.includes('1 recording<'), 'the recording count');
+    assert.ok(!html.includes('name and metadata'), 'no scope sentence');
+  });
 });
 
 // ─── Conflict renders the local-vs-incoming chooser ───────────────────
