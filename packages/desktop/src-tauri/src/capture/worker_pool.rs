@@ -60,8 +60,15 @@ pub enum RawEventType {
     RightClick,
     MouseDown,
     MouseUp,
-    DragStart { source_coords: (i32, i32) },
-    Drop { source_coords: (i32, i32) },
+    DragStart {
+        source_coords: (i32, i32),
+    },
+    /// The end of a drag: `source_coords` is the press point of its
+    /// [`RawEventType::DragStart`], `None` for a drag begun outside the
+    /// captured scope, which records its drop alone (DCP-10).
+    Drop {
+        source_coords: Option<(i32, i32)>,
+    },
     Focus,
     ValueChange,
     Selection,
@@ -212,6 +219,22 @@ pub struct RawEvent {
     /// before a worker gets to its switch, and then it has no title to read
     /// (docent#801). `None` for every other event, and where it was not read.
     pub window_title: Option<String>,
+    /// The event's top-level window and its rectangle, read by the
+    /// Input_Thread when the input came ([`WindowAtInput`]); `None` where
+    /// nothing was read then (other platforms, and events built in tests),
+    /// and the worker reads them from `window_handle` when it gets there.
+    pub window_at_input: Option<WindowAtInput>,
+}
+
+/// The window an event happened in, as it stood when the input came: its
+/// top-level window, which names the action's context, and that window's
+/// rectangle (`None` where it could not be read or read as empty). Read on the
+/// Input_Thread, so a window that closes or moves before a worker gets to the
+/// event does not change what the action says about it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WindowAtInput {
+    pub root: i64,
+    pub rect: Option<WindowRect>,
 }
 
 // ---------------------------------------------------------------------------
@@ -1081,6 +1104,11 @@ impl WorkerPool {
                 self.last_drag_worker = Some(idx);
                 idx
             }
+            // A drop whose drag began outside the scope has no drag start
+            // to follow.
+            RawEventType::Drop {
+                source_coords: None,
+            } => self.shortest_queue_worker(),
             RawEventType::Drop { .. } => self
                 .last_drag_worker
                 .unwrap_or_else(|| self.shortest_queue_worker()),
@@ -3775,23 +3803,19 @@ fn process_raw_event<B: AccessibilityBackend>(
     };
     let window_started = state.timing.mark();
 
-    // Resolve context_id from the root window handle.
-    let context_id = if raw.window_handle != 0 {
-        let root = backend.root_window_handle(raw.window_handle);
-        if root != 0 {
-            Some(root)
-        } else {
-            Some(raw.window_handle)
+    // The action's context is its top-level window, and its rectangle that
+    // window's: as the Input_Thread read them at the input where it did, so a
+    // window closed or moved since changes neither; read now otherwise.
+    let (context_id, window_rect) = match &raw.window_at_input {
+        Some(window) => (Some(window.root), window.rect.clone()),
+        None if raw.window_handle != 0 => {
+            let root = backend.root_window_handle(raw.window_handle);
+            (
+                Some(if root != 0 { root } else { raw.window_handle }),
+                backend.window_rect(raw.window_handle),
+            )
         }
-    } else {
-        None
-    };
-
-    // Resolve window_rect from the window handle.
-    let window_rect = if raw.window_handle != 0 {
-        backend.window_rect(raw.window_handle)
-    } else {
-        None
+        None => (None, None),
     };
     state.timing.took(Step::Window, window_started);
 
@@ -5421,7 +5445,13 @@ fn handle_drop<B: AccessibilityBackend>(
     };
 
     // The source element keeps the stamp from its own describe at drag-start.
-    let source_element = last_drag_element.take();
+    // A drop whose drag began outside the scope has none.
+    let source_element = match raw.event_type {
+        RawEventType::Drop {
+            source_coords: Some(_),
+        } => last_drag_element.take(),
+        _ => None,
+    };
 
     let _ = action_sender.send(ActionEvent {
         timestamp: raw.timestamp,
@@ -5588,6 +5618,7 @@ pub fn switch_before_event(
         // right-click and a drop are stamped with them (held_keys).
         held: Vec::new(),
         window_title,
+        window_at_input: None,
     }
 }
 
@@ -5918,6 +5949,7 @@ mod tests {
             focus_epoch: 0,
             held: Vec::new(),
             window_title: None,
+            window_at_input: None,
         };
 
         pool.dispatch(key()); // worker 0 takes the typing role and wedges
@@ -6114,6 +6146,7 @@ mod tests {
             focus_epoch: 0,
             held: Vec::new(),
             window_title: None,
+            window_at_input: None,
         }
     }
 
@@ -6549,6 +6582,7 @@ mod tests {
             focus_epoch: 0,
             held: Vec::new(),
             window_title: None,
+            window_at_input: None,
         }
     }
 
@@ -6575,6 +6609,7 @@ mod tests {
             focus_epoch: 0,
             held: Vec::new(),
             window_title: None,
+            window_at_input: None,
         }
     }
 
