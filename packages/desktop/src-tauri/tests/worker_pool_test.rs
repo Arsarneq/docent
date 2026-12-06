@@ -5246,6 +5246,12 @@ struct Controls {
     /// The value listener's slot, holding the events of the field watched
     /// last (see `watch_value`).
     slot: Arc<Slot>,
+    /// Events of a field received only after the worker's ask for a carried
+    /// value numbered as given (counted from 1), each kept as `carry` keeps
+    /// it once that ask is answered.
+    later: Vec<(u64, Carried)>,
+    /// How many times the worker asked for a carried value.
+    asks: u64,
 }
 
 /// One value a field's own value-change event carried, as [`Controls`]
@@ -5462,7 +5468,20 @@ impl AccessibilityBackend for MovingFocusBackend {
     /// What the listener's slot gives for `watch` and the key numbered
     /// `number`.
     fn carried_value(&self, watch: u64, number: u64) -> Option<CarriedValue> {
-        self.controls.lock().unwrap().slot.take(watch, number)
+        let mut controls = self.controls.lock().unwrap();
+        let given = controls.slot.take(watch, number);
+        controls.asks += 1;
+        let asks = controls.asks;
+        let arriving: Vec<Carried> = controls
+            .later
+            .iter()
+            .filter(|(after, _)| *after == asks)
+            .map(|(_, carried)| *carried)
+            .collect();
+        for carried in arriving {
+            controls.carry(carried);
+        }
+        given
     }
 
     fn end_value_watch(&self) {
@@ -11359,6 +11378,39 @@ fn a_last_key_whose_event_came_after_the_next_key_is_a_key_behind_the_value_take
     assert_eq!(
         typed_in_recorded_order(&events),
         on_field(&["type a", "key b", "key Tab"]),
+        "got {events:?}"
+    );
+}
+
+/// `a` typed, its value carried in time; then `b` and `c`, and only then the
+/// value changes raised for them, then Enter. The event of `b` came after `c`
+/// was dispatched and carried "ab"; the event of `c`, carrying "abc", came
+/// before Enter but only after the worker had taken "ab" for `c`. Each value
+/// is taken for its own value change: the one `type` holds "abc".
+#[test]
+fn a_later_event_of_a_key_given_a_value_is_taken_for_the_next_value_change() {
+    let (backend, _scene, _queries, controls) =
+        MovingFocusBackend::with_controls(save_button_focused(), field_with_reads(&[("abc", 4)]));
+    {
+        let mut controls = controls.lock().unwrap();
+        controls
+            .carried
+            .extend_from_slice(&[(FIELD_ID, 1, Ev::Text("a")), (FIELD_ID, 3, Ev::Text("ab"))]);
+        controls.later.push((2, (FIELD_ID, 3, Ev::Text("abc"))));
+    }
+    let harness = WorkerTestHarness::new(backend);
+    let t = now_ms();
+    harness.send_event(numbered_in_field(packet_key(1, t, u16::from(b'a')), 1));
+    harness.send_event(control_value_change(2, t + 1, FIELD));
+    harness.send_event(numbered_in_field(packet_key(3, t + 2, u16::from(b'b')), 2));
+    harness.send_event(numbered_in_field(packet_key(4, t + 3, u16::from(b'c')), 3));
+    harness.send_event(control_value_change(5, t + 4, FIELD)); // raised for `b`
+    harness.send_event(control_value_change(6, t + 5, FIELD)); // raised for `c`
+    harness.send_event(numbered_in_field(layout_key(7, t + 6, 0x0D), 4)); // Enter
+    let events = harness.shutdown();
+    assert_eq!(
+        typed_in_recorded_order(&events),
+        on_field(&["type abc", "key Enter"]),
         "got {events:?}"
     );
 }

@@ -465,9 +465,20 @@ mod tests {
             "an older event after a newer value"
         );
         slot.keep(1, 1, value("x"));
-        slot.keep(1, 2, value("abx"));
-        assert_eq!(taken(&slot, 1, 1), None);
-        assert_eq!(taken(&slot, 1, 2), None);
+        assert_eq!(
+            taken(&slot, 1, 1),
+            None,
+            "an event of a lower key, kept late"
+        );
+        assert_eq!(taken(&slot, 1, 2), None, "the value given, given again");
+    }
+
+    #[test]
+    fn a_later_event_of_a_key_given_a_value_is_given_for_that_key() {
+        let slot = holding(&[(1, value("a")), (2, value("ab"))]);
+        assert_eq!(taken(&slot, 1, 2), Some(value("ab")));
+        slot.keep(1, 2, value("abc"));
+        assert_eq!(taken(&slot, 1, 2), Some(value("abc")));
     }
 
     #[test]
