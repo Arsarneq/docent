@@ -667,7 +667,7 @@ What is lost is input that never became a held action, in exactly these four cas
 
 Two roles are each held by one worker at a time, a closed list:
 
-- the typing worker takes every keyboard and value-change event, in the order dispatched;
+- the typing worker takes every keyboard, value-change and wheel event, in the order dispatched, and so holds the scroll still settling that a press ends (core CP-16);
 - the focus worker takes every focus event, in the order dispatched.
 
 Who holds a role, a closed list of three rules:
