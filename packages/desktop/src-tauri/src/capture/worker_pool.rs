@@ -463,6 +463,9 @@ pub struct PendingBuffers {
     /// scroll is numbered as it, so the panel's reorder buffer keeps it ahead
     /// of every action made after it, however late it settles.
     pub scroll_sequence_id: Option<u64>,
+    /// The `context_id` and `window_rect` of the last wheel event in
+    /// `scroll_acc`: the scroll is written in that window.
+    pub scroll_window: (Option<i64>, Option<WindowRect>),
     /// The `type` of the field being typed into, held until the typing ends.
     pub pending_type: Option<PendingTypeEvent>,
     /// Typing keys waiting for the value change that makes them text.
@@ -742,8 +745,8 @@ impl PendingBuffers {
 
     /// Write the scroll in `scroll_acc` where it has settled by `now` (where
     /// it is past the floor), timed at `timestamp` and numbered as its last
-    /// wheel event; `now` as `u64::MAX` ends it whether or not it settled. Its
-    /// window is not known here: `context_id` and `window_rect` are null.
+    /// wheel event and in its window; `now` as `u64::MAX` ends it whether or
+    /// not it settled.
     fn write_scroll(
         &mut self,
         now: u64,
@@ -758,13 +761,14 @@ impl PendingBuffers {
             return;
         }
         let sequence_id = self.scroll_sequence_id.take();
+        let (context_id, window_rect) = std::mem::take(&mut self.scroll_window);
         if let Some(result) = flushed {
             let _ = action_sender.send(ActionEvent {
                 timestamp,
-                context_id: None,
+                context_id,
                 capture_mode: CaptureMode::Accessibility,
                 frame_src: None,
-                window_rect: None,
+                window_rect,
                 preferred_languages: preferred_languages(),
                 sequence_id,
                 payload: ActionPayload::Scroll {
@@ -968,8 +972,8 @@ impl WorkerPool {
     /// Dispatch a `RawEvent` to the appropriate worker.
     ///
     /// Routing rules:
-    /// - `Keyboard`, `ValueChange` → the typing worker (one worker for all of
-    ///   them, whatever the window).
+    /// - `Keyboard`, `ValueChange`, `Scroll` → the typing worker (one worker
+    ///   for all of them, whatever the window).
     /// - `Focus` → the focus worker (one worker for all of them, whatever the
     ///   window).
     /// - `Selection` made by a key → the typing worker; any other →
@@ -3970,34 +3974,28 @@ fn process_raw_event<B: AccessibilityBackend>(
         }
         RawEventType::Scroll => {
             let is_horizontal = raw.callback_params[0] == 1;
-            let now = current_timestamp_ms();
             let mut buffers = lock_buffers(pending);
+            // The scroll held settled before this wheel event where the person
+            // left the debounce between the two, however late this worker gets
+            // to them (a busy typing worker): it is written first, on its own.
+            // Input times decide, never the time this worker reads them.
+            let settled = buffers.scroll_acc.last_timestamp().is_some_and(|last| {
+                super::timing::debounce_elapsed(
+                    raw.timestamp,
+                    last,
+                    super::timing::SCROLL_DEBOUNCE_MS,
+                )
+            });
+            if settled {
+                buffers.write_scroll(u64::MAX, raw.timestamp, action_sender);
+            }
             buffers.scroll_acc.push(RawScrollEvent {
                 timestamp: raw.timestamp,
                 delta_x: if is_horizontal { raw.scroll_delta } else { 0.0 },
                 delta_y: if is_horizontal { 0.0 } else { raw.scroll_delta },
             });
             buffers.scroll_sequence_id = Some(raw.sequence_id);
-            // Check if debounce has elapsed (will be checked on timeout too).
-            if let Some(result) = buffers.scroll_acc.try_flush(now) {
-                buffers.scroll_sequence_id = None;
-                let _ = action_sender.send(ActionEvent {
-                    timestamp: raw.timestamp,
-                    context_id,
-                    capture_mode: CaptureMode::Accessibility,
-                    frame_src: None,
-                    window_rect: window_rect.clone(),
-                    preferred_languages: preferred_languages(),
-                    sequence_id: Some(raw.sequence_id),
-                    payload: ActionPayload::Scroll {
-                        element: None,
-                        scroll_top: 0.0,
-                        scroll_left: 0.0,
-                        delta_y: result.total_delta_y,
-                        delta_x: result.total_delta_x,
-                    },
-                });
-            }
+            buffers.scroll_window = (context_id, window_rect.clone());
         }
         RawEventType::DragStart { source_coords: _ } => {
             handle_drag_start(

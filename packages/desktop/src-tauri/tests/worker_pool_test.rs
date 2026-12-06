@@ -2384,6 +2384,60 @@ fn a_scroll_still_settling_is_written_ahead_of_the_key_after_it() {
     assert!(placed[0].2 <= now + 60, "timed no later than the key");
 }
 
+/// A press dispatched after a wheel event tells the worker holding the scroll
+/// to end it, behind the wheel event on that worker's queue, whichever worker
+/// the press itself goes to; a press with no wheel event before it tells it
+/// nothing.
+#[test]
+fn a_press_after_a_wheel_event_ends_the_scroll_on_the_worker_holding_it() {
+    let sent = messages_sent_for(vec![
+        make_raw_event(RawEventType::Scroll, 100),
+        make_raw_event(RawEventType::Click, 100),
+        make_raw_event(RawEventType::Click, 100),
+    ]);
+    // The worker that got the wheel event is told to end its scroll after it.
+    assert!(
+        sent.iter().any(|worker| {
+            let event = worker.iter().position(|m| *m == "event");
+            let end = worker.iter().position(|m| *m == "end scroll");
+            matches!((event, end), (Some(event), Some(end)) if event < end)
+        }),
+        "got {sent:?}"
+    );
+    assert_eq!(
+        sent.iter()
+            .flatten()
+            .filter(|m| **m == "end scroll")
+            .count(),
+        1,
+        "got {sent:?}"
+    );
+}
+
+/// Wheel events that reach a busy worker late are one scroll where the
+/// person left less than the debounce between them: the time the worker reads
+/// them decides nothing.
+#[test]
+fn wheel_events_read_late_are_one_scroll_where_they_were_made_close_together() {
+    let harness = WorkerTestHarness::new(MockBackend::new());
+    let made = now_ms() - 2_000;
+    for i in 0..3 {
+        harness.send_event(wheel_event(i + 1, made + i * 10, 120.0));
+    }
+
+    thread::sleep(Duration::from_millis(100));
+    let events = harness.shutdown();
+
+    let scrolls: Vec<f64> = events
+        .iter()
+        .filter_map(|e| match e.payload {
+            ActionPayload::Scroll { delta_y, .. } => Some(delta_y),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(scrolls, [360.0], "one scroll of the three wheel events");
+}
+
 /// A scroll that settles by itself is numbered as its last wheel event too, so
 /// an action the panel received before it, made after it, stays behind it.
 #[test]
@@ -9683,8 +9737,8 @@ fn regression_822_the_window_a_first_focus_names_is_introduced_by_a_switch() {
         .unwrap()
         .as_millis() as u64;
     let mut wheel = make_raw_event(RawEventType::Scroll, DIALOG);
-    // Stamped past the debounce, so the worker writes the scroll as it takes
-    // the event, in the event's context.
+    // Stamped past the debounce; the scroll is written in the wheel event's
+    // window, whenever it is written.
     wheel.timestamp = now - 1000;
     wheel.scroll_delta = 300.0;
     for (event, foreground) in [

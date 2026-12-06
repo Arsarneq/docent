@@ -1021,6 +1021,11 @@
       "governed-by": ["docs/test/e2e.md", "docs/architecture/application/extension/runtime.md"]
     },
     {
+      "path": "packages/extension/tests/e2e/helpers/scroll-settle.js",
+      "reason": "The scroll-settle wait: it presses a key that scrolls the page and waits for the scroll to end, so a spec can act while the recorder's scroll is still settling, which the end-to-end suite doc states and core CP-16 governs.",
+      "governed-by": ["docs/test/e2e.md", "docs/architecture/system/capture-principles.md"]
+    },
+    {
       "path": "packages/extension/tests/e2e/helpers/frame-ready.js",
       "reason": "The frame-readiness wait: it reads the readiness beacon the recorder sends, which the end-to-end suite doc states and the extension capture doctrine states.",
       "governed-by": [
