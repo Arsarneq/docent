@@ -41,7 +41,7 @@ The keyboard hook asks the focused control's input-method window two questions a
 **DCP-2.** Events may arrive out-of-order from workers, and ordering is restored without delaying the user. These three rules hold:
 
 - The frontend delivers each event immediately, splicing it into the pending list by `sequence_id` (ordered insertion, no lag waiting on slower workers).
-- An event that carries no id is appended at its arrival point. That is a scroll flushed with no arriving event, by the worker's periodic tick or by a buffer drain; a scroll an arriving event flushes carries that event's id.
+- A scroll carries the id of the last wheel event it holds, whenever it is flushed (by the event that arrives with it, by a later press that ends it, by the worker's periodic tick or by a buffer drain), so it stands ahead of every action made after it. An event that carries no id is appended at its arrival point.
 - Neither internal ever reaches a stored or exported recording: the sequence id is stripped before the action is stored or exported, and the barrier completion marker below never enters the pending list.
 
 Committing a step applies a **flush barrier**. The backend drains every worker's held buffers (DCP-12) into the action stream and emits a completion marker (the barrier _sentinel_ in the code and its tests) onto that same stream after them. The commit collects the step only once it has received that marker, so a commit never races a still-in-flight or still-buffered action. The commit waits for the marker, not for the drain command to return, and the barrier does not wait on sequence numbers.
