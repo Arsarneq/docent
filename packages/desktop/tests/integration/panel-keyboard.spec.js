@@ -7,11 +7,10 @@
  * the test) and worked with Enter, Space or Alt+Up and Alt+Down. The text the
  * person types goes in through the keyboard too. Only what the person does
  * outside the panel is placed by the test: the captured actions, and the answer
- * to the rename box.
- * The extension's panel is checked the same way in
- * `packages/extension/tests/e2e/specs/panel-keyboard.spec.js`.
+ * to the rename box. The simple-mode focus case of #973 sets simple mode with
+ * a click, as the other suites do: the mode is its setup, not what it checks.
  *
- * Covers issue #950.
+ * Covers issues #950 and #973.
  */
 
 import { test, expect } from './coverage-fixture.js';
@@ -22,7 +21,22 @@ import {
   SUBMIT_CLICK,
 } from './tauri-mock-fixture.js';
 
-const server = installTauriMockServer();
+// `stop_capture` answers as the canonical mock does, except that a test can
+// hold the next stop open (`window.__holdNextStop`) and let it answer later
+// (`window.__releaseStop()`), so a commit is still running while the person
+// moves focus.
+const server = installTauriMockServer({
+  overrides: {
+    stop_capture: `() => {
+      const idle = { barrier_id: 0, wedged_workers: 0, completion: 'not_run' };
+      if (!window.__holdNextStop) return idle;
+      window.__holdNextStop = false;
+      return new Promise((resolve) => {
+        window.__releaseStop = () => resolve(idle);
+      });
+    }`,
+  },
+});
 
 // Press Tab until the focus is on the element `selector` names; fails when it
 // is not reached within `limit` presses (the control has no keyboard path).
@@ -118,5 +132,95 @@ test.describe('Desktop Panel — main flow with the keyboard alone', () => {
       'Second step',
       'First step',
     ]);
+  });
+
+  // docent#973: New project and New recording opened with focus on nothing, so
+  // text typed at once went nowhere; and a committed step left focus nowhere.
+  test('regression_973_new_forms_take_typing_at_once_and_commit_keeps_focus', async ({ page }) => {
+    await openPanel(page, server);
+
+    await pressOn(page, '#btn-new-project');
+    await page.waitForSelector('#view-new-project:not(.hidden)', { timeout: 5000 });
+    await page.keyboard.type('Typed Project');
+    await expect(page.locator('#new-project-name')).toHaveValue('Typed Project');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#view-project:not(.hidden)', { timeout: 5000 });
+
+    await pressOn(page, '#btn-new-recording');
+    await page.waitForSelector('#view-new-recording:not(.hidden)', { timeout: 5000 });
+    await page.keyboard.type('Typed Recording');
+    await expect(page.locator('#new-recording-name')).toHaveValue('Typed Recording');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#view-recording:not(.hidden)', { timeout: 5000 });
+
+    await fireCaptureActions(page, [{ ...SUBMIT_CLICK, timestamp: Date.now() }]);
+    await page.waitForTimeout(300);
+    await typeInto(page, '#narration-input', 'First step');
+    await pressOn(page, '#btn-commit-step');
+    await expect(page.locator('.step-item')).toHaveCount(1);
+    // Focus is where the next step starts, and the next step can be typed at once.
+    await expect(page.locator('#narration-input')).toBeFocused();
+    await page.keyboard.type('Second step');
+    await expect(page.locator('#narration-input')).toHaveValue('Second step');
+  });
+
+  test('regression_973_simple_mode_commit_keeps_focus_on_the_step_type', async ({ page }) => {
+    await openPanel(page, server);
+    // The mode is set the way the other suites set it; it is not what is tested.
+    await page.click('#btn-settings');
+    await page.waitForSelector('#view-settings:not(.hidden)', { timeout: 5000 });
+    const simpleLabel = page.locator('input[name="recording-mode"][value="simple"]').locator('..');
+    await simpleLabel.scrollIntoViewIfNeeded();
+    await simpleLabel.click();
+    await page.click('#btn-settings-back');
+    await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 5000 });
+
+    await pressOn(page, '#btn-new-project');
+    await typeInto(page, '#new-project-name', 'Simple Project');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#view-project:not(.hidden)', { timeout: 5000 });
+    await pressOn(page, '#btn-new-recording');
+    await typeInto(page, '#new-recording-name', 'Simple Recording');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#view-recording:not(.hidden)', { timeout: 5000 });
+
+    await fireCaptureActions(page, [{ ...SUBMIT_CLICK, timestamp: Date.now() }]);
+    await page.waitForTimeout(300);
+    await pressOn(page, '#btn-commit-step-simple');
+    await expect(page.locator('.step-item')).toHaveCount(1);
+    await expect(page.locator('input[name="step-type"]:checked')).toBeFocused();
+  });
+
+  test('regression_973_focus_moved_during_a_commit_stays_where_it_was_put', async ({ page }) => {
+    await openPanel(page, server);
+    await pressOn(page, '#btn-new-project');
+    await page.keyboard.type('Held Project');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#view-project:not(.hidden)', { timeout: 5000 });
+    await pressOn(page, '#btn-new-recording');
+    await page.keyboard.type('Held Recording');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('#view-recording:not(.hidden)', { timeout: 5000 });
+
+    await fireCaptureActions(page, [{ ...SUBMIT_CLICK, timestamp: Date.now() }]);
+    await page.waitForTimeout(300);
+    await typeInto(page, '#narration-input', 'Held step');
+    await page.evaluate(() => {
+      window.__holdNextStop = true;
+    });
+    await pressOn(page, '#btn-commit-step');
+    await page.waitForFunction(() => typeof window.__releaseStop === 'function');
+    // While the step is being saved, the person moves back to Clear.
+    await page.keyboard.press('Shift+Tab');
+    const movedTo = await page.evaluate(() => {
+      const el = document.activeElement;
+      el.dataset.focusMark = '973';
+      return el === document.body ? 'body' : el.id || el.tagName;
+    });
+    expect(movedTo).toBe('btn-clear-step');
+    await page.evaluate(() => window.__releaseStop());
+    await expect(page.locator('.step-item')).toHaveCount(1);
+    await expect(page.locator('[data-focus-mark="973"]')).toBeFocused();
+    await expect(page.locator('#narration-input')).not.toBeFocused();
   });
 });

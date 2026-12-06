@@ -34,6 +34,8 @@ The desktop app has the same workflow as the Chrome extension:
 4. Give context for each step and click **Done this step**.
 5. Export as `.docent.json` or dispatch directly to an endpoint.
 
+Pending actions follow the extension guide's [Pending actions](extension.md#pending-actions) table and its re-record rules, except that quitting the app discards them.
+
 Desktop capture uses the Windows UI Automation accessibility API for rich element descriptions. When an element lacks accessibility data, capture falls back to coordinates for that one action. A single recording can mix both modes. For the full capture rules, see [Desktop capture (Windows)](../architecture/application/desktop/windows/capture-principles.md).
 
 Steps are edited and reordered, and projects and recordings renamed, as in the extension guide's [Edit steps](extension.md#edit-steps), including with the keyboard alone.
@@ -60,6 +62,6 @@ One behavior is desktop-specific. While Auto-sync is on, closing the window hide
 
 The app keeps its data on your machine:
 
-- **Projects, recordings, and settings** persist in `%APPDATA%/com.docent.desktop/session.json`. If that file is missing, the app starts with no projects. The app never writes over a session file it cannot read. It moves such a file aside, beside the original as `session.unreadable-<time>.json`, starts with no projects, and tells you where the file was kept, so nothing in it is lost. If the file cannot be moved either, the app leaves it where it is, tells you, and saves nothing until you restart it.
+- **Projects, recordings, and settings** persist in `%APPDATA%/com.docent.desktop/session.json`. If that file is missing, the app starts with no projects. The app never writes over a session file it cannot read. It moves such a file aside, beside the original as `session.unreadable-<time>.json`, starts with no projects, and tells you where the file was kept, so nothing in it is lost. If the file cannot be moved either, the app leaves it where it is, tells you, and saves nothing until you restart it. If a change cannot be written to the file, the app says "Save failed:" with the reason. The change still shows in the app, but it is not in the file until a later save succeeds; if none does before you quit, it is lost.
 - **API keys** (the dispatch and sync keys entered in Settings) are stored in Windows Credential Manager, never in the session file.
 - **Uncommitted captured actions** live only in the running app. Quitting discards them; committed steps are already saved in the session file.
