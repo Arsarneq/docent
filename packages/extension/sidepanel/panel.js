@@ -399,6 +399,45 @@ adapter.loadStorageQuota().then(renderStorageQuota);
 
 // ─── View management ─────────────────────────────────────────────────────────
 
+// The control focus goes to when a view is shown and focus would otherwise be
+// left on nothing or on a control in a view no longer shown (docent#987).
+const VIEW_FOCUS = {
+  projects: ['#btn-new-project'],
+  newProject: ['#new-project-name'],
+  project: ['#btn-new-recording'],
+  newRecording: ['#new-recording-name'],
+  recording: ['#narration-input', 'input[name="step-type"]:checked'],
+  history: ['#btn-history-back'],
+  stepDetail: ['#btn-step-detail-back'],
+  settings: ['#btn-settings-back'],
+};
+const FOCUSABLE = 'button, input, select, textarea, [tabindex="0"]';
+let shownViewKey = 'projects';
+
+function isShown(el) {
+  return !el.disabled && !el.closest('.hidden') && el.getClientRects().length > 0;
+}
+
+/**
+ * Leave focus on a control the person can see in the view `viewKey`: focus
+ * already on one stays; otherwise the view's own control takes it, or its first
+ * control. Only while the panel has the keyboard, so a switch the person did
+ * not make while working elsewhere moves nothing.
+ */
+function settleFocus(viewKey) {
+  const view = views[viewKey];
+  if (!view || !document.hasFocus()) return;
+  const active = document.activeElement;
+  if (active && active !== document.body && isShown(active)) return;
+  for (const selector of [...(VIEW_FOCUS[viewKey] ?? []), FOCUSABLE]) {
+    const target = [...view.querySelectorAll(selector)].find(isShown);
+    if (target) {
+      target.focus();
+      return;
+    }
+  }
+}
+
 function showView(viewKey) {
   Object.values(views).forEach((v) => v && v.classList.add('hidden'));
   views[viewKey].classList.remove('hidden');
@@ -409,6 +448,10 @@ function showView(viewKey) {
   // The recording this view shows, the one a sync locks (sync protocol SP-7).
   adapter.showPanelView(activeRecording?.recording_id ?? null);
   updateBreadcrumb(viewKey);
+  // A redraw of the view already shown is not a switch: focus is left alone.
+  const switched = viewKey !== shownViewKey;
+  shownViewKey = viewKey;
+  if (switched) settleFocus(viewKey);
 }
 
 function updateBreadcrumb(viewKey) {
@@ -429,6 +472,8 @@ function updateBreadcrumb(viewKey) {
 bcProjects.addEventListener('click', async () => {
   await send({ type: 'RECORDING_STOP', ...shownIds() });
   isRecording = false;
+  // What a re-record captured goes with it, as on Cancel.
+  if (rerecordLogicalId) await discardRerecordActions();
   endRerecord();
   activeProject = null;
   activeRecording = null;
@@ -439,6 +484,8 @@ bcProjects.addEventListener('click', async () => {
 bcProject.addEventListener('click', async () => {
   await send({ type: 'RECORDING_STOP', ...shownIds() });
   isRecording = false;
+  // What a re-record captured goes with it, as on Cancel.
+  if (rerecordLogicalId) await discardRerecordActions();
   endRerecord();
   activeRecording = null;
   updateRecordingUI();
@@ -568,7 +615,11 @@ btnNewProjectCreate.addEventListener('click', async () => {
 });
 
 newProjectName.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') btnNewProjectCreate.click();
+  if (e.key !== 'Enter') return;
+  // The Enter is this field's alone: focus moves to the next view's control,
+  // and the same key must not press that control too (docent#987).
+  e.preventDefault();
+  btnNewProjectCreate.click();
 });
 
 // ─── Project detail ───────────────────────────────────────────────────────────
@@ -682,7 +733,11 @@ btnNewRecordingCreate.addEventListener('click', async () => {
 });
 
 newRecordingName.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') btnNewRecordingCreate.click();
+  if (e.key !== 'Enter') return;
+  // The Enter is this field's alone: focus moves to the next view's control,
+  // and the same key must not press that control too (docent#987).
+  e.preventDefault();
+  btnNewRecordingCreate.click();
 });
 
 async function openRecording(recording_id) {
@@ -1009,6 +1064,7 @@ async function commitStepSimple(logicalId) {
     if (expect) payload.expect = expect;
     const response = await submitStepCommit(payload);
     tellCommitOutcome(response);
+    if (response?.ok) focusNextStepStart(btnCommitStepSimple);
   } finally {
     commitInProgress = false;
   }
@@ -1085,6 +1141,22 @@ function tellCommitOutcome(response) {
   else if (response.resumeRefused) alertFailed('Resume', response.resumeRefused);
 }
 
+/**
+ * After a step commit from Done this step, put focus where the next step
+ * starts: the description box, or the step type in simple mode (docent#973).
+ * The commit disables the button that had focus, which left focus nowhere.
+ * Focus the person moved elsewhere while the commit ran stays where it is.
+ */
+function focusNextStepStart(commitButton) {
+  const active = document.activeElement;
+  if (active && active !== document.body && active !== commitButton) return;
+  if (recordingMode === 'simple') {
+    document.querySelector('input[name="step-type"]:checked')?.focus();
+  } else {
+    narrationInput.focus();
+  }
+}
+
 async function commitStep(inputEl, source, logicalId) {
   if (commitInProgress) return;
   commitInProgress = true;
@@ -1102,6 +1174,7 @@ async function commitStep(inputEl, source, logicalId) {
     if (response?.ok) {
       inputEl.value = '';
       if (inputEl === narrationInput) btnCommitStep.disabled = true;
+      focusNextStepStart(btnCommitStep);
     }
   } finally {
     commitInProgress = false;
@@ -1209,11 +1282,25 @@ function endRerecord() {
   clearLiveActionList();
 }
 
+/**
+ * Discard what a re-record captured, which belongs to the step it targeted.
+ * Sent after any stop the caller makes, so the typing that stop ends is
+ * discarded too. A refusal because another panel has the active recording
+ * leaves this panel's capture, as Clear does.
+ */
+async function discardRerecordActions() {
+  const cleared = await send({ type: 'RECORDING_CLEAR', ...shownIds() });
+  if (refusedAsNotActive(cleared)) leaveCapture();
+  pendingCount = 0;
+}
+
 btnRerecordCancel.addEventListener('click', async () => {
   // Restore recording state to what it was before entering re-record
   const wasRecordingBefore = previousRecordingView;
-  endRerecord();
   if (!wasRecordingBefore) await stopCapture();
+  await discardRerecordActions();
+  endRerecord();
+  settleFocus('recording');
   updateRecordingUI();
   updateCommitButton();
 });

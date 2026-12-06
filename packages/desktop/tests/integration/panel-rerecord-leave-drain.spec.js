@@ -13,7 +13,13 @@
  */
 
 import { test, expect } from './coverage-fixture.js';
-import { installTauriMockServer, openPanel, seedRecordedStep } from './tauri-mock-fixture.js';
+import {
+  fireCaptureActions,
+  installTauriMockServer,
+  invokedCommands,
+  openPanel,
+  seedRecordedStep,
+} from './tauri-mock-fixture.js';
 
 // Each stop answers a fresh barrier id, then delivers what a test queued in
 // `window.__drainOnNextStop` (if anything) and the sentinel for that id. Page
@@ -106,4 +112,68 @@ test.describe('Desktop Re-record — leaving drains before it discards', () => {
       await expect(page.locator('#btn-commit-step')).toBeDisabled();
     });
   }
+
+  // Cancel on a re-record opened while paused ends its capture: the stop's
+  // drained action arrives after the stop's result, and is discarded with the
+  // re-record all the same.
+  test('an action drained by the stop Cancel makes is discarded with the re-record', async ({
+    page,
+  }) => {
+    await openPanel(page, server);
+    await seedRecordedStep(page, {
+      project: 'P',
+      recording: 'A',
+      actions: [click('a')],
+      narration: 'a1',
+    });
+    await page.click('#btn-toggle-recording');
+    await expect(page.locator('#recording-badge')).toHaveText('Paused');
+    await page.locator('[data-action="edit"]').first().click();
+    await expect(page.locator('#rerecord-banner')).toBeVisible();
+
+    await page.evaluate(
+      (drained) => {
+        window.__drainOnNextStop = drained;
+      },
+      { ...click('held for the re-record'), timestamp: Date.now() },
+    );
+    await page.click('#btn-rerecord-cancel');
+    await expect(page.locator('#rerecord-banner')).toBeHidden();
+    // Past the drain's delivery, whichever order the panel took.
+    await page.waitForTimeout(300);
+
+    await expect(page.locator('#pending-action-count')).toHaveText('0');
+    await page.fill('#narration-input', 'a2');
+    await expect(page.locator('#btn-commit-step')).toBeDisabled();
+  });
+
+  // A re-record paused before Cancel has no capture to drain: Cancel still
+  // stops capture, and the re-record's actions are discarded.
+  test('Cancel on a re-record paused before it discards what it captured', async ({ page }) => {
+    await openPanel(page, server);
+    await seedRecordedStep(page, {
+      project: 'P',
+      recording: 'A',
+      actions: [click('a')],
+      narration: 'a1',
+    });
+    await page.click('#btn-toggle-recording');
+    await expect(page.locator('#recording-badge')).toHaveText('Paused');
+    await page.locator('[data-action="edit"]').first().click();
+    await expect(page.locator('#rerecord-banner')).toBeVisible();
+    await fireCaptureActions(page, [{ ...click('during'), timestamp: Date.now() }]);
+    await expect(page.locator('#pending-action-count')).toHaveText('1');
+    await page.click('#btn-toggle-recording');
+    await expect(page.locator('#recording-badge')).toHaveText('Paused');
+
+    const stopsBefore = (await invokedCommands(page)).filter((c) => c === 'stop_capture').length;
+    await page.click('#btn-rerecord-cancel');
+    await expect(page.locator('#rerecord-banner')).toBeHidden();
+
+    const stops = (await invokedCommands(page)).filter((c) => c === 'stop_capture').length;
+    expect(stops).toBe(stopsBefore + 1);
+    await expect(page.locator('#pending-action-count')).toHaveText('0');
+    await page.fill('#narration-input', 'a2');
+    await expect(page.locator('#btn-commit-step')).toBeDisabled();
+  });
 });

@@ -13,10 +13,11 @@
  * change reaches the app and is written when the rule lets it, so the
  * missing `type` in the second comes from the rule.
  *
- * Input is real: F6 by its scan code through the input driver.
+ * Input is real: F6 by its scan code through the input driver, sent once the
+ * window answers (helpers/answers.ps1).
  */
 
-import { test, expect, bringToFront, sendInput } from '../helpers/desktop.js';
+import { test, expect, bringToFront, sendInput, waitUntilAnswering } from '../helpers/desktop.js';
 import {
   expectKey,
   expectType,
@@ -33,6 +34,11 @@ async function recordF6(app, valueWindow, delayMs, waitMs, testInfo) {
   // Waits for the window to open and come to the front, before the
   // recording starts, since bringing it there may send a key.
   bringToFront(VALUE_WINDOW_PROCESS);
+  // A window still starting answers a key seconds late, and its change then
+  // comes after the step is committed (docent#983): wait until it answers.
+  console.log(
+    `[answers] ${VALUE_WINDOW_PROCESS} after ${waitUntilAnswering(VALUE_WINDOW_PROCESS)} ms`,
+  );
   await startRecording(app.panel, valueWindow, `Value ${delayMs}`, VALUE_WINDOW_PROCESS);
   sendInput([WINDOW, { key: 'f6', scan: true }, { wait: waitMs }]);
   return commitAndExport(

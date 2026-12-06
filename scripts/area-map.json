@@ -864,9 +864,29 @@
       "governed-by": ["docs/test/e2e.md", "docs/test/integration/desktop.md"]
     },
     {
+      "path": "packages/shared/tests/support/panel-parity-scenarios.js",
+      "reason": "The panel flows both panels run: the extension e2e suite and the desktop integration suite each drive them through their own panel. What the flows hold a panel to is the pending-actions rules of the user guides, and which flows it carries is what those two suite documents state.",
+      "governed-by": [
+        "docs/user/extension.md",
+        "docs/user/desktop-windows.md",
+        "docs/test/e2e.md",
+        "docs/test/integration/desktop.md"
+      ]
+    },
+    {
       "path": "packages/shared/tests/support/child-env.js",
       "reason": "The shared unit suites' one home for running their git-reading work clear of an inherited git environment — the child-process environment, the in-process route, and the pin-and-restore tool. Its contract is what the unit-suite document states about the suites that import it.",
       "governed-by": ["docs/test/unit.md"]
+    },
+    {
+      "path": "packages/shared/tests/support/seam-contract.js",
+      "reason": "The contract of the two seams the shared sync and dispatch code is given, the sync-state store and the HTTP transport, written once and run by each platform's unit suite against its own store and transport. Its subject is what the shared core states about those seams, sync-protocol SP-19 about the store, and dispatch DI-12 about the transport, beside what the unit-suite document states about the suites that run it.",
+      "governed-by": [
+        "docs/architecture/system/shared-core.md",
+        "docs/api/sync-protocol.md",
+        "docs/api/dispatch.md",
+        "docs/test/unit.md"
+      ]
     },
     {
       "path": "packages/shared/tests/support/size-budget.js",

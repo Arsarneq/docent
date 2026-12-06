@@ -22,6 +22,7 @@ import {
   addStepRecord,
   deleteStep,
   reorderSteps,
+  committedStepNumber,
 } from '../../lib/session.js';
 
 // ─── createProject ────────────────────────────────────────────────────────────
@@ -317,5 +318,28 @@ describe('reorderSteps', () => {
 
     reorderSteps(rec, [s1.logical_id]);
     assert.equal(rec.steps.length, 1); // no new records
+  });
+});
+
+// ─── committedStepNumber ──────────────────────────────────────────────────────
+
+describe('committedStepNumber', () => {
+  const steps = [
+    { logical_id: 'a', step_number: 1 },
+    { logical_id: 'b', step_number: 2 },
+    { logical_id: 'c', step_number: 3 },
+  ];
+
+  it('numbers a new step after the active steps', () => {
+    assert.equal(committedStepNumber(steps, undefined), 4);
+    assert.equal(committedStepNumber([], undefined), 1);
+  });
+
+  it('keeps the number of the step a re-record replaces', () => {
+    assert.equal(committedStepNumber(steps, 'b'), 2);
+  });
+
+  it('numbers a re-record of a step no longer active as a new step', () => {
+    assert.equal(committedStepNumber(steps, 'gone'), 4);
   });
 });
