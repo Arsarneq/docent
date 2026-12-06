@@ -46,6 +46,7 @@ fn make_raw_event(event_type: RawEventType, window_handle: i64) -> RawEvent {
         focus_epoch: 0,
         held: Vec::new(),
         window_title: None,
+        window_at_input: None,
     }
 }
 
@@ -374,11 +375,12 @@ proptest! {
             focus_epoch: 0,
             held: Vec::new(),
             window_title: None,
+            window_at_input: None,
         };
 
         let drop_event = RawEvent {
             event_type: RawEventType::Drop {
-                source_coords: (src_x, src_y),
+                source_coords: Some((src_x, src_y)),
             },
             sequence_id: 2,
             timestamp: 1001,
@@ -399,6 +401,7 @@ proptest! {
             focus_epoch: 0,
             held: Vec::new(),
             window_title: None,
+            window_at_input: None,
         };
 
         pool.dispatch(drag_start);
@@ -757,6 +760,7 @@ proptest! {
             focus_epoch: 0,
             held: Vec::new(),
             window_title: None,
+            window_at_input: None,
         };
 
         let harness = WorkerTestHarness::new(MockBackend::new());
@@ -839,6 +843,7 @@ proptest! {
             focus_epoch: 0,
             held: Vec::new(),
                 window_title: None,
+                window_at_input: None,
             };
             harness.send_event(raw);
         }
@@ -928,6 +933,7 @@ proptest! {
             focus_epoch: 0,
             held: Vec::new(),
                 window_title: None,
+                window_at_input: None,
             };
             harness.send_event(raw);
         }
@@ -958,6 +964,7 @@ proptest! {
             focus_epoch: 0,
             held: Vec::new(),
             window_title: None,
+            window_at_input: None,
         };
         harness.send_event(context_event);
 
@@ -1242,6 +1249,7 @@ fn worker_shutdown_flushes_pending_type_event() {
             focus_epoch: 0,
             held: Vec::new(),
             window_title: None,
+            window_at_input: None,
         };
         harness.send_event(raw);
     }
@@ -1307,6 +1315,7 @@ fn regression_298_flush_drains_pending_and_worker_continues() {
             focus_epoch: 0,
             held: Vec::new(),
             window_title: None,
+            window_at_input: None,
         });
     }
     thread::sleep(Duration::from_millis(50)); // processed, the type held
@@ -1355,6 +1364,7 @@ fn regression_298_flush_drains_pending_and_worker_continues() {
         focus_epoch: 0,
         held: Vec::new(),
         window_title: None,
+        window_at_input: None,
     });
     let after_click = harness.drain_actions();
     assert!(
@@ -1411,6 +1421,7 @@ fn regression_298_flush_all_drains_workers_and_emits_sentinel_last() {
             focus_epoch: 0,
             held: Vec::new(),
             window_title: None,
+            window_at_input: None,
         });
     }
     thread::sleep(Duration::from_millis(80)); // processed, the type held
@@ -1558,6 +1569,7 @@ fn poison_event_does_not_kill_worker() {
         focus_epoch: 0,
         held: Vec::new(),
         window_title: None,
+        window_at_input: None,
     });
 
     // Send the poison event (will panic inside element_at_point).
@@ -1582,6 +1594,7 @@ fn poison_event_does_not_kill_worker() {
         focus_epoch: 0,
         held: Vec::new(),
         window_title: None,
+        window_at_input: None,
     });
 
     // Send another normal click event after the poison.
@@ -1606,6 +1619,7 @@ fn poison_event_does_not_kill_worker() {
         focus_epoch: 0,
         held: Vec::new(),
         window_title: None,
+        window_at_input: None,
     });
 
     // Give the worker time to process all three events.
@@ -1733,6 +1747,7 @@ fn locators_and_provider_facts_pass_through_the_pipeline_verbatim() {
         focus_epoch: 0,
         held: Vec::new(),
         window_title: None,
+        window_at_input: None,
     });
 
     thread::sleep(Duration::from_millis(100));
@@ -1787,6 +1802,7 @@ fn pre_captured_click_exports_zero_describe_latency() {
         focus_epoch: 0,
         held: Vec::new(),
         window_title: None,
+        window_at_input: None,
     });
 
     thread::sleep(Duration::from_millis(100));
@@ -1834,6 +1850,7 @@ fn an_action_carries_the_platforms_preferred_languages() {
         focus_epoch: 0,
         held: Vec::new(),
         window_title: None,
+        window_at_input: None,
     });
 
     thread::sleep(Duration::from_millis(100));
@@ -1925,6 +1942,7 @@ fn coordinate_downgrade_strips_locators_facts_and_latency() {
         focus_epoch: 0,
         held: Vec::new(),
         window_title: None,
+        window_at_input: None,
     });
 
     thread::sleep(Duration::from_millis(100));
@@ -1979,6 +1997,7 @@ fn context_open_carries_process_source_and_no_fabricated_opener() {
         focus_epoch: 0,
         held: Vec::new(),
         window_title: None,
+        window_at_input: None,
     });
 
     thread::sleep(Duration::from_millis(100));
@@ -2084,6 +2103,7 @@ fn coordinate_fallback_emits_screen_space_verbatim_for_non_origin_window() {
         focus_epoch: 0,
         held: Vec::new(),
         window_title: None,
+        window_at_input: None,
     });
 
     thread::sleep(Duration::from_millis(100));
@@ -2164,6 +2184,7 @@ fn scroll_accumulator_flushes_on_timeout() {
             focus_epoch: 0,
             held: Vec::new(),
             window_title: None,
+            window_at_input: None,
         };
         harness.send_event(raw);
     }
@@ -2222,6 +2243,7 @@ fn scroll_accumulator_flushes_on_shutdown() {
             focus_epoch: 0,
             held: Vec::new(),
             window_title: None,
+            window_at_input: None,
         };
         harness.send_event(raw);
     }
@@ -2488,6 +2510,7 @@ fn focus_deduplication_suppresses_consecutive_same_element() {
             focus_epoch: 0,
             held: Vec::new(),
             window_title: None,
+            window_at_input: None,
         };
         harness.send_event(raw);
     }
@@ -2546,6 +2569,7 @@ fn value_change_deduplication_same_value() {
             focus_epoch: 0,
             held: Vec::new(),
             window_title: None,
+            window_at_input: None,
         };
         harness.send_event(raw);
     }
@@ -2595,6 +2619,7 @@ fn keyboard_event_produces_key_action() {
         focus_epoch: 0,
         held: Vec::new(),
         window_title: None,
+        window_at_input: None,
     };
     harness.send_event(raw);
 
@@ -2643,6 +2668,7 @@ fn modifier_only_key_is_skipped() {
         focus_epoch: 0,
         held: Vec::new(),
         window_title: None,
+        window_at_input: None,
     };
     harness.send_event(raw);
 
@@ -2690,6 +2716,7 @@ fn foreground_event_produces_context_switch() {
         focus_epoch: 0,
         held: Vec::new(),
         window_title: None,
+        window_at_input: None,
     };
     harness.send_event(raw);
 
@@ -2909,6 +2936,7 @@ fn right_click_event_produces_right_click_action() {
         focus_epoch: 0,
         held: Vec::new(),
         window_title: None,
+        window_at_input: None,
     };
     harness.send_event(raw);
 
@@ -2969,6 +2997,7 @@ fn excluded_pid_events_are_discarded() {
             focus_epoch: 0,
             held: Vec::new(),
             window_title: None,
+            window_at_input: None,
         })))
         .unwrap();
 
@@ -2996,6 +3025,7 @@ fn excluded_pid_events_are_discarded() {
             focus_epoch: 0,
             held: Vec::new(),
             window_title: None,
+            window_at_input: None,
         })))
         .unwrap();
 
@@ -3055,6 +3085,7 @@ fn selection_event_produces_select_action() {
         focus_epoch: 0,
         held: Vec::new(),
         window_title: None,
+        window_at_input: None,
     });
 
     thread::sleep(Duration::from_millis(200));
@@ -3107,6 +3138,7 @@ fn modifier_only_keys_produce_no_events() {
             focus_epoch: 0,
             held: Vec::new(),
             window_title: None,
+            window_at_input: None,
         });
     }
 
@@ -3208,6 +3240,7 @@ fn win_l_key_combo_is_captured_if_received() {
         focus_epoch: 0,
         held: Vec::new(),
         window_title: None,
+        window_at_input: None,
     });
 
     thread::sleep(Duration::from_millis(200));
@@ -3263,6 +3296,7 @@ fn packet_key(seq: u64, timestamp: u64, unit: u16) -> RawEvent {
         focus_epoch: 0,
         held: Vec::new(),
         window_title: None,
+        window_at_input: None,
     }
 }
 
@@ -4855,7 +4889,7 @@ fn typing_enders() -> Vec<(&'static str, RawEventType)> {
         (
             "drop",
             RawEventType::Drop {
-                source_coords: (0, 0),
+                source_coords: Some((0, 0)),
             },
         ),
         ("foreground", RawEventType::Foreground),
@@ -7789,6 +7823,7 @@ fn left_click(
         focus_epoch: 0,
         held: Vec::new(),
         window_title: None,
+        window_at_input: None,
     }
 }
 
@@ -10396,7 +10431,7 @@ fn regression_706_pointer_actions_state_modifiers_and_held_keys() {
             source_coords: (10, 10),
         },
         RawEventType::Drop {
-            source_coords: (10, 10),
+            source_coords: Some((10, 10)),
         },
     ];
     for (i, event_type) in pointer_events.into_iter().enumerate() {
@@ -10489,7 +10524,7 @@ fn regression_691_a_held_punctuation_key_is_named_by_its_layout_character() {
     harness.send_event(drag_start);
     let mut drop = make_raw_event(
         RawEventType::Drop {
-            source_coords: (10, 10),
+            source_coords: Some((10, 10)),
         },
         100,
     );
@@ -12322,6 +12357,7 @@ mod element_found {
             focus_epoch: 0,
             held: Vec::new(),
             window_title: None,
+            window_at_input: None,
         }
     }
 
@@ -12344,7 +12380,7 @@ mod element_found {
         ));
         harness.send_event(raw(
             RawEventType::Drop {
-                source_coords: (140, 260),
+                source_coords: Some((140, 260)),
             },
             2,
         ));
@@ -12464,6 +12500,93 @@ mod element_found {
             assert_eq!(action.capture_mode, CaptureMode::Accessibility);
             assert_eq!(element_of(action).locators.len(), 1);
         }
+    }
+
+    /// A drop whose drag began outside the scope names no source, and leaves
+    /// the element a drag start before it described to that drag's own drop.
+    #[test]
+    fn a_drop_with_no_drag_start_in_the_scope_names_no_source() {
+        let harness = WorkerTestHarness::new(FoundBackend {
+            at_point: Mutex::new(VecDeque::from([
+                Some(described("ListItem", "Apple")),
+                Some(described("List", "Basket")),
+                Some(described("List", "Crate")),
+            ])),
+            focused: None,
+            selected: None,
+        });
+        harness.send_event(raw(
+            RawEventType::DragStart {
+                source_coords: (140, 260),
+            },
+            1,
+        ));
+        harness.send_event(raw(
+            RawEventType::Drop {
+                source_coords: None,
+            },
+            2,
+        ));
+        harness.send_event(raw(
+            RawEventType::Drop {
+                source_coords: Some((140, 260)),
+            },
+            3,
+        ));
+        thread::sleep(Duration::from_millis(200));
+        let events = harness.shutdown();
+        let sources: Vec<_> = events
+            .iter()
+            .filter_map(|e| match &e.payload {
+                ActionPayload::Drop { source_element, .. } => {
+                    Some(source_element.as_ref().map(|s| s.tag.clone()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(sources, vec![None, Some("ListItem".to_string())]);
+    }
+
+    // Regression: an action's context and window rectangle were read from its
+    // window when a worker got to the event, so a window closed in the
+    // meantime gave the action its own handle as context (no switch
+    // introduced it) and no rectangle (DCP-20). The Input_Thread's reading at
+    // the input stands, whatever the window is by then.
+    #[test]
+    fn regression_noissue_a_window_closed_before_the_worker_keeps_its_context_and_rect() {
+        use docent_desktop_lib::capture::worker_pool::WindowAtInput;
+        use docent_desktop_lib::capture::WindowRect;
+        let rect = WindowRect {
+            x: 100,
+            y: 50,
+            width: 800,
+            height: 600,
+        };
+        let harness = WorkerTestHarness::new(FoundBackend {
+            at_point: Mutex::new(VecDeque::from([Some(described("Button", "Plant"))])),
+            focused: None,
+            selected: None,
+        });
+        // The backend's window is gone: its root is the handle itself and it
+        // has no rectangle, as a destroyed window reads.
+        let mut click = raw(RawEventType::Click, 1);
+        click.window_at_input = Some(WindowAtInput {
+            root: 9000,
+            rect: Some(rect.clone()),
+        });
+        harness.send_event(click);
+        thread::sleep(Duration::from_millis(200));
+        let events = harness.shutdown();
+        let click = events
+            .iter()
+            .find(|e| matches!(e.payload, ActionPayload::Click { .. }))
+            .expect("a click");
+        assert_eq!(
+            click.context_id,
+            Some(9000),
+            "the top-level window at the input"
+        );
+        assert_eq!(click.window_rect, Some(rect), "the rectangle at the input");
     }
 
     // Regression: a select whose control could not be described wrote an
