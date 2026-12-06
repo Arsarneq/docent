@@ -501,8 +501,8 @@ mod tests {
     }
 
     #[test]
-    fn an_event_with_no_password_answer_that_is_not_the_newest_gives_its_key_nothing() {
-        let slot = holding(&[(1, Carried::NoAnswer), (2, value("ab"))]);
+    fn an_event_with_no_password_answer_after_a_value_of_its_key_gives_that_key_nothing() {
+        let slot = holding(&[(1, value("a")), (1, Carried::NoAnswer), (2, value("ab"))]);
         assert_eq!(taken(&slot, 1, 1), None);
         assert_eq!(taken(&slot, 1, 2), Some(value("ab")));
     }

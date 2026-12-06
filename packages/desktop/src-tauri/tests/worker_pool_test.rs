@@ -11190,18 +11190,29 @@ fn a_carried_value_received_after_the_read_changes_nothing() {
     harness.send_event(numbered_in_field(packet_key(1, t, u16::from(b'a')), 1));
     harness.send_event(numbered_in_field(packet_key(2, t + 1, u16::from(b'b')), 2));
     harness.send_event(control_value_change(3, t + 2, FIELD));
-    thread::sleep(Duration::from_millis(300));
+    reads_reach(&controls, 1);
     controls.lock().unwrap().carry((FIELD_ID, 2, Ev::Text("a")));
     harness.send_event(control_value_change(4, now_ms(), FIELD)); // the same key's
-    thread::sleep(Duration::from_millis(300));
     harness.send_event(numbered_in_field(layout_key(5, now_ms(), 0x0D), 3)); // Enter
-    thread::sleep(Duration::from_millis(300));
     let events = harness.shutdown();
     assert_eq!(
         typed_actions_of(&events),
         on_field(&["type ab", "key Enter"]),
         "got {events:?}"
     );
+}
+
+/// Wait until the worker has read a control's value `count` times. A case
+/// whose next value change is handled only after such a read can then give
+/// the stand-in what came after the read.
+fn reads_reach(controls: &Arc<Mutex<Controls>>, count: u64) {
+    for _ in 0..1000 {
+        if controls.lock().unwrap().value_reads >= count {
+            return;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    panic!("the worker did not read the control {count} times");
 }
 
 // A value change that is no `type` leaves the keys typed before it buffered:
@@ -11433,14 +11444,14 @@ fn a_password_answer_that_is_not_the_newest_event_gives_the_masked_type() {
     assert_eq!(controls.lock().unwrap().value_reads, 0);
 }
 
-/// The event received while `b` was the latest key brought no password
-/// answer, and a newer one carried a value: `b` has no value from an event,
-/// and the field is read as without one.
+/// The field's events received while `b` was the latest key carried "ab",
+/// then brought no password answer: `b` has no value from an event, and the
+/// field is read as without one.
 #[test]
-fn an_event_with_no_password_answer_that_is_not_the_newest_brings_its_key_no_value() {
+fn an_event_with_no_password_answer_after_a_value_of_its_key_brings_that_key_no_value() {
     let (events, controls) = type_ab_enter_read_late(
         field_controls(""),
-        &[(FIELD_ID, 2, Ev::NoAnswer), (FIELD_ID, 3, Ev::Text("ab"))],
+        &[(FIELD_ID, 2, Ev::Text("ab")), (FIELD_ID, 2, Ev::NoAnswer)],
     );
     assert_eq!(typed_actions_of(&events), keys_alone(), "got {events:?}");
     assert_eq!(controls.lock().unwrap().value_reads, 1);
@@ -11469,7 +11480,7 @@ fn a_password_field_takes_none_of_the_values_its_events_carried_for_any_key() {
     );
     let written = format!("{events:?}");
     assert!(
-        !written.contains("\"se\"") && !written.contains("\"sec\""),
+        !written.contains("\"s\"") && !written.contains("\"se\"") && !written.contains("\"sec\""),
         "got {events:?}"
     );
     assert!(controls.lock().unwrap().watched.is_empty());
