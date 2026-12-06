@@ -11304,6 +11304,125 @@ fn keys_a_dropped_value_change_leaves_come_out_when_the_typing_ends() {
     );
 }
 
+// The value change of a key takes the value an event carried for that key
+// also where the worker gets to it after later keys carried values of their
+// own (DCP-18).
+
+/// `a` and `b` typed into the field's control, each followed by its value
+/// change, then the key `ender`: every read of the field comes after `ender`
+/// was dispatched. The field's own events, `carried`, were all received
+/// before the worker got to the first value change.
+fn type_ab_then_with_events(ender: u32, carried: &[Carried]) -> Vec<ActionEvent> {
+    let (backend, _scene, _queries, controls) = MovingFocusBackend::with_controls(
+        save_button_focused(),
+        field_with_reads(&[("ab", 3), ("ab", 3)]),
+    );
+    controls.lock().unwrap().carried.extend_from_slice(carried);
+    let harness = WorkerTestHarness::new(backend);
+    let t = now_ms();
+    harness.send_event(numbered_in_field(packet_key(1, t, u16::from(b'a')), 1));
+    harness.send_event(control_value_change(2, t + 1, FIELD));
+    harness.send_event(numbered_in_field(packet_key(3, t + 2, u16::from(b'b')), 2));
+    harness.send_event(control_value_change(4, t + 3, FIELD));
+    harness.send_event(numbered_in_field(layout_key(5, t + 4, ender), 3));
+    harness.shutdown()
+}
+
+/// Events stamped with `a`, `b` and Enter, all received before the worker got
+/// to `a`'s value change: each value change takes the value carried for its
+/// own key, and the one `type` holds both letters.
+#[test]
+fn each_value_change_takes_the_value_carried_for_its_own_key_when_later_keys_carried_values_too() {
+    let events = type_ab_then_with_events(
+        0x0D,
+        &[
+            (FIELD_ID, 1, Ev::Text("a")),
+            (FIELD_ID, 2, Ev::Text("ab")),
+            (FIELD_ID, 3, Ev::Text("ab")),
+        ],
+    );
+    assert_eq!(
+        typed_in_recorded_order(&events),
+        on_field(&["type ab", "key Enter"]),
+        "got {events:?}"
+    );
+}
+
+/// The event of `b` came only after Tab was dispatched: the `type` holds the
+/// value carried for `a`, then `b` and Tab are keys.
+#[test]
+fn a_last_key_whose_event_came_after_the_next_key_is_a_key_behind_the_value_taken_before_it() {
+    let events = type_ab_then_with_events(
+        0x09,
+        &[(FIELD_ID, 1, Ev::Text("a")), (FIELD_ID, 3, Ev::Text("ab"))],
+    );
+    assert_eq!(
+        typed_in_recorded_order(&events),
+        on_field(&["type a", "key b", "key Tab"]),
+        "got {events:?}"
+    );
+}
+
+/// An earlier event of the field answered a password field, and a newer one
+/// answered no password field and carried a value: the value change is a
+/// password field's, its `type` the mask, and the value is in no action.
+#[test]
+fn a_password_answer_that_is_not_the_newest_event_gives_the_masked_type() {
+    let (events, controls) = type_ab_enter_read_late(
+        field_controls("File name"),
+        &[(FIELD_ID, 1, Ev::Password), (FIELD_ID, 2, Ev::Text("ab"))],
+    );
+    assert_eq!(
+        typed_actions_of(&events),
+        on_field(&["type ••••••••", "key Enter"]),
+        "got {events:?}"
+    );
+    assert!(!format!("{events:?}").contains("\"ab\""), "got {events:?}");
+    assert_eq!(controls.lock().unwrap().value_reads, 0);
+}
+
+/// The event received while `b` was the latest key brought no password
+/// answer, and a newer one carried a value: `b` has no value from an event,
+/// and the field is read as without one.
+#[test]
+fn an_event_with_no_password_answer_that_is_not_the_newest_brings_its_key_no_value() {
+    let (events, controls) = type_ab_enter_read_late(
+        field_controls(""),
+        &[(FIELD_ID, 2, Ev::NoAnswer), (FIELD_ID, 3, Ev::Text("ab"))],
+    );
+    assert_eq!(typed_actions_of(&events), keys_alone(), "got {events:?}");
+    assert_eq!(controls.lock().unwrap().value_reads, 1);
+}
+
+/// A field described as a password field takes none of the values its events
+/// carried, whichever key each was received at: its `type` is the mask.
+#[test]
+fn a_password_field_takes_none_of_the_values_its_events_carried_for_any_key() {
+    let mut arranged = field_controls("");
+    let field = arranged.own.get_mut(&FIELD).unwrap();
+    field.element_type = Some("password".to_string());
+    field.text = None;
+    let (events, controls) = type_ab_enter_read_late(
+        arranged,
+        &[
+            (FIELD_ID, 1, Ev::Text("s")),
+            (FIELD_ID, 2, Ev::Text("se")),
+            (FIELD_ID, 3, Ev::Text("sec")),
+        ],
+    );
+    assert_eq!(
+        typed_actions_of(&events),
+        on_field(&["type ••••••••", "key Enter"]),
+        "got {events:?}"
+    );
+    let written = format!("{events:?}");
+    assert!(
+        !written.contains("\"se\"") && !written.contains("\"sec\""),
+        "got {events:?}"
+    );
+    assert!(controls.lock().unwrap().watched.is_empty());
+}
+
 /// A paste whose value the field's event carried before Enter was dispatched:
 /// the pasted text is the `type`, where a late read leaves it in no action.
 #[test]

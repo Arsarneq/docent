@@ -345,6 +345,110 @@ mod tests {
         );
     }
 
+    // The slot keeps, for each key of the current watch, the newest event
+    // stamped with that key, and gives a key the event stamped with it.
+
+    fn value(text: &str) -> Carried {
+        Carried::Value(text.to_string())
+    }
+
+    /// What `slot` gives the key numbered `number` of `watch`.
+    fn taken(slot: &Slot, watch: u64, number: u64) -> Option<Carried> {
+        slot.take(watch, number).map(|kept| kept.carried)
+    }
+
+    /// A slot whose watch 1 holds the events `kept`, each a stamp and what
+    /// the event brought, in the order received.
+    fn holding(kept: &[(u64, Carried)]) -> Slot {
+        let slot = Slot::default();
+        slot.begin(1);
+        for (stamp, carried) in kept {
+            slot.keep(1, *stamp, carried.clone());
+        }
+        slot
+    }
+
+    #[test]
+    fn each_key_is_given_the_event_stamped_with_it_while_later_keys_have_events_of_their_own() {
+        let slot = holding(&[(1, value("a")), (2, value("ab")), (3, value("ab"))]);
+        assert_eq!(taken(&slot, 1, 1), Some(value("a")));
+        assert_eq!(taken(&slot, 1, 2), Some(value("ab")));
+    }
+
+    #[test]
+    fn a_key_whose_event_came_after_the_next_key_is_given_nothing() {
+        let slot = holding(&[(1, value("a")), (3, value("ab"))]);
+        assert_eq!(taken(&slot, 1, 1), Some(value("a")));
+        assert_eq!(taken(&slot, 1, 2), None);
+        assert_eq!(taken(&slot, 1, 3), Some(value("ab")));
+    }
+
+    #[test]
+    fn a_value_taken_for_a_key_lets_go_of_every_event_at_or_below_it() {
+        let slot = holding(&[(1, value("a")), (2, value("ab"))]);
+        assert_eq!(taken(&slot, 1, 2), Some(value("ab")));
+        assert_eq!(
+            taken(&slot, 1, 1),
+            None,
+            "an older event after a newer value"
+        );
+        slot.keep(1, 1, value("x"));
+        slot.keep(1, 2, value("abx"));
+        assert_eq!(taken(&slot, 1, 1), None);
+        assert_eq!(taken(&slot, 1, 2), None);
+    }
+
+    #[test]
+    fn the_newest_event_of_a_key_supersedes_the_one_before_it() {
+        let slot = holding(&[(1, value("a")), (1, value("ab"))]);
+        assert_eq!(taken(&slot, 1, 1), Some(value("ab")));
+        let slot = holding(&[(1, value("a")), (1, Carried::NoAnswer)]);
+        assert_eq!(taken(&slot, 1, 1), None, "the newest brought no value");
+    }
+
+    #[test]
+    fn a_password_answer_that_is_not_the_newest_event_gives_every_key_a_password() {
+        let slot = holding(&[(1, Carried::Password), (2, value("ab"))]);
+        assert_eq!(taken(&slot, 1, 2), Some(Carried::Password));
+        assert_eq!(taken(&slot, 1, 1), Some(Carried::Password));
+        let slot = holding(&[(1, value("a")), (2, Carried::Password), (3, value("abc"))]);
+        assert_eq!(taken(&slot, 1, 1), Some(Carried::Password));
+        assert_eq!(taken(&slot, 1, 3), Some(Carried::Password));
+    }
+
+    #[test]
+    fn an_event_with_no_password_answer_that_is_not_the_newest_gives_its_key_nothing() {
+        let slot = holding(&[(1, Carried::NoAnswer), (2, value("ab"))]);
+        assert_eq!(taken(&slot, 1, 1), None);
+        assert_eq!(taken(&slot, 1, 2), Some(value("ab")));
+    }
+
+    #[test]
+    fn the_end_of_a_watch_lets_go_of_every_event_it_held() {
+        let slot = holding(&[(1, value("a")), (2, value("ab")), (3, value("abc"))]);
+        slot.begin(0);
+        assert_eq!(taken(&slot, 1, 1), None);
+        slot.begin(2);
+        assert_eq!(taken(&slot, 1, 2), None);
+        assert_eq!(taken(&slot, 2, 2), None);
+        slot.keep(1, 3, value("abc"));
+        assert_eq!(taken(&slot, 2, 3), None, "an event of the watch that ended");
+    }
+
+    /// The slot holds at most 64 events of a watch: past that, the event of
+    /// the lowest key goes.
+    #[test]
+    fn the_slot_holds_at_most_64_events_and_lets_go_of_the_lowest_key_first() {
+        let slot = Slot::default();
+        slot.begin(1);
+        for stamp in 1..=65u64 {
+            slot.keep(1, stamp, value(&stamp.to_string()));
+        }
+        assert_eq!(taken(&slot, 1, 1), None, "past the bound");
+        assert_eq!(taken(&slot, 1, 2), Some(value("2")));
+        assert_eq!(taken(&slot, 1, 65), Some(value("65")));
+    }
+
     /// What a stand-in platform was asked, in order.
     type Asked = Arc<Mutex<Vec<String>>>;
 
