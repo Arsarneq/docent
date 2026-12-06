@@ -2,10 +2,11 @@
 //
 // A field's own UI Automation value-change event can carry the field's value
 // as of the change. The listener watches one field at a time, the field being
-// typed into, and keeps the newest value its events carried, stamped with the
-// number of the latest key of the field's window when the event came. The
-// typing worker takes that value in place of a read where the stamp is its
-// last key: the program had then received no later key.
+// typed into, and stamps each of its events with the number of the latest key
+// of the field's window when the event came. It keeps the newest event of
+// each stamp. The typing worker takes, for the key it handles a value change
+// for, the value of the event stamped with that key, in place of a read: the
+// program had then received no later key.
 //
 // Registering a watch and removing it can wait on the watched program, so they
 // run on the listener's own thread, never on the hook or a worker, and a stop
@@ -15,6 +16,7 @@
 // Platform-agnostic: the platform's side of a watch is injected (`Registrar`),
 // so the bounds are unit-tested without Windows.
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -46,7 +48,7 @@ pub enum PasswordAnswer {
     NoAnswer,
 }
 
-/// The newest value-change event of a watch.
+/// A value-change event of a watch, as the slot gives it for a key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct CarriedValue {
     /// The watch it came through.
@@ -80,20 +82,54 @@ pub fn carried_of(
     }
 }
 
-/// The current watch and the newest event kept of it, shared by the listener,
-/// the platform's event handler and the typing worker.
+/// The most events of one watch the slot holds. Past it, the event of the
+/// lowest key is let go of first.
+const KEPT_EVENTS: usize = 64;
+
+/// The current watch and the events kept of it, shared by the listener, the
+/// platform's event handler and the typing worker.
+///
+/// It holds at most 64 events (`KEPT_EVENTS`), each of one key of the current
+/// watch, and nothing of an earlier watch. An event is let go of when a newer
+/// event of its key comes, when a key above its own is asked for, when its own
+/// key is given its value, when an event answers a password field, and when
+/// the watch ends.
 #[derive(Debug, Default)]
 pub struct Slot {
     current: AtomicU64,
-    newest: Mutex<Option<CarriedValue>>,
+    kept: Mutex<Kept>,
+}
+
+/// What the slot holds of the current watch. Its debug form shows no value.
+#[derive(Default)]
+struct Kept {
+    /// The stamp of an event of the watch that answered a password field.
+    /// From then on the watch holds no value.
+    password: Option<u64>,
+    /// For each key above `asked`, the newest event stamped with it: the
+    /// value it carried, or `None` where it brought no password answer.
+    by_key: BTreeMap<u64, Option<String>>,
+    /// The highest key asked for less one, or the key a value was taken for:
+    /// no event at or below it is kept.
+    asked: u64,
+}
+
+impl std::fmt::Debug for Kept {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Kept")
+            .field("password", &self.password.is_some())
+            .field("events", &self.by_key.len())
+            .field("asked", &self.asked)
+            .finish()
+    }
 }
 
 impl Slot {
     /// Make `watch` the current one (`0`: none), letting go of what was kept.
     pub fn begin(&self, watch: u64) {
-        let mut newest = self.lock();
+        let mut kept = self.lock();
         self.current.store(watch, Ordering::SeqCst);
-        *newest = None;
+        *kept = Kept::default();
     }
 
     /// Whether `watch` is the current watch.
@@ -101,33 +137,69 @@ impl Slot {
         watch != 0 && self.current.load(Ordering::SeqCst) == watch
     }
 
-    /// Keep `carried`, an event of `watch` stamped `stamp`, as the newest, where
-    /// `watch` is still the current one.
+    /// Keep `carried`, an event of `watch` stamped `stamp`, where `watch` is
+    /// still the current one: as the newest event of its key, or, for a
+    /// password answer, in place of every value held.
     pub fn keep(&self, watch: u64, stamp: u64, carried: Carried) {
-        let mut newest = self.lock();
-        if self.is_current(watch) {
-            *newest = Some(CarriedValue {
-                watch,
-                stamp,
-                carried,
-            });
+        let mut kept = self.lock();
+        if !self.is_current(watch) {
+            return;
+        }
+        let value = match carried {
+            Carried::Password => {
+                kept.password = Some(stamp);
+                kept.by_key.clear();
+                return;
+            }
+            Carried::Value(value) => Some(value),
+            Carried::NoAnswer => None,
+        };
+        if kept.password.is_some() || stamp <= kept.asked {
+            return;
+        }
+        kept.by_key.insert(stamp, value);
+        while kept.by_key.len() > KEPT_EVENTS {
+            kept.by_key.pop_first();
         }
     }
 
-    /// The newest event kept of `watch`, while it is the current watch, asked
-    /// for the key numbered `_number`.
-    pub fn take(&self, watch: u64, _number: u64) -> Option<CarriedValue> {
-        let newest = self.lock();
-        newest
-            .as_ref()
-            .filter(|kept| kept.watch == watch && self.is_current(watch))
-            .cloned()
+    /// What `watch`, while it is the current watch, gives the key numbered
+    /// `number`: a password answer, where an event of the watch answered a
+    /// password field; otherwise the value of the newest event stamped
+    /// `number`. The events below `number` are let go of, and those at it too
+    /// where a value is given. A key numbered `0` is given no value.
+    pub fn take(&self, watch: u64, number: u64) -> Option<CarriedValue> {
+        let mut kept = self.lock();
+        if !self.is_current(watch) {
+            return None;
+        }
+        if let Some(stamp) = kept.password {
+            return Some(CarriedValue {
+                watch,
+                stamp,
+                carried: Carried::Password,
+            });
+        }
+        if number == 0 {
+            return None;
+        }
+        let from_number = kept.by_key.split_off(&number);
+        kept.by_key = from_number;
+        kept.asked = kept.asked.max(number - 1);
+        let value = kept.by_key.get(&number).cloned().flatten()?;
+        kept.by_key.remove(&number);
+        kept.asked = number;
+        Some(CarriedValue {
+            watch,
+            stamp: number,
+            carried: Carried::Value(value),
+        })
     }
 
-    /// The lock, also where a holder panicked: what it guards is one plain
-    /// value, whole at every point.
-    fn lock(&self) -> MutexGuard<'_, Option<CarriedValue>> {
-        self.newest.lock().unwrap_or_else(PoisonError::into_inner)
+    /// The lock, also where a holder panicked: what it guards is whole at
+    /// every point.
+    fn lock(&self) -> MutexGuard<'_, Kept> {
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -216,8 +288,8 @@ impl<F: Send + 'static> ValueListener<F> {
         let _ = self.orders.send(Order::Unwatch);
     }
 
-    /// The newest event of `watch`, while it is the current watch, asked for
-    /// the key numbered `number`.
+    /// What `watch`, while it is the current watch, gives the key numbered
+    /// `number` (see [`Slot::take`]).
     pub fn take(&self, watch: u64, number: u64) -> Option<CarriedValue> {
         self.slot.take(watch, number)
     }

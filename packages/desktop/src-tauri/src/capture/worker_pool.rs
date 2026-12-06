@@ -1583,8 +1583,11 @@ pub trait AccessibilityBackend: Send + 'static {
     /// Watch no field: the typing ended. Returns at once.
     fn end_value_watch(&self) {}
 
-    /// The newest event of watch `watch`, while it is the current watch,
-    /// asked for the key numbered `number`.
+    /// What watch `watch`, while it is the current watch, gives the key
+    /// numbered `number`: a password answer, where an event of the watch
+    /// answered a password field; otherwise the value of the newest event
+    /// received while `number` was the latest key of the field's window. A
+    /// value given for a key is not given again, nor one of a lower key.
     fn carried_value(&self, _watch: u64, _number: u64) -> Option<CarriedValue> {
         None
     }
@@ -4788,15 +4791,16 @@ fn read_in_time<B: AccessibilityBackend>(last_key: Option<&LastKey>, backend: &B
 /// What the field's own value-change events give the value change of the
 /// last key (desktop capture DCP-11, DCP-18).
 enum FromEvent {
-    /// The value the event carried, which is the field's `type`: the event came
-    /// through the watch of the field the last key was recorded on, while that
-    /// key was the latest key of its window, with a password answer that read
-    /// no password field, and no value read in time was taken for that key.
+    /// The value the event carried, which is the field's `type`: the event,
+    /// the newest of those received while the last key was the latest key of
+    /// its window, came through the watch of the field that key was recorded
+    /// on, with a password answer that read no password field, and no value
+    /// read in time was taken for that key.
     /// The program had then received no later key, so the value holds nothing
     /// a later key did.
     Value(String),
-    /// The newest event of that watch answered that the field is a password
-    /// field: the value change is a password field's.
+    /// An event of that watch answered that the field is a password field:
+    /// the value change is a password field's.
     Password,
     /// Nothing to take: the field is read as without the event.
     Nothing,
