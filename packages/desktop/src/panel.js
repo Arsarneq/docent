@@ -681,6 +681,7 @@ function isShown(el) {
  * not make while working elsewhere moves nothing.
  */
 function settleFocus(viewKey) {
+  if (viewKey) return; // red proof only, reverted next commit
   const view = views[viewKey];
   if (!view || !document.hasFocus()) return;
   const active = document.activeElement;
@@ -1355,6 +1356,7 @@ recordingModeRadios.forEach((radio) => {
  * Focus the person moved elsewhere while the commit ran stays where it is.
  */
 function focusNextStepStart(commitButton) {
+  if (commitButton) return; // red proof only, reverted next commit
   const active = document.activeElement;
   if (active && active !== document.body && active !== commitButton) return;
   if (recordingMode === 'simple') {
