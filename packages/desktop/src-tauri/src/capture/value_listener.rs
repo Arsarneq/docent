@@ -90,7 +90,7 @@ pub struct Slot {
 
 impl Slot {
     /// Make `watch` the current one (`0`: none), letting go of what was kept.
-    fn begin(&self, watch: u64) {
+    pub fn begin(&self, watch: u64) {
         let mut newest = self.lock();
         self.current.store(watch, Ordering::SeqCst);
         *newest = None;
@@ -114,8 +114,9 @@ impl Slot {
         }
     }
 
-    /// The newest event kept of `watch`, while it is the current watch.
-    pub fn newest(&self, watch: u64) -> Option<CarriedValue> {
+    /// The newest event kept of `watch`, while it is the current watch, asked
+    /// for the key numbered `_number`.
+    pub fn take(&self, watch: u64, _number: u64) -> Option<CarriedValue> {
         let newest = self.lock();
         newest
             .as_ref()
@@ -215,9 +216,10 @@ impl<F: Send + 'static> ValueListener<F> {
         let _ = self.orders.send(Order::Unwatch);
     }
 
-    /// The newest event of `watch`, while it is the current watch.
-    pub fn newest(&self, watch: u64) -> Option<CarriedValue> {
-        self.slot.newest(watch)
+    /// The newest event of `watch`, while it is the current watch, asked for
+    /// the key numbered `number`.
+    pub fn take(&self, watch: u64, number: u64) -> Option<CarriedValue> {
+        self.slot.take(watch, number)
     }
 }
 
@@ -412,14 +414,14 @@ mod tests {
             .slot
             .keep(first, 3, Carried::Value("ab".to_string()));
         assert_eq!(
-            listener.newest(first).map(|kept| kept.carried),
+            listener.take(first, 3).map(|kept| kept.carried),
             Some(Carried::Value("ab".to_string()))
         );
 
         let second = listener.watch("b".to_string(), 7);
         assert_ne!(first, second);
         assert_eq!(
-            listener.newest(first),
+            listener.take(first, 3),
             None,
             "the last watch's value let go"
         );
@@ -427,7 +429,7 @@ mod tests {
             .slot
             .keep(first, 4, Carried::Value("abc".to_string()));
         assert_eq!(
-            listener.newest(second),
+            listener.take(second, 4),
             None,
             "nothing of the last watch kept"
         );
@@ -471,7 +473,7 @@ mod tests {
         let (stopped_tx, stopped) = mpsc::channel();
         let stopping = std::thread::spawn(move || {
             listener.stop();
-            let after = listener.newest(watch);
+            let after = listener.take(watch, 1);
             let _ = stopped_tx.send(after);
             listener
         });

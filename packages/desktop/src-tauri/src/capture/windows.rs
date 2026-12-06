@@ -5252,8 +5252,8 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
         with_value_listener(|listener| listener.unwatch());
     }
 
-    fn carried_value(&self, watch: u64) -> Option<CarriedValue> {
-        with_value_listener(|listener| listener.newest(watch)).flatten()
+    fn carried_value(&self, watch: u64, number: u64) -> Option<CarriedValue> {
+        with_value_listener(|listener| listener.take(watch, number)).flatten()
     }
 
     fn is_foreground_window(&self, window_handle: i64) -> bool {

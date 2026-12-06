@@ -15,7 +15,7 @@ use std::sync::mpsc;
 use std::sync::Arc;
 
 use docent_desktop_lib::capture::key_value::{answer_param, Held, LayoutAnswer};
-use docent_desktop_lib::capture::value_listener::{Carried as CarriedEvent, CarriedValue};
+use docent_desktop_lib::capture::value_listener::{Carried as CarriedEvent, CarriedValue, Slot};
 use docent_desktop_lib::capture::worker_pool::{RawEvent, RawEventType, WorkerMessage, WorkerPool};
 use docent_desktop_lib::capture::ActionEvent;
 use proptest::prelude::*;
@@ -5243,6 +5243,9 @@ struct Controls {
     ended: u64,
     /// How many times the worker asked which control holds the focus.
     focus_looks: u64,
+    /// The value listener's slot, holding the events of the field watched
+    /// last (see `watch_value`).
+    slot: Arc<Slot>,
 }
 
 /// One value a field's own value-change event carried, as [`Controls`]
@@ -5260,7 +5263,27 @@ enum Ev {
     NoAnswer,
 }
 
+/// The event `event` is, as the listener keeps it.
+fn carried_event(event: Ev) -> CarriedEvent {
+    match event {
+        Ev::Text(text) => CarriedEvent::Value(text.to_string()),
+        Ev::Password => CarriedEvent::Password,
+        Ev::NoAnswer => CarriedEvent::NoAnswer,
+    }
+}
+
 impl Controls {
+    /// The field's own event `carried`, received now: the slot keeps it where
+    /// its field is the one watched.
+    fn carry(&mut self, carried: Carried) {
+        self.carried.push(carried);
+        let (element, stamp, event) = carried;
+        if self.watched.last().map(String::as_str) == Some(element) {
+            let watch = self.watched.len() as u64;
+            self.slot.keep(watch, stamp, carried_event(event));
+        }
+    }
+
     fn nature(&self, control: i64) -> ControlNature {
         if let Some(element) = self.own.get(&control) {
             ControlNature::Own {
@@ -5412,7 +5435,9 @@ impl AccessibilityBackend for MovingFocusBackend {
     }
 
     /// Notes the field asked for by its id: the control's, or the marked
-    /// element's. Its watch is its place among the fields asked for.
+    /// element's. Its watch is its place among the fields asked for, and the
+    /// listener's slot keeps, in the order given, each event the test gave
+    /// for that field.
     fn watch_value(&self, control: i64, _window: i64) -> u64 {
         let id = if control != 0 {
             let controls = self.controls.lock().unwrap();
@@ -5423,35 +5448,27 @@ impl AccessibilityBackend for MovingFocusBackend {
         let Some(id) = id else { return 0 };
         let mut controls = self.controls.lock().unwrap();
         controls.watched.push(id);
-        controls.watched.len() as u64
+        let watch = controls.watched.len() as u64;
+        controls.slot.begin(watch);
+        let id = controls.watched.last().cloned().unwrap_or_default();
+        for &(element, stamp, event) in &controls.carried {
+            if element == id {
+                controls.slot.keep(watch, stamp, carried_event(event));
+            }
+        }
+        watch
     }
 
-    /// The newest value the test gave for the field of `watch`, while that is
-    /// the field watched last.
-    fn carried_value(&self, watch: u64) -> Option<CarriedValue> {
-        let controls = self.controls.lock().unwrap();
-        if watch == 0 || watch != controls.watched.len() as u64 {
-            return None;
-        }
-        let id = controls.watched.last()?;
-        controls
-            .carried
-            .iter()
-            .rev()
-            .find(|(element, _, _)| *element == id.as_str())
-            .map(|&(_, stamp, value)| CarriedValue {
-                watch,
-                stamp,
-                carried: match value {
-                    Ev::Text(text) => CarriedEvent::Value(text.to_string()),
-                    Ev::Password => CarriedEvent::Password,
-                    Ev::NoAnswer => CarriedEvent::NoAnswer,
-                },
-            })
+    /// What the listener's slot gives for `watch` and the key numbered
+    /// `number`.
+    fn carried_value(&self, watch: u64, number: u64) -> Option<CarriedValue> {
+        self.controls.lock().unwrap().slot.take(watch, number)
     }
 
     fn end_value_watch(&self) {
-        self.controls.lock().unwrap().ended += 1;
+        let mut controls = self.controls.lock().unwrap();
+        controls.ended += 1;
+        controls.slot.begin(0);
     }
 
     fn answers_promptly(&self, control: i64) -> bool {
@@ -11155,11 +11172,7 @@ fn a_carried_value_received_after_the_read_changes_nothing() {
     harness.send_event(numbered_in_field(packet_key(2, t + 1, u16::from(b'b')), 2));
     harness.send_event(control_value_change(3, t + 2, FIELD));
     thread::sleep(Duration::from_millis(300));
-    controls
-        .lock()
-        .unwrap()
-        .carried
-        .push((FIELD_ID, 2, Ev::Text("a")));
+    controls.lock().unwrap().carry((FIELD_ID, 2, Ev::Text("a")));
     harness.send_event(control_value_change(4, now_ms(), FIELD)); // the same key's
     thread::sleep(Duration::from_millis(300));
     harness.send_event(numbered_in_field(layout_key(5, now_ms(), 0x0D), 3)); // Enter

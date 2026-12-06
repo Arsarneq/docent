@@ -1583,8 +1583,9 @@ pub trait AccessibilityBackend: Send + 'static {
     /// Watch no field: the typing ended. Returns at once.
     fn end_value_watch(&self) {}
 
-    /// The newest event of watch `watch`, while it is the current watch.
-    fn carried_value(&self, _watch: u64) -> Option<CarriedValue> {
+    /// The newest event of watch `watch`, while it is the current watch,
+    /// asked for the key numbered `number`.
+    fn carried_value(&self, _watch: u64, _number: u64) -> Option<CarriedValue> {
         None
     }
 
@@ -4805,7 +4806,7 @@ fn carried_for<B: AccessibilityBackend>(last_key: Option<&LastKey>, backend: &B)
     let Some(key) = last_key.filter(|k| k.watch != 0) else {
         return FromEvent::Nothing;
     };
-    match backend.carried_value(key.watch) {
+    match backend.carried_value(key.watch, key.number) {
         Some(CarriedValue {
             carried: Carried::Password,
             ..
