@@ -23,6 +23,7 @@ import {
   getPendingActions,
   clearPendingActions,
 } from '../helpers/extension-fixture.js';
+import { pressAndAwaitScrollEnd, lastScrollAt } from '../helpers/scroll-settle.js';
 
 const FIELDS_HTML = /* html */ `<!DOCTYPE html>
 <html><body>
@@ -43,21 +44,6 @@ const EDITOR_HTML = /* html */ `<!DOCTYPE html>
   <iframe id="form" style="width:400px;height:80px"
     srcdoc="<input id='inner' type='text'>"></iframe>
 </body></html>`;
-
-/**
- * Wait until the page has stopped moving: a key's scroll is animated, so its
- * scroll events run on for a while after the press. Returns well inside the
- * 300 ms a scroll takes to settle, so the scroll is still settling.
- */
-async function scrollAnimationEnded(page) {
-  let last = await page.evaluate(() => window.scrollY);
-  for (;;) {
-    await page.waitForTimeout(30);
-    const now = await page.evaluate(() => window.scrollY);
-    if (now === last && now > 0) return;
-    last = now;
-  }
-}
 
 /** The recorded actions as [type, value] pairs, in order. */
 const written = (actions) => actions.map((a) => [a.type, a.value]);
@@ -237,11 +223,14 @@ test.describe('The end of typing at a step commit and at a stop', () => {
   test('a_scroll_still_settling_is_written_at_the_stop', async ({ testPage, serviceWorker }) => {
     await testPage.click('#other');
     await clearPendingActions(serviceWorker);
-    await testPage.keyboard.press('PageDown');
-    await scrollAnimationEnded(testPage);
+    await pressAndAwaitScrollEnd(testPage, 'PageDown');
 
+    const stoppedAt = Date.now();
     expect((await send({ type: 'RECORDING_STOP' })).ok).toBe(true);
-    await testPage.waitForTimeout(500);
+    expect(
+      stoppedAt - (await lastScrollAt(testPage)),
+      'precondition: the stop came within the 300 ms the scroll settles in',
+    ).toBeLessThan(300);
 
     expect(written(await getPendingActions(serviceWorker))).toEqual([
       ['key', undefined],
@@ -251,10 +240,14 @@ test.describe('The end of typing at a step commit and at a stop', () => {
 
   test('a_scroll_still_settling_is_written_into_the_step_committed', async ({ testPage }) => {
     await testPage.click('#other');
-    await testPage.keyboard.press('PageDown');
-    await scrollAnimationEnded(testPage);
+    await pressAndAwaitScrollEnd(testPage, 'PageDown');
 
+    const committedAt = Date.now();
     const result = await send({ type: 'STEP_COMMIT', narration: 'n', narration_source: 'typed' });
+    expect(
+      committedAt - (await lastScrollAt(testPage)),
+      'precondition: the commit came within the 300 ms the scroll settles in',
+    ).toBeLessThan(300);
 
     expect(result.ok).toBe(true);
     expect(written(result.step.actions)).toEqual([

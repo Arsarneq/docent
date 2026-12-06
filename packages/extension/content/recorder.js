@@ -1241,6 +1241,9 @@
   // A pointer press in this document is being handled: the focus the window
   // takes in that time is the press's own. Dropped by the next timer task.
   let pressInTask = false;
+  // Whether a click is being handled: set by the click listener, dropped by
+  // the next timer task.
+  let clickInTask = false;
   // The keys this document did not see go down and whose first repeat here
   // was not written as a `key`, by `code`: another document of the tab can
   // have named them, so their release is the worker's to hear of.
@@ -1483,8 +1486,9 @@
     (e) => {
       if (!active) return;
       if (!e.isTrusted) return;
-      // A scroll still settling was made before this press.
-      writeSettledScroll();
+      // A scroll still settling was made before this press of the left, the
+      // middle or the right button (the buttons the desktop records too).
+      if (e.button <= 2) writeSettledScroll();
       lastMousedownTime = Date.now();
       lastMousedownEl = e.target;
       pressInTask = true;
@@ -1521,6 +1525,7 @@
   function writeRightClick(e) {
     const el = e.target.closest(INTERACTIVE) ?? e.target;
     if (el === document.body || el === document.documentElement) return;
+    writeSettledScroll();
     resolvePendingKeys();
     appendAction({
       type: 'right_click',
@@ -1580,6 +1585,15 @@
       if (el === document.body || el === document.documentElement) return;
       lastClickedEl = e.target; // track raw target for focus deduplication
       lastClickTime = Date.now();
+      // A focus the click's activation moves (a label's control) is the
+      // click's: the click already captures the action.
+      clickInTask = true;
+      setTimeout(() => {
+        clickInTask = false;
+      }, 0);
+      // A scroll still settling was made before this click, also where the
+      // page kept its press from reaching the document.
+      writeSettledScroll();
       // The file input the click opens is the one it landed on, whatever
       // control holds it; a label's click reaches its input as the click the
       // label sends on.
@@ -2093,7 +2107,7 @@
       if (Date.now() - lastTabKeyTimestamp > TAB_FOCUS_CORRELATION_WINDOW) return;
       // A focus a pointer press or a click moves is that press's: the click
       // already captures the action.
-      if (pressInTask) return;
+      if (pressInTask || clickInTask) return;
       if (el === lastClickedEl && Date.now() - lastClickTime < CLICK_FOCUS_DEDUP_WINDOW) return;
       appendAction({
         type: 'focus',

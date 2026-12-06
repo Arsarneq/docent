@@ -321,11 +321,17 @@ pub enum WorkerMessage {
     /// channel, so it is processed after every keystroke and value change
     /// dispatched before it.
     EndTyping,
-    /// A wheel event was dispatched. The scroll it becomes is written with no
-    /// place in the order of the events, so a key held behind a dead key
+    /// A wheel event was dispatched: a key held behind a dead key
     /// ([`PendingBuffers::key_behind_dead_keys`]) is written now, ahead of
-    /// it. Sent to the typing worker only; with no key held it does nothing.
+    /// the scroll it becomes. Sent to the typing worker only; with no key
+    /// held it does nothing.
     WriteHeldKey,
+    /// A press of a key or of a mouse button was dispatched (see
+    /// [`ends_scroll`]): the scroll still settling was made before it, and is
+    /// written now, timed at the press (Unix milliseconds). Sent to the typing
+    /// worker, which every wheel event goes to, on its FIFO channel, so it is
+    /// processed after every wheel event dispatched before the press.
+    EndScroll(u64),
     /// Capture started, or a window came to the front: look at the control
     /// that holds the keyboard focus now, so the first key typed into it finds
     /// it known and the field's first value is read without waiting on its
@@ -835,6 +841,9 @@ pub struct WorkerPool {
     /// after another is told that it did not get every key
     /// ([`WorkerMessage::AccentsNotKnown`]).
     typing_worker_chosen_before: bool,
+    /// A wheel event was dispatched since the last press: the scroll it is
+    /// in can still be settling, and the next press ends it.
+    scroll_dispatched: bool,
     /// The workers that did not answer the most recent flush barrier, one bit
     /// per index. The typing and focus roles are not given to one of them while another
     /// worker is available; a respawn clears its index's bit.
@@ -923,6 +932,7 @@ impl WorkerPool {
             named_presses,
             typing_worker: AtomicUsize::new(NO_TYPING_WORKER),
             typing_worker_chosen_before: false,
+            scroll_dispatched: false,
             missed_last_barrier: AtomicU64::new(0),
             focus_worker: AtomicUsize::new(NO_FOCUS_WORKER),
             window_affinity: HashMap::new(),
@@ -981,6 +991,11 @@ impl WorkerPool {
         }
         if matches!(event.event_type, RawEventType::Scroll) {
             self.tell_typing_worker(WorkerMessage::WriteHeldKey);
+            self.scroll_dispatched = true;
+        }
+        if self.scroll_dispatched && ends_scroll(&event) {
+            self.tell_typing_worker(WorkerMessage::EndScroll(event.timestamp));
+            self.scroll_dispatched = false;
         }
         let comes_to_front = matches!(event.event_type, RawEventType::Foreground);
         let worker_index = self.select_worker(&event);
@@ -1070,6 +1085,11 @@ impl WorkerPool {
             // them — spread over several workers, each would hold keystrokes
             // the value change's worker never sees.
             RawEventType::Keyboard | RawEventType::ValueChange => self.typing_worker_index(),
+            // Scroll: every wheel event goes to the typing worker too, so one
+            // worker holds the scroll still settling, and a press ends it
+            // there ([`WorkerMessage::EndScroll`]) after every wheel event
+            // dispatched before the press.
+            RawEventType::Scroll => self.typing_worker_index(),
             // Focus: every focus event goes to one worker. A worker describes
             // the element focused when it gets to the event, which need not
             // be in the window the event named, and compares it with its last
@@ -2726,6 +2746,10 @@ pub fn worker_loop_with_timings<B: AccessibilityBackend>(
                 // In-memory buffer mutation only — no backend calls inside.
                 lock_buffers(&pending).write_key_behind_dead_keys(&action_sender);
             }
+            Ok(WorkerMessage::EndScroll(at)) => {
+                // In-memory buffer mutation only — no backend calls inside.
+                lock_buffers(&pending).write_scroll(u64::MAX, at, &action_sender);
+            }
             Ok(WorkerMessage::UnrecordedKey {
                 layout,
                 thread,
@@ -2790,6 +2814,9 @@ pub fn worker_loop_with_timings<B: AccessibilityBackend>(
                         }
                         WorkerMessage::WriteHeldKey => {
                             lock_buffers(&pending).write_key_behind_dead_keys(&action_sender);
+                        }
+                        WorkerMessage::EndScroll(at) => {
+                            lock_buffers(&pending).write_scroll(u64::MAX, at, &action_sender);
                         }
                         // No key follows a stop: nothing to look at.
                         WorkerMessage::LookAtFocus => {}
@@ -3819,12 +3846,6 @@ fn process_raw_event<B: AccessibilityBackend>(
     ) {
         lock_buffers(pending).write_key_behind_dead_keys(action_sender);
     }
-    // A scroll still settling was made before this press: the press ends it,
-    // and it is written ahead of the press's action, timed no later.
-    if ends_scroll(raw) {
-        lock_buffers(pending).write_scroll(u64::MAX, raw.timestamp, action_sender);
-    }
-
     match &raw.event_type {
         RawEventType::Click => {
             handle_click(
@@ -5920,6 +5941,7 @@ mod tests {
                     }
                     Ok(WorkerMessage::EndTyping)
                     | Ok(WorkerMessage::WriteHeldKey)
+                    | Ok(WorkerMessage::EndScroll(_))
                     | Ok(WorkerMessage::UnrecordedKey { .. } | WorkerMessage::AccentsNotKnown)
                     | Ok(WorkerMessage::LookAtFocus) => {}
                     Ok(WorkerMessage::Shutdown) | Err(_) => break,
@@ -6019,6 +6041,7 @@ mod tests {
                     }
                     Ok(WorkerMessage::EndTyping)
                     | Ok(WorkerMessage::WriteHeldKey)
+                    | Ok(WorkerMessage::EndScroll(_))
                     | Ok(WorkerMessage::UnrecordedKey { .. })
                     | Ok(WorkerMessage::LookAtFocus) => {}
                     Ok(WorkerMessage::Shutdown) | Err(_) => break,
