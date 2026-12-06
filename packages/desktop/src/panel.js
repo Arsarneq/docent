@@ -86,6 +86,7 @@ import {
   reorderSteps,
   getStepHistory,
   findRecording,
+  committedStepNumber,
 } from '../shared/lib/session.js';
 import { invoke } from './tauri-bridge.js';
 
@@ -297,12 +298,13 @@ async function persistState() {
   await saveSessionState(invoke, sessionState);
 }
 
-/** Write the session state, logging a save that fails. */
+/** Write the session state; a save that fails is logged and reported as "Save failed:". */
 async function saveState() {
   try {
     await persistState();
   } catch (err) {
     console.error('[Docent] Failed to save state:', err);
+    alert(`Save failed: ${err.message}`);
   }
 }
 
@@ -333,8 +335,8 @@ const syncStore = createSessionSyncStore(() => sessionState, persistState);
 /**
  * The same sync state written through `saveState()`, for the panel's own
  * changes to it outside a cycle (the policy toggles, the Auto-Sync and
- * connection-test outcomes, a resolution): a failed write is logged, as for
- * the panel's other session saves.
+ * connection-test outcomes, a resolution): a failed write is logged and
+ * reported, as for the panel's other session saves.
  *
  * @type {import('../shared/sync-types.js').SyncStore}
  */
@@ -653,6 +655,45 @@ function clearLiveActionList() {
 
 // ─── View management ─────────────────────────────────────────────────────────
 
+// The control focus goes to when a view is shown and focus would otherwise be
+// left on nothing or on a control in a view no longer shown (docent#987).
+const VIEW_FOCUS = {
+  projects: ['#btn-new-project'],
+  newProject: ['#new-project-name'],
+  project: ['#btn-new-recording'],
+  newRecording: ['#new-recording-name'],
+  recording: ['#narration-input', 'input[name="step-type"]:checked'],
+  history: ['#btn-history-back'],
+  stepDetail: ['#btn-step-detail-back'],
+  settings: ['#btn-settings-back'],
+};
+const FOCUSABLE = 'button, input, select, textarea, [tabindex="0"]';
+let shownViewKey = 'projects';
+
+function isShown(el) {
+  return !el.disabled && !el.closest('.hidden') && el.getClientRects().length > 0;
+}
+
+/**
+ * Leave focus on a control the person can see in the view `viewKey`: focus
+ * already on one stays; otherwise the view's own control takes it, or its first
+ * control. Only while the panel has the keyboard, so a switch the person did
+ * not make while working elsewhere moves nothing.
+ */
+function settleFocus(viewKey) {
+  const view = views[viewKey];
+  if (!view || !document.hasFocus()) return;
+  const active = document.activeElement;
+  if (active && active !== document.body && isShown(active)) return;
+  for (const selector of [...(VIEW_FOCUS[viewKey] ?? []), FOCUSABLE]) {
+    const target = [...view.querySelectorAll(selector)].find(isShown);
+    if (target) {
+      target.focus();
+      return;
+    }
+  }
+}
+
 function showView(viewKey) {
   Object.values(views).forEach((v) => v && v.classList.add('hidden'));
   views[viewKey].classList.remove('hidden');
@@ -665,6 +706,10 @@ function showView(viewKey) {
     discardRerecord();
   }
   updateBreadcrumb(viewKey);
+  // A redraw of the view already shown is not a switch: focus is left alone.
+  const switched = viewKey !== shownViewKey;
+  shownViewKey = viewKey;
+  if (switched) settleFocus(viewKey);
 }
 
 function updateBreadcrumb(viewKey) {
@@ -797,7 +842,11 @@ btnNewProjectCreate.addEventListener('click', async () => {
 });
 
 newProjectName.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') btnNewProjectCreate.click();
+  if (e.key !== 'Enter') return;
+  // The Enter is this field's alone: focus moves to the next view's control,
+  // and the same key must not press that control too (docent#987).
+  e.preventDefault();
+  btnNewProjectCreate.click();
 });
 
 // Import project
@@ -935,7 +984,11 @@ btnNewRecordingCreate.addEventListener('click', async () => {
 });
 
 newRecordingName.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') btnNewRecordingCreate.click();
+  if (e.key !== 'Enter') return;
+  // The Enter is this field's alone: focus moves to the next view's control,
+  // and the same key must not press that control too (docent#987).
+  e.preventDefault();
+  btnNewRecordingCreate.click();
 });
 
 function openRecording(recording_id) {
@@ -944,6 +997,9 @@ function openRecording(recording_id) {
   activeRecording = recording;
   activeSteps = resolveActiveSteps(recording);
   isRecording = false;
+  // Actions pending when a recording opens belong to no step of it: opening
+  // discards them, as creating a recording does.
+  adapter.clearPendingActions();
   enterRecordingView();
 }
 
@@ -1229,9 +1285,7 @@ async function commitStepSimple(logicalId) {
     }
 
     const actions = adapter.getPendingActions();
-    const nextStepNumber = logicalId
-      ? (activeSteps.find((s) => s.logical_id === logicalId)?.step_number ?? activeSteps.length + 1)
-      : activeSteps.length + 1;
+    const nextStepNumber = committedStepNumber(activeSteps, logicalId);
 
     const stepData = {
       step_type: stepType,
@@ -1256,6 +1310,7 @@ async function commitStepSimple(logicalId) {
 
     // The commit replaced the re-recorded step: the re-record is over.
     endRerecord();
+    focusNextStepStart(btnCommitStepSimple);
 
     if (wasRecording) {
       await startPlainCapture();
@@ -1293,6 +1348,22 @@ recordingModeRadios.forEach((radio) => {
   });
 });
 
+/**
+ * After a step commit from Done this step, put focus where the next step
+ * starts: the description box, or the step type in simple mode (docent#973).
+ * The commit disables the button that had focus, which left focus nowhere.
+ * Focus the person moved elsewhere while the commit ran stays where it is.
+ */
+function focusNextStepStart(commitButton) {
+  const active = document.activeElement;
+  if (active && active !== document.body && active !== commitButton) return;
+  if (recordingMode === 'simple') {
+    document.querySelector('input[name="step-type"]:checked')?.focus();
+  } else {
+    narrationInput.focus();
+  }
+}
+
 async function commitStep(inputEl, source, logicalId) {
   if (commitInProgress) return;
   commitInProgress = true;
@@ -1314,9 +1385,7 @@ async function commitStep(inputEl, source, logicalId) {
     }
 
     const actions = adapter.getPendingActions();
-    const nextStepNumber = logicalId
-      ? (activeSteps.find((s) => s.logical_id === logicalId)?.step_number ?? activeSteps.length + 1)
-      : activeSteps.length + 1;
+    const nextStepNumber = committedStepNumber(activeSteps, logicalId);
 
     const step = createStep({
       narration,
@@ -1341,6 +1410,7 @@ async function commitStep(inputEl, source, logicalId) {
 
     // The commit replaced the re-recorded step: the re-record is over.
     endRerecord();
+    focusNextStepStart(btnCommitStep);
 
     if (wasRecording) {
       await startPlainCapture();
@@ -1444,8 +1514,9 @@ function endRerecord() {
 }
 
 /**
- * Cancel a re-record without the Cancel button: end it and discard what it
- * captured, which belongs to the step it targeted. A no-op when none is active.
+ * End a re-record without committing it and discard what it captured, which
+ * belongs to the step it targeted: Cancel, the ways out of the recording view
+ * and entering a recording use it. A no-op when none is active.
  */
 function discardRerecord() {
   if (rerecordLogicalId === null) return;
@@ -1457,13 +1528,17 @@ function discardRerecord() {
 
 btnRerecordCancel.addEventListener('click', async () => {
   const wasRecordingBefore = previousRecordingView;
-  endRerecord();
-  clearLiveActionList();
-  adapter.clearPendingActions();
-  pendingCount = 0;
+  // A capture the cancel ends is stopped first and waited for (DCP-2: what its
+  // stop drains arrives apart from the stop's result), so the discard below
+  // also discards what the stop drains.
+  if (!wasRecordingBefore) {
+    if (isRecording) await stopWithCompleteness();
+    else await invoke('stop_capture');
+  }
+  discardRerecord();
+  settleFocus('recording');
 
   if (!wasRecordingBefore) {
-    await invoke('stop_capture');
     isRecording = false;
   } else {
     // The capture keeps running as the recording's own: it measures again.

@@ -34,7 +34,7 @@ The commit button stays disabled while the list is empty. In narration mode it a
 
 Closing the side panel does not stop capture: actions keep collecting while it is closed. The reopened panel starts at the projects list. Entering the recording again discards what collected in the meantime.
 
-Re-recording a step (the pencil icon) starts from an empty list. Canceling a re-record does not restore the previous list: actions captured during the re-record stay pending. Leaving the recording through the breadcrumb ends a re-record the way Cancel does.
+Re-recording a step (the pencil icon) starts from an empty list, and the step keeps its place in the list. Canceling a re-record discards the actions captured during it and does not restore the previous list. Leaving the recording through the breadcrumb ends a re-record the way Cancel does.
 
 ### Side panels in two windows
 
