@@ -42,7 +42,14 @@ From [`views.html`](../../../packages/shared/views/views.html) and
   focus in the name field, so a name can be typed at once. After Done this
   step, focus is in "What are you about to do?", or on the chosen step type in
   simple mode; focus the person moved elsewhere while the step was saved stays
-  there.
+  there. Every other switch to another view, and cancelling a re-record,
+  leaves focus on a control the person can see: one already focused stays,
+  otherwise the control the view starts from takes it (+ New in the projects
+  list, + New recording in a project, "What are you about to do?" or the step
+  type in a recording, Back in a step's actions, its history and Settings),
+  or else the view's first control. A redraw of the view already shown moves
+  no focus, and a switch made while the panel does not have the keyboard moves
+  none.
 - The four radio option groups (step type and expectation in the recording
   view; theme and recording mode in Settings) are native radio inputs
   grouped under `role="radiogroup"`, each group named by an `aria-label`.
