@@ -86,6 +86,7 @@ import {
   reorderSteps,
   getStepHistory,
   findRecording,
+  committedStepNumber,
 } from '../shared/lib/session.js';
 import { invoke } from './tauri-bridge.js';
 
@@ -949,6 +950,9 @@ function openRecording(recording_id) {
   activeRecording = recording;
   activeSteps = resolveActiveSteps(recording);
   isRecording = false;
+  // Actions pending when a recording opens belong to no step of it: opening
+  // discards them, as creating a recording does.
+  adapter.clearPendingActions();
   enterRecordingView();
 }
 
@@ -1234,9 +1238,7 @@ async function commitStepSimple(logicalId) {
     }
 
     const actions = adapter.getPendingActions();
-    const nextStepNumber = logicalId
-      ? (activeSteps.find((s) => s.logical_id === logicalId)?.step_number ?? activeSteps.length + 1)
-      : activeSteps.length + 1;
+    const nextStepNumber = committedStepNumber(activeSteps, logicalId);
 
     const stepData = {
       step_type: stepType,
@@ -1336,9 +1338,7 @@ async function commitStep(inputEl, source, logicalId) {
     }
 
     const actions = adapter.getPendingActions();
-    const nextStepNumber = logicalId
-      ? (activeSteps.find((s) => s.logical_id === logicalId)?.step_number ?? activeSteps.length + 1)
-      : activeSteps.length + 1;
+    const nextStepNumber = committedStepNumber(activeSteps, logicalId);
 
     const step = createStep({
       narration,
@@ -1467,8 +1467,9 @@ function endRerecord() {
 }
 
 /**
- * Cancel a re-record without the Cancel button: end it and discard what it
- * captured, which belongs to the step it targeted. A no-op when none is active.
+ * End a re-record without committing it and discard what it captured, which
+ * belongs to the step it targeted: Cancel, the ways out of the recording view
+ * and entering a recording use it. A no-op when none is active.
  */
 function discardRerecord() {
   if (rerecordLogicalId === null) return;
@@ -1480,13 +1481,16 @@ function discardRerecord() {
 
 btnRerecordCancel.addEventListener('click', async () => {
   const wasRecordingBefore = previousRecordingView;
-  endRerecord();
-  clearLiveActionList();
-  adapter.clearPendingActions();
-  pendingCount = 0;
+  // A capture the cancel ends is stopped first and waited for (DCP-2: what its
+  // stop drains arrives apart from the stop's result), so the discard below
+  // also discards what the stop drains.
+  if (!wasRecordingBefore) {
+    if (isRecording) await stopWithCompleteness();
+    else await invoke('stop_capture');
+  }
+  discardRerecord();
 
   if (!wasRecordingBefore) {
-    await invoke('stop_capture');
     isRecording = false;
   } else {
     // The capture keeps running as the recording's own: it measures again.

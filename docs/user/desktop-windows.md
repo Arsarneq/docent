@@ -34,6 +34,8 @@ The desktop app has the same workflow as the Chrome extension:
 4. Give context for each step and click **Done this step**.
 5. Export as `.docent.json` or dispatch directly to an endpoint.
 
+Pending actions follow the extension guide's [Pending actions](extension.md#pending-actions) table and its re-record rules, except that quitting the app discards them.
+
 Desktop capture uses the Windows UI Automation accessibility API for rich element descriptions. When an element lacks accessibility data, capture falls back to coordinates for that one action. A single recording can mix both modes. For the full capture rules, see [Desktop capture (Windows)](../architecture/application/desktop/windows/capture-principles.md).
 
 Steps are edited and reordered, and projects and recordings renamed, as in the extension guide's [Edit steps](extension.md#edit-steps), including with the keyboard alone.
