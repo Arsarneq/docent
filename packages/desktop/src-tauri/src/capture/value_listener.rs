@@ -109,8 +109,9 @@ struct Kept {
     /// For each key above `asked`, the newest event stamped with it: the
     /// value it carried, or `None` where it brought no password answer.
     by_key: BTreeMap<u64, Option<String>>,
-    /// The highest key asked for less one, or the key a value was taken for:
-    /// no event at or below it is kept.
+    /// The highest key asked for, less one: no event at or below it is kept.
+    /// An event of the key asked for that comes after it was asked for is
+    /// kept, as the value of a later change of that key.
     asked: u64,
 }
 
@@ -166,8 +167,9 @@ impl Slot {
     /// What `watch`, while it is the current watch, gives the key numbered
     /// `number`: a password answer, where an event of the watch answered a
     /// password field; otherwise the value of the newest event stamped
-    /// `number`. The events below `number` are let go of, and those at it too
-    /// where a value is given. A key numbered `0` is given no value.
+    /// `number`. The events below `number` are let go of, and the event
+    /// given; an event stamped `number` that comes later is kept, and given
+    /// at the next ask for `number`. A key numbered `0` is given no value.
     pub fn take(&self, watch: u64, number: u64) -> Option<CarriedValue> {
         let mut kept = self.lock();
         if !self.is_current(watch) {
@@ -188,7 +190,6 @@ impl Slot {
         kept.asked = kept.asked.max(number - 1);
         let value = kept.by_key.get(&number).cloned().flatten()?;
         kept.by_key.remove(&number);
-        kept.asked = number;
         Some(CarriedValue {
             watch,
             stamp: number,
