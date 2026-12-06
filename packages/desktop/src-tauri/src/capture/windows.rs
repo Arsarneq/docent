@@ -89,7 +89,7 @@ use super::waiting_accents::NoList;
 use super::worker_pool::{
     fallback_drain_and_seal, worker_loop_with_timings, AccessibilityBackend, ClickPress,
     ControlLook, ControlNature, DoubleClickBounds, DoubleClickTracker, PendingDirectory, RawEvent,
-    RawEventType, SelectionControl, WorkerPool, CLICK_COMPLETES_DOUBLE_CLICK,
+    RawEventType, SelectionControl, WindowAtInput, WorkerPool, CLICK_COMPLETES_DOUBLE_CLICK,
     CLICK_IS_MIDDLE_BUTTON, FLUSH_BARRIER_TIMEOUT,
 };
 use super::{
@@ -360,6 +360,55 @@ fn is_drag(down: POINT, up: POINT) -> bool {
     dx > DRAG_THRESHOLD_PX || dy > DRAG_THRESHOLD_PX
 }
 
+/// Where a left press went, as its release reads it.
+#[derive(Debug, Clone)]
+enum PressPlace {
+    /// A window the scope filters kept.
+    Kept(DragSource),
+    /// A window outside the scope, pressed at this point.
+    Outside(POINT),
+}
+
+/// Where a kept left press landed: the window, its process, and the window
+/// as it stood at the press. A drag from that press has its `drag_start` there.
+#[derive(Debug, Clone)]
+struct DragSource {
+    window: i64,
+    process_id: u32,
+    at_press: WindowAtInput,
+}
+
+/// The rectangle of the top-level window `root`; `None` where it could not
+/// be read or reads as empty (a window already destroyed). Sends the window no
+/// message, so it is safe on the hooks.
+fn top_level_rect(root: HWND) -> Option<super::WindowRect> {
+    use super::win32_bindings::{GetWindowRect, RECT};
+    let mut rect = RECT::default();
+    if !unsafe { GetWindowRect(root, &mut rect) }.as_bool() {
+        return None;
+    }
+    let width = rect.right - rect.left;
+    let height = rect.bottom - rect.top;
+    (width > 0 && height > 0).then_some(super::WindowRect {
+        x: rect.left,
+        y: rect.top,
+        width,
+        height,
+    })
+}
+
+/// The window of `window_handle` as it stands now: its top-level window and
+/// that window's rectangle. Read on the Input_Thread when an input comes, so
+/// an action says where it happened whatever the window does before a worker
+/// gets to it.
+fn input_window_at(window_handle: i64) -> WindowAtInput {
+    let root = input_root_of(window_handle);
+    WindowAtInput {
+        root,
+        rect: top_level_rect(HWND(root as *mut _)),
+    }
+}
+
 /// What a left-button release records (desktop capture principles, DCP-10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LeftRelease {
@@ -368,24 +417,34 @@ enum LeftRelease {
     /// The drag pair — a drag_start followed by a drop — whose source is
     /// described from the recorded press point.
     DragPair { source_coords: (i32, i32) },
+    /// A `drop` with no `drag_start`: the drag began on a press the scope
+    /// filters did not keep, so nothing of its source is recorded.
+    DropAlone,
+    /// Nothing: the press went to a window outside the captured scope and
+    /// the pointer stayed within the threshold, or no press was seen.
+    Nothing,
 }
 
-/// What the left button's release records, decided from the press point the
-/// button-down recorded (absent when no press was recorded for this release)
-/// and the release point: the drag pair once the movement passes the
-/// [`DRAG_THRESHOLD_PX`] threshold, and a click otherwise. The pair's source
-/// is the press point, which is where the gesture started.
+/// What the left button's release records, decided from the press the
+/// button-down left: `kept`, the point of a press the scope filters kept,
+/// `outside`, the point of one they did not keep (at most one of the two is
+/// there; neither where no press was seen since capture started), and the
+/// release point `up`. A kept press records the drag pair once the movement
+/// passes the [`DRAG_THRESHOLD_PX`] threshold, and a click otherwise; the
+/// pair's source is the press point, where the gesture started.
 ///
 /// Pure logic the release handler consumes, so the whole decision — not only
 /// its threshold — is unit-testable without synthesizing real mouse input.
 /// The other buttons reach no decision here: their arms record on button-down
 /// through [`down_dispatch_event_type`].
-fn classify_left_release(down: Option<POINT>, up: POINT) -> LeftRelease {
-    match down {
-        Some(down_pt) if is_drag(down_pt, up) => LeftRelease::DragPair {
+fn classify_left_release(kept: Option<POINT>, outside: Option<POINT>, up: POINT) -> LeftRelease {
+    match (kept, outside) {
+        (Some(down_pt), _) if is_drag(down_pt, up) => LeftRelease::DragPair {
             source_coords: (down_pt.x, down_pt.y),
         },
-        _ => LeftRelease::Click,
+        (Some(_), _) => LeftRelease::Click,
+        (None, Some(down_pt)) if is_drag(down_pt, up) => LeftRelease::DropAlone,
+        (None, _) => LeftRelease::Nothing,
     }
 }
 
@@ -488,6 +547,13 @@ thread_local! {
     /// The left press under way, for the double-click test at its release:
     /// set on WM_LBUTTONDOWN, read when the release classifies as a click.
     static INPUT_LEFT_PRESS: std::cell::Cell<Option<ClickPress>> = const { std::cell::Cell::new(None) };
+
+    /// Where the left press under way went, for its release: a window the
+    /// scope filters kept, with what a drag from it records as its start, or
+    /// a point outside the scope ([`classify_left_release`]). Set on every
+    /// WM_LBUTTONDOWN and taken at every left release.
+    static INPUT_LEFT_PRESS_PLACE: std::cell::RefCell<Option<PressPlace>> =
+        const { std::cell::RefCell::new(None) };
 
     /// Pairs left clicks into double-clicks (DCP-10).
     static INPUT_DOUBLE_CLICKS: std::cell::Cell<DoubleClickTracker> = const {
@@ -1527,6 +1593,8 @@ fn input_thread_main(
     INPUT_CONTEXTS.with(|c| *c.borrow_mut() = Default::default());
     CONTEXTS_INTRODUCED_AT.clear();
     INPUT_MOUSE_DOWN_POS.with(|p| p.set(None));
+    INPUT_LEFT_PRESS.with(|p| p.set(None));
+    INPUT_LEFT_PRESS_PLACE.with(|p| *p.borrow_mut() = None);
     INPUT_SELECTIONS_BEHIND_PRESS.with(|held| held.borrow_mut().forget());
     INPUT_OPENED_WINDOWS.with(|s| s.borrow_mut().clear());
     INPUT_PID_CACHE.with(|c| c.borrow_mut().clear());
@@ -1591,8 +1659,19 @@ fn focus_epoch_advance_by_person() {
 /// that introduces its window's context where the session has not introduced
 /// it (DCP-20, `ContextIntroductions`). Called from hook callbacks on the
 /// Input_Thread.
-fn input_dispatch_raw_event(event: RawEvent) {
-    let root = input_root_of(event.window_handle);
+///
+/// The event's window is read here, when the input came ([`WindowAtInput`]),
+/// unless its caller read it already (a drag start, at its press); the
+/// context introduced is that reading's top-level window, the one the action
+/// is then written in.
+fn input_dispatch_raw_event(mut event: RawEvent) {
+    if event.window_at_input.is_none() && event.window_handle != 0 {
+        event.window_at_input = Some(input_window_at(event.window_handle));
+    }
+    let root = event
+        .window_at_input
+        .as_ref()
+        .map_or(0, |window| window.root);
     let foreground_root = input_root_of(unsafe { GetForegroundWindow() }.0 as i64);
     INPUT_CONTEXTS.with(|c| {
         super::worker_pool::dispatch_introducing(
@@ -1604,13 +1683,17 @@ fn input_dispatch_raw_event(event: RawEvent) {
             |action| {
                 let mut process_id: u32 = 0;
                 unsafe { GetWindowThreadProcessId(HWND(root as *mut _), Some(&mut process_id)) };
-                super::worker_pool::switch_before_event(
+                let mut switch = super::worker_pool::switch_before_event(
                     action,
                     root,
                     foreground_root,
                     process_id,
                     input_window_title(HWND(root as *mut _)),
-                )
+                );
+                // The switch is into the action's own top-level window, as
+                // the action read it.
+                switch.window_at_input = action.window_at_input.clone();
+                switch
             },
             input_send_raw_event,
         )
@@ -2177,6 +2260,7 @@ unsafe fn input_win_event_handle(
                 focus_epoch: 0,
                 held: Vec::new(),
                 window_title: input_window_title(hwnd),
+                window_at_input: None,
             });
         }
 
@@ -2224,6 +2308,7 @@ unsafe fn input_win_event_handle(
                 focus_epoch: 0,
                 held: Vec::new(),
                 window_title: None,
+                window_at_input: None,
             });
             // Track this window so we only emit context_close for it.
             INPUT_OPENED_WINDOWS.with(|s| s.borrow_mut().insert(window_handle));
@@ -2293,6 +2378,7 @@ unsafe fn input_win_event_handle(
                         focus_epoch: 0,
                         held: Vec::new(),
                         window_title: None,
+                        window_at_input: None,
                     });
                 }
             }
@@ -2347,6 +2433,7 @@ unsafe fn input_win_event_handle(
                 focus_epoch: 0,
                 held: Vec::new(),
                 window_title: None,
+                window_at_input: None,
             });
         }
 
@@ -2407,6 +2494,7 @@ unsafe fn input_win_event_handle(
                 focus_epoch: 0,
                 held: Vec::new(),
                 window_title: None,
+                window_at_input: None,
             });
         }
 
@@ -2489,6 +2577,7 @@ unsafe fn input_win_event_handle(
                 focus_epoch: 0,
                 held: Vec::new(),
                 window_title: None,
+                window_at_input: None,
             };
             // A selection made while the button is down follows the click or
             // drag pair the release dispatches (DCP-7): it waits for it.
@@ -2583,6 +2672,7 @@ unsafe fn input_press_switch(point_hwnd: HWND, fg_hwnd: HWND, timestamp: u64) {
         focus_epoch: 0,
         held: Vec::new(),
         window_title: input_window_title(clicked_root),
+        window_at_input: None,
     });
 }
 
@@ -2681,6 +2771,13 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                             window: window_handle,
                         }))
                     });
+                    INPUT_LEFT_PRESS_PLACE.with(|p| {
+                        *p.borrow_mut() = Some(PressPlace::Kept(DragSource {
+                            window: window_handle,
+                            process_id: pid,
+                            at_press: input_window_at(window_handle),
+                        }))
+                    });
                     // What is held when a drag starts from here is read at
                     // the first move past the threshold.
                     INPUT_DRAG_START_KEYS.with(|k| k.borrow_mut().on_press());
@@ -2695,8 +2792,14 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                     // A release is input too: selections completed at the end
                     // of a long drag correlate with the release, not the press.
                     note_input(timestamp, window_handle);
+                    let (drag_source, outside) =
+                        match INPUT_LEFT_PRESS_PLACE.with(|p| p.borrow_mut().take()) {
+                            Some(PressPlace::Kept(source)) => (Some(source), None),
+                            Some(PressPlace::Outside(point)) => (None, Some(point)),
+                            None => (None, None),
+                        };
                     let classified =
-                        classify_left_release(INPUT_MOUSE_DOWN_POS.with(|p| p.get()), pt);
+                        classify_left_release(INPUT_MOUSE_DOWN_POS.with(|p| p.get()), outside, pt);
                     // The press this release ends, taken whatever the release
                     // records, so no later release reads it.
                     let left_press = INPUT_LEFT_PRESS.with(|p| p.take());
@@ -2707,17 +2810,27 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                         // Drag detected: dispatch DragStart + Drop pair. The
                         // drag start states what was held when the pointer
                         // first passed the threshold, the drop what is held
-                        // now.
+                        // now. The drag start is in the window pressed in, as
+                        // it stood at the press; the drop in the window
+                        // released in.
                         let ((down_modifiers, down_ctrl_alt), down_held) = INPUT_DRAG_START_KEYS
                             .with(|k| k.borrow_mut().at_release(|| input_keys_held()));
+                        // A kept press always notes its place; were it missing,
+                        // the release's own window would stand in, as before.
+                        let (source_window, source_pid, source_at) = match drag_source {
+                            Some(source) => {
+                                (source.window, source.process_id, Some(source.at_press))
+                            }
+                            None => (window_handle, pid, None),
+                        };
                         input_dispatch_raw_event(RawEvent {
                             event_type: RawEventType::DragStart { source_coords },
                             sequence_id: 0,
                             timestamp,
                             screen_x: source_coords.0,
                             screen_y: source_coords.1,
-                            window_handle,
-                            process_id: pid,
+                            window_handle: source_window,
+                            process_id: source_pid,
                             key_code: 0,
                             modifiers: down_modifiers,
                             ctrl_alt_read: Some(down_ctrl_alt),
@@ -2731,31 +2844,18 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                             focus_epoch: 0,
                             held: down_held,
                             window_title: None,
+                            window_at_input: source_at,
                         });
-
-                        let (modifiers, ctrl_alt_read) = input_modifiers_foreground();
-                        input_dispatch_raw_event(RawEvent {
-                            event_type: RawEventType::Drop { source_coords },
-                            sequence_id: 0,
-                            timestamp,
-                            screen_x: pt.x,
-                            screen_y: pt.y,
-                            window_handle,
-                            process_id: pid,
-                            key_code: 0,
-                            modifiers,
-                            ctrl_alt_read: Some(ctrl_alt_read),
-                            scroll_delta: 0.0,
-                            callback_params: [0, 0, 0, 0],
-                            key_value: 0,
-                            keyboard_layout: 0,
-                            keyboard_thread: 0,
-                            caps_lock: false,
-                            pre_captured_element: None,
-                            focus_epoch: 0,
-                            held: Vec::new(),
-                            window_title: None,
-                        });
+                        input_dispatch_drop(timestamp, pt, window_handle, pid, Some(source_coords));
+                    } else if classified == LeftRelease::DropAlone {
+                        // A drag begun on a press outside the scope: its drop
+                        // is the person's action, its start is not recorded.
+                        double_click_break_pair();
+                        input_dispatch_drop(timestamp, pt, window_handle, pid, None);
+                    } else if classified == LeftRelease::Nothing {
+                        // The press went to no captured window, or came before
+                        // capture started: no click was made here.
+                        double_click_break_pair();
                     } else {
                         // Click detected — pre-capture the element while
                         // the window is still alive, within the budget.
@@ -2792,6 +2892,7 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                             focus_epoch: 0,
                             held: Vec::new(),
                             window_title: None,
+                            window_at_input: None,
                         });
                         INPUT_LAST_CLICK_TIMESTAMP.with(|t| t.set(timestamp));
                         hook_diagnostics::left_click_dispatched();
@@ -2833,6 +2934,7 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                         focus_epoch: 0,
                         held: Vec::new(),
                         window_title: None,
+                        window_at_input: None,
                     });
                 }
                 WM_MOUSEHWHEEL => {
@@ -2859,6 +2961,7 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                         focus_epoch: 0,
                         held: Vec::new(),
                         window_title: None,
+                        window_at_input: None,
                     });
                 }
                 // The middle and right buttons record on the press itself, each
@@ -2896,20 +2999,64 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                             focus_epoch: 0,
                             held: Vec::new(),
                             window_title: None,
+                            window_at_input: None,
                         });
                     }
                 }
                 _ => {}
             }
+        } else if msg == WM_LBUTTONDOWN as u32 {
+            // A press outside the scope: its point decides what a release in
+            // the scope records (a drop alone after a drag, else nothing).
+            INPUT_MOUSE_DOWN_POS.with(|p| p.set(None));
+            INPUT_LEFT_PRESS.with(|p| p.set(None));
+            INPUT_LEFT_PRESS_PLACE.with(|p| *p.borrow_mut() = Some(PressPlace::Outside(pt)));
         } else if msg == WM_LBUTTONUP as u32 {
             // Excluded PID — clear drag state, and pair no double-click across
             // the excluded window. The press's selections follow no click.
             INPUT_MOUSE_DOWN_POS.with(|p| p.set(None));
+            INPUT_LEFT_PRESS_PLACE.with(|p| *p.borrow_mut() = None);
             INPUT_SELECTIONS_BEHIND_PRESS.with(|held| held.borrow_mut().forget());
             INPUT_LEFT_PRESS.with(|p| p.set(None));
             double_click_break_pair();
         }
     }
+}
+
+/// Dispatch the `drop` a left release at `pt` records, in the window released
+/// in; `source_coords` is the press point of its drag where the drag pair
+/// records one, `None` for a drop whose drag began outside the scope.
+unsafe fn input_dispatch_drop(
+    timestamp: u64,
+    pt: POINT,
+    window_handle: i64,
+    pid: u32,
+    source_coords: Option<(i32, i32)>,
+) {
+    let (modifiers, ctrl_alt_read) = input_modifiers_foreground();
+    input_dispatch_raw_event(RawEvent {
+        event_type: RawEventType::Drop { source_coords },
+        sequence_id: 0,
+        timestamp,
+        screen_x: pt.x,
+        screen_y: pt.y,
+        window_handle,
+        process_id: pid,
+        key_code: 0,
+        modifiers,
+        ctrl_alt_read: Some(ctrl_alt_read),
+        scroll_delta: 0.0,
+        callback_params: [0, 0, 0, 0],
+        key_value: 0,
+        keyboard_layout: 0,
+        keyboard_thread: 0,
+        caps_lock: false,
+        pre_captured_element: None,
+        focus_epoch: 0,
+        held: Vec::new(),
+        window_title: None,
+        window_at_input: None,
+    });
 }
 
 /// The modifiers held and the keys that are down now, as a pointer action
@@ -3130,6 +3277,7 @@ unsafe extern "system" fn input_keyboard_ll_proc(
                     focus_epoch: 0,
                     held: Vec::new(),
                     window_title: None,
+                    window_at_input: None,
                 });
             } else {
                 // A key the recording keeps nothing of: it still goes into
@@ -5175,30 +5323,7 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
     }
 
     fn window_rect(&self, window_handle: i64) -> Option<super::WindowRect> {
-        use super::win32_bindings::{GetWindowRect, RECT};
-
-        let hwnd = HWND(window_handle as *mut _);
-        let root = unsafe { GetAncestor(hwnd, GA_ROOT as u32) };
-        let target = if root.0.is_null() { hwnd } else { root };
-
-        let mut rect = RECT::default();
-        let ok = unsafe { GetWindowRect(target, &mut rect) };
-        if ok.as_bool() {
-            let width = rect.right - rect.left;
-            let height = rect.bottom - rect.top;
-            // Return None for zero-size rects (window already destroyed or invalid)
-            if width <= 0 || height <= 0 {
-                return None;
-            }
-            Some(super::WindowRect {
-                x: rect.left,
-                y: rect.top,
-                width,
-                height,
-            })
-        } else {
-            None
-        }
+        top_level_rect(HWND(input_root_of(window_handle) as *mut _))
     }
 
     fn selected_item_name(&self, _window_handle: i64) -> Option<(ElementDescription, String)> {
@@ -5463,6 +5588,74 @@ mod tests {
             "failed to destroy the window"
         );
         assert_eq!(super::input_window_title(hwnd), None);
+    }
+
+    /// What the Input_Thread reads of an event's window at the input
+    /// (`input_window_at`): the top-level window and its rectangle while the
+    /// window is there, and no rectangle once it is gone. And what the read
+    /// costs the hooks, which make it for every event they dispatch: under
+    /// 50 microseconds a read on average, measured over 2000 reads (printed
+    /// with `--nocapture`).
+    #[test]
+    fn the_window_read_at_the_input_is_cheap_and_has_no_rect_once_the_window_is_gone() {
+        use crate::capture::win32_bindings::{CreateWindowExW, DestroyWindow};
+        let hwnd = unsafe {
+            CreateWindowExW(
+                0,
+                windows_core::w!("STATIC"),
+                windows_core::w!("Docent window read"),
+                // A pop-up: an overlapped window is held to the system's
+                // smallest width for a title bar, so its rectangle is not the
+                // one asked for.
+                0x8000_0000,
+                30,
+                40,
+                120,
+                90,
+                None,
+                None,
+                None,
+                Some(std::ptr::null()),
+            )
+        };
+        assert!(!hwnd.0.is_null(), "failed to create a window");
+        let read = super::input_window_at(hwnd.0 as i64);
+        assert_eq!(read.root, hwnd.0 as i64);
+        assert_eq!(
+            read.rect,
+            Some(crate::capture::WindowRect {
+                x: 30,
+                y: 40,
+                width: 120,
+                height: 90,
+            })
+        );
+
+        const READS: u32 = 2000;
+        let started = std::time::Instant::now();
+        let mut slowest = std::time::Duration::ZERO;
+        for _ in 0..READS {
+            let one = std::time::Instant::now();
+            std::hint::black_box(super::input_window_at(std::hint::black_box(hwnd.0 as i64)));
+            slowest = slowest.max(one.elapsed());
+        }
+        let mean = started.elapsed() / READS;
+        println!("window read at the input: mean {mean:?}, slowest {slowest:?} over {READS} reads");
+        assert!(
+            mean < std::time::Duration::from_micros(50),
+            "the window read costs the hooks {mean:?} a read on average"
+        );
+
+        assert!(
+            unsafe { DestroyWindow(hwnd) }.as_bool(),
+            "failed to destroy the window"
+        );
+        let gone = super::input_window_at(hwnd.0 as i64);
+        assert_eq!(
+            gone.root, hwnd.0 as i64,
+            "a window that is gone is its own root"
+        );
+        assert_eq!(gone.rect, None);
     }
 
     // -- a punctuation key's layout character (docent#691) --------------------
@@ -6795,7 +6988,7 @@ mod tests {
         // The pair is emitted at the release, and its source describes the
         // press point — not the release point the gesture ended at.
         assert_eq!(
-            classify_left_release(Some(at(100, 100)), at(400, 250)),
+            classify_left_release(Some(at(100, 100)), None, at(400, 250)),
             LeftRelease::DragPair {
                 source_coords: (100, 100)
             }
@@ -6806,19 +6999,42 @@ mod tests {
     fn a_release_within_the_threshold_is_a_click() {
         // The same press-move-release, moved a distance the threshold covers.
         assert_eq!(
-            classify_left_release(Some(at(100, 100)), at(103, 104)),
+            classify_left_release(Some(at(100, 100)), None, at(103, 104)),
             LeftRelease::Click
         );
     }
 
+    // A drag from outside the captured scope dropped into it was written as
+    // a click at the release, and no drag at all (DCP-10, DCP-13).
+
     #[test]
-    fn a_release_with_no_recorded_press_is_a_click() {
-        // A release whose press was never recorded — the press landed while
-        // capture was off, or an excluded window's release cleared it — has no
-        // gesture to source a drag from, so it records the click at the release.
+    fn regression_noissue_a_drag_begun_outside_the_scope_records_its_drop_alone() {
+        // The press went to a window the scope filters dropped (a file
+        // dragged from Explorer into the target): the drop is the person's
+        // action, the drag start is outside the recording.
         assert_eq!(
-            classify_left_release(None, at(400, 250)),
-            LeftRelease::Click
+            classify_left_release(None, Some(at(100, 100)), at(400, 250)),
+            LeftRelease::DropAlone
+        );
+    }
+
+    #[test]
+    fn regression_noissue_a_press_outside_the_scope_released_in_place_records_nothing() {
+        // No drag, and the press went to a window outside the scope: no
+        // click was made in the recorded window.
+        assert_eq!(
+            classify_left_release(None, Some(at(100, 100)), at(103, 104)),
+            LeftRelease::Nothing
+        );
+    }
+
+    #[test]
+    fn regression_noissue_a_release_with_no_press_seen_records_nothing() {
+        // The press came before capture started, so its point is not known:
+        // the release cannot be told a click from a drop (DCP-13).
+        assert_eq!(
+            classify_left_release(None, None, at(400, 250)),
+            LeftRelease::Nothing
         );
     }
 
@@ -7714,6 +7930,7 @@ mod file_dialog_read_tests {
             focus_epoch: 0,
             held: Vec::new(),
             window_title: None,
+            window_at_input: None,
         }
     }
 
