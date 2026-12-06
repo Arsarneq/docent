@@ -43,6 +43,7 @@ import {
   deleteStep,
   reorderSteps,
   resolveActiveSteps,
+  committedStepNumber,
 } from '../shared/lib/session.js';
 import { uuidv7 } from '../shared/lib/uuid-v7.js';
 import { redactSensitive, repeatsMaskedEntry } from '../lib/redaction-logic.js';
@@ -1874,7 +1875,7 @@ async function handle(msg) {
           actions = existing ? [...existing.actions] : [];
         }
 
-        const stepNumber = msg.step_number ?? activeSteps.length + 1;
+        const stepNumber = msg.step_number ?? committedStepNumber(activeSteps, msg.logical_id);
 
         const step = createStep({
           narration: msg.narration,

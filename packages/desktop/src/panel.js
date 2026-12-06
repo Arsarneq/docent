@@ -86,6 +86,7 @@ import {
   reorderSteps,
   getStepHistory,
   findRecording,
+  committedStepNumber,
 } from '../shared/lib/session.js';
 import { invoke } from './tauri-bridge.js';
 
@@ -297,12 +298,13 @@ async function persistState() {
   await saveSessionState(invoke, sessionState);
 }
 
-/** Write the session state, logging a save that fails. */
+/** Write the session state; a save that fails is logged and reported as "Save failed:". */
 async function saveState() {
   try {
     await persistState();
   } catch (err) {
     console.error('[Docent] Failed to save state:', err);
+    alert(`Save failed: ${err.message}`);
   }
 }
 
@@ -333,8 +335,8 @@ const syncStore = createSessionSyncStore(() => sessionState, persistState);
 /**
  * The same sync state written through `saveState()`, for the panel's own
  * changes to it outside a cycle (the policy toggles, the Auto-Sync and
- * connection-test outcomes, a resolution): a failed write is logged, as for
- * the panel's other session saves.
+ * connection-test outcomes, a resolution): a failed write is logged and
+ * reported, as for the panel's other session saves.
  *
  * @type {import('../shared/sync-types.js').SyncStore}
  */
@@ -995,6 +997,9 @@ function openRecording(recording_id) {
   activeRecording = recording;
   activeSteps = resolveActiveSteps(recording);
   isRecording = false;
+  // Actions pending when a recording opens belong to no step of it: opening
+  // discards them, as creating a recording does.
+  adapter.clearPendingActions();
   enterRecordingView();
 }
 
@@ -1280,9 +1285,7 @@ async function commitStepSimple(logicalId) {
     }
 
     const actions = adapter.getPendingActions();
-    const nextStepNumber = logicalId
-      ? (activeSteps.find((s) => s.logical_id === logicalId)?.step_number ?? activeSteps.length + 1)
-      : activeSteps.length + 1;
+    const nextStepNumber = committedStepNumber(activeSteps, logicalId);
 
     const stepData = {
       step_type: stepType,
@@ -1382,9 +1385,7 @@ async function commitStep(inputEl, source, logicalId) {
     }
 
     const actions = adapter.getPendingActions();
-    const nextStepNumber = logicalId
-      ? (activeSteps.find((s) => s.logical_id === logicalId)?.step_number ?? activeSteps.length + 1)
-      : activeSteps.length + 1;
+    const nextStepNumber = committedStepNumber(activeSteps, logicalId);
 
     const step = createStep({
       narration,
@@ -1513,8 +1514,9 @@ function endRerecord() {
 }
 
 /**
- * Cancel a re-record without the Cancel button: end it and discard what it
- * captured, which belongs to the step it targeted. A no-op when none is active.
+ * End a re-record without committing it and discard what it captured, which
+ * belongs to the step it targeted: Cancel, the ways out of the recording view
+ * and entering a recording use it. A no-op when none is active.
  */
 function discardRerecord() {
   if (rerecordLogicalId === null) return;
@@ -1526,14 +1528,17 @@ function discardRerecord() {
 
 btnRerecordCancel.addEventListener('click', async () => {
   const wasRecordingBefore = previousRecordingView;
-  endRerecord();
+  // A capture the cancel ends is stopped first and waited for (DCP-2: what its
+  // stop drains arrives apart from the stop's result), so the discard below
+  // also discards what the stop drains.
+  if (!wasRecordingBefore) {
+    if (isRecording) await stopWithCompleteness();
+    else await invoke('stop_capture');
+  }
+  discardRerecord();
   settleFocus('recording');
-  clearLiveActionList();
-  adapter.clearPendingActions();
-  pendingCount = 0;
 
   if (!wasRecordingBefore) {
-    await invoke('stop_capture');
     isRecording = false;
   } else {
     // The capture keeps running as the recording's own: it measures again.

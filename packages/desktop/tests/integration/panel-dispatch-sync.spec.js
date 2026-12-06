@@ -497,6 +497,23 @@ test.describe('Desktop Panel — A session save that fails', () => {
     expect((await savedSettings(page)).endpointUrl ?? null).toBeNull();
   });
 
+  // Regression: #976 — a panel change the app could not save was shown as
+  // done, with no message, and was gone when the app was opened again.
+  // https://github.com/Arsarneq/docent/issues/976
+  test('regression_976_a_change_that_could_not_be_saved_is_reported', async ({ page }) => {
+    await openPanel(page, server);
+    await failEverySave(page);
+    const messages = [];
+    page.on('dialog', (dialog) => {
+      messages.push(dialog.message());
+      dialog.accept();
+    });
+
+    await createProject(page, 'Kept?');
+
+    await expect.poll(() => messages).toEqual([`Save failed: ${SAVE_FAILURE}`]);
+  });
+
   test('regression_noissue_a_sync_whose_state_save_fails_stops_and_pushes_nothing', async ({
     page,
   }) => {
