@@ -11369,6 +11369,83 @@ fn keys_a_dropped_value_change_leaves_come_out_when_the_typing_ends() {
     );
 }
 
+// A `type` pending at a value change that is no `type` stays the field's one
+// `type`: a value taken later in the same typing is its value (DCP-16,
+// DCP-18).
+
+/// `a` typed into the field's control and its value read in time, so its
+/// `type` is pending; then `b`, whose value change finds the control
+/// answering nothing; then what `then` sends. The reads answer in the order
+/// the script gives them: "a" in time, nothing, then `rest`.
+fn type_a_then_b_with_a_dropped_change(
+    rest: &[Option<(&'static str, u64)>],
+    carried: &[Carried],
+    then: impl FnOnce(&WorkerTestHarness, u64),
+) -> Vec<ActionEvent> {
+    let mut reads = vec![Some(("a", 1)), None];
+    reads.extend_from_slice(rest);
+    let (backend, _scene, _queries, controls) =
+        MovingFocusBackend::with_controls(save_button_focused(), field_with_answers(&reads));
+    controls.lock().unwrap().carried.extend_from_slice(carried);
+    let harness = WorkerTestHarness::new(backend);
+    let t = now_ms();
+    harness.send_event(numbered_in_field(packet_key(1, t, u16::from(b'a')), 1));
+    harness.send_event(control_value_change(2, t + 1, FIELD)); // in time
+    harness.send_event(numbered_in_field(packet_key(3, t + 2, u16::from(b'b')), 2));
+    harness.send_event(control_value_change(4, t + 3, FIELD)); // answers nothing
+    then(&harness, t + 4);
+    harness.shutdown()
+}
+
+/// `c` and its value change, sent at `t`.
+fn then_c_and_its_value_change(harness: &WorkerTestHarness, t: u64) {
+    harness.send_event(numbered_in_field(packet_key(5, t, u16::from(b'c')), 3));
+    harness.send_event(control_value_change(6, t + 1, FIELD));
+}
+
+/// The value of `c`, read in time, is the value of the `type` pending since
+/// `a`: the typing is one `type`, and no key of it is written beside it.
+#[test]
+fn a_type_pending_at_a_dropped_value_change_takes_a_later_value_read_in_time() {
+    let events =
+        type_a_then_b_with_a_dropped_change(&[Some(("abc", 3))], &[], then_c_and_its_value_change);
+    assert_eq!(
+        typed_actions_of(&events),
+        on_field(&["type abc"]),
+        "got {events:?}"
+    );
+}
+
+/// The same with the value of `c` carried by the field's own event.
+#[test]
+fn a_type_pending_at_a_dropped_value_change_takes_a_later_carried_value() {
+    let events = type_a_then_b_with_a_dropped_change(
+        &[],
+        &[(FIELD_ID, 3, Ev::Text("abc"))],
+        then_c_and_its_value_change,
+    );
+    assert_eq!(
+        typed_actions_of(&events),
+        on_field(&["type abc"]),
+        "got {events:?}"
+    );
+}
+
+/// With no later value taken, the pending `type` and then the key come out
+/// when the typing ends, in the order typed, ahead of the Enter that ended
+/// it.
+#[test]
+fn a_type_pending_at_a_dropped_value_change_comes_out_ahead_of_its_keys_when_the_typing_ends() {
+    let events = type_a_then_b_with_a_dropped_change(&[], &[], |harness, t| {
+        harness.send_event(numbered_in_field(layout_key(5, t, 0x0D), 3)); // Enter
+    });
+    assert_eq!(
+        typed_actions_of(&events),
+        on_field(&["type a", "key b", "key Enter"]),
+        "got {events:?}"
+    );
+}
+
 // The value change of a key takes the value an event carried for that key
 // also where the worker gets to it after later keys carried values of their
 // own (DCP-18).
