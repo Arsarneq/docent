@@ -42,6 +42,9 @@ use super::uia_core_api::{
     UIA_SelectionPatternId, UIA_SizeOfSetPropertyId, UIA_ToolBarControlTypeId,
     UIA_ValueIsReadOnlyPropertyId, UIA_ValueValuePropertyId,
 };
+use super::value_listener::{
+    carried_of, CarriedValue, PasswordAnswer, Registrar, Slot, ValueListener,
+};
 use super::variant::Variant;
 use super::win32_bindings::{
     CUIAutomation, CallNextHookEx, CloseHandle, CoCreateInstance, CoInitializeEx, CoUninitialize,
@@ -69,8 +72,12 @@ use super::win32_bindings::{
     WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_QUIT, WM_RBUTTONDOWN,
     WM_SYSKEYDOWN, WM_USER, WPARAM, WS_CHILD,
 };
+use super::win32_bindings::{
+    IAgileObject, IUIAutomationCacheRequest, IUIAutomationPropertyChangedEventHandler,
+    IUIAutomationPropertyChangedEventHandler_Impl, TreeScope_Element, VARIANT,
+};
 use super::win32_bindings::{RtlGetVersion, ToUnicodeEx, OSVERSIONINFOW};
-use windows_core::{Error, Interface, BOOL, BSTR, PWSTR};
+use windows_core::{implement, Error, Interface, BOOL, BSTR, PWSTR};
 
 use super::element_mapping::{
     map_element, truncate_text, LocatorMeasurements, MeasuredIndex, MeasuredPair,
@@ -899,6 +906,7 @@ impl WindowsCapture {
     /// warning rather than allowed to hang `start()`'s error path.
     fn abort_failed_start(&mut self) {
         self.active.store(false, Ordering::SeqCst);
+        stop_value_listener();
         self.input_thread_id = None;
 
         if let Some(handle) = self.input_thread.take() {
@@ -1067,6 +1075,8 @@ impl CaptureLayer for WindowsCapture {
 
         self.active.store(true, Ordering::SeqCst);
         hook_diagnostics::reset();
+        // A listener that does not start leaves every field's value read.
+        start_value_listener();
         self.timings = Timings::from_environment();
         if let Some(sink) = &self.timings_sink {
             self.timings = Timings::sending_to(self.timings.is_on(), sink.clone());
@@ -1310,6 +1320,10 @@ impl CaptureLayer for WindowsCapture {
         if let Some(mut pool) = self.worker_pool.take() {
             pool.shutdown();
         }
+
+        // No worker takes a carried value any more; the listener lets go of
+        // its watch on its own thread, and nothing waits on it.
+        stop_value_listener();
 
         self.flush_requests = None;
         self.pending_directory = None;
@@ -1638,6 +1652,239 @@ static CONTEXTS_INTRODUCED_AT: super::worker_pool::ContextsIntroducedAt =
 /// (`AccessibilityBackend::keys_dispatched`, docent#761). Process-wide, so the
 /// workers read it directly.
 static KEYS_DISPATCHED: super::worker_pool::KeyNumbers = super::worker_pool::KeyNumbers::new();
+
+/// The capture session's value listener (desktop capture DCP-1, DCP-18), shared
+/// by the workers; `None` while no capture runs, or where it could not start,
+/// and then every field's value is read.
+static VALUE_LISTENER: Mutex<Option<ValueListener<WatchTarget>>> = Mutex::new(None);
+
+/// The value listener, for a call that returns at once.
+fn with_value_listener<T>(ask: impl FnOnce(&ValueListener<WatchTarget>) -> T) -> Option<T> {
+    let listener = VALUE_LISTENER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    listener.as_ref().map(ask)
+}
+
+/// Start the session's value listener, in place of any left from before.
+fn start_value_listener() {
+    let started = ValueListener::start("docent-value-listener", UiaRegistrar::build);
+    let old = std::mem::replace(
+        &mut *VALUE_LISTENER
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+        started,
+    );
+    if let Some(old) = old {
+        old.stop();
+    }
+}
+
+/// Stop the session's value listener; nothing waits on its thread.
+fn stop_value_listener() {
+    let old = VALUE_LISTENER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
+    if let Some(old) = old {
+        old.stop();
+    }
+}
+
+/// The field a watch is on, as the listener's thread finds it.
+enum WatchTarget {
+    /// A control, by its window handle: the listener finds its element itself.
+    Control(i64),
+    /// An element a worker described.
+    Element(AgileElement),
+}
+
+/// A UI Automation element that says it can be used from any thread: it
+/// answers the `IAgileObject` query. Only such an element is handed to the
+/// listener's thread; a field whose element does not is not watched, and its
+/// value is read.
+struct AgileElement(IUIAutomationElement);
+
+// SAFETY: built only by `AgileElement::of`, for an element that answered the
+// `IAgileObject` query, which COM defines as an object that may be used from
+// any thread of the process.
+unsafe impl Send for AgileElement {}
+
+impl AgileElement {
+    fn of(element: &IUIAutomationElement) -> Option<Self> {
+        element.cast::<IAgileObject>().ok()?;
+        Some(Self(element.clone()))
+    }
+}
+
+/// Whether a call's answer is a success, in either form a binding gives it.
+trait Succeeded {
+    fn succeeded(self) -> bool;
+}
+
+impl Succeeded for windows_core::HRESULT {
+    fn succeeded(self) -> bool {
+        self.is_ok()
+    }
+}
+
+impl Succeeded for windows_core::Result<()> {
+    fn succeeded(self) -> bool {
+        self.is_ok()
+    }
+}
+
+/// The listener's side of UI Automation, on the listener's own thread: its
+/// own apartment and client, a cache request that brings each event's
+/// password answer with it, and the one registration it holds.
+struct UiaRegistrar {
+    uia: IUIAutomation,
+    cache: IUIAutomationCacheRequest,
+    watched: Option<(
+        IUIAutomationElement,
+        IUIAutomationPropertyChangedEventHandler,
+    )>,
+    // Dropped last: the interfaces above are released before COM ends.
+    _apartment: ComApartment,
+}
+
+impl UiaRegistrar {
+    /// Built on the listener's thread. `None` where COM, the client or the
+    /// cache request could not be had: then nothing is watched.
+    fn build() -> Option<Self> {
+        unsafe {
+            let apartment = CoInitializeEx(None, COINIT_MULTITHREADED as u32)
+                .ok()
+                .ok()
+                .map(|()| ComApartment)?;
+            let uia: IUIAutomation =
+                CoCreateInstance(&CUIAutomation, None, CLSCTX_ALL as u32).ok()?;
+            let cache = uia.CreateCacheRequest().ok()?;
+            if !cache.AddProperty(UIA_IsPasswordPropertyId).succeeded() {
+                return None;
+            }
+            Some(Self {
+                uia,
+                cache,
+                watched: None,
+                _apartment: apartment,
+            })
+        }
+    }
+}
+
+impl Registrar for UiaRegistrar {
+    type Field = WatchTarget;
+
+    fn watch(&mut self, field: WatchTarget, watch: u64, window: i64, slot: &Arc<Slot>) {
+        let element = match field {
+            WatchTarget::Control(control) => {
+                let hwnd = HWND(control as *mut _);
+                if control == 0 || !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
+                    return;
+                }
+                match unsafe {
+                    self.uia
+                        .ElementFromHandle(UIA_HWND(control as isize as *mut _))
+                } {
+                    Ok(element) => element,
+                    Err(_) => return,
+                }
+            }
+            WatchTarget::Element(AgileElement(element)) => element,
+        };
+        let handler: IUIAutomationPropertyChangedEventHandler = OnValueChange {
+            watch,
+            window,
+            slot: Arc::clone(slot),
+        }
+        .into();
+        let properties = [UIA_ValueValuePropertyId];
+        let added = unsafe {
+            self.uia.AddPropertyChangedEventHandlerNativeArray(
+                &element,
+                TreeScope_Element,
+                &self.cache,
+                &handler,
+                properties.as_ptr(),
+                properties.len() as i32,
+            )
+        };
+        if !added.succeeded() {
+            return;
+        }
+        self.watched = Some((element, handler));
+    }
+
+    fn unwatch(&mut self) {
+        if let Some((element, handler)) = self.watched.take() {
+            let _ = unsafe {
+                self.uia
+                    .RemovePropertyChangedEventHandler(&element, &handler)
+            };
+        }
+    }
+}
+
+/// The handler of one watch's value-change events. It runs on a thread UI
+/// Automation picks, with another program's data: it asks nothing of that
+/// program, has no path that panics, and writes nothing to a log. It stamps
+/// the event with the latest key of the field's window first, then leaves
+/// what [`carried_of`] keeps, in the order it states.
+#[implement(IUIAutomationPropertyChangedEventHandler)]
+struct OnValueChange {
+    watch: u64,
+    window: i64,
+    slot: Arc<Slot>,
+}
+
+impl IUIAutomationPropertyChangedEventHandler_Impl for OnValueChange_Impl {
+    fn HandlePropertyChangedEvent(
+        &self,
+        sender: windows_core::Ref<'_, IUIAutomationElement>,
+        _property: PROPERTYID,
+        new_value: &VARIANT,
+    ) -> windows_core::Result<()> {
+        let stamp = KEYS_DISPATCHED.latest(self.window);
+        let kept = carried_of(
+            self.slot.is_current(self.watch),
+            || match sender.as_ref() {
+                Some(element) => unsafe { cached_password(element) },
+                None => PasswordAnswer::NoAnswer,
+            },
+            || unsafe { carried_text(new_value) },
+        );
+        if let Some(carried) = kept {
+            self.slot.keep(self.watch, stamp, carried);
+        }
+        Ok(())
+    }
+}
+
+/// The password answer an event's element brought with it (the cache request
+/// asked for it). Only a `VT_BOOL` answer is an answer here: `true` a password
+/// field, `false` no password field. A failed read, an empty answer and an
+/// answer of any other type are no answer, and the event's value is not
+/// taken (DCP-11, DCP-18).
+unsafe fn cached_password(element: &IUIAutomationElement) -> PasswordAnswer {
+    let answer = element
+        .GetCachedPropertyValueEx(UIA_IsPasswordPropertyId, true)
+        .ok()
+        .and_then(|answer| Variant::from_raw(answer).as_bool());
+    match answer {
+        Some(true) => PasswordAnswer::Password,
+        Some(false) => PasswordAnswer::NoPassword,
+        None => PasswordAnswer::NoAnswer,
+    }
+}
+
+/// The text a value-change event carried, copied out of the event's VARIANT,
+/// which stays the event's; `None` for any type but a string.
+unsafe fn carried_text(value: &VARIANT) -> Option<String> {
+    // A bitwise view that is never cleared: what it views is not ours.
+    let view = std::mem::ManuallyDrop::new(Variant::from_raw(std::ptr::read(value)));
+    view.as_bstr().map(|text| String::from_utf16_lossy(text))
+}
 
 /// Count a focus or foreground change a program reported (the low half of
 /// the epoch). One atomic add.
@@ -5038,9 +5285,10 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
             // an unresponsive window could hang the worker indefinitely (the
             // root cause behind the capture.stop() hangs). MTA removes the pump
             // obligation; COM marshals calls without requiring the caller to
-            // pump. Each worker owns its own IUIAutomation instance and never
-            // marshals live elements across threads, so the MTA element-affinity
-            // caveat does not apply.
+            // pump. Each worker owns its own IUIAutomation instance. The one
+            // live element handed to another thread is the field the value
+            // listener watches (DCP-18), and only where the element says it
+            // can be used from any thread (`AgileElement`).
             CoInitializeEx(None, COINIT_MULTITHREADED as u32)
                 .ok()
                 .map_err(|e| CaptureError::ComInit(e.to_string()))?;
@@ -5129,6 +5377,31 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
 
     fn keys_dispatched(&self, window: i64) -> u64 {
         KEYS_DISPATCHED.latest(window)
+    }
+
+    fn watch_value(&self, control: i64, window: i64) -> u64 {
+        let target = if control != 0 {
+            WatchTarget::Control(control)
+        } else {
+            let marked = self.marked.borrow();
+            match marked.as_ref().and_then(AgileElement::of) {
+                Some(element) => WatchTarget::Element(element),
+                // Not to be handed to another thread: read as before.
+                None => {
+                    with_value_listener(|listener| listener.unwatch());
+                    return 0;
+                }
+            }
+        };
+        with_value_listener(|listener| listener.watch(target, window)).unwrap_or(0)
+    }
+
+    fn end_value_watch(&self) {
+        with_value_listener(|listener| listener.unwatch());
+    }
+
+    fn carried_value(&self, watch: u64, number: u64) -> Option<CarriedValue> {
+        with_value_listener(|listener| listener.take(watch, number)).flatten()
     }
 
     fn is_foreground_window(&self, window_handle: i64) -> bool {
@@ -6377,6 +6650,39 @@ mod tests {
         let empty = unsafe { Variant::from_raw(VARIANT::default()) };
         assert_eq!(empty.vt(), VT_EMPTY);
         assert!(!is_password_value(Some(&empty)));
+    }
+
+    // -- the text a value-change event carried (DCP-18) ---------------------
+
+    /// An event that carried no value (`VT_EMPTY`, as a classic edit field's
+    /// does) leaves nothing, so the field is read; an empty text is the
+    /// empty value, which is a value.
+    #[test]
+    fn an_event_with_no_value_leaves_nothing_and_an_empty_text_is_the_empty_value() {
+        use crate::capture::value_listener::{carried_of, Carried, PasswordAnswer};
+        let kept = |value: &Variant| {
+            carried_of(
+                true,
+                || PasswordAnswer::NoPassword,
+                || unsafe { super::carried_text(value.as_raw()) },
+            )
+        };
+
+        // SAFETY: a zeroed VARIANT is VT_EMPTY and owns nothing to clear.
+        let empty = unsafe { Variant::from_raw(VARIANT::default()) };
+        assert_eq!(empty.vt(), VT_EMPTY);
+        assert_eq!(unsafe { super::carried_text(empty.as_raw()) }, None);
+        assert_eq!(kept(&empty), None);
+
+        let no_text = Variant::from(BSTR::from(""));
+        assert_eq!(
+            unsafe { super::carried_text(no_text.as_raw()) },
+            Some(String::new())
+        );
+        assert_eq!(kept(&no_text), Some(Carried::Value(String::new())));
+
+        let text = Variant::from(BSTR::from("ab"));
+        assert_eq!(kept(&text), Some(Carried::Value("ab".to_string())));
     }
 
     #[test]

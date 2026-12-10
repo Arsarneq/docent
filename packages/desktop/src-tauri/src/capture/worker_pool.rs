@@ -21,6 +21,7 @@ use super::language::preferred_languages;
 use super::physical_key::physical_key_code;
 use super::scroll::{RawScrollEvent, ScrollAccumulator};
 use super::timing_lines::{Look, Step, Subject, Timing, Timings};
+use super::value_listener::{Carried, CarriedValue};
 use super::waiting_accents::{NamedPresses, WaitingAccents};
 use super::{
     ActionEvent, ActionPayload, CaptureError, CaptureMode, ElementDescription, FieldIdentity,
@@ -508,9 +509,11 @@ pub struct PendingBuffers {
     pub key_behind_dead_keys: Option<ActionEvent>,
     /// How many of `pending_keys`, from the first, are written as keys after
     /// the pending `type`: their value change came, and its value was read after a later key of the
-    /// window had been dispatched, so it was not taken (docent#761). The
-    /// pending `type` keeps the last value read in time, and these keys are
-    /// written after it, as keys, unless a value read in time supersedes
+    /// window had been dispatched, so it was not taken (docent#761), or it
+    /// was no `type` while a `type` was pending
+    /// ([`keep_keys_of_dropped_value_change`]). The
+    /// pending `type` keeps the last value taken, and these keys are
+    /// written after it, as keys, unless a value taken later supersedes
     /// them.
     pub keys_after_type: usize,
     /// The pool's record of what each key-down was named
@@ -1593,6 +1596,31 @@ pub trait AccessibilityBackend: Send + 'static {
     /// that numbers no keys returns `0` always, and its keystrokes carry `0`.
     fn keys_dispatched(&self, _window: i64) -> u64 {
         0
+    }
+
+    /// Watch the field a key was just recorded on for the value its own
+    /// value-change event carries (desktop capture DCP-18), in place of the
+    /// field watched before: the control with window handle `control`, or,
+    /// where `control` is `0`, the element the last
+    /// [`focused_element_marked`](Self::focused_element_marked) marked.
+    /// `window` is the key's window, whose keys stamp each event. Returns at
+    /// once with the watch's number; `0` where nothing is watched. A platform
+    /// with no such event watches nothing.
+    fn watch_value(&self, _control: i64, _window: i64) -> u64 {
+        0
+    }
+
+    /// Watch no field: the typing ended. Returns at once.
+    fn end_value_watch(&self) {}
+
+    /// What watch `watch`, while it is the current watch, gives the key
+    /// numbered `number`: a password answer, where an event of the watch
+    /// answered a password field; otherwise the value of the newest event
+    /// received while `number` was the latest key of the field's window. An
+    /// event given is not given again, nor an event of a lower key; an event
+    /// of the same key received after it is given at the next ask.
+    fn carried_value(&self, _watch: u64, _number: u64) -> Option<CarriedValue> {
+        None
     }
 
     /// Whether `window_handle`'s top-level window is the foreground window
@@ -2724,6 +2752,11 @@ pub fn worker_loop_with_timings<B: AccessibilityBackend>(
             Ok(WorkerMessage::EndTyping) => {
                 // In-memory buffer mutation only — no backend calls inside.
                 lock_buffers(&pending).end_typing(current_timestamp_ms(), &action_sender);
+                // The field typed into is watched no longer (DCP-18); the
+                // backend returns at once.
+                if state.watched.take().is_some() {
+                    backend.end_value_watch();
+                }
             }
             Ok(WorkerMessage::WriteHeldKey) => {
                 // In-memory buffer mutation only — no backend calls inside.
@@ -2909,6 +2942,8 @@ struct WorkerState {
     marked_identity: FieldIdentity,
     /// The element the last keystroke was recorded on, per window.
     last_key: Option<LastKey>,
+    /// The field watched for the value its event carries.
+    watched: Option<Watched>,
     /// What is known of the controls keys were pressed in, by window handle
     /// (see [`KnownControl`]).
     controls: HashMap<i64, KnownControl>,
@@ -2945,6 +2980,7 @@ impl WorkerState {
             mark_seq: 0,
             marked_identity: FieldIdentity::default(),
             last_key: None,
+            watched: None,
             controls: HashMap::new(),
             last_select: None,
             select_shown_in: None,
@@ -2995,6 +3031,28 @@ struct LastKey {
     /// The key can enter text ([`is_printable_key`]): its value change is
     /// typing, whatever else the key did.
     enters_text: bool,
+    /// The watch of the field the key was recorded on (see [`Watched`]); `0`
+    /// where that field is not watched.
+    watch: u64,
+    /// A value read in time was taken for this key: a value an event carried
+    /// for it is not taken after that.
+    value_read: bool,
+}
+
+/// The field being typed into, watched for the value its own value-change
+/// event carries (desktop capture DCP-18): only a field a recorded key went
+/// to, described at its latest key as no password field.
+struct Watched {
+    watch: u64,
+    context_id: Option<i64>,
+    /// The field's control, `0` where it was described by focus.
+    control: i64,
+    /// The field as its latest key described it: a carried value is its
+    /// `type`.
+    element: ElementDescription,
+    /// When the worker settled that description, in ms (the clock of
+    /// [`current_timestamp_ms`]).
+    described_at: u64,
 }
 
 /// A control keys were pressed in: a window handle that held the keyboard
@@ -4386,9 +4444,27 @@ fn handle_value_change<B: AccessibilityBackend>(
         else {
             return false;
         };
-        let is_password = element.element_type.as_deref() == Some("password");
+        // A carried value is taken only where the control's description at
+        // the latest key and the event's own answer both read no password
+        // field; an event that answers a password field makes the value change
+        // a password field's (DCP-11).
+        let mut is_password = element.element_type.as_deref() == Some("password");
+        let carried = if is_password {
+            FromEvent::Nothing
+        } else {
+            carried_for(last_key, backend)
+        };
+        if matches!(carried, FromEvent::Password) {
+            as_password_field(&mut element);
+            is_password = true;
+        }
         let value = if is_password {
             PASSWORD_MASK.to_string()
+        } else if let FromEvent::Value(value) = carried {
+            // The value as of the change, in place of a read (DCP-18). Like a
+            // value read, it is the field's value, never its text.
+            element.value = Some(value.clone());
+            value
         } else {
             let started = state.timing.mark();
             let read = backend.control_value(key_control);
@@ -4402,12 +4478,15 @@ fn handle_value_change<B: AccessibilityBackend>(
                     // The value read is the field's value, never its text: the
                     // element keeps the text it was described with.
                     element.value = Some(value.clone());
+                    if let Some(k) = state.last_key.as_mut() {
+                        k.value_read = true;
+                    }
                     value
                 }
                 None => {
                     // The control is gone or gives no value: no `type`.
                     in_buffers(&mut state.timing, || {
-                        keep_keys_of_dropped_value_change(pending, action_sender)
+                        keep_keys_of_dropped_value_change(pending)
                     });
                     return false;
                 }
@@ -4425,6 +4504,7 @@ fn handle_value_change<B: AccessibilityBackend>(
             element,
             value,
             is_password,
+            None,
         );
         state.timing.took(Step::Buffers, started);
         return recorded;
@@ -4434,9 +4514,56 @@ fn handle_value_change<B: AccessibilityBackend>(
     // element to be the `type` of.
     if last_key.is_some_and(|k| k.mark.is_none()) {
         in_buffers(&mut state.timing, || {
-            keep_keys_of_dropped_value_change(pending, action_sender)
+            keep_keys_of_dropped_value_change(pending)
         });
         return false;
+    }
+    // A value the field's own event carried is the `type` of the field the
+    // keys were recorded on, also where the focus or the window has left it
+    // since (DCP-16, DCP-18): no description of the focused element is needed.
+    // It is taken only where the field's description at the latest key and
+    // the event's own answer both read no password field; an event that
+    // answers a password field makes the value change a password field's
+    // (DCP-11).
+    let carried_field = last_key.and_then(|k| {
+        state
+            .watched
+            .as_ref()
+            .filter(|w| w.watch == k.watch && w.context_id == k.context_id)
+            .map(|w| (w.element.clone(), Some(w.described_at)))
+    });
+    if let Some((mut element, described_at)) =
+        carried_field.filter(|(e, _)| e.element_type.as_deref() != Some("password"))
+    {
+        let taken = match carried_for(last_key, backend) {
+            FromEvent::Value(value) => {
+                element.value = Some(value.clone());
+                Some((value, false))
+            }
+            FromEvent::Password => {
+                as_password_field(&mut element);
+                Some((PASSWORD_MASK.to_string(), true))
+            }
+            FromEvent::Nothing => None,
+        };
+        if let Some((value, is_password)) = taken {
+            let started = state.timing.mark();
+            let recorded = record_type_value(
+                raw,
+                action_sender,
+                context_id,
+                pending,
+                &mut state.last_value,
+                &mut state.pasted_into,
+                window_rect,
+                element,
+                value,
+                is_password,
+                described_at,
+            );
+            state.timing.took(Step::Buffers, started);
+            return recorded;
+        }
     }
     // Identity first, where the key's element is still the marked one: a
     // description can change while the element stays (a window title in the
@@ -4452,7 +4579,7 @@ fn handle_value_change<B: AccessibilityBackend>(
     };
     if same_as_key == Some(false) {
         in_buffers(&mut state.timing, || {
-            keep_keys_of_dropped_value_change(pending, action_sender)
+            keep_keys_of_dropped_value_change(pending)
         });
         return false;
     }
@@ -4476,7 +4603,7 @@ fn handle_value_change<B: AccessibilityBackend>(
             k.mark = None;
         }
         in_buffers(&mut state.timing, || {
-            keep_keys_of_dropped_value_change(pending, action_sender)
+            keep_keys_of_dropped_value_change(pending)
         });
         return false;
     };
@@ -4489,7 +4616,7 @@ fn handle_value_change<B: AccessibilityBackend>(
             k.mark = None;
         }
         in_buffers(&mut state.timing, || {
-            keep_keys_of_dropped_value_change(pending, action_sender)
+            keep_keys_of_dropped_value_change(pending)
         });
         return false;
     }
@@ -4540,11 +4667,20 @@ fn handle_value_change<B: AccessibilityBackend>(
                 in_buffers(&mut state.timing, || keep_keys_after_late_read(pending));
                 return false;
             }
-            Some(value) => value,
+            Some(value) => {
+                if let Some(k) = state
+                    .last_key
+                    .as_mut()
+                    .filter(|k| k.context_id == context_id)
+                {
+                    k.value_read = true;
+                }
+                value
+            }
             None => {
                 // The element has no value: no `type`.
                 in_buffers(&mut state.timing, || {
-                    keep_keys_of_dropped_value_change(pending, action_sender)
+                    keep_keys_of_dropped_value_change(pending)
                 });
                 return false;
             }
@@ -4562,6 +4698,7 @@ fn handle_value_change<B: AccessibilityBackend>(
         element,
         value,
         is_password,
+        None,
     );
     state.timing.took(Step::Buffers, started);
     recorded
@@ -4581,18 +4718,23 @@ fn record_type_value(
     mut element: ElementDescription,
     value: String,
     is_password: bool,
+    described_at: Option<u64>,
 ) -> bool {
     // A control that takes no typed text has no `type`: a value change
     // attributed to it is the effect of pressing it (the field a button
     // clears), and the key that pressed it stays the record.
     if takes_no_typed_text(&element) {
-        keep_keys_of_dropped_value_change(pending, action_sender);
+        keep_keys_of_dropped_value_change(pending);
         return false;
     }
 
     // The first value-change describes the element; that element (and the
-    // matching timestamp) is what the coalesced type action exports.
-    stamp_described_after(&mut element, raw.timestamp);
+    // matching timestamp) is what the coalesced type action exports. An
+    // element described before now (`described_at`) states when it was.
+    match described_at {
+        Some(at) => element.described_after_ms = Some(at.saturating_sub(raw.timestamp)),
+        None => stamp_described_after(&mut element, raw.timestamp),
+    }
 
     // In-memory buffer mutation only — short lock, no backend calls inside.
     let mut buffers = lock_buffers(pending);
@@ -4673,6 +4815,105 @@ fn read_in_time<B: AccessibilityBackend>(last_key: Option<&LastKey>, backend: &B
     }
 }
 
+/// What the field's own value-change events give the value change of the
+/// last key (desktop capture DCP-11, DCP-18).
+enum FromEvent {
+    /// The value the event carried, which is the field's `type`: the event,
+    /// the newest of those received while the last key was the latest key of
+    /// its window, came through the watch of the field that key was recorded
+    /// on, with a password answer that read no password field, and no value
+    /// read in time was taken for that key.
+    /// The program had then received no later key, so the value holds nothing
+    /// a later key did.
+    Value(String),
+    /// An event of that watch answered that the field is a password field:
+    /// the value change is a password field's.
+    Password,
+    /// Nothing to take: the field is read as without the event.
+    Nothing,
+}
+
+fn carried_for<B: AccessibilityBackend>(last_key: Option<&LastKey>, backend: &B) -> FromEvent {
+    let Some(key) = last_key.filter(|k| k.watch != 0) else {
+        return FromEvent::Nothing;
+    };
+    match backend.carried_value(key.watch, key.number) {
+        Some(CarriedValue {
+            carried: Carried::Password,
+            ..
+        }) => FromEvent::Password,
+        Some(CarriedValue {
+            stamp,
+            carried: Carried::Value(value),
+            ..
+        }) if key.number != 0 && stamp == key.number && !key.value_read => FromEvent::Value(value),
+        _ => FromEvent::Nothing,
+    }
+}
+
+/// Make `element` a password field's, as an event that answered a password
+/// field shows it to be: no text and no value are kept (DCP-11).
+fn as_password_field(element: &mut ElementDescription) {
+    element.element_type = Some("password".to_string());
+    element.text = None;
+    element.value = None;
+}
+
+/// What [`watch_of_key`] knows of a key.
+struct WatchedKey<'a> {
+    context_id: Option<i64>,
+    control: i64,
+    element: &'a ElementDescription,
+    /// The key's element is the one the backend marked last.
+    marked_now: bool,
+    window: i64,
+    /// The key types or pastes into a field that is no password field.
+    types_into_field: bool,
+    /// When the worker settled the key's element (see [`Watched`]).
+    described_at: u64,
+}
+
+/// The watch of the field `key` was recorded on. A key that types or pastes
+/// into the field watched already keeps its watch, and its description
+/// becomes the field's; one that types into another field the backend can
+/// name (its control, or the element it marked last) has that field watched
+/// now in place of the last. Any other key (one described as a password
+/// field, one that types no text, one whose field the backend cannot name)
+/// ends the watch and takes none: `0`.
+fn watch_of_key<B: AccessibilityBackend>(
+    watched: &mut Option<Watched>,
+    backend: &B,
+    key: WatchedKey<'_>,
+) -> u64 {
+    if key.types_into_field {
+        if let Some(w) = watched.as_mut() {
+            if w.context_id == key.context_id
+                && w.control == key.control
+                && same_field(&w.element, key.element)
+            {
+                w.element = key.element.clone();
+                w.described_at = key.described_at;
+                return w.watch;
+            }
+        }
+    }
+    if !key.types_into_field || (key.control == 0 && !key.marked_now) {
+        if watched.take().is_some() {
+            backend.end_value_watch();
+        }
+        return 0;
+    }
+    let watch = backend.watch_value(key.control, key.window);
+    *watched = (watch != 0).then(|| Watched {
+        watch,
+        context_id: key.context_id,
+        control: key.control,
+        element: key.element.clone(),
+        described_at: key.described_at,
+    });
+    watch
+}
+
 /// Runs `keep`, a keeping of the held actions, timed under
 /// [`Step::Buffers`].
 fn in_buffers(timing: &mut Timing, keep: impl FnOnce()) {
@@ -4689,16 +4930,20 @@ fn keep_keys_after_late_read(pending: &SharedPendingBuffers) {
     buffers.keys_after_type = buffers.pending_keys.len();
 }
 
-/// A value change that is no `type` supersedes no keystroke. A `type` already
-/// pending would discard the buffered keys when it is written, so it is
-/// written now, ahead of them; the keys stay buffered and are written as keys.
-fn keep_keys_of_dropped_value_change(
-    pending: &SharedPendingBuffers,
-    action_sender: &mpsc::Sender<ActionEvent>,
-) {
+/// A value change that is no `type` supersedes no keystroke and ends no
+/// typing. A `type` already pending stays pending, and the keys buffered now
+/// are keys after it ([`keys_after_type`](PendingBuffers::keys_after_type)):
+/// a value taken later in the same typing is that `type`'s value and covers
+/// every key up to its own, and otherwise they are written as keys behind
+/// the `type` when the typing ends. A dead key waiting for the key after it
+/// is not among them: what it was is not decided yet. With no `type` pending
+/// every buffered key stays as it is, written as a key when the typing ends
+/// or its wait for a value change is over.
+fn keep_keys_of_dropped_value_change(pending: &SharedPendingBuffers) {
     let mut buffers = lock_buffers(pending);
-    if !buffers.pending_keys.is_empty() {
-        buffers.flush_pending_type_only(action_sender);
+    if buffers.pending_type.is_some() {
+        let kept = buffers.pending_keys.len() - buffers.waiting_dead_keys();
+        buffers.keys_after_type = buffers.keys_after_type.max(kept);
     }
 }
 
@@ -4800,7 +5045,13 @@ fn buffer_type_value(
     // Buffer or update the pending type event.
     match buffers.pending_type {
         Some(ref mut pt) => {
-            // Same element — carry the value forward.
+            // Same element — carry the value forward. A field that reads as a
+            // password field from this value on is a password field's `type`,
+            // its element as this value change shows it.
+            if is_password && !pt.is_password {
+                pt.is_password = true;
+                pt.element = element;
+            }
             pt.value = value;
             pt.sequence_id = raw.sequence_id;
         }
@@ -5151,6 +5402,9 @@ fn handle_keyboard<B: AccessibilityBackend>(
     };
     // The gap to the moment this worker settled the key's element.
     stamp_described_after(&mut element, raw.timestamp);
+    let described_at = raw
+        .timestamp
+        .saturating_add(element.described_after_ms.unwrap_or(0));
     // What the layout gives the key and the keys held at it: asked only now,
     // off the keyboard hook and with the element settled. The first ask of a
     // layout builds its table, which takes long enough for the focus to move.
@@ -5164,6 +5418,26 @@ fn handle_keyboard<B: AccessibilityBackend>(
     if is_paste_key(raw) {
         state.pasted_into = Some(LastValue::of(context_id, &element, ""));
     }
+    // A key that types or pastes into a field its description reads as no
+    // password field has the field watched; any other key, a key described
+    // as a password field or as no field among them, ends the watch and
+    // takes none (see `watch_of_key`).
+    let types_into_field = !unknowable
+        && element.element_type.as_deref() != Some("password")
+        && (is_paste_key(raw) || (is_printable_key(raw) && !takes_no_typed_text(&element)));
+    let watch = watch_of_key(
+        &mut state.watched,
+        backend,
+        WatchedKey {
+            context_id,
+            control,
+            element: &element,
+            marked_now: mark.is_some() && mark == Some(state.mark_seq),
+            window: raw.window_handle,
+            types_into_field,
+            described_at,
+        },
+    );
     state.last_key = Some(LastKey {
         context_id,
         selector: element.selector.clone(),
@@ -5174,6 +5448,8 @@ fn handle_keyboard<B: AccessibilityBackend>(
         window: raw.window_handle,
         number: key_number_of(raw),
         enters_text: is_printable_key(raw),
+        watch,
+        value_read: false,
     });
 
     // Typing into a password field is its masked type, never a key: a key is
@@ -5525,8 +5801,8 @@ fn write_keys_that_took_no_text(
     now: u64,
     action_sender: &mpsc::Sender<ActionEvent>,
 ) {
-    // The keys after the `type` (a value read too late) did take text: their value
-    // change came. They wait for the end of the typing, or for a value read
+    // The keys after the `type` (a value read too late, or a value change
+    // that was no `type`) had their value change. They wait for the end of the typing, or for a value read
     // in time that makes them part of the `type` (docent#761); the keys
     // behind them that no value change reached are written as any are.
     // While a dead key waits for the key after it, the wait writes nothing;

@@ -758,6 +758,7 @@ pub struct ACCESS_MASK(pub u32);
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct ATOM(pub u16);
+pub type AutomationElementMode = i32;
 pub const CHILDID_SELF: i32 = 0;
 pub const CLSCTX_ALL: i32 = 23;
 pub type COINIT = i32;
@@ -958,6 +959,16 @@ pub struct IAccessible_Vtbl {
     accDoDefaultAction: usize,
     SetaccName: usize,
     SetaccValue: usize,
+}
+windows_core::imp::define_interface!(
+    IAgileObject,
+    IAgileObject_Vtbl,
+    0x94ea2b94_e9cc_49e0_c0ff_ee64ca8f5b90
+);
+windows_core::imp::interface_hierarchy!(IAgileObject, windows_core::IUnknown);
+#[repr(C)]
+pub struct IAgileObject_Vtbl {
+    pub base__: windows_core::IUnknown_Vtbl,
 }
 windows_core::imp::define_interface!(
     IDispatch,
@@ -2765,18 +2776,125 @@ windows_core::imp::define_interface!(
     0xb32a92b5_bc25_4078_9c08_d7ee95c48e03
 );
 windows_core::imp::interface_hierarchy!(IUIAutomationCacheRequest, windows_core::IUnknown);
+impl IUIAutomationCacheRequest {
+    pub unsafe fn AddProperty(&self, propertyid: PROPERTYID) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).AddProperty)(
+                windows_core::Interface::as_raw(self),
+                propertyid,
+            )
+        }
+    }
+    pub unsafe fn AddPattern(&self, patternid: PATTERNID) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).AddPattern)(
+                windows_core::Interface::as_raw(self),
+                patternid,
+            )
+        }
+    }
+    pub unsafe fn Clone(&self) -> windows_core::Result<Self> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).Clone)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::Type::from_abi(result__))
+        }
+    }
+    pub unsafe fn TreeScope(&self) -> windows_core::Result<TreeScope> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).TreeScope)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .map(|| result__)
+        }
+    }
+    pub unsafe fn SetTreeScope(&self, scope: TreeScope) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).SetTreeScope)(
+                windows_core::Interface::as_raw(self),
+                scope,
+            )
+        }
+    }
+    pub unsafe fn TreeFilter(&self) -> windows_core::Result<IUIAutomationCondition> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).TreeFilter)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::Type::from_abi(result__))
+        }
+    }
+    pub unsafe fn SetTreeFilter<P0>(&self, filter: P0) -> windows_core::HRESULT
+    where
+        P0: windows_core::Param<IUIAutomationCondition>,
+    {
+        unsafe {
+            (windows_core::Interface::vtable(self).SetTreeFilter)(
+                windows_core::Interface::as_raw(self),
+                filter.param().abi(),
+            )
+        }
+    }
+    pub unsafe fn AutomationElementMode(&self) -> windows_core::Result<AutomationElementMode> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).AutomationElementMode)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .map(|| result__)
+        }
+    }
+    pub unsafe fn SetAutomationElementMode(
+        &self,
+        mode: AutomationElementMode,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).SetAutomationElementMode)(
+                windows_core::Interface::as_raw(self),
+                mode,
+            )
+        }
+    }
+}
 #[repr(C)]
 pub struct IUIAutomationCacheRequest_Vtbl {
     pub base__: windows_core::IUnknown_Vtbl,
-    AddProperty: usize,
-    AddPattern: usize,
-    Clone: usize,
-    TreeScope: usize,
-    SetTreeScope: usize,
-    TreeFilter: usize,
-    SetTreeFilter: usize,
-    AutomationElementMode: usize,
-    SetAutomationElementMode: usize,
+    pub AddProperty:
+        unsafe extern "system" fn(*mut core::ffi::c_void, PROPERTYID) -> windows_core::HRESULT,
+    pub AddPattern:
+        unsafe extern "system" fn(*mut core::ffi::c_void, PATTERNID) -> windows_core::HRESULT,
+    pub Clone: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub TreeScope:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut TreeScope) -> windows_core::HRESULT,
+    pub SetTreeScope:
+        unsafe extern "system" fn(*mut core::ffi::c_void, TreeScope) -> windows_core::HRESULT,
+    pub TreeFilter: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub SetTreeFilter: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub AutomationElementMode: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut AutomationElementMode,
+    ) -> windows_core::HRESULT,
+    pub SetAutomationElementMode: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        AutomationElementMode,
+    ) -> windows_core::HRESULT,
 }
 windows_core::imp::define_interface!(
     IUIAutomationCondition,
@@ -4110,11 +4228,80 @@ windows_core::imp::interface_hierarchy!(
     IUIAutomationPropertyChangedEventHandler,
     windows_core::IUnknown
 );
+impl IUIAutomationPropertyChangedEventHandler {
+    pub unsafe fn HandlePropertyChangedEvent<P0>(
+        &self,
+        sender: P0,
+        propertyid: PROPERTYID,
+        newvalue: &VARIANT,
+    ) -> windows_core::HRESULT
+    where
+        P0: windows_core::Param<IUIAutomationElement>,
+    {
+        unsafe {
+            (windows_core::Interface::vtable(self).HandlePropertyChangedEvent)(
+                windows_core::Interface::as_raw(self),
+                sender.param().abi(),
+                propertyid,
+                core::mem::transmute_copy(newvalue),
+            )
+        }
+    }
+}
 #[repr(C)]
 pub struct IUIAutomationPropertyChangedEventHandler_Vtbl {
     pub base__: windows_core::IUnknown_Vtbl,
-    HandlePropertyChangedEvent: usize,
+    pub HandlePropertyChangedEvent: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        PROPERTYID,
+        VARIANT,
+    ) -> windows_core::HRESULT,
 }
+pub trait IUIAutomationPropertyChangedEventHandler_Impl: windows_core::IUnknownImpl {
+    fn HandlePropertyChangedEvent(
+        &self,
+        sender: windows_core::Ref<IUIAutomationElement>,
+        propertyid: PROPERTYID,
+        newvalue: &VARIANT,
+    ) -> windows_core::Result<()>;
+}
+impl IUIAutomationPropertyChangedEventHandler_Vtbl {
+    pub const fn new<
+        Identity: IUIAutomationPropertyChangedEventHandler_Impl,
+        const OFFSET: isize,
+    >() -> Self {
+        unsafe extern "system" fn HandlePropertyChangedEvent<
+            Identity: IUIAutomationPropertyChangedEventHandler_Impl,
+            const OFFSET: isize,
+        >(
+            this: *mut core::ffi::c_void,
+            sender: *mut core::ffi::c_void,
+            propertyid: PROPERTYID,
+            newvalue: VARIANT,
+        ) -> windows_core::HRESULT {
+            unsafe {
+                let this: &Identity =
+                    &*((this as *const *const ()).offset(OFFSET) as *const Identity);
+                IUIAutomationPropertyChangedEventHandler_Impl::HandlePropertyChangedEvent(
+                    this,
+                    core::mem::transmute_copy(&sender),
+                    core::mem::transmute_copy(&propertyid),
+                    core::mem::transmute(&newvalue),
+                )
+                .into()
+            }
+        }
+        Self {
+            base__: windows_core::IUnknown_Vtbl::new::<Identity, OFFSET>(),
+            HandlePropertyChangedEvent: HandlePropertyChangedEvent::<Identity, OFFSET>,
+        }
+    }
+    pub fn matches(iid: &windows_core::GUID) -> bool {
+        iid == &<IUIAutomationPropertyChangedEventHandler as windows_core::Interface>::IID
+    }
+}
+impl windows_core::RuntimeName for IUIAutomationPropertyChangedEventHandler {}
 windows_core::imp::define_interface!(
     IUIAutomationProxyFactory,
     IUIAutomationProxyFactory_Vtbl,
@@ -4890,6 +5077,7 @@ pub const S_OK: windows_core::HRESULT = windows_core::HRESULT(0x0_u32 as _);
 pub const TH32CS_SNAPPROCESS: i32 = 2;
 pub type TreeScope = i32;
 pub const TreeScope_Descendants: TreeScope = 4;
+pub const TreeScope_Element: TreeScope = 1;
 pub const TreeScope_Subtree: TreeScope = 7;
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]

@@ -19,14 +19,15 @@ numeric sequence.
 
 ## Architecture
 
-**DCP-1.** Capture runs on four thread roles:
+**DCP-1.** Capture runs on five thread roles:
 
-| Role                   | What it does                                                                                                  |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------- |
-| Input Thread           | Runs the low-level hooks (WH_MOUSE_LL, WH_KEYBOARD_LL). It makes no accessibility call itself.                |
-| Pre-capture Describers | Describe the clicked element for the mouse hook, one click at a time, each with its own accessibility client. |
-| Worker Pool            | 3 threads. They make every other accessibility query and produce ActionEvents.                                |
-| Bridge Thread          | Dispatches raw events from the input thread to the workers.                                                   |
+| Role                   | What it does                                                                                                                                                     |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Input Thread           | Runs the low-level hooks (WH_MOUSE_LL, WH_KEYBOARD_LL). It makes no accessibility call itself.                                                                   |
+| Pre-capture Describers | Describe the clicked element for the mouse hook, one click at a time, each with its own accessibility client.                                                    |
+| Worker Pool            | 3 threads. They make every other accessibility query and produce ActionEvents.                                                                                   |
+| Bridge Thread          | Dispatches raw events from the input thread to the workers.                                                                                                      |
+| Value Listener         | Watches the value of the field being typed into, one field at a time, and receives the value each change carries (DCP-18). It makes no other accessibility call. |
 
 At left mouse-up on a non-drag click, and at right/middle button-down, the mouse hook asks a pre-capture describer for the clicked element. The element is described while the target window is still alive, before the click takes effect. Its locator match statistics are not measured there (DCP-15).
 
@@ -334,11 +335,10 @@ Every other key counts as text there: a character, `Space`, `Dead`, `Unidentifie
 - a `context_switch` written for an activation or ahead of an action (DCP-6, DCP-7, DCP-20), save the one ahead of a first action in an inactive window (below);
 - a window the scope filters leave out coming to the front (DCP-5; Docent's own panel is one), for which nothing is written itself. So text typed last in a step is in the pending list when the person clicks the panel to complete the step;
 - a value change taken for another element;
-- a value change that is no `type` while keys are buffered (DCP-16);
 - a step commit or a stop;
 - the typing worker being respawned (DCP-12).
 
-Nothing else ends the typing. Five things that might seem to:
+Nothing else ends the typing. Six things that might seem to:
 
 | What happens                                                                                                                                           | Why the typing goes on                                                                                                                                             |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -347,6 +347,7 @@ Nothing else ends the typing. Five things that might seem to:
 | A change of a title (an editor that adds or drops its unsaved mark, a page that writes into its title), where One field or two (below) finds one field | A field is the same field whatever title its window or the elements above it show                                                                                  |
 | A pause between two keys                                                                                                                               | The session format's `type` row holds this for both platforms                                                                                                      |
 | A turn of the wheel                                                                                                                                    | The pointer is not pressed                                                                                                                                         |
+| A value change that is no `type` (DCP-16)                                                                                                              | The person is still typing in the field (DCP-18)                                                                                                                   |
 
 **The buffered keys when the typing ends.** One of these two, a closed list:
 
@@ -428,7 +429,7 @@ Otherwise the dead keys are written as keys beside the text. So are dead keys in
 
 ## A value read after later keys
 
-**DCP-18.** A field's value is the `type` only where no later key of its window had been dispatched when the value was read: the program had then received no later key, so the value holds nothing a later key did. Two presses are no later key: one in another window, which cannot reach the field, and a Shift, Ctrl or Alt press, which changes no text. Nor is a value taken whose window is not among the last 16 typed into, since nothing then tells whether a later key came.
+**DCP-18.** A field's value is the `type` only where no later key of its window had been dispatched when the value was read, or, for a value the field's UI Automation value-change event carried, when the desktop received that event: the program had then received no later key, so the value holds nothing a later key did. A value the event carried is taken in place of a read, on the field the keys were recorded on (DCP-16); a field whose event carries no value, such as Notepad's classic edit field (measured below), is read. The field watched for that value is the one the latest key typed or pasted into, described as no password field (DCP-11). The watch ends at any other key, at the end of the typing at a pointer press, a switch or a left-out window coming to the front (DCP-9), and when the recording stops. A value read in time for a key is not replaced by a value an event carried for that key afterwards. Two presses are no later key: one in another window, which cannot reach the field, and a Shift, Ctrl or Alt press, which changes no text. Nor is a value taken whose window is not among the last 16 typed into, since nothing then tells whether a later key came.
 
 | The typing                                                        | What the file holds                                                                                                      |
 | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
@@ -436,20 +437,22 @@ Otherwise the dead keys are written as keys beside the text. So are dead keys in
 | Some value changes behind the last value taken were read too late | The `type` holding the last value taken, then the field's keys buffered since it, as `key` actions, when the typing ends |
 | No value was taken                                                | The keys alone                                                                                                           |
 
-A value taken later in the same typing supersedes those keys. At a step commit or a stop the file holds the pending `type`, then every key buffered since it, each once.
+A value taken later in the same typing supersedes those keys and is the value of the same `type`. A value change in the middle of a typing that wrote no `type` (DCP-16) leaves the typing one `type`: a value taken after it is the value of the `type` whose value was taken before it, and with no value taken after it the file holds that `type`, then the keys typed since its value as `key` actions, when the typing ends. At a step commit or a stop the file holds the pending `type`, then every key buffered since it, each once.
 
 For example, the person types `a`, `a` and Backspace, and the value of the second `a` is read after the Backspace was dispatched: the file holds `type` "a", then `key` `a` and `key` Backspace.
 
-**The departure.** The extension writes the field's one `type` whatever its timing, so these `key` actions are a departure (core CP-19; [docent#762](https://github.com/Arsarneq/docent/issues/762) tracks its removal). The desktop does not read the value at the earliest moment open to it (DCP-12, DCP-16), and a value the layer could have read earlier is a departure (core CP-19). A late value taken would make the same typing a `type` holding what a later key did, a value the person never had.
+A value taken after the key that ended the typing is a `type` of its own, after that key (DCP-9): the file then holds two `type` actions for the one typing, the second holding the field's value as taken then. The table below shows it in Notepad after Enter and after Tab, and in two Chrome runs after Enter.
 
-**When it shows.** Measured through the built app (a debug build; a release build is not measured), one run each, typing `the quick brown fox` with key presses sent by an input driver. A gap is the mean time in ms from one key-down to the next over the text's 19 keys; a trailing key's is from the `x`'s key-down. Not shown: one `type` holding every letter, ahead of any trailing key.
+**The departure.** The extension writes the field's one `type` whatever its timing, so these `key` actions are a departure (core CP-19; [docent#762](https://github.com/Arsarneq/docent/issues/762) tracks its removal). Where it reads the value, the desktop does not read it at the earliest moment open to it (DCP-12, DCP-16), and a value the layer could have read earlier is a departure (core CP-19). A late value taken would make the same typing a `type` holding what a later key did, a value the person never had. A second `type` after the key that ended the typing, where that key changed nothing in the field, is a departure too: the extension writes the field's one `type` ahead of that key.
 
-| The typing, gaps in ms (Notepad / Chrome)                                       | Notepad, on Windows 10 build 19045                                           | Chrome's single-line text input, standing in for an Electron program                   |
-| ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| Letters alone, 152.8 / 147.3, 63.7 / 69.9, 35.6 / 34.3 and 19.5 / 17.8 apart    | Not shown                                                                    | Not shown                                                                              |
-| Letters 67.6 / 66.9 apart, then Enter 15 / 18 after                             | Not shown; then Enter as a `key` and a second `type` adding the line break   | Shown: the `type` without the last letter, then that letter and Enter as `key` actions |
-| Letters 18.3 / 17.5 apart (the driver's smallest gap), then Enter 17 / 16 after | Not shown; then the same two actions                                         | Shown: the keys alone, and no `type`                                                   |
-| Letters 19.4 / 16.5 apart (the driver's smallest gap), then Tab 21 / 16 after   | Not shown; then Tab as a `key` and a second `type` adding the tab it inserts | Shown: the keys alone, and no `type`; the Tab leaves the field                         |
+**When it shows.** Measured through the built app (a debug build; a release build is not measured), Notepad one run each and Chrome ten to fifteen runs a row, typing `the quick brown fox` with key presses sent by an input driver. A gap is the mean time in ms from one key-down to the next over the text's 19 keys; a trailing key's is from the `x`'s key-down. Not shown: one `type` holding every letter, ahead of any trailing key.
+
+| The typing, gaps in ms                           | Notepad, on Windows 10 build 19045                                                                     | Chrome's single-line text input, standing in for an Electron program                                                                                                                                                                                                                                                                   |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Letters alone                                    | 152.8, 63.7, 35.6 and 19.5 apart: not shown                                                            | 62.2 to 80.3 apart, ten runs: not shown                                                                                                                                                                                                                                                                                                |
+| Letters, then Enter                              | 67.6 apart, Enter 15 after: not shown; then Enter as a `key` and a second `type` adding the line break | 63.3 to 78.1 apart, Enter 16 to 44 after, fifteen runs: not shown in fourteen; shown in one: the `type` without the last letter, then that letter and Enter as `key` actions                                                                                                                                                           |
+| Letters at the driver's smallest gap, then Enter | 18.3 apart, Enter 17 after: not shown; then the same two actions                                       | 16.1 to 18.6 apart, Enter 14 to 24 after, fifteen runs: not shown in thirteen; in one, the `type` without the last letter, then Enter as a `key`, then a second `type` holding every letter; in one, shown: the `type` without the last letter, then that letter and Enter as `key` actions, then a second `type` holding every letter |
+| Letters at the driver's smallest gap, then Tab   | 19.4 apart, Tab 21 after: not shown; then Tab as a `key` and a second `type` adding the tab it inserts | 16.3 to 21.1 apart, Tab 15 to 21 after, ten runs: not shown in nine; shown in one: the `type` without the last letter, then that letter and Tab as `key` actions. The Tab leaves the field                                                                                                                                             |
 
 **Where the event carries no value.** For a field whose UI Automation value-change event never carries the value, as in a classic Windows edit field (Notepad's), only code inside the program could have the value as of a change, and the capture layer runs none there (core CP-20): that value is a difference that comes from the platforms themselves (core CP-19). The interface that is missing is that value carried with the event, or any outside read of the value as of the change. Measured with the desktop's own UI Automation client on Windows 10 build 19045:
 
@@ -460,22 +463,21 @@ For example, the person types `a`, `a` and Backspace, and the value of the secon
 
 Not measured, for either table: an Electron program itself, a WebView2 host, a textarea or an editable page region (contenteditable) in a browser engine, other frameworks (WPF, WinUI, Qt), and Windows 11.
 
-**What the issue tracks**, three things:
+**What the issue tracks**, two things:
 
 - reading the value at the earliest moment open to the desktop;
-- taking the carried value where the event has one;
 - for what then remains in a field whose event carries no value, closing it or having the recording say what is not known.
 
 **Missing data.** Where in the field those `key` actions went is not recorded. The file holds no caret position, so it says which keys were pressed after the value, not the text they made (core CP-18).
 
 **Open cases.** Exactly two cases stay open. Each is a held fact left unwritten, and nothing in the recording says it is not known: a departure (core CP-18, CP-19, CP-20), which the same issue tracks.
 
-| The case                                                                                                                                                                        | What the file lacks                                                                                                                     |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| A value taken lacks what the last key before its value change did. The program raised that change for an earlier key and had not applied the last key when it answered the read | That key is in neither the `type` nor a `key`. Nothing the worker holds tells such a value from one that holds the key                  |
-| A value change whose text no buffered key carries (a paste, an accepted suggestion, a composed character) is read only after a later key was dispatched                         | The value is not taken, and its text is in no action. The value read then could hold what later keys did, which the person did not have |
+| The case                                                                                                                                                                                                                                   | What the file lacks                                                                                                                     |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| A value taken lacks what the last key before its value change did. The program raised that change for an earlier key and had not applied the last key when it answered the read or raised the event                                        | That key is in neither the `type` nor a `key`. Nothing the worker holds tells such a value from one that holds the key                  |
+| A value change whose text no buffered key carries (a paste, an accepted suggestion, a composed character), whose event carried no value the desktop received before a later key was dispatched, is read only after that key was dispatched | The value is not taken, and its text is in no action. The value read then could hold what later keys did, which the person did not have |
 
-For example, the person pastes into the field with Ctrl+V and presses Enter, and the pasted value is read after Enter was dispatched: the file holds `key` `v` with Control, then `key` Enter, and no action holds the pasted text.
+For example, the person pastes into a field whose event carries no value (Notepad's) with Ctrl+V and presses Enter, and the pasted value is read after Enter was dispatched: the file holds `key` `v` with Control, then `key` Enter, and no action holds the pasted text.
 
 ---
 
@@ -533,6 +535,16 @@ The native capture layer masks password fields directly from the UIA `IsPassword
 | `VT_BOOL`, the property's documented type | itself                                                                                                   |
 | Empty (`VT_EMPTY`), or the read failed    | no password                                                                                              |
 | Any other type                            | a password, so a provider answering outside the documented type has its field masked rather than exposed |
+
+A password field's own value-change event can carry a value: measured in Chrome 158, standing in for an Electron program, on Windows 10 build 19045, a password input's event carried a string at each of three letters typed (its content was not read). The value such an event carries is never taken (DCP-18). The event's own `IsPassword` answer is read by a rule of its own, in which only a `VT_BOOL` answer is an answer:
+
+| The event's answer                                            | The value change                                                                                                                                                                                                                                                                                      |
+| ------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `VT_BOOL` false                                               | Takes the value the event carried, where the field's description at the latest key also reads no password field (DCP-18)                                                                                                                                                                              |
+| `VT_BOOL` true                                                | Is a password field's, also where the field's description reads no password field: the masked `type` (DCP-9), on an element written as a password field's, with no text. So is each value change of the field the desktop handles after that event, until the field's watch ends (DCP-18 states when) |
+| None: the read failed, the answer is empty or of another type | Takes no value from the event: the field's value is read as without it                                                                                                                                                                                                                                |
+
+A key whose description reads as a password field, or one that types no text into the field, ends the field's watch (DCP-18), so no value an event carries after it is taken. The person types `abc` into a password field, and the file holds the field's masked `type`, and no action and no log holds `abc`.
 
 The other sensitive values (the classes CP-11 names, recognized from the accessibility name or automation id) are masked at the **adapter chokepoint**, which processes each action's `element` and its `value` before the action enters the pending list.
 
@@ -624,11 +636,11 @@ A new title of the control's window is in its description from the first keystro
 
 Where the second table gave the element of the window's last keystroke, a value change writes no `type` and supersedes no buffered key in exactly these three element cases:
 
-- its window is no longer the foreground window;
+- its window is no longer the foreground window, and DCP-18 takes no value its event carried;
 - the window's last keystroke named no element;
-- the focused element is not the element that keystroke was recorded on.
+- the focused element is not the element that keystroke was recorded on, and DCP-18 takes no value its event carried.
 
-A `type` already pending is then written ahead of the buffered keys. What such a value change would have recorded beyond the keys (pasted text, a composed character) is not recorded.
+A `type` already pending stays pending (DCP-18). What such a value change would have recorded beyond the keys (pasted text, a composed character) is not recorded. A value its event carried, where DCP-18 takes it, is the `type` of the element that keystroke was recorded on.
 
 Where the first table recorded the window's last keystroke on its control, a value change is that control's `type` when the control reported it about itself, and the `type` holds the control's value, whatever has the focus by then. Exactly these three element rules go with it:
 
@@ -805,7 +817,7 @@ After a typing worker gives its role up at a commit, two things hold for deliver
 - A paste chosen from a menu with the mouse, with no key pressed in its window in the second before it (DCP-7), is not written: the file holds the clicks and no `type`, also where the field's text changed; after such a key it is taken as any value change after that key (DCP-9). A difference that comes from the platform (core CP-19): no event names a value change's cause, so the change cannot be told from the program's own change after a click (a button that clears the field, a Save that rewrites it). Tried in Notepad: the item's name, display text in the program's language, and the WinEvent that reports the item invoked, which carries a number of the program's own; neither names a paste across programs and languages. Measured through the built app on Windows 10 build 19045 in Notepad, over the same text and over other text, with no key in the second before. Not measured: another program in the built app, a context menu in a classic edit field, the item's other properties, a mouse paste behind such a key.
 - A password field's change to text of another length, with neither a typing key nor a paste key, after the first value written for the field typed into last, is not written: its value is written as the mask, which is the same for every length. A departure (core CP-18, CP-19; [docent#890](https://github.com/Arsarneq/docent/issues/890)).
 
-- Keys typed into a field whose value was not taken are written as `key` actions, not as the field's text, and where those keys went in the field is missing data: a departure DCP-18 states.
+- Keys typed into a field whose value was not taken are written as `key` actions, not as the field's text, and where those keys went in the field is missing data: a departure DCP-18 states. So is a second `type` after the key that ended the typing, where DCP-18 states it.
 - A key, or text no key carries, that a value read leaves in no action is not written: the two open cases DCP-18 states.
 - A focus on the element of the last focus written (its selector within its window; DCP-21) is not written. A departure (core CP-18; [docent#856](https://github.com/Arsarneq/docent/issues/856)).
 - Where the focus moves again before the first focus is described, only the later focus is written (DCP-21), save in the open cases DCP-21 states. A departure (core CP-18; [docent#856](https://github.com/Arsarneq/docent/issues/856)).
