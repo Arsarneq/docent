@@ -415,22 +415,25 @@ export function unitKeyOf(recording_id) {
 }
 
 /**
- * Drop the versions this client keeps that the user's decision on one unit
- * settles (sync-protocol SP-10): a decision on a recording settles its own; a
- * decision on the project's own unit adopts the whole project, so it settles
- * those of every unit of the project.
+ * Drop the versions this client keeps that the user's decision settles
+ * (sync-protocol SP-10). Given a unit's key ({@link unitKeyOf}: a recording's
+ * id, or {@link PROJECT_UNIT_KEY} for the project's own unit), it drops that
+ * unit's own, as a decision on that unit alone does. Given null, it drops those
+ * of every unit of the project, as a decision that settles the whole project
+ * does: resolving a conflict on the project's own unit, deciding a review of
+ * its deletion, or accepting a review for a project no longer held here.
  *
  * @param {import('./sync-types.js').SyncState} state - its `sentVersions` map
  *   is mutated in place
  * @param {string} project_id
- * @param {string|null} recording_id - null for the project's own unit
+ * @param {string|null} unitKey - the unit's key, or null for every unit
  * @returns {void}
  */
-export function forgetKeptVersions(state, project_id, recording_id) {
+export function forgetKeptVersions(state, project_id, unitKey) {
   const byUnit = state.sentVersions?.[project_id];
   if (!byUnit) return;
-  if (recording_id != null) delete byUnit[recording_id];
-  if (recording_id == null || Object.keys(byUnit).length === 0) {
+  if (unitKey != null) delete byUnit[unitKey];
+  if (unitKey == null || Object.keys(byUnit).length === 0) {
     delete state.sentVersions[project_id];
   }
 }

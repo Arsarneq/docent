@@ -448,15 +448,42 @@ function renderRedirectNotice(redirected, kind) {
 // ─── Workflow rendering ────────────────────────────────────────────────────────
 
 /**
+ * The body of the review view: the incoming version, or, for a review of a
+ * change to the name and metadata of a project held here, the incoming name and
+ * what accepting it changes (sync-protocol SP-10). That review carries the whole
+ * pulled project, but accepting it into a project held here adopts the name and
+ * metadata alone, so its recordings are not shown. For a project not known to be
+ * held here the incoming copy is summarized, as accepting adds it whole.
+ *
+ * @param {import('./sync-types.js').ReviewItem} item
+ * @param {boolean} projectHeld - the caller confirmed the item's project is held here
+ * @returns {string} HTML string
+ */
+function renderReviewBody(item, projectHeld) {
+  if (item.recording_id != null || item.incoming == null || !projectHeld) {
+    return renderUnitSummary(item.incoming);
+  }
+  return (
+    `<div class="sync-unit-summary sync-unit-summary--project">` +
+    `<p class="sync-unit-name">${escapeHtml(item.incoming.name ?? 'Untitled')}</p>` +
+    `<p class="sync-unit-meta">Accepting changes the project's name and metadata. ` +
+    `Your recordings are not changed; each keeps its own badge.</p>` +
+    `</div>`
+  );
+}
+
+/**
  * Render the accept/decline view for a Review-and-Accept item. Presents
  * the incoming change and the Accept / Decline controls; only the incoming
  * version is stored on a Review item, so only it is shown.
  *
  * @param {import('./sync-types.js').ReviewItem} item
  * @param {boolean} [redirected=false] - whether the user was redirected here
+ * @param {boolean} [projectHeld=false] - the caller confirmed the item's
+ *   project is held here
  * @returns {string} HTML string
  */
-export function renderReviewWorkflow(item, redirected = false) {
+export function renderReviewWorkflow(item, redirected = false, projectHeld = false) {
   const ref = escapeHtml(item.unitRef);
   const applied = item.status === 'APPLIED';
   return (
@@ -465,7 +492,7 @@ export function renderReviewWorkflow(item, redirected = false) {
     `<h3 class="sync-workflow-title">Review incoming change</h3>` +
     `<p class="sync-workflow-desc">An incoming change is ready for your review. ` +
     `Accept it to apply the change, or decline to keep your local version.</p>` +
-    `<div class="sync-workflow-body">${renderUnitSummary(item.incoming)}</div>` +
+    `<div class="sync-workflow-body">${renderReviewBody(item, projectHeld)}</div>` +
     `<div class="sync-workflow-actions">` +
     `<button type="button" class="btn btn--primary" data-action="${UI_ACTIONS.ACCEPT_REVIEW}"` +
     ` data-unit-ref="${ref}"${applied ? ' disabled' : ''}>Accept</button>` +
@@ -535,9 +562,12 @@ function renderNoItem() {
  * @param {import('./sync-types.js').UnitRef} unitRef
  * @param {ItemKind} [requestedKind] - the interface the user tried to open, or
  *   omit to open whichever interface the item requires
+ * @param {Array<{project_id: string}|null>} [projects] - the projects held here;
+ *   a review of a project's own unit says what accepting it changes only when
+ *   its project is among them
  * @returns {{kind: ItemKind, redirected: boolean, html: string}}
  */
-export function renderWorkflow(state, unitRef, requestedKind = null) {
+export function renderWorkflow(state, unitRef, requestedKind = null, projects = []) {
   const route = routeWorkflow(state, unitRef, requestedKind);
   if (route.kind === null) {
     return { kind: null, redirected: false, html: renderNoItem() };
@@ -545,7 +575,12 @@ export function renderWorkflow(state, unitRef, requestedKind = null) {
   const html =
     route.kind === 'conflict'
       ? renderConflictWorkflow(route.item, route.redirected)
-      : renderReviewWorkflow(route.item, route.redirected);
+      : renderReviewWorkflow(
+          route.item,
+          route.redirected,
+          Array.isArray(projects) &&
+            projects.some((project) => project?.project_id === route.item.project_id),
+        );
   return { kind: route.kind, redirected: route.redirected, html };
 }
 

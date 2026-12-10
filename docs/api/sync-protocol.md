@@ -658,9 +658,16 @@ Key rules (the headline guarantees; the clauses below state further ones):
   project is equal. A dismissal stays. The project's own unit is settled this way
   only when the whole project is equal; until then its item stays. On adoption the baseline advances to the **resolved-against
   incoming version** of the adopted unit — a recording's own baseline entry, its
-  siblings' entries untouched, or, for the project's own name and metadata, the
-  whole project baseline — so the adopted state is re-validated against the server
+  siblings' entries untouched, or, for the project's own unit, the agreement on
+  its name and metadata alone when a review of a change to them is accepted for
+  a project held here, and otherwise the whole project baseline — so the adopted state is re-validated against the server
   (and re-detected as a conflict if another client moved it) on the next cycle.
+  Accepting a review of a change to a project's name and metadata, for a project
+  held here, adopts those fields alone: every recording keeps its local version,
+  its entry and its own review, conflict or dismissal. Accepting such a review
+  for a project no longer held here adds the incoming copy whole. A review of the
+  project's deletion on the server is decided whole: accepting it removes the
+  project, its baseline and every unit's item.
   A recording's agreement recorded in a project that has no baseline records no agreement on the project's own name and metadata: that unit keeps no baseline. Until a pull finds the whole project equal on both sides or the user adopts a side of the project's own unit, three things follow:
   - SP-11's no-baseline case classifies the unit when the two sides differ;
   - equal sides converge without recording agreement on that unit (only whole-project convergence does);
@@ -674,8 +681,11 @@ oldest and the newest. Keeping a third drops the one between them. A pull that
 shows the server holding one of them drops those sent before that one, and a
 pull that shows the server not holding the unit, or holding it at its baseline
 entry, drops them all. So does the user's decision on the unit: resolving its
-conflict, or accepting or declining its review; a decision on a project's own
-name and metadata drops them for every unit of the project. A kept version is
+conflict, or accepting or declining its review. Resolving a conflict on a
+project's own name and metadata, deciding a review of its deletion on the
+server, or accepting a review for a project no longer held here drops them for
+every unit of the project; accepting or declining any other review of the
+project's own unit drops theirs alone. A kept version is
 not agreement: it is read only as the next two paragraphs state.
 
 A unit here whose local version differs from its pulled version and from its
@@ -875,7 +885,10 @@ of the declined incoming version (for a declined server deletion, a stable
 deletion marker), keyed per unit, and later cycles honor it — the same
 incoming version is neither re-offered for review nor auto-applied, while an
 incoming version with any different content matches no recorded dismissal and
-is classified afresh, so a newer server change is offered normally. The
+is classified afresh, so a newer server change is offered normally. A
+dismissal on a project's own unit covers its name and metadata alone, so a
+later change to a recording alone does not offer it again; one stored for a
+whole-project version holds only while the server holds that same version. The
 declined version itself stays retained in recoverable form (the pull snapshot,
 or the review item's own retained copy), so declining loses nothing. A later
 decline replaces the unit's recorded dismissal, and resolving or accepting the
