@@ -1355,6 +1355,7 @@ mod tests {
             focus_epoch: 0,
             held: Vec::new(),
             window_title: None,
+            window_at_input: None,
         }
     }
 
@@ -1470,7 +1471,7 @@ mod tests {
             RawEventType::Click,
             RawEventType::RightClick,
             RawEventType::Drop {
-                source_coords: (0, 0),
+                source_coords: Some((0, 0)),
             },
         ] {
             let name = format!("{event_type:?}");

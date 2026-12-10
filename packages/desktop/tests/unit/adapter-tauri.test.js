@@ -864,6 +864,47 @@ describe('stopWithCompleteness()', () => {
 // and text are masked. Masking a label would destroy the locator and mask a
 // non-secret.
 
+// ─── The native transport's failure text ─────────────────────────────────────
+
+// Regression (no issue): the native `sync_http_request` command rejects with a
+// plain string (a Tauri command's `Err(String)`), and the shared callers read
+// `err.message`, so a desktop dispatch or sync whose request could not be sent
+// reported "Network error: undefined" instead of the native reason.
+describe('the native transport when the request cannot be sent', () => {
+  beforeEach(resetMocks);
+
+  const NATIVE_REASON = 'error sending request for url (http://127.0.0.1:9/): connection refused';
+
+  function rejectRequestsWithNativeText() {
+    mockInvoke.mock.mockImplementation(async (cmd) => {
+      if (cmd === 'sync_http_request') throw NATIVE_REASON;
+      return undefined;
+    });
+  }
+
+  it('regression_noissue_dispatch_failure_reports_the_native_reason', async () => {
+    rejectRequestsWithNativeText();
+    const { sendPayload } = await import('../../shared/dispatch-core.js');
+    await assert.rejects(
+      sendPayload('http://127.0.0.1:9/hook', null, { a: 1 }, { maxRetries: 0 }),
+      (err) => {
+        assert.equal(err.message, `Network error: ${NATIVE_REASON}`);
+        return true;
+      },
+    );
+  });
+
+  it('regression_noissue_sync_pull_failure_reports_the_native_reason', async () => {
+    rejectRequestsWithNativeText();
+    const { pullProjects } = await import('../../shared/sync-client.js');
+    const result = await pullProjects('http://127.0.0.1:9', null, null, null);
+    assert.deepEqual(
+      result.errors.map((e) => e.message),
+      [`Network error fetching project manifest: ${NATIVE_REASON}`],
+    );
+  });
+});
+
 describe('_redactSensitive leaves locators and provider facts untouched', () => {
   function sensitiveAction() {
     return {

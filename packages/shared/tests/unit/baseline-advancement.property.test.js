@@ -95,7 +95,12 @@ import assert from 'node:assert/strict';
 import fc from 'fast-check';
 
 import { sync } from '../../sync-client.js';
-import { acceptReview, declineReview, resolveConflict } from '../../conflict-resolution.js';
+import {
+  acceptReview,
+  declineReview,
+  resolveConflict,
+  DISMISSED_DELETION_DIGEST,
+} from '../../conflict-resolution.js';
 import {
   createEmptySyncState,
   setSettings,
@@ -1334,44 +1339,48 @@ describe('a recording equal on both sides while another unit of its project diff
     assert.equal(entry(held, R), digestRecording(v0), 'held');
   });
 
-  /** Agreed on R at v0 and R2 at sib0, with a review or conflict stored for R. */
-  function storedFor(what) {
+  /**
+   * Agreed on R at v0 and R2 at sib0, with a conflict stored for R whose side
+   * here holds v2, an edit other than v1, the version both sides come to hold.
+   */
+  function conflictStored() {
     const seed = createEmptySyncState();
     advanceBaseline(seed, ID, projOf(ID, [v0, sib0]), FIXED_NOW);
-    if (what === 'review') upsertReview(seed, `${ID}:${R}`, v1, FIXED_NOW);
-    else upsertConflict(seed, `${ID}:${R}`, v2, v1, FIXED_NOW);
+    upsertConflict(seed, `${ID}:${R}`, v2, v1, FIXED_NOW);
     return makeStore(seed);
   }
 
-  it('leaves the entry and the item of a recording that has one stored as they were', async () => {
-    for (const what of ['review', 'conflict']) {
-      const store = storedFor(what);
-      const before = structuredClone(store.getState());
+  it('leaves the entry and the conflict of a recording whose conflict holds another version here as they were', async () => {
+    const store = conflictStored();
+    const before = structuredClone(store.getState());
 
-      await cycle(store, projOf(ID, [v1, sib0]), projOf(ID, [v1, sib1]));
+    await cycle(store, projOf(ID, [v1, sib0]), projOf(ID, [v1, sib1]));
 
-      const after = store.getState();
-      assert.equal(entry(store, R), digestRecording(v0), `${what}: the entry stays`);
-      assert.deepEqual(
-        after.reviews[`${ID}:${R}`],
-        before.reviews[`${ID}:${R}`],
-        `${what}: review`,
-      );
-      assert.deepEqual(after.conflicts[`${ID}:${R}`], before.conflicts[`${ID}:${R}`], what);
-    }
+    assert.equal(entry(store, R), digestRecording(v0), 'the entry stays');
+    assert.deepEqual(store.getState().conflicts[`${ID}:${R}`], before.conflicts[`${ID}:${R}`]);
   });
 
-  it('surfaces a later edit here to a recording that has one stored as a conflict holding it', async () => {
-    for (const what of ['review', 'conflict']) {
-      const store = storedFor(what);
-      await cycle(store, projOf(ID, [v1, sib0]), projOf(ID, [v1, sib1]));
+  it('surfaces a later edit here to such a recording as a conflict holding it', async () => {
+    const store = conflictStored();
+    await cycle(store, projOf(ID, [v1, sib0]), projOf(ID, [v1, sib1]));
 
-      const { result } = await cycle(store, projOf(ID, [v2, sib0]), projOf(ID, [v1, sib1]));
+    const { result } = await cycle(store, projOf(ID, [v2, sib0]), projOf(ID, [v1, sib1]));
 
-      assert.ok(result.conflicts.includes(`${ID}:${R}`), `${what}: the edit is a conflict`);
-      const item = getItem(store.getState(), `${ID}:${R}`);
-      assert.equal(digestRecording(item.local), digestRecording(v2), `${what}: it holds the edit`);
-    }
+    assert.ok(result.conflicts.includes(`${ID}:${R}`), 'the edit is a conflict');
+    const item = getItem(store.getState(), `${ID}:${R}`);
+    assert.equal(digestRecording(item.local), digestRecording(v2), 'it holds the edit');
+  });
+
+  it('clears a review of it, whatever version the server offered, and its entry advances', async () => {
+    const seed = createEmptySyncState();
+    advanceBaseline(seed, ID, projOf(ID, [v0, sib0]), FIXED_NOW);
+    upsertReview(seed, `${ID}:${R}`, v2, FIXED_NOW);
+    const store = makeStore(seed);
+
+    await cycle(store, projOf(ID, [v1, sib0]), projOf(ID, [v1, sib1]));
+
+    assert.equal(getItem(store.getState(), `${ID}:${R}`), null, 'the review is cleared');
+    assert.equal(entry(store, R), digestRecording(v1), 'R agreed at the version both sides hold');
   });
 
   // A dismissal is a decision already made, not one waiting: the recording's
@@ -1611,5 +1620,374 @@ describe("a project's own name and metadata equal on both sides while a recordin
     await cycle(projOf(ID, [r0, sib0]), projOf(ID, [r0, sib1]));
 
     assert.deepEqual(Object.keys(agreed()).sort(), ['project_id', 'recordings']);
+  });
+});
+
+// ─── A stored review or conflict of a unit a pull finds equal on both sides ──
+
+// Regression: #970 — a review left stored after both sides became equal kept
+// the next edit here from reaching the server, and accepting it dropped that
+// edit. A pull that finds a unit equal on both sides clears its review, and its
+// conflict only when the conflict's version here is what both sides hold, and
+// the entry advances; a conflict that stays keeps its unit's entry, also when
+// the whole project is equal (SP-10).
+describe('a review or conflict stored for a unit a pull finds equal on both sides', () => {
+  const ID = '018f0000-0000-7000-8000-000000000970';
+  const R = '018f0000-0000-7000-8000-0000000009d1';
+  const R2 = '018f0000-0000-7000-8000-0000000009d2';
+  const s = (n) => ({ uuid: `u${n}`, logical_id: `l${n}`, step_number: n, deleted: false });
+  const v0 = recOf(R, 'r', [s(1)]);
+  const v1 = recOf(R, 'r', [s(1), s(2)]);
+  const v2 = recOf(R, 'r', [s(1), s(2), s(3)]);
+  const vX = recOf(R, 'r', [s(1), s(9)]);
+  const sib0 = recOf(R2, 's', [s(11)]);
+  const sib1 = recOf(R2, 's', [s(11), s(12)]);
+  const RR = `${ID}:${R}`;
+  let onServer;
+  let store;
+
+  /** A server that keeps what is pushed. */
+  function installServer() {
+    const resp = (status, body) => makeResponse(status, body);
+    globalThis.fetch = async (url, options) => {
+      if ((options?.method ?? 'GET') === 'PUT') {
+        const body = JSON.parse(options.body);
+        onServer = { ...body.project, recordings: body.recordings };
+        return resp(200, { ok: true });
+      }
+      if (url.endsWith('/projects')) return resp(200, [{ project_id: ID, name: onServer.name }]);
+      return resp(200, buildPayload(onServer));
+    };
+  }
+
+  /** Start agreed on `agreed`, with `seedFn` applied to the sync state. */
+  function start(agreed, seedFn = () => {}) {
+    const seed = createEmptySyncState();
+    advanceBaseline(seed, ID, agreed, FIXED_NOW);
+    seedFn(seed);
+    store = makeStore(seed);
+    onServer = structuredClone(agreed);
+    installServer();
+  }
+
+  /** One cycle of `local` against the server as it stands. */
+  async function cycle(local, locked = []) {
+    const out = await sync(
+      SERVER,
+      null,
+      [local],
+      STUB_SCHEMA,
+      () => true,
+      store,
+      makeLiveState(locked),
+    );
+    return { result: out.result, local: out.projects[0] };
+  }
+
+  const entry = (rid) => getRecordingBaselineDigest(getBaseline(store.getState(), ID), rid);
+  const stepsOn = (project, rid) => findRecording(project, rid).steps.map((x) => x.uuid);
+
+  it('regression_970_a_review_both_sides_have_since_made_goes_away_and_the_next_edit_is_sent', async () => {
+    start(projOf(ID, [v0, sib0]));
+    // Another device adds a step to R: R is offered for review.
+    onServer = projOf(ID, [v1, sib0]);
+    let out = await cycle(projOf(ID, [v0, sib0]));
+    assert.deepEqual(out.result.review, [RR]);
+    // The same step is added here by hand: the project is equal on both sides.
+    out = await cycle(projOf(ID, [v1, sib0]));
+    assert.deepEqual(out.result.review, []);
+    assert.equal(getItem(store.getState(), RR), null, 'nothing is left to review');
+    // A further step here reaches the server.
+    out = await cycle(projOf(ID, [v2, sib0]));
+    assert.deepEqual(out.result.conflicts, []);
+    out = await cycle(out.local);
+    assert.deepEqual(stepsOn(onServer, R), ['u1', 'u2', 'u3']);
+    assert.deepEqual(stepsOn(out.local, R), ['u1', 'u2', 'u3']);
+    assert.equal(acceptReview(store.getState(), [out.local], RR).reason, 'not-found');
+  });
+
+  it('clears such a review in a project that differs elsewhere, and the next edit is sent', async () => {
+    start(projOf(ID, [v0, sib0]), (seed) => upsertReview(seed, RR, v1, FIXED_NOW));
+    onServer = projOf(ID, [v1, sib1]);
+
+    await cycle(projOf(ID, [v1, sib0]));
+
+    assert.equal(getItem(store.getState(), RR), null, 'the review is cleared');
+    assert.equal(entry(R), digestRecording(v1), 'R agreed at the version both sides hold');
+    const { result } = await cycle(projOf(ID, [v2, sib0]));
+    assert.deepEqual(result.conflicts, []);
+    assert.deepEqual(stepsOn(onServer, R), ['u1', 'u2', 'u3'], 'the edit was sent');
+  });
+
+  it('clears such a review whose entry already holds that version, and the next edit is sent', async () => {
+    // Stored before this rule: both sides and the entry at v1, the review still there.
+    start(projOf(ID, [v1, sib0]), (seed) => upsertReview(seed, RR, v1, FIXED_NOW));
+    onServer = projOf(ID, [v1, sib1]);
+
+    await cycle(projOf(ID, [v1, sib0]));
+    assert.equal(getItem(store.getState(), RR), null, 'the review is cleared');
+
+    await cycle(projOf(ID, [v2, sib0]));
+    assert.deepEqual(stepsOn(onServer, R), ['u1', 'u2', 'u3'], 'the edit was sent');
+  });
+
+  it('clears a review of a deletion and a conflict holding the agreed version here', async () => {
+    const seeds = {
+      'a review of a deletion': (seed) => upsertReview(seed, RR, null, FIXED_NOW),
+      'a conflict holding the agreed version here': (seed) =>
+        upsertConflict(seed, RR, v1, vX, FIXED_NOW),
+    };
+    for (const [what, seedFn] of Object.entries(seeds)) {
+      start(projOf(ID, [v0, sib0]), seedFn);
+      onServer = projOf(ID, [v1, sib0]);
+
+      await cycle(projOf(ID, [v1, sib0]));
+
+      assert.equal(getItem(store.getState(), RR), null, `${what}: cleared`);
+      assert.equal(entry(R), digestRecording(v1), `${what}: R agreed`);
+    }
+  });
+
+  it('clears a review the server has since replaced with the version made here, and the next edit is sent', async () => {
+    start(projOf(ID, [v0, sib0]));
+    onServer = projOf(ID, [v1, sib0]);
+    let out = await cycle(projOf(ID, [v0, sib0]));
+    assert.deepEqual(out.result.review, [RR]);
+    // The server moves on to v2, and the same v2 is made here by hand.
+    onServer = projOf(ID, [v2, sib0]);
+    out = await cycle(projOf(ID, [v2, sib0]));
+    assert.deepEqual(out.result.review, []);
+    assert.equal(getItem(store.getState(), RR), null, 'the review is cleared');
+
+    const v3 = recOf(R, 'r', [s(1), s(2), s(3), s(4)]);
+    out = await cycle(projOf(ID, [v3, sib0]));
+
+    assert.deepEqual(out.result.conflicts, []);
+    assert.deepEqual(stepsOn(onServer, R), ['u1', 'u2', 'u3', 'u4'], 'the edit was sent');
+  });
+
+  it("clears a review of the project's own unit once the whole project is equal, and the next rename is sent", async () => {
+    start(projOf(ID, [v0, sib0]));
+    onServer = projOf(ID, [v0, sib0], '-n2');
+    let out = await cycle(projOf(ID, [v0, sib0]));
+    assert.deepEqual(out.result.review, [ID]);
+    // The same rename here, and a step added to R here: sent, the review stays.
+    out = await cycle(projOf(ID, [v1, sib0], '-n2'));
+    assert.ok(getItem(store.getState(), ID), 'the review stays while the project differs');
+    // The project is equal as a whole.
+    out = await cycle(out.local);
+    assert.equal(getItem(store.getState(), ID), null, 'the review is cleared');
+    assert.equal(getBaseline(store.getState(), ID).agreedState.name, `proj-${ID}-n2`);
+
+    out = await cycle({ ...out.local, name: `proj-${ID}-n3` });
+
+    assert.deepEqual(out.result.conflicts, []);
+    assert.equal(onServer.name, `proj-${ID}-n3`, 'the rename was sent');
+  });
+
+  it('keeps a conflict holding a deletion made here once a project-level accept brings the recording back', async () => {
+    start(projOf(ID, [v0, sib0], ''));
+    onServer = projOf(ID, [v1, sib0], '-n2');
+    const out = await cycle(projOf(ID, [sib0]));
+    assert.deepEqual(out.result.conflicts, [RR], 'deleted here, changed there');
+    const accepted = acceptReview(store.getState(), [out.local], ID);
+    assert.equal(accepted.ok, true);
+
+    await cycle(accepted.projects[0]);
+
+    const item = getItem(store.getState(), RR);
+    assert.ok(item, 'the conflict stays');
+    assert.equal(item.local, null, 'it holds the deletion made here');
+  });
+
+  it('clears a conflict holding a deletion made here of a recording with no entry once it is gone from both sides', async () => {
+    const OTHER = '018f0000-0000-7000-8000-000000000971';
+    start(projOf(ID, [sib0]), (seed) => {
+      upsertReview(seed, ID, projOf(ID, [sib0], '-offered'), FIXED_NOW);
+      upsertConflict(seed, `${OTHER}:${R}`, null, v1, FIXED_NOW);
+    });
+    // R is new here and sent: this client keeps the version it sent, and R
+    // has no entry.
+    await cycle(projOf(ID, [v0, sib0]));
+    assert.ok(store.getState().sentVersions?.[ID], 'a version of R is kept');
+    // R is deleted here while another device changes it: a delete-vs-change
+    // conflict holding the deletion made here.
+    onServer = projOf(ID, [v1, sib0]);
+    const out = await cycle(projOf(ID, [sib0]));
+    assert.deepEqual(out.result.conflicts, [RR]);
+    assert.equal(getItem(store.getState(), RR).local, null);
+    assert.equal(entry(R), null, 'R has no entry');
+    // R is then gone from the server too, and R2 differs.
+    onServer = projOf(ID, [sib1]);
+
+    await cycle(projOf(ID, [sib0]));
+
+    assert.equal(getItem(store.getState(), RR), null, 'the conflict is cleared');
+    assert.ok(getItem(store.getState(), ID), "the project's own review stays");
+    assert.ok(getItem(store.getState(), `${OTHER}:${R}`), "another project's conflict stays");
+  });
+
+  it('keeps a conflict holding a version made here of a recording with no entry once it is gone from both sides', async () => {
+    start(projOf(ID, [sib0]));
+    // R is new on both sides with different content: a conflict with no entry.
+    onServer = projOf(ID, [v1, sib0]);
+    const out = await cycle(projOf(ID, [vX, sib0]));
+    assert.deepEqual(out.result.conflicts, [RR]);
+    // R is then gone from both sides, and R2 differs.
+    onServer = projOf(ID, [sib1]);
+
+    await cycle(projOf(ID, [sib0]));
+
+    const item = getItem(store.getState(), RR);
+    assert.ok(item, 'the conflict stays');
+    assert.equal(
+      digestRecording(item.local),
+      digestRecording(vX),
+      'it holds the version made here',
+    );
+  });
+
+  it('settles the item of a recording gone from both sides as an equal pull does', async () => {
+    const cases = [
+      [
+        'a review, the project differing elsewhere',
+        (seed) => upsertReview(seed, RR, null, FIXED_NOW),
+        [sib1],
+        null,
+      ],
+      [
+        'a review, the project equal',
+        (seed) => upsertReview(seed, RR, v1, FIXED_NOW),
+        [sib0],
+        null,
+      ],
+      [
+        'a conflict deleted here, the project differing elsewhere',
+        (seed) => upsertConflict(seed, RR, null, v1, FIXED_NOW),
+        [sib1],
+        null,
+      ],
+      [
+        'a conflict holding an edit here, the project differing elsewhere',
+        (seed) => upsertConflict(seed, RR, vX, null, FIXED_NOW),
+        [sib1],
+        'stays',
+      ],
+      [
+        'a conflict holding an edit here, the project equal',
+        (seed) => upsertConflict(seed, RR, vX, null, FIXED_NOW),
+        [sib0],
+        'stays',
+      ],
+    ];
+    for (const [what, seedFn, serverRecordings, outcome] of cases) {
+      start(projOf(ID, [v0, sib0]), seedFn);
+      onServer = projOf(ID, serverRecordings);
+
+      await cycle(projOf(ID, [sib0]));
+
+      if (outcome === 'stays') {
+        assert.ok(getItem(store.getState(), RR), `${what}: the item stays`);
+        assert.equal(entry(R), digestRecording(v0), `${what}: R keeps its entry`);
+      } else {
+        assert.equal(getItem(store.getState(), RR), null, `${what}: cleared`);
+        assert.equal(entry(R), null, `${what}: R has no entry`);
+      }
+    }
+  });
+
+  it('leaves the review and the entry of a locked recording as they were while the whole project is equal', async () => {
+    start(projOf(ID, [v0, sib0]), (seed) => upsertReview(seed, RR, v1, FIXED_NOW));
+    onServer = projOf(ID, [v1, sib1]);
+
+    await cycle(projOf(ID, [v1, sib1]), [R]);
+
+    assert.ok(store.getState().reviews[RR], 'the review stays');
+    assert.equal(entry(R), digestRecording(v0), 'R keeps its entry');
+    assert.equal(entry(R2), digestRecording(sib1), 'R2 agreed');
+  });
+
+  it('keeps a conflict retaining another version of a recording, and its entry, while the whole project is equal', async () => {
+    start(projOf(ID, [v0, sib0]), (seed) => upsertConflict(seed, RR, vX, v1, FIXED_NOW));
+    onServer = projOf(ID, [v1, sib1]);
+
+    await cycle(projOf(ID, [v1, sib1]));
+
+    assert.ok(store.getState().conflicts[RR], 'the conflict stays');
+    assert.equal(entry(R), digestRecording(v0), 'R keeps its entry');
+    assert.equal(entry(R2), digestRecording(sib1), 'R2 agreed');
+    const { result } = await cycle(projOf(ID, [v2, sib1]));
+    assert.ok(result.conflicts.includes(RR), 'a later edit here is a conflict');
+    assert.equal(digestRecording(getItem(store.getState(), RR).local), digestRecording(v2));
+    assert.deepEqual(stepsOn(onServer, R), ['u1', 'u2'], 'the server keeps its version');
+  });
+
+  it("keeps a conflict retaining another version of the project's own unit, and its agreement, while the whole project is equal", async () => {
+    const there = projOf(ID, [v0, sib1], '-there');
+    start(projOf(ID, [v0, sib0]), (seed) =>
+      upsertConflict(seed, ID, projOf(ID, [v0, sib0], '-here'), there, FIXED_NOW),
+    );
+    onServer = there;
+
+    await cycle(structuredClone(there));
+
+    assert.ok(store.getState().conflicts[ID], 'the conflict stays');
+    const agreed = getBaseline(store.getState(), ID).agreedState;
+    assert.equal(agreed.name, `proj-${ID}`, 'the agreed name stays');
+    assert.equal(entry(R2), digestRecording(sib1), 'R2 agreed');
+    const { result } = await cycle(projOf(ID, [v0, sib1], '-again'));
+    assert.ok(result.conflicts.includes(ID), 'a later rename here is a conflict');
+    assert.equal(getItem(store.getState(), ID).local.name, `proj-${ID}-again`);
+    assert.equal(onServer.name, `proj-${ID}-there`, 'the server keeps its name');
+  });
+
+  it('keeps a recording conflict holding the only copy of an edit after its project-level review is accepted', async () => {
+    const vA = recOf(R, 'r', [s(1), s(4)]);
+    const vB = recOf(R, 'r', [s(1), s(5)]);
+    start(projOf(ID, [v0, sib0]));
+    onServer = projOf(ID, [vB, sib0], '-renamed');
+    let out = await cycle(projOf(ID, [vA, sib0]));
+    assert.deepEqual(out.result.review, [ID]);
+    assert.deepEqual(out.result.conflicts, [RR]);
+    const accepted = acceptReview(store.getState(), [out.local], ID);
+    assert.equal(accepted.ok, true);
+
+    out = await cycle(accepted.projects[0]);
+
+    const item = getItem(store.getState(), RR);
+    assert.equal(digestRecording(item.local), digestRecording(vA), 'the conflict keeps the edit');
+    // Keeping it: the resolved state retains both histories (SP-16).
+    const keep = recOf(R, 'r', [s(1), s(4), s(5)]);
+    const kept = resolveConflict(store.getState(), [out.local], RR, keep);
+    assert.equal(kept.ok, true);
+    assert.ok(stepsOn(kept.projects[0], R).includes('u4'), 'keeping it brings the edit back');
+    await cycle(kept.projects[0]);
+    assert.ok(stepsOn(onServer, R).includes('u4'), 'and it reaches the server');
+  });
+
+  it('keeps every dismissal of a project found equal as a whole; the declined versions served again stay unapplied', async () => {
+    const declined = recOf(R, 'r', [s(1), s(2), s(6)]);
+    const seedFn = (seed) => {
+      upsertReview(seed, RR, v1, FIXED_NOW);
+      recordDismissedIncoming(seed, RR, digestRecording(declined));
+      recordDismissedIncoming(seed, `${ID}:${R2}`, DISMISSED_DELETION_DIGEST);
+      setSettings(seed, { autoAcceptUpdates: true, autoAcceptDeletions: true });
+    };
+    start(projOf(ID, [v0, sib0]), seedFn);
+    onServer = projOf(ID, [v1, sib0]);
+
+    await cycle(projOf(ID, [v1, sib0]));
+
+    const state = store.getState();
+    assert.equal(getItem(state, RR), null, 'the review is cleared');
+    assert.equal(state.dismissedIncoming[RR], digestRecording(declined), 'R: dismissal kept');
+    assert.equal(state.dismissedIncoming[`${ID}:${R2}`], DISMISSED_DELETION_DIGEST, 'R2: kept');
+
+    onServer = projOf(ID, [declined]);
+    const { result, local } = await cycle(projOf(ID, [v1, sib0]));
+    assert.deepEqual(result.autoAppliedUpdates, [], 'the declined update is not applied');
+    assert.deepEqual(result.autoAppliedDeletions, [], 'the declined deletion is not applied');
+    assert.deepEqual(stepsOn(local, R), ['u1', 'u2']);
+    assert.ok(findRecording(local, R2), 'R2 stays here');
   });
 });

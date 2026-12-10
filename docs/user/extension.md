@@ -34,7 +34,7 @@ The commit button stays disabled while the list is empty. In narration mode it a
 
 Closing the side panel does not stop capture: actions keep collecting while it is closed. The reopened panel starts at the projects list. Entering the recording again discards what collected in the meantime.
 
-Re-recording a step (the pencil icon) starts from an empty list. Canceling a re-record does not restore the previous list: actions captured during the re-record stay pending. Leaving the recording through the breadcrumb ends a re-record the way Cancel does.
+Re-recording a step (the pencil icon) starts from an empty list, and the step keeps its place in the list. Canceling a re-record discards the actions captured during it and does not restore the previous list. Leaving the recording through the breadcrumb ends a re-record the way Cancel does.
 
 ### Side panels in two windows
 
@@ -178,6 +178,8 @@ After a sync, rows that need a decision carry a badge:
 - **Conflict**: the same recording or project changed on both sides. You choose which version to keep. A project whose name and metadata this client and the server have not yet agreed on counts as changed on the side that still holds it when the other side deletes it (sync protocol [SP-10](../api/sync-protocol.md#reconcile-phase)).
 
 A recording row in the project view shows its own badge, and so does a project row. A project row also shows one rolled-up badge per kind when any of its recordings needs attention. Selecting a rolled-up badge opens the project to show the marked recordings. Selecting any other badge opens the resolution view, where **Back** leaves the item unresolved and keeps the badge.
+
+A badge also goes away at a sync that finds this device and the server holding the same version: a Review badge, and a Conflict badge when your version in it is that version. A recording open during that sync, and a project's own badge while one of its recordings differs, keep theirs.
 
 ### Resolve a review
 

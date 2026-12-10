@@ -31,9 +31,9 @@
  * a parked sentinel is evicted on the wait window below). It reaches the pending
  * list through the platform-specific members this file adds beside the declared
  * set: `getPendingActions` for the count and the actions a commit collects, and
- * `clearPendingActions` when a new recording is created, when the user clears
- * the step, once a step has been committed, and when a re-record opens or is
- * cancelled.
+ * `clearPendingActions` when a recording is created or opened, when the user
+ * clears the step, once a step has been committed, and when a re-record opens
+ * or is cancelled.
  *
  * Which declared members the shipped panel reaches, and what for:
  * `loadSchema` for the composed schema behind an export's format stamp, a
@@ -88,7 +88,8 @@ function _headersToRecord(headers) {
  * `fetch`-shaped transport backed by the native `sync_http_request` command.
  * Returns the strict response subset the shared HTTP code uses
  * (`ok`/`status`/`headers.get`/`json`/`text`). The webview `signal` is not
- * plumbed through `invoke`; the native command enforces its own timeout.
+ * plumbed through `invoke`; the native command enforces its own timeout. A
+ * request that cannot be sent rejects with an Error carrying the native reason.
  *
  * @param {string} url
  * @param {{method?: string, headers?: object, body?: string|null}} [options]
@@ -96,12 +97,19 @@ function _headersToRecord(headers) {
  */
 async function tauriRequest(url, options = {}) {
   const { method = 'GET', headers = {}, body = null } = options;
-  const result = await invoke('sync_http_request', {
-    method,
-    url,
-    headers: _headersToRecord(headers),
-    body: body ?? null,
-  });
+  let result;
+  try {
+    result = await invoke('sync_http_request', {
+      method,
+      url,
+      headers: _headersToRecord(headers),
+      body: body ?? null,
+    });
+  } catch (err) {
+    // The native command rejects with its reason as a plain string; the seam's
+    // callers read a rejection as an Error, as `fetch`'s (dispatch DI-12).
+    throw err instanceof Error ? err : new Error(String(err), { cause: err });
+  }
   const headerMap = result?.headers ?? {};
   const status = result?.status ?? 0;
   const bodyText = result?.body ?? '';

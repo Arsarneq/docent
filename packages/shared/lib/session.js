@@ -132,6 +132,18 @@ export function resolveActiveSteps(recording) {
 }
 
 /**
+ * The step number a committed step takes: a re-record keeps the number of the
+ * active step it replaces, and any other step goes after the active steps.
+ * @param {Step[]} activeSteps the recording's active steps
+ * @param {string} [logicalId] the re-recorded step's logical id
+ * @returns {number}
+ */
+export function committedStepNumber(activeSteps, logicalId) {
+  const replaced = logicalId ? activeSteps.find((s) => s.logical_id === logicalId) : undefined;
+  return replaced?.step_number ?? activeSteps.length + 1;
+}
+
+/**
  * Returns all historical versions for a given logical_id, newest first.
  * @param {Recording} recording
  * @param {string} logical_id

@@ -289,6 +289,54 @@ test.describe('Desktop Re-record Flow', () => {
     await page.fill('#narration-input', 'b1');
     await expect(page.locator('#btn-commit-step')).toBeDisabled();
   });
+
+  // A re-record replaces the step it re-records, in its place
+  // (docs/user/extension.md, the pencil icon).
+  test('a re-recorded step keeps its place among the steps', async ({ page }) => {
+    await openPanel(page, server);
+    await seedRecordedStep(page, {
+      project: 'P',
+      recording: 'R',
+      actions: [LOGIN_CLICK],
+      narration: 'first',
+    });
+    await seedRecordedStep(page, {
+      project: null,
+      recording: null,
+      actions: [LOGIN_CLICK],
+      narration: 'second',
+    });
+
+    await page.locator('[data-action="edit"]').first().click();
+    await expect(page.locator('#rerecord-banner')).toBeVisible();
+    await fireCaptureActions(page, [{ ...LOGIN_CLICK, timestamp: Date.now() }]);
+    await expect(page.locator('#pending-action-count')).toHaveText('1');
+    await page.fill('#narration-input', 'first, again');
+    await page.click('#btn-commit-step');
+    await expect(page.locator('#rerecord-banner')).toBeHidden();
+
+    await expect(page.locator('.step-item .step-narration')).toHaveText(['first, again', 'second']);
+  });
+
+  // Creating a recording discards what was captured and not committed, as
+  // the extension's does (docs/user/extension.md#pending-actions).
+  test('a new recording starts with no actions pending', async ({ page }) => {
+    await openPanel(page, server);
+    await seedRecordedStep(page, {
+      project: 'P',
+      recording: 'A',
+      actions: [LOGIN_CLICK],
+      narration: null,
+    });
+    await expect(page.locator('#pending-action-count')).toHaveText('1');
+
+    await page.click('#bc-project');
+    await page.waitForSelector('#view-project:not(.hidden)');
+    await seedRecordedStep(page, { project: null, recording: 'B', actions: null, narration: null });
+
+    await page.fill('#narration-input', 'b1');
+    await expect(page.locator('#btn-commit-step')).toBeDisabled();
+  });
 });
 
 // ─── Drag Reorder Flow ────────────────────────────────────────────────────────

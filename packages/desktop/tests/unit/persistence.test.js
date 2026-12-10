@@ -338,6 +338,35 @@ describe('the sync-state store over the session state', () => {
     assert.equal(persisted, 1, 'the session is written once');
   });
 
+  // Regression (no issue): a sync whose state persist failed went on as if it
+  // held (sync-protocol SP-19), and the session kept the unsaved sync state, so
+  // the next save of anything else wrote it after all.
+  it('regression_noissue_a_failed_save_rejects_and_leaves_the_session_as_it_was', async () => {
+    const session = { projects: [], syncState: { baselines: { a: 1 } } };
+    const store = createSessionSyncStore(
+      () => session,
+      async () => {
+        throw new Error('disk full');
+      },
+    );
+
+    await assert.rejects(store.save({ baselines: { a: 2 } }), /disk full/);
+    assert.deepEqual(session.syncState, { baselines: { a: 1 } });
+  });
+
+  it('regression_noissue_a_failed_first_save_leaves_the_session_without_sync_state', async () => {
+    const session = { projects: [] };
+    const store = createSessionSyncStore(
+      () => session,
+      async () => {
+        throw new Error('disk full');
+      },
+    );
+
+    await assert.rejects(store.save({ baselines: { a: 2 } }), /disk full/);
+    assert.equal(Object.prototype.hasOwnProperty.call(session, 'syncState'), false);
+  });
+
   it('hands out an empty state when none is held', async () => {
     const store = createSessionSyncStore(
       () => ({ projects: [] }),
