@@ -11446,6 +11446,98 @@ fn a_type_pending_at_a_dropped_value_change_comes_out_ahead_of_its_keys_when_the
     );
 }
 
+/// A pause ends nothing for the key either: its value change came, so the
+/// wait for keys that took no text does not write it, and the value of `c`,
+/// read in time after the pause, makes it part of the one `type`.
+#[test]
+fn a_key_kept_at_a_dropped_value_change_waits_through_a_pause() {
+    let events = type_a_then_b_with_a_dropped_change(&[Some(("abc", 3))], &[], |harness, _| {
+        thread::sleep(Duration::from_millis(900));
+        then_c_and_its_value_change(harness, now_ms());
+    });
+    assert_eq!(
+        typed_actions_of(&events),
+        on_field(&["type abc"]),
+        "got {events:?}"
+    );
+}
+
+/// A dead key waiting for the key after it when the value change comes is
+/// no key after the pending `type`: what it was is not decided yet. `c` and
+/// its value, a dead key, a value change that gives no value, then Enter,
+/// with which the program enters the accent. The `type` pending since `c` is
+/// written at Enter with no `key` for the dead key behind it, and the dead
+/// key is part of the text entered then (docent#769).
+#[test]
+fn a_dead_key_waiting_at_a_dropped_value_change_is_no_key_after_the_type() {
+    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(in_dialog(layout_key(1, now_ms(), 0x43)));
+    field_holds(&scene, "c");
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_key(3));
+    thread::sleep(Duration::from_millis(150));
+    {
+        let mut scene = scene.lock().unwrap();
+        scene.element.text = None;
+        scene.element.value = None;
+    }
+    harness.send_event(in_dialog(value_change(4, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    field_holds(&scene, "c");
+    harness.send_event(in_dialog(layout_key(5, now_ms(), 0x0D)));
+    field_holds(&scene, "c\u{b4}\r\n");
+    harness.send_event(in_dialog(value_change(6, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(900));
+    assert_eq!(
+        types_and_keys(&harness.shutdown()),
+        vec!["type c", "key Enter", "type c\u{b4}\r\n"]
+    );
+}
+
+/// On a field described by focus, with a `type` pending: the value of `a`
+/// is read in time, `b`'s value change finds the focus moved off the field
+/// by the program and is no `type`, and the value of `c`, read in time once
+/// the focus is back, is the value of the `type` pending since `a`.
+#[test]
+fn a_type_pending_at_a_value_change_dropped_off_the_marked_field_takes_a_later_value() {
+    let (backend, scene, _queries, controls) =
+        MovingFocusBackend::with_controls(file_name_field(""), Controls::default());
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(numbered_in_dialog(
+        packet_key(1, now_ms(), u16::from(b'a')),
+        1,
+    ));
+    harness.settled(&controls);
+    show_value(&scene, "a");
+    controls.lock().unwrap().latest_keys.insert(DIALOG, 1); // read in time
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    harness.send_event(numbered_in_dialog(
+        packet_key(3, now_ms(), u16::from(b'b')),
+        2,
+    ));
+    harness.settled(&controls);
+    let field = scene.lock().unwrap().element.clone();
+    scene.lock().unwrap().element = scene_element("Button", "Dialog > Button:Save", None);
+    harness.send_event(in_dialog(value_change(4, now_ms(), DIALOG)));
+    harness.settled(&controls);
+    scene.lock().unwrap().element = field;
+    show_value(&scene, "abc");
+    controls.lock().unwrap().latest_keys.insert(DIALOG, 3);
+    harness.send_event(numbered_in_dialog(
+        packet_key(5, now_ms(), u16::from(b'c')),
+        3,
+    ));
+    harness.send_event(in_dialog(value_change(6, now_ms(), DIALOG)));
+    let events = harness.shutdown();
+    assert_eq!(
+        typed_in_recorded_order(&events),
+        on_field(&["type abc"]),
+        "got {events:?}"
+    );
+}
+
 // The value change of a key takes the value an event carried for that key
 // also where the worker gets to it after later keys carried values of their
 // own (DCP-18).
@@ -12342,8 +12434,8 @@ fn a_key_that_took_no_text_is_written_ahead_of_the_dead_key_behind_it_when_the_t
 
 #[test]
 fn a_value_reported_again_while_only_a_dead_key_waits_is_no_second_type() {
-    // C and its value, a dead key, a value change that gives no value (it
-    // writes the `type` and keeps the keys), and then the program reports the
+    // C and its value, a dead key, a value change that gives no value (no
+    // `type`: the pending one stays pending), and then the program reports the
     // field's value once more. Only the dead key is buffered, and it enters
     // nothing, so the report is a repeat and no text typed over itself.
     let set_value = |scene: &Arc<Mutex<FocusScene>>, value: Option<&str>| {
