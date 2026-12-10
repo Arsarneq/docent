@@ -15,18 +15,20 @@
  *   - APPLIES the incoming change — the affected unit in the returned
  *     projects equals the incoming version: for a recording-level item the named
  *     recording in its project becomes byte-identical to the incoming recording;
- *     for a project-level item the project becomes byte-identical to the incoming
- *     project (replacing a present local copy, or added when none existed).
+ *     for a project-level item the project's own name and metadata become the
+ *     incoming project's, every local recording kept as it is (or the incoming
+ *     project is added whole when none existed).
  *   - ADVANCES the baseline to the **resolved-against incoming version**, PER-UNIT
  * — NOT to the adopted local state. A recording-level
  *     accept replaces ONLY the affected recording's entry in the per-project
  *     baseline with the incoming recording, leaving every sibling baseline entry
  *     untouched (so resolving one recording never marks a locally-changed sibling
  *     as agreed — the latent whole-project-baseline bug this revision fixes). A
- *     project-level accept advances the whole project baseline to the incoming
- *     project. For an accept the resolved-against version equals the adopted
- *     state, so the Unit reads as already-converged on a subsequent identical
- *     pull.
+ *     project-level accept advances the agreement on the project's own name
+ *     and metadata alone, every recording entry untouched (the whole baseline
+ *     for a project added whole). For an accept the resolved-against version
+ *     equals the adopted state, so the Unit reads as already-converged on a
+ *     subsequent identical pull.
  *   - MARKS the item APPLIED — the returned item's status is `APPLIED`.
  *   - CLEARS the item — the Unit returns to the NONE state, so a later
  *     cycle processes it normally rather than as a duplicate.
@@ -121,7 +123,7 @@ function insertMid(arr, item) {
 // Review item; the remaining fields populate the local projects, the incoming
 // version, sibling recordings, other (untouched) projects, optional stale
 // baseline, and — for a project-level item — whether the project is present
-// locally (accept must replace it) or absent (accept must add it).
+// locally (accept adopts its own fields) or absent (accept must add it).
 const arbScenario = fc.record({
   level: fc.constantFrom('recording', 'project'),
   project_id: fc.uuid(),
@@ -268,15 +270,23 @@ function materializeRaw(scenario) {
 
   const unitRef = project_id;
 
-  // Adopted (applied) project state = the incoming project verbatim.
-  const expectedAccepted = incoming;
+  // A review of the project's own name and metadata adopts those fields alone
+  // into a local project, every recording kept as it is (sync-protocol SP-10);
+  // with no local project the incoming copy is added whole.
+  const expectedAccepted = scenario.projectPresentLocally
+    ? { ...localTargetProject, ...projectMetaSkeleton(incoming) }
+    : incoming;
 
-  // A project-level accept advances the WHOLE project baseline to the incoming
-  // project (the resolved-against version) — distinct from any prior baseline.
+  // The seeded baseline is the prior agreed project: its own fields stale, its
+  // recording at the local version (a review means the local side is unchanged).
   const seededBaseline = scenario.seedStaleBaseline
-    ? buildProject(project_id, 'stale-baseline', [])
+    ? buildProject(project_id, 'stale-baseline', localTargetProject.recordings)
     : null;
-  const expectedBaselineAgreed = incoming;
+  // Accepting into a local project advances the agreement on the own fields
+  // alone, every recording entry as it was; a copy added whole is agreed whole.
+  const expectedBaselineAgreed = scenario.projectPresentLocally
+    ? { ...projectMetaSkeleton(incoming), recordings: seededBaseline?.recordings ?? [] }
+    : incoming;
 
   return {
     level: 'project',
@@ -352,8 +362,11 @@ describe('Accepting a Review item applies the incoming change, advances baseline
             'affected recording digest must equal the incoming digest',
           );
         } else {
-          // The whole project equals the incoming version.
-          assert.deepStrictEqual(appliedProject, m.incoming);
+          // The project's own name and metadata equal the incoming version's.
+          assert.deepStrictEqual(
+            projectMetaSkeleton(appliedProject),
+            projectMetaSkeleton(m.incoming),
+          );
         }
 
         // The applied project as a whole equals the independently-computed
@@ -402,8 +415,11 @@ describe('Accepting a Review item applies the incoming change, advances baseline
             }
           }
         } else {
-          // Project-level: the whole project baseline is the incoming project.
-          assert.deepStrictEqual(baseline.agreedState, m.incoming);
+          // Project-level: the agreement on the own fields is the incoming one.
+          assert.deepStrictEqual(
+            projectMetaSkeleton(baseline.agreedState),
+            projectMetaSkeleton(m.incoming),
+          );
         }
 
         // ── Nothing else is disturbed ──────────────────────────────────────
@@ -533,10 +549,12 @@ describe('Accepting a Review item applies the incoming change, advances baseline
 
     const state = createEmptySyncState();
     upsertReview(state, 'proj-new', incoming, FIXED_NOW);
+    state.sentVersions['proj-new'] = { 'rec-sent': ['sent'], project: ['sent'] };
 
     const result = acceptReview(state, [], 'proj-new', { now: FIXED_NOW });
 
     assert.equal(result.ok, true);
+    assert.equal(state.sentVersions['proj-new'], undefined, "every unit's kept versions dropped");
     assert.equal(result.item.status, 'APPLIED');
     assert.deepStrictEqual(findProject(result.projects, 'proj-new'), incoming);
 

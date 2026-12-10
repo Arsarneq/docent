@@ -237,6 +237,9 @@ let isSyncing = false;
 let syncState = null;
 // The unitRef whose resolution workflow is currently open, or null when none.
 let workflowUnitRef = null;
+// Counts each opening of the workflow view and each Back from it, so an opening
+// that waited on the worker draws only if no later opening or Back started.
+let workflowOpenings = 0;
 
 // The SyncStore seam, read only here: the service worker is the one writer of
 // the sync state (extension runtime), and the panel asks it by message to run a
@@ -2033,9 +2036,14 @@ function attachProjectRowBadges(li, badges) {
  *
  * @param {string} unitRef
  * @param {('review'|'conflict')} [requestedKind]
+ * @returns {Promise<void>}
  */
-function openWorkflow(unitRef, requestedKind) {
-  const { kind, html } = renderWorkflow(syncState, unitRef, requestedKind);
+async function openWorkflow(unitRef, requestedKind) {
+  const opening = ++workflowOpenings;
+  const projects = await heldProjects();
+  // A later opening, or Back, started while this one waited: it decides the view.
+  if (opening !== workflowOpenings) return;
+  const { kind, html } = renderWorkflow(syncState, unitRef, requestedKind, projects);
   if (kind === null) {
     // Nothing to resolve (already resolved elsewhere) — just refresh the lists.
     refreshSyncViews();
@@ -2045,6 +2053,24 @@ function openWorkflow(unitRef, requestedKind) {
   syncWorkflowBody.innerHTML = html;
   wireWorkflowActions();
   showView('syncWorkflow');
+}
+
+/**
+ * The projects held here, which the review view of a project's own unit reads
+ * to say what accepting it changes. They are asked of the worker each time,
+ * not read from the rows this panel drew: another panel can delete a project
+ * after the rows were drawn, and this panel's list is not redrawn for it.
+ * Without them, as when the worker does not answer, the view summarizes the
+ * incoming project as it does for a project not held here.
+ *
+ * @returns {Promise<object[]>}
+ */
+async function heldProjects() {
+  try {
+    return accepted(await send({ type: 'PROJECTS_GET_ALL' })).projects;
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -2097,7 +2123,7 @@ async function runResolution(decision) {
     const response = accepted(await send({ type: 'SYNC_DECIDE', ...decision }));
     syncState = await loadSyncState(adapterSyncStore);
     if (!response.applied) {
-      openWorkflow(response.unitRef ?? workflowUnitRef, response.kind ?? undefined);
+      await openWorkflow(response.unitRef ?? workflowUnitRef, response.kind ?? undefined);
       return;
     }
     workflowUnitRef = null;
@@ -2187,12 +2213,13 @@ async function refreshViewAfterSync() {
       await refreshSyncViews();
       alert(syncSettledNotice(unitRef, projects));
     } else {
-      openWorkflow(unitRef);
+      await openWorkflow(unitRef);
     }
   }
 }
 
 btnSyncWorkflowBack.addEventListener('click', () => {
+  workflowOpenings++;
   workflowUnitRef = null;
   refreshSyncViews();
 });
