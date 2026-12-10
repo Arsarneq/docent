@@ -335,11 +335,10 @@ Every other key counts as text there: a character, `Space`, `Dead`, `Unidentifie
 - a `context_switch` written for an activation or ahead of an action (DCP-6, DCP-7, DCP-20), save the one ahead of a first action in an inactive window (below);
 - a window the scope filters leave out coming to the front (DCP-5; Docent's own panel is one), for which nothing is written itself. So text typed last in a step is in the pending list when the person clicks the panel to complete the step;
 - a value change taken for another element;
-- a value change that is no `type` while keys are buffered (DCP-16);
 - a step commit or a stop;
 - the typing worker being respawned (DCP-12).
 
-Nothing else ends the typing. Five things that might seem to:
+Nothing else ends the typing. Six things that might seem to:
 
 | What happens                                                                                                                                           | Why the typing goes on                                                                                                                                             |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -348,6 +347,7 @@ Nothing else ends the typing. Five things that might seem to:
 | A change of a title (an editor that adds or drops its unsaved mark, a page that writes into its title), where One field or two (below) finds one field | A field is the same field whatever title its window or the elements above it show                                                                                  |
 | A pause between two keys                                                                                                                               | The session format's `type` row holds this for both platforms                                                                                                      |
 | A turn of the wheel                                                                                                                                    | The pointer is not pressed                                                                                                                                         |
+| A value change that is no `type` (DCP-16)                                                                                                              | The person is still typing in the field: a value taken for it later is the value of the same `type` (DCP-18)                                                       |
 
 **The buffered keys when the typing ends.** One of these two, a closed list:
 
@@ -437,7 +437,7 @@ Otherwise the dead keys are written as keys beside the text. So are dead keys in
 | Some value changes behind the last value taken were read too late | The `type` holding the last value taken, then the field's keys buffered since it, as `key` actions, when the typing ends |
 | No value was taken                                                | The keys alone                                                                                                           |
 
-A value taken later in the same typing supersedes those keys, also where a value change between them wrote no `type` (DCP-16). At a step commit or a stop the file holds the pending `type`, then every key buffered since it, each once.
+A value taken later in the same typing supersedes those keys and is the value of the same `type`, also where a value change between them wrote no `type` (DCP-16). At a step commit or a stop the file holds the pending `type`, then every key buffered since it, each once.
 
 For example, the person types `a`, `a` and Backspace, and the value of the second `a` is read after the Backspace was dispatched: the file holds `type` "a", then `key` `a` and `key` Backspace.
 
@@ -638,7 +638,7 @@ Where the second table gave the element of the window's last keystroke, a value 
 - the window's last keystroke named no element;
 - the focused element is not the element that keystroke was recorded on, and DCP-18 takes no value its event carried.
 
-A `type` already pending is then written ahead of the buffered keys. What such a value change would have recorded beyond the keys (pasted text, a composed character) is not recorded. A value its event carried, where DCP-18 takes it, is the `type` of the element that keystroke was recorded on.
+A `type` already pending stays the field's one `type`: a value taken for the field later in the same typing is its value, and with none taken the file holds it, then the keys buffered since its value as `key` actions, when the typing ends (DCP-18). What such a value change would have recorded beyond the keys (pasted text, a composed character) is not recorded. A value its event carried, where DCP-18 takes it, is the `type` of the element that keystroke was recorded on.
 
 Where the first table recorded the window's last keystroke on its control, a value change is that control's `type` when the control reported it about itself, and the `type` holds the control's value, whatever has the focus by then. Exactly these three element rules go with it:
 
