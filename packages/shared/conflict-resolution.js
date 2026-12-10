@@ -78,8 +78,15 @@ import {
   forgetKeptVersions,
   forgetProject,
   recordDismissedIncoming,
+  isDismissedIncoming,
+  PROJECT_UNIT_KEY,
 } from './sync-store.js';
-import { canonicalize, digestProject, digestRecording } from './sync-digest.js';
+import {
+  canonicalize,
+  digestProject,
+  digestProjectMetadata,
+  digestRecording,
+} from './sync-digest.js';
 import { resolveActiveSteps } from './lib/session.js';
 import { uuidv7 } from './lib/uuid-v7.js';
 
@@ -293,6 +300,27 @@ function advanceProjectBaselineEntry(state, project_id, incomingProjectCopy, now
 }
 
 /**
+ * Advance the agreement on the project's own name and metadata alone to the
+ * incoming project's fields, every recording's entry unchanged (sync-protocol
+ * SP-10): the baseline step of accepting a review of those fields.
+ *
+ * @param {import('./sync-types.js').SyncState} state - mutated in place
+ * @param {string} project_id
+ * @param {import('./sync-types.js').ProjectCopy} incomingProjectCopy
+ * @param {() => number} now
+ * @returns {void}
+ */
+function advanceProjectFieldsBaselineEntry(state, project_id, incomingProjectCopy, now) {
+  const recordings = state.baselines?.[project_id]?.agreedState?.recordings ?? [];
+  advanceBaseline(
+    state,
+    project_id,
+    { ...projectMetaSkeleton(incomingProjectCopy), recordings },
+    now,
+  );
+}
+
+/**
  * Report whether `candidate` is an **append-only superset** of `base` — i.e. it
  * RETAINS every committed step record (by `uuid`) present in `base`. This is the
  * **fast-forward** predicate the orchestrator's Auto-Accept-Updates path uses to
@@ -379,6 +407,46 @@ function clearDecidedItem(state, unitRef, item) {
 }
 
 /**
+ * Whether a review decides the project's own name and metadata alone: a
+ * project-level review that carries an incoming version. A review of a
+ * project the server deleted carries none and is decided whole.
+ *
+ * @param {import('./sync-types.js').ReviewItem} item
+ * @returns {boolean}
+ */
+function decidesProjectFieldsAlone(item) {
+  return item.recording_id == null && item.incoming != null;
+}
+
+/**
+ * Clear a decided review of the project's own name and metadata and drop the
+ * versions this client keeps of those fields alone; every recording keeps its
+ * own (sync-protocol SP-10).
+ *
+ * @param {import('./sync-types.js').SyncState} state - mutated in place
+ * @param {import('./sync-types.js').UnitRef} unitRef
+ * @param {{project_id: string}} item - the decided review
+ * @returns {void}
+ */
+function clearDecidedProjectFieldsReview(state, unitRef, item) {
+  clearItem(state, unitRef);
+  forgetKeptVersions(state, item.project_id, PROJECT_UNIT_KEY);
+}
+
+/**
+ * The local project with the incoming project's own name and metadata adopted,
+ * its recordings and everything else kept (sync-protocol SP-10).
+ *
+ * @param {object} localProject
+ * @param {import('./sync-types.js').ProjectCopy} incomingProject
+ * @returns {object}
+ */
+function withProjectFields(localProject, incomingProject) {
+  const { metadata: _metadata, ...rest } = localProject;
+  return { ...rest, ...projectMetaSkeleton(incomingProject) };
+}
+
+/**
  * Accept a PENDING Review-and-Accept item: adopt the retained incoming change.
  *
  * Steps, in an order that keeps the store untouched
@@ -391,20 +459,24 @@ function clearDecidedItem(state, unitRef, item) {
  *          its project (replacing the unchanged-since-baseline local recording),
  *          or, when the incoming side is a deletion (`deleted-remote-review`,
  *          `incoming == null`), REMOVE the recording from its project;
- *        • project-level item → the incoming {@link ProjectCopy} *is* the adopted
- *          project state, or, when the incoming side is a whole-project
- *          deletion, the project leaves the list and every unit of it is
- *          settled (no review, conflict, dismissal or kept version of its
- *          recordings stays).
+ *        • project-level item → the incoming project's own name and metadata
+ *          are adopted into the local project, every recording kept as it is
+ *          (a review of those fields decides them alone); with no local
+ *          project the incoming copy is added whole; when the incoming side
+ *          is a whole-project deletion, the project leaves the list and every
+ *          unit of it is settled (no review, conflict, dismissal or kept
+ *          version of its recordings stays).
  *      A missing local project (recording-level) or an unclonable copy aborts
  *      with `reason: 'apply-failed'`, store unchanged.
  *   3. Advance the baseline **per-unit** to the **resolved-against incoming
  *      version** — NOT to the adopted local state: a recording-level
  *      accept updates ONLY that recording's entry in the per-project baseline
  *      (leaving siblings untouched), removing the entry when the incoming side is
- *      a deletion; a project-level accept advances (or clears) the whole
- *      project baseline. For an accept the resolved-against version equals the
- *      adopted state, so the Unit reads as `already-converged` on a subsequent
+ *      a deletion; a project-level accept advances the agreement on the
+ *      project's own name and metadata alone, every recording's entry
+ *      unchanged, advances the whole project baseline to a copy added whole,
+ *      or clears it for a deletion. For an accept the resolved-against
+ *      version equals the adopted state, so the Unit reads as `already-converged` on a subsequent
  *      identical pull and nothing is pushed. Accepting pushes nothing.
  *   4. Mark the item APPLIED and clear it from the store.
  *
@@ -450,6 +522,9 @@ export function acceptReview(state, projects, unitRef, options = {}) {
   let incomingCopy = null;
   let adoptedProject;
   let nextProjects;
+  // Whether this accept decides the project's own name and metadata alone:
+  // a review of a change to them, with a local project to adopt them into.
+  let fieldsAlone = false;
   try {
     if (!isDeletion) incomingCopy = deepCopy(item.incoming);
 
@@ -477,17 +552,22 @@ export function acceptReview(state, projects, unitRef, options = {}) {
       const index = currentProjects.findIndex(
         (project) => project && project.project_id === item.project_id,
       );
+      fieldsAlone = decidesProjectFieldsAlone(item) && index >= 0;
       if (isDeletion) {
         // Adopt the whole-project deletion: the project leaves the list, as a
         // deleted conflict side does (resolveConflict). A no-op when the
         // project is already absent locally.
         nextProjects = index >= 0 ? currentProjects.filter((_, i) => i !== index) : currentProjects;
+      } else if (fieldsAlone) {
+        // A review of the project's own name and metadata adopts those fields
+        // alone: every recording keeps its local version.
+        nextProjects = currentProjects.map((project, i) =>
+          i === index ? withProjectFields(project, incomingCopy) : project,
+        );
       } else {
-        // The incoming copy is the adopted project state.
-        nextProjects =
-          index >= 0
-            ? currentProjects.map((project, i) => (i === index ? incomingCopy : project))
-            : [...currentProjects, incomingCopy];
+        // No local project to adopt the fields into: the incoming copy is
+        // added whole, and agreed whole in step 3.
+        nextProjects = [...currentProjects, incomingCopy];
       }
     }
   } catch {
@@ -499,10 +579,13 @@ export function acceptReview(state, projects, unitRef, options = {}) {
   // 3. Advance the baseline PER-UNIT to the resolved-against incoming version,
   // not to the adopted state. A recording-level accept touches
   //    only that recording's baseline entry (siblings untouched), removing it for
-  //    a deletion; a project-level accept advances/clears the whole
-  //    project baseline. Accepting never pushes.
+  //    a deletion; a project-level accept advances the agreement on the
+  //    project's own fields alone, the whole project baseline for a copy
+  //    added whole, or clears it for a deletion. Accepting never pushes.
   if (isRecordingLevel) {
     advanceRecordingBaselineEntry(state, item.project_id, item.recording_id, incomingCopy, now);
+  } else if (fieldsAlone) {
+    advanceProjectFieldsBaselineEntry(state, item.project_id, incomingCopy, now);
   } else {
     advanceProjectBaselineEntry(state, item.project_id, incomingCopy, now);
   }
@@ -511,7 +594,8 @@ export function acceptReview(state, projects, unitRef, options = {}) {
   //    item is returned in its APPLIED form so the caller can observe the
   //    transition even though it no longer needs attention.
   const appliedItem = { ...item, status: 'APPLIED' };
-  clearDecidedItem(state, unitRef, item);
+  if (fieldsAlone) clearDecidedProjectFieldsReview(state, unitRef, item);
+  else clearDecidedItem(state, unitRef, item);
   if (!isRecordingLevel && isDeletion) forgetProject(state, item.project_id);
 
   return { ok: true, kind: 'review', reason: null, item: appliedItem, projects: nextProjects };
@@ -524,7 +608,8 @@ export function acceptReview(state, projects, unitRef, options = {}) {
  * {@link digestRecording} (which matches the `digestIncoming` the
  * Conflict_Detector computes for that recording, so the orchestrator re-offers
  * the SAME incoming version as dismissed and a DIFFERENT one afresh); a
- * project-level item digests its {@link ProjectCopy} with {@link digestProject}.
+ * project-level item digests its {@link ProjectCopy}'s own name and metadata
+ * with {@link digestProjectMetadata}.
  *
  * A `deleted-remote-review` item carries no incoming version (`incoming == null`)
  * — the resolved-against incoming side is a deletion — so its dismissal is keyed
@@ -560,7 +645,9 @@ export const DISMISSED_DELETION_DIGEST = '\u0000deleted-incoming';
  *
  *   - a recording-level incoming version → {@link digestRecording} (matches the
  *     `digestIncoming` the Conflict_Detector computes for that recording);
- *   - a project-level incoming version → {@link digestProject};
+ *   - a project-level incoming version → {@link digestProjectMetadata}: a
+ *     review of the project's own name and metadata is about those fields, so
+ *     a later change to a recording alone does not re-offer it;
  *   - an absent incoming version (a `deleted-remote-review`) → the stable
  *     {@link DISMISSED_DELETION_DIGEST} sentinel.
  *
@@ -570,7 +657,30 @@ export const DISMISSED_DELETION_DIGEST = '\u0000deleted-incoming';
  */
 export function incomingDismissalDigest(incoming, recording_id) {
   if (incoming == null) return DISMISSED_DELETION_DIGEST;
-  return recording_id == null ? digestProject(incoming) : digestRecording(incoming);
+  return recording_id == null ? digestProjectMetadata(incoming) : digestRecording(incoming);
+}
+
+/**
+ * Whether the user declined this incoming version of a unit (sync-protocol
+ * SP-18): its dismissal digest is the one recorded for the unit. A dismissal of
+ * a project's own unit recorded before it covered the name and metadata alone
+ * holds the whole project's digest, and still matches that same version.
+ *
+ * @param {import('./sync-types.js').SyncState} state
+ * @param {import('./sync-types.js').UnitRef} unitRef
+ * @param {object|null} incoming - the unit's incoming version, or null for a deletion
+ * @param {string|null} recording_id - null for the project's own unit
+ * @returns {boolean}
+ */
+export function isDeclinedIncoming(state, unitRef, incoming, recording_id) {
+  if (isDismissedIncoming(state, unitRef, incomingDismissalDigest(incoming, recording_id))) {
+    return true;
+  }
+  return (
+    recording_id == null &&
+    incoming != null &&
+    isDismissedIncoming(state, unitRef, digestProject(incoming))
+  );
 }
 
 /**
@@ -629,7 +739,8 @@ export function declineReview(state, projects, unitRef) {
   // Keep the local version unchanged; do NOT push and do NOT advance the baseline.
   // Clear the Review item FIRST: `clearItem` returns the Unit fully
   // to NONE, which also wipes any prior dismissed-incoming marker for it.
-  clearDecidedItem(state, unitRef, item);
+  if (decidesProjectFieldsAlone(item)) clearDecidedProjectFieldsReview(state, unitRef, item);
+  else clearDecidedItem(state, unitRef, item);
 
   // Record the declined incoming version as dismissed AFTER the clear, so the
   // dismissal survives and the same incoming version is not re-offered next cycle.
