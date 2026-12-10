@@ -509,9 +509,11 @@ pub struct PendingBuffers {
     pub key_behind_dead_keys: Option<ActionEvent>,
     /// How many of `pending_keys`, from the first, are written as keys after
     /// the pending `type`: their value change came, and its value was read after a later key of the
-    /// window had been dispatched, so it was not taken (docent#761). The
-    /// pending `type` keeps the last value read in time, and these keys are
-    /// written after it, as keys, unless a value read in time supersedes
+    /// window had been dispatched, so it was not taken (docent#761), or it
+    /// was no `type` while a `type` was pending
+    /// ([`keep_keys_of_dropped_value_change`]). The
+    /// pending `type` keeps the last value taken, and these keys are
+    /// written after it, as keys, unless a value taken later supersedes
     /// them.
     pub keys_after_type: usize,
     /// The pool's record of what each key-down was named
@@ -4484,7 +4486,7 @@ fn handle_value_change<B: AccessibilityBackend>(
                 None => {
                     // The control is gone or gives no value: no `type`.
                     in_buffers(&mut state.timing, || {
-                        keep_keys_of_dropped_value_change(pending, action_sender)
+                        keep_keys_of_dropped_value_change(pending)
                     });
                     return false;
                 }
@@ -4512,7 +4514,7 @@ fn handle_value_change<B: AccessibilityBackend>(
     // element to be the `type` of.
     if last_key.is_some_and(|k| k.mark.is_none()) {
         in_buffers(&mut state.timing, || {
-            keep_keys_of_dropped_value_change(pending, action_sender)
+            keep_keys_of_dropped_value_change(pending)
         });
         return false;
     }
@@ -4577,7 +4579,7 @@ fn handle_value_change<B: AccessibilityBackend>(
     };
     if same_as_key == Some(false) {
         in_buffers(&mut state.timing, || {
-            keep_keys_of_dropped_value_change(pending, action_sender)
+            keep_keys_of_dropped_value_change(pending)
         });
         return false;
     }
@@ -4601,7 +4603,7 @@ fn handle_value_change<B: AccessibilityBackend>(
             k.mark = None;
         }
         in_buffers(&mut state.timing, || {
-            keep_keys_of_dropped_value_change(pending, action_sender)
+            keep_keys_of_dropped_value_change(pending)
         });
         return false;
     };
@@ -4614,7 +4616,7 @@ fn handle_value_change<B: AccessibilityBackend>(
             k.mark = None;
         }
         in_buffers(&mut state.timing, || {
-            keep_keys_of_dropped_value_change(pending, action_sender)
+            keep_keys_of_dropped_value_change(pending)
         });
         return false;
     }
@@ -4678,7 +4680,7 @@ fn handle_value_change<B: AccessibilityBackend>(
             None => {
                 // The element has no value: no `type`.
                 in_buffers(&mut state.timing, || {
-                    keep_keys_of_dropped_value_change(pending, action_sender)
+                    keep_keys_of_dropped_value_change(pending)
                 });
                 return false;
             }
@@ -4722,7 +4724,7 @@ fn record_type_value(
     // attributed to it is the effect of pressing it (the field a button
     // clears), and the key that pressed it stays the record.
     if takes_no_typed_text(&element) {
-        keep_keys_of_dropped_value_change(pending, action_sender);
+        keep_keys_of_dropped_value_change(pending);
         return false;
     }
 
@@ -4928,19 +4930,20 @@ fn keep_keys_after_late_read(pending: &SharedPendingBuffers) {
     buffers.keys_after_type = buffers.pending_keys.len();
 }
 
-/// A value change that is no `type` supersedes no keystroke. A `type` already
-/// pending would discard the buffered keys when it is written, so it alone is
-/// written now. Every buffered key stays buffered, those after the `type`
-/// among them: a value taken later in the same typing covers every key up to
-/// its own, and otherwise they are written as keys when the typing ends or
-/// their wait for a value change is over.
-fn keep_keys_of_dropped_value_change(
-    pending: &SharedPendingBuffers,
-    action_sender: &mpsc::Sender<ActionEvent>,
-) {
+/// A value change that is no `type` supersedes no keystroke and ends no
+/// typing. A `type` already pending stays pending, and the keys buffered now
+/// are keys after it ([`keys_after_type`](PendingBuffers::keys_after_type)):
+/// a value taken later in the same typing is that `type`'s value and covers
+/// every key up to its own, and otherwise they are written as keys behind
+/// the `type` when the typing ends. A dead key waiting for the key after it
+/// is not among them: what it was is not decided yet. With no `type` pending
+/// every buffered key stays as it is, written as a key when the typing ends
+/// or its wait for a value change is over.
+fn keep_keys_of_dropped_value_change(pending: &SharedPendingBuffers) {
     let mut buffers = lock_buffers(pending);
-    if !buffers.pending_keys.is_empty() {
-        flush_pending_type(&mut buffers.pending_type, action_sender);
+    if buffers.pending_type.is_some() {
+        let kept = buffers.pending_keys.len() - buffers.waiting_dead_keys();
+        buffers.keys_after_type = buffers.keys_after_type.max(kept);
     }
 }
 
@@ -5798,8 +5801,8 @@ fn write_keys_that_took_no_text(
     now: u64,
     action_sender: &mpsc::Sender<ActionEvent>,
 ) {
-    // The keys after the `type` (a value read too late) did take text: their value
-    // change came. They wait for the end of the typing, or for a value read
+    // The keys after the `type` (a value read too late, or a value change
+    // that was no `type`) had their value change. They wait for the end of the typing, or for a value read
     // in time that makes them part of the `type` (docent#761); the keys
     // behind them that no value change reached are written as any are.
     // While a dead key waits for the key after it, the wait writes nothing;
