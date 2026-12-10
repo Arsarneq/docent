@@ -347,7 +347,7 @@ Nothing else ends the typing. Six things that might seem to:
 | A change of a title (an editor that adds or drops its unsaved mark, a page that writes into its title), where One field or two (below) finds one field | A field is the same field whatever title its window or the elements above it show                                                                                  |
 | A pause between two keys                                                                                                                               | The session format's `type` row holds this for both platforms                                                                                                      |
 | A turn of the wheel                                                                                                                                    | The pointer is not pressed                                                                                                                                         |
-| A value change that is no `type` (DCP-16)                                                                                                              | The person is still typing in the field: a value taken for it later is the value of the same `type` (DCP-18)                                                       |
+| A value change that is no `type` (DCP-16)                                                                                                              | The person is still typing in the field (DCP-18)                                                                                                                   |
 
 **The buffered keys when the typing ends.** One of these two, a closed list:
 
@@ -437,7 +437,7 @@ Otherwise the dead keys are written as keys beside the text. So are dead keys in
 | Some value changes behind the last value taken were read too late | The `type` holding the last value taken, then the field's keys buffered since it, as `key` actions, when the typing ends |
 | No value was taken                                                | The keys alone                                                                                                           |
 
-A value taken later in the same typing supersedes those keys and is the value of the same `type`, also where a value change between them wrote no `type` (DCP-16). At a step commit or a stop the file holds the pending `type`, then every key buffered since it, each once.
+A value taken later in the same typing supersedes those keys and is the value of the same `type`. A value change in the middle of a typing that wrote no `type` (DCP-16) leaves the typing one `type`: a value taken after it is the value of the `type` whose value was taken before it, and with no value taken after it the file holds that `type`, then the keys typed since its value as `key` actions, when the typing ends. At a step commit or a stop the file holds the pending `type`, then every key buffered since it, each once.
 
 For example, the person types `a`, `a` and Backspace, and the value of the second `a` is read after the Backspace was dispatched: the file holds `type` "a", then `key` `a` and `key` Backspace.
 
@@ -640,7 +640,7 @@ Where the second table gave the element of the window's last keystroke, a value 
 - the window's last keystroke named no element;
 - the focused element is not the element that keystroke was recorded on, and DCP-18 takes no value its event carried.
 
-A `type` already pending stays the field's one `type`: a value taken for the field later in the same typing is its value, and with none taken the file holds it, then the keys buffered since its value as `key` actions, when the typing ends (DCP-18). What such a value change would have recorded beyond the keys (pasted text, a composed character) is not recorded. A value its event carried, where DCP-18 takes it, is the `type` of the element that keystroke was recorded on.
+A `type` already pending stays pending (DCP-18). What such a value change would have recorded beyond the keys (pasted text, a composed character) is not recorded. A value its event carried, where DCP-18 takes it, is the `type` of the element that keystroke was recorded on.
 
 Where the first table recorded the window's last keystroke on its control, a value change is that control's `type` when the control reported it about itself, and the `type` holds the control's value, whatever has the focus by then. Exactly these three element rules go with it:
 
