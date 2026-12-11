@@ -64,6 +64,22 @@
                   {
                     "match_count": 1,
                     "match_index": 0,
+                    "name": "Email",
+                    "name_from": "label",
+                    "role": "textbox",
+                    "role_source": "implicit",
+                    "strategy": "role_name"
+                  },
+                  {
+                    "match_count": 1,
+                    "match_index": 0,
+                    "mechanism": "for",
+                    "strategy": "label",
+                    "value": "Email"
+                  },
+                  {
+                    "match_count": 1,
+                    "match_index": 0,
                     "strategy": "placeholder",
                     "value": "you@example.com"
                   },
@@ -120,6 +136,22 @@
                     "match_index": 0,
                     "strategy": "tag_name",
                     "value": "input"
+                  },
+                  {
+                    "match_count": 1,
+                    "match_index": 0,
+                    "name": "Email",
+                    "name_from": "label",
+                    "role": "textbox",
+                    "role_source": "implicit",
+                    "strategy": "role_name"
+                  },
+                  {
+                    "match_count": 1,
+                    "match_index": 0,
+                    "mechanism": "for",
+                    "strategy": "label",
+                    "value": "Email"
                   },
                   {
                     "match_count": 1,
@@ -181,6 +213,15 @@
                     "match_index": 0,
                     "strategy": "tag_name",
                     "value": "button"
+                  },
+                  {
+                    "match_count": 1,
+                    "match_index": 0,
+                    "name": "Elsewhere",
+                    "name_from": "content",
+                    "role": "button",
+                    "role_source": "implicit",
+                    "strategy": "role_name"
                   },
                   {
                     "match_count": 1,

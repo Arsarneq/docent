@@ -419,9 +419,22 @@ describe('buildLocators (#132)', () => {
     const locators = buildLocators(el, '#save');
     assert.deepEqual(
       locators.map((l) => l.strategy),
-      ['id', 'test_id', 'name', 'tag_name', 'text', 'title', 'css'],
+      ['id', 'test_id', 'name', 'tag_name', 'role_name', 'text', 'title', 'css'],
     );
-    for (const entry of locators) {
+    // This double holds no child nodes and its document answers only the
+    // selectors mapped above, so the name here is the `title` attribute and
+    // the pair is not measured: role-name-label.test.js holds the rules.
+    assert.deepEqual(
+      locators.find((l) => l.strategy === 'role_name'),
+      {
+        strategy: 'role_name',
+        role: 'button',
+        role_source: 'implicit',
+        name: 'Save the form',
+        name_from: 'title',
+      },
+    );
+    for (const entry of locators.filter((l) => l.strategy !== 'role_name')) {
       assert.equal(entry.match_count, 1, `${entry.strategy} should be measured unique`);
       assert.equal(entry.match_index, 0);
     }

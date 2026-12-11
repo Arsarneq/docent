@@ -315,6 +315,440 @@ function holdsEnteredText(el) {
 }
 
 /**
+ * The roles a `role` attribute can give an element, and the roles that take
+ * no name: the first token of the attribute found in either list decides.
+ * The session-format document ("Role, name and label on the extension") is
+ * the home of these lists, of the table below and of the naming rules.
+ */
+const NAMED_ROLES =
+  'alert alertdialog application article banner blockquote button cell checkbox columnheader combobox complementary contentinfo definition dialog directory document feed figure form grid gridcell group heading img link list listbox listitem log main marquee math menu menubar menuitem menuitemcheckbox menuitemradio meter navigation note option progressbar radio radiogroup region row rowgroup rowheader scrollbar search searchbox separator slider spinbutton status switch tab table tablist tabpanel term textbox time timer toolbar tooltip tree treegrid treeitem'.split(
+    ' ',
+  );
+const UNNAMED_ROLES =
+  'caption code deletion emphasis generic insertion none paragraph presentation strong subscript superscript'.split(
+    ' ',
+  );
+
+/** The role each tag gives by itself; `input`, `a`, `area`, `img`, `select`, `td` and `th` are decided in `roleOf`. */
+const TAG_ROLES = {
+  BUTTON: 'button',
+  TEXTAREA: 'textbox',
+  OPTION: 'option',
+  OPTGROUP: 'group',
+  H1: 'heading',
+  H2: 'heading',
+  H3: 'heading',
+  H4: 'heading',
+  H5: 'heading',
+  H6: 'heading',
+  UL: 'list',
+  OL: 'list',
+  MENU: 'list',
+  LI: 'listitem',
+  TABLE: 'table',
+  TR: 'row',
+  NAV: 'navigation',
+  MAIN: 'main',
+  ASIDE: 'complementary',
+  DIALOG: 'dialog',
+  ARTICLE: 'article',
+  FIGURE: 'figure',
+  HR: 'separator',
+  FIELDSET: 'group',
+  DETAILS: 'group',
+  PROGRESS: 'progressbar',
+  METER: 'meter',
+  OUTPUT: 'status',
+};
+
+/** The role each `input` type gives; a type HTML does not define is a text field, as `password` is. */
+const INPUT_ROLES = {
+  button: 'button',
+  submit: 'button',
+  reset: 'button',
+  image: 'button',
+  file: 'button',
+  checkbox: 'checkbox',
+  radio: 'radio',
+  range: 'slider',
+  number: 'spinbutton',
+  search: 'searchbox',
+  text: 'textbox',
+  email: 'textbox',
+  tel: 'textbox',
+  url: 'textbox',
+};
+
+/** The tags whose role `roleOf` decides from more than the tag, with the roles each can get. */
+const SPLIT_TAG_ROLES = {
+  A: ['link'],
+  AREA: ['link'],
+  INPUT: [...new Set(Object.values(INPUT_ROLES)), 'combobox'],
+  SELECT: ['combobox', 'listbox'],
+  IMG: ['img'],
+  TD: ['cell', 'gridcell'],
+  TH: ['rowheader', 'columnheader'],
+};
+const ROLELESS_INPUT_TYPES = [
+  // none has a role of the ARIA list in the browser's accessibility tree
+  'color',
+  'date',
+  'datetime-local',
+  'hidden',
+  'month',
+  'time',
+  'week',
+];
+
+/** The roles named from their content, and the roles of the controls a person enters something in. */
+const CONTENT_NAMED_ROLES =
+  'button cell checkbox columnheader gridcell heading link menuitem menuitemcheckbox menuitemradio option radio row rowheader switch tab tooltip treeitem'.split(
+    ' ',
+  );
+const ENTRY_ROLES = ['textbox', 'searchbox', 'combobox', 'listbox', 'slider', 'spinbutton'];
+
+/** The tags whose elements take a `label` element. */
+const LABELABLE_TAGS = ['BUTTON', 'INPUT', 'METER', 'OUTPUT', 'PROGRESS', 'SELECT', 'TEXTAREA'];
+
+/** Whether the element is an HTML element: the table and the HTML naming rules hold for those only. */
+function isHtmlElement(el) {
+  const ns = el.namespaceURI;
+  return !ns || ns === 'http://www.w3.org/1999/xhtml';
+}
+
+/** Whether the cell is a `td` that holds anything: a `th` beside one heads its row. */
+function holdsData(cell) {
+  if (cell?.tagName !== 'TD') return false;
+  return textOf(cell).trim() !== '' || (cell.children ?? []).length > 0;
+}
+
+/** The role the table gives an HTML element from its tag and attributes, or null. */
+function implicitRole(el) {
+  const has = (name) => el.getAttribute?.(name) != null;
+  switch (el.tagName) {
+    case 'A':
+    case 'AREA':
+      return has('href') ? 'link' : null;
+    case 'INPUT': {
+      const type = (el.getAttribute?.('type') || 'text').toLowerCase();
+      if (ROLELESS_INPUT_TYPES.includes(type)) return null;
+      const role = INPUT_ROLES[type] ?? 'textbox';
+      if (role !== 'textbox' && role !== 'searchbox') return role;
+      if (type === 'password' || !has('list')) return role;
+      const root = el.getRootNode?.() ?? el.ownerDocument;
+      const list = root?.getElementById?.(el.getAttribute('list'));
+      return list?.tagName === 'DATALIST' ? 'combobox' : role;
+    }
+    case 'SELECT':
+      return has('multiple') || Number(el.getAttribute?.('size')) > 1 ? 'listbox' : 'combobox';
+    case 'IMG':
+      return el.getAttribute?.('alt') === '' ? null : 'img';
+    case 'TD': {
+      let up = el.parentElement;
+      while (up && up.tagName !== 'TABLE') up = up.parentElement;
+      const grid = up ? roleOf(up)?.role : null;
+      return grid === 'grid' || grid === 'treegrid' ? 'gridcell' : 'cell';
+    }
+    case 'TH': {
+      const scope = (el.getAttribute?.('scope') || '').toLowerCase();
+      if (scope === 'row' || scope === 'rowgroup') return 'rowheader';
+      if (scope === 'col' || scope === 'colgroup') return 'columnheader';
+      const row = Array.prototype.slice.call(el.parentElement?.children ?? []);
+      const before = row[row.indexOf(el) - 1] ?? null;
+      const after = row[row.indexOf(el) + 1] ?? null;
+      if (!before && !after) {
+        let table = el.parentElement;
+        while (table && table.tagName !== 'TABLE') table = table.parentElement;
+        const rows = table?.querySelectorAll?.('tr') ?? [];
+        return table && rows.length <= 1 ? null : 'columnheader';
+      }
+      if (before?.tagName === 'TH' && after?.tagName === 'TH') return 'columnheader';
+      return holdsData(before) || holdsData(after) ? 'rowheader' : 'columnheader';
+    }
+    default:
+      return TAG_ROLES[el.tagName] ?? null;
+  }
+}
+
+/**
+ * The element's role for the `role_name` candidate: the first token of its
+ * `role` attribute that is a listed role, else the table's. Null when the
+ * element has no role or one that takes no name.
+ *
+ * @param {object} el — DOM-like element
+ * @returns {{ role: string, source: 'explicit'|'implicit' } | null}
+ */
+export function roleOf(el) {
+  const tokens = (el.getAttribute?.('role') || '').toLowerCase().split(/\s+/);
+  for (const token of tokens) {
+    if (UNNAMED_ROLES.includes(token)) return null;
+    if (NAMED_ROLES.includes(token)) return { role: token, source: 'explicit' };
+  }
+  const role = isHtmlElement(el) ? implicitRole(el) : null;
+  return role ? { role, source: 'implicit' } : null;
+}
+
+/** Whether the element is a control a person enters something in: it gives no text to any name or label. */
+function isEntryControl(el) {
+  if (el.isContentEditable === true) return true;
+  if (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)) return true;
+  const role = roleOf(el);
+  return !!role && ENTRY_ROLES.includes(role.role);
+}
+
+/** The element's computed style where its document gives one, else null. */
+function styleOf(el) {
+  try {
+    return el.ownerDocument?.defaultView?.getComputedStyle?.(el) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The text of an element, by the rule the session-format document states:
+ * its text nodes in document order, less what hidden descendants, scripts,
+ * styles and entry controls hold, an `img` by its `alt`, a descendant with
+ * an `aria-label` by that. Not normalized.
+ *
+ * @param {object} node — DOM-like element
+ * @param {object} [skip] — an element inside `node` whose text is left out
+ * @returns {string}
+ */
+export function textOf(node, skip) {
+  let out = '';
+  for (const child of node.childNodes ?? []) {
+    if (child === skip) continue;
+    if (child.nodeType === 3) {
+      out += child.data ?? '';
+      continue;
+    }
+    if (child.nodeType !== 1) continue;
+    if (child.tagName === 'BR') {
+      out += ' ';
+      continue;
+    }
+    if (['SCRIPT', 'STYLE', 'TEMPLATE', 'NOSCRIPT'].includes(child.tagName)) continue;
+    if (child.getAttribute?.('aria-hidden') === 'true') continue;
+    if (child.getAttribute?.('hidden') != null) continue;
+    const style = styleOf(child);
+    const display = style?.display || 'inline';
+    if (display === 'none') continue;
+    if (['hidden', 'collapse'].includes(style?.visibility)) continue;
+    if (isEntryControl(child)) continue;
+    const label = child.getAttribute?.('aria-label');
+    const own =
+      label && label.trim()
+        ? label
+        : child.tagName === 'IMG'
+          ? (child.getAttribute?.('alt') ?? '')
+          : textOf(child, skip);
+    out +=
+      display.startsWith('inline') && child.tagName !== 'IMG' && !(label && label.trim())
+        ? own
+        : ` ${own} `;
+  }
+  return out;
+}
+
+/** Whether `node` is `el` or lies inside it. */
+function within(node, el) {
+  for (let up = node; up; up = up.parentElement) if (up === el) return true;
+  return false;
+}
+
+/**
+ * The text an element gives as a label of `el` (an element an
+ * `aria-labelledby` names, or a `label` element), normalized: nothing for an
+ * entry control, for an element that sits in or holds an editable region,
+ * and for `el` itself or an element inside it. An element that holds `el`
+ * gives its text less `el`: the element's own text reaches no label.
+ */
+function labelText(node, el) {
+  if (within(node, el) || isEntryControl(node) || holdsEnteredText(node)) return '';
+  const label = node.getAttribute?.('aria-label');
+  if (label && label.trim()) return normalizeText(label);
+  if (node.tagName === 'IMG') return normalizeText(node.getAttribute?.('alt') ?? '');
+  return normalizeText(textOf(node, el));
+}
+
+/** The elements the element's `aria-labelledby` names within its own tree, in the attribute's order. */
+function labelledBy(el) {
+  const ids = (el.getAttribute?.('aria-labelledby') || '').split(/\s+/).filter(Boolean);
+  if (ids.length === 0) return [];
+  const root = el.getRootNode?.() ?? el.ownerDocument;
+  if (!root || typeof root.getElementById !== 'function') return [];
+  return ids.map((id) => root.getElementById(id)).filter(Boolean);
+}
+
+/** The `label` elements of an element that takes one, in the page's order. */
+function labelElements(el) {
+  return LABELABLE_TAGS.includes(el.tagName) && isHtmlElement(el)
+    ? Array.prototype.slice.call(el.labels ?? [])
+    : [];
+}
+
+/** The texts the nodes give as labels of `el`, joined by a space. */
+function labelsText(nodes, el) {
+  return nodes.map((node) => labelText(node, el)).join(' ');
+}
+
+/** The first child element of the tag, or null. */
+function childOf(el, tag) {
+  return Array.prototype.find.call(el.children ?? [], (child) => child.tagName === tag) ?? null;
+}
+
+/**
+ * The element's name for the `role_name` candidate and the rule that gave
+ * it: the first of the session-format document's naming rules that gives a
+ * text. No rule reads what a control holds.
+ *
+ * @param {object} el — DOM-like element
+ * @param {string} role — the element's role (`roleOf`)
+ * @returns {{ name: string, from: string } | null}
+ */
+export function nameOf(el, role) {
+  const attr = (name) => normalizeText(el.getAttribute?.(name) ?? '');
+  const html = isHtmlElement(el);
+  const input = el.tagName === 'INPUT';
+  const type = input ? (el.getAttribute?.('type') || 'text').toLowerCase() : null;
+  const altTag = ['IMG', 'AREA'].includes(el.tagName) || type === 'image';
+  const rules = [
+    ['aria-labelledby', () => normalizeText(labelsText(labelledBy(el), el))],
+    ['aria-label', () => attr('aria-label')],
+    ['label', () => normalizeText(labelsText(labelElements(el), el))],
+    ['value', () => (['button', 'submit', 'reset'].includes(type) ? attr('value') : '')],
+    ['alt', () => (html && altTag ? attr('alt') : '')],
+    ...[
+      ['legend', 'FIELDSET', 'LEGEND'],
+      ['caption', 'TABLE', 'CAPTION'],
+    ].map(([from, tag, childTag]) => [
+      from,
+      () => {
+        const child = html && el.tagName === tag ? childOf(el, childTag) : null;
+        return child ? normalizeText(textOf(child)) : '';
+      },
+    ]),
+    [
+      'svg-title',
+      () => {
+        const child =
+          el.namespaceURI === 'http://www.w3.org/2000/svg' ? childOf(el, 'title') : null;
+        return child ? normalizeText(textOf(child)) : '';
+      },
+    ],
+    [
+      'content',
+      () =>
+        CONTENT_NAMED_ROLES.includes(role) && !holdsEnteredText(el)
+          ? normalizeText(textOf(el))
+          : '',
+    ],
+    ['title', () => attr('title')],
+    [
+      'placeholder',
+      () => (html && (type !== null || el.tagName === 'TEXTAREA') ? attr('placeholder') : ''),
+    ],
+  ];
+  for (const [from, read] of rules) {
+    const name = read();
+    if (name) return { name, from };
+  }
+  return null;
+}
+
+/**
+ * The element's labels for the `label` candidates: one per distinct text and
+ * mechanism, `for` then `wrapped` then `aria-labelledby`, a text that is
+ * empty or over 100 characters left out.
+ *
+ * @param {object} el — DOM-like element
+ * @returns {{ mechanism: string, value: string }[]}
+ */
+export function labelsOf(el) {
+  const found = [];
+  const add = (mechanism, node) => {
+    const value = labelText(node, el);
+    if (!value || value.length > 100) return;
+    if (found.some((entry) => entry.mechanism === mechanism && entry.value === value)) return;
+    found.push({ mechanism, value });
+  };
+  const labels = labelElements(el);
+  const mechanismOf = (label) => (label.getAttribute?.('for') != null ? 'for' : 'wrapped');
+  for (const mechanism of ['for', 'wrapped']) {
+    for (const label of labels) if (mechanismOf(label) === mechanism) add(mechanism, label);
+  }
+  for (const node of labelledBy(el)) add('aria-labelledby', node);
+  return found;
+}
+
+/** Where `el` stands among `matches`, as a measured pair, or null when it matches nothing. */
+function pairOf(matches, el) {
+  if (matches.length === 0) return null;
+  const i = matches.indexOf(el);
+  return { match_count: matches.length, match_index: i === -1 ? null : i };
+}
+
+/** `selector`'s matches in the document as an array, or null where it cannot be asked. */
+function queryAll(doc, selector) {
+  if (!doc || typeof doc.querySelectorAll !== 'function') return null;
+  try {
+    return Array.prototype.slice.call(doc.querySelectorAll(selector));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The pair of a `role_name` candidate: the document's elements of the role
+ * whose name is equal, in document order. Null (not measured) past
+ * `TEXT_MEASURE_MAX` elements of the role.
+ */
+function roleNameStats(doc, el, role, name) {
+  const tags = Object.keys(TAG_ROLES).filter((tag) => TAG_ROLES[tag] === role);
+  const split = Object.keys(SPLIT_TAG_ROLES).filter((tag) => SPLIT_TAG_ROLES[tag].includes(role));
+  const all = queryAll(doc, ['[role]', ...split, ...tags].join(',').toLowerCase());
+  if (!all) return null;
+  const same = all.filter((node) => roleOf(node)?.role === role);
+  if (same.length > TEXT_MEASURE_MAX) return null;
+  return pairOf(
+    same.filter((node) => nameOf(node, role)?.name === name),
+    el,
+  );
+}
+
+/**
+ * The pair of a `label` candidate: the document's elements that have a label
+ * of the mechanism with the text, in document order. Null (not measured)
+ * past `TEXT_MEASURE_MAX` labels, or elements carrying `aria-labelledby`.
+ */
+function labelStats(doc, el, mechanism, value) {
+  if (mechanism === 'aria-labelledby') {
+    const carriers = queryAll(doc, '[aria-labelledby]');
+    if (!carriers || carriers.length > TEXT_MEASURE_MAX) return null;
+    return pairOf(
+      carriers.filter((node) => labelledBy(node).some((ref) => labelText(ref, node) === value)),
+      el,
+    );
+  }
+  const labels = queryAll(doc, 'label');
+  if (!labels || labels.length > TEXT_MEASURE_MAX) return null;
+  const controls = [];
+  for (const label of labels) {
+    const control = label.control;
+    const own = label.getAttribute?.('for') != null ? 'for' : 'wrapped';
+    if (!control || own !== mechanism || labelText(label, control) !== value) continue;
+    if (!controls.includes(control)) controls.push(control);
+  }
+  if (controls.length < 2) return pairOf(controls, el);
+  const ordered = queryAll(doc, LABELABLE_TAGS.join(',').toLowerCase()) ?? [];
+  return pairOf(
+    ordered.filter((node) => controls.includes(node)),
+    el,
+  );
+}
+
+/**
  * Build the element's locator candidates (docent#132): observed facts about
  * how the element could be addressed, each with the measured
  * match_count/match_index pair where cheap to measure (absent = not
@@ -383,6 +817,25 @@ export function buildLocators(el, selector) {
       stats = { match_count: tagList.length, match_index: i === -1 ? null : i };
     }
     add({ strategy: 'tag_name', value: tagSel }, stats);
+  }
+
+  const role = roleOf(el);
+  const named = role ? nameOf(el, role.role) : null;
+  if (named && named.name.length <= 100) {
+    add(
+      {
+        strategy: 'role_name',
+        role: role.role,
+        role_source: role.source,
+        name: named.name,
+        name_from: named.from,
+      },
+      roleNameStats(doc, el, role.role, named.name),
+    );
+  }
+
+  for (const { mechanism, value } of labelsOf(el)) {
+    add({ strategy: 'label', mechanism, value }, labelStats(doc, el, mechanism, value));
   }
 
   // A textarea's or an editable region's text is what a person entered there,

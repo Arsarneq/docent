@@ -360,7 +360,7 @@ The control exception has two limits:
 - Under a sensitive shadow host it does not apply: a key pressed inside the host is recorded on the host, so a character key on a control inside it is the host's masked `type` too.
 - A list is no such control on either platform: a character pressed on a `select`, or on an element with the option role, picks the entry that starts with it, and is masked.
 
-Locator candidates pass the chokepoint with one exception: the value of a value-derived strategy is masked in place (`masked: true`) on sensitive elements. [Locator-resolution §LR-24](../../../technical/locator-resolution.md) is the home of which strategies are value-derived, declared per strategy by the schema's `x-value-derived` annotation.
+Locator candidates pass the chokepoint with one exception: the text of a value-derived strategy is masked in place (`masked: true`) on sensitive elements. [Locator-resolution §LR-24](../../../technical/locator-resolution.md) is the home of which strategies are value-derived and of what is masked in each, declared per strategy by the schema's `x-value-derived` annotation.
 
 **ECP-10.** Captured URLs are redacted by query-parameter name — the
 **tokened-URL redaction** the [core rules](../../../architecture/system/capture-principles.md)

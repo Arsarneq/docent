@@ -316,8 +316,8 @@ describe('Sufficiency lint: predicate pins', () => {
     assert.ok(ids(leakedText).includes('fail:masking-honesty'));
   });
 
-  it('valueDerivedStrategies reads the annotation: {text} on extension, {} on desktop-windows', () => {
-    assert.deepEqual([...valueDerivedStrategies('extension')], ['text']);
+  it('valueDerivedStrategies reads the annotation: {role_name, text} on extension, {} on desktop-windows', () => {
+    assert.deepEqual([...valueDerivedStrategies('extension')].sort(), ['role_name', 'text']);
     assert.deepEqual([...valueDerivedStrategies('desktop-windows')], []);
   });
 
@@ -418,6 +418,66 @@ describe('Sufficiency lint: predicate pins', () => {
     assert.ok(!ids(good).includes('fail:masked-locator-honesty'));
     assert.ok(!ids(good).includes('fail:masking-honesty'));
     assert.ok(!ids(good).includes('fail:locator-pair-invariants'));
+  });
+
+  // docent#211: a `role_name` entry is value-derived in its `name`, and only
+  // where `name_from` says the name is the element's own shown text.
+  describe('masked-locator-honesty on role_name', () => {
+    const roleName = (extra) => ({
+      strategy: 'role_name',
+      role: 'button',
+      role_source: 'explicit',
+      match_count: 1,
+      match_index: 0,
+      ...extra,
+    });
+    const lint = (redacted, locator) =>
+      ids(
+        lintRecordingFile(
+          doc('extension', [
+            {
+              type: 'click',
+              x: 1,
+              y: 2,
+              context_id: 1,
+              capture_mode: 'dom',
+              element: el({ ...(redacted && { redacted: true, text: null }), locators: [locator] }),
+            },
+          ]),
+        ),
+      ).includes('fail:masked-locator-honesty');
+
+    for (const name_from of ['content', 'value', 'legend', 'caption', 'svg-title']) {
+      it(`fires on a name from ${name_from} left unmasked on a redacted element`, () => {
+        assert.equal(lint(true, roleName({ name: 'leaked', name_from })), true);
+        assert.equal(lint(true, roleName({ name: 'leaked', name_from, masked: true })), true);
+      });
+
+      it(`passes a name from ${name_from} masked in place on a redacted element`, () => {
+        assert.equal(lint(true, roleName({ name: '••••••••', name_from, masked: true })), false);
+      });
+    }
+
+    it('passes a name from a label or an attribute left as written on a redacted element', () => {
+      for (const name_from of ['label', 'aria-label', 'aria-labelledby', 'title', 'placeholder']) {
+        assert.equal(lint(true, roleName({ name: 'Password', name_from })), false, name_from);
+      }
+    });
+
+    it('fires on a name from a label or an attribute that claims masked: true', () => {
+      assert.equal(
+        lint(true, roleName({ name: '••••••••', name_from: 'label', masked: true })),
+        true,
+      );
+    });
+
+    it('fires on masked: true on a non-redacted element, and passes the plain entry there', () => {
+      assert.equal(
+        lint(false, roleName({ name: '••••••••', name_from: 'content', masked: true })),
+        true,
+      );
+      assert.equal(lint(false, roleName({ name: 'Save', name_from: 'content' })), false);
+    });
   });
 
   it('key-nonempty fires on an empty key', () => {
