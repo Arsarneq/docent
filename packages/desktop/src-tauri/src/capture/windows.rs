@@ -5132,6 +5132,8 @@ unsafe fn gather_native_properties(
     };
 
     let props = NativeElementProperties {
+        process_id: 0,
+        top_level_window: 0,
         tag: control_type_name(control_type_id).to_string(),
         automation_id,
         name,
@@ -6811,6 +6813,13 @@ unsafe fn input_modifiers_foreground() -> super::held_keys::ModifiersHeld {
 /// Therefore the `Send` bound is safe.
 pub struct WindowsAccessibilityBackend {
     uia: Option<IUIAutomation>,
+    /// The capture's self-capture exclusion and target application (`0`:
+    /// none), as the Input_Thread reads them: what the scope filters judge
+    /// the process of a described element by (`scope_keeps_process`).
+    #[allow(dead_code)]
+    excluded_pid: Arc<AtomicU32>,
+    #[allow(dead_code)]
+    included_pid: Arc<AtomicU32>,
     /// The element last described by `focused_element_marked`, kept so
     /// `focused_is_marked` can ask UIA whether the focused element is that
     /// very element. `None` during the move into the worker thread, like
@@ -6930,8 +6939,17 @@ impl WindowsAccessibilityBackend {
     /// Create a new backend with no COM initialisation.
     /// Call `init()` on the worker thread to set up COM and UIA.
     pub fn new() -> Self {
+        Self::in_scope_of(Arc::new(AtomicU32::new(0)), Arc::new(AtomicU32::new(0)))
+    }
+
+    /// A backend that judges the process of a described element by the
+    /// capture's own scope settings: `excluded_pid` and `included_pid` are
+    /// the atomics the capture's Input_Thread reads (`0`: none).
+    pub fn in_scope_of(excluded_pid: Arc<AtomicU32>, included_pid: Arc<AtomicU32>) -> Self {
         Self {
             uia: None,
+            excluded_pid,
+            included_pid,
             marked: std::cell::RefCell::new(None),
             marked_before: std::cell::RefCell::new(None),
         }
@@ -10393,6 +10411,66 @@ mod file_dialog_read_tests {
             window_at_input: None,
             file_dialog_at_input: None,
         }
+    }
+
+    // -- what provides a described element, and the scope filters ------------
+
+    /// A description states the process that provides its element and the
+    /// top-level window it is in: what a worker judges the element's scope
+    /// by (DCP-14).
+    #[test]
+    #[serial_test::serial(real_windows)]
+    fn a_description_states_the_process_and_the_window_of_its_element() {
+        let window = ChoiceWindow::open();
+        let mut backend = WindowsAccessibilityBackend::new();
+        backend.init().unwrap();
+        let described = backend
+            .selection_control(&selection_event(window.list))
+            .expect("a control for the list box")
+            .element;
+        assert_eq!(
+            described.provided_by,
+            Some(crate::capture::ProvidedBy {
+                process_id: std::process::id(),
+                window: backend.root_window_handle(window.list),
+            })
+        );
+        backend.cleanup();
+    }
+
+    /// The process that provides a described element is judged by the
+    /// capture's own scope settings, as an event's process is (DCP-5): the
+    /// resolvable-window skip, the target, the excluded process itself and
+    /// the executable-name ground, each read from the atomics the capture
+    /// sets and looked up on the live system.
+    #[test]
+    fn the_process_of_a_described_element_is_judged_by_the_captures_scope_settings() {
+        const SYSTEM: u32 = 4;
+        let own = std::process::id();
+        let parent = get_parent_pid(own).expect("the test process has a parent");
+        let excluded = Arc::new(AtomicU32::new(0));
+        let included = Arc::new(AtomicU32::new(0));
+        let backend = WindowsAccessibilityBackend::in_scope_of(excluded.clone(), included.clone());
+        let keeps = |excl: u32, incl: u32, process: u32| {
+            excluded.store(excl, Ordering::SeqCst);
+            included.store(incl, Ordering::SeqCst);
+            backend.scope_keeps_process(process, 0)
+        };
+
+        assert!(keeps(0, 0, own), "no filter set keeps every process");
+        assert!(!keeps(0, 0, 0), "a provider that named no process");
+        assert!(keeps(0, own, own), "the target itself");
+        assert!(!keeps(0, parent, own), "a process that is not the target");
+        assert!(!keeps(own, 0, own), "the excluded process itself");
+        assert!(!keeps(own, own, own), "the exclusion outranks the target");
+        assert!(
+            !keeps(SYSTEM, 0, own),
+            "a process recognized by its executable name, while the exclusion is on"
+        );
+        assert!(
+            keeps(own, 0, parent),
+            "another process, outside the excluded one's tree and not recognized by name"
+        );
     }
 
     /// A selection reported by a simple combo box's list names the combo box,

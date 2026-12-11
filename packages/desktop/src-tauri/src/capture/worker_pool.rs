@@ -2458,6 +2458,16 @@ pub trait AccessibilityBackend: Send + 'static {
         0
     }
 
+    /// Whether the scope filters (DCP-5) keep the process `process_id`,
+    /// judged as an event's process is, with `window` (`0`: none) as the
+    /// window of the owned-window ground. A worker asks it of the process
+    /// that provides an element it described where that is not the event's
+    /// own, which the filters judged with the event (DCP-14). A platform
+    /// with no scope filters keeps every process.
+    fn scope_keeps_process(&self, _process_id: u32, _window: i64) -> bool {
+        true
+    }
+
     /// Get the window title for a window handle.
     fn window_title(&self, window_handle: i64) -> String;
 
@@ -9801,6 +9811,9 @@ mod tests {
                     ChainNode::named("Button", "Save"),
                 ],
                 window_root_offset: Some(0),
+                // The click's own process provides it.
+                process_id: 1,
+                top_level_window: 42,
                 ..Default::default()
             },
             42,

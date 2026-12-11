@@ -395,6 +395,24 @@ pub struct ElementDescription {
     /// layer and never written.
     #[serde(skip)]
     pub unsettled: UnsettledNames,
+    /// What provides the element (see [`ProvidedBy`]); `None` on a
+    /// description read from no provider (a stand-in) and on a platform
+    /// that states none. Internal to the capture layer and never written:
+    /// the worker judges by it whether the element is in the recording's
+    /// scope (DCP-14).
+    #[serde(skip)]
+    pub provided_by: Option<ProvidedBy>,
+}
+
+/// What provides a described element.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProvidedBy {
+    /// The id of the process that provides the element; `0` where the
+    /// provider gave none.
+    pub process_id: u32,
+    /// The top-level window the description resolved for the element; `0`
+    /// where it resolved none.
+    pub window: i64,
 }
 
 impl ElementDescription {

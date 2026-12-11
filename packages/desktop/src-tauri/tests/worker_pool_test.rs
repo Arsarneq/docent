@@ -16950,6 +16950,353 @@ fn regression_773_a_dead_key_whose_field_was_read_ahead_is_a_key_before_a_later_
         ]
     );
 }
+
+// ---------------------------------------------------------------------------
+// An element a worker describes for an event, and the process that provides
+// it (DCP-14): the scope filters judged the event's process, and the element
+// is written only where they keep its own.
+// ---------------------------------------------------------------------------
+
+mod described_element_scope {
+    use super::*;
+    use docent_desktop_lib::capture::{CaptureMode, ProvidedBy};
+
+    /// A process the scope filters leave out (not the target, or Docent's).
+    const LEFT_OUT: u32 = 77;
+    /// A process, other than the event's, that the scope filters keep.
+    const KEPT: u32 = 55;
+    /// What the left-out program shows; never to be written.
+    const ITS_TEXT: &str = "Private notes";
+
+    /// The rectangle a window handle stands for in these cases.
+    fn rect_of(window_handle: i64) -> docent_desktop_lib::capture::WindowRect {
+        docent_desktop_lib::capture::WindowRect {
+            x: window_handle as i32,
+            y: 7,
+            width: 640,
+            height: 480,
+        }
+    }
+
+    /// A backend whose focused element and element at every point is
+    /// `element`, and whose scope filters keep every process but
+    /// [`LEFT_OUT`]. `asked` lists the processes the filters were asked about.
+    struct ScopeBackend {
+        element: ElementDescription,
+        selection: Option<SelectionControl>,
+        asked: Arc<Mutex<Vec<(u32, i64)>>>,
+    }
+
+    /// An element `process_id` provides, in `window` (`0`: none resolved).
+    fn provided(tag: &str, process_id: u32, window: i64) -> ElementDescription {
+        let mut element = scene_element(tag, &format!("Other > {tag}:{ITS_TEXT}"), Some(ITS_TEXT));
+        element.provided_by = Some(ProvidedBy { process_id, window });
+        element
+    }
+
+    fn backend(element: ElementDescription) -> ScopeBackend {
+        ScopeBackend {
+            element,
+            selection: None,
+            asked: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
+    impl AccessibilityBackend for ScopeBackend {
+        fn init(&mut self) -> Result<(), CaptureError> {
+            Ok(())
+        }
+        fn cleanup(&mut self) {}
+        fn element_at_point(&self, _x: i32, _y: i32) -> Option<ElementDescription> {
+            Some(self.element.clone())
+        }
+        fn focused_element(&self) -> Option<ElementDescription> {
+            Some(self.element.clone())
+        }
+        fn selection_control(&self, _raw: &RawEvent) -> Option<SelectionControl> {
+            self.selection.clone()
+        }
+        fn window_title(&self, _window_handle: i64) -> String {
+            "Recorded".to_string()
+        }
+        fn process_name(&self, _window_handle: i64) -> String {
+            "recorded.exe".to_string()
+        }
+        fn read_file_dialog_path(&self, _window_handle: i64) -> Option<(String, String)> {
+            None
+        }
+        fn root_window_handle(&self, window_handle: i64) -> i64 {
+            window_handle
+        }
+        fn window_rect(
+            &self,
+            window_handle: i64,
+        ) -> Option<docent_desktop_lib::capture::WindowRect> {
+            Some(rect_of(window_handle))
+        }
+        fn selected_item_name(&self, _window_handle: i64) -> Option<(ElementDescription, String)> {
+            None
+        }
+        fn process_id_of(&self, window_handle: i64) -> u32 {
+            if window_handle == self.element.provided_by.map_or(0, |from| from.window)
+                && window_handle != DIALOG
+            {
+                self.element.provided_by.map_or(0, |from| from.process_id)
+            } else {
+                EVENT_PROCESS
+            }
+        }
+        fn scope_keeps_process(&self, process_id: u32, window: i64) -> bool {
+            self.asked.lock().unwrap().push((process_id, window));
+            process_id != LEFT_OUT
+        }
+    }
+
+    /// What one event of `event_type`, named `DIALOG` and of
+    /// [`EVENT_PROCESS`], writes against `backend`.
+    fn written(backend: ScopeBackend, event_type: RawEventType) -> Vec<ActionEvent> {
+        written_for(backend, make_raw_event(event_type, DIALOG))
+    }
+
+    fn written_for(backend: ScopeBackend, mut raw: RawEvent) -> Vec<ActionEvent> {
+        let harness = WorkerTestHarness::new(backend);
+        raw.sequence_id = 1;
+        harness.send_event(raw);
+        thread::sleep(Duration::from_millis(100));
+        harness.shutdown()
+    }
+
+    /// The elements written, each with its action's mode and context.
+    fn elements_of(events: &[ActionEvent]) -> Vec<(&ElementDescription, CaptureMode, Option<i64>)> {
+        events
+            .iter()
+            .flat_map(|e| {
+                let elements: Vec<&ElementDescription> = match &e.payload {
+                    ActionPayload::Focus { element }
+                    | ActionPayload::Select { element, .. }
+                    | ActionPayload::Click { element, .. }
+                    | ActionPayload::RightClick { element, .. }
+                    | ActionPayload::DragStart { element, .. } => vec![element],
+                    ActionPayload::Drop {
+                        element,
+                        source_element,
+                        ..
+                    } => std::iter::once(element).chain(source_element).collect(),
+                    _ => vec![],
+                };
+                elements
+                    .into_iter()
+                    .map(|element| (element, e.capture_mode.clone(), e.context_id))
+            })
+            .collect()
+    }
+
+    /// Nothing written holds a word the left-out program shows.
+    fn assert_nothing_of_the_left_out_program(events: &[ActionEvent]) {
+        let written = serde_json::to_string(events).unwrap();
+        assert!(!written.contains(ITS_TEXT), "got {written}");
+        assert!(!written.contains("Other >"), "got {written}");
+    }
+
+    // ---- select ----------------------------------------------------------
+
+    fn list_control(process_id: u32, window: i64) -> SelectionControl {
+        SelectionControl {
+            element: provided("List", process_id, window),
+            item: Some(ITS_TEXT.to_string()),
+            nothing_chosen: false,
+            holds_focus: true,
+            own_edit: 0,
+        }
+    }
+
+    /// The control of a selection is read from the focus where the event's
+    /// window names none: a control a left-out process provides writes no
+    /// `select`.
+    #[test]
+    fn a_select_in_a_control_a_left_out_process_provides_writes_nothing() {
+        let mut scope = backend(provided("List", LEFT_OUT, DIALOG));
+        scope.selection = Some(list_control(LEFT_OUT, DIALOG));
+        let events = written(scope, RawEventType::Selection);
+        assert_eq!(elements_of(&events), vec![], "got {events:?}");
+        assert_nothing_of_the_left_out_program(&events);
+    }
+
+    /// Where no control was read, the focused element stands for it: one a
+    /// left-out process provides writes no `select`, whatever it is (a list,
+    /// or a field whose value would be the `select`'s).
+    #[test]
+    fn a_select_described_from_a_focused_element_of_a_left_out_process_writes_nothing() {
+        for tag in ["List", "Edit"] {
+            let events = written(backend(provided(tag, LEFT_OUT, 0)), RawEventType::Selection);
+            assert_eq!(elements_of(&events), vec![], "{tag}: got {events:?}");
+            assert_nothing_of_the_left_out_program(&events);
+        }
+    }
+
+    /// As DCP-14 states it: a control in another window of
+    /// another process is not the one the event's window reported, also
+    /// where the filters keep that process.
+    #[test]
+    fn a_select_in_a_control_in_another_process_s_window_writes_nothing() {
+        let mut scope = backend(provided("List", KEPT, NOTEPAD));
+        scope.selection = Some(list_control(KEPT, NOTEPAD));
+        let events = written(scope, RawEventType::Selection);
+        assert_eq!(elements_of(&events), vec![], "got {events:?}");
+        let events = written(
+            backend(provided("List", KEPT, NOTEPAD)),
+            RawEventType::Selection,
+        );
+        assert_eq!(elements_of(&events), vec![], "got {events:?}");
+    }
+
+    /// A control a kept process provides inside the event's window is
+    /// written.
+    #[test]
+    fn a_select_in_a_control_a_kept_process_provides_inside_the_events_window_is_written() {
+        let mut scope = backend(provided("List", KEPT, DIALOG));
+        scope.selection = Some(list_control(KEPT, DIALOG));
+        let events = written(scope, RawEventType::Selection);
+        assert_eq!(elements_of(&events).len(), 1, "got {events:?}");
+    }
+
+    /// An element the event's own process provides is that process's, which
+    /// the filters judged before the event reached a worker.
+    #[test]
+    fn the_filters_are_not_asked_again_about_the_events_own_process() {
+        let scope = backend(provided("Button", EVENT_PROCESS, 0));
+        let asked = scope.asked.clone();
+        let events = written(scope, RawEventType::Click);
+        assert_eq!(elements_of(&events).len(), 1, "got {events:?}");
+        assert_eq!(*asked.lock().unwrap(), vec![]);
+    }
+
+    // ---- click, right-click, drag start, drop ----------------------------
+
+    /// The stand-in of a point where nothing resolved (DCP-3), named by the
+    /// window the input was in.
+    fn is_the_stand_in(element: &ElementDescription) -> bool {
+        element.tag == "unknown"
+            && element.name.as_deref() == Some("Recorded")
+            && element.selector == "coord:100,200"
+            && element.locators.is_empty()
+    }
+
+    /// The person's press is in the recording's scope and is written; the
+    /// element a left-out process provides at its point by the time a worker
+    /// describes it is not.
+    #[test]
+    fn a_press_whose_point_holds_an_element_of_a_left_out_process_is_written_with_the_stand_in() {
+        for event_type in [
+            RawEventType::Click,
+            RawEventType::RightClick,
+            RawEventType::DragStart {
+                source_coords: (100, 200),
+            },
+            RawEventType::Drop {
+                source_coords: None,
+            },
+        ] {
+            let events = written(
+                backend(provided("Button", LEFT_OUT, NOTEPAD)),
+                event_type.clone(),
+            );
+            let elements = elements_of(&events);
+            assert_eq!(elements.len(), 1, "{event_type:?}: got {events:?}");
+            let (element, mode, context) = &elements[0];
+            assert!(is_the_stand_in(element), "{event_type:?}: got {element:?}");
+            assert_eq!(*mode, CaptureMode::Coordinate, "{event_type:?}");
+            assert_eq!(*context, Some(DIALOG), "{event_type:?}");
+            assert_nothing_of_the_left_out_program(&events);
+        }
+    }
+
+    /// A drop states where its drag began: the stand-in its drag start
+    /// wrote, not the element of the left-out process.
+    #[test]
+    fn a_drop_names_the_stand_in_its_drag_start_wrote() {
+        let harness = WorkerTestHarness::new(backend(provided("Button", LEFT_OUT, NOTEPAD)));
+        let mut start = make_raw_event(
+            RawEventType::DragStart {
+                source_coords: (100, 200),
+            },
+            DIALOG,
+        );
+        start.sequence_id = 1;
+        let mut drop = make_raw_event(
+            RawEventType::Drop {
+                source_coords: Some((100, 200)),
+            },
+            DIALOG,
+        );
+        drop.sequence_id = 2;
+        harness.send_event(start);
+        harness.send_event(drop);
+        thread::sleep(Duration::from_millis(100));
+        let events = harness.shutdown();
+        let elements = elements_of(&events);
+        assert_eq!(elements.len(), 3, "got {events:?}");
+        assert!(elements
+            .iter()
+            .all(|(element, _, _)| is_the_stand_in(element)));
+        assert_nothing_of_the_left_out_program(&events);
+    }
+
+    /// The description made at the click, which the hook waited on, is
+    /// judged the same way.
+    #[test]
+    fn a_click_described_at_the_click_on_an_element_of_a_left_out_process_takes_the_stand_in() {
+        let mut click = make_raw_event(RawEventType::Click, DIALOG);
+        click.pre_captured_element = Some(provided("Button", LEFT_OUT, NOTEPAD));
+        // The point now holds an element of the event's own process: the
+        // click was described at the click, and nothing is described again.
+        let events = written_for(backend(provided("Button", EVENT_PROCESS, DIALOG)), click);
+        let elements = elements_of(&events);
+        assert_eq!(elements.len(), 1, "got {events:?}");
+        assert!(is_the_stand_in(elements[0].0), "got {:?}", elements[0].0);
+        assert_eq!(elements[0].1, CaptureMode::Coordinate);
+        assert_nothing_of_the_left_out_program(&events);
+    }
+
+    /// An application whose window a frame of another process holds: the
+    /// press is the frame's process's, the element the application's, which
+    /// the filters keep. It is written as described.
+    #[test]
+    fn a_press_on_an_element_a_kept_process_provides_is_written_as_described() {
+        for event_type in [
+            RawEventType::Click,
+            RawEventType::DragStart {
+                source_coords: (100, 200),
+            },
+            RawEventType::Drop {
+                source_coords: None,
+            },
+        ] {
+            let scope = backend(provided("Button", KEPT, DIALOG));
+            let asked = scope.asked.clone();
+            let events = written(scope, event_type.clone());
+            let elements = elements_of(&events);
+            assert_eq!(elements.len(), 1, "{event_type:?}: got {events:?}");
+            assert_eq!(elements[0].0.tag, "Button", "{event_type:?}");
+            assert_eq!(elements[0].1, CaptureMode::Accessibility, "{event_type:?}");
+            assert_eq!(*asked.lock().unwrap(), vec![(KEPT, DIALOG)]);
+        }
+    }
+
+    /// A stand-in is read from no provider and states none: a platform that
+    /// states no provider for its elements writes them as before.
+    #[test]
+    fn an_element_that_states_no_provider_is_written() {
+        let mut element = provided("Button", LEFT_OUT, DIALOG);
+        element.provided_by = None;
+        let scope = backend(element);
+        let asked = scope.asked.clone();
+        let events = written(scope, RawEventType::Click);
+        assert_eq!(elements_of(&events)[0].0.tag, "Button", "got {events:?}");
+        assert_eq!(*asked.lock().unwrap(), vec![]);
+    }
+}
+
 /// The second read of a keystroke's field (the one that makes its
 /// description whole) cannot make a password field less sensitive, nor leave
 /// the keystroke no field.

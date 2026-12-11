@@ -1109,6 +1109,12 @@ pub struct NativeElementProperties {
     /// Match statistics measured by the platform layer (absent per candidate
     /// when not measured).
     pub measurements: LocatorMeasurements,
+    /// The id of the process that provides the element; `0` where the
+    /// provider gave none.
+    pub process_id: u32,
+    /// The handle of the top-level window the ancestor walk resolved for the
+    /// element; `0` where it resolved none.
+    pub top_level_window: i64,
 }
 
 impl std::fmt::Debug for NativeElementProperties {
@@ -1136,6 +1142,8 @@ impl std::fmt::Debug for NativeElementProperties {
             level,
             window_root_offset,
             measurements,
+            process_id,
+            top_level_window,
         } = self;
         /// A value shown as held, its text withheld.
         struct Withheld;
@@ -1166,6 +1174,8 @@ impl std::fmt::Debug for NativeElementProperties {
             .field("level", level)
             .field("window_root_offset", window_root_offset)
             .field("measurements", measurements)
+            .field("process_id", process_id)
+            .field("top_level_window", top_level_window)
             .finish()
     }
 }
@@ -1534,6 +1544,7 @@ pub fn map_element(props: &NativeElementProperties) -> ElementDescription {
         // Set by the typing worker, which asks the platform (FieldIdentity).
         identity: Default::default(),
         unsettled: Default::default(),
+        provided_by: None,
     }
 }
 

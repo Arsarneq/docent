@@ -284,3 +284,39 @@ proptest! {
         }
     }
 }
+
+/// The description states what provides the element, as the platform read
+/// it: the worker judges by it whether the element is in the recording's
+/// scope (DCP-14). A provider that named no process is stated as such (`0`),
+/// which is not the same as a description read from no provider.
+#[test]
+fn a_mapped_description_states_the_process_and_window_it_was_read_from() {
+    use docent_desktop_lib::capture::ProvidedBy;
+    let mapped = map_element(&NativeElementProperties {
+        tag: "Button".to_string(),
+        process_id: 4242,
+        top_level_window: 0x77,
+        ..Default::default()
+    });
+    assert_eq!(
+        mapped.provided_by,
+        Some(ProvidedBy {
+            process_id: 4242,
+            window: 0x77
+        })
+    );
+    let unread = map_element(&NativeElementProperties::default());
+    assert_eq!(
+        unread.provided_by,
+        Some(ProvidedBy {
+            process_id: 0,
+            window: 0
+        })
+    );
+    // Never written: the description serializes without it.
+    let written = serde_json::to_string(&mapped).unwrap();
+    assert!(
+        !written.contains("4242") && !written.contains("provided"),
+        "got {written}"
+    );
+}
