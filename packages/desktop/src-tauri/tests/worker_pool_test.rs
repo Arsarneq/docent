@@ -15,7 +15,9 @@ use std::sync::mpsc;
 use std::sync::Arc;
 
 use docent_desktop_lib::capture::key_value::{answer_param, Held, LayoutAnswer};
-use docent_desktop_lib::capture::value_listener::{Carried as CarriedEvent, CarriedValue, Slot};
+use docent_desktop_lib::capture::value_listener::{
+    Carried as CarriedEvent, CarriedValue, FieldKey, Slot,
+};
 use docent_desktop_lib::capture::worker_pool::{RawEvent, RawEventType, WorkerMessage, WorkerPool};
 use docent_desktop_lib::capture::ActionEvent;
 use proptest::prelude::*;
@@ -5456,9 +5458,10 @@ impl AccessibilityBackend for MovingFocusBackend {
         };
         let Some(id) = id else { return 0 };
         let mut controls = self.controls.lock().unwrap();
+        let key = field_key(&id);
         controls.watched.push(id);
         let watch = controls.watched.len() as u64;
-        controls.slot.begin(watch);
+        controls.slot.begin_field(watch, Some(key));
         let id = controls.watched.last().cloned().unwrap_or_default();
         for &(element, stamp, event) in &controls.carried {
             if element == id {
@@ -5485,6 +5488,10 @@ impl AccessibilityBackend for MovingFocusBackend {
             controls.carry(carried);
         }
         given
+    }
+
+    fn watch_field_marked_before(&self, watch: u64) -> bool {
+        self.controls.lock().unwrap().slot.marked_before(watch)
     }
 
     fn end_value_watch(&self) {
@@ -11850,6 +11857,71 @@ fn type_ab_enter_read_late(
     harness.send_event(numbered_in_field(layout_key(4, t + 3, 0x0D), 3)); // Enter
     thread::sleep(Duration::from_millis(300));
     (harness.shutdown(), controls)
+}
+
+/// The identity the stand-in backend gives a field: its id's bytes.
+fn field_key(id: &str) -> FieldKey {
+    FieldKey::from(id.bytes().map(i64::from).collect::<Vec<i64>>())
+}
+
+/// A field an earlier watch's event answered a password field for stays one
+/// at key time: in a later watch, keys typed into it and ended before any
+/// value change arrives are its masked `type`, never keys named by their
+/// characters.
+#[test]
+fn keys_typed_into_a_field_marked_by_an_earlier_watch_are_its_masked_type() {
+    let arranged = field_controls("");
+    arranged.slot.begin_field(1000, Some(field_key(FIELD_ID)));
+    arranged.slot.keep(1000, 1, CarriedEvent::Password);
+    arranged.slot.begin(0);
+    let (backend, _scene, _queries, controls) =
+        MovingFocusBackend::with_controls(save_button_focused(), arranged);
+    let harness = WorkerTestHarness::new(backend);
+    let t = now_ms();
+    harness.send_event(numbered_in_field(packet_key(1, t, u16::from(b'x')), 1));
+    harness.send_event(numbered_in_field(packet_key(2, t + 1, u16::from(b'y')), 2));
+    harness.send_event(numbered_in_field(layout_key(3, t + 2, 0x0D), 3)); // Enter
+    let events = harness.shutdown();
+    let typed = typed_actions_of(&events);
+    assert!(
+        !typed
+            .iter()
+            .any(|a| a.contains("key x") || a.contains("key y")),
+        "got {events:?}"
+    );
+    assert_eq!(
+        typed,
+        on_field(&["type ••••••••", "key Enter"]),
+        "got {events:?}"
+    );
+    assert!(controls.lock().unwrap().watched.len() <= 1);
+}
+
+/// A password answer that arrives while keys of the same, first watch of the
+/// field are still buffered leaves those keys to the value change it masks:
+/// none of them is written as a key named by its character.
+#[test]
+fn keys_buffered_before_a_password_answer_of_the_same_watch_are_not_written_as_keys() {
+    let (backend, _scene, _queries, controls) =
+        MovingFocusBackend::with_controls(save_button_focused(), field_controls(""));
+    let harness = WorkerTestHarness::new(backend);
+    let t = now_ms();
+    harness.send_event(numbered_in_field(packet_key(1, t, u16::from(b'a')), 1));
+    harness.send_event(numbered_in_field(packet_key(2, t + 1, u16::from(b'b')), 2));
+    thread::sleep(Duration::from_millis(150));
+    controls.lock().unwrap().carry((FIELD_ID, 1, Ev::Password));
+    harness.send_event(numbered_in_field(packet_key(3, t + 2, u16::from(b'c')), 3));
+    harness.send_event(control_value_change(4, t + 3, FIELD));
+    harness.send_event(numbered_in_field(layout_key(5, t + 4, 0x0D), 4)); // Enter
+    thread::sleep(Duration::from_millis(300));
+    let events = harness.shutdown();
+    let typed = typed_actions_of(&events);
+    assert!(
+        !typed
+            .iter()
+            .any(|a| a.starts_with("key a") || a.starts_with("key b") || a.starts_with("key c")),
+        "got {typed:?}"
+    );
 }
 
 /// What the file holds when no value of the field was taken: the keys alone.

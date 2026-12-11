@@ -2351,6 +2351,14 @@ pub trait AccessibilityBackend: Send + 'static {
         None
     }
 
+    /// Whether watch `watch`, while it is the current watch, is on a field an
+    /// event of an earlier watch of the same field answered a password field
+    /// for during this capture (DCP-11). An answer of the watch's own events
+    /// is given with the field's value change instead ([`Self::carried_value`]).
+    fn watch_field_marked_before(&self, _watch: u64) -> bool {
+        false
+    }
+
     /// Whether `window_handle`'s top-level window is the foreground window
     /// right now. The focused element belongs to the foreground window, so an
     /// event's window that is no longer in front (closed, or left for another
@@ -6892,6 +6900,15 @@ fn handle_keyboard<B: AccessibilityBackend>(
             described_at,
         },
     );
+    // A field an event of an earlier watch of it answered a password field
+    // for is a password field's from this watch's first key: its keys take
+    // the masked path below, also where the typing ends before any value
+    // change arrives (DCP-11). An answer of this watch's own events is taken
+    // with the value change it masks, which discards the keys buffered before
+    // it; taking it here would write those keys first.
+    if watch != 0 && backend.watch_field_marked_before(watch) {
+        as_password_field(&mut element);
+    }
     state.last_key = Some(LastKey {
         context_id,
         selector: element.selector.clone(),

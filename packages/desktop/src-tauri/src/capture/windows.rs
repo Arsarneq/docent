@@ -48,7 +48,7 @@ use super::uia_core_api::{
     UIA_ValueValuePropertyId,
 };
 use super::value_listener::{
-    carried_of, CarriedValue, PasswordAnswer, Registrar, Slot, ValueListener,
+    carried_of, CarriedValue, FieldKey, PasswordAnswer, Registrar, Slot, ValueListener,
 };
 use super::variant::Variant;
 use super::win32_bindings::{
@@ -7152,12 +7152,32 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
     }
 
     fn watch_value(&self, control: i64, window: i64) -> u64 {
-        let target = if control != 0 {
-            WatchTarget::Control(control)
+        // The field's identity, so that a password answer one of its watches
+        // received holds for its later watches (DCP-11): a control by its
+        // window handle, an element by its UI Automation RuntimeId. A handle
+        // or RuntimeId the system gives again to another field carries the
+        // mark to that field, which then is masked.
+        let (target, key) = if control != 0 {
+            (
+                WatchTarget::Control(control),
+                Some(FieldKey::from(vec![1, control])),
+            )
         } else {
             let marked = self.marked.borrow();
+            let key = marked.as_ref().and_then(|element| {
+                let id = unsafe { element.GetCurrentPropertyValue(UIA_RuntimeIdPropertyId) }
+                    .ok()
+                    .map(|v| unsafe { Variant::from_raw(v) })
+                    .and_then(|v| v.as_i32_array())
+                    .filter(|id| !id.is_empty())?;
+                Some(FieldKey::from(
+                    std::iter::once(2)
+                        .chain(id.into_iter().map(i64::from))
+                        .collect::<Vec<i64>>(),
+                ))
+            });
             match marked.as_ref().and_then(AgileElement::of) {
-                Some(element) => WatchTarget::Element(element),
+                Some(element) => (WatchTarget::Element(element), key),
                 // Not to be handed to another thread: read as before.
                 None => {
                     with_value_listener(|listener| listener.unwatch());
@@ -7165,7 +7185,7 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
                 }
             }
         };
-        with_value_listener(|listener| listener.watch(target, window)).unwrap_or(0)
+        with_value_listener(|listener| listener.watch(target, window, key)).unwrap_or(0)
     }
 
     fn end_value_watch(&self) {
@@ -7174,6 +7194,10 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
 
     fn carried_value(&self, watch: u64, number: u64) -> Option<CarriedValue> {
         with_value_listener(|listener| listener.take(watch, number)).flatten()
+    }
+
+    fn watch_field_marked_before(&self, watch: u64) -> bool {
+        with_value_listener(|listener| listener.marked_before(watch)).unwrap_or(false)
     }
 
     fn is_foreground_window(&self, window_handle: i64) -> bool {
