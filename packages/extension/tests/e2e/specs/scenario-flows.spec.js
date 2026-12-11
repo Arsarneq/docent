@@ -189,10 +189,8 @@ test.describe('A closed select reached with Tab', () => {
     await waitForActionsToSettle(serviceWorker, testPage);
 
     // Tab is written on the field it was pressed in. The focus it moves onto
-    // the select is not written: a Tab focus move onto an element other than
-    // an input, a textarea or editable content writes no `focus`, a departure
-    // the extension capture document lists (ECP-12; the desktop writes it,
-    // docent#710). On the closed list each arrow reaches the page: it is the
+    // the select is the key's effect and is not written (core CP-21). On the
+    // closed list each arrow reaches the page: it is the
     // `key`, and the option it chooses is the `select` its `change` commits
     // (ECP-6, `keydown` and `change`; ECP-12); the key comes first, as the
     // press does.

@@ -1839,40 +1839,88 @@ mod capture_behaviour {
         }
     }
 
+    /// Moves the keyboard focus to a window of this thread, as a program
+    /// does behind a Tab press. The application itself binds no such call
+    /// (core CP-20), so the test declares it.
+    unsafe fn set_focus(hwnd: HWND) {
+        windows_core::link!("user32.dll" "system" fn SetFocus(hwnd : HWND) -> HWND);
+        let _ = SetFocus(hwnd);
+    }
+
+    unsafe fn create_edit(parent: HWND, y: i32) -> HWND {
+        use docent_desktop_lib::capture::win32_bindings::{WS_BORDER, WS_CHILD};
+        crate::expect_hwnd(
+            CreateWindowExW(
+                0,
+                w!("EDIT"),
+                w!(""),
+                (WS_CHILD | WS_VISIBLE | WS_BORDER) as u32,
+                10,
+                y,
+                200,
+                30,
+                Some(parent),
+                None,
+                None,
+                Some(ptr::null()),
+            ),
+            "Failed to create edit control",
+        )
+    }
+
     #[test]
     #[serial]
-    fn focus_deduplication_works() {
-        // Consecutive focus events on the same element should be deduplicated.
+    fn regression_1003_a_tab_press_that_moves_the_focus_writes_no_focus() {
+        // The person presses Tab in one field and the program moves the
+        // focus to the next field: the file holds the key, and where the
+        // focus went is the program's doing (core CP-21).
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
         capture.set_excluded_pid(None);
         capture.start(tx).expect("Failed to start capture");
         thread::sleep(Duration::from_millis(200));
 
-        let (hwnd, cx, cy) = unsafe { create_target_window("Focus Dedup Test") };
+        let (parent, _, _) = unsafe { create_target_window("Tab Focus Test") };
+        let first = unsafe { create_edit(parent, 10) };
+        let second = unsafe { create_edit(parent, 50) };
         thread::sleep(Duration::from_millis(200));
 
-        // Click the same spot multiple times — should not produce multiple focus events.
         let mut enigo = Enigo::new(&Settings::default()).unwrap();
-        for _ in 0..3 {
-            enigo.move_mouse(cx, cy, Coordinate::Abs).unwrap();
-            enigo.button(enigo::Button::Left, Direction::Click).unwrap();
-            thread::sleep(Duration::from_millis(100));
+        let mut rect = RECT::default();
+        unsafe {
+            GetWindowRect(first, &mut rect).unwrap();
         }
-        thread::sleep(Duration::from_millis(500));
+        enigo
+            .move_mouse(
+                (rect.left + rect.right) / 2,
+                (rect.top + rect.bottom) / 2,
+                Coordinate::Abs,
+            )
+            .unwrap();
+        enigo.button(enigo::Button::Left, Direction::Click).unwrap();
+        thread::sleep(Duration::from_millis(300));
+
+        // Tab, and the focus moves to the next field right behind it, then
+        // back to the first behind a second Tab.
+        for target in [second, first] {
+            enigo.key(enigo::Key::Tab, Direction::Click).unwrap();
+            unsafe { set_focus(target) };
+            thread::sleep(Duration::from_millis(400));
+        }
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = DestroyWindow(first);
+            let _ = DestroyWindow(second);
+            let _ = DestroyWindow(parent);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
 
-        // Should have 3 clicks but at most 1 focus event (deduplicated).
+        assert_captured_keys_well_formed(&events);
         let focus_events = focuses(&events);
         assert!(
-            focus_events.len() <= 1,
-            "Expected at most 1 focus event (deduplicated), got {}",
-            focus_events.len()
+            focus_events.is_empty(),
+            "A focus change behind a key writes no focus; written: {events:#?}"
         );
     }
 

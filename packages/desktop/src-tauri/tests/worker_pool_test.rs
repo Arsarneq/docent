@@ -1,7 +1,7 @@
 // Property tests for the capture worker pool infrastructure.
 //
-// The principal subjects: sequence numbering, shortest-queue dispatch, typing,
-// focus and sticky routing, drag-pair and double-click routing, and the
+// The principal subjects: sequence numbering, shortest-queue dispatch, typing
+// and sticky routing, drag-pair and double-click routing, and the
 // dead-worker drain rescues (dispatch-time respawn and shutdown join) — the
 // pipeline-level truth-lock — alongside end-to-end action truth-locks over the
 // same pipeline (key, right-click, selection, scroll flush, locator pass-through,
@@ -214,88 +214,66 @@ proptest! {
 }
 
 // ---------------------------------------------------------------------------
-// Focus worker and sticky selection routing
+// Sticky selection routing
 // ---------------------------------------------------------------------------
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(20))]
 
-    /// Focus and selection routing
+    /// Selection routing
     ///
-    /// Every focus event reaches one worker, whatever window it names
-    /// (docent#735), and every selection event in one window reaches one
-    /// worker.
+    /// Every selection event in one window reaches one worker.
     #[test]
-    fn focus_events_reach_one_worker_and_selections_route_sticky(
+    fn selections_in_one_window_reach_one_worker(
         window_handle in 1i64..10000,
-        kinds in proptest::collection::vec(proptest::bool::ANY, 2..50),
+        clicks_between in proptest::collection::vec(proptest::bool::ANY, 2..50),
     ) {
         let (action_tx, _action_rx) = mpsc::channel::<ActionEvent>();
-        // Per worker: [focus events, selection events] received.
-        let worker_counts: Vec<[Arc<AtomicU64>; 2]> = (0..3)
-            .map(|_| [Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0))])
-            .collect();
+        let worker_counts: Vec<Arc<AtomicU64>> =
+            (0..3).map(|_| Arc::new(AtomicU64::new(0))).collect();
         let wc_clone = worker_counts.clone();
 
         let mut pool = WorkerPool::new(3, action_tx, move |index, rx, _queue_len, _sender, _pending| {
-            let [focus, selection] = wc_clone[index].clone();
+            let selection = wc_clone[index].clone();
             std::thread::spawn(move || {
                 loop {
                     match rx.recv() {
-                        Ok(WorkerMessage::Event(raw)) => match raw.event_type {
-                            RawEventType::Focus => {
-                                focus.fetch_add(1, Ordering::SeqCst);
-                            }
-                            RawEventType::Selection => {
+                        Ok(WorkerMessage::Event(raw)) => {
+                            if matches!(raw.event_type, RawEventType::Selection) {
                                 selection.fetch_add(1, Ordering::SeqCst);
                             }
-                            _ => {}
-                        },
-                        Ok(WorkerMessage::Flush(_)) => {}
-                        Ok(WorkerMessage::EndTyping | WorkerMessage::PointerPressed)
-                    | Ok(WorkerMessage::WriteHeldKey)
-                            | Ok(WorkerMessage::UnrecordedKey { .. }
-                            | WorkerMessage::AccentsNotKnown
-                            | WorkerMessage::MarkDropTarget(_))
-                            | Ok(WorkerMessage::LookAtFocus) => {}
-                        Ok(WorkerMessage::Shutdown) => break,
-                        Err(_) => break,
+                        }
+                        Ok(WorkerMessage::Shutdown) | Err(_) => break,
+                        Ok(_) => {}
                     }
                 }
             })
         });
 
-        // Focus events naming three different windows, selections in one
-        // window, a click between them so the queue lengths keep moving.
-        for (i, is_focus) in kinds.iter().enumerate() {
-            if *is_focus {
-                let window = window_handle + 10_000 * (i as i64 % 3);
-                pool.dispatch(make_raw_event(RawEventType::Focus, window));
-            } else {
-                pool.dispatch(make_raw_event(RawEventType::Selection, window_handle));
+        // Selections in one window, clicks in another between some of them
+        // so the queue lengths keep moving.
+        for click_between in &clicks_between {
+            pool.dispatch(make_raw_event(RawEventType::Selection, window_handle));
+            if *click_between {
+                pool.dispatch(make_raw_event(RawEventType::Click, window_handle + 1));
             }
-            pool.dispatch(make_raw_event(RawEventType::Click, window_handle + 1));
         }
 
         // Give workers time to receive.
         std::thread::sleep(std::time::Duration::from_millis(50));
 
-        for (kind, name) in [(0usize, "focus"), (1usize, "selection")] {
-            let expected = kinds.iter().filter(|f| **f == (kind == 0)).count() as u64;
-            let counts: Vec<u64> = worker_counts
-                .iter()
-                .map(|c| c[kind].load(Ordering::SeqCst))
-                .collect();
-            let total: u64 = counts.iter().sum();
-            prop_assert_eq!(total, expected, "every {} event should arrive", name);
-            let receiving = counts.iter().filter(|c| **c > 0).count();
-            prop_assert!(
-                receiving <= 1,
-                "expected one worker to receive every {} event, got {:?}",
-                name,
-                counts
-            );
-        }
+        let counts: Vec<u64> = worker_counts
+            .iter()
+            .map(|c| c.load(Ordering::SeqCst))
+            .collect();
+        let total: u64 = counts.iter().sum();
+        prop_assert_eq!(total, clicks_between.len() as u64, "every selection event should arrive");
+        let receiving = counts.iter().filter(|c| **c > 0).count();
+        prop_assert!(
+            receiving <= 1,
+            "expected one worker to receive every selection event, got {:?}",
+            counts
+        );
 
         pool.shutdown();
     }
@@ -464,9 +442,9 @@ use std::time::Duration;
 
 use docent_desktop_lib::capture::worker_pool::{
     dispatch_introducing, focus_names_a_part, key_number_param, selection_params, worker_loop,
-    worker_loop_with_timings, AccessibilityBackend, ContextIntroductions, ContextsIntroducedAt,
-    ControlLook, ControlNature, PartFocusNote, PendingBuffers, SelectionControl,
-    FOCUS_EPOCH_PERSON_STEP, KEY_IN_OPEN_MENU, VALUE_CHANGE_WITH_NO_KEY,
+    worker_loop_with_timings, AccessibilityBackend, ContextIntroductions, ControlLook,
+    ControlNature, PartFocusNote, PendingBuffers, SelectionControl, FOCUS_EPOCH_PERSON_STEP,
+    KEY_IN_OPEN_MENU, VALUE_CHANGE_WITH_NO_KEY,
 };
 use docent_desktop_lib::capture::{
     ActionPayload, CaptureError, CaptureMode, ElementDescription, Modifiers,
@@ -751,12 +729,11 @@ proptest! {
     #[test]
     fn sequence_id_preserved_from_raw_to_action(
         seq_id in 1u64..100000,
-        event_type_idx in 0u8..4,
+        event_type_idx in 0u8..3,
     ) {
         let event_type = match event_type_idx {
             0 => RawEventType::Click,
-            1 => RawEventType::Focus,
-            2 => RawEventType::Foreground,
+            1 => RawEventType::Foreground,
             _ => RawEventType::Selection,
         };
 
@@ -2287,59 +2264,6 @@ fn scroll_accumulator_flushes_on_shutdown() {
     assert!(
         !scroll_events.is_empty(),
         "expected scroll event from shutdown flush, got 0 (total events: {})",
-        events.len()
-    );
-}
-
-/// Test: focus deduplication — consecutive focus events on the same element
-/// should produce only one Focus action event.
-#[test]
-fn focus_deduplication_suppresses_consecutive_same_element() {
-    let backend = MockBackend::new();
-    let harness = WorkerTestHarness::new(backend);
-
-    // Send two focus events for the same window (same element via mock).
-    for i in 0..2 {
-        let raw = RawEvent {
-            event_type: RawEventType::Focus,
-            sequence_id: (i + 1) as u64,
-            timestamp: 10000 + (i as u64 * 100),
-            screen_x: 0,
-            screen_y: 0,
-            window_handle: 100,
-            process_id: 1,
-            key_code: 0,
-            modifiers: (false, false, false, false),
-            ctrl_alt_read: None,
-            scroll_delta: 0.0,
-            callback_params: [0; 4],
-            key_value: 0,
-            keyboard_layout: 0,
-            keyboard_thread: 0,
-            caps_lock: false,
-            pre_captured_element: None,
-            focus_epoch: 0,
-            held: Vec::new(),
-            window_title: None,
-            window_at_input: None,
-        };
-        harness.send_event(raw);
-    }
-
-    thread::sleep(Duration::from_millis(200));
-    let events = harness.shutdown();
-
-    // Only one focus event should be emitted (second is deduplicated).
-    let focus_events: Vec<&ActionEvent> = events
-        .iter()
-        .filter(|e| matches!(e.payload, ActionPayload::Focus { .. }))
-        .collect();
-
-    assert_eq!(
-        focus_events.len(),
-        1,
-        "expected 1 focus event (dedup), got {} (total events: {})",
-        focus_events.len(),
         events.len()
     );
 }
@@ -4163,436 +4087,6 @@ fn letter_keys(text: &str) -> Vec<String> {
     text.chars().map(|c| c.to_string()).collect()
 }
 
-fn focus_event(seq: u64, timestamp: u64, window_handle: i64) -> RawEvent {
-    let mut raw = make_raw_event(RawEventType::Focus, window_handle);
-    raw.sequence_id = seq;
-    raw.timestamp = timestamp;
-    raw
-}
-
-fn focus_selectors_of(events: &[ActionEvent]) -> Vec<String> {
-    let mut focuses: Vec<(u64, String)> = events
-        .iter()
-        .filter_map(|e| match &e.payload {
-            ActionPayload::Focus { element } => {
-                Some((e.sequence_id.unwrap_or(0), element.selector.clone()))
-            }
-            _ => None,
-        })
-        .collect();
-    focuses.sort();
-    focuses.into_iter().map(|(_, selector)| selector).collect()
-}
-
-/// Regression (https://github.com/Arsarneq/docent/issues/735): one focus
-/// change after a dialog closed was written as two identical focus actions.
-/// The focus events named two windows (the dialog's File name box, the
-/// owner's text area), so sticky routing gave them to two workers while the
-/// first was still busy; both described the element focused when they got to
-/// it, the owner's text area once the dialog had closed, and each compared it
-/// with its own last focus only.
-#[test]
-fn regression_735_one_focus_change_named_by_two_windows_is_one_focus() {
-    let dialog = 0x200;
-    let owner = 0x100;
-    let gate = closed_gate();
-    let (action_tx, action_rx) = mpsc::channel::<ActionEvent>();
-    let worker_gate = Arc::clone(&gate);
-    let mut pool = WorkerPool::new(
-        3,
-        action_tx,
-        move |index, rx, queue_len, sender, pending| {
-            // Every description, however late, finds the same element
-            // focused, in the owner's window. The events count no focus
-            // epoch, so only the comparison with the last focus judges them.
-            let backend = LateFocusBackend {
-                gate: Arc::clone(&worker_gate),
-                epoch: Arc::new(AtomicU64::new(0)),
-                focus_events: Arc::new(AtomicU64::new(0)),
-                window: owner,
-            };
-            thread::spawn(move || {
-                let ep = Arc::new(AtomicU32::new(0));
-                worker_loop(index, backend, rx, queue_len, sender, ep, pending, None);
-            })
-        },
-    );
-
-    let t = now_ms();
-    // The dialog's field reports the focus twice while the worker is busy,
-    // then the focus returns to the owner as the dialog closes.
-    pool.dispatch(focus_event(1, t, dialog));
-    pool.dispatch(focus_event(2, t + 5, dialog));
-    pool.dispatch(focus_event(3, t + 10, owner));
-    open_gate(&gate);
-
-    thread::sleep(Duration::from_millis(300));
-    pool.shutdown();
-    let events: Vec<ActionEvent> = action_rx.try_iter().collect();
-
-    assert_eq!(
-        focus_selectors_of(&events),
-        vec!["Window:delete_me.txt - Notepad > Edit:Text Editor".to_string()],
-        "focus events described as one element, with no other focus between \
-         them, are one focus action"
-    );
-}
-
-/// A focus that returns to an element after a focus elsewhere is a focus
-/// change of its own and is written, whichever windows the events named.
-#[test]
-fn a_focus_back_to_an_element_after_another_focus_is_written() {
-    let (action_tx, action_rx) = mpsc::channel::<ActionEvent>();
-    // Field A, field B, field A again: each description pops the next one.
-    let selectors = Arc::new(Mutex::new(VecDeque::from(vec![
-        "Edit#a".to_string(),
-        "Edit#b".to_string(),
-        "Edit#a".to_string(),
-    ])));
-    let worker_selectors = Arc::clone(&selectors);
-    let mut pool = WorkerPool::new(
-        3,
-        action_tx,
-        move |index, rx, queue_len, sender, pending| {
-            let backend = QueuedFocusBackend {
-                selectors: Arc::clone(&worker_selectors),
-            };
-            thread::spawn(move || {
-                let ep = Arc::new(AtomicU32::new(0));
-                worker_loop(index, backend, rx, queue_len, sender, ep, pending, None);
-            })
-        },
-    );
-
-    let t = now_ms();
-    for (seq, window) in [(1, 0x100), (2, 0x200), (3, 0x100)] {
-        pool.dispatch(focus_event(seq, t + seq * 5, window));
-        thread::sleep(Duration::from_millis(60));
-    }
-    pool.shutdown();
-    let events: Vec<ActionEvent> = action_rx.try_iter().collect();
-
-    assert_eq!(
-        focus_selectors_of(&events),
-        vec!["Edit#a", "Edit#b", "Edit#a"],
-    );
-}
-
-/// A focused element in Notepad's window `window`, described only once
-/// `gate` is open, under a focus epoch the test moves on.
-struct LateFocusBackend {
-    gate: Gate,
-    epoch: Arc<AtomicU64>,
-    /// The number of the latest focus event the Input_Thread dispatched.
-    focus_events: Arc<AtomicU64>,
-    window: i64,
-}
-
-impl AccessibilityBackend for LateFocusBackend {
-    fn init(&mut self) -> Result<(), CaptureError> {
-        Ok(())
-    }
-
-    fn cleanup(&mut self) {}
-
-    fn element_at_point(&self, _x: i32, _y: i32) -> Option<ElementDescription> {
-        None
-    }
-
-    fn focused_element(&self) -> Option<ElementDescription> {
-        let (open, signal) = &*self.gate;
-        let guard = open.lock().unwrap();
-        let _open = signal
-            .wait_timeout_while(guard, Duration::from_secs(10), |open| !*open)
-            .unwrap();
-        Some(ElementDescription {
-            tag: "Edit".to_string(),
-            name: Some("Text Editor".to_string()),
-            selector: "Window:delete_me.txt - Notepad > Edit:Text Editor".to_string(),
-            ..Default::default()
-        })
-    }
-
-    fn focused_element_in_window(&self) -> Option<(ElementDescription, i64)> {
-        self.focused_element().map(|element| (element, self.window))
-    }
-
-    fn focus_epoch(&self) -> u64 {
-        self.epoch.load(Ordering::SeqCst)
-    }
-
-    fn focus_events_dispatched(&self) -> u64 {
-        self.focus_events.load(Ordering::SeqCst)
-    }
-
-    /// Every window, the dialog and its owner alike, is Notepad's: the process
-    /// the test focus events come from.
-    fn process_id_of(&self, _window_handle: i64) -> u32 {
-        EVENT_PROCESS
-    }
-
-    fn window_title(&self, _window_handle: i64) -> String {
-        "Test Window".to_string()
-    }
-
-    fn process_name(&self, _window_handle: i64) -> String {
-        "test.exe".to_string()
-    }
-
-    fn read_file_dialog_path(&self, _window_handle: i64) -> Option<(String, String)> {
-        None
-    }
-
-    fn root_window_handle(&self, window_handle: i64) -> i64 {
-        window_handle
-    }
-
-    fn window_rect(&self, _window_handle: i64) -> Option<docent_desktop_lib::capture::WindowRect> {
-        None
-    }
-
-    fn selected_item_name(&self, _window_handle: i64) -> Option<(ElementDescription, String)> {
-        None
-    }
-}
-
-/// A focus event as the Input_Thread dispatches it: the focus change counted,
-/// the event numbered as the latest focus event dispatched, and stamped with
-/// both.
-fn dispatched_focus(
-    seq: u64,
-    timestamp: u64,
-    window_handle: i64,
-    epoch: &AtomicU64,
-    focus_events: &AtomicU64,
-) -> RawEvent {
-    epoch.fetch_add(1, Ordering::SeqCst);
-    let mut raw = focus_event(seq, timestamp, window_handle);
-    raw.focus_epoch = epoch.load(Ordering::SeqCst);
-    raw.callback_params[2] = (focus_events.fetch_add(1, Ordering::SeqCst) + 1) as i64;
-    raw
-}
-
-/// Regression (https://github.com/Arsarneq/docent/issues/735): the focus on
-/// a dialog's File name box waited behind a busy worker and was described
-/// after Enter had closed the dialog, as the owner's text area. Written at
-/// its own place, before the path was typed, it also made the owner's own
-/// focus after the Enter compare equal and go unwritten. A focus described
-/// after a later focus event was dispatched writes nothing; the later focus
-/// is written at its own place.
-#[test]
-fn regression_735_a_focus_described_after_a_later_focus_event_writes_nothing() {
-    const DIALOG: i64 = 0x200;
-    const OWNER: i64 = 0x100;
-    let gate = closed_gate();
-    let epoch = Arc::new(AtomicU64::new(1));
-    let focus_events = Arc::new(AtomicU64::new(0));
-    let (action_tx, action_rx) = mpsc::channel::<ActionEvent>();
-    let (worker_gate, worker_epoch, worker_focus_events) = (
-        Arc::clone(&gate),
-        Arc::clone(&epoch),
-        Arc::clone(&focus_events),
-    );
-    let mut pool = WorkerPool::new(
-        3,
-        action_tx,
-        move |index, rx, queue_len, sender, pending| {
-            let backend = LateFocusBackend {
-                gate: Arc::clone(&worker_gate),
-                epoch: Arc::clone(&worker_epoch),
-                focus_events: Arc::clone(&worker_focus_events),
-                window: OWNER,
-            };
-            thread::spawn(move || {
-                let ep = Arc::new(AtomicU32::new(0));
-                worker_loop(index, backend, rx, queue_len, sender, ep, pending, None);
-            })
-        },
-    );
-
-    let t = now_ms();
-    // The File name box takes the focus.
-    pool.dispatch(dispatched_focus(1, t, DIALOG, &epoch, &focus_events));
-    // The path is typed into the box, then Enter (a key that may move the
-    // focus, counted behind its own dispatch).
-    for (i, key_code) in [0x41u32, 0x42, 0x0D].into_iter().enumerate() {
-        let mut key = layout_key(2 + i as u64, t + 10 * (i as u64 + 1), key_code);
-        key.window_handle = DIALOG;
-        key.focus_epoch = epoch.load(Ordering::SeqCst);
-        pool.dispatch(key);
-    }
-    epoch.fetch_add(FOCUS_EPOCH_PERSON_STEP, Ordering::SeqCst);
-    // The dialog closes and the focus returns to the owner's text area.
-    pool.dispatch(dispatched_focus(5, t + 50, OWNER, &epoch, &focus_events));
-    open_gate(&gate);
-
-    thread::sleep(Duration::from_millis(300));
-    pool.shutdown();
-    let events: Vec<ActionEvent> = action_rx.try_iter().collect();
-
-    let focuses: Vec<u64> = events
-        .iter()
-        .filter(|e| matches!(e.payload, ActionPayload::Focus { .. }))
-        .map(|e| e.sequence_id.unwrap_or(0))
-        .collect();
-    assert_eq!(
-        focuses,
-        vec![5],
-        "one focus, at the owner's own focus event after the Enter"
-    );
-}
-
-/// Regression (https://github.com/Arsarneq/docent/issues/735): a focus
-/// change the Input_Thread counts but sends no focus event for (a background
-/// or out-of-scope program focusing inside its own window, for one) does not
-/// make a worker drop a focus it describes after it: no later focus event
-/// would record the focus in its place.
-#[test]
-fn regression_735_a_focus_described_after_a_counted_change_with_no_focus_event_is_written() {
-    const FIELD_WINDOW: i64 = 0x100;
-    let gate = closed_gate();
-    let epoch = Arc::new(AtomicU64::new(1));
-    let focus_events = Arc::new(AtomicU64::new(0));
-    let (action_tx, action_rx) = mpsc::channel::<ActionEvent>();
-    let (worker_gate, worker_epoch, worker_focus_events) = (
-        Arc::clone(&gate),
-        Arc::clone(&epoch),
-        Arc::clone(&focus_events),
-    );
-    let mut pool = WorkerPool::new(
-        3,
-        action_tx,
-        move |index, rx, queue_len, sender, pending| {
-            let backend = LateFocusBackend {
-                gate: Arc::clone(&worker_gate),
-                epoch: Arc::clone(&worker_epoch),
-                focus_events: Arc::clone(&worker_focus_events),
-                window: FIELD_WINDOW,
-            };
-            thread::spawn(move || {
-                let ep = Arc::new(AtomicU32::new(0));
-                worker_loop(index, backend, rx, queue_len, sender, ep, pending, None);
-            })
-        },
-    );
-
-    // Tab moves the focus to the field while the worker is busy.
-    pool.dispatch(dispatched_focus(
-        1,
-        now_ms(),
-        FIELD_WINDOW,
-        &epoch,
-        &focus_events,
-    ));
-    // Another program reports a focus change inside its own window: counted,
-    // and filtered out with no focus event sent.
-    epoch.fetch_add(1, Ordering::SeqCst);
-    open_gate(&gate);
-
-    thread::sleep(Duration::from_millis(300));
-    pool.shutdown();
-    let events: Vec<ActionEvent> = action_rx.try_iter().collect();
-
-    let focuses: Vec<u64> = events
-        .iter()
-        .filter(|e| matches!(e.payload, ActionPayload::Focus { .. }))
-        .map(|e| e.sequence_id.unwrap_or(0))
-        .collect();
-    assert_eq!(focuses, vec![1], "the field's focus is written");
-}
-
-/// A focus on an element whose selector equals that of the focus before it,
-/// in another window (two windows of one program with the same title), is a
-/// focus change and is written; the same element twice is one focus.
-#[test]
-fn a_focus_is_compared_with_the_last_within_its_window() {
-    let (action_tx, action_rx) = mpsc::channel::<ActionEvent>();
-    let selectors = Arc::new(Mutex::new(VecDeque::from(vec![
-        "Edit#a".to_string(),
-        "Edit#a".to_string(),
-        "Edit#a".to_string(),
-    ])));
-    let worker_selectors = Arc::clone(&selectors);
-    let mut pool = WorkerPool::new(
-        3,
-        action_tx,
-        move |index, rx, queue_len, sender, pending| {
-            let backend = QueuedFocusBackend {
-                selectors: Arc::clone(&worker_selectors),
-            };
-            thread::spawn(move || {
-                let ep = Arc::new(AtomicU32::new(0));
-                worker_loop(index, backend, rx, queue_len, sender, ep, pending, None);
-            })
-        },
-    );
-
-    let t = now_ms();
-    for (seq, window) in [(1, 0x100), (2, 0x200), (3, 0x200)] {
-        pool.dispatch(focus_event(seq, t + seq * 5, window));
-        thread::sleep(Duration::from_millis(60));
-    }
-    pool.shutdown();
-    let events: Vec<ActionEvent> = action_rx.try_iter().collect();
-
-    let focuses: Vec<(u64, Option<i64>)> = events
-        .iter()
-        .filter(|e| matches!(e.payload, ActionPayload::Focus { .. }))
-        .map(|e| (e.sequence_id.unwrap_or(0), e.context_id))
-        .collect();
-    assert_eq!(focuses, vec![(1, Some(0x100)), (2, Some(0x200))]);
-}
-
-/// A backend whose focused element is the next selector of a shared queue.
-struct QueuedFocusBackend {
-    selectors: Arc<Mutex<VecDeque<String>>>,
-}
-
-impl AccessibilityBackend for QueuedFocusBackend {
-    fn init(&mut self) -> Result<(), CaptureError> {
-        Ok(())
-    }
-
-    fn cleanup(&mut self) {}
-
-    fn element_at_point(&self, _x: i32, _y: i32) -> Option<ElementDescription> {
-        None
-    }
-
-    fn focused_element(&self) -> Option<ElementDescription> {
-        let selector = self.selectors.lock().unwrap().pop_front()?;
-        Some(ElementDescription {
-            tag: "Edit".to_string(),
-            selector,
-            ..Default::default()
-        })
-    }
-
-    fn window_title(&self, _window_handle: i64) -> String {
-        "Test Window".to_string()
-    }
-
-    fn process_name(&self, _window_handle: i64) -> String {
-        "test.exe".to_string()
-    }
-
-    fn read_file_dialog_path(&self, _window_handle: i64) -> Option<(String, String)> {
-        None
-    }
-
-    fn root_window_handle(&self, window_handle: i64) -> i64 {
-        window_handle
-    }
-
-    fn window_rect(&self, _window_handle: i64) -> Option<docent_desktop_lib::capture::WindowRect> {
-        None
-    }
-
-    fn selected_item_name(&self, _window_handle: i64) -> Option<(ElementDescription, String)> {
-        None
-    }
-}
-
 #[test]
 fn repeated_keystrokes_with_no_value_change_are_each_recorded_in_order() {
     let long_run = format!("k{}p", "e".repeat(24));
@@ -4929,7 +4423,6 @@ fn a_window_that_comes_to_the_front_has_the_typing_worker_look_at_its_focus() {
         .filter(|(_, t)| !matches!(t, RawEventType::Foreground))
         .chain([
             ("scroll", RawEventType::Scroll),
-            ("focus", RawEventType::Focus),
             ("key", RawEventType::Keyboard),
         ])
     {
@@ -4960,7 +4453,6 @@ fn a_wheel_event_has_the_typing_worker_write_the_key_it_holds() {
         "got {sent:?}"
     );
     for (name, event_type) in typing_enders().into_iter().chain([
-        ("focus", RawEventType::Focus),
         ("key", RawEventType::Keyboard),
         ("value change", RawEventType::ValueChange),
         ("selection", RawEventType::Selection),
@@ -4999,7 +4491,6 @@ fn an_event_that_ends_no_typing_sends_the_typing_worker_nothing() {
         RawEventType::ValueChange,
         RawEventType::Keyboard,
         RawEventType::Selection,
-        RawEventType::Focus,
     ] {
         let sent = messages_sent_for(vec![
             layout_key(1, 1000, 0x41),
@@ -5074,29 +4565,6 @@ fn a_value_change_arriving_after_the_click_is_no_type_and_marks_the_field() {
         vec!["type a", "key b", "key c"],
         "got {events:?}"
     );
-}
-
-/// A focus event ends no typing: a program that reports the focus again on
-/// the field being typed into leaves its text the one `type`.
-#[test]
-fn a_focus_event_between_the_keys_leaves_the_typing_one_type() {
-    let gate = closed_gate();
-    open_gate(&gate);
-    let live = Arc::new(Mutex::new(String::new()));
-    let harness = WorkerTestHarness::new(TypingBackend::edit_live(&gate, &live));
-
-    let mut seq = 0;
-    for character in "ab".chars() {
-        type_character(&live, character, &mut seq, |raw| harness.send_event(raw));
-        seq += 1;
-        let mut focus = make_raw_event(RawEventType::Focus, 1234);
-        focus.sequence_id = seq;
-        focus.timestamp = now_ms();
-        harness.send_event(focus);
-    }
-    let events = harness.shutdown();
-
-    assert_eq!(type_values_of(&events), vec!["ab"], "got {events:?}");
 }
 
 /// A scroll or a pointer move is no end to the typing: the text typed around
@@ -5425,12 +4893,6 @@ impl AccessibilityBackend for MovingFocusBackend {
         let marked = self.marked.lock().unwrap().clone()?;
         let before = self.marked_before.lock().unwrap().clone()?;
         Some(marked == before)
-    }
-
-    /// The focused element is in the window in front.
-    fn focused_element_in_window(&self) -> Option<(ElementDescription, i64)> {
-        let element = self.focused_element()?;
-        Some((element, self.scene.lock().unwrap().foreground))
     }
 
     fn focused_is_marked(&self) -> Option<bool> {
@@ -9480,7 +8942,7 @@ fn a_control_is_looked_at_again_after_a_focus_change_the_program_made() {
 }
 
 // ---------------------------------------------------------------------------
-// Context introduction and the context of a focus
+// Context introduction
 // ---------------------------------------------------------------------------
 
 const NOTEPAD: i64 = 4321;
@@ -9544,8 +9006,6 @@ fn regression_708_a_key_in_a_dialog_whose_activation_was_not_recorded_is_introdu
     assert!(!contexts.switch_before(&value_change, DIALOG, DIALOG));
     assert!(!contexts.switch_before(&key_in(DIALOG, 0x0D), DIALOG, DIALOG));
     // Back in Notepad, introduced already: no switch.
-    let focus = event_in(RawEventType::Focus, NOTEPAD, 0, NO_MODIFIERS);
-    assert!(!contexts.switch_before(&focus, NOTEPAD, NOTEPAD));
     assert!(!contexts.switch_before(&key_in(NOTEPAD, 0x43), NOTEPAD, NOTEPAD));
 }
 
@@ -9601,40 +9061,6 @@ fn a_lone_modifier_press_introduces_no_window() {
     assert!(!contexts.switch_before(&key_in(0, 0x46), 0, 0));
 }
 
-/// Regression for docent#709: when Notepad's Save As dialog closed on Enter,
-/// the `focus` written for Notepad's text area carried the dialog's context:
-/// the focus event named the dialog, and the element described was the one
-/// focused by then, in Notepad. A focus is recorded under the context of the
-/// window its element is in.
-/// https://github.com/Arsarneq/docent/issues/709
-#[test]
-fn regression_709_a_focus_after_its_dialog_closed_carries_the_context_of_its_elements_window() {
-    let (backend, _scene, _) = MovingFocusBackend::new(FocusScene {
-        epoch: 2,
-        foreground: NOTEPAD,
-        element: scene_element("Document", "Notepad > Document:Text editor", None),
-    });
-    let harness = WorkerTestHarness::new(backend);
-    let mut focus = make_raw_event(RawEventType::Focus, DIALOG);
-    focus.sequence_id = 1;
-    harness.send_event(focus);
-    thread::sleep(Duration::from_millis(100));
-    let events = harness.shutdown();
-
-    let focuses: Vec<(Option<i64>, String)> = events
-        .iter()
-        .filter_map(|e| match &e.payload {
-            ActionPayload::Focus { element } => Some((e.context_id, element.selector.clone())),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(
-        focuses,
-        vec![(Some(NOTEPAD), "Notepad > Document:Text editor".to_string())],
-        "got {events:?}"
-    );
-}
-
 /// A window an action lands in without being in front (the window under a
 /// wheel) is introduced, but its switch does not stand for the activation of
 /// the window in front: a later click or correlated activation into that
@@ -9679,360 +9105,18 @@ fn an_action_after_a_switch_is_not_the_sessions_first_context() {
     assert!(contexts.switch_before(&key_in(DIALOG, 0x46), DIALOG, DIALOG));
 }
 
-/// A backend whose focused element is in `window` (0: the description
-/// resolved none), with a rectangle of its own for every window handle. Every
-/// window belongs to process 1, the process the test focus events come from,
-/// except `window` itself, which belongs to `window_process`. `window`'s
-/// context was introduced by the event numbered `window_introduced_at`, none
-/// where `None`; every other window's before any test event.
-struct FocusWindowBackend {
-    window: i64,
-    window_process: u32,
-    window_introduced_at: Option<u64>,
-    /// The focused element's selector.
-    selector: Arc<Mutex<String>>,
-    /// What `window`'s process reads as after its first read, where it
-    /// changes (the window closed and its handle was given to another
-    /// process's window, say).
-    window_process_later: Option<u32>,
-    window_process_reads: AtomicU64,
-    /// What `window`'s title reads as after its first read, which reads
-    /// empty, where given (a window of another process that took the
-    /// closed window's handle, say).
-    window_title_later: Option<String>,
-    window_title_reads: AtomicU64,
-    /// What `window`'s process reads as once its title has been read, where
-    /// given.
-    window_process_after_title: Option<u32>,
-}
-
-/// A [`FocusWindowBackend`] whose focused element is in `window` of
-/// `window_process`, introduced before every test event, and whose reads of
-/// `window` do not change.
-fn focus_backend(window: i64, window_process: u32) -> FocusWindowBackend {
-    FocusWindowBackend {
-        window,
-        window_process,
-        window_introduced_at: Some(0),
-        selector: Arc::new(Mutex::new("Notepad > Document:Text editor".to_string())),
-        window_process_later: None,
-        window_process_reads: AtomicU64::new(0),
-        window_title_later: None,
-        window_title_reads: AtomicU64::new(0),
-        window_process_after_title: None,
-    }
-}
-
-/// The process every test focus event comes from (`make_raw_event`).
+/// The process every test event comes from (`make_raw_event`).
 const EVENT_PROCESS: u32 = 1;
 
-fn rect_of(window_handle: i64) -> docent_desktop_lib::capture::WindowRect {
-    docent_desktop_lib::capture::WindowRect {
-        x: window_handle as i32,
-        y: 7,
-        width: 640,
-        height: 480,
-    }
-}
-
-impl AccessibilityBackend for FocusWindowBackend {
-    fn init(&mut self) -> Result<(), CaptureError> {
-        Ok(())
-    }
-    fn cleanup(&mut self) {}
-    fn element_at_point(&self, _x: i32, _y: i32) -> Option<ElementDescription> {
-        None
-    }
-    fn focused_element(&self) -> Option<ElementDescription> {
-        Some(scene_element(
-            "Document",
-            &self.selector.lock().unwrap(),
-            None,
-        ))
-    }
-    fn focused_element_in_window(&self) -> Option<(ElementDescription, i64)> {
-        Some((self.focused_element()?, self.window))
-    }
-    fn window_title(&self, window_handle: i64) -> String {
-        let reads = if window_handle == self.window {
-            self.window_title_reads.fetch_add(1, Ordering::SeqCst)
-        } else {
-            0
-        };
-        match &self.window_title_later {
-            Some(later) if window_handle == self.window && reads > 0 => later.clone(),
-            _ => String::new(),
-        }
-    }
-    fn process_name(&self, _window_handle: i64) -> String {
-        "test.exe".to_string()
-    }
-    fn read_file_dialog_path(&self, _window_handle: i64) -> Option<(String, String)> {
-        None
-    }
-    fn root_window_handle(&self, window_handle: i64) -> i64 {
-        window_handle
-    }
-    fn window_rect(&self, window_handle: i64) -> Option<docent_desktop_lib::capture::WindowRect> {
-        Some(rect_of(window_handle))
-    }
-    fn selected_item_name(&self, _window_handle: i64) -> Option<(ElementDescription, String)> {
-        None
-    }
-    fn process_id_of(&self, window_handle: i64) -> u32 {
-        if window_handle == self.window {
-            let reads = self.window_process_reads.fetch_add(1, Ordering::SeqCst);
-            let title_read = self.window_title_reads.load(Ordering::SeqCst) > 0;
-            match (self.window_process_after_title, self.window_process_later) {
-                (Some(after_title), _) if title_read => after_title,
-                (_, Some(later)) if reads > 0 => later,
-                _ => self.window_process,
-            }
-        } else {
-            EVENT_PROCESS
-        }
-    }
-    fn context_introduced_before(&self, window_handle: i64, sequence_id: u64) -> bool {
-        if window_handle == self.window {
-            self.window_introduced_at.is_some_and(|at| at < sequence_id)
-        } else {
-            true
-        }
-    }
-}
-
-/// The context and rectangle of the focus written for one focus event named
-/// `DIALOG`, with the focused element in `window` of the event's own process.
-fn focus_written_with_element_in(
-    window: i64,
-) -> Vec<(Option<i64>, Option<docent_desktop_lib::capture::WindowRect>)> {
-    focus_written_with_element_in_process(window, EVENT_PROCESS)
-}
-
-/// The context and rectangle of the focus written for one focus event named
-/// `DIALOG`, with the focused element in `window`, which belongs to
-/// `window_process`.
-fn focus_written_with_element_in_process(
-    window: i64,
-    window_process: u32,
-) -> Vec<(Option<i64>, Option<docent_desktop_lib::capture::WindowRect>)> {
-    let harness = WorkerTestHarness::new(focus_backend(window, window_process));
-    let mut focus = make_raw_event(RawEventType::Focus, DIALOG);
-    focus.sequence_id = 1;
-    harness.send_event(focus);
-    thread::sleep(Duration::from_millis(100));
-    harness
-        .shutdown()
-        .into_iter()
-        .filter(|e| matches!(e.payload, ActionPayload::Focus { .. }))
-        .map(|e| (e.context_id, e.window_rect))
-        .collect()
-}
-
-/// A focus takes the rectangle of the window its element is in, with its
-/// context.
-#[test]
-fn a_focus_takes_the_rectangle_of_its_elements_window() {
-    assert_eq!(
-        focus_written_with_element_in(NOTEPAD),
-        vec![(Some(NOTEPAD), Some(rect_of(NOTEPAD)))]
-    );
-}
-
-/// Where the element's description resolved no window, the focus keeps the
-/// context and rectangle of the window the event named.
-#[test]
-fn a_focus_whose_element_resolved_no_window_keeps_the_events_window() {
-    assert_eq!(
-        focus_written_with_element_in(0),
-        vec![(Some(DIALOG), Some(rect_of(DIALOG)))]
-    );
-}
-
-/// A focus whose element is in the window the event named is written there,
-/// whatever that window's process reads as: the scope filters judged it with
-/// the event.
-#[test]
-fn a_focus_whose_element_is_in_the_events_own_window_is_written_there() {
-    assert_eq!(
-        focus_written_with_element_in_process(DIALOG, 0),
-        vec![(Some(DIALOG), Some(rect_of(DIALOG)))]
-    );
-}
-
-/// The scope filters judged the process the focus event came from, not the
-/// process of the window the element is in by the time it is described (the
-/// focus can move on to another application's window while the event waits,
-/// one whose own focus events the filters drop): a focus whose element is in
-/// a window of another process writes nothing.
-#[test]
-fn a_focus_whose_element_is_in_another_process_s_window_writes_nothing() {
-    const OTHER_PROCESS: u32 = 99;
-    assert_eq!(
-        focus_written_with_element_in_process(NOTEPAD, OTHER_PROCESS),
-        vec![]
-    );
-}
-
-/// A window whose process can no longer be read is not one the scope filters
-/// kept (DCP-5's resolvable-window filter): a focus whose element is in such a
-/// window writes nothing.
-#[test]
-fn a_focus_whose_element_s_window_has_no_readable_process_writes_nothing() {
-    assert_eq!(focus_written_with_element_in_process(NOTEPAD, 0), vec![]);
-}
-
-/// What is written, as (kind, context), for one focus event named `DIALOG`
-/// and numbered 5, with the focused element in `NOTEPAD` of the event's own
-/// process, whose context was introduced by the event numbered
-/// `notepad_introduced_at` (`None`: by no event).
-fn written_for_focus_into_notepad_introduced_at(
-    notepad_introduced_at: Option<u64>,
-) -> Vec<(&'static str, Option<i64>)> {
-    written_for_focus_into_notepad(notepad_introduced_at, EVENT_PROCESS, None)
-}
-
-/// What is written, as (kind, context), for one focus event named `DIALOG`
-/// and numbered 5, with the focused element in `NOTEPAD`, whose process reads
-/// as `notepad_process` and, after its first read, as `notepad_process_later`
-/// where given, and whose context was introduced by the event numbered
-/// `notepad_introduced_at`.
-fn written_for_focus_into_notepad(
-    notepad_introduced_at: Option<u64>,
-    notepad_process: u32,
-    notepad_process_later: Option<u32>,
-) -> Vec<(&'static str, Option<i64>)> {
-    let harness = WorkerTestHarness::new(FocusWindowBackend {
-        window_introduced_at: notepad_introduced_at,
-        window_process_later: notepad_process_later,
-        ..focus_backend(NOTEPAD, notepad_process)
-    });
-    let mut focus = make_raw_event(RawEventType::Focus, DIALOG);
-    focus.sequence_id = 5;
-    harness.send_event(focus);
-    thread::sleep(Duration::from_millis(100));
-    harness
-        .shutdown()
-        .into_iter()
-        .filter_map(|e| match e.payload {
-            ActionPayload::Focus { .. } => Some(("focus", e.context_id)),
-            ActionPayload::ContextSwitch { .. } => Some(("context_switch", e.context_id)),
-            _ => None,
-        })
-        .collect()
-}
-
-/// Regression for docent#817: a focus is recorded in the window its element
-/// is in (docent#709), and the Input_Thread introduces the window the focus
-/// event named, not that one. Where no switch or open dispatched before the
-/// focus introduced the element's window, the focus is the first action in
-/// its context, and a `context_switch` into it is written before it (core
-/// CP-17, session-format SF-10).
-/// https://github.com/Arsarneq/docent/issues/817
-#[test]
-fn regression_817_a_focus_in_a_window_no_event_before_it_introduced_is_preceded_by_a_switch() {
-    let switch_then_focus = vec![("context_switch", Some(NOTEPAD)), ("focus", Some(NOTEPAD))];
-    // Introduced by no event.
-    assert_eq!(
-        written_for_focus_into_notepad_introduced_at(None),
-        switch_then_focus
-    );
-    // Introduced only by an event dispatched after the focus (the activation
-    // the dialog's closing caused, say), which the recording holds after it.
-    assert_eq!(
-        written_for_focus_into_notepad_introduced_at(Some(6)),
-        switch_then_focus
-    );
-}
-
-/// A second focus in a window no event introduced, on another element, takes
-/// no second switch: the first focus's switch introduced the window.
-#[test]
-fn a_second_focus_in_a_window_a_focus_introduced_takes_no_second_switch() {
-    let selector = Arc::new(Mutex::new(String::new()));
-    let harness = WorkerTestHarness::new(FocusWindowBackend {
-        window_introduced_at: None,
-        selector: selector.clone(),
-        ..focus_backend(NOTEPAD, EVENT_PROCESS)
-    });
-    for (sequence_id, element) in [
-        (5, "Notepad > Document:Text editor"),
-        (7, "Notepad > Edit:Find"),
-    ] {
-        *selector.lock().unwrap() = element.to_string();
-        let mut focus = make_raw_event(RawEventType::Focus, DIALOG);
-        focus.sequence_id = sequence_id;
-        harness.send_event(focus);
-        thread::sleep(Duration::from_millis(100));
-    }
-    let written: Vec<(&str, Option<i64>)> = harness
-        .shutdown()
-        .into_iter()
-        .filter_map(|e| match e.payload {
-            ActionPayload::Focus { .. } => Some(("focus", e.context_id)),
-            ActionPayload::ContextSwitch { .. } => Some(("context_switch", e.context_id)),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(
-        written,
-        vec![
-            ("context_switch", Some(NOTEPAD)),
-            ("focus", Some(NOTEPAD)),
-            ("focus", Some(NOTEPAD)),
-        ]
-    );
-}
-
-/// The Input_Thread's record of when each context was introduced keeps the
-/// earliest event that introduced it, and a context counts as introduced
-/// before an event only by an event dispatched earlier.
-#[test]
-fn a_context_is_introduced_before_an_event_by_the_earliest_event_that_introduced_it() {
-    let record = ContextsIntroducedAt::default();
-    assert!(!record.introduced_before(NOTEPAD, 10));
-    record.note(NOTEPAD, 4);
-    record.note(NOTEPAD, 9);
-    assert!(!record.introduced_before(NOTEPAD, 4));
-    assert!(record.introduced_before(NOTEPAD, 5));
-    assert!(!record.introduced_before(DIALOG, 5));
-    // A new capture session starts with none introduced.
-    record.clear();
-    assert!(!record.introduced_before(NOTEPAD, 5));
-}
-
-/// What the Input_Thread notes after it dispatches an event (and the switch
-/// it dispatched ahead of it, where it did): the switch's number where the
-/// switch introduced the window, the event's where the event did, and
-/// nothing where the window is not introduced.
-#[test]
-fn the_number_noted_for_a_window_is_that_of_the_switch_or_event_that_introduced_it() {
-    let mut contexts = ContextIntroductions::default();
-    // The session's first action introduces its window.
-    contexts.switch_before(&key_in(NOTEPAD, 0x41), NOTEPAD, NOTEPAD);
-    assert_eq!(contexts.introduced_by(NOTEPAD, None, 1), Some(1));
-    // A switch dispatched ahead of the first key in the dialog introduced it.
-    assert!(contexts.switch_before(&key_in(DIALOG, 0x46), DIALOG, DIALOG));
-    assert_eq!(contexts.introduced_by(DIALOG, Some(2), 3), Some(2));
-    // A close introduces nothing.
-    const B: i64 = 557;
-    let close = event_in(RawEventType::WindowDestroy, B, 0, NO_MODIFIERS);
-    contexts.switch_before(&close, B, NOTEPAD);
-    assert_eq!(contexts.introduced_by(B, None, 4), None);
-}
-
 /// The Input_Thread's dispatch of one event: the switch ahead of it where
-/// the window needs one, then the event, each numbered as it is sent, and
-/// the window noted with the number of the one that introduced it.
+/// the window needs one, then the event.
 #[test]
-fn a_dispatched_event_notes_the_number_of_what_introduced_its_window() {
+fn a_dispatched_event_is_sent_behind_the_switch_into_its_window() {
     let mut contexts = ContextIntroductions::default();
-    let record = ContextsIntroducedAt::new();
     let mut sent: Vec<(String, i64)> = Vec::new();
     let mut dispatch = |contexts: &mut ContextIntroductions, event: RawEvent, root: i64| {
         dispatch_introducing(
             contexts,
-            &record,
             event,
             root,
             NOTEPAD,
@@ -10046,15 +9130,14 @@ fn a_dispatched_event_notes_the_number_of_what_introduced_its_window() {
             },
             |event| {
                 sent.push((format!("{:?}", event.event_type), event.window_handle));
-                sent.len() as u64
             },
         )
     };
-    // 1: the session's first key, in Notepad, introduces it.
+    // The session's first key, in Notepad, takes no switch.
     dispatch(&mut contexts, key_in(NOTEPAD, 0x41), NOTEPAD);
-    // 2, 3: a key in the dialog takes a switch ahead of it, which introduces it.
+    // A key in the dialog takes a switch ahead of it.
     dispatch(&mut contexts, key_in(DIALOG, 0x46), DIALOG);
-    // 4: a close introduces nothing.
+    // A close takes none.
     const B: i64 = 558;
     dispatch(
         &mut contexts,
@@ -10070,9 +9153,6 @@ fn a_dispatched_event_notes_the_number_of_what_introduced_its_window() {
             ("WindowDestroy".to_string(), B),
         ]
     );
-    assert!(record.introduced_before(NOTEPAD, 2) && !record.introduced_before(NOTEPAD, 1));
-    assert!(record.introduced_before(DIALOG, 3) && !record.introduced_before(DIALOG, 2));
-    assert!(!record.introduced_before(B, 5));
 }
 
 /// What the Input_Thread notes of a context it introduces: `is_introduced`
@@ -10090,192 +9170,6 @@ fn a_window_is_introduced_by_its_first_switch_open_or_action() {
     let open = event_in(RawEventType::WindowCreate, DIALOG, 0, NO_MODIFIERS);
     contexts.switch_before(&open, DIALOG, NOTEPAD);
     assert!(contexts.is_introduced(DIALOG));
-}
-
-/// The scope filters judged the event's process: a focus whose element is in
-/// a window of another process, or of one that cannot be read, writes
-/// nothing, not even a switch, where no event introduced that window.
-#[test]
-fn a_focus_in_another_process_s_window_no_event_introduced_writes_no_switch() {
-    const OTHER_PROCESS: u32 = 99;
-    assert_eq!(
-        written_for_focus_into_notepad(None, OTHER_PROCESS, None),
-        vec![]
-    );
-    assert_eq!(written_for_focus_into_notepad(None, 0, None), vec![]);
-}
-
-/// The switch before a focus names the window's process and title as read
-/// when the focus is described. Where the window no longer belongs to the
-/// event's process by the time its title is read (it closed, and its handle
-/// went to another process's window), nothing is written: no filter judged
-/// that process.
-#[test]
-fn a_focus_whose_window_changes_process_before_its_switch_is_written_writes_nothing() {
-    const OTHER_PROCESS: u32 = 99;
-    assert_eq!(
-        written_for_focus_into_notepad(None, EVENT_PROCESS, Some(OTHER_PROCESS)),
-        vec![]
-    );
-}
-
-/// The switch ahead of a focus and the focus, as (kind, context, title),
-/// written for one focus event named `DIALOG` and numbered 5, with `backend`
-/// describing the focused element.
-fn written_for_focus_with(
-    backend: FocusWindowBackend,
-) -> Vec<(&'static str, Option<i64>, Option<String>)> {
-    let harness = WorkerTestHarness::new(backend);
-    let mut focus = make_raw_event(RawEventType::Focus, DIALOG);
-    focus.sequence_id = 5;
-    harness.send_event(focus);
-    thread::sleep(Duration::from_millis(100));
-    harness
-        .shutdown()
-        .into_iter()
-        .filter_map(|e| match e.payload {
-            ActionPayload::Focus { .. } => Some(("focus", e.context_id, None)),
-            ActionPayload::ContextSwitch { title, .. } => {
-                Some(("context_switch", e.context_id, title))
-            }
-            _ => None,
-        })
-        .collect()
-}
-
-/// The switch ahead of a focus takes the window's title as read once: where
-/// it read empty, the switch has none, and the window is not read again
-/// (by then its handle may name another process's window).
-#[test]
-fn the_switch_ahead_of_a_focus_reads_its_window_s_title_once() {
-    assert_eq!(
-        written_for_focus_with(FocusWindowBackend {
-            window_introduced_at: None,
-            window_title_later: Some("Another program's window".to_string()),
-            ..focus_backend(NOTEPAD, EVENT_PROCESS)
-        }),
-        vec![
-            ("context_switch", Some(NOTEPAD), None),
-            ("focus", Some(NOTEPAD), None)
-        ]
-    );
-}
-
-/// The window's process is read again after its title: where the window
-/// belongs to another process by the time its title is read (it closed, and
-/// its handle went to another process's window), nothing is written, and the
-/// title, which no filter judged, is not either.
-#[test]
-fn a_focus_whose_window_changes_process_as_its_title_is_read_writes_nothing() {
-    const OTHER_PROCESS: u32 = 99;
-    assert_eq!(
-        written_for_focus_with(FocusWindowBackend {
-            window_introduced_at: None,
-            window_title_later: Some("Another program's window".to_string()),
-            window_process_after_title: Some(OTHER_PROCESS),
-            ..focus_backend(NOTEPAD, EVENT_PROCESS)
-        }),
-        vec![]
-    );
-}
-
-/// A focus as the session's first event takes a switch into its window: it
-/// is no session's first context.
-#[test]
-fn a_focus_is_no_session_s_first_context() {
-    let mut contexts = ContextIntroductions::default();
-    let focus = event_in(RawEventType::Focus, DIALOG, 0, NO_MODIFIERS);
-    assert!(contexts.switch_before(&focus, DIALOG, DIALOG));
-    // The dialog is introduced from then on.
-    assert!(!contexts.switch_before(&key_in(DIALOG, 0x41), DIALOG, DIALOG));
-    // A key first in a session still opens its first context.
-    let mut contexts = ContextIntroductions::default();
-    assert!(!contexts.switch_before(&key_in(NOTEPAD, 0x41), NOTEPAD, NOTEPAD));
-}
-
-/// A capture session whose first event is a focus that names the dialog,
-/// recorded in Notepad, the window its element is in (docent#709): a
-/// focus is no session's first context, so the dialog, in front, takes a
-/// switch ahead of it, and a wheel over the dialog after it, while Notepad is
-/// in front, finds the dialog introduced (core CP-17, session-format SF-10,
-/// docent#822).
-#[test]
-fn regression_822_the_window_a_first_focus_names_is_introduced_by_a_switch() {
-    let mut contexts = ContextIntroductions::default();
-    let record = ContextsIntroducedAt::new();
-    let mut dispatched: Vec<RawEvent> = Vec::new();
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as u64;
-    let mut wheel = make_raw_event(RawEventType::Scroll, DIALOG);
-    // Stamped past the debounce, so the worker writes the scroll as it takes
-    // the event, in the event's context.
-    wheel.timestamp = now - 1000;
-    wheel.scroll_delta = 300.0;
-    for (event, foreground) in [
-        (make_raw_event(RawEventType::Focus, DIALOG), DIALOG),
-        (wheel, NOTEPAD),
-    ] {
-        let root = event.window_handle;
-        dispatch_introducing(
-            &mut contexts,
-            &record,
-            event,
-            root,
-            foreground,
-            |action| {
-                event_in(
-                    RawEventType::Foreground,
-                    action.window_handle,
-                    0,
-                    NO_MODIFIERS,
-                )
-            },
-            |mut event| {
-                event.sequence_id = dispatched.len() as u64 + 1;
-                dispatched.push(event);
-                dispatched.len() as u64
-            },
-        );
-    }
-    let harness = WorkerTestHarness::new(FocusWindowBackend {
-        window_introduced_at: None,
-        ..focus_backend(NOTEPAD, EVENT_PROCESS)
-    });
-    for event in dispatched {
-        harness.send_event(event);
-    }
-    thread::sleep(Duration::from_millis(100));
-    let written: Vec<(&str, Option<i64>)> = harness
-        .shutdown()
-        .into_iter()
-        .filter_map(|e| match e.payload {
-            ActionPayload::Focus { .. } => Some(("focus", e.context_id)),
-            ActionPayload::ContextSwitch { .. } => Some(("context_switch", e.context_id)),
-            ActionPayload::Scroll { .. } => Some(("scroll", e.context_id)),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(
-        written,
-        vec![
-            ("context_switch", Some(DIALOG)),
-            ("context_switch", Some(NOTEPAD)),
-            ("focus", Some(NOTEPAD)),
-            ("scroll", Some(DIALOG)),
-        ]
-    );
-}
-
-/// A focus in another window of its process that an event before it
-/// introduced takes no switch.
-#[test]
-fn a_focus_in_a_window_introduced_before_it_takes_no_switch() {
-    assert_eq!(
-        written_for_focus_into_notepad_introduced_at(Some(4)),
-        vec![("focus", Some(NOTEPAD))]
-    );
 }
 
 /// A right or middle press into an inactive window not introduced yet writes
