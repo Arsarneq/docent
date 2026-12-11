@@ -330,6 +330,62 @@ describe('snapshot walker: canonical serialization', () => {
     assert.equal(k.text, 'Note: fixed', 'a switched-off region is no editable region');
   });
 
+  // What the role, name and label rules read beyond the attributes: the text
+  // nodes around each child, in order, and the computed display and visibility.
+  it('records the text nodes around the children and the computed display and visibility', () => {
+    const t = (data) => ({ nodeType: 3, data });
+    const b = el('B', { text: 'all' });
+    b.nodeType = 1;
+    b.childNodes = [t('all')];
+    const i = el('I', {});
+    i.nodeType = 1;
+    i.childNodes = [];
+    const button = el('BUTTON', { children: [b, i] });
+    button.childNodes = [t('Save '), b, { nodeType: 8, data: 'comment' }, t(' now'), t('!'), i];
+    button.ownerDocument = {
+      defaultView: {
+        getComputedStyle: (e) =>
+          e === b
+            ? { display: 'none', visibility: 'hidden' }
+            : { display: 'inline-block', visibility: 'visible' },
+      },
+    };
+    b.ownerDocument = i.ownerDocument = button.ownerDocument;
+    const { snapshot } = serializeSnapshot(button);
+    assert.deepEqual(snapshot.texts, ['Save ', ' now!', '']);
+    assert.equal(snapshot.display, 'inline-block');
+    assert.equal(snapshot.visibility, 'visible');
+    assert.deepEqual(snapshot.children[0].texts, ['all']);
+    assert.equal(snapshot.children[0].display, 'none');
+    assert.equal(snapshot.children[0].visibility, 'hidden');
+    assert.deepEqual(snapshot.children[1].texts, ['']);
+  });
+
+  it('gives one empty text and the default style where the node holds neither', () => {
+    const { snapshot } = serializeSnapshot(el('DIV', {}));
+    assert.deepEqual(snapshot.texts, ['']);
+    assert.equal(snapshot.display, 'inline');
+    assert.equal(snapshot.visibility, 'visible');
+  });
+
+  it('keeps the attributes the role, name and label rules read', () => {
+    const attrs = {
+      'aria-hidden': 'true',
+      'aria-label': 'L',
+      contenteditable: 'true',
+      hidden: '',
+      href: '/x',
+      list: 'dl',
+      multiple: '',
+      role: 'button',
+      scope: 'row',
+      size: '4',
+      value: 'Go',
+    };
+    const { snapshot } = serializeSnapshot(el('DIV', { attrs }));
+    assert.deepEqual(snapshot.attrs, attrs);
+  });
+
   it('reads value when innerText is absent (form controls)', () => {
     const input = el('INPUT', { children: [] });
     input.value = 'typed';
@@ -373,6 +429,85 @@ describe('snapshot measurement: faithful per-strategy queries (extension)', () =
   it('an unmatched value selects nothing', () => {
     assert.deepEqual(m({ strategy: 'id', value: 'nope' }), []);
     assert.deepEqual(m({ strategy: 'text', value: 'Save the form' }), []);
+  });
+});
+
+// docent#211: the `role_name` and `label` queries run over a snapshot by the
+// recorder's own rules, the snapshot rebuilt as a tree those rules can read.
+describe('snapshot measurement: role_name and label (extension)', () => {
+  let n = 0;
+  const node = (tag, attrs = {}, kids = [], extra = {}) => {
+    const children = kids.filter((k) => typeof k !== 'string');
+    const texts = [''];
+    for (const kid of kids) {
+      if (typeof kid === 'string') texts[texts.length - 1] += kid;
+      else texts.push('');
+    }
+    return {
+      node_id: '',
+      tag,
+      attrs,
+      text: null,
+      texts,
+      display: 'block',
+      visibility: 'visible',
+      children,
+      ...extra,
+    };
+  };
+  const number = (root) => {
+    root.node_id = `n${n++}`;
+    root.children.forEach(number);
+    return root;
+  };
+  const snap = number(
+    node('HTML', {}, [
+      node('BODY', {}, [
+        node('LABEL', { for: 'email' }, ['Email']), // n2
+        node('INPUT', { id: 'email', type: 'email' }), // n3
+        node('LABEL', {}, ['City ', node('INPUT', { value: 'Aarhus' })]), // n4, n5
+        node('BUTTON', {}, ['Save ', node('SPAN', {}, ['draft'], { display: 'inline' })]), // n6, n7
+        node('BUTTON', {}, ['Save', node('SPAN', {}, [' hidden'], { display: 'none' })]), // n8, n9
+        node('DIV', { role: 'button', 'aria-labelledby': 't' }, ['x']), // n10
+        node('SPAN', { id: 't' }, ['Save draft'], { display: 'inline' }), // n11
+        node('DIV', { role: 'button', contenteditable: 'true' }, ['typed']), // n12
+      ]),
+    ]),
+  );
+  const m = (loc) => measureStrategyMatches(snap, loc);
+
+  it('role_name selects by role and name, in document order', () => {
+    assert.deepEqual(m({ strategy: 'role_name', role: 'button', name: 'Save draft' }), [
+      'n6',
+      'n10',
+    ]);
+    assert.deepEqual(m({ strategy: 'role_name', role: 'button', name: 'Save' }), ['n8']);
+    assert.deepEqual(m({ strategy: 'role_name', role: 'textbox', name: 'Email' }), ['n3']);
+    assert.deepEqual(m({ strategy: 'role_name', role: 'textbox', name: 'City' }), ['n5']);
+    assert.deepEqual(m({ strategy: 'role_name', role: 'link', name: 'Save' }), []);
+    assert.deepEqual(m({ strategy: 'role_name', role: 'button', name: 'typed' }), []);
+  });
+
+  it('role_source and name_from take no part in the query', () => {
+    assert.deepEqual(
+      m({
+        strategy: 'role_name',
+        role: 'button',
+        role_source: 'explicit',
+        name: 'Save',
+        name_from: 'title',
+      }),
+      ['n8'],
+    );
+  });
+
+  it('label selects by mechanism and text', () => {
+    assert.deepEqual(m({ strategy: 'label', mechanism: 'for', value: 'Email' }), ['n3']);
+    assert.deepEqual(m({ strategy: 'label', mechanism: 'wrapped', value: 'City' }), ['n5']);
+    assert.deepEqual(m({ strategy: 'label', mechanism: 'wrapped', value: 'Email' }), []);
+    assert.deepEqual(m({ strategy: 'label', mechanism: 'aria-labelledby', value: 'Save draft' }), [
+      'n10',
+    ]);
   });
 });
 
@@ -442,9 +577,8 @@ describe('snapshot measurement: faithful per-strategy queries (desktop)', () => 
 });
 
 describe('conformance vectors: per-strategy coverage ledger', () => {
-  // The emitted extension strategies; role_name and label are schema-reserved
-  // and not captured, so they are outside vector scope.
-  const EMITTED = ['id', 'test_id', 'name', 'tag_name', 'text', 'placeholder', 'title', 'alt_text', 'css']; // prettier-ignore
+  // The emitted extension strategies.
+  const EMITTED = ['id', 'test_id', 'name', 'tag_name', 'role_name', 'label', 'text', 'placeholder', 'title', 'alt_text', 'css']; // prettier-ignore
   const ledger = JSON.parse(
     readFileSync(join(CORPUS_DIR, 'vectors-coverage.json'), 'utf8'),
   ).extension;

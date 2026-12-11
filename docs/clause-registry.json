@@ -238,7 +238,7 @@
       "doc": "docs/technical/locator-resolution.md",
       "clause": "LR-11",
       "tag": "check-exists",
-      "check-ref": "The coverage-ledger lock (corpus/vectors-coverage.json, locked in packages/shared/tests/unit/conformance-vectors.test.js) ties every strategy in the test's per-platform EMITTED lists — hand-maintained constants that match the emitters today, not derived from them — to a committed vector on the extension, and on the desktop to a committed vector or an accounted-for gap (the gap list is empty today), and keeps reserved strategies outside vector scope; run via npm run test:shared."
+      "check-ref": "The coverage-ledger lock (corpus/vectors-coverage.json, locked in packages/shared/tests/unit/conformance-vectors.test.js) ties every strategy in the test's per-platform EMITTED lists — hand-maintained constants that match the emitters today, not derived from them — to a committed vector on the extension, and on the desktop to a committed vector or an accounted-for gap (the gap list is empty today); run via npm run test:shared."
     },
     {
       "doc": "docs/technical/locator-resolution.md",
@@ -392,7 +392,7 @@
       "doc": "docs/technical/session-format.md",
       "clause": "SF-12",
       "tag": "checkable",
-      "check-ref": "Intended: a pin asserting emitted locator order equals the schema strategy declaration order. Built in part: the per-platform locator-order cases — the extension recorder-logic suite's 'emits every applicable strategy in schema declaration order with measured pairs' (npm run test:extension), covering seven of the nine strategies the extension emits (placeholder and alt_text are not covered), and the desktop element-mapping module's locators_follow_schema_declaration_order (npm run test:desktop:rust), covering every desktop strategy — each holding the emitted order to a literal list that the schema-composition 'in contract order' cases hold to the schema. Interim probe: the scripted-truth corpus truths carry ordered locators, so an emitted-order change diffs against committed truth (npm run corpus:check and corpus:check:desktop)."
+      "check-ref": "Intended: a pin asserting emitted locator order equals the schema strategy declaration order. Built in part: the per-platform locator-order cases — the extension recorder-logic suite's 'emits every applicable strategy in schema declaration order with measured pairs' (npm run test:extension), covering eight of the eleven strategies the extension emits (label, placeholder and alt_text are not covered), and the desktop element-mapping module's locators_follow_schema_declaration_order (npm run test:desktop:rust), covering every desktop strategy — each holding the emitted order to a literal list that the schema-composition 'in contract order' cases hold to the schema. Interim probe: the scripted-truth corpus truths carry ordered locators, so an emitted-order change diffs against committed truth (npm run corpus:check and corpus:check:desktop)."
     },
     {
       "doc": "docs/technical/session-format.md",
