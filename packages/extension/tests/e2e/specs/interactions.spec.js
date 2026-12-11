@@ -13,6 +13,7 @@ import {
   clearPendingActions,
   waitForActionsToSettle,
   setTestContent,
+  startRecordingFromAPage,
 } from '../helpers/extension-fixture.js';
 
 test.describe('File Upload', () => {
@@ -957,6 +958,9 @@ test.describe('A field that took a drop', () => {
   <html><body>
     <div id="source" draggable="true" style="width:100px;height:40px;background:#ccc;">Drag</div>
     <input id="field" type="text" style="width:300px;height:30px;">
+    <input id="secret" type="password" style="width:300px;height:30px;">
+    <div id="rich" contenteditable="true" style="width:300px;height:30px;">hi</div>
+    <p id="para">pick <span id="word">word</span> here</p>
     <button id="btn">Button</button>
   </body></html>`;
 
@@ -969,7 +973,6 @@ test.describe('A field that took a drop', () => {
         .getElementById('source')
         .addEventListener('dragstart', (e) => e.dataTransfer.setData('text/plain', 'dropped'));
     });
-    await testPage.waitForTimeout(200);
     await clearPendingActions(serviceWorker);
   });
 
@@ -1011,6 +1014,37 @@ test.describe('A field that took a drop', () => {
     ]);
   });
 
+  // A drop made while the recording is paused writes nothing and marks the
+  // field: the typing after Resume is its keys (ECP-15). The recorder learns
+  // of Pause and Resume from a storage watch, which the harness has no event
+  // for: the wait is the one the #744 composition case takes.
+  test('regression_998_a_drop_while_the_recording_is_paused_marks_the_field', async ({
+    context,
+    testPage,
+    serviceWorker,
+  }) => {
+    const send = await startRecordingFromAPage(context, serviceWorker, testPage);
+    expect((await send({ type: 'RECORDING_STOP' })).ok).toBe(true);
+    await testPage.waitForTimeout(200);
+    await testPage.dragAndDrop('#source', '#field');
+    expect((await send({ type: 'RECORDING_START' })).ok).toBe(true);
+    await testPage.waitForTimeout(200);
+    await clearPendingActions(serviceWorker);
+    await testPage.focus('#field');
+    await testPage.keyboard.press('End');
+    await testPage.keyboard.type('x');
+    await testPage.click('#btn');
+    expect(await testPage.inputValue('#field')).toBe('droppedx');
+    expect(await written(serviceWorker, testPage)).toEqual([
+      ['key', 'End'],
+      ['key', 'x'],
+      ['click', undefined],
+    ]);
+  });
+
+  // Text dragged in from outside the page (another window): the field keeps
+  // the focus through the drag, so nothing but the drop writes the autofill
+  // ahead of the mark.
   test('regression_998_an_autofill_not_yet_written_is_written_ahead_of_a_drop', async ({
     testPage,
     serviceWorker,
@@ -1019,13 +1053,79 @@ test.describe('A field that took a drop', () => {
     await testPage.focus('#field');
     const session = await context.newCDPSession(testPage);
     await session.send('Input.insertText', { text: 'filled' });
-    await testPage.dragAndDrop('#source', '#field');
-    await testPage.focus('#field');
+    const box = await testPage.locator('#field').boundingBox();
+    const at = { x: box.x + box.width - 5, y: box.y + box.height / 2 };
+    const data = { items: [{ mimeType: 'text/plain', data: 'dropped' }], dragOperationsMask: 1 };
+    for (const type of ['dragEnter', 'dragOver', 'drop']) {
+      await session.send('Input.dispatchDragEvent', { type, ...at, data });
+    }
+    expect(await testPage.evaluate(() => document.activeElement.id)).toBe('field');
     await testPage.click('#btn');
+    expect(await testPage.inputValue('#field')).toContain('dropped');
     expect(await written(serviceWorker, testPage)).toEqual([
       ['type', 'filled'],
+      ['drop', undefined],
+      ['click', undefined],
+    ]);
+  });
+
+  test('regression_998_typing_after_a_drop_into_a_password_field_is_one_masked_type', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await testPage.dragAndDrop('#source', '#secret');
+    await testPage.focus('#secret');
+    await testPage.keyboard.press('End');
+    await testPage.keyboard.type('ab');
+    await testPage.click('#btn');
+    expect(await testPage.inputValue('#secret')).toBe('droppedab');
+    expect(await written(serviceWorker, testPage)).toEqual([
       ['drag_start', undefined],
       ['drop', undefined],
+      ['key', 'End'],
+      ['type', '••••••••'],
+      ['click', undefined],
+    ]);
+  });
+
+  test('regression_998_typing_after_a_drop_into_editable_content_is_written_as_keys', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await testPage.dragAndDrop('#source', '#rich');
+    await testPage.focus('#rich');
+    await testPage.keyboard.press('End');
+    await testPage.keyboard.type('x');
+    await testPage.click('#btn');
+    expect(await testPage.textContent('#rich')).toContain('dropped');
+    expect(await written(serviceWorker, testPage)).toEqual([
+      ['drag_start', undefined],
+      ['drop', undefined],
+      ['key', 'End'],
+      ['key', 'x'],
+      ['click', undefined],
+    ]);
+  });
+
+  // Text the person selects in a paragraph and drags onto the field.
+  test('regression_998_selected_text_dragged_into_a_field_writes_no_type', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await testPage.dblclick('#word');
+    expect(await testPage.evaluate(() => window.getSelection().toString())).toBe('word');
+    await clearPendingActions(serviceWorker);
+    await testPage.dragAndDrop('#word', '#field');
+    await testPage.focus('#field');
+    await testPage.keyboard.press('End');
+    await testPage.keyboard.type('x');
+    await testPage.click('#btn');
+    expect(await testPage.inputValue('#field')).toBe('wordx');
+    expect(await written(serviceWorker, testPage)).toEqual([
+      ['drag_start', undefined],
+      ['drop', undefined],
+      ['key', 'End'],
+      ['key', 'x'],
       ['click', undefined],
     ]);
   });

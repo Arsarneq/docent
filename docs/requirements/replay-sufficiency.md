@@ -41,7 +41,8 @@ the consumer's preparation, not the recording's burden:
   `redacted`/`masked` flags — and the consumer supplies _what_. A replay
   halting at a masked password is missing a parameter, not a recording defect.
 - **The text a paste or a drop brings into a field is a consumer-prepared
-  precondition.** A paste is recorded as the person's paste key or clicks, and
+  precondition.** A paste is recorded as the person's paste key or clicks (on
+  the extension, where the click cannot be captured, the `paste` action), and
   a drop as the drag; the text they bring into a field is not in the recording
   ([Capture Principles CP-21](../architecture/system/capture-principles.md#distinguishing-action-from-effect)).
   A paste key is recorded as a plain `key`, which does not say that it pasted.
@@ -83,6 +84,7 @@ every entry):
 |                                       | Application language (see above)          |
 |                                       | Regional format and keyboard layout       |
 |                                       | Timezone-sensitive rendering context      |
+|                                       | Text a paste or a drop brings in (above)  |
 
 A replay failure caused by a right-column difference the consumer did not
 reproduce is an environment problem, not a recording problem (see
@@ -111,6 +113,9 @@ here, not from a failed replay:
 
 - **Masked sensitive values** — parameter slots by design (see Scope
   Boundaries).
+- **Text a paste or a drop brings in** — the paste or the drag is recorded,
+  and the text it brings into a field is the consumer's to supply where the
+  recording does not bring it in again (see Scope Boundaries).
 - **Coordinate-mode actions** — when no accessibility description was
   available, an action carries a screen point and window geometry instead of
   element identity; reproduction depends on reproducing that geometry, and no

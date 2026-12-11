@@ -1322,12 +1322,13 @@
   //
   // The text a paste or a drop enters is its effect, not the person's action
   // (core CP-21), and a field's `type` holds its whole value. So a field or
-  // editable content the browser reports a paste or a drop on is marked for
-  // as long as the page lives, whatever it holds later and wherever the focus
-  // goes: it gets no `type`, and each key typed in it is its `key` (a
-  // sensitive field's character keys its masked `type`). What it held before
-  // is written ahead of the mark. A paste key is the paste's record; a paste
-  // with no paste key down (the browser's own menu) is the `paste` action.
+  // editable content a paste key is pressed in, or the browser reports a paste
+  // or a drop on, is marked for as long as the page stays open, whatever it
+  // holds later, wherever the focus goes and whether or not the recording is
+  // on: it gets no `type`, and each key typed in it is its `key` (a sensitive
+  // field's character keys its masked `type`). What it held before is written
+  // ahead of the mark. A paste key is the paste's record; a paste with no
+  // paste key down (the browser's own menu) is the `paste` action.
   const fieldsTakenPasteOrDrop = new WeakSet();
   // The paste keys that are down, by `code`: a paste while one is down is its.
   const pasteKeysDown = new Set();
@@ -1359,23 +1360,33 @@
   function fieldTakingText(e) {
     const target = e.composedPath?.()[0] ?? e.target;
     const focused = focusPath();
-    const el = focused.includes(target) ? focused.at(-1) : target;
+    return textTaker(focused.includes(target) ? focused.at(-1) : target);
+  }
+
+  /** The field or editable content `el` enters text in, or null. */
+  function textTaker(el) {
     const host = el?.isContentEditable === true ? editingHost(el) : el;
     return mayTakeText(host) ? host : null;
+  }
+
+  /** Mark `field` as having taken a paste or a drop; nothing is written. */
+  function markTakenPasteOrDrop(field) {
+    if (field) fieldsTakenPasteOrDrop.add(field);
   }
 
   /** The editable content an element sits in, as its `input` names it. */
   const editingHost = (el) => el.closest?.('[contenteditable=""], [contenteditable="true"]') ?? el;
 
   /**
-   * Whether the field holds an entry the person made, typed or filled in, that
-   * no `type` holds yet: the typing, or a value the browser changed with no
-   * key (an autofill), which its commit would write.
+   * Whether the field holds an entry that is written ahead of a paste's or a
+   * drop's mark: one the person made, typed or filled in, that no `type`
+   * holds yet (the typing, or a value the browser changed with no key, an
+   * autofill, which its commit would write).
    *
    * @param {Element} el
    * @returns {boolean}
    */
-  function holdsUnwrittenEntry(el) {
+  function holdsEntryAheadOfMark(el) {
     if (!takesEntry(el) || fieldsTakenPasteOrDrop.has(el)) return false;
     if (entryLastWritten.get(el) === el.value) return false;
     return (
@@ -1394,7 +1405,7 @@
   function writeEntryAheadOfMark(field) {
     resolvePendingKeys();
     writeEditableEntry();
-    if (field && holdsUnwrittenEntry(field)) writeEntry(field);
+    if (field && holdsEntryAheadOfMark(field)) writeEntry(field);
   }
 
   /** Text was entered in `field`: what it holds is a new entry. */
@@ -1784,8 +1795,12 @@
   document.addEventListener(
     'keydown',
     (e) => {
-      if (!active) return;
       if (!e.isTrusted) return;
+      // A paste key marks its field also while the recording is off (ECP-15).
+      if (!active) {
+        if (isPasteKey(e)) markTakenPasteOrDrop(textTaker(focusPath().at(-1)));
+        return;
+      }
       // Every keydown restates whether this physical key's press is a written one.
       pressedKeysDown.delete(e.code);
       // This keydown is the one the key is down by when it is the press, or the
@@ -1868,13 +1883,13 @@
       // it: the paste is about to mark the field (#998).
       const pasteKey = isPasteKey(e);
       if (pasteKey) pasteKeysDown.add(e.code);
-      const unwritten = pasteKey ? holdsUnwrittenEntry : hasUnwrittenEntry;
-      const entry =
+      const unwritten =
         fieldInFocus &&
-        unwritten(fieldInFocus) &&
-        entryLastWritten.get(fieldInFocus) !== fieldInFocus.value
-          ? { value: fieldInFocus.value }
-          : null;
+        (pasteKey
+          ? holdsEntryAheadOfMark(fieldInFocus)
+          : hasUnwrittenEntry(fieldInFocus) &&
+            entryLastWritten.get(fieldInFocus) !== fieldInFocus.value);
+      const entry = unwritten ? { value: fieldInFocus.value } : null;
       // A key that can become the field's text (a character key that is no
       // shortcut, or a key the input method takes) is a key pressed in the
       // field. Whether it makes what the field holds a new entry is known
@@ -1940,6 +1955,9 @@
       markKeyEvent();
       if (mayBeText || press.behindDead) pendingKeys.push(press);
       else writeKeyPress(press);
+      // The paste key marks the field at the key, behind what it wrote ahead
+      // of itself: a page that stops the paste leaves the field marked too.
+      if (pasteKey) markTakenPasteOrDrop(textTaker(field));
       // A key behind a dead key is written once the browser and the page
       // have handled it: the editable content's text is taken here, before
       // they act, for the entry that key ends.
@@ -2242,7 +2260,9 @@
       repeatedFromElsewhere.clear();
       if (!active) return;
       dragSource = e.composedPath()[0];
-      dragSourceElement = e.target;
+      // A drag of selected text starts on its text node: the source is the
+      // element that holds the text.
+      dragSourceElement = e.target.nodeType === 3 ? e.target.parentElement : e.target;
       // The drag's end reaches its source even where the page removed the
       // source during the drag, and the document then hears nothing of it.
       dragSource.addEventListener('dragend', onDragSourceEnd, {
@@ -2254,7 +2274,7 @@
         timestamp: Date.now(),
         modifiers: modifiersOf(e),
         held_keys: held,
-        element: describeElement(e.target),
+        element: describeElement(dragSourceElement),
       });
       // Told behind the `drag_start`, which still names the keys held in the
       // tab's other documents as it names this document's.
@@ -2267,7 +2287,11 @@
   document.addEventListener(
     'drop',
     (e) => {
-      if (!active) return;
+      // A drop marks its field also while the recording is off (ECP-15).
+      if (!active) {
+        if (e.isTrusted) markTakenPasteOrDrop(fieldTakingText(e));
+        return;
+      }
       // Allow drop if we have an active drag source from a trusted dragstart,
       // even if the drop event itself is untrusted (Playwright simulation).
       if (!e.isTrusted && !dragSourceElement) return;
@@ -2290,7 +2314,7 @@
         x: e.clientX,
         y: e.clientY,
       });
-      if (field) fieldsTakenPasteOrDrop.add(field);
+      markTakenPasteOrDrop(field);
       endDrag();
     },
     { capture: true, passive: true },
@@ -2308,16 +2332,16 @@
   // The browser's paste command comes before the pasted text enters the field.
   // A paste key down at it is its record; a paste with none (the browser's own
   // menu) is written as the `paste` action, standing in for the click on Paste
-  // the browser does not deliver. Either way the field is marked. What the
-  // event carries is never read.
+  // the browser does not deliver. Either way the field is marked, also while
+  // the recording is off. What the event carries is never read.
 
   document.addEventListener(
     'paste',
     (e) => {
-      if (!active) return;
       if (!e.isTrusted) return;
       const field = fieldTakingText(e);
-      if (pasteKeysDown.size === 0) {
+      // A paste while the recording is off marks its field and writes nothing.
+      if (active && pasteKeysDown.size === 0) {
         writeEntryAheadOfMark(field);
         // The element is the field or the editable content pasted into; in a
         // shadow tree, the host the document sees, as for a key.
@@ -2329,7 +2353,7 @@
         });
         markUserAction();
       }
-      if (field) fieldsTakenPasteOrDrop.add(field);
+      markTakenPasteOrDrop(field);
     },
     { capture: true, passive: true },
   );

@@ -16,6 +16,7 @@ import {
   clearPendingActions,
   waitForActionsToSettle,
   setTestContent,
+  startRecordingFromAPage,
 } from '../helpers/extension-fixture.js';
 
 const PAGE_HTML = /* html */ `<!DOCTYPE html>
@@ -3408,12 +3409,27 @@ test.describe('A field that took a paste', () => {
   <input id="text2" type="text">
   <input id="pw" type="password">
   <div id="rich" contenteditable="true">hi</div>
+  <input id="stop" type="text">
+  <input id="flip-shown" type="password">
+  <button id="show" onclick="document.getElementById('flip-shown').type = 'text'">Show</button>
+  <input id="flip-hidden" type="text">
+  <button id="hide" onclick="document.getElementById('flip-hidden').type = 'password'">Hide</button>
+  <script>
+    // This field's page stops every paste key and enters text itself.
+    document.getElementById('stop').addEventListener('keydown', (e) => {
+      const v = e.key === 'v' || e.key === 'V';
+      const paste =
+        e.key === 'Paste' || (e.key === 'Insert' && e.shiftKey) || (v && (e.ctrlKey || e.metaKey));
+      if (!paste) return;
+      e.preventDefault();
+      e.target.value += 'PAGE';
+    });
+  </script>
 </body></html>`;
   const MASK = '••••••••';
 
   test.beforeEach(async ({ testPage, serviceWorker }) => {
     await setTestContent(testPage, PASTE_HTML);
-    await testPage.waitForTimeout(200);
     await clearPendingActions(serviceWorker);
   });
 
@@ -3436,7 +3452,14 @@ test.describe('A field that took a paste', () => {
       a.element?.id ?? null,
     ]);
   };
+  /** A press of the Paste key, which Playwright's keyboard does not name. */
+  const pasteKey = async (session) => {
+    const press = { key: 'Paste', code: 'Paste' };
+    await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...press });
+    await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...press });
+  };
   /** A paste with no paste key: the middle button over a field on Linux. */
+  const MIDDLE_CLICK_PASTES_ON_LINUX = 'a middle click pastes on Linux only (docs/test/e2e.md)';
   const pasteWithNoKey = (testPage, selector) => testPage.click(selector, { button: 'middle' });
 
   test('regression_998_ctrl_v_is_its_key_and_no_type', async ({ testPage, serviceWorker }) => {
@@ -3448,6 +3471,22 @@ test.describe('A field that took a paste', () => {
     expect(await written(serviceWorker, testPage)).toEqual([
       ['key', 'v', 'text'],
       ['click', undefined, 'btn'],
+    ]);
+  });
+
+  test('regression_998_shift_insert_is_its_key_and_no_type', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await copy(testPage, serviceWorker, 'copy me');
+    await testPage.focus('#text');
+    await testPage.keyboard.press('Shift+Insert');
+    await testPage.keyboard.type('x');
+    await blur(testPage);
+    expect(await testPage.inputValue('#text')).toBe('copy mex');
+    expect(await written(serviceWorker, testPage)).toEqual([
+      ['key', 'Insert', 'text'],
+      ['key', 'x', 'text'],
     ]);
   });
 
@@ -3569,9 +3608,11 @@ test.describe('A field that took a paste', () => {
     await testPage.focus('#text');
     await testPage.keyboard.press('Control+v');
     await testPage.keyboard.press('Control+z');
+    expect(await testPage.inputValue('#text')).toBe('');
     await testPage.keyboard.press('Control+Shift+Z');
     await testPage.keyboard.type('x');
     await blur(testPage);
+    expect(await testPage.inputValue('#text')).toBe('CLIPx');
     expect(await written(serviceWorker, testPage)).toEqual([
       ['key', 'v', 'text'],
       ['key', 'z', 'text'],
@@ -3652,6 +3693,7 @@ test.describe('A field that took a paste', () => {
     testPage,
     serviceWorker,
   }) => {
+    test.skip(process.platform !== 'linux', MIDDLE_CLICK_PASTES_ON_LINUX);
     await copy(testPage, serviceWorker, 'CLIP');
     await testPage.focus('#text');
     await pasteWithNoKey(testPage, '#text');
@@ -3667,10 +3709,11 @@ test.describe('A field that took a paste', () => {
     }
   });
 
-  test('regression_998_typing_before_a_menu_paste_is_its_type_ahead_of_the_paste', async ({
+  test('regression_998_typing_before_a_keyless_paste_is_its_type_ahead_of_the_paste', async ({
     testPage,
     serviceWorker,
   }) => {
+    test.skip(process.platform !== 'linux', MIDDLE_CLICK_PASTES_ON_LINUX);
     await copy(testPage, serviceWorker, 'CLIP');
     await testPage.focus('#text');
     await testPage.keyboard.type('ab');
@@ -3689,6 +3732,7 @@ test.describe('A field that took a paste', () => {
     serviceWorker,
     context,
   }) => {
+    test.skip(process.platform !== 'linux', MIDDLE_CLICK_PASTES_ON_LINUX);
     await copy(testPage, serviceWorker, 'CLIP');
     await testPage.focus('#text');
     const session = await context.newCDPSession(testPage);
@@ -3785,50 +3829,186 @@ test.describe('A field that took a paste', () => {
     ]);
   });
 
-  test('regression_998_a_mark_outlives_a_pause_and_a_step_commit', async ({
+  // A marked field's keys follow what the field is at each key: a password
+  // field shown as text takes its character keys as `key` actions, and a text
+  // field turned into a password field takes them as its masked `type` (ECP-9),
+  // so no character typed while it is a password field is a key name.
+  test('regression_998_typing_in_a_pasted_password_field_shown_as_text_is_keys', async ({
     testPage,
     serviceWorker,
   }) => {
-    // https://github.com/Arsarneq/docent/issues/998
-    // A pause and a step commit both turn the recording off and on again.
-    const recording = (on) =>
-      serviceWorker.evaluate(async (value) => {
-        await chrome.storage.local.set({ recording: value });
-      }, on);
+    await copy(testPage, serviceWorker, 's3cret');
+    await testPage.focus('#flip-shown');
+    await testPage.keyboard.press('Control+v');
+    await testPage.click('#show');
+    await testPage.click('#flip-shown');
+    await testPage.keyboard.type('ab');
+    await blur(testPage);
+    expect(await testPage.inputValue('#flip-shown')).toBe('s3cretab');
+    expect(await written(serviceWorker, testPage)).toEqual([
+      ['key', 'v', 'flip-shown'],
+      ['click', undefined, 'show'],
+      ['click', undefined, 'flip-shown'],
+      ['key', 'a', 'flip-shown'],
+      ['key', 'b', 'flip-shown'],
+    ]);
+  });
+
+  test('regression_998_typing_in_a_pasted_field_turned_into_a_password_field_is_masked', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await copy(testPage, serviceWorker, 'CLIP');
+    await testPage.focus('#flip-hidden');
+    await testPage.keyboard.press('Control+v');
+    await testPage.click('#hide');
+    await testPage.click('#flip-hidden');
+    await testPage.keyboard.type('ab');
+    await blur(testPage);
+    expect(await testPage.inputValue('#flip-hidden')).toBe('CLIPab');
+    const actions = await written(serviceWorker, testPage);
+    expect(actions).toEqual([
+      ['key', 'v', 'flip-hidden'],
+      ['click', undefined, 'hide'],
+      ['click', undefined, 'flip-hidden'],
+      ['type', MASK, 'flip-hidden'],
+    ]);
+    expect(actions.filter(([type, key]) => type === 'key' && /^[ab]$/i.test(key))).toEqual([]);
+  });
+
+  // The recorder learns that the recording is on or off from a storage
+  // watch, which the harness has no event for: the wait is the one the #744
+  // composition case takes.
+  const recorderSeesTheRecording = (testPage) => testPage.waitForTimeout(200);
+
+  test('regression_998_a_mark_outlives_a_pause_and_a_step_commit', async ({
+    context,
+    testPage,
+    serviceWorker,
+  }) => {
+    // The panel's own messages: a step commit, then Pause and Resume.
+    const send = await startRecordingFromAPage(context, serviceWorker, testPage);
     await copy(testPage, serviceWorker, 'CLIP');
     await testPage.focus('#text');
     await testPage.keyboard.press('Control+v');
-    await recording(false);
-    await testPage.waitForTimeout(200);
-    await recording(true);
-    await testPage.waitForTimeout(200);
-    await clearPendingActions(serviceWorker);
+    const committed = await send({
+      type: 'STEP_COMMIT',
+      narration: 'n',
+      narration_source: 'typed',
+    });
+    expect(committed.ok).toBe(true);
+    expect(committed.step.actions.map((a) => [a.type, a.key ?? a.value])).toEqual([['key', 'v']]);
+    expect((await send({ type: 'RECORDING_STOP' })).ok).toBe(true);
+    await recorderSeesTheRecording(testPage);
+    expect((await send({ type: 'RECORDING_START' })).ok).toBe(true);
+    await recorderSeesTheRecording(testPage);
     await testPage.keyboard.type('x');
     await blur(testPage);
     expect(await testPage.inputValue('#text')).toBe('CLIPx');
     expect(await written(serviceWorker, testPage)).toEqual([['key', 'x', 'text']]);
   });
 
-  test('regression_998_a_paste_while_the_recording_is_off_marks_nothing', async ({
+  // A paste made while the recording is paused writes nothing and marks the
+  // field: the typing after Resume is its keys (ECP-15).
+  const pasteWhilePaused = async ({ context, testPage, serviceWorker }, paste) => {
+    const send = await startRecordingFromAPage(context, serviceWorker, testPage);
+    await copy(testPage, serviceWorker, 'CLIP');
+    await testPage.focus('#text');
+    expect((await send({ type: 'RECORDING_STOP' })).ok).toBe(true);
+    await recorderSeesTheRecording(testPage);
+    await paste();
+    expect((await send({ type: 'RECORDING_START' })).ok).toBe(true);
+    await recorderSeesTheRecording(testPage);
+    await clearPendingActions(serviceWorker);
+    await testPage.focus('#text');
+    await testPage.keyboard.type('x');
+    await blur(testPage);
+    expect(await testPage.inputValue('#text')).toBe('CLIPx');
+    expect(await written(serviceWorker, testPage)).toEqual([['key', 'x', 'text']]);
+  };
+
+  test('regression_998_a_paste_key_while_the_recording_is_paused_marks_the_field', async ({
+    context,
     testPage,
     serviceWorker,
   }) => {
-    const recording = (on) =>
-      serviceWorker.evaluate(async (value) => {
-        await chrome.storage.local.set({ recording: value });
-      }, on);
-    await copy(testPage, serviceWorker, 'CLIP');
-    await testPage.focus('#text');
-    await recording(false);
-    await testPage.waitForTimeout(200);
+    await pasteWhilePaused({ context, testPage, serviceWorker }, () =>
+      testPage.keyboard.press('Control+v'),
+    );
+  });
+
+  test('regression_998_a_keyless_paste_while_the_recording_is_paused_marks_the_field', async ({
+    context,
+    testPage,
+    serviceWorker,
+  }) => {
+    test.skip(process.platform !== 'linux', MIDDLE_CLICK_PASTES_ON_LINUX);
+    await pasteWhilePaused({ context, testPage, serviceWorker }, () =>
+      pasteWithNoKey(testPage, '#text'),
+    );
+  });
+
+  // The paste key marks the field at its keydown, so a page that stops the
+  // paste there and enters text itself leaves the field marked.
+  test('regression_998_a_paste_key_the_page_stops_marks_the_field', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await testPage.focus('#stop');
     await testPage.keyboard.press('Control+v');
-    await recording(true);
-    await testPage.waitForTimeout(200);
-    await clearPendingActions(serviceWorker);
     await testPage.keyboard.type('x');
     await blur(testPage);
-    // The field holds no mark: its `type` holds the text the recording did
-    // not see pasted (ECP-12 states the limit).
-    expect(await written(serviceWorker, testPage)).toEqual([['type', 'CLIPx', 'text']]);
+    expect(await testPage.inputValue('#stop')).toBe('PAGEx');
+    expect(await written(serviceWorker, testPage)).toEqual([
+      ['key', 'v', 'stop'],
+      ['key', 'x', 'stop'],
+    ]);
+  });
+
+  // Each paste key marks the field at its keydown: Shift+Insert, Ctrl+Shift+V
+  // and the Paste key. The page stops each, so the mark comes from the key.
+  const stoppedPasteKeyMarks = async ({ context, testPage, serviceWorker }, press, key) => {
+    const session = await context.newCDPSession(testPage);
+    await testPage.focus('#stop');
+    await press(session);
+    await testPage.keyboard.type('x');
+    await blur(testPage);
+    expect(await testPage.inputValue('#stop')).toBe('PAGEx');
+    expect(await written(serviceWorker, testPage)).toEqual([
+      ['key', key, 'stop'],
+      ['key', 'x', 'stop'],
+    ]);
+  };
+
+  test('regression_998_shift_insert_marks_the_field_at_its_keydown', async ({
+    context,
+    testPage,
+    serviceWorker,
+  }) => {
+    await stoppedPasteKeyMarks(
+      { context, testPage, serviceWorker },
+      () => testPage.keyboard.press('Shift+Insert'),
+      'Insert',
+    );
+  });
+
+  test('regression_998_ctrl_shift_v_marks_the_field_at_its_keydown', async ({
+    context,
+    testPage,
+    serviceWorker,
+  }) => {
+    await stoppedPasteKeyMarks(
+      { context, testPage, serviceWorker },
+      () => testPage.keyboard.press('Control+Shift+V'),
+      'V',
+    );
+  });
+
+  test('regression_998_the_paste_key_marks_the_field_at_its_keydown', async ({
+    context,
+    testPage,
+    serviceWorker,
+  }) => {
+    await stoppedPasteKeyMarks({ context, testPage, serviceWorker }, pasteKey, 'Paste');
   });
 });
