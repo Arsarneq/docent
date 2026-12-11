@@ -96,6 +96,27 @@
       },
       "required": ["type", "timestamp", "element", "files", "context_id", "capture_mode"]
     },
+    "action_paste": {
+      "description": "A paste the browser makes with no paste key, such as Paste chosen in its own menu (its context menu or its Edit menu), standing in for the click on Paste the browser does not deliver to the extension. It carries no text: what the paste put in the field is its effect, not in the file. A paste made with a paste key is that key's `key` action.",
+      "properties": {
+        "type": {
+          "const": "paste"
+        },
+        "element": {
+          "$ref": "#/$defs/element"
+        },
+        "context_id": {
+          "$ref": "#/$defs/context_id"
+        },
+        "preferred_languages": {
+          "$ref": "#/$defs/preferred_languages"
+        },
+        "capture_mode": {
+          "$ref": "#/$defs/capture_mode"
+        }
+      },
+      "required": ["type", "timestamp", "element", "context_id", "capture_mode"]
+    },
     "action": {
       "type": "object",
       "required": ["type", "timestamp"],
@@ -132,6 +153,9 @@
         },
         {
           "$ref": "#/$defs/action_file_upload"
+        },
+        {
+          "$ref": "#/$defs/action_paste"
         },
         {
           "$ref": "#/$defs/action_drag_start"

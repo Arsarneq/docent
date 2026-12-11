@@ -90,7 +90,7 @@ const TYPED = ['.js', '.css', '.html'];
 
 /** Measured sizes the computed budgets are set from (bytes). */
 const JS_MEASURED_BYTES = 984_432;
-const OTHER_MEASURED_BYTES = 58_871;
+const OTHER_MEASURED_BYTES = 62_226;
 
 const JS_BUDGET_KB = budgetKB(JS_MEASURED_BYTES);
 const CSS_BUDGET_KB = 50;

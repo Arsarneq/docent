@@ -34,6 +34,8 @@
  *   - file uploads
  *   - select changes
  *   - drag and drop (dragstart + drop)
+ *   - a paste made with no paste key (the browser's own menu), as `paste`;
+ *     a field that took a paste or a drop is recorded by its keys from then on
  *   - right-click / context menu
  *   - scroll (debounced, significant scrolls only)
  *
@@ -81,6 +83,8 @@
         editableTypedInto = null;
         forgetPendingKeys();
         forgetScroll();
+        // A mark stays: a pause and a step commit turn the recording off and
+        // on again, and the field holds the pasted text through both.
       }
       // A composition open when a recording ends or begins is no part of the
       // next one, and neither is a key the input method took.
@@ -1329,6 +1333,12 @@
   function writeEditableEntry(timestamp = Date.now()) {
     const el = editableTypedInto;
     if (!el) return Promise.resolve();
+    // Editable content that took a paste or a drop is recorded by its keys.
+    if (fieldsTakenPasteOrDrop.has(el)) {
+      editableTypedInto = null;
+      editableAtKeyBehind = null;
+      return Promise.resolve();
+    }
     const now = editableText(el);
     // The text taken at the press of a key that waited behind a dead key is
     // what that key ended. Text the element holds beyond it came with or
@@ -1378,6 +1388,7 @@
   function hasUnwrittenEntry(el) {
     return (
       takesEntry(el) &&
+      !fieldsTakenPasteOrDrop.has(el) &&
       fieldsEditedByKey.has(el) &&
       (el.value !== fieldValueAtFocus.get(el) ||
         entryMadeAgain.has(el) ||
@@ -1500,7 +1511,7 @@
     // Editable content inside a shadow root is not taken for a host, as at
     // its `input` (which reaches this document as the shadow host's).
     if (field.getRootNode?.() !== document) return;
-    const host = field.closest?.('[contenteditable=""], [contenteditable="true"]') ?? field;
+    const host = editingHost(field);
     if (editableTypedInto !== host) writeEditableEntry();
     editableTypedInto = host;
   }
@@ -1754,6 +1765,100 @@
   // equals the one written or the value at focus (the same text typed over
   // itself, a value undone or removed and typed again).
   const entryMadeAgain = new WeakSet();
+
+  // Fields whose value the browser changed (typing, an autofill) since they
+  // took the focus or it committed them: what it commits next, at a change.
+  const fieldsChangedByInput = new WeakSet();
+
+  // ─── A field that took a paste or a drop (#998) ──────────────────────────────
+  //
+  // The text a paste or a drop enters is its effect, not the person's action
+  // (core CP-21), and a field's `type` holds its whole value. So a field or
+  // editable content a paste key is pressed in, or the browser reports a paste
+  // or a drop on, is marked for as long as the page stays open, whatever it
+  // holds later, wherever the focus goes and whether or not the recording is
+  // on: it gets no `type`, and each key typed in it is its `key` (a sensitive
+  // field's character keys its masked `type`). What it held before is written
+  // ahead of the mark. A paste key is the paste's record; a paste with no
+  // paste key down (the browser's own menu) is the `paste` action.
+  const fieldsTakenPasteOrDrop = new WeakSet();
+  // The paste keys that are down, by `code`: a paste while one is down is its.
+  const pasteKeysDown = new Set();
+
+  /**
+   * Whether a key press pastes: Ctrl+V or Cmd+V (with Shift too), Shift+Insert,
+   * the Paste key.
+   *
+   * @param {KeyboardEvent} e
+   * @returns {boolean}
+   */
+  function isPasteKey(e) {
+    if (e.key === 'Paste') return true;
+    if (e.key === 'Insert') return e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey;
+    const v = e.key === 'v' || e.key === 'V' || e.code === 'KeyV';
+    return v && (e.ctrlKey || e.metaKey) && !e.altKey;
+  }
+
+  /**
+   * The field or editable content a paste or a drop enters text in, or null
+   * where it lands on no such element. A document listener sees the host of a
+   * shadow tree as the target; where the focus is in that tree, the field is
+   * the element the focus rests on (a closed root included), the one its keys
+   * are judged on.
+   *
+   * @param {Event} e
+   * @returns {Element|null}
+   */
+  function fieldTakingText(e) {
+    const target = e.composedPath?.()[0] ?? e.target;
+    const focused = focusPath();
+    return textTaker(focused.includes(target) ? focused.at(-1) : target);
+  }
+
+  /** The field or editable content `el` enters text in, or null. */
+  function textTaker(el) {
+    const host = el?.isContentEditable === true ? editingHost(el) : el;
+    return mayTakeText(host) ? host : null;
+  }
+
+  /** Mark `field` as having taken a paste or a drop; nothing is written. */
+  function markTakenPasteOrDrop(field) {
+    if (field) fieldsTakenPasteOrDrop.add(field);
+  }
+
+  /** The editable content an element sits in, as its `input` names it. */
+  const editingHost = (el) => el.closest?.('[contenteditable=""], [contenteditable="true"]') ?? el;
+
+  /**
+   * Whether the field holds an entry that is written ahead of a paste's or a
+   * drop's mark: one the person made, typed or filled in, that no `type`
+   * holds yet (the typing, or a value the browser changed with no key, an
+   * autofill, which its commit would write).
+   *
+   * @param {Element} el
+   * @returns {boolean}
+   */
+  function holdsEntryAheadOfMark(el) {
+    if (!takesEntry(el) || fieldsTakenPasteOrDrop.has(el)) return false;
+    if (entryLastWritten.get(el) === el.value) return false;
+    return (
+      hasUnwrittenEntry(el) ||
+      (fieldsChangedByInput.has(el) && el.value !== fieldValueAtFocus.get(el))
+    );
+  }
+
+  /**
+   * A paste or a drop is about to mark `field`: the typing it ends and an entry
+   * the field holds that is not yet written go out first, holding what was
+   * there before the paste or the drop.
+   *
+   * @param {Element|null} field
+   */
+  function writeEntryAheadOfMark(field) {
+    resolvePendingKeys();
+    writeEditableEntry();
+    if (field && holdsEntryAheadOfMark(field)) writeEntry(field);
+  }
 
   /** Text was entered in `field`: what it holds is a new entry. */
   function noteEntryMadeAgain(field) {
@@ -2146,8 +2251,12 @@
   document.addEventListener(
     'keydown',
     (e) => {
-      if (!active) return;
       if (!e.isTrusted) return;
+      // A paste key marks its field also while the recording is off (ECP-15).
+      if (!active) {
+        if (isPasteKey(e)) markTakenPasteOrDrop(textTaker(focusPath().at(-1)));
+        return;
+      }
       // A scroll still settling was made before this press. (A repeat is no
       // new press: the scroll a held key makes is one gesture.)
       if (!e.repeat) writeSettledScroll();
@@ -2181,12 +2290,14 @@
       const focused = focusPath();
       const field = focused.at(-1) ?? null;
       const byParts = takesTextByParts(field);
+      // A field that took a paste or a drop is recorded by its keys.
+      const marked = focused.some((el) => fieldsTakenPasteOrDrop.has(el));
       // A press that enters a character where anything takes it.
       const character = kind === 'character' && !shortcut;
       // Whether the press can turn out to be text of the field, which is known
       // only after it. A space in a date or time field opens its picker and is
       // no text of the field.
-      const mayBeText = character && mayTakeText(field) && !(byParts && e.key === ' ');
+      const mayBeText = character && !marked && mayTakeText(field) && !(byParts && e.key === ' ');
       // The character keys typed into a date or time field wait together.
       const inRun = mayBeText && byParts;
       // A dead key waits for the character key after it.
@@ -2227,12 +2338,17 @@
       // as it stands, it is written ahead of the key (#703).
       // A key pressed inside a composition says it is still open.
       if (e.isComposing && fieldInFocus) takeBackEnd(fieldInFocus);
-      const entry =
+      // A paste key also has an entry filled in with no key written ahead of
+      // it: the paste is about to mark the field (#998).
+      const pasteKey = isPasteKey(e);
+      if (pasteKey) pasteKeysDown.add(e.code);
+      const unwritten =
         fieldInFocus &&
-        hasUnwrittenEntry(fieldInFocus) &&
-        entryLastWritten.get(fieldInFocus) !== fieldInFocus.value
-          ? { value: fieldInFocus.value }
-          : null;
+        (pasteKey
+          ? holdsEntryAheadOfMark(fieldInFocus)
+          : hasUnwrittenEntry(fieldInFocus) &&
+            entryLastWritten.get(fieldInFocus) !== fieldInFocus.value);
+      const entry = unwritten ? { value: fieldInFocus.value } : null;
       // A key that can become the field's text (a character key that is no
       // shortcut, or a key the input method takes) is a key pressed in the
       // field. Whether it makes what the field holds a new entry is known
@@ -2295,6 +2411,9 @@
       markKeyEvent();
       if (mayBeText || press.behindDead) pendingKeys.push(press);
       else writeKeyPress(press);
+      // The paste key marks the field at the key, behind what it wrote ahead
+      // of itself: a page that stops the paste leaves the field marked too.
+      if (pasteKey) markTakenPasteOrDrop(textTaker(field));
       // A key behind a dead key is written once the browser and the page
       // have handled it: the editable content's text is taken here, before
       // they act, for the entry that key ends.
@@ -2351,6 +2470,7 @@
       // The worker is told of the release of a key named as held, and of one
       // this document did not see go down: another document of the tab can
       // have named it. The release of a key typed as text here is not told.
+      pasteKeysDown.delete(e.code);
       const fromElsewhere = repeatedFromElsewhere.delete(e.code);
       if (keysDown.get(e.code) !== null || fromElsewhere) reportHeldKey('up', e.code);
       keysDown.delete(e.code);
@@ -2365,6 +2485,7 @@
         for (const code of downUnderMeta) {
           keysDown.delete(code);
           pressedKeysDown.delete(code);
+          pasteKeysDown.delete(code);
         }
         downUnderMeta.clear();
       }
@@ -2384,6 +2505,7 @@
       // No text comes for a press still waiting once the window is left.
       if (active) resolvePendingKeys();
       pressedKeysDown.clear();
+      pasteKeysDown.clear();
       keysDown.clear();
       downUnderMeta.clear();
       repeatedFromElsewhere.clear();
@@ -2468,6 +2590,9 @@
       if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
         fieldValueAtFocus.set(el, el.value);
         fieldsEditedByKey.delete(el);
+        fieldsChangedByInput.delete(el);
+        // A field that took a paste or a drop gets no `type` (#998).
+        if (fieldsTakenPasteOrDrop.has(el)) return;
         // An entry already written, ahead of the key that followed it,
         // is not written again.
         if (entryLastWritten.get(el) === el.value) return;
@@ -2520,6 +2645,7 @@
       if (!takesEntry(e.target)) return;
       fieldValueAtFocus.set(e.target, e.target.value);
       fieldsEditedByKey.delete(e.target);
+      fieldsChangedByInput.delete(e.target);
       entryLastWritten.delete(e.target);
       entryMadeAgain.delete(e.target);
     },
@@ -2564,7 +2690,9 @@
       repeatedFromElsewhere.clear();
       if (!active) return;
       dragSource = e.composedPath()[0];
-      dragSourceElement = e.target;
+      // A drag of selected text starts on its text node: the source is the
+      // element that holds the text.
+      dragSourceElement = e.target.nodeType === 3 ? e.target.parentElement : e.target;
       // The drag's end reaches its source even where the page removed the
       // source during the drag, and the document then hears nothing of it.
       dragSource.addEventListener('dragend', onDragSourceEnd, {
@@ -2576,7 +2704,7 @@
         timestamp: Date.now(),
         modifiers: modifiersOf(e),
         held_keys: held,
-        element: describeElement(e.target),
+        element: describeElement(dragSourceElement),
       });
       // Told behind the `drag_start`, which still names the keys held in the
       // tab's other documents as it names this document's.
@@ -2589,7 +2717,11 @@
   document.addEventListener(
     'drop',
     (e) => {
-      if (!active) return;
+      // A drop marks its field also while the recording is off (ECP-15).
+      if (!active) {
+        if (e.isTrusted) markTakenPasteOrDrop(fieldTakingText(e));
+        return;
+      }
       // Allow drop if we have an active drag source from a trusted dragstart,
       // even if the drop event itself is untrusted (Playwright simulation).
       if (!e.isTrusted && !dragSourceElement) return;
@@ -2598,7 +2730,10 @@
       keysDown.clear();
       repeatedFromElsewhere.clear();
       reportHeldKey('clear');
-      resolvePendingKeys();
+      // The browser enters the dropped text after this event: what the field
+      // holds now is what it held before the drop (#998).
+      const field = fieldTakingText(e);
+      writeEntryAheadOfMark(field);
       appendAction({
         type: 'drop',
         timestamp: Date.now(),
@@ -2609,6 +2744,7 @@
         x: e.clientX,
         y: e.clientY,
       });
+      markTakenPasteOrDrop(field);
       endDrag();
     },
     { capture: true, passive: true },
@@ -2618,6 +2754,36 @@
     'dragend',
     () => {
       endDrag();
+    },
+    { capture: true, passive: true },
+  );
+
+  // ─── Paste capture (#998) ─────────────────────────────────────────────────────
+  // The browser's paste command comes before the pasted text enters the field.
+  // A paste key down at it is its record; a paste with none (the browser's own
+  // menu) is written as the `paste` action, standing in for the click on Paste
+  // the browser does not deliver. Either way the field is marked, also while
+  // the recording is off. What the event carries is never read.
+
+  document.addEventListener(
+    'paste',
+    (e) => {
+      if (!e.isTrusted) return;
+      const field = fieldTakingText(e);
+      // A paste while the recording is off marks its field and writes nothing.
+      if (active && pasteKeysDown.size === 0) {
+        writeEntryAheadOfMark(field);
+        // The element is the field or the editable content pasted into; in a
+        // shadow tree, the host the document sees, as for a key.
+        const inDocument = field?.getRootNode?.() === document;
+        appendAction({
+          type: 'paste',
+          timestamp: Date.now(),
+          element: describeElement(inDocument ? field : e.target),
+        });
+        markUserAction();
+      }
+      markTakenPasteOrDrop(field);
     },
     { capture: true, passive: true },
   );
@@ -2703,6 +2869,7 @@
       if (!active) return;
       if (!e.isTrusted) return;
       pendingKeysBecameText(e);
+      if (takesEntry(e.target)) fieldsChangedByInput.add(e.target);
       if (e.inputType === 'insertCompositionText') {
         noteComposingText(e);
       } else {
@@ -2716,6 +2883,7 @@
         el.getAttribute('contenteditable') !== ''
       )
         return;
+      if (fieldsTakenPasteOrDrop.has(el)) return;
       // Typing in another element ends the typing in the one before it.
       if (editableTypedInto !== el) writeEditableEntry();
       editableTypedInto = el;

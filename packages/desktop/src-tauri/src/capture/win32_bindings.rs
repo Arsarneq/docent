@@ -888,6 +888,9 @@ pub struct GUITHREADINFO {
     pub hwndCaret: HWND,
     pub rcCaret: RECT,
 }
+pub const GUI_INMENUMODE: i32 = 4;
+pub const GUI_POPUPMENUMODE: i32 = 16;
+pub const GUI_SYSTEMMENUMODE: i32 = 8;
 pub const GWL_STYLE: i32 = -16;
 pub const GW_OWNER: i32 = 4;
 #[repr(transparent)]

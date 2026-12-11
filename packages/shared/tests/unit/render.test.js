@@ -262,6 +262,16 @@ describe('describeAction', () => {
     assert.equal(describeAction(action), 'drop onto .zone');
   });
 
+  // ── paste ─────────────────────────────────────────────────────────────
+
+  // Regression: #998 — a paste the browser makes with no paste key is
+  // written as a `paste` action, which the panel described as nothing.
+  // https://github.com/Arsarneq/docent/issues/998
+  it('regression_998_a_paste_action_is_described', () => {
+    const action = { type: 'paste', element: { text: null, selector: '#q' } };
+    assert.equal(describeAction(action), 'paste into #q');
+  });
+
   // ── scroll ────────────────────────────────────────────────────────────
 
   it('describes scroll down action', () => {

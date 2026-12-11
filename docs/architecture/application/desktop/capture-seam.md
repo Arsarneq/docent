@@ -29,7 +29,7 @@ The rest of the crate refers to the implementation only through the `Capture` ty
 The pipeline around the seam is platform-agnostic and reusable, so a per-OS
 backend implements observation, not delivery:
 
-- **The worker pool** (`src/capture/worker_pool.rs`). Routing, sequence numbering, the held-buffer drains, the flush barrier, and the bounded shutdown are generic over a second, finer seam: the `AccessibilityBackend` trait. A platform implements it for its accessibility queries (element-at-point, focused element, window title/rect, dialog reading). The Windows backend runs its capture through this pool; a new platform can do the same and inherit the delivery guarantees wholesale.
+- **The worker pool** (`src/capture/worker_pool.rs`). Routing, sequence numbering, the held-buffer drains, the flush barrier, and the bounded shutdown are generic over a second, finer seam: the `AccessibilityBackend` trait. A platform implements it for its accessibility queries (element-at-point, focused element, window title/rect, dialog reading). The Windows backend runs its capture through this pool; a new platform can do the same and inherit the delivery guarantees wholesale. A backend keeps the pool's record of the fields that took a paste or a drop across a pause, handing it to each new pool (`WorkerPool::with_marked_fields`), since a pool made with `new` starts an empty one.
 - **Shared classification logic.** Free of platform API calls, so it compiles on every target:
   - scroll debounce/coalescing, the process-filter base rule and the executable-name comparison (`src/capture/scroll.rs`);
   - timing constants and predicates (`src/capture/timing.rs`);
