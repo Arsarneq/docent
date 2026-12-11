@@ -68,6 +68,8 @@ const SS_NOTIFY_STYLE: u32 = 0x0000_0100;
 struct ResponsiveWindow {
     /// Owning thread id — target of the `WM_QUIT` that stops the pump.
     thread_id: u32,
+    /// The window's handle, as a number: a handle is not `Send`.
+    handle_value: isize,
     handle: Option<std::thread::JoinHandle<()>>,
     /// The window's screen rectangle as created: left, top, width, height.
     rect: (i32, i32, i32, i32),
@@ -91,7 +93,7 @@ impl ResponsiveWindow {
         const VK_F4_KEY: usize = 0x73;
 
         let title = title.to_string();
-        let (tx, rx) = smpsc::channel::<u32>();
+        let (tx, rx) = smpsc::channel::<(u32, isize)>();
         let handle = thread::spawn(move || unsafe {
             let title_wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
             let hwnd = crate::expect_hwnd(
@@ -112,7 +114,7 @@ impl ResponsiveWindow {
                 "Failed to create target window",
             );
             let _ = SetForegroundWindow(hwnd);
-            tx.send(GetCurrentThreadId())
+            tx.send((GetCurrentThreadId(), hwnd.0 as isize))
                 .expect("failed to hand back thread id");
 
             // Continuous, blocking pump. A thread parked in GetMessageW still
@@ -121,6 +123,12 @@ impl ResponsiveWindow {
             // workers' queries. Exits when Drop posts WM_QUIT to this thread.
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                // A job for this thread (`on_thread`).
+                if msg.hwnd.0.is_null() && msg.message == JOB_MESSAGE {
+                    let job = Box::from_raw(msg.lParam.0 as *mut ThreadJob);
+                    job();
+                    continue;
+                }
                 // Alt+F4 is not handed to the window: the default handling
                 // closes it, and the keyboard focus then falls to whatever
                 // window is next, on a CI runner the runner's own terminal,
@@ -136,11 +144,12 @@ impl ResponsiveWindow {
             let _ = DestroyWindow(hwnd);
         });
 
-        let thread_id = rx.recv().expect("window thread failed to start");
+        let (thread_id, handle_value) = rx.recv().expect("window thread failed to start");
         // Let the window settle and become foreground before input is driven.
         thread::sleep(Duration::from_millis(100));
         Self {
             thread_id,
+            handle_value,
             handle: Some(handle),
             rect,
         }
@@ -151,7 +160,44 @@ impl ResponsiveWindow {
         let (x, y, width, height) = self.rect;
         (x + width / 2, y + height / 2)
     }
+
+    /// The window's handle.
+    fn hwnd(&self) -> HWND {
+        HWND(self.handle_value as *mut _)
+    }
+
+    /// Run `job` on the window's own thread and give back its answer: what
+    /// only the owning thread can do (create a control in the window, move the
+    /// keyboard focus), and a control created there is answered for by the
+    /// same pump. The job is posted to the thread, so it does not run while
+    /// the window is in a loop of its own (an open menu, a move by the title
+    /// bar); a job not run within 10 seconds is a setup failure.
+    fn on_thread<R: Send + 'static>(&self, job: impl FnOnce() -> R + Send + 'static) -> R {
+        use docent_desktop_lib::capture::win32_bindings::PostThreadMessageW;
+        use docent_desktop_lib::capture::win32_bindings::{LPARAM, WPARAM};
+        let (tx, rx) = mpsc::channel::<R>();
+        let job: ThreadJob = Box::new(move || {
+            let _ = tx.send(job());
+        });
+        let job = Box::into_raw(Box::new(job));
+        unsafe {
+            assert!(
+                PostThreadMessageW(self.thread_id, JOB_MESSAGE, WPARAM(0), LPARAM(job as isize))
+                    .as_bool(),
+                "SETUP FAILURE (environment, not capture): no job posted to the window thread"
+            );
+        }
+        rx.recv_timeout(Duration::from_secs(10)).expect(
+            "SETUP FAILURE (environment, not capture): the window thread did not run the job",
+        )
+    }
 }
+
+/// A job for a [`ResponsiveWindow`]'s thread (`ResponsiveWindow::on_thread`).
+type ThreadJob = Box<dyn FnOnce() + Send>;
+
+/// The thread message that carries a [`ThreadJob`]: `WM_APP`.
+const JOB_MESSAGE: u32 = docent_desktop_lib::capture::win32_bindings::WM_APP as u32;
 
 impl Drop for ResponsiveWindow {
     fn drop(&mut self) {
@@ -192,6 +238,47 @@ fn stop_capture_bounded(
         start.elapsed()
     );
     rx.try_iter().collect()
+}
+
+/// Assert that the file holds two Tab presses and that each names the edit
+/// field it was pressed in.
+fn assert_tab_keys_name_their_fields(events: &[ActionEvent]) {
+    let tabs: Vec<_> = events
+        .iter()
+        .filter_map(|e| match &e.payload {
+            ActionPayload::Key { key, element, .. } if key == "Tab" => Some(element),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tabs.len(), 2, "two Tab presses; written: {events:#?}");
+    for element in tabs {
+        assert_eq!(
+            element.tag, "Edit",
+            "a Tab press names the field it was pressed in; written: {events:#?}"
+        );
+    }
+}
+
+/// Assert that the file holds a `select` and that every one names the window
+/// titled `title`.
+fn assert_select_names_window(events: &[ActionEvent], title: &str) {
+    let selected: Vec<_> = events
+        .iter()
+        .filter_map(|e| match &e.payload {
+            ActionPayload::Select { element, .. } => Some(element),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        !selected.is_empty(),
+        "a selection made by a key is written as a select; written: {events:#?}"
+    );
+    for element in selected {
+        assert!(
+            element.selector.contains(title),
+            "the select names the window the selection was made in; written: {events:#?}"
+        );
+    }
 }
 
 /// Assert that every captured `Key` event is well-formed — a non-empty key name
@@ -1880,15 +1967,23 @@ mod capture_behaviour {
         capture.start(tx).expect("Failed to start capture");
         thread::sleep(Duration::from_millis(200));
 
-        let (parent, _, _) = unsafe { create_target_window("Tab Focus Test") };
-        let first = unsafe { create_edit(parent, 10) };
-        let second = unsafe { create_edit(parent, 50) };
+        // The window and its fields live on a thread that answers for them
+        // (docent#1010), and the capture is stopped while they still do.
+        let window = ResponsiveWindow::new("Tab Focus Test");
+        let parent = window.hwnd().0 as isize;
+        let (first, second) = window.on_thread(move || unsafe {
+            let parent = HWND(parent as *mut _);
+            (
+                create_edit(parent, 10).0 as isize,
+                create_edit(parent, 50).0 as isize,
+            )
+        });
         thread::sleep(Duration::from_millis(200));
 
         let mut enigo = Enigo::new(&Settings::default()).unwrap();
         let mut rect = RECT::default();
         unsafe {
-            GetWindowRect(first, &mut rect).unwrap();
+            GetWindowRect(HWND(first as *mut _), &mut rect).unwrap();
         }
         enigo
             .move_mouse(
@@ -1904,18 +1999,15 @@ mod capture_behaviour {
         // back to the first behind a second Tab.
         for target in [second, first] {
             enigo.key(enigo::Key::Tab, Direction::Click).unwrap();
-            unsafe { set_focus(target) };
+            window.on_thread(move || unsafe { set_focus(HWND(target as *mut _)) });
             thread::sleep(Duration::from_millis(400));
         }
 
-        unsafe {
-            let _ = DestroyWindow(first);
-            let _ = DestroyWindow(second);
-            let _ = DestroyWindow(parent);
-        }
         capture.stop().unwrap();
+        drop(window);
         let events: Vec<_> = rx.try_iter().collect();
 
+        assert_tab_keys_name_their_fields(&events);
         assert_captured_keys_well_formed(&events);
         let focus_events = focuses(&events);
         assert!(
@@ -2022,8 +2114,9 @@ mod capture_behaviour {
         thread::sleep(Duration::from_millis(200));
 
         // Create two windows so Alt+Tab has something to switch to.
-        let (hwnd1, _, _) = unsafe { create_target_window("Alt-Tab A") };
-        let (hwnd2, _, _) = unsafe { create_target_window("Alt-Tab B") };
+        // Both live on threads that answer for them (docent#1010).
+        let window_a = ResponsiveWindow::at("Alt-Tab A", (100, 200, 400, 300));
+        let window_b = ResponsiveWindow::at("Alt-Tab B", (600, 200, 400, 300));
         thread::sleep(Duration::from_millis(300));
 
         // Simulate Alt+Tab.
@@ -2033,11 +2126,9 @@ mod capture_behaviour {
         enigo.key(enigo::Key::Alt, Direction::Release).unwrap();
         thread::sleep(Duration::from_millis(500));
 
-        unsafe {
-            let _ = DestroyWindow(hwnd1);
-            let _ = DestroyWindow(hwnd2);
-        }
         let events = stop_capture_bounded(capture, &rx);
+        drop(window_a);
+        drop(window_b);
         // The capture *count* is environment-dependent: synthesised Alt+Tab only
         // produces a foreground change if a real interactive task switcher acts
         // on it, which a headless/CI runner has not got — that flaked as
@@ -2897,7 +2988,8 @@ mod completeness {
         capture.start(tx).unwrap();
         thread::sleep(Duration::from_millis(200));
 
-        let (hwnd, _cx, _cy) = unsafe { create_target_window("Selection Gate Test") };
+        let window = ResponsiveWindow::new("Selection Gate Test");
+        let hwnd = window.hwnd();
         assert_took_foreground(hwnd);
         thread::sleep(Duration::from_millis(300));
 
@@ -2905,10 +2997,8 @@ mod completeness {
         unsafe { fire_selection(hwnd) };
         thread::sleep(Duration::from_millis(500));
 
-        unsafe {
-            let _ = DestroyWindow(hwnd);
-        }
         capture.stop().unwrap();
+        drop(window);
         let events: Vec<_> = rx.try_iter().collect();
 
         let selected = selects(&events);
@@ -2930,7 +3020,8 @@ mod completeness {
         capture.start(tx).unwrap();
         thread::sleep(Duration::from_millis(200));
 
-        let (hwnd, _cx, _cy) = unsafe { create_target_window("Selection Gate Test 2") };
+        let window = ResponsiveWindow::new("Selection Gate Test 2");
+        let hwnd = window.hwnd();
         assert_took_foreground(hwnd);
         thread::sleep(Duration::from_millis(300));
 
@@ -2942,16 +3033,48 @@ mod completeness {
         unsafe { fire_selection(hwnd) };
         thread::sleep(Duration::from_millis(500));
 
-        unsafe {
-            let _ = DestroyWindow(hwnd);
-        }
         capture.stop().unwrap();
+        drop(window);
         let events: Vec<_> = rx.try_iter().collect();
 
         assert!(
             !selects(&events).is_empty(),
             "an input-correlated selection event must be captured as a select action"
         );
+    }
+
+    /// Regression: #1010 — the select of a selection made by a key was
+    /// written, or lost, by what lay behind the test's window: the window was
+    /// owned by the test's own thread, which answered nothing for it, so the
+    /// worker waited on it until the test destroyed it and then described
+    /// whatever held the focus next.
+    /// https://github.com/Arsarneq/docent/issues/1010
+    #[test]
+    #[serial]
+    fn regression_1010_a_key_made_selection_names_the_window_it_was_made_in() {
+        const TITLE: &str = "Selection In Its Window";
+        let (tx, rx) = mpsc::channel::<ActionEvent>();
+        let mut capture = WindowsCapture::new();
+        capture.set_excluded_pid(None);
+        capture.start(tx).unwrap();
+        thread::sleep(Duration::from_millis(200));
+
+        let window = ResponsiveWindow::new(TITLE);
+        let hwnd = window.hwnd();
+        assert_took_foreground(hwnd);
+        thread::sleep(Duration::from_millis(300));
+
+        let mut enigo = Enigo::new(&Settings::default()).unwrap();
+        enigo.key(enigo::Key::PageDown, Direction::Click).unwrap();
+        thread::sleep(Duration::from_millis(100));
+        unsafe { fire_selection(hwnd) };
+        thread::sleep(Duration::from_millis(500));
+
+        capture.stop().unwrap();
+        drop(window);
+        let events: Vec<_> = rx.try_iter().collect();
+
+        assert_select_names_window(&events, TITLE);
     }
 
     /// A selection firing in a DIFFERENT root window than the one that
@@ -2970,11 +3093,13 @@ mod completeness {
         capture.start(tx).unwrap();
         thread::sleep(Duration::from_millis(200));
 
-        let (hwnd_a, _cx, _cy) = unsafe { create_target_window("Selection Root A") };
+        let window_a = ResponsiveWindow::new("Selection Root A");
+        let hwnd_a = window_a.hwnd();
         assert_took_foreground(hwnd_a);
         // A second top-level window in the same process that never receives
-        // input (WS_EX_NOACTIVATE: created without stealing focus).
-        let hwnd_b = unsafe {
+        // input (WS_EX_NOACTIVATE: created without stealing focus), on the
+        // first one's thread, which answers for it too.
+        let hwnd_b = window_a.on_thread(|| unsafe {
             crate::expect_hwnd(
                 CreateWindowExW(
                     WS_EX_NOACTIVATE as u32,
@@ -2992,7 +3117,9 @@ mod completeness {
                 ),
                 "Failed to create second window",
             )
-        };
+            .0 as isize
+        });
+        let hwnd_b = HWND(hwnd_b as *mut _);
         thread::sleep(Duration::from_millis(300));
 
         // Keyboard input lands in window A; a selection then fires in root B
@@ -3004,11 +3131,9 @@ mod completeness {
         unsafe { fire_selection(hwnd_a) };
         thread::sleep(Duration::from_millis(500));
 
-        unsafe {
-            let _ = DestroyWindow(hwnd_b);
-            let _ = DestroyWindow(hwnd_a);
-        }
         capture.stop().unwrap();
+        // The second window goes with its thread.
+        drop(window_a);
         let events: Vec<_> = rx.try_iter().collect();
 
         // Both fires are deterministic synthetic events, so the count is
@@ -3032,7 +3157,9 @@ mod completeness {
         capture.start(tx).unwrap();
         thread::sleep(Duration::from_millis(200));
 
-        let (hwnd, cx, cy) = unsafe { create_target_window("Selection Wheel Test") };
+        let window = ResponsiveWindow::new("Selection Wheel Test");
+        let hwnd = window.hwnd();
+        let (cx, cy) = window.center();
         assert_took_foreground(hwnd);
         thread::sleep(Duration::from_millis(300));
 
@@ -3044,10 +3171,8 @@ mod completeness {
         unsafe { fire_selection(hwnd) };
         thread::sleep(Duration::from_millis(500));
 
-        unsafe {
-            let _ = DestroyWindow(hwnd);
-        }
         capture.stop().unwrap();
+        drop(window);
         let events: Vec<_> = rx.try_iter().collect();
 
         assert!(
@@ -4917,6 +5042,195 @@ mod generic_modifier_codes {
              hook as a key-down by one of its key's codes, is written as no `key`, and the E \
              pressed while it is held is one `key` stating it in `modifiers`:\n{report}"
         );
+    }
+}
+
+/// TEMPORARY red proof for docent#1010; removed before merge. The same
+/// assertions against windows owned by the test's own thread, as before.
+#[cfg(target_os = "windows")]
+mod zy_red_proof {
+    use super::*;
+    use docent_desktop_lib::capture::win32_bindings::{
+        CreateWindowExW, DestroyWindow, GetWindowRect, SetForegroundWindow, WS_OVERLAPPEDWINDOW,
+        WS_VISIBLE,
+    };
+    use docent_desktop_lib::capture::win32_bindings::{HWND, RECT};
+    use std::ptr;
+    use windows_core::w;
+
+    unsafe fn create_target_window(title: &str) -> (HWND, i32, i32) {
+        let title_wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
+        let hwnd = crate::expect_hwnd(
+            CreateWindowExW(
+                docent_desktop_lib::capture::win32_bindings::WS_EX_TOPMOST as u32,
+                w!("STATIC"),
+                windows_core::PCWSTR(title_wide.as_ptr()),
+                (WS_OVERLAPPEDWINDOW | WS_VISIBLE) as u32 | SS_NOTIFY_STYLE,
+                200,
+                200,
+                600,
+                400,
+                None,
+                None,
+                None,
+                Some(ptr::null()),
+            ),
+            "Failed to create target window",
+        );
+        let _ = SetForegroundWindow(hwnd);
+        thread::sleep(Duration::from_millis(100));
+        let mut rect = RECT::default();
+        GetWindowRect(hwnd, &mut rect).unwrap();
+        (
+            (hwnd),
+            (rect.left + rect.right) / 2,
+            (rect.top + rect.bottom) / 2,
+        )
+    }
+
+    unsafe fn set_focus(hwnd: HWND) {
+        windows_core::link!("user32.dll" "system" fn SetFocus(hwnd : HWND) -> HWND);
+        let _ = SetFocus(hwnd);
+    }
+
+    unsafe fn create_edit(parent: HWND, y: i32) -> HWND {
+        use docent_desktop_lib::capture::win32_bindings::{WS_BORDER, WS_CHILD};
+        crate::expect_hwnd(
+            CreateWindowExW(
+                0,
+                w!("EDIT"),
+                w!(""),
+                (WS_CHILD | WS_VISIBLE | WS_BORDER) as u32,
+                10,
+                y,
+                200,
+                30,
+                Some(parent),
+                None,
+                None,
+                Some(ptr::null()),
+            ),
+            "Failed to create edit control",
+        )
+    }
+
+    unsafe fn fire_selection(hwnd: HWND) {
+        use docent_desktop_lib::capture::win32_bindings::NotifyWinEvent;
+        use docent_desktop_lib::capture::win32_bindings::{
+            CHILDID_SELF, EVENT_OBJECT_SELECTION, OBJID_CLIENT,
+        };
+        NotifyWinEvent(
+            EVENT_OBJECT_SELECTION as u32,
+            hwnd,
+            OBJID_CLIENT,
+            CHILDID_SELF,
+        );
+    }
+
+    fn assert_took_foreground(hwnd: HWND) {
+        use docent_desktop_lib::capture::win32_bindings::{AttachThreadInput, GetCurrentThreadId};
+        use docent_desktop_lib::capture::win32_bindings::{
+            BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId,
+        };
+        unsafe {
+            let our_thread = GetCurrentThreadId();
+            let fg = GetForegroundWindow();
+            let fg_thread = GetWindowThreadProcessId(fg, None);
+            let attached = fg_thread != 0 && fg_thread != our_thread;
+            if attached {
+                let _ = AttachThreadInput(our_thread, fg_thread, true);
+            }
+            let _ = BringWindowToTop(hwnd);
+            let _ = SetForegroundWindow(hwnd);
+            if attached {
+                let _ = AttachThreadInput(our_thread, fg_thread, false);
+            }
+        }
+        let start = std::time::Instant::now();
+        while unsafe { GetForegroundWindow() } != hwnd {
+            assert!(
+                start.elapsed() < Duration::from_millis(2000),
+                "SETUP FAILURE"
+            );
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    #[test]
+    #[serial]
+    fn a_selection_before_the_fix() {
+        const TITLE: &str = "Selection In Its Window";
+        let (tx, rx) = mpsc::channel::<ActionEvent>();
+        let mut capture = WindowsCapture::new();
+        capture.set_excluded_pid(None);
+        capture.start(tx).unwrap();
+        thread::sleep(Duration::from_millis(200));
+
+        let (hwnd, _cx, _cy) = unsafe { create_target_window(TITLE) };
+        assert_took_foreground(hwnd);
+        thread::sleep(Duration::from_millis(300));
+
+        let mut enigo = Enigo::new(&Settings::default()).unwrap();
+        enigo.key(enigo::Key::PageDown, Direction::Click).unwrap();
+        thread::sleep(Duration::from_millis(100));
+        unsafe { fire_selection(hwnd) };
+        thread::sleep(Duration::from_millis(500));
+
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+        capture.stop().unwrap();
+        let events: Vec<_> = rx.try_iter().collect();
+
+        assert_select_names_window(&events, TITLE);
+    }
+
+    #[test]
+    #[serial]
+    fn b_tab_presses_before_the_fix() {
+        let (tx, rx) = mpsc::channel::<ActionEvent>();
+        let mut capture = WindowsCapture::new();
+        capture.set_excluded_pid(None);
+        capture.start(tx).expect("Failed to start capture");
+        thread::sleep(Duration::from_millis(200));
+
+        let (parent, _, _) = unsafe { create_target_window("Tab Focus Test") };
+        let first = unsafe { create_edit(parent, 10) };
+        let second = unsafe { create_edit(parent, 50) };
+        thread::sleep(Duration::from_millis(200));
+
+        let mut enigo = Enigo::new(&Settings::default()).unwrap();
+        let mut rect = RECT::default();
+        unsafe {
+            GetWindowRect(first, &mut rect).unwrap();
+        }
+        enigo
+            .move_mouse(
+                (rect.left + rect.right) / 2,
+                (rect.top + rect.bottom) / 2,
+                Coordinate::Abs,
+            )
+            .unwrap();
+        enigo.button(enigo::Button::Left, Direction::Click).unwrap();
+        thread::sleep(Duration::from_millis(300));
+
+        // Tab, and the focus moves to the next field right behind it, then
+        // back to the first behind a second Tab.
+        for target in [second, first] {
+            enigo.key(enigo::Key::Tab, Direction::Click).unwrap();
+            unsafe { set_focus(target) };
+            thread::sleep(Duration::from_millis(400));
+        }
+
+        unsafe {
+            let _ = DestroyWindow(first);
+            let _ = DestroyWindow(second);
+            let _ = DestroyWindow(parent);
+        }
+        capture.stop().unwrap();
+        let events: Vec<_> = rx.try_iter().collect();
+
+        assert_tab_keys_name_their_fields(&events);
     }
 }
 
