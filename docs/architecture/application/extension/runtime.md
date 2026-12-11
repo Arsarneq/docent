@@ -321,10 +321,10 @@ A successful response to a message in the worker's data-event set (`STEP_COMMIT`
 `{ ok: true, … }` on success (result data rides beside `ok`) or
 `{ ok: false, error }` on failure. Failures MUST be returned in-band — the
 dispatcher never throws through the message port — and a message type outside
-the enumerations above is answered `{ ok: false, error }`. The other three
+the enumerations above is answered `{ ok: false, error }`. The other four
 capture-path messages answer as their [table rows](#capture-path) state:
-`GET_TAB_ID` with the bare `{ tabId }` shape, `FRAME_READY` and
-`POINTER_PRESSED` with no response at all. `APPEND_ACTION` acknowledges a trust-gate drop with `{ ok: true }`:
+`GET_TAB_ID` with the bare `{ tabId }` shape, `FRAME_READY`,
+`POINTER_PRESSED` and `HELD_KEY` with no response at all. `APPEND_ACTION` acknowledges a trust-gate drop with `{ ok: true }`:
 the acknowledgment confirms delivery, not acceptance
 (the drop itself is stated at
 [ECP-3](capture-principles.md#frame-trust-and-readiness)). `{ ok: false }`
