@@ -6,16 +6,15 @@
 //! marker, so there's no filename list to maintain in the workflow.
 //!
 //! NOT a CI coverage gap: the behaviours this relies on — `context_close`
-//! suppression on list-view refresh, select-after-click suppression, and
-//! focus-noise filtering — are pinned deterministically on CI by the
-//! `deduplication::*` tests in `capture_integration.rs`. This local-only test is
+//! suppression on list-view refresh, select-after-click suppression, and no
+//! `focus` written (`focus_suppressed_after_click`) — are pinned
+//! deterministically on CI by the tests of `capture_integration.rs`. This local-only test is
 //! the real-file-dialog integration exercise of that already-covered logic.
 //!
 //! Verifies that opening a file dialog and *actually navigating the folder
 //! tree* (clicking the C: drive in the navigation pane, then opening the
 //! "Program Files" folder in the file list) does NOT produce spurious events
-//! (context_close from the list-view refresh, duplicate selects, redundant
-//! focus noise).
+//! (context_close from the list-view refresh, duplicate selects, a `focus`).
 //!
 //! This retires desktop manual test #5 (File Dialog Navigation).
 //!
