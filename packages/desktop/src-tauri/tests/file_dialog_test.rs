@@ -439,14 +439,14 @@ mod file_dialog_navigation {
             click_events.len()
         );
 
-        // 3. Focus noise stays bounded. File dialogs shuffle focus across many
-        //    internal controls during navigation; the capture layer should
-        //    report some legitimate focus changes but not one per control.
+        // 3. No focus is written. File dialogs move the focus across many
+        //    internal controls during navigation, each the effect of a click
+        //    (DCP-13).
         let focus_events = focuses(&events);
         assert!(
-            focus_events.len() < 12,
-            "Got {} focus events from a two-step folder navigation — \
-             focus noise is not being filtered. Expected < 12.",
+            focus_events.is_empty(),
+            "Got {} focus actions from a two-step folder navigation; \
+             a focus change writes nothing.",
             focus_events.len()
         );
     }

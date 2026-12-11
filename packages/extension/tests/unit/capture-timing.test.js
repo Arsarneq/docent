@@ -18,8 +18,6 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   SELECT_SYNTHETIC_CLICK_WINDOW,
-  TAB_FOCUS_CORRELATION_WINDOW,
-  CLICK_FOCUS_DEDUP_WINDOW,
   TAB_CREATED_USER_ACTION_WINDOW,
   TAB_CLOSED_USER_ACTION_WINDOW,
   TAB_CREATED_SWITCH_SUPPRESSION,
@@ -32,8 +30,6 @@ import {
 describe('capture-timing constants — validity', () => {
   const allConstants = {
     SELECT_SYNTHETIC_CLICK_WINDOW,
-    TAB_FOCUS_CORRELATION_WINDOW,
-    CLICK_FOCUS_DEDUP_WINDOW,
     TAB_CREATED_USER_ACTION_WINDOW,
     TAB_CLOSED_USER_ACTION_WINDOW,
     TAB_CREATED_SWITCH_SUPPRESSION,
@@ -61,10 +57,6 @@ describe('capture-timing constants — validity', () => {
 describe('capture-timing constants — relative ordering', () => {
   it('an ask about held keys ends with time left in the bound of an end of typing', () => {
     assert.ok(HELD_KEYS_ASK_BOUND * 2 <= END_TYPING_BOUND);
-  });
-
-  it('the synthetic click window is shorter than focus correlation', () => {
-    assert.ok(SELECT_SYNTHETIC_CLICK_WINDOW <= TAB_FOCUS_CORRELATION_WINDOW);
   });
 
   it('switch suppression windows are shorter than user action windows', () => {
