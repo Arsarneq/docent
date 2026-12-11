@@ -1043,7 +1043,10 @@ pub fn editability(
 /// - `is_password`: whether the element is a masked/password field.
 /// - `value`: the element's text value.
 /// - `chain`: the accessibility tree path's nodes leading to this element.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+///
+/// Its debug form shows whether the element holds a value, never the value:
+/// a password field's value is read into it.
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct NativeElementProperties {
     /// Human-readable control-type tag (e.g. `"Button"`, `"Edit"`).
     /// The platform maps its native role/control-type system to this string.
@@ -1106,6 +1109,65 @@ pub struct NativeElementProperties {
     /// Match statistics measured by the platform layer (absent per candidate
     /// when not measured).
     pub measurements: LocatorMeasurements,
+}
+
+impl std::fmt::Debug for NativeElementProperties {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Every field named, so that a field added to the struct is added here.
+        let Self {
+            tag,
+            automation_id,
+            name,
+            localized_control_type,
+            is_password,
+            is_text_field,
+            value,
+            value_read_only,
+            chain,
+            held_regions,
+            texts_beside,
+            class_name,
+            framework_id,
+            language,
+            labeled_by,
+            label,
+            position_in_set,
+            size_of_set,
+            level,
+            window_root_offset,
+            measurements,
+        } = self;
+        /// A value shown as held, its text withheld.
+        struct Withheld;
+        impl std::fmt::Debug for Withheld {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("<withheld>")
+            }
+        }
+        f.debug_struct("NativeElementProperties")
+            .field("tag", tag)
+            .field("automation_id", automation_id)
+            .field("name", name)
+            .field("localized_control_type", localized_control_type)
+            .field("is_password", is_password)
+            .field("is_text_field", is_text_field)
+            .field("value", &value.as_ref().map(|_| Withheld))
+            .field("value_read_only", value_read_only)
+            .field("chain", chain)
+            .field("held_regions", held_regions)
+            .field("texts_beside", texts_beside)
+            .field("class_name", class_name)
+            .field("framework_id", framework_id)
+            .field("language", language)
+            .field("labeled_by", labeled_by)
+            .field("label", label)
+            .field("position_in_set", position_in_set)
+            .field("size_of_set", size_of_set)
+            .field("level", level)
+            .field("window_root_offset", window_root_offset)
+            .field("measurements", measurements)
+            .finish()
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1750,6 +1812,24 @@ pub fn chosen_file_on_disk(
 
 #[cfg(test)]
 mod tests {
+
+    /// The debug form of an element's properties shows whether it holds a
+    /// value, never the value: a password field's value is read into them.
+    #[test]
+    fn the_debug_form_of_an_elements_properties_shows_no_value() {
+        let properties = NativeElementProperties {
+            tag: "Edit".to_string(),
+            is_password: true,
+            value: Some("hunter2-secret".to_string()),
+            ..Default::default()
+        };
+        let shown = format!("{properties:?}");
+        assert!(!shown.contains("hunter2"), "the value is shown: {shown}");
+        assert!(shown.contains("value: Some(<withheld>)"), "{shown}");
+        assert!(shown.contains("is_password: true"), "{shown}");
+        let empty = NativeElementProperties::default();
+        assert!(format!("{empty:?}").contains("value: None"));
+    }
     use super::*;
 
     /// The desktop's own window is never searched for editable regions; an
