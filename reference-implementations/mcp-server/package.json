@@ -1,7 +1,7 @@
 {
   "name": "docent-reference-mcp-server",
   "version": "1.0.0",
-  "license": "GPL-3.0-or-later",
+  "license": "GPL-3.0-only",
   "private": true,
   "description": "Reference implementation of a local process that offers the Docent local control channel's commands as MCP tools over stdio, with its test suite. Repository/testing artifact only, never part of a product release.",
   "type": "module",

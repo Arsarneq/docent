@@ -1,7 +1,7 @@
 {
   "name": "docent-reference-control-client",
   "version": "1.0.0",
-  "license": "GPL-3.0-or-later",
+  "license": "GPL-3.0-only",
   "private": true,
   "description": "Reference implementation of the local process side of the Docent local control channel, as a module with its test suite. Repository/testing artifact only, never part of a product release.",
   "type": "module",

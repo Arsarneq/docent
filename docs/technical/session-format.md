@@ -6,6 +6,10 @@ the authoritative source of truth for the format. This document is the
 companion prose that orients a reader in both schemas, with annotated
 examples.
 
+This document and the JSON Schemas are licensed under the Apache License 2.0
+(`Apache-2.0`), so a reader or validator of the format can be built from them
+without taking on the GPL that covers Docent's code ([README §Licence](../../README.md#licence)).
+
 Where to look:
 
 | You want to                                        | Read                                                                                                                                                                    |
