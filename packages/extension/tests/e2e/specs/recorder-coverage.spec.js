@@ -32,6 +32,7 @@ import {
   waitForActionsToSettle,
   setTestContent,
 } from '../helpers/extension-fixture.js';
+import { pressAndAwaitScrollEnd, lastScrollAt } from '../helpers/scroll-settle.js';
 import { focusBrowser, press as pressKey } from '../helpers/x11-input.js';
 import {
   expectNoFrameReady,
@@ -414,6 +415,102 @@ test.describe("A key in the browser's own interface that moves the focus", () =>
     const actions = await getPendingActions(serviceWorker);
     expect(actions.map((a) => [a.type, a.key, a.element?.selector])).toEqual([
       ['key', 'Tab', '#a'],
+    ]);
+  });
+});
+
+// ─── Deferred actions in the person's order ───────────────────────────────────
+// A scroll is written once it settles. The array order is the person's order
+// (replay-sufficiency.md, Field Taxonomy), so it is not written behind an
+// action the person made after it. The scrolls are made with PageDown on the
+// body: a key's scroll is real input wherever the wheel is not delivered.
+
+test.describe('Deferred actions in the person order', () => {
+  const PAGE_HTML = /* html */ `<!DOCTYPE html>
+<html><body>
+  <button id="btn" style="position:fixed;top:0;left:0">Button</button>
+  <div style="height:6000px"></div>
+</body></html>`;
+
+  /** The recorded actions as [type, key] pairs, in order. */
+  const written = (actions) => actions.map((a) => [a.type, a.key]);
+
+  test.beforeEach(async ({ testPage, serviceWorker }) => {
+    await setTestContent(testPage, PAGE_HTML);
+    await testPage.waitForTimeout(200);
+    await clearPendingActions(serviceWorker);
+  });
+
+  test('a_scroll_still_settling_is_written_ahead_of_the_click_after_it', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await pressAndAwaitScrollEnd(testPage, 'PageDown');
+    await testPage.click('#btn');
+    await waitForActionsToSettle(serviceWorker, testPage, 700);
+
+    const actions = await getPendingActions(serviceWorker);
+    expect(written(actions)).toEqual([
+      ['key', 'PageDown'],
+      ['scroll', undefined],
+      ['click', undefined],
+    ]);
+    // Its time is no later than that of the click it is written ahead of.
+    expect(actions[1].timestamp).toBeLessThanOrEqual(actions[2].timestamp);
+    // The click came while the scroll was still settling, so the case held
+    // what it is about.
+    expect(
+      actions[2].timestamp - (await lastScrollAt(testPage)),
+      'precondition: the click came within the 300 ms the scroll settles in',
+    ).toBeLessThan(300);
+  });
+
+  test('a_scroll_still_settling_is_written_ahead_of_the_key_after_it', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await pressAndAwaitScrollEnd(testPage, 'PageDown');
+    await testPage.keyboard.press('Escape');
+    await waitForActionsToSettle(serviceWorker, testPage, 700);
+
+    const actions = await getPendingActions(serviceWorker);
+    expect(written(actions)).toEqual([
+      ['key', 'PageDown'],
+      ['scroll', undefined],
+      ['key', 'Escape'],
+    ]);
+    expect(
+      actions[2].timestamp - (await lastScrollAt(testPage)),
+      'precondition: the key came within the 300 ms the scroll settles in',
+    ).toBeLessThan(300);
+  });
+
+  // A stop made by the recording flag alone (no end of typing asked for) is
+  // the pause of the panel with no worker in between: what was still settling
+  // is no part of the next recording, and nothing is written while it is off.
+  test('a_scroll_still_settling_when_the_recording_turns_off_is_not_written_after_it', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    const setRecording = (value) =>
+      serviceWorker.evaluate((recording) => chrome.storage.local.set({ recording }), value);
+    await pressAndAwaitScrollEnd(testPage, 'PageDown');
+    await setRecording(false);
+    expect(
+      written(await getPendingActions(serviceWorker)),
+      'precondition: the recording turned off while the scroll was still settling',
+    ).toEqual([['key', 'PageDown']]);
+    await testPage.waitForTimeout(60);
+    await setRecording(true);
+    // Longer than the 300 ms a scroll takes to settle (SCROLL_DEBOUNCE): a
+    // scroll still waiting would have been written by now.
+    await testPage.waitForTimeout(600);
+    await testPage.click('#btn');
+    await waitForActionsToSettle(serviceWorker, testPage);
+
+    expect(written(await getPendingActions(serviceWorker))).toEqual([
+      ['key', 'PageDown'],
+      ['click', undefined],
     ]);
   });
 });
