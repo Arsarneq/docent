@@ -2414,8 +2414,9 @@ fn name_behind_waiting_accent<B: AccessibilityBackend>(
 pub const SYSTEM_MAY_TAKE: u8 = 0x10;
 
 /// Whether a virtual-key code is a Shift, Control or Alt key's, generic or
-/// left or right: a key that gives nothing on any layout.
-const fn is_shift_ctrl_or_alt(key_code: u32) -> bool {
+/// left or right: a key that gives nothing on any layout. Called on the
+/// keyboard hook too: no allocation, no lock.
+pub(crate) const fn is_shift_ctrl_or_alt(key_code: u32) -> bool {
     matches!(key_code, 0x10..=0x12 | 0xA0..=0xA5)
 }
 
@@ -3831,23 +3832,31 @@ fn value_change_control(raw: &RawEvent) -> i64 {
 /// stays on the control. The control is described again when what it is
 /// changed, or, at a new count of the person's, when the title of its window
 /// did (the description names the window).
+///
+/// Each call to the backend is noted in `timing` as a step of its own, for
+/// the capture timings.
 fn settle_key_on_its_control<B: AccessibilityBackend>(
     raw: &RawEvent,
     backend: &B,
     controls: &mut HashMap<i64, KnownControl>,
+    timing: &mut Timing,
 ) -> Option<ElementDescription> {
     let control = key_control(raw);
     if control == 0 || raw.focus_epoch == 0 {
         return None;
     }
     let person = raw.focus_epoch >> 32;
-    let epoch_now = backend.focus_epoch();
+    let epoch_now = timing.timed(Step::SettleFocusCount, || backend.focus_epoch());
     let confirmed_under = controls.get(&control).map(|k| k.epoch);
     let same_person = confirmed_under.is_some_and(|epoch| epoch >> 32 == person);
     if same_person {
-        let present_speaks =
-            epoch_now == raw.focus_epoch && backend.is_foreground_window(raw.window_handle);
-        if present_speaks && backend.focused_control() != control {
+        let present_speaks = epoch_now == raw.focus_epoch
+            && timing.timed(Step::SettleForeground, || {
+                backend.is_foreground_window(raw.window_handle)
+            });
+        if present_speaks
+            && timing.timed(Step::SettleFocusedControl, || backend.focused_control()) != control
+        {
             return None;
         }
         // Nothing the person did, and no focus change that named a part of
@@ -3859,7 +3868,9 @@ fn settle_key_on_its_control<B: AccessibilityBackend>(
                 return known.element.clone();
             }
         }
-    } else if person_moved_focus_between(raw, epoch_now) || backend.focused_control() != control {
+    } else if person_moved_focus_between(raw, epoch_now)
+        || timing.timed(Step::SettleFocusedControl, || backend.focused_control()) != control
+    {
         return None;
     }
     // The person did something since the control was last looked at (ticked
@@ -3872,7 +3883,7 @@ fn settle_key_on_its_control<B: AccessibilityBackend>(
     let title = if same_person {
         None
     } else {
-        Some(backend.window_title(raw.window_handle))
+        Some(timing.timed(Step::SettleTitle, || backend.window_title(raw.window_handle)))
     };
     if let Some(known) = controls
         .get_mut(&control)
@@ -3884,7 +3895,7 @@ fn settle_key_on_its_control<B: AccessibilityBackend>(
             },
             None => ControlNature::Shared,
         };
-        match backend.control_nature(control) {
+        match timing.timed(Step::SettleNature, || backend.control_nature(control)) {
             // The control closed before it could be looked at again. Under a
             // new count of the person's nothing is known of it. Under the
             // count it was last looked at under, the person did nothing in
@@ -3907,18 +3918,18 @@ fn settle_key_on_its_control<B: AccessibilityBackend>(
             _ => {}
         }
     }
-    let title = title.unwrap_or_else(|| backend.window_title(raw.window_handle));
-    describe_and_note_control(
-        backend,
-        controls,
-        control,
-        KnownControl {
-            element: None,
-            epoch: raw.focus_epoch,
-            part_focus: key_part_focus(raw),
-            title,
-        },
-    )
+    let title = title.unwrap_or_else(|| {
+        timing.timed(Step::SettleTitle, || backend.window_title(raw.window_handle))
+    });
+    let known = KnownControl {
+        element: None,
+        epoch: raw.focus_epoch,
+        part_focus: key_part_focus(raw),
+        title,
+    };
+    timing.timed(Step::SettleDescribe, || {
+        describe_and_note_control(backend, controls, control, known)
+    })
 }
 
 /// Describe the control with window handle `control` and note it as `known`
@@ -5670,7 +5681,8 @@ fn handle_keyboard<B: AccessibilityBackend>(
     // the focus when it was pressed, and where that settles the element no
     // focused-element query is made at all.
     let started = state.timing.mark();
-    let on_control = settle_key_on_its_control(raw, backend, &mut state.controls);
+    let on_control =
+        settle_key_on_its_control(raw, backend, &mut state.controls, &mut state.timing);
     state.timing.took(Step::Settle, started);
     let control = if on_control.is_some() {
         key_control(raw)
