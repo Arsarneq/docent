@@ -11,7 +11,7 @@
 [![Node.js](https://img.shields.io/badge/Node.js-24%2B-339933?logo=nodedotjs&logoColor=white)](https://nodejs.org/)
 [![Built with Tauri](https://img.shields.io/badge/Built%20with-Tauri-FFC131?logo=tauri&logoColor=white)](https://tauri.app/)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](.github/CONTRIBUTING.md)
-[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
+[![License: GPL-3.0-only](https://img.shields.io/badge/License-GPL--3.0--only-blue.svg)](LICENSE)
 [![Platform: Windows](https://img.shields.io/badge/Desktop-Windows-0078D4?logo=windows&logoColor=white)](packages/desktop)
 
 <h1>Docent</h1>
@@ -135,7 +135,11 @@ Project references:
 
 ## Licence
 
-[GNU General Public License v3.0](LICENSE)
+Docent's code is under the [GNU General Public License v3.0 only](LICENSES/GPL-3.0-only.txt) (`GPL-3.0-only`).
 
 Free to use privately or within your organisation without obligation.
-Modified versions distributed publicly must be released under GPL-3.0.
+Modified versions of the code distributed publicly must be released under GPL-3.0-only.
+
+The session format, its specification ([docs/technical/session-format.md](docs/technical/session-format.md)) and its JSON Schemas ([schemas/](schemas/)), is under the [Apache License 2.0](LICENSES/Apache-2.0.txt) (`Apache-2.0`), so a reader or validator of the format can use the schemas without taking on the GPL.
+
+[REUSE.toml](REUSE.toml) states which licence applies to which file, in the [REUSE](https://reuse.software) format, and CI checks it.

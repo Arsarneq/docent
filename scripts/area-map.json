@@ -278,6 +278,14 @@
       "reason": "License text — not project documentation and owned by no area."
     },
     {
+      "path": "LICENSES/**",
+      "reason": "License texts named in REUSE.toml — not project documentation and owned by no area."
+    },
+    {
+      "path": "REUSE.toml",
+      "reason": "Which license applies to which file — licensing data, owned by no area; the reuse CI job holds it."
+    },
+    {
       "path": ".github/CLA.md",
       "reason": "Contributor license agreement — project governance, not area documentation."
     },

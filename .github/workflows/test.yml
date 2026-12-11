@@ -1934,6 +1934,28 @@ jobs:
           done
           docker run --rm -v "$PWD:/repo" --workdir /repo "$img" -color
 
+  # Checks the licensing data (https://reuse.software): REUSE.toml gives every
+  # tracked file its license (Docent's code GPL-3.0-only, the session format's
+  # spec and schemas Apache-2.0), and this fails on a license named without its
+  # text in LICENSES/, an unused text, or an invalid REUSE.toml. The fsfe/reuse
+  # image is pinned by digest, pre-pulled with retries as in actionlint.
+  reuse:
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: reuse lint
+        run: |
+          img=fsfe/reuse:6.3.0@sha256:2748d04c2adeb747c9a44831bc99a9cbfd7bf7ff6fc371a4b63204944e3e47b6
+          for i in 1 2 3; do
+            docker pull "$img" && break
+            if [ "$i" = 3 ]; then echo "::error::docker pull failed after 3 attempts"; exit 1; fi
+            echo "docker pull failed (attempt $i), retrying in 5s"; sleep 5
+          done
+          docker run --rm -v "$PWD:/data" "$img" lint
+
   ci-gate:
     timeout-minutes: 10
     runs-on: ubuntu-latest
@@ -1956,10 +1978,11 @@ jobs:
       - coverage-upload
       - zizmor
       - actionlint
+      - reuse
     steps:
       - name: Check job results
         run: |
-          results=("${{ needs.changes.result }}" "${{ needs.lint.result }}" "${{ needs.dependency-audit.result }}" "${{ needs.unit-tests.result }}" "${{ needs.extension-e2e-tests.result }}" "${{ needs.desktop-rust-tests.result }}" "${{ needs.desktop-corpus-diff.result }}" "${{ needs.desktop-vectors-produce.result }}" "${{ needs.desktop-vectors-diff.result }}" "${{ needs.desktop-cross-compile.result }}" "${{ needs.desktop-integration-tests.result }}" "${{ needs.reference-server-tests.result }}" "${{ needs.control-client-tests.result }}" "${{ needs.mcp-server-tests.result }}" "${{ needs.coverage-upload.result }}" "${{ needs.zizmor.result }}" "${{ needs.actionlint.result }}")
+          results=("${{ needs.changes.result }}" "${{ needs.lint.result }}" "${{ needs.dependency-audit.result }}" "${{ needs.unit-tests.result }}" "${{ needs.extension-e2e-tests.result }}" "${{ needs.desktop-rust-tests.result }}" "${{ needs.desktop-corpus-diff.result }}" "${{ needs.desktop-vectors-produce.result }}" "${{ needs.desktop-vectors-diff.result }}" "${{ needs.desktop-cross-compile.result }}" "${{ needs.desktop-integration-tests.result }}" "${{ needs.reference-server-tests.result }}" "${{ needs.control-client-tests.result }}" "${{ needs.mcp-server-tests.result }}" "${{ needs.coverage-upload.result }}" "${{ needs.zizmor.result }}" "${{ needs.actionlint.result }}" "${{ needs.reuse.result }}")
           for result in "${results[@]}"; do
             if [[ "$result" != "success" && "$result" != "skipped" ]]; then
               echo "Job failed with result: $result"

@@ -129,6 +129,16 @@ Both are jobs in `test.yml` ([CI gates § The workflow auditors](ci.md#the-workf
 
   On Git Bash on Windows, prefix the command with `MSYS_NO_PATHCONV=1` so that `/repo` is not path-mangled.
 
+### The licence check: reuse
+
+The `reuse` job in `test.yml` ([CI gates § Dependency and license audit](ci.md#dependency-and-license-audit)) checks the licensing data in [`REUSE.toml`](../../REUSE.toml) and `LICENSES/`. Run the same tool version from the repository root after changing either:
+
+```sh
+docker run --rm -v "$PWD:/data" fsfe/reuse:6.3.0 lint
+```
+
+Without Docker, `pipx run --spec reuse==6.3.0 reuse lint` runs the same version.
+
 ### The mutation runs
 
 The weekly jobs of [`mutation.yml`](../../.github/workflows/mutation.yml) ([CI gates § Weekly mutation run](ci.md#weekly-mutation-run)) run commands that exist locally. The three Stryker jobs are npm scripts. Each needs the same setup its CI job performs first:
@@ -194,6 +204,7 @@ The doc-closure gate ([CI gates § The lint and freshness gates](ci.md#the-lint-
 | `desktop-vectors-diff`      | ubuntu                               | ❌ no — consumes an artifact only the Windows `desktop-vectors-produce` job produces                |
 | `zizmor`                    | ubuntu                               | unneeded — the tool runs [directly](#the-workflow-auditors-zizmor-and-actionlint)                   |
 | `actionlint`                | ubuntu                               | unneeded — the job drives Docker itself (Docker-in-Docker under `act`); run the image directly      |
+| `reuse`                     | ubuntu                               | unneeded — the tool runs [directly](#the-licence-check-reuse)                                       |
 | `coverage-upload`           | ubuntu                               | ❌ external boundary — collects the test jobs' artifacts and uploads to Codecov (real token needed) |
 | `ci-gate`                   | ubuntu                               | nothing to run — it aggregates the other jobs' results; target individual jobs with `-j` instead    |
 

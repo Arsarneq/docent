@@ -1,6 +1,6 @@
 # Contributing to Docent
 
-Thank you for wanting to contribute. Docent is open source under GPL-3.0.
+Thank you for wanting to contribute. Docent is open source: its code under GPL-3.0-only and its session format (specification and schemas) under Apache-2.0 (README §Licence).
 
 ## Before You Start
 
@@ -385,5 +385,8 @@ it('regression_42_no_duplicate_select_after_click', () => {
 
 ## Licence
 
-By contributing you agree that your contributions will be licensed under GPL-3.0,
-consistent with the project licence. See [CLA.md](CLA.md) for full terms.
+By contributing you agree that each contribution is licensed under the licence
+[REUSE.toml](../REUSE.toml) gives the file it changes: GPL-3.0-only for code and
+other files, Apache-2.0 for the session format's specification and schemas. A new
+file takes the licence of the path it lands in, and a licence header inside a file
+does not change it; `reuse lint` in CI checks the licensing data. See [CLA.md](CLA.md) for full terms.
