@@ -12288,11 +12288,21 @@ fn a_value_reported_again_while_only_a_dead_key_waits_is_no_second_type() {
 /// placeholder, written out here as the oracle the block is held to.
 const TIMING_WORDS: &[&str] = &[
     "capture-timings",
+    "key-hook",
     "key",
     "value-change",
     "look-ahead",
+    "input-method-window",
+    "open-status",
+    "conversion-mode",
     "window",
     "settle",
+    "settle-focus-count",
+    "settle-foreground",
+    "settle-focused-control",
+    "settle-title",
+    "settle-nature",
+    "settle-describe",
     "describe",
     "name",
     "modifiers",
@@ -12331,7 +12341,7 @@ fn is_number_token(token: &str) -> bool {
 
 /// The words naming a subject, a step and a look's ending in a block of
 /// capture timings.
-const TIMING_SUBJECTS: &[&str] = &["key", "value-change", "look-ahead"];
+const TIMING_SUBJECTS: &[&str] = &["key-hook", "key", "value-change", "look-ahead"];
 const TIMING_SKIP_REASONS: &[&str] = &[
     "no-focus-count",
     "no-focused-control",
@@ -12978,6 +12988,92 @@ fn with_the_timing_switch_off_nothing_is_written_and_the_actions_are_the_same() 
         on_actions, off_actions,
         "the actions do not depend on the switch"
     );
+}
+
+/// The duration on the block's line for `step` of a key, in ms; `None`
+/// where none was measured.
+fn key_ms(block: &str, step: &str) -> Option<f64> {
+    let label = format!("capture-timings key {step} ");
+    block
+        .lines()
+        .find_map(|line| line.strip_prefix(label.as_str()))
+        .and_then(|value| value.parse().ok())
+}
+
+/// The lines for the calls inside the settling of a key that can wait.
+const SETTLE_PARTS: [&str; 6] = [
+    "settle-focus-count",
+    "settle-foreground",
+    "settle-focused-control",
+    "settle-title",
+    "settle-nature",
+    "settle-describe",
+];
+
+/// Each call inside the settling of a key that can wait on the system or on
+/// a program has a line of its own. The first key in a control reads the
+/// focus count, the focused control and the title of its window and
+/// describes the control; the next checks that its window is in front; the
+/// first key after the person did something else looks at what the control
+/// is.
+#[test]
+fn each_wait_of_a_keys_settling_has_a_line() {
+    let (backend, scene, _queries, _controls) =
+        MovingFocusBackend::with_controls(save_button_focused(), field_controls(""));
+    let block = block_of(backend, |harness| {
+        let t = now_ms();
+        harness.send_event(in_field(layout_key(1, t, 0x41)));
+        harness.send_event(in_field(layout_key(2, t + 1, 0x42)));
+        thread::sleep(Duration::from_millis(150));
+        scene.lock().unwrap().epoch = 1 + FOCUS_EPOCH_PERSON_STEP;
+        let mut key = in_field(layout_key(3, t + 2, 0x43));
+        key.focus_epoch = 1 + FOCUS_EPOCH_PERSON_STEP;
+        harness.send_event(key);
+    });
+    for step in SETTLE_PARTS {
+        assert!(key_ms(&block, step).is_some(), "{step} measured: {block:?}");
+    }
+}
+
+/// A key's `settle` line is the whole of its settling: with one key typed,
+/// the calls inside it take no longer together than it does, and it takes no
+/// longer than the key's whole handling.
+#[test]
+fn the_waits_of_a_keys_settling_are_inside_its_settle_line() {
+    let (backend, _scene, _queries, _controls) =
+        MovingFocusBackend::with_controls(save_button_focused(), field_controls(""));
+    let block = block_of(backend, |harness| {
+        harness.send_event(in_field(layout_key(1, now_ms(), 0x41)));
+    });
+    assert!(
+        key_ms(&block, "settle-describe").is_some(),
+        "the first key in a control describes it: {block:?}"
+    );
+    let parts: f64 = SETTLE_PARTS
+        .iter()
+        .filter_map(|step| key_ms(&block, step))
+        .sum();
+    let settle = key_ms(&block, "settle").expect("the settling is measured");
+    let total = key_ms(&block, "total").expect("the key is measured");
+    // Each line is cut to a tenth of a ms; the margin is for the sum of
+    // tenths as floating point.
+    assert!(parts <= settle + 0.05, "{parts} within {settle}: {block:?}");
+    assert!(settle <= total + 0.05, "{settle} within {total}: {block:?}");
+}
+
+/// A key the focus describes, its handle settling nothing, makes no call in
+/// its settling: the `settle` line is measured and no line of a call is.
+#[test]
+fn a_key_described_by_focus_measures_no_call_of_the_settling() {
+    let (backend, _scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let block = block_of(backend, |harness| {
+        harness.send_event(in_dialog(layout_key(1, now_ms(), 0x41)));
+    });
+    assert!(key_ms(&block, "settle").is_some(), "{block:?}");
+    for step in SETTLE_PARTS {
+        let label = format!("capture-timings key {step} -");
+        assert!(block.lines().any(|l| l == label), "{step}: {block:?}");
+    }
 }
 
 /// A look ahead at a control that is gone by the time it is described counts

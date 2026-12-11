@@ -444,4 +444,58 @@ mod tests {
             "{block}"
         );
     }
+
+    /// The block's lines, in their order, as a capture that measured nothing
+    /// writes them: the hook's read of the input method, then a key with a
+    /// line for the whole of its settling and one for each call inside it
+    /// that can wait, then a value change and the look ahead.
+    #[test]
+    fn the_block_has_a_line_for_each_wait_of_a_key() {
+        let block = Kept::default().block();
+        let lines: Vec<&str> = block.lines().collect();
+        assert_eq!(
+            lines,
+            [
+                "capture-timings key-hook input-method-window -",
+                "capture-timings key-hook open-status -",
+                "capture-timings key-hook conversion-mode -",
+                "capture-timings key-hook total -",
+                "capture-timings key window -",
+                "capture-timings key settle -",
+                "capture-timings key settle-focus-count -",
+                "capture-timings key settle-foreground -",
+                "capture-timings key settle-focused-control -",
+                "capture-timings key settle-title -",
+                "capture-timings key settle-nature -",
+                "capture-timings key settle-describe -",
+                "capture-timings key describe -",
+                "capture-timings key name -",
+                "capture-timings key modifiers -",
+                "capture-timings key held -",
+                "capture-timings key languages -",
+                "capture-timings key buffers -",
+                "capture-timings key total -",
+                "capture-timings value-change window -",
+                "capture-timings value-change value -",
+                "capture-timings value-change describe -",
+                "capture-timings value-change buffers -",
+                "capture-timings value-change total -",
+                "capture-timings look-ahead focus-count -",
+                "capture-timings look-ahead focused-control -",
+                "capture-timings look-ahead root -",
+                "capture-timings look-ahead process -",
+                "capture-timings look-ahead answer -",
+                "capture-timings look-ahead title -",
+                "capture-timings look-ahead describe -",
+                "capture-timings look-ahead total -",
+                "capture-timings look-ahead described 0",
+                "capture-timings look-ahead skipped no-focus-count 0",
+                "capture-timings look-ahead skipped no-focused-control 0",
+                "capture-timings look-ahead skipped known 0",
+                "capture-timings look-ahead skipped own-process 0",
+                "capture-timings look-ahead skipped no-answer 0",
+                "capture-timings look-ahead skipped gone 0",
+            ]
+        );
+    }
 }
