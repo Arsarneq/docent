@@ -106,6 +106,30 @@ describe('Schema validation: extension export', () => {
     assert.ok(valid, `Extension schema validation failed:\n${formatErrors(validateExtension)}`);
   });
 
+  // Regression: #998 — a paste the browser makes with no paste key is
+  // written as a `paste` action: its element and the common fields, no text.
+  // https://github.com/Arsarneq/docent/issues/998
+  it('regression_998_a_paste_action_validates_against_the_extension_schema', () => {
+    const paste = {
+      type: 'paste',
+      timestamp: Date.now(),
+      capture_mode: 'dom',
+      context_id: 12345,
+      frame_src: null,
+      element: {
+        tag: 'INPUT',
+        id: 'q',
+        name: null,
+        role: null,
+        type: 'text',
+        text: null,
+        selector: '#q',
+      },
+    };
+    const valid = validateExtension(buildExtensionExport([paste]));
+    assert.ok(valid, `Extension schema validation failed:\n${formatErrors(validateExtension)}`);
+  });
+
   it('navigate action validates against extension schema', () => {
     const data = buildExtensionExport([
       {

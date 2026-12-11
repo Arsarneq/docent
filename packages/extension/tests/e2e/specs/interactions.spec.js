@@ -945,3 +945,88 @@ test.describe('Return to Tab', () => {
     await otherPage.close();
   });
 });
+
+// Regression: #998 — the text a drop put in a field was written as the
+// field's `type` when the browser committed it, and so was the typing in that
+// field afterwards. The drag is the person's action and the text its effect
+// (core CP-21): the drop marks the field, which is written as its keys for the
+// rest of the recording (ECP-15).
+// https://github.com/Arsarneq/docent/issues/998
+test.describe('A field that took a drop', () => {
+  const PAGE_HTML = /* html */ `<!DOCTYPE html>
+  <html><body>
+    <div id="source" draggable="true" style="width:100px;height:40px;background:#ccc;">Drag</div>
+    <input id="field" type="text" style="width:300px;height:30px;">
+    <button id="btn">Button</button>
+  </body></html>`;
+
+  // The drag carries text, which the browser enters in the field it is
+  // dropped on.
+  test.beforeEach(async ({ testPage, serviceWorker }) => {
+    await setTestContent(testPage, PAGE_HTML);
+    await testPage.evaluate(() => {
+      document
+        .getElementById('source')
+        .addEventListener('dragstart', (e) => e.dataTransfer.setData('text/plain', 'dropped'));
+    });
+    await testPage.waitForTimeout(200);
+    await clearPendingActions(serviceWorker);
+  });
+
+  const written = async (serviceWorker, testPage) => {
+    await waitForActionsToSettle(serviceWorker, testPage);
+    return (await getPendingActions(serviceWorker)).map((a) => [a.type, a.key ?? a.value]);
+  };
+
+  test('regression_998_a_drop_of_text_into_a_field_writes_no_type', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await testPage.dragAndDrop('#source', '#field');
+    await testPage.click('#btn');
+    expect(await testPage.inputValue('#field')).toBe('dropped');
+    expect(await written(serviceWorker, testPage)).toEqual([
+      ['drag_start', undefined],
+      ['drop', undefined],
+      ['click', undefined],
+    ]);
+  });
+
+  test('regression_998_typing_after_a_drop_is_written_as_keys', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await testPage.dragAndDrop('#source', '#field');
+    await testPage.focus('#field');
+    await testPage.keyboard.press('End');
+    await testPage.keyboard.type('x');
+    await testPage.click('#btn');
+    expect(await testPage.inputValue('#field')).toBe('droppedx');
+    expect(await written(serviceWorker, testPage)).toEqual([
+      ['drag_start', undefined],
+      ['drop', undefined],
+      ['key', 'End'],
+      ['key', 'x'],
+      ['click', undefined],
+    ]);
+  });
+
+  test('regression_998_an_autofill_not_yet_written_is_written_ahead_of_a_drop', async ({
+    testPage,
+    serviceWorker,
+    context,
+  }) => {
+    await testPage.focus('#field');
+    const session = await context.newCDPSession(testPage);
+    await session.send('Input.insertText', { text: 'filled' });
+    await testPage.dragAndDrop('#source', '#field');
+    await testPage.focus('#field');
+    await testPage.click('#btn');
+    expect(await written(serviceWorker, testPage)).toEqual([
+      ['type', 'filled'],
+      ['drag_start', undefined],
+      ['drop', undefined],
+      ['click', undefined],
+    ]);
+  });
+});

@@ -179,29 +179,6 @@ test.describe('Keyboard Capture', () => {
     expect(actions[0].key).toBe('Escape');
   });
 
-  test('regression_702_ctrl_v_is_a_key_and_the_pasted_text_the_field_s_type', async ({
-    testPage,
-    serviceWorker,
-  }) => {
-    await testPage.click('#input1');
-    await testPage.fill('#input1', 'copy me');
-    await testPage.press('#input1', 'Control+a');
-    await testPage.press('#input1', 'Control+c');
-    await testPage.click('#input2');
-    await clearPendingActions(serviceWorker);
-    await testPage.press('#input2', 'Control+v');
-    await testPage.click('#btn'); // blur
-    await waitForActionsToSettle(serviceWorker, testPage);
-
-    const actions = await getPendingActions(serviceWorker);
-    // The shortcut is the key the person pressed; what it pasted is the field's entry.
-    expect(actions.map((a) => [a.type, a.key ?? a.value])).toEqual([
-      ['key', 'v'],
-      ['type', 'copy me'],
-      ['click', undefined],
-    ]);
-  });
-
   test('regression_702_ctrl_z_is_a_key', async ({ testPage, serviceWorker }) => {
     await testPage.click('#input1');
     await testPage.fill('#input1', 'hello');
@@ -1207,45 +1184,6 @@ test.describe('Every key press that is not text', () => {
         ]);
       });
     }
-
-    test('regression_751_the_same_text_pasted_over_itself_is_written_again', async ({
-      testPage,
-      serviceWorker,
-    }) => {
-      await testPage.focus('#text');
-      await testPage.keyboard.type('ab');
-      await testPage.keyboard.press('Control+a');
-      await testPage.keyboard.press('Control+c');
-      await testPage.keyboard.press('Control+v');
-      await blur(testPage);
-      expect(await written(serviceWorker, testPage)).toEqual([
-        ['type', 'ab'],
-        ['key', 'a'],
-        ['key', 'c'],
-        ['key', 'v'],
-        ['type', 'ab'],
-      ]);
-    });
-
-    test('regression_751_a_password_pasted_over_itself_is_written_masked', async ({
-      testPage,
-      serviceWorker,
-    }) => {
-      await testPage.focus('#text');
-      await testPage.keyboard.type('s3cret');
-      await testPage.keyboard.press('Control+a');
-      await testPage.keyboard.press('Control+c');
-      await testPage.focus('#pw');
-      await testPage.keyboard.press('Control+v');
-      await testPage.keyboard.press('Control+a');
-      await testPage.keyboard.press('Control+v');
-      await blur(testPage);
-      const types = (await getPendingActions(serviceWorker)).filter(
-        (a) => a.type === 'type' && a.element.id === 'pw',
-      );
-      expect(types.length).toBeGreaterThan(0);
-      expect(types.every((a) => a.value !== 's3cret')).toBe(true);
-    });
   });
 
   test('regression_702_a_letter_in_a_field_that_takes_no_text_is_a_key', async ({
@@ -1615,25 +1553,6 @@ test.describe('Every key press that is not text', () => {
     expect(whileDown).toEqual([
       ['type', 'ab'],
       ['key', 'a'],
-    ]);
-  });
-
-  test('regression_702_a_paste_into_editable_content_is_written_behind_its_shortcut', async ({
-    testPage,
-    serviceWorker,
-  }) => {
-    await testPage.fill('#text', 'CLIP');
-    await testPage.press('#text', 'Control+a');
-    await testPage.press('#text', 'Control+c');
-    await testPage.click('#rich');
-    await testPage.keyboard.press('End');
-    await clearPendingActions(serviceWorker);
-    await testPage.keyboard.press('Control+v');
-    await testPage.click('#btn');
-    expect(await written(serviceWorker, testPage)).toEqual([
-      ['key', 'v'],
-      ['type', 'hiCLIP'],
-      ['click', undefined],
     ]);
   });
 
@@ -2271,8 +2190,8 @@ test.describe('Every key press that is not text', () => {
     serviceWorker,
     context,
   }) => {
-    // An autofill, a paste from the menu and a drop enter text the same way:
-    // the field's value changes and no key was pressed for it.
+    // An autofill enters text this way: the field's value changes and no key
+    // was pressed for it.
     await testPage.focus('#text');
     const session = await context.newCDPSession(testPage);
     await session.send('Input.insertText', { text: 'filled' });
@@ -3470,5 +3389,442 @@ test.describe('Tab with nothing focused', () => {
     expect(tab.element.locators.length).toBeGreaterThan(0);
     const predicate = PREDICATES.find((p) => p.id === 'element-locators');
     expect(predicate.check(tab)).toBeNull();
+  });
+});
+
+// Regression: #998 — the text a paste put in a field was written as the
+// field's `type`, and so was the typing in that field afterwards, whose value
+// holds the pasted text. The paste key is the person's action and the text is
+// its effect (core CP-21): a field that took a paste is written as its keys for
+// the rest of the recording (ECP-15), and a paste with no paste key is the
+// `paste` action, which carries no text.
+// https://github.com/Arsarneq/docent/issues/998
+test.describe('A field that took a paste', () => {
+  const PASTE_HTML = /* html */ `<!DOCTYPE html>
+<html><body>
+  <button id="btn">Button</button>
+  <input id="clip" type="text">
+  <input id="text" type="text">
+  <input id="text2" type="text">
+  <input id="pw" type="password">
+  <div id="rich" contenteditable="true">hi</div>
+</body></html>`;
+  const MASK = '••••••••';
+
+  test.beforeEach(async ({ testPage, serviceWorker }) => {
+    await setTestContent(testPage, PASTE_HTML);
+    await testPage.waitForTimeout(200);
+    await clearPendingActions(serviceWorker);
+  });
+
+  /** Put `text` on the clipboard with the keys, then forget what that wrote. */
+  const copy = async (testPage, serviceWorker, text) => {
+    await testPage.fill('#clip', text);
+    await testPage.focus('#clip');
+    await testPage.keyboard.press('Control+a');
+    await testPage.keyboard.press('Control+c');
+    await testPage.focus('#btn');
+    await waitForActionsToSettle(serviceWorker, testPage);
+    await clearPendingActions(serviceWorker);
+  };
+  const blur = (testPage) => testPage.evaluate(() => document.activeElement.blur());
+  const written = async (serviceWorker, testPage) => {
+    await waitForActionsToSettle(serviceWorker, testPage);
+    return (await getPendingActions(serviceWorker)).map((a) => [
+      a.type,
+      a.key ?? a.value,
+      a.element?.id ?? null,
+    ]);
+  };
+  /** A paste with no paste key: the middle button over a field on Linux. */
+  const pasteWithNoKey = (testPage, selector) => testPage.click(selector, { button: 'middle' });
+
+  test('regression_998_ctrl_v_is_its_key_and_no_type', async ({ testPage, serviceWorker }) => {
+    await copy(testPage, serviceWorker, 'copy me');
+    await testPage.focus('#text');
+    await testPage.keyboard.press('Control+v');
+    await testPage.click('#btn');
+    expect(await testPage.inputValue('#text')).toBe('copy me');
+    expect(await written(serviceWorker, testPage)).toEqual([
+      ['key', 'v', 'text'],
+      ['click', undefined, 'btn'],
+    ]);
+  });
+
+  test('regression_998_a_paste_into_editable_content_is_its_key_alone', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await copy(testPage, serviceWorker, 'CLIP');
+    await testPage.click('#rich');
+    await testPage.keyboard.press('End');
+    await clearPendingActions(serviceWorker);
+    await testPage.keyboard.press('Control+v');
+    await testPage.click('#btn');
+    expect(await written(serviceWorker, testPage)).toEqual([
+      ['key', 'v', 'rich'],
+      ['click', undefined, 'btn'],
+    ]);
+  });
+
+  test('regression_998_the_same_text_pasted_over_itself_writes_no_type', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await testPage.focus('#text');
+    await testPage.keyboard.type('ab');
+    await testPage.keyboard.press('Control+a');
+    await testPage.keyboard.press('Control+c');
+    await testPage.keyboard.press('Control+v');
+    await blur(testPage);
+    expect(await written(serviceWorker, testPage)).toEqual([
+      ['type', 'ab', 'text'],
+      ['key', 'a', 'text'],
+      ['key', 'c', 'text'],
+      ['key', 'v', 'text'],
+    ]);
+  });
+
+  test('regression_998_a_password_pasted_over_itself_writes_no_type', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await copy(testPage, serviceWorker, 's3cret');
+    await testPage.focus('#pw');
+    await testPage.keyboard.type('ab');
+    await testPage.keyboard.press('Control+a');
+    await testPage.keyboard.press('Control+v');
+    await testPage.keyboard.press('Control+a');
+    await testPage.keyboard.press('Control+v');
+    await blur(testPage);
+    expect(await written(serviceWorker, testPage)).toEqual([
+      ['type', MASK, 'pw'],
+      ['key', 'a', 'pw'],
+      ['key', 'v', 'pw'],
+      ['key', 'a', 'pw'],
+      ['key', 'v', 'pw'],
+    ]);
+  });
+
+  test('regression_998_typing_after_a_paste_is_written_as_keys', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await copy(testPage, serviceWorker, 'CLIP');
+    await testPage.focus('#text');
+    await testPage.keyboard.press('Control+v');
+    await testPage.keyboard.type('xy');
+    await blur(testPage);
+    expect(await testPage.inputValue('#text')).toBe('CLIPxy');
+    expect(await written(serviceWorker, testPage)).toEqual([
+      ['key', 'v', 'text'],
+      ['key', 'x', 'text'],
+      ['key', 'y', 'text'],
+    ]);
+  });
+
+  test('regression_998_typing_after_a_paste_in_editable_content_is_written_as_keys', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await copy(testPage, serviceWorker, 'CLIP');
+    await testPage.click('#rich');
+    await testPage.keyboard.press('End');
+    await clearPendingActions(serviceWorker);
+    await testPage.keyboard.press('Control+v');
+    await testPage.keyboard.type('xy');
+    await testPage.click('#btn');
+    expect(await written(serviceWorker, testPage)).toEqual([
+      ['key', 'v', 'rich'],
+      ['key', 'x', 'rich'],
+      ['key', 'y', 'rich'],
+      ['click', undefined, 'btn'],
+    ]);
+  });
+
+  test('regression_998_a_pasted_field_emptied_is_still_written_as_keys', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await copy(testPage, serviceWorker, 'CLIP');
+    await testPage.focus('#text');
+    await testPage.keyboard.press('Control+v');
+    await testPage.keyboard.press('Control+a');
+    await testPage.keyboard.press('Backspace');
+    await testPage.keyboard.type('z');
+    await blur(testPage);
+    expect(await written(serviceWorker, testPage)).toEqual([
+      ['key', 'v', 'text'],
+      ['key', 'a', 'text'],
+      ['key', 'Backspace', 'text'],
+      ['key', 'z', 'text'],
+    ]);
+  });
+
+  test('regression_998_undo_and_redo_in_a_pasted_field_write_no_type', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await copy(testPage, serviceWorker, 'CLIP');
+    await testPage.focus('#text');
+    await testPage.keyboard.press('Control+v');
+    await testPage.keyboard.press('Control+z');
+    await testPage.keyboard.press('Control+Shift+Z');
+    await testPage.keyboard.type('x');
+    await blur(testPage);
+    expect(await written(serviceWorker, testPage)).toEqual([
+      ['key', 'v', 'text'],
+      ['key', 'z', 'text'],
+      ['key', 'Z', 'text'],
+      ['key', 'x', 'text'],
+    ]);
+  });
+
+  // The mark is the field's, not the focus's: it holds after typing in
+  // another field and coming back.
+  test('regression_998_a_pasted_field_keeps_its_mark_after_typing_in_another_field', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await copy(testPage, serviceWorker, 'CLIP');
+    await testPage.focus('#text');
+    await testPage.keyboard.press('Control+v');
+    await testPage.click('#text2');
+    await testPage.keyboard.type('b');
+    await testPage.click('#text');
+    await testPage.keyboard.type('x');
+    await blur(testPage);
+    expect(await written(serviceWorker, testPage)).toEqual([
+      ['key', 'v', 'text'],
+      ['click', undefined, 'text2'],
+      ['type', 'b', 'text2'],
+      ['click', undefined, 'text'],
+      ['key', 'x', 'text'],
+    ]);
+  });
+
+  test('regression_998_typing_before_a_paste_key_is_its_type_ahead_of_the_key', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await copy(testPage, serviceWorker, 'CLIP');
+    await testPage.focus('#text');
+    await testPage.keyboard.type('ab');
+    await testPage.keyboard.press('Control+v');
+    await blur(testPage);
+    expect(await written(serviceWorker, testPage)).toEqual([
+      ['type', 'ab', 'text'],
+      ['key', 'v', 'text'],
+    ]);
+  });
+
+  test('regression_998_typing_in_a_pasted_password_field_is_one_masked_type', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await copy(testPage, serviceWorker, 's3cret');
+    await testPage.focus('#pw');
+    await testPage.keyboard.press('Control+v');
+    await testPage.keyboard.type('ab');
+    await blur(testPage);
+    expect(await written(serviceWorker, testPage)).toEqual([
+      ['key', 'v', 'pw'],
+      ['type', MASK, 'pw'],
+    ]);
+  });
+
+  test('regression_998_backspace_in_a_pasted_password_field_writes_no_masked_type', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await copy(testPage, serviceWorker, 's3cret');
+    await testPage.focus('#pw');
+    await testPage.keyboard.press('Control+v');
+    await testPage.keyboard.press('Backspace');
+    await blur(testPage);
+    expect(await written(serviceWorker, testPage)).toEqual([
+      ['key', 'v', 'pw'],
+      ['key', 'Backspace', 'pw'],
+    ]);
+  });
+
+  test('regression_998_a_paste_with_no_paste_key_is_a_paste_action', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await copy(testPage, serviceWorker, 'CLIP');
+    await testPage.focus('#text');
+    await pasteWithNoKey(testPage, '#text');
+    await blur(testPage);
+    expect(await testPage.inputValue('#text')).toBe('CLIP');
+    const actions = await getPendingActions(serviceWorker);
+    expect(actions.map((a) => [a.type, a.key ?? a.value, a.element?.id ?? null])).toEqual([
+      ['paste', undefined, 'text'],
+    ]);
+    // It carries no text, and no keys: it stands for a click the browser keeps.
+    for (const field of ['value', 'modifiers', 'held_keys']) {
+      expect(actions[0]).not.toHaveProperty(field);
+    }
+  });
+
+  test('regression_998_typing_before_a_menu_paste_is_its_type_ahead_of_the_paste', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await copy(testPage, serviceWorker, 'CLIP');
+    await testPage.focus('#text');
+    await testPage.keyboard.type('ab');
+    await pasteWithNoKey(testPage, '#text');
+    await testPage.keyboard.type('x');
+    await blur(testPage);
+    expect(await written(serviceWorker, testPage)).toEqual([
+      ['type', 'ab', 'text'],
+      ['paste', undefined, 'text'],
+      ['key', 'x', 'text'],
+    ]);
+  });
+
+  test('regression_998_an_autofill_not_yet_written_is_written_ahead_of_a_paste', async ({
+    testPage,
+    serviceWorker,
+    context,
+  }) => {
+    await copy(testPage, serviceWorker, 'CLIP');
+    await testPage.focus('#text');
+    const session = await context.newCDPSession(testPage);
+    await session.send('Input.insertText', { text: 'filled' });
+    await pasteWithNoKey(testPage, '#text');
+    await blur(testPage);
+    expect(await written(serviceWorker, testPage)).toEqual([
+      ['type', 'filled', 'text'],
+      ['paste', undefined, 'text'],
+    ]);
+  });
+
+  test('regression_998_an_autofill_not_yet_written_is_written_ahead_of_a_paste_key', async ({
+    testPage,
+    serviceWorker,
+    context,
+  }) => {
+    await copy(testPage, serviceWorker, 'CLIP');
+    await testPage.focus('#text');
+    const session = await context.newCDPSession(testPage);
+    await session.send('Input.insertText', { text: 'filled' });
+    await testPage.keyboard.press('Control+v');
+    await blur(testPage);
+    expect(await written(serviceWorker, testPage)).toEqual([
+      ['type', 'filled', 'text'],
+      ['key', 'v', 'text'],
+    ]);
+  });
+
+  test('regression_998_an_autofill_in_a_pasted_field_writes_no_type', async ({
+    testPage,
+    serviceWorker,
+    context,
+  }) => {
+    await copy(testPage, serviceWorker, 'CLIP');
+    await testPage.focus('#text');
+    await testPage.keyboard.press('Control+v');
+    const session = await context.newCDPSession(testPage);
+    await session.send('Input.insertText', { text: 'filled' });
+    await blur(testPage);
+    expect(await testPage.inputValue('#text')).toBe('CLIPfilled');
+    expect(await written(serviceWorker, testPage)).toEqual([['key', 'v', 'text']]);
+  });
+
+  test('regression_998_a_composition_in_a_pasted_field_writes_nothing', async ({
+    testPage,
+    serviceWorker,
+    context,
+  }) => {
+    await copy(testPage, serviceWorker, 'CLIP');
+    await testPage.focus('#text');
+    await testPage.keyboard.press('Control+v');
+    // The input method composes に and confirms it, driven from outside the page.
+    const session = await context.newCDPSession(testPage);
+    const taken = async (key, code) => {
+      const press = { key, code, windowsVirtualKeyCode: 229 };
+      await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...press });
+      await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...press });
+    };
+    await taken('Process', 'KeyN');
+    await session.send('Input.imeSetComposition', {
+      text: 'に',
+      selectionStart: 1,
+      selectionEnd: 1,
+    });
+    await taken('Enter', 'Enter');
+    await session.send('Input.insertText', { text: 'に' });
+    await blur(testPage);
+    expect(await testPage.inputValue('#text')).toBe('CLIPに');
+    expect(await written(serviceWorker, testPage)).toEqual([['key', 'v', 'text']]);
+  });
+
+  test('regression_998_a_dead_key_in_a_pasted_field_is_a_key', async ({
+    testPage,
+    serviceWorker,
+    context,
+  }) => {
+    await copy(testPage, serviceWorker, 'CLIP');
+    await testPage.focus('#text');
+    await testPage.keyboard.press('Control+v');
+    const session = await context.newCDPSession(testPage);
+    const dead = { key: 'Dead', code: 'Equal', windowsVirtualKeyCode: 221 };
+    const accented = { key: 'é', code: 'KeyE', windowsVirtualKeyCode: 69 };
+    await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...dead });
+    await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...dead });
+    await session.send('Input.dispatchKeyEvent', { type: 'keyDown', ...accented, text: 'é' });
+    await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...accented });
+    await blur(testPage);
+    expect(await testPage.inputValue('#text')).toBe('CLIPé');
+    expect(await written(serviceWorker, testPage)).toEqual([
+      ['key', 'v', 'text'],
+      ['key', 'Dead', 'text'],
+      ['key', 'é', 'text'],
+    ]);
+  });
+
+  test('regression_998_a_mark_ends_with_its_recording', async ({ testPage, serviceWorker }) => {
+    const recording = (on) =>
+      serviceWorker.evaluate(async (value) => {
+        await chrome.storage.local.set({ recording: value });
+      }, on);
+    await copy(testPage, serviceWorker, 'CLIP');
+    await testPage.focus('#text');
+    await testPage.keyboard.press('Control+v');
+    await recording(false);
+    await testPage.waitForTimeout(200);
+    await recording(true);
+    await testPage.waitForTimeout(200);
+    await clearPendingActions(serviceWorker);
+    await testPage.keyboard.type('x');
+    await blur(testPage);
+    // The next recording did not see the paste: the field holds no mark there
+    // (ECP-12 states the limit).
+    expect(await written(serviceWorker, testPage)).toEqual([['type', 'CLIPx', 'text']]);
+  });
+
+  test('regression_998_a_paste_while_the_recording_is_off_marks_nothing', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    const recording = (on) =>
+      serviceWorker.evaluate(async (value) => {
+        await chrome.storage.local.set({ recording: value });
+      }, on);
+    await copy(testPage, serviceWorker, 'CLIP');
+    await testPage.focus('#text');
+    await recording(false);
+    await testPage.waitForTimeout(200);
+    await testPage.keyboard.press('Control+v');
+    await recording(true);
+    await testPage.waitForTimeout(200);
+    await clearPendingActions(serviceWorker);
+    await testPage.keyboard.type('x');
+    await blur(testPage);
+    // The field holds no mark: its `type` holds the text the recording did
+    // not see pasted (ECP-12 states the limit).
+    expect(await written(serviceWorker, testPage)).toEqual([['type', 'CLIPx', 'text']]);
   });
 });
