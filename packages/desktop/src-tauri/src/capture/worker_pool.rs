@@ -146,7 +146,9 @@ pub struct RawEvent {
     /// handle of the control that held the keyboard focus at the key (`0` when
     /// none was read, see `settle_key_on_its_control`); `part_focus` the
     /// number of the latest focus change that named a part of that control
-    /// (see [`PartFocusNote`]); and `layout_char`, in the low 32 bits, what the
+    /// (see [`PartFocusNote`]), with [`KEY_IN_OPEN_MENU`] in bit 62 where the
+    /// system reported a menu of the key's program open at the key; and
+    /// `layout_char`, in the low 32 bits, what the
     /// keyboard layout gives a punctuation key with no modifier, the dead-key
     /// flag in bit 31 (read by [`is_dead_key`]; 0 for every other key), with
     /// the repeat mark in the bit above it
@@ -159,7 +161,10 @@ pub struct RawEvent {
     /// [`CLICK_COMPLETES_DOUBLE_CLICK`] marks the second click of a
     /// double-click (read by the pool's routing and the click arm) and
     /// [`CLICK_IS_MIDDLE_BUTTON`] a middle-button press (read by the click
-    /// arm). On other platforms: unused or platform-defined.
+    /// arm). `[0, 0, VALUE_CHANGE_WITH_NO_KEY, 0]` for a value change with no
+    /// key in its window in the second before it, which only marks the field
+    /// that has the focus ([`VALUE_CHANGE_WITH_NO_KEY`]). On other platforms:
+    /// unused or platform-defined.
     pub callback_params: [i64; 4],
     /// What the keyboard layout gives the key of a keystroke as pressed, with
     /// the modifiers and the Caps Lock state of the press
@@ -250,6 +255,16 @@ pub const CLICK_COMPLETES_DOUBLE_CLICK: i64 = 1;
 /// button's press records (DCP-10): a click of the format, but no press of
 /// the left button, so it confirms no file dialog.
 pub const CLICK_IS_MIDDLE_BUTTON: i64 = 2;
+
+/// The mark, in a keystroke's `callback_params[2]` above the part-focus
+/// number, that the system reported a menu of the key's program open at the
+/// key (on Windows the thread's menu-mode flags): the key works the menu.
+pub const KEY_IN_OPEN_MENU: i64 = 1 << 62;
+
+/// The mark, in a value change's `callback_params[2]`, that no key was pressed
+/// in its window in the second before it (DCP-7): it only marks the field
+/// that has the focus (DCP-9), and writes nothing.
+pub const VALUE_CHANGE_WITH_NO_KEY: i64 = 1;
 
 /// Whether `raw` is a click the middle button's press records.
 pub fn is_middle_button_click(raw: &RawEvent) -> bool {
@@ -345,6 +360,12 @@ pub enum WorkerMessage {
     /// channel, so it is processed after every keystroke and value change
     /// dispatched before it.
     EndTyping,
+    /// A pointer press was dispatched (a click, a right-click, a drag or a
+    /// drop): the typing in a field has ended, as at [`EndTyping`](Self::EndTyping),
+    /// and a value change behind it is that press's effect, not the text of
+    /// the key before it (DCP-9). Sent to the typing worker only, on its FIFO
+    /// channel.
+    PointerPressed,
     /// A wheel event was dispatched. The scroll it becomes is written with no
     /// place in the order of the events, so a key held behind a dead key
     /// ([`PendingBuffers::key_behind_dead_keys`]) is written now, ahead of
@@ -1016,7 +1037,11 @@ impl WorkerPool {
     /// focus workers stay the respawned index.
     pub fn dispatch(&mut self, event: RawEvent) {
         if ends_typing(&event) {
-            self.tell_typing_worker(WorkerMessage::EndTyping);
+            self.tell_typing_worker(if is_pointer_press(&event) {
+                WorkerMessage::PointerPressed
+            } else {
+                WorkerMessage::EndTyping
+            });
         }
         if matches!(event.event_type, RawEventType::Scroll) {
             self.tell_typing_worker(WorkerMessage::WriteHeldKey);
@@ -2804,13 +2829,18 @@ pub fn worker_loop_with_timings<B: AccessibilityBackend>(
                 lock_buffers(&pending).drain_into(&action_sender);
                 let _ = ack.send(worker_index);
             }
-            Ok(WorkerMessage::EndTyping) => {
+            Ok(message @ (WorkerMessage::EndTyping | WorkerMessage::PointerPressed)) => {
                 // In-memory buffer mutation only — no backend calls inside.
                 lock_buffers(&pending).end_typing(current_timestamp_ms(), &action_sender);
                 // The field typed into is watched no longer (DCP-18); the
                 // backend returns at once.
                 if state.watched.take().is_some() {
                     backend.end_value_watch();
+                }
+                if matches!(message, WorkerMessage::PointerPressed) {
+                    if let Some(key) = state.last_key.as_mut() {
+                        key.pointer_after = true;
+                    }
                 }
             }
             Ok(WorkerMessage::WriteHeldKey) => {
@@ -2887,7 +2917,7 @@ pub fn worker_loop_with_timings<B: AccessibilityBackend>(
                                 mark_drop_target(&raw, &backend, &state.marked_fields);
                             }));
                         }
-                        WorkerMessage::EndTyping => {
+                        WorkerMessage::EndTyping | WorkerMessage::PointerPressed => {
                             lock_buffers(&pending)
                                 .end_typing(current_timestamp_ms(), &action_sender);
                         }
@@ -3100,6 +3130,9 @@ struct LastKey {
     /// ([`key_in_open_menu`]): its value change is the menu command's, and
     /// marks the field (DCP-9, DCP-13).
     in_menu: bool,
+    /// A pointer press was dispatched after the key: a value change behind
+    /// it is the press's effect, and marks the field (DCP-9).
+    pointer_after: bool,
     /// The watch of the field the key was recorded on (see [`Watched`]); `0`
     /// where that field is not watched.
     watch: u64,
@@ -3191,16 +3224,6 @@ fn marks_only(raw: &RawEvent) -> bool {
     matches!(raw.event_type, RawEventType::ValueChange)
         && raw.callback_params[2] & VALUE_CHANGE_WITH_NO_KEY != 0
 }
-
-/// The mark, in a keystroke's `callback_params[2]` above the part-focus
-/// number, that the system reported a menu of the key's program open at the
-/// key (on Windows the thread's menu-mode flags): the key works the menu.
-pub const KEY_IN_OPEN_MENU: i64 = 1 << 62;
-
-/// The mark, in a value change's `callback_params[2]`, that no key was pressed
-/// in its window in the second before it (DCP-7): it is dispatched only to
-/// mark the field that has the focus (DCP-9), and writes nothing.
-pub const VALUE_CHANGE_WITH_NO_KEY: i64 = 1;
 
 /// Whether a focus change a program reported names a part of a window rather
 /// than the window as a whole. A window as a whole is named by its own object
@@ -3988,6 +4011,11 @@ fn process_raw_event<B: AccessibilityBackend>(
         let started = state.timing.mark();
         lock_buffers(pending).flush_pending_type_only(action_sender);
         state.timing.took(Step::Buffers, started);
+        if is_pointer_press(raw) {
+            if let Some(key) = state.last_key.as_mut() {
+                key.pointer_after = true;
+            }
+        }
     }
     // A key held behind dead keys is written ahead of this event's action. A
     // value change is what it waits for, and a key settles it itself.
@@ -4521,19 +4549,7 @@ fn handle_value_change<B: AccessibilityBackend>(
     // left out of the timings: its trace would be new.
     if marks_only(raw) {
         state.timing.leave_out();
-        if let Some(FocusedNow {
-            element: Some(element),
-            ..
-        }) = describe_focused_for(
-            raw,
-            backend,
-            &mut state.mark_seq,
-            &mut state.marked_identity,
-        ) {
-            if is_text_field(&element) {
-                state.marked_fields.mark(context_id, &element);
-            }
-        }
+        mark_focused_field(raw, backend, context_id, state);
         return false;
     }
     // Backend (UIA) calls happen BEFORE taking the buffer lock.
@@ -4546,14 +4562,22 @@ fn handle_value_change<B: AccessibilityBackend>(
         .last_key
         .as_ref()
         .filter(|k| k.context_id == context_id);
-    // A value change behind a key pressed with a menu open marks its field.
-    let marks_field = last_key.is_some_and(|k| k.in_menu);
+    // A value change behind a key pressed with a menu open, or behind a
+    // pointer press that came after the key, marks its field: the menu
+    // command or the press is the person's action, the change its effect.
+    let pointer_after = last_key.is_some_and(|k| k.pointer_after);
+    let marks_field = pointer_after || last_key.is_some_and(|k| k.in_menu);
     // The keystroke was recorded on its control: its value change is the one
     // that control reports about itself, and the value is read from the
     // control, whatever holds the focus by now. A value change from anywhere
-    // else in the window says nothing about the keystroke and is passed over.
+    // else in the window says nothing about the keystroke and is passed over;
+    // behind a pointer press, one from the control that holds the focus
+    // marks the field that has it.
     if let Some(key_control) = last_key.map(|k| k.control).filter(|c| *c != 0) {
         if value_change_control(raw) != key_control {
+            if pointer_after && value_change_control(raw) == backend.focused_control() {
+                mark_focused_field(raw, backend, context_id, state);
+            }
             return false;
         }
         // A combo box's own edit field showing the item an arrow key chose:
@@ -4833,6 +4857,29 @@ fn handle_value_change<B: AccessibilityBackend>(
     recorded
 }
 
+/// Mark the field that has the focus, where it is one a paste or a drop can
+/// enter text in (DCP-9).
+fn mark_focused_field<B: AccessibilityBackend>(
+    raw: &RawEvent,
+    backend: &B,
+    context_id: Option<i64>,
+    state: &mut WorkerState,
+) {
+    if let Some(FocusedNow {
+        element: Some(element),
+        ..
+    }) = describe_focused_for(
+        raw,
+        backend,
+        &mut state.mark_seq,
+        &mut state.marked_identity,
+    ) {
+        if is_text_field(&element) {
+            state.marked_fields.mark(context_id, &element);
+        }
+    }
+}
+
 /// Start or carry forward the pending `type` of `element` with `value`,
 /// unless the value is the element's last recorded one.
 #[allow(clippy::too_many_arguments)]
@@ -4859,12 +4906,14 @@ fn record_type_value(
     }
     // A field that took a paste or a drop, or one not told from such a field,
     // has no `type`: its value would hold that text (core CP-21). The keys
-    // typed into it are the record, and in a password field the masked
-    // `type` its keys started (DCP-9).
+    // typed into it are the record. In a password field the typing keys are
+    // never that record: behind one, the value change is the field's masked
+    // `type`, which replaces them, as in any password field (DCP-9, DCP-11).
+    // With none (a paste, Backspace, an undo), it writes nothing.
     if marks_field {
         marked_fields.mark(context_id, &element);
     }
-    if marked_fields.holds(context_id, &element) {
+    if marked_fields.holds(context_id, &element) && !(is_password && typing_keys_wait(pending)) {
         keep_keys_of_dropped_value_change(pending);
         return false;
     }
@@ -5080,6 +5129,14 @@ fn keep_keys_of_dropped_value_change(pending: &SharedPendingBuffers) {
         let kept = buffers.pending_keys.len() - buffers.waiting_dead_keys();
         buffers.keys_after_type = buffers.keys_after_type.max(kept);
     }
+}
+
+/// Whether typing keys wait in the buffer for the value change that makes
+/// them text: a key that enters a character, not a dead key that waits for
+/// the key after it.
+fn typing_keys_wait(pending: &SharedPendingBuffers) -> bool {
+    let buffers = lock_buffers(pending);
+    buffers.pending_keys.len() > buffers.waiting_dead_keys()
 }
 
 /// The fields that took a paste or a drop (DCP-9), each by its window and its
@@ -5617,7 +5674,10 @@ fn handle_keyboard<B: AccessibilityBackend>(
     let key = key_name(raw);
     let key_element = element.clone();
     // A paste key marks the field it was pressed in, whether or not the
-    // program pasted anything (DCP-9).
+    // program pasted anything (DCP-9): any control that can take typed text,
+    // since the key itself says a paste was made there. A drop or a value
+    // change with no key names only a point or the focus, so it marks only a
+    // field that shows it holds text ([`is_text_field`]).
     if is_paste_key(raw) && !takes_no_typed_text(&element) {
         state.marked_fields.mark(context_id, &element);
     }
@@ -5656,6 +5716,7 @@ fn handle_keyboard<B: AccessibilityBackend>(
         number: key_number_of(raw),
         enters_text,
         in_menu,
+        pointer_after: false,
         watch,
         value_read: false,
     });
@@ -6052,12 +6113,20 @@ fn write_keys_that_took_no_text(
 fn ends_typing(event: &RawEvent) -> bool {
     match event.event_type {
         RawEventType::Foreground => event.callback_params[3] != SWITCH_BEFORE_ITS_ACTION,
-        RawEventType::Click
-        | RawEventType::RightClick
-        | RawEventType::DragStart { .. }
-        | RawEventType::Drop { .. } => true,
-        _ => false,
+        _ => is_pointer_press(event),
     }
+}
+
+/// Whether `event` is a pointer press: a click, a right-click, a drag or a
+/// drop.
+fn is_pointer_press(event: &RawEvent) -> bool {
+    matches!(
+        event.event_type,
+        RawEventType::Click
+            | RawEventType::RightClick
+            | RawEventType::DragStart { .. }
+            | RawEventType::Drop { .. }
+    )
 }
 
 /// The foreground event the Input_Thread dispatches ahead of `action`, the
@@ -6449,6 +6518,7 @@ mod tests {
                         let _ = ack.send(idx);
                     }
                     Ok(WorkerMessage::EndTyping)
+                    | Ok(WorkerMessage::PointerPressed)
                     | Ok(WorkerMessage::WriteHeldKey)
                     | Ok(
                         WorkerMessage::UnrecordedKey { .. }
@@ -6553,6 +6623,7 @@ mod tests {
                         seen.lock().unwrap().push((idx, spawn, ACCENTS_NOT_KNOWN));
                     }
                     Ok(WorkerMessage::EndTyping)
+                    | Ok(WorkerMessage::PointerPressed)
                     | Ok(WorkerMessage::WriteHeldKey)
                     | Ok(WorkerMessage::UnrecordedKey { .. })
                     | Ok(WorkerMessage::MarkDropTarget(_))

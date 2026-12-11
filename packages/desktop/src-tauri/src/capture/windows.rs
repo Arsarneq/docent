@@ -1918,15 +1918,6 @@ fn focus_epoch_advance_by_person() {
     );
 }
 
-/// Dispatch a `RawEvent` to the bridge thread, after the foreground event
-/// that introduces its window's context where the session has not introduced
-/// it (DCP-20, `ContextIntroductions`). Called from hook callbacks on the
-/// Input_Thread.
-///
-/// The event's window is read here, when the input came ([`WindowAtInput`]),
-/// unless its caller read it already (a drag start, at its press); the
-/// context introduced is that reading's top-level window, the one the action
-/// is then written in.
 /// A value change with no keyboard input in its window in the second before
 /// it (DCP-7) writes nothing; it is dispatched to mark the field that has the
 /// focus (DCP-9, [`super::worker_pool::VALUE_CHANGE_WITH_NO_KEY`]) when it
@@ -1974,6 +1965,15 @@ fn input_dispatch_marking_value_change(
     });
 }
 
+/// Dispatch a `RawEvent` to the bridge thread, after the foreground event
+/// that introduces its window's context where the session has not introduced
+/// it (DCP-20, `ContextIntroductions`). Called from hook callbacks on the
+/// Input_Thread.
+///
+/// The event's window is read here, when the input came ([`WindowAtInput`]),
+/// unless its caller read it already (a drag start, at its press); the
+/// context introduced is that reading's top-level window, the one the action
+/// is then written in.
 fn input_dispatch_raw_event(mut event: RawEvent) {
     if event.window_at_input.is_none() && event.window_handle != 0 {
         event.window_at_input = Some(input_window_at(event.window_handle));

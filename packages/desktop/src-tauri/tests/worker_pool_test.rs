@@ -149,7 +149,7 @@ proptest! {
                             wc.fetch_add(1, Ordering::SeqCst);
                         }
                         Ok(WorkerMessage::Flush(_)) => {}
-                        Ok(WorkerMessage::EndTyping)
+                        Ok(WorkerMessage::EndTyping | WorkerMessage::PointerPressed)
                     | Ok(WorkerMessage::WriteHeldKey)
                             | Ok(WorkerMessage::UnrecordedKey { .. }
                             | WorkerMessage::AccentsNotKnown
@@ -252,7 +252,7 @@ proptest! {
                             _ => {}
                         },
                         Ok(WorkerMessage::Flush(_)) => {}
-                        Ok(WorkerMessage::EndTyping)
+                        Ok(WorkerMessage::EndTyping | WorkerMessage::PointerPressed)
                     | Ok(WorkerMessage::WriteHeldKey)
                             | Ok(WorkerMessage::UnrecordedKey { .. }
                             | WorkerMessage::AccentsNotKnown
@@ -342,7 +342,7 @@ proptest! {
                             events.lock().unwrap().push(event_name.to_string());
                         }
                         Ok(WorkerMessage::Flush(_)) => {}
-                        Ok(WorkerMessage::EndTyping)
+                        Ok(WorkerMessage::EndTyping | WorkerMessage::PointerPressed)
                     | Ok(WorkerMessage::WriteHeldKey)
                             | Ok(WorkerMessage::UnrecordedKey { .. }
                             | WorkerMessage::AccentsNotKnown
@@ -1087,7 +1087,7 @@ fn worker_panic_respawns_and_redistributes() {
                             wc.fetch_add(1, Ordering::SeqCst);
                         }
                         Ok(WorkerMessage::Flush(_)) => {}
-                        Ok(WorkerMessage::EndTyping)
+                        Ok(WorkerMessage::EndTyping | WorkerMessage::PointerPressed)
                         | Ok(WorkerMessage::WriteHeldKey)
                         | Ok(
                             WorkerMessage::UnrecordedKey { .. }
@@ -1168,7 +1168,7 @@ fn repeatedly_failing_workers_get_respawned_and_shutdown_completes() {
                         panic!("simulated worker panic");
                     }
                     Ok(WorkerMessage::Flush(_)) => {}
-                    Ok(WorkerMessage::EndTyping)
+                    Ok(WorkerMessage::EndTyping | WorkerMessage::PointerPressed)
                     | Ok(WorkerMessage::WriteHeldKey)
                     | Ok(
                         WorkerMessage::UnrecordedKey { .. }
@@ -3873,7 +3873,7 @@ proptest! {
                             }
                         }
                         Ok(WorkerMessage::Flush(_)) => {}
-                        Ok(WorkerMessage::EndTyping)
+                        Ok(WorkerMessage::EndTyping | WorkerMessage::PointerPressed)
                     | Ok(WorkerMessage::WriteHeldKey)
                             | Ok(WorkerMessage::UnrecordedKey { .. }
                             | WorkerMessage::AccentsNotKnown
@@ -4869,7 +4869,9 @@ fn messages_sent_for(events: Vec<RawEvent>) -> Vec<Vec<&'static str>> {
             thread::spawn(move || loop {
                 match rx.recv() {
                     Ok(WorkerMessage::Event(_)) => sent.lock().unwrap().push("event"),
-                    Ok(WorkerMessage::EndTyping) => sent.lock().unwrap().push("end typing"),
+                    Ok(WorkerMessage::EndTyping | WorkerMessage::PointerPressed) => {
+                        sent.lock().unwrap().push("end typing")
+                    }
                     Ok(WorkerMessage::WriteHeldKey) => sent.lock().unwrap().push("write held key"),
                     Ok(WorkerMessage::LookAtFocus) => sent.lock().unwrap().push("look at focus"),
                     Ok(
@@ -5042,10 +5044,10 @@ fn regression_719_the_shutdown_drain_reads_past_messages_that_are_no_event() {
 }
 
 /// A value change that reaches the worker after the click that ended the
-/// typing is not folded back into the `type` already written: it starts the
-/// field's next `type`, behind the click.
+/// typing is the click's effect, not the text of the key before it: it is no
+/// `type` and marks the field, and that key is its `key` (DCP-9).
 #[test]
-fn a_value_change_arriving_after_the_click_starts_the_next_type() {
+fn a_value_change_arriving_after_the_click_is_no_type_and_marks_the_field() {
     let gate = closed_gate();
     open_gate(&gate);
     let live = Arc::new(Mutex::new(String::new()));
@@ -5063,18 +5065,13 @@ fn a_value_change_arriving_after_the_click_starts_the_next_type() {
     live.lock().unwrap().push('b');
     harness.send_event(value_change(5, t + 2, 1234));
     thread::sleep(Duration::from_millis(100));
+    let mut seq = 5;
+    type_character(&live, 'c', &mut seq, |raw| harness.send_event(raw));
     let events = harness.shutdown();
 
-    let types: Vec<(String, Option<u64>)> = events
-        .iter()
-        .filter_map(|e| match &e.payload {
-            ActionPayload::Type { value, .. } => Some((value.clone(), e.sequence_id)),
-            _ => None,
-        })
-        .collect();
     assert_eq!(
-        types,
-        vec![("a".to_string(), Some(2)), ("ab".to_string(), Some(5))],
+        types_and_keys(&events),
+        vec!["type a", "key b", "key c"],
         "got {events:?}"
     );
 }
@@ -5448,8 +5445,10 @@ impl AccessibilityBackend for MovingFocusBackend {
         self.scene.lock().unwrap().epoch
     }
 
+    /// Top-level windows are compared, as the platform's backend compares
+    /// them: a value change comes from a control inside the window.
     fn is_foreground_window(&self, window_handle: i64) -> bool {
-        self.scene.lock().unwrap().foreground == window_handle
+        self.scene.lock().unwrap().foreground == self.root_window_handle(window_handle)
     }
 
     fn focused_control(&self) -> i64 {
@@ -7094,7 +7093,7 @@ fn file_name_at_its_place(value: &str) -> ElementDescription {
     field
 }
 
-/// The maintainer's case: Ctrl+V in the file-name field, then the person goes
+/// The case in docent#998: Ctrl+V in the file-name field, then the person goes
 /// to the other field and types `b`, then back to the file-name field and
 /// types `x`. `in_window` is the window the other field is in.
 fn paste_then_other_field_then_back(
@@ -7137,7 +7136,7 @@ fn paste_then_other_field_then_back(
     harness.send_event(at_epoch(in_dialog(value_change(6, now_ms(), DIALOG)), 3));
 }
 
-/// The maintainer's case (docent#998,
+/// The case in docent#998 (
 /// https://github.com/Arsarneq/docent/issues/998): a paste key in field A,
 /// typing in field B, then typing in A again. UI Automation said B is another
 /// element than A, so B's typing is its `type`; A keeps its mark across the
@@ -7472,26 +7471,98 @@ fn regression_751_a_click_on_a_menu_item_that_changed_nothing_writes_no_type() {
     assert_eq!(type_values_of(&events), vec!["h"], "got {events:?}");
 }
 
-/// Other text set after a click on a menu item, behind a key pressed in its
-/// window in the second before it, changes the value, so it is written; the
-/// program's second report of it is not (DCP-13).
+/// Other text set after a click on a menu item (a paste chosen with the
+/// mouse), behind a key pressed in its window in the second before it: the
+/// click is the person's action and the change its effect, so it is no
+/// `type`, and the field is marked; the typing after it is keys (core CP-6,
+/// CP-21; DCP-9; docent#998, https://github.com/Arsarneq/docent/issues/998).
 #[test]
-fn regression_751_other_text_set_after_a_click_on_a_menu_item_is_one_type() {
+fn regression_751_other_text_set_after_a_click_on_a_menu_item_writes_no_type_and_marks_the_field() {
     let (mut pool, scene, action_rx) = one_worker_pool(file_name_field(""));
     dispatch_typing_of_h(&mut pool, &scene);
 
     pool.dispatch(menu_item_click(3));
     thread::sleep(Duration::from_millis(150));
-    field_holds(&scene, "g");
+    field_holds(&scene, "hg");
     pool.dispatch(in_dialog(value_change(4, now_ms(), DIALOG)));
     thread::sleep(Duration::from_millis(150));
     pool.dispatch(in_dialog(value_change(5, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    pool.dispatch(in_dialog(packet_key(6, now_ms(), u16::from(b'x'))));
+    thread::sleep(Duration::from_millis(150));
+    field_holds(&scene, "hgx");
+    pool.dispatch(in_dialog(value_change(7, now_ms(), DIALOG)));
 
     thread::sleep(Duration::from_millis(900));
     pool.shutdown();
     let events: Vec<ActionEvent> = action_rx.try_iter().collect();
 
-    assert_eq!(type_values_of(&events), vec!["h", "g"], "got {events:?}");
+    assert_eq!(
+        types_and_keys(&events),
+        vec!["type h", "key x"],
+        "got {events:?}"
+    );
+}
+
+/// A paste chosen with the mouse in a field the person moved to by a key
+/// (Tab, then a right-click and Paste in the field's menu), in the second
+/// after that key: the value change is no `type` and marks the field, and the
+/// typing after it is keys (core CP-6, CP-21; DCP-9; docent#998,
+/// https://github.com/Arsarneq/docent/issues/998).
+#[test]
+fn regression_998_a_paste_chosen_with_the_mouse_after_a_key_moved_to_the_field_marks_it() {
+    let mut arranged = field_controls("");
+    arranged.own.insert(OTHER_FIELD, other_field(""));
+    let (backend, scene, _queries, controls) =
+        MovingFocusBackend::with_controls(file_name_field(""), arranged);
+    let (mut pool, action_rx) = one_worker_pool_over(backend);
+    let other_holds = |text: &str| {
+        controls
+            .lock()
+            .unwrap()
+            .own
+            .get_mut(&OTHER_FIELD)
+            .unwrap()
+            .text = Some(text.to_string());
+        field_holds(&scene, text);
+    };
+    let in_other = |raw: RawEvent| {
+        let mut raw = at_epoch(in_dialog(raw), 2);
+        raw.callback_params[1] = OTHER_FIELD;
+        raw
+    };
+
+    pool.dispatch(in_field(layout_key(1, now_ms(), 0x09))); // Tab
+    thread::sleep(Duration::from_millis(150));
+    {
+        controls.lock().unwrap().focused = OTHER_FIELD;
+        let mut scene = scene.lock().unwrap();
+        scene.epoch = 2;
+        scene.element = other_field("");
+    }
+    let mut right_click = make_raw_event(RawEventType::RightClick, DIALOG);
+    right_click.sequence_id = 2;
+    pool.dispatch(right_click);
+    thread::sleep(Duration::from_millis(150));
+    pool.dispatch(menu_item_click(3));
+    thread::sleep(Duration::from_millis(150));
+    other_holds("pasted");
+    pool.dispatch(at_epoch(control_value_change(4, now_ms(), OTHER_FIELD), 2));
+    thread::sleep(Duration::from_millis(150));
+    pool.dispatch(in_other(packet_key(5, now_ms(), u16::from(b'x'))));
+    thread::sleep(Duration::from_millis(150));
+    other_holds("pastedx");
+    pool.dispatch(at_epoch(control_value_change(6, now_ms(), OTHER_FIELD), 2));
+
+    thread::sleep(Duration::from_millis(900));
+    pool.shutdown();
+    let events: Vec<ActionEvent> = action_rx.try_iter().collect();
+
+    assert_eq!(
+        types_and_keys(&events),
+        vec!["key Tab", "key x"],
+        "got {events:?}"
+    );
 }
 
 /// A password field reads as one bullet per character. Its change to text
@@ -8574,7 +8645,7 @@ fn a_click_completing_a_double_click_routes_to_the_previous_clicks_worker() {
                 match rx.recv() {
                     Ok(WorkerMessage::Event(raw)) => got.lock().unwrap().push(raw.sequence_id),
                     Ok(WorkerMessage::Flush(_))
-                    | Ok(WorkerMessage::EndTyping)
+                    | Ok(WorkerMessage::EndTyping | WorkerMessage::PointerPressed)
                     | Ok(WorkerMessage::WriteHeldKey)
                     | Ok(
                         WorkerMessage::UnrecordedKey { .. }
@@ -12159,6 +12230,81 @@ fn regression_998_a_carried_value_after_a_paste_key_is_no_type() {
     assert_eq!(
         typed_in_recorded_order(&harness.shutdown()),
         on_field(&["key v", "key Enter"])
+    );
+}
+
+/// Typing into a field that took a paste, where the field's own event answers
+/// a password field at the value change and the key's description did not:
+/// the typing is the field's masked `type`, and no `key` names a character
+/// typed (DCP-9, DCP-11; docent#998,
+/// https://github.com/Arsarneq/docent/issues/998).
+#[test]
+fn regression_998_typing_in_a_pasted_field_its_event_answers_a_password_field_is_its_masked_type() {
+    let (backend, _scene, _queries, controls) =
+        MovingFocusBackend::with_controls(save_button_focused(), field_controls(""));
+    controls
+        .lock()
+        .unwrap()
+        .carried
+        .push((FIELD_ID, 3, Ev::Password));
+    let harness = WorkerTestHarness::new(backend);
+    let t = now_ms();
+    let mut ctrl_v = numbered_in_field(layout_key(1, t, 0x56), 1);
+    ctrl_v.modifiers = (true, false, false, false);
+    harness.send_event(ctrl_v);
+    harness.send_event(numbered_in_field(packet_key(2, t + 1, u16::from(b'a')), 2));
+    harness.send_event(numbered_in_field(packet_key(3, t + 2, u16::from(b'b')), 3));
+    harness.send_event(control_value_change(4, t + 3, FIELD)); // raised for `b`
+    harness.send_event(numbered_in_field(layout_key(5, t + 4, 0x0D), 4)); // Enter
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        typed_in_recorded_order(&harness.shutdown()),
+        on_field(&["key v", "type ••••••••", "key Enter"])
+    );
+}
+
+/// The same with no control: the field of a window that took a paste, not
+/// confirmed to be another field than the pasted one, whose own event answers
+/// a password field at the value change. The typing is its masked `type`,
+/// and no `key` names a character typed (DCP-9, DCP-11; docent#998,
+/// https://github.com/Arsarneq/docent/issues/998).
+#[test]
+fn regression_998_typing_in_a_field_taken_for_a_pasted_one_its_event_answers_a_password_field_is_its_masked_type(
+) {
+    let (mut backend, scene, _queries, controls) =
+        MovingFocusBackend::with_controls(file_name_field(""), Controls::default());
+    backend.no_marks = true;
+    controls
+        .lock()
+        .unwrap()
+        .carried
+        .push(("Dialog > Edit:Other", 3, Ev::Password));
+    let harness = WorkerTestHarness::new(backend);
+
+    harness.send_event(in_dialog(ctrl_v(1)));
+    thread::sleep(Duration::from_millis(150));
+    {
+        let mut scene = scene.lock().unwrap();
+        scene.epoch = 2;
+        scene.element = other_field("");
+    }
+    harness.send_event(at_epoch(
+        numbered_in_dialog(packet_key(2, now_ms(), u16::from(b'a')), 2),
+        2,
+    ));
+    harness.send_event(at_epoch(
+        numbered_in_dialog(packet_key(3, now_ms(), u16::from(b'b')), 3),
+        2,
+    ));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(at_epoch(in_dialog(value_change(4, now_ms(), DIALOG)), 2));
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+    assert_eq!(
+        types_and_keys(&events),
+        vec!["key v", "type ••••••••"],
+        "got {events:?}"
     );
 }
 
