@@ -185,6 +185,7 @@ application has its own suite, documented in
 <!-- prettier-ignore -->
 | Test file | Covers |
 | --- | --- |
+| `adapter-hook-silent.test.js` | The Tauri adapter and the `hook_silent` notice (DCP-22): it reaches the notice listeners and never the pending list or the live action list. |
 | `adapter-tauri.test.js` | The Tauri adapter: settings, theme, recording mode, schema loading, send, the completeness-barrier wrappers, redaction, a dispatch or sync request the native transport could not send reporting the native reason, and the panel's mirror-back beside a seam save over one shared session store — the interleave between the adapter's round-trip and the panel's whole-blob save. |
 | `auto-sync-host.test.js` | The desktop background sync host: one shared cycle that hands the merge to the panel's live state, coalesced triggers, triggers dropped while capture runs, and the failure policy. |
 | `build-size.test.js` | Size tripwires over the built desktop bundle: the JavaScript budget and the total. |

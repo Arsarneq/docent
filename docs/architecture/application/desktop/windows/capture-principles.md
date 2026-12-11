@@ -39,6 +39,8 @@ The keyboard hook asks the focused control's input-method window two questions a
 
 [The capture pipeline](capture-pipeline.md#pre-capture-at-a-click) states how the budget is computed, what it buys, and the cap on describers.
 
+**DCP-22.** A recording does not lose input without saying so. Windows removes a low-level hook that times out and gives the application no sign, and a hook is never handed an input to an application it cannot see. A watcher thread, started and stopped with the capture session, tells that silence from a person who did nothing: every second it compares the time Windows last saw input by the person with the time either low-level hook was last handed one. It makes no call into another program (core [CP-20](../../../../architecture/system/capture-principles.md#observing-from-outside)). Where the last input is more than 2 s later than the last call of either hook and at least 1 s old, the watcher reports it once: one `hook_silent` notice on the action stream, which the panel shows as a warning on the recording view until the recording stops, and one line on stderr. It reports again only after a hook was handed an input again and then fell silent again. The notice is no action: it is never in the pending list or the file. It says that Windows had input the hooks were not handed, not why, and what the person did in that time is not recorded. [The capture pipeline](capture-pipeline.md#silent-hooks) states the rows.
+
 **DCP-2.** Events may arrive out-of-order from workers, and ordering is restored without delaying the user. These three rules hold:
 
 - The frontend delivers each event immediately, splicing it into the pending list by `sequence_id` (ordered insertion, no lag waiting on slower workers).

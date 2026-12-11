@@ -638,6 +638,15 @@ adapter.onActionEvent((action) => {
   appendLiveAction(action);
 });
 
+// The capture hooks went silent while the person worked (DCP-22): a warning
+// on the recording until it stops. Windows tells the app nothing of a removed
+// hook, so this notice is the only sign.
+const captureWarning = $('capture-warning');
+
+adapter.onCaptureNotice((notice) => {
+  if (notice.kind === 'hook_silent' && isRecording) captureWarning.classList.remove('hidden');
+});
+
 function appendLiveAction(action) {
   const html = renderStepDetailHtml([action]);
   pendingActionsSection.classList.remove('hidden');
@@ -1173,6 +1182,7 @@ const SVG_RESUME = `<svg viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.or
 const SVG_REC_DOT = `<svg viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><circle cx="10" cy="10" r="5" fill="currentColor"/></svg>`;
 
 function updateRecordingUI() {
+  if (!isRecording) captureWarning.classList.add('hidden');
   if (isRecording) {
     recordingBadge.innerHTML = `${SVG_REC_DOT} Recording`;
     recordingBadge.className = 'badge badge--recording';
