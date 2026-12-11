@@ -62,15 +62,16 @@ use super::win32_bindings::{
     COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
     EVENT_OBJECT_CREATE, EVENT_OBJECT_DESTROY, EVENT_OBJECT_FOCUS, EVENT_OBJECT_SELECTION,
     EVENT_OBJECT_VALUECHANGE, EVENT_SYSTEM_FOREGROUND, GA_ROOT, GA_ROOTOWNER, GUITHREADINFO,
-    GWL_STYLE, GW_OWNER, HANDLE, HHOOK, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, HKL,
-    HWINEVENTHOOK, HWND, INVALID_HANDLE_VALUE, KBDLLHOOKSTRUCT, KEY_READ, LASTINPUTINFO, LCID,
-    LLKHF_EXTENDED, LOCALE_ALLOW_NEUTRAL_NAMES, LOCALE_NAME_MAX_LENGTH, LPARAM, LRESULT,
-    MAPVK_VK_TO_CHAR, MSG, MSLLHOOKSTRUCT, MUI_LANGUAGE_NAME, OBJID_WINDOW, PM_NOREMOVE, POINT,
-    PROPERTYID, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, SMTO_ABORTIFHUNG, SMTO_BLOCK, SM_CXDOUBLECLK,
-    SM_CYDOUBLECLK, UIA_HWND, VK_LWIN, VK_RWIN, VK_SHIFT, VT_EMPTY, WH_KEYBOARD_LL, WH_MOUSE_LL,
-    WINEVENT_OUTOFCONTEXT, WM_APP, WM_IME_CONTROL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_QUIT, WM_RBUTTONDOWN,
-    WM_SYSKEYDOWN, WM_USER, WPARAM, WS_CHILD,
+    GUI_INMENUMODE, GUI_POPUPMENUMODE, GUI_SYSTEMMENUMODE, GWL_STYLE, GW_OWNER, HANDLE, HHOOK,
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, HKL, HWINEVENTHOOK, HWND, INVALID_HANDLE_VALUE,
+    KBDLLHOOKSTRUCT, KEY_READ, LASTINPUTINFO, LCID, LLKHF_EXTENDED, LOCALE_ALLOW_NEUTRAL_NAMES,
+    LOCALE_NAME_MAX_LENGTH, LPARAM, LRESULT, MAPVK_VK_TO_CHAR, MSG, MSLLHOOKSTRUCT,
+    MUI_LANGUAGE_NAME, OBJID_WINDOW, PM_NOREMOVE, POINT, PROPERTYID, RRF_RT_REG_DWORD,
+    RRF_RT_REG_SZ, SMTO_ABORTIFHUNG, SMTO_BLOCK, SM_CXDOUBLECLK, SM_CYDOUBLECLK, UIA_HWND, VK_LWIN,
+    VK_RWIN, VK_SHIFT, VT_EMPTY, WH_KEYBOARD_LL, WH_MOUSE_LL, WINEVENT_OUTOFCONTEXT, WM_APP,
+    WM_IME_CONTROL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEHWHEEL,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_QUIT, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_USER, WPARAM,
+    WS_CHILD,
 };
 use super::win32_bindings::{
     IAgileObject, IUIAutomationCacheRequest, IUIAutomationPropertyChangedEventHandler,
@@ -654,6 +655,11 @@ thread_local! {
     /// dialog that opens afterwards.
     static INPUT_LAST_KEYBOARD_WINDOW: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
 
+    /// The focus epoch under which a value change with no keyboard input was
+    /// last dispatched to mark the focused field
+    /// (`input_dispatch_marking_value_change`); `0` for none.
+    static INPUT_MARKING_EPOCH: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+
     /// Timestamp of the most recent left click — stamped at WM_LBUTTONDOWN (a
     /// selection can fire between down and up) and again when WM_LBUTTONUP
     /// classifies a click. A selection within `timing::CLICK_REDUNDANCY_MS` of
@@ -733,6 +739,9 @@ pub struct WindowsCapture {
     /// Whether the captures this layer starts measure their timings: not
     /// while a re-record is open.
     timings_measuring: bool,
+    /// The fields that took a paste or a drop, kept across this layer's
+    /// captures: a pause is a stop and a start, and lifts no mark (DCP-9).
+    marked_fields: Arc<super::worker_pool::MarkedFields>,
 }
 
 impl WindowsCapture {
@@ -753,6 +762,7 @@ impl WindowsCapture {
             timings: Timings::off(),
             timings_sink: None,
             timings_measuring: true,
+            marked_fields: Arc::default(),
         }
     }
 }
@@ -1146,30 +1156,35 @@ impl CaptureLayer for WindowsCapture {
         let (ready_tx, ready_rx) = std::sync::mpsc::channel::<()>();
 
         // --- Create WorkerPool with WORKER_COUNT workers ---
-        let mut pool = WorkerPool::new(WORKER_COUNT, sender.clone(), {
-            let excluded_pid = excluded_pid.clone();
-            let ready_tx = ready_tx.clone();
-            let timings = self.timings.clone();
-            move |index, rx, queue_len, action_sender, pending| {
+        let mut pool = WorkerPool::with_marked_fields(
+            WORKER_COUNT,
+            sender.clone(),
+            Arc::clone(&self.marked_fields),
+            {
                 let excluded_pid = excluded_pid.clone();
                 let ready_tx = ready_tx.clone();
-                let timings = timings.clone();
-                thread::spawn(move || {
-                    let backend = WindowsAccessibilityBackend::new();
-                    worker_loop_with_timings(
-                        index,
-                        backend,
-                        rx,
-                        queue_len,
-                        action_sender,
-                        excluded_pid,
-                        pending,
-                        Some(ready_tx),
-                        timings,
-                    );
-                })
-            }
-        });
+                let timings = self.timings.clone();
+                move |index, rx, queue_len, action_sender, pending| {
+                    let excluded_pid = excluded_pid.clone();
+                    let ready_tx = ready_tx.clone();
+                    let timings = timings.clone();
+                    thread::spawn(move || {
+                        let backend = WindowsAccessibilityBackend::new();
+                        worker_loop_with_timings(
+                            index,
+                            backend,
+                            rx,
+                            queue_len,
+                            action_sender,
+                            excluded_pid,
+                            pending,
+                            Some(ready_tx),
+                            timings,
+                        );
+                    })
+                }
+            },
+        );
 
         // Block (bounded) until every worker is past its cold init and looping.
         // We expect exactly WORKER_COUNT "ready" signals; the generous per-signal
@@ -1681,6 +1696,7 @@ fn input_thread_main(
     INPUT_LAST_INPUT_WINDOW.with(|w| w.set(0));
     INPUT_LAST_KEYBOARD_TIMESTAMP.with(|t| t.set(0));
     INPUT_LAST_KEYBOARD_WINDOW.with(|w| w.set(0));
+    INPUT_MARKING_EPOCH.with(|e| e.set(0));
     INPUT_LAST_CLICK_TIMESTAMP.with(|t| t.set(0));
 
     Ok(())
@@ -1952,6 +1968,53 @@ fn focus_epoch_advance_by_person() {
         super::worker_pool::FOCUS_EPOCH_PERSON_STEP,
         Ordering::SeqCst,
     );
+}
+
+/// A value change with no keyboard input in its window in the second before
+/// it (DCP-7) writes nothing; it is dispatched to mark the field that has the
+/// focus (DCP-9, [`super::worker_pool::VALUE_CHANGE_WITH_NO_KEY`]) when it
+/// comes from the control that holds the keyboard focus in the window in
+/// front, and only the first such change under one focus epoch: the focused
+/// field is the same for the rest, and a program that changes a value many
+/// times a second (a progress bar, a clock) is described once.
+fn input_dispatch_marking_value_change(
+    hwnd: HWND,
+    window_handle: i64,
+    process_id: u32,
+    timestamp: u64,
+) {
+    let foreground = unsafe { GetForegroundWindow() };
+    let focused = unsafe { focused_control_of_thread(GetWindowThreadProcessId(foreground, None)) };
+    if foreground.0.is_null() || focused != hwnd.0 as i64 {
+        return;
+    }
+    let epoch = FOCUS_EPOCH.load(Ordering::SeqCst);
+    if INPUT_MARKING_EPOCH.with(|last| last.replace(epoch)) == epoch {
+        return;
+    }
+    input_dispatch_raw_event(RawEvent {
+        event_type: RawEventType::ValueChange,
+        sequence_id: 0,
+        timestamp,
+        screen_x: 0,
+        screen_y: 0,
+        window_handle,
+        process_id,
+        key_code: 0,
+        modifiers: (false, false, false, false),
+        ctrl_alt_read: None,
+        scroll_delta: 0.0,
+        callback_params: [0, 0, super::worker_pool::VALUE_CHANGE_WITH_NO_KEY, 0],
+        key_value: 0,
+        keyboard_layout: 0,
+        keyboard_thread: 0,
+        caps_lock: false,
+        pre_captured_element: None,
+        focus_epoch: 0,
+        held: Vec::new(),
+        window_title: None,
+        window_at_input: None,
+    });
 }
 
 /// Dispatch a `RawEvent` to the bridge thread, after the foreground event
@@ -2691,7 +2754,10 @@ unsafe fn input_win_event_handle(
                 last_keyboard,
                 timing::VALUE_CHANGE_CORRELATION_MS,
             ) {
-                return; // No recent keyboard input — suppress.
+                // No recent keyboard input: nothing to write, but it can
+                // mark the field that has the focus (DCP-9).
+                input_dispatch_marking_value_change(hwnd, window_handle, process_id, timestamp);
+                return;
             }
             // Check that the keyboard input targeted the same root window.
             let last_kb_window = INPUT_LAST_KEYBOARD_WINDOW.with(|w| w.get());
@@ -2712,7 +2778,10 @@ unsafe fn input_win_event_handle(
                     kb_root_resolved.0 as i64
                 };
                 if vc_root_h != kb_root_h {
-                    return; // Different root window — suppress.
+                    // Different root window: nothing to write, but it can
+                    // mark the field that has the focus (DCP-9).
+                    input_dispatch_marking_value_change(hwnd, window_handle, process_id, timestamp);
+                    return;
                 }
             }
 
@@ -3320,17 +3389,25 @@ unsafe fn input_keys_held() -> super::held_keys::KeysHeld {
 /// system's own record of the thread's input state: it sends the thread no
 /// message, so it returns at once however busy the program is.
 unsafe fn focused_control_of_thread(thread_id: u32) -> i64 {
+    focus_and_menu_of_thread(thread_id).0
+}
+
+/// [`focused_control_of_thread`], and whether the window system holds the
+/// thread in a menu mode (a menu bar, a pop-up or a window menu open), from
+/// the same one read. `(0, false)` when nothing can be read.
+unsafe fn focus_and_menu_of_thread(thread_id: u32) -> (i64, bool) {
     if thread_id == 0 {
-        return 0;
+        return (0, false);
     }
     let mut info = GUITHREADINFO {
         cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
         ..Default::default()
     };
     if GetGUIThreadInfo(thread_id, &mut info).as_bool() {
-        info.hwndFocus.0 as i64
+        let menu = (GUI_INMENUMODE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE) as u32;
+        (info.hwndFocus.0 as i64, info.flags & menu != 0)
     } else {
-        0
+        (0, false)
     }
 }
 
@@ -3439,11 +3516,12 @@ unsafe extern "system" fn input_keyboard_ll_proc(
                 }
 
                 // The control holding the keyboard focus, for the worker to
-                // settle the key on; none for a key with no window, whose
+                // settle the key on, and whether the thread had a menu open
+                // at the key (DCP-13); none for a key with no window, whose
                 // focused control is the excluded window's.
-                let control = match attribution {
-                    KeyAttribution::NoWindow => 0,
-                    _ => focused_control_of_thread(thread_id),
+                let (control, in_menu) = match attribution {
+                    KeyAttribution::NoWindow => (0, false),
+                    _ => focus_and_menu_of_thread(thread_id),
                 };
                 // What the input method of that control says of itself at
                 // this press, before the key takes effect; none for a key
@@ -3505,7 +3583,12 @@ unsafe extern "system" fn input_keyboard_ll_proc(
                             }
                             | super::held_keys::input_method_param(input_method),
                         control,
-                        INPUT_PART_FOCUS.with(|note| note.borrow().of(control)),
+                        INPUT_PART_FOCUS.with(|note| note.borrow().of(control))
+                            | if in_menu {
+                                super::worker_pool::KEY_IN_OPEN_MENU
+                            } else {
+                                0
+                            },
                         i64::from(layout_char)
                             | super::held_keys::dead_as_pressed_param(dead_as_pressed)
                             | if repeat {

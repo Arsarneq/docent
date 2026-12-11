@@ -37,6 +37,9 @@ Windows.Win32.FindNextFileW
 Windows.Win32.FindWindowW
 Windows.Win32.GA_ROOT
 Windows.Win32.GA_ROOTOWNER
+Windows.Win32.GUI_INMENUMODE
+Windows.Win32.GUI_POPUPMENUMODE
+Windows.Win32.GUI_SYSTEMMENUMODE
 Windows.Win32.GWL_STYLE
 Windows.Win32.GW_OWNER
 Windows.Win32.GetAncestor

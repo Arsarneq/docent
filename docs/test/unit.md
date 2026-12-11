@@ -232,6 +232,7 @@ half of the extension is documented in
 | `project-export.test.js` | The panel's export build, run against the shipped module: the project open in the panel asked for by its id, the stamped document, and failures answered in-band. |
 | `recorder-logic.test.js` | The extracted content-script logic (selectors, locators, element description, the key-press decision with its shortcut modifiers, the sensitive-element and no-typed-text rules held equal to the worker's, part-by-part fields, the scroll decision) and the recorder's scroll literals. |
 | `recorder-mirror-parity.test.js` | The recorder's two copies of the capture logic stay textually identical under the mechanical transformation. |
+| `role-name-label.test.js` | The `role_name` and `label` locator candidates: the role attribute rule and each row of the role table, each naming rule in its order, the text rule and what it leaves out (hidden parts, entry controls and what they hold), the three label mechanisms, the measured pairs and their 100-element bound. Its pages are built with the test-only tree of `packages/shared/tests/unit/vector-measurement-dom.js`. |
 | `recording-mode.test.js` | Recording-mode persistence through the Chrome adapter. |
 | `regression-294-window-rect.test.js` | A static-source guard that the extension emits no desktop-only window rectangle field. |
 | `schema-validation.test.js` | Extension export data validates against the extension schema composed from its source layers, negative cases included. |

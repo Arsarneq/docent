@@ -149,10 +149,12 @@ proptest! {
                             wc.fetch_add(1, Ordering::SeqCst);
                         }
                         Ok(WorkerMessage::Flush(_)) => {}
-                        Ok(WorkerMessage::EndTyping)
+                        Ok(WorkerMessage::EndTyping | WorkerMessage::PointerPressed)
                     | Ok(WorkerMessage::WriteHeldKey)
                     | Ok(WorkerMessage::EndScroll(_))
-                            | Ok(WorkerMessage::UnrecordedKey { .. } | WorkerMessage::AccentsNotKnown)
+                            | Ok(WorkerMessage::UnrecordedKey { .. }
+                            | WorkerMessage::AccentsNotKnown
+                            | WorkerMessage::MarkDropTarget(_))
                             | Ok(WorkerMessage::LookAtFocus) => {}
                         Ok(WorkerMessage::Shutdown) => break,
                         Err(_) => break,
@@ -319,10 +321,12 @@ proptest! {
                             events.lock().unwrap().push(event_name.to_string());
                         }
                         Ok(WorkerMessage::Flush(_)) => {}
-                        Ok(WorkerMessage::EndTyping)
+                        Ok(WorkerMessage::EndTyping | WorkerMessage::PointerPressed)
                     | Ok(WorkerMessage::WriteHeldKey)
                     | Ok(WorkerMessage::EndScroll(_))
-                            | Ok(WorkerMessage::UnrecordedKey { .. } | WorkerMessage::AccentsNotKnown)
+                            | Ok(WorkerMessage::UnrecordedKey { .. }
+                            | WorkerMessage::AccentsNotKnown
+                            | WorkerMessage::MarkDropTarget(_))
                             | Ok(WorkerMessage::LookAtFocus) => {}
                         Ok(WorkerMessage::Shutdown) => break,
                         Err(_) => break,
@@ -442,6 +446,7 @@ use docent_desktop_lib::capture::worker_pool::{
     dispatch_introducing, focus_names_a_part, key_number_param, selection_params, worker_loop,
     worker_loop_with_timings, AccessibilityBackend, ContextIntroductions, ControlLook,
     ControlNature, PartFocusNote, PendingBuffers, SelectionControl, FOCUS_EPOCH_PERSON_STEP,
+    KEY_IN_OPEN_MENU, VALUE_CHANGE_WITH_NO_KEY,
 };
 use docent_desktop_lib::capture::{
     ActionPayload, CaptureError, CaptureMode, ElementDescription, Modifiers,
@@ -1061,11 +1066,13 @@ fn worker_panic_respawns_and_redistributes() {
                             wc.fetch_add(1, Ordering::SeqCst);
                         }
                         Ok(WorkerMessage::Flush(_)) => {}
-                        Ok(WorkerMessage::EndTyping)
+                        Ok(WorkerMessage::EndTyping | WorkerMessage::PointerPressed)
                         | Ok(WorkerMessage::WriteHeldKey)
                         | Ok(WorkerMessage::EndScroll(_))
                         | Ok(
-                            WorkerMessage::UnrecordedKey { .. } | WorkerMessage::AccentsNotKnown,
+                            WorkerMessage::UnrecordedKey { .. }
+                            | WorkerMessage::AccentsNotKnown
+                            | WorkerMessage::MarkDropTarget(_),
                         )
                         | Ok(WorkerMessage::LookAtFocus) => {}
                         Ok(WorkerMessage::Shutdown) => break,
@@ -1141,10 +1148,14 @@ fn repeatedly_failing_workers_get_respawned_and_shutdown_completes() {
                         panic!("simulated worker panic");
                     }
                     Ok(WorkerMessage::Flush(_)) => {}
-                    Ok(WorkerMessage::EndTyping)
+                    Ok(WorkerMessage::EndTyping | WorkerMessage::PointerPressed)
                     | Ok(WorkerMessage::WriteHeldKey)
                     | Ok(WorkerMessage::EndScroll(_))
-                    | Ok(WorkerMessage::UnrecordedKey { .. } | WorkerMessage::AccentsNotKnown)
+                    | Ok(
+                        WorkerMessage::UnrecordedKey { .. }
+                        | WorkerMessage::AccentsNotKnown
+                        | WorkerMessage::MarkDropTarget(_),
+                    )
                     | Ok(WorkerMessage::LookAtFocus) => {}
                     Ok(WorkerMessage::Shutdown) => {}
                     Err(_) => {}
@@ -3781,10 +3792,12 @@ proptest! {
                             }
                         }
                         Ok(WorkerMessage::Flush(_)) => {}
-                        Ok(WorkerMessage::EndTyping)
+                        Ok(WorkerMessage::EndTyping | WorkerMessage::PointerPressed)
                     | Ok(WorkerMessage::WriteHeldKey)
                     | Ok(WorkerMessage::EndScroll(_))
-                            | Ok(WorkerMessage::UnrecordedKey { .. } | WorkerMessage::AccentsNotKnown)
+                            | Ok(WorkerMessage::UnrecordedKey { .. }
+                            | WorkerMessage::AccentsNotKnown
+                            | WorkerMessage::MarkDropTarget(_))
                             | Ok(WorkerMessage::LookAtFocus) => {}
                         Ok(WorkerMessage::Shutdown) => break,
                         Err(_) => break,
@@ -4346,13 +4359,17 @@ fn messages_sent_for(events: Vec<RawEvent>) -> Vec<Vec<&'static str>> {
             thread::spawn(move || loop {
                 match rx.recv() {
                     Ok(WorkerMessage::Event(_)) => sent.lock().unwrap().push("event"),
-                    Ok(WorkerMessage::EndTyping) => sent.lock().unwrap().push("end typing"),
+                    Ok(WorkerMessage::EndTyping | WorkerMessage::PointerPressed) => {
+                        sent.lock().unwrap().push("end typing")
+                    }
                     Ok(WorkerMessage::WriteHeldKey) => sent.lock().unwrap().push("write held key"),
                     Ok(WorkerMessage::EndScroll(_)) => sent.lock().unwrap().push("end scroll"),
                     Ok(WorkerMessage::LookAtFocus) => sent.lock().unwrap().push("look at focus"),
-                    Ok(WorkerMessage::UnrecordedKey { .. } | WorkerMessage::AccentsNotKnown) => {
-                        sent.lock().unwrap().push("unrecorded key")
-                    }
+                    Ok(
+                        WorkerMessage::UnrecordedKey { .. }
+                        | WorkerMessage::AccentsNotKnown
+                        | WorkerMessage::MarkDropTarget(_),
+                    ) => sent.lock().unwrap().push("unrecorded key"),
                     Ok(WorkerMessage::Flush(_)) => {}
                     Ok(WorkerMessage::Shutdown) | Err(_) => break,
                 }
@@ -4515,10 +4532,10 @@ fn regression_719_the_shutdown_drain_reads_past_messages_that_are_no_event() {
 }
 
 /// A value change that reaches the worker after the click that ended the
-/// typing is not folded back into the `type` already written: it starts the
-/// field's next `type`, behind the click.
+/// typing is the click's effect, not the text of the key before it: it is no
+/// `type` and marks the field, and that key is its `key` (DCP-9).
 #[test]
-fn a_value_change_arriving_after_the_click_starts_the_next_type() {
+fn a_value_change_arriving_after_the_click_is_no_type_and_marks_the_field() {
     let gate = closed_gate();
     open_gate(&gate);
     let live = Arc::new(Mutex::new(String::new()));
@@ -4536,18 +4553,13 @@ fn a_value_change_arriving_after_the_click_starts_the_next_type() {
     live.lock().unwrap().push('b');
     harness.send_event(value_change(5, t + 2, 1234));
     thread::sleep(Duration::from_millis(100));
+    let mut seq = 5;
+    type_character(&live, 'c', &mut seq, |raw| harness.send_event(raw));
     let events = harness.shutdown();
 
-    let types: Vec<(String, Option<u64>)> = events
-        .iter()
-        .filter_map(|e| match &e.payload {
-            ActionPayload::Type { value, .. } => Some((value.clone(), e.sequence_id)),
-            _ => None,
-        })
-        .collect();
     assert_eq!(
-        types,
-        vec![("a".to_string(), Some(2)), ("ab".to_string(), Some(5))],
+        types_and_keys(&events),
+        vec!["type a", "key b", "key c"],
         "got {events:?}"
     );
 }
@@ -4700,6 +4712,8 @@ struct MovingFocusBackend {
     fails: bool,
     /// The backend cannot say whether the focused element is the marked one.
     no_marks: bool,
+    /// The element at any point is the focused one (a drop on the field).
+    points_at_focus: bool,
     controls: Arc<Mutex<Controls>>,
 }
 
@@ -4823,6 +4837,7 @@ impl MovingFocusBackend {
                 marked_before: Mutex::new(None),
                 fails: false,
                 no_marks: false,
+                points_at_focus: false,
                 controls: Arc::default(),
             },
             scene,
@@ -4847,7 +4862,8 @@ impl AccessibilityBackend for MovingFocusBackend {
     fn cleanup(&mut self) {}
 
     fn element_at_point(&self, _x: i32, _y: i32) -> Option<ElementDescription> {
-        None
+        self.points_at_focus
+            .then(|| self.scene.lock().unwrap().element.clone())
     }
 
     fn focused_element(&self) -> Option<ElementDescription> {
@@ -4888,8 +4904,10 @@ impl AccessibilityBackend for MovingFocusBackend {
         self.scene.lock().unwrap().epoch
     }
 
+    /// Top-level windows are compared, as the platform's backend compares
+    /// them: a value change comes from a control inside the window.
     fn is_foreground_window(&self, window_handle: i64) -> bool {
-        self.scene.lock().unwrap().foreground == window_handle
+        self.scene.lock().unwrap().foreground == self.root_window_handle(window_handle)
     }
 
     fn focused_control(&self) -> i64 {
@@ -5697,10 +5715,11 @@ fn with_no_identity_answer_typing_in_a_password_field_under_a_changing_title_is_
 }
 
 /// The field's text pasted over itself with Ctrl+V while the page title below
-/// the window changes: the paste key was pressed in the same element, so the
-/// value is the pasted text and is written again (desktop capture DCP-13).
+/// the window changes: the paste key is its `key`, and the field's report of
+/// the pasted text is no `type` (core CP-21, DCP-9; docent#998,
+/// https://github.com/Arsarneq/docent/issues/998).
 #[test]
-fn the_same_text_pasted_over_itself_under_a_changing_title_is_written_again() {
+fn regression_998_the_same_text_pasted_over_itself_under_a_changing_title_writes_no_type() {
     let (backend, scene, _) = MovingFocusBackend::new(field_under_title(""));
     let harness = WorkerTestHarness::new(backend);
 
@@ -5709,16 +5728,18 @@ fn the_same_text_pasted_over_itself_under_a_changing_title_is_written_again() {
     show_under_title(&scene, "h", Some("h"));
     harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
     thread::sleep(Duration::from_millis(150));
-    let mut paste = layout_key(3, now_ms(), 0x56);
-    paste.modifiers = (true, false, false, false);
-    harness.send_event(in_dialog(paste));
+    harness.send_event(in_dialog(ctrl_v(3)));
     thread::sleep(Duration::from_millis(150));
     show_under_title(&scene, "h - pasted", Some("h"));
     harness.send_event(in_dialog(value_change(4, now_ms(), DIALOG)));
 
     thread::sleep(Duration::from_millis(900));
     let events = harness.shutdown();
-    assert_eq!(type_values_of(&events), vec!["h", "h"], "got {events:?}");
+    assert_eq!(
+        types_and_keys(&events),
+        vec!["type h", "key v"],
+        "got {events:?}"
+    );
 }
 
 /// Another element at the same place, with the same description, is another
@@ -5999,10 +6020,13 @@ fn regression_736_the_same_text_typed_over_itself_is_recorded() {
     );
 }
 
-/// A value pasted, undone and pasted again, with no typing key at all and a
-/// title that changes with each: every value the field took is recorded.
+/// docent#998 (https://github.com/Arsarneq/docent/issues/998): a value pasted,
+/// undone and brought back, then a key typed, in an editor whose title gains
+/// and drops an unsaved mark. The field took a paste, so it keeps its mark
+/// through the undo and the redo: every key is a `key`, and no `type` holds
+/// the pasted text (DCP-9).
 #[test]
-fn regression_736_a_value_pasted_undone_and_pasted_again_is_recorded() {
+fn regression_998_undo_and_redo_in_a_pasted_field_write_no_type() {
     let mut field = file_name_field("");
     field.element.selector = "Window:doc - Editor > Edit:Text".to_string();
     field.element.place_in_window = Some("Edit:Text".to_string());
@@ -6018,7 +6042,7 @@ fn regression_736_a_value_pasted_undone_and_pasted_again_is_recorded() {
     for (code, selector, value) in [
         (0x56, "Window:*doc - Editor > Edit:Text", "h"), // Ctrl+V
         (0x5A, "Window:doc - Editor > Edit:Text", ""),   // Ctrl+Z
-        (0x56, "Window:*doc - Editor > Edit:Text", "h"), // Ctrl+V
+        (0x59, "Window:*doc - Editor > Edit:Text", "h"), // Ctrl+Y
     ] {
         seq += 1;
         let mut key = layout_key(seq, now_ms(), code);
@@ -6030,158 +6054,260 @@ fn regression_736_a_value_pasted_undone_and_pasted_again_is_recorded() {
         harness.send_event(in_dialog(value_change(seq, now_ms(), DIALOG)));
         thread::sleep(Duration::from_millis(150));
     }
+    harness.send_event(in_dialog(layout_key(seq + 1, now_ms(), 0x58)));
+    thread::sleep(Duration::from_millis(150));
+    set("Window:*doc - Editor > Edit:Text", "hx");
+    harness.send_event(in_dialog(value_change(seq + 2, now_ms(), DIALOG)));
 
     thread::sleep(Duration::from_millis(900));
     let events = harness.shutdown();
 
     assert_eq!(
-        type_values_of(&events),
-        vec!["h", "", "h"],
+        types_and_keys(&events),
+        vec!["key v", "key z", "key y", "key x"],
         "got {events:?}"
     );
 }
 
-/// The same text pasted over itself: the value change that follows a paste
-/// key is the person's entry, also where it repeats the field's value.
+/// Ctrl+V, Ctrl+Shift+V or Shift+Insert in a field: the key is its `key`, and
+/// the field's value change behind it, the pasted text, is no `type` (core
+/// CP-21, DCP-9; docent#998,
+/// https://github.com/Arsarneq/docent/issues/998).
 #[test]
-fn regression_751_the_same_text_pasted_over_itself_is_recorded() {
-    for (name, paste_code, paste_modifiers) in [
+fn regression_998_a_paste_key_writes_its_key_and_no_type() {
+    for (name, code, modifiers) in [
         ("Ctrl+V", 0x56, (true, false, false, false)),
+        ("Ctrl+Shift+V", 0x56, (true, true, false, false)),
         ("Shift+Insert", 0x2D, (false, true, false, false)),
     ] {
         let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
         let harness = WorkerTestHarness::new(backend);
-        let mut seq = 0;
-        // Paste, select all, paste again: the field holds "h" after each paste.
-        for (code, modifiers, reports) in [
-            (paste_code, paste_modifiers, true),
-            (0x41, (true, false, false, false), false), // Ctrl+A
-            (paste_code, paste_modifiers, true),
-        ] {
-            seq += 1;
-            let mut key = layout_key(seq, now_ms(), code);
-            key.modifiers = modifiers;
-            harness.send_event(in_dialog(key));
-            thread::sleep(Duration::from_millis(150));
-            if reports {
-                {
-                    let mut scene = scene.lock().unwrap();
-                    scene.element.text = Some("h".to_string());
-                    scene.element.value = Some("h".to_string());
-                }
-                seq += 1;
-                harness.send_event(in_dialog(value_change(seq, now_ms(), DIALOG)));
-                thread::sleep(Duration::from_millis(150));
-            }
-        }
+        let mut paste = layout_key(1, now_ms(), code);
+        paste.modifiers = modifiers;
+        harness.send_event(in_dialog(paste));
+        thread::sleep(Duration::from_millis(150));
+        field_holds(&scene, "h");
+        harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
 
         thread::sleep(Duration::from_millis(900));
         let events = harness.shutdown();
 
         assert_eq!(
             type_values_of(&events),
-            vec!["h", "h"],
+            Vec::<String>::new(),
             "{name}: got {events:?}"
         );
+        assert_eq!(key_names_of(&events).len(), 1, "{name}: got {events:?}");
     }
 }
 
-/// The pasted text can be reported after the next key: it is the paste's
-/// value change all the same.
+/// The pasted text reported after the next key: it is no `type` all the same
+/// (DCP-9; docent#998, https://github.com/Arsarneq/docent/issues/998).
 #[test]
-fn regression_751_a_paste_reported_after_the_next_key_is_recorded() {
+fn regression_998_a_paste_reported_after_the_next_key_writes_no_type() {
     let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
     let harness = WorkerTestHarness::new(backend);
-    let ctrl = (true, false, false, false);
-    let none = (false, false, false, false);
 
-    let mut paste = layout_key(1, now_ms(), 0x56);
-    paste.modifiers = ctrl;
-    harness.send_event(in_dialog(paste));
+    harness.send_event(in_dialog(ctrl_v(1)));
     thread::sleep(Duration::from_millis(150));
-    {
-        let mut scene = scene.lock().unwrap();
-        scene.element.text = Some("h".to_string());
-        scene.element.value = Some("h".to_string());
-    }
-    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    harness.send_event(in_dialog(layout_key(2, now_ms(), 0x0D)));
     thread::sleep(Duration::from_millis(150));
-    // Select all, paste the same text, and press Home before the program
-    // reports the paste.
-    for (seq, code, modifiers) in [(3, 0x41, ctrl), (4, 0x56, ctrl), (5, 0x24, none)] {
-        let mut key = layout_key(seq, now_ms(), code);
-        key.modifiers = modifiers;
-        harness.send_event(in_dialog(key));
-        thread::sleep(Duration::from_millis(150));
-    }
-    harness.send_event(in_dialog(value_change(6, now_ms(), DIALOG)));
+    field_holds(&scene, "h");
+    harness.send_event(in_dialog(value_change(3, now_ms(), DIALOG)));
 
     thread::sleep(Duration::from_millis(900));
     let events = harness.shutdown();
 
-    assert_eq!(type_values_of(&events), vec!["h", "h"], "got {events:?}");
+    assert_eq!(
+        types_and_keys(&events),
+        vec!["key v", "key Enter"],
+        "got {events:?}"
+    );
 }
 
-/// The stated limit of the paste key: one that pasted nothing still waits for
-/// the field's next value change, and a repeated report is taken for its text.
+/// A paste key marks its field whether or not the program pasted anything:
+/// the typing after it is written as keys (DCP-9; docent#998,
+/// https://github.com/Arsarneq/docent/issues/998).
 #[test]
-fn regression_751_a_paste_key_that_pasted_nothing_takes_the_next_report_for_its_text() {
+fn regression_998_a_paste_key_that_pasted_nothing_marks_the_field() {
     let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
     let harness = WorkerTestHarness::new(backend);
 
     harness.send_event(in_dialog(packet_key(1, now_ms(), u16::from(b'h'))));
     thread::sleep(Duration::from_millis(150));
-    {
-        let mut scene = scene.lock().unwrap();
-        scene.element.text = Some("h".to_string());
-        scene.element.value = Some("h".to_string());
-    }
+    field_holds(&scene, "h");
     harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
     thread::sleep(Duration::from_millis(150));
     // Ctrl+V with nothing to paste: the program reports no change for it.
-    let mut paste = layout_key(3, now_ms(), 0x56);
-    paste.modifiers = (true, false, false, false);
-    harness.send_event(in_dialog(paste));
+    harness.send_event(in_dialog(ctrl_v(3)));
     thread::sleep(Duration::from_millis(150));
-    harness.send_event(in_dialog(value_change(4, now_ms(), DIALOG)));
-
-    thread::sleep(Duration::from_millis(900));
-    let events = harness.shutdown();
-
-    assert_eq!(type_values_of(&events), vec!["h", "h"], "got {events:?}");
-}
-
-/// A paste key stands for one value change: the same value reported again
-/// after it is a repeated report, as after typing.
-#[test]
-fn regression_751_a_value_change_reported_twice_after_a_paste_is_one_type() {
-    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
-    let harness = WorkerTestHarness::new(backend);
-
-    let mut paste = layout_key(1, now_ms(), 0x56);
-    paste.modifiers = (true, false, false, false);
-    harness.send_event(in_dialog(paste));
+    harness.send_event(in_dialog(packet_key(4, now_ms(), u16::from(b'x'))));
     thread::sleep(Duration::from_millis(150));
-    {
-        let mut scene = scene.lock().unwrap();
-        scene.element.text = Some("h".to_string());
-        scene.element.value = Some("h".to_string());
-    }
-    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
-    thread::sleep(Duration::from_millis(150));
-    harness.send_event(in_dialog(value_change(3, now_ms(), DIALOG)));
-    thread::sleep(Duration::from_millis(150));
-    // A key that pastes nothing follows; the program reports once more.
-    let mut select_all = layout_key(4, now_ms(), 0x41);
-    select_all.modifiers = (true, false, false, false);
-    harness.send_event(in_dialog(select_all));
-    thread::sleep(Duration::from_millis(150));
+    field_holds(&scene, "hx");
     harness.send_event(in_dialog(value_change(5, now_ms(), DIALOG)));
 
     thread::sleep(Duration::from_millis(900));
     let events = harness.shutdown();
 
-    assert_eq!(type_values_of(&events), vec!["h"], "got {events:?}");
+    assert_eq!(
+        types_and_keys(&events),
+        vec!["type h", "key v", "key x"],
+        "got {events:?}"
+    );
+}
+
+/// A paste the program reports twice writes its key and no `type` (DCP-9;
+/// docent#998, https://github.com/Arsarneq/docent/issues/998).
+#[test]
+fn regression_998_a_value_change_reported_twice_after_a_paste_writes_no_type() {
+    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let harness = WorkerTestHarness::new(backend);
+
+    harness.send_event(in_dialog(ctrl_v(1)));
+    thread::sleep(Duration::from_millis(150));
+    field_holds(&scene, "h");
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(in_dialog(value_change(3, now_ms(), DIALOG)));
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+
+    assert_eq!(types_and_keys(&events), vec!["key v"], "got {events:?}");
+}
+
+/// Typing after a paste key in the same field is written as keys: a `type`
+/// would hold the field's whole value, the pasted text with it (core CP-21,
+/// DCP-9; docent#998, https://github.com/Arsarneq/docent/issues/998).
+#[test]
+fn regression_998_typing_after_a_paste_key_is_written_as_keys() {
+    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let harness = WorkerTestHarness::new(backend);
+
+    harness.send_event(in_dialog(ctrl_v(1)));
+    thread::sleep(Duration::from_millis(150));
+    field_holds(&scene, "h");
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    let mut seq = 2;
+    for (unit, value) in [(b'x', "hx"), (b'y', "hxy")] {
+        seq += 1;
+        harness.send_event(in_dialog(packet_key(seq, now_ms(), u16::from(unit))));
+        thread::sleep(Duration::from_millis(100));
+        field_holds(&scene, value);
+        seq += 1;
+        harness.send_event(in_dialog(value_change(seq, now_ms(), DIALOG)));
+        thread::sleep(Duration::from_millis(100));
+    }
+    harness.send_event(in_dialog(layout_key(seq + 1, now_ms(), 0x0D)));
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+
+    assert_eq!(
+        types_and_keys(&events),
+        vec!["key v", "key x", "key y", "key Enter"],
+        "got {events:?}"
+    );
+}
+
+/// A field that took a paste keeps its mark when it is emptied: the typing
+/// after is keys (DCP-9; docent#998,
+/// https://github.com/Arsarneq/docent/issues/998).
+#[test]
+fn regression_998_a_pasted_field_emptied_is_still_written_as_keys() {
+    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let harness = WorkerTestHarness::new(backend);
+
+    harness.send_event(in_dialog(ctrl_v(1)));
+    thread::sleep(Duration::from_millis(150));
+    field_holds(&scene, "h");
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(in_dialog(layout_key(3, now_ms(), 0x08)));
+    thread::sleep(Duration::from_millis(150));
+    field_holds(&scene, "");
+    harness.send_event(in_dialog(value_change(4, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(in_dialog(packet_key(5, now_ms(), u16::from(b'z'))));
+    thread::sleep(Duration::from_millis(150));
+    field_holds(&scene, "z");
+    harness.send_event(in_dialog(value_change(6, now_ms(), DIALOG)));
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+
+    assert_eq!(
+        types_and_keys(&events),
+        vec!["key v", "key Backspace", "key z"],
+        "got {events:?}"
+    );
+}
+
+/// Text typed ahead of a paste key in the same field is its `type`, written
+/// ahead of the key; the paste after it writes nothing more (DCP-9;
+/// docent#998, https://github.com/Arsarneq/docent/issues/998).
+#[test]
+fn regression_998_typing_before_a_paste_key_is_its_type_ahead_of_the_key() {
+    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let harness = WorkerTestHarness::new(backend);
+
+    let mut seq = 0;
+    for (unit, value) in [(b'a', "a"), (b'b', "ab")] {
+        seq += 1;
+        harness.send_event(in_dialog(packet_key(seq, now_ms(), u16::from(unit))));
+        thread::sleep(Duration::from_millis(100));
+        field_holds(&scene, value);
+        seq += 1;
+        harness.send_event(in_dialog(value_change(seq, now_ms(), DIALOG)));
+        thread::sleep(Duration::from_millis(100));
+    }
+    harness.send_event(in_dialog(ctrl_v(seq + 1)));
+    thread::sleep(Duration::from_millis(150));
+    field_holds(&scene, "abh");
+    harness.send_event(in_dialog(value_change(seq + 2, now_ms(), DIALOG)));
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+
+    assert_eq!(
+        types_and_keys(&events),
+        vec!["type ab", "key v"],
+        "got {events:?}"
+    );
+}
+
+/// A dead key and the key after it, typed into a field that took a paste,
+/// are `key` actions, and no `type` is written (DCP-17, DCP-9; docent#998,
+/// https://github.com/Arsarneq/docent/issues/998).
+#[test]
+fn regression_998_a_dead_key_in_a_pasted_field_is_a_key() {
+    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let harness = WorkerTestHarness::new(backend);
+
+    harness.send_event(in_dialog(ctrl_v(1)));
+    thread::sleep(Duration::from_millis(150));
+    field_holds(&scene, "h");
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_key(3));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(in_dialog(layout_key(4, now_ms(), 0x45)));
+    thread::sleep(Duration::from_millis(100));
+    field_holds(&scene, "h\u{e9}");
+    harness.send_event(in_dialog(value_change(5, now_ms(), DIALOG)));
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+
+    assert_eq!(
+        type_values_of(&events),
+        Vec::<String>::new(),
+        "got {events:?}"
+    );
+    let keys = key_names_of(&events);
+    assert_eq!(keys.len(), 3, "got {events:?}");
+    assert_eq!(&keys[..2], ["v", "Dead"], "got {events:?}");
 }
 
 /// The Danish acute accent key, a dead key: the keyboard hook reads its
@@ -6388,20 +6514,273 @@ fn regression_744_a_dead_key_and_its_character_are_keys_where_no_text_was_taken(
     assert_eq!(key_names_of(&written), vec!["Dead", "e"], "got {written:?}");
 }
 
-/// Paste "h" into the dialog's field with the paste key, so the field's last
-/// recorded value is "h".
-fn paste_h_with_the_key(harness: &WorkerTestHarness, scene: &Arc<Mutex<FocusScene>>) {
-    let mut paste = layout_key(1, now_ms(), 0x56);
+/// Type "h" into the dialog's field, so the field's last recorded value is
+/// "h".
+fn type_h(harness: &WorkerTestHarness, scene: &Arc<Mutex<FocusScene>>) {
+    harness.send_event(in_dialog(packet_key(1, now_ms(), u16::from(b'h'))));
+    thread::sleep(Duration::from_millis(150));
+    field_holds(scene, "h");
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+}
+
+/// Ctrl+V, numbered `seq`, of the US layout.
+fn ctrl_v(seq: u64) -> RawEvent {
+    let mut paste = layout_key(seq, now_ms(), 0x56);
     paste.modifiers = (true, false, false, false);
-    harness.send_event(in_dialog(paste));
+    paste
+}
+
+/// `raw`, dispatched under the focus epoch `epoch`.
+fn at_epoch(mut raw: RawEvent, epoch: u64) -> RawEvent {
+    raw.focus_epoch = epoch;
+    raw
+}
+
+/// The dialog's second field, at its own place under the window.
+fn other_field(value: &str) -> ElementDescription {
+    let mut other = scene_element("Edit", "Dialog > Edit:Other", Some(value));
+    other.place_in_window = Some("Edit:Other".to_string());
+    other
+}
+
+/// The dialog's file-name field, at its place under the window, holding
+/// `value`.
+fn file_name_at_its_place(value: &str) -> ElementDescription {
+    let mut field = scene_element("Edit", "Dialog > Edit:File name", Some(value));
+    field.place_in_window = Some("Edit:File name".to_string());
+    field
+}
+
+/// The case in docent#998: Ctrl+V in the file-name field, then the person goes
+/// to the other field and types `b`, then back to the file-name field and
+/// types `x`. `in_window` is the window the other field is in.
+fn paste_then_other_field_then_back(
+    harness: &WorkerTestHarness,
+    scene: &Arc<Mutex<FocusScene>>,
+    in_window: i64,
+) {
+    harness.send_event(in_dialog(ctrl_v(1)));
+    thread::sleep(Duration::from_millis(150));
+    scene.lock().unwrap().element = file_name_at_its_place("h");
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
     thread::sleep(Duration::from_millis(150));
     {
         let mut scene = scene.lock().unwrap();
-        scene.element.text = Some("h".to_string());
-        scene.element.value = Some("h".to_string());
+        scene.epoch = 2;
+        scene.foreground = in_window;
+        scene.element = other_field("");
     }
+    let mut b = at_epoch(packet_key(3, now_ms(), u16::from(b'b')), 2);
+    b.window_handle = in_window;
+    harness.send_event(b);
+    thread::sleep(Duration::from_millis(150));
+    scene.lock().unwrap().element = other_field("b");
+    let mut b_change = at_epoch(value_change(4, now_ms(), in_window), 2);
+    b_change.window_handle = in_window;
+    harness.send_event(b_change);
+    thread::sleep(Duration::from_millis(150));
+    {
+        let mut scene = scene.lock().unwrap();
+        scene.epoch = 3;
+        scene.foreground = DIALOG;
+        scene.element = file_name_at_its_place("h");
+    }
+    harness.send_event(at_epoch(
+        in_dialog(packet_key(5, now_ms(), u16::from(b'x'))),
+        3,
+    ));
+    thread::sleep(Duration::from_millis(150));
+    scene.lock().unwrap().element = file_name_at_its_place("hx");
+    harness.send_event(at_epoch(in_dialog(value_change(6, now_ms(), DIALOG)), 3));
+}
+
+/// The case in docent#998 (
+/// https://github.com/Arsarneq/docent/issues/998): a paste key in field A,
+/// typing in field B, then typing in A again. UI Automation said B is another
+/// element than A, so B's typing is its `type`; A keeps its mark across the
+/// focus moves, and its typing is keys (DCP-9).
+#[test]
+fn regression_998_a_pasted_field_keeps_its_mark_after_typing_in_another_field() {
+    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let harness = WorkerTestHarness::new(backend);
+
+    paste_then_other_field_then_back(&harness, &scene, DIALOG);
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+    assert_eq!(
+        typed_actions_of(&events),
+        vec![
+            "key v on Dialog > Edit:File name",
+            "type b on Dialog > Edit:Other",
+            "key x on Dialog > Edit:File name",
+        ],
+        "got {events:?}"
+    );
+}
+
+/// The same case where UI Automation gives no answer whether B is another
+/// element than A: in a window that holds a field that took a paste, a field
+/// not confirmed to be another field is taken for it, and its typing is keys
+/// (DCP-9; docent#998, https://github.com/Arsarneq/docent/issues/998).
+#[test]
+fn regression_998_a_field_not_told_from_a_pasted_one_is_written_as_keys() {
+    let (mut backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    backend.no_marks = true;
+    let harness = WorkerTestHarness::new(backend);
+
+    paste_then_other_field_then_back(&harness, &scene, DIALOG);
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+    assert_eq!(
+        typed_actions_of(&events),
+        vec![
+            "key v on Dialog > Edit:File name",
+            "key b on Dialog > Edit:Other",
+            "key x on Dialog > Edit:File name",
+        ],
+        "got {events:?}"
+    );
+}
+
+/// A field of another window is another field, whatever UI Automation said:
+/// its typing is its `type` (DCP-9; docent#998,
+/// https://github.com/Arsarneq/docent/issues/998).
+#[test]
+fn regression_998_a_field_in_another_window_takes_its_type() {
+    let (mut backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    backend.no_marks = true;
+    let harness = WorkerTestHarness::new(backend);
+
+    paste_then_other_field_then_back(&harness, &scene, OTHER_WINDOW);
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+    assert_eq!(
+        typed_actions_of(&events),
+        vec![
+            "key v on Dialog > Edit:File name",
+            "type b on Dialog > Edit:Other",
+            "key x on Dialog > Edit:File name",
+        ],
+        "got {events:?}"
+    );
+}
+
+/// A password field: the field `file_name_field` describes, flagged a
+/// password field, its text and value unread.
+fn password_field() -> FocusScene {
+    let mut field = file_name_field("");
+    field.element.element_type = Some("password".to_string());
+    field.element.text = None;
+    field.element.value = None;
+    field
+}
+
+/// Typing in a password field that took a paste is the field's one masked
+/// `type`, and no key names a character typed (DCP-9, DCP-11; docent#998,
+/// https://github.com/Arsarneq/docent/issues/998).
+#[test]
+fn regression_998_typing_in_a_pasted_password_field_is_its_masked_type() {
+    let (backend, _scene, _) = MovingFocusBackend::new(password_field());
+    let harness = WorkerTestHarness::new(backend);
+
+    harness.send_event(in_dialog(ctrl_v(1)));
+    thread::sleep(Duration::from_millis(150));
     harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
     thread::sleep(Duration::from_millis(150));
+    let mut seq = 2;
+    for unit in *b"ab" {
+        seq += 1;
+        harness.send_event(in_dialog(packet_key(seq, now_ms(), u16::from(unit))));
+        thread::sleep(Duration::from_millis(100));
+        seq += 1;
+        harness.send_event(in_dialog(value_change(seq, now_ms(), DIALOG)));
+        thread::sleep(Duration::from_millis(100));
+    }
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+    assert_eq!(
+        types_and_keys(&events),
+        vec!["key v", "type ••••••••"],
+        "got {events:?}"
+    );
+}
+
+/// A key that enters no character in a password field that took a paste
+/// writes its `key` and no masked `type`: a masked `type` there would only
+/// tell that the length changed (DCP-9; docent#998,
+/// https://github.com/Arsarneq/docent/issues/998).
+#[test]
+fn regression_998_backspace_in_a_pasted_password_field_writes_no_masked_type() {
+    let (backend, _scene, _) = MovingFocusBackend::new(password_field());
+    let harness = WorkerTestHarness::new(backend);
+
+    harness.send_event(in_dialog(ctrl_v(1)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(in_dialog(layout_key(3, now_ms(), 0x08)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(in_dialog(value_change(4, now_ms(), DIALOG)));
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+    assert_eq!(
+        types_and_keys(&events),
+        vec!["key v", "key Backspace"],
+        "got {events:?}"
+    );
+}
+
+/// A value change with no key pressed in its window in the second before it
+/// (a paste chosen from a menu with the mouse, a program's fill) marks the
+/// field that has the focus and writes nothing; the typing after it is keys
+/// (DCP-7, DCP-9; docent#998, https://github.com/Arsarneq/docent/issues/998).
+#[test]
+fn regression_998_a_value_change_with_no_key_marks_the_field() {
+    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let harness = WorkerTestHarness::new(backend);
+
+    field_holds(&scene, "pasted");
+    let mut no_key = in_dialog(value_change(1, now_ms(), DIALOG));
+    no_key.callback_params[2] = VALUE_CHANGE_WITH_NO_KEY;
+    harness.send_event(no_key);
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(in_dialog(packet_key(2, now_ms(), u16::from(b'x'))));
+    thread::sleep(Duration::from_millis(150));
+    field_holds(&scene, "pastedx");
+    harness.send_event(in_dialog(value_change(3, now_ms(), DIALOG)));
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+    assert_eq!(types_and_keys(&events), vec!["key x"], "got {events:?}");
+}
+
+/// A typing key pressed while the system reports a menu open, in a password
+/// field: it is the field's masked `type`, and no `key` names it (DCP-11,
+/// DCP-13; docent#998, https://github.com/Arsarneq/docent/issues/998).
+#[test]
+fn regression_998_a_typing_key_into_a_password_field_with_a_menu_open_is_its_masked_type() {
+    let (backend, _scene, _) = MovingFocusBackend::new(password_field());
+    let harness = WorkerTestHarness::new(backend);
+
+    let mut p = in_dialog(layout_key(1, now_ms(), 0x50));
+    p.callback_params[2] |= KEY_IN_OPEN_MENU;
+    harness.send_event(p);
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+    assert_eq!(
+        types_and_keys(&events),
+        vec!["type ••••••••"],
+        "got {events:?}"
+    );
 }
 
 /// A one-worker pool over `scene`, so the dispatcher and the typing worker
@@ -6415,6 +6794,12 @@ fn one_worker_pool(
     mpsc::Receiver<ActionEvent>,
 ) {
     let (backend, scene, _) = MovingFocusBackend::new(scene);
+    let (pool, action_rx) = one_worker_pool_over(backend);
+    (pool, scene, action_rx)
+}
+
+/// A one-worker pool over `backend`.
+fn one_worker_pool_over(backend: MovingFocusBackend) -> (WorkerPool, mpsc::Receiver<ActionEvent>) {
     let backend = Arc::new(Mutex::new(Some(backend)));
     let (action_tx, action_rx) = mpsc::channel::<ActionEvent>();
     let pool = WorkerPool::new(
@@ -6432,15 +6817,51 @@ fn one_worker_pool(
             })
         },
     );
-    (pool, scene, action_rx)
+    (pool, action_rx)
 }
 
-/// Ctrl+V in the dialog's field and the program's report of "h", dispatched
-/// as the Input_Thread dispatches them.
-fn dispatch_paste_of_h(pool: &mut WorkerPool, scene: &Arc<Mutex<FocusScene>>) {
-    let mut paste = layout_key(1, now_ms(), 0x56);
-    paste.modifiers = (true, false, false, false);
-    pool.dispatch(in_dialog(paste));
+/// A drag of text dropped on the dialog's field marks the field: the typing
+/// after it is keys, and no `type` holds the dropped text (DCP-9; docent#998,
+/// https://github.com/Arsarneq/docent/issues/998).
+#[test]
+fn regression_998_a_drop_on_a_field_marks_it() {
+    let (mut backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    backend.points_at_focus = true;
+    let (mut pool, action_rx) = one_worker_pool_over(backend);
+
+    let mut drag = make_raw_event(
+        RawEventType::DragStart {
+            source_coords: (10, 10),
+        },
+        DIALOG,
+    );
+    drag.sequence_id = 1;
+    pool.dispatch(drag);
+    let mut drop = make_raw_event(
+        RawEventType::Drop {
+            source_coords: Some((10, 10)),
+        },
+        DIALOG,
+    );
+    drop.sequence_id = 2;
+    pool.dispatch(drop);
+    thread::sleep(Duration::from_millis(150));
+    field_holds(&scene, "h");
+    pool.dispatch(in_dialog(packet_key(3, now_ms(), u16::from(b'x'))));
+    thread::sleep(Duration::from_millis(150));
+    field_holds(&scene, "hx");
+    pool.dispatch(in_dialog(value_change(4, now_ms(), DIALOG)));
+
+    thread::sleep(Duration::from_millis(900));
+    pool.shutdown();
+    let events: Vec<ActionEvent> = action_rx.try_iter().collect();
+    assert_eq!(types_and_keys(&events), vec!["key x"], "got {events:?}");
+}
+
+/// "h" typed into the dialog's field and the program's report of it,
+/// dispatched as the Input_Thread dispatches them.
+fn dispatch_typing_of_h(pool: &mut WorkerPool, scene: &Arc<Mutex<FocusScene>>) {
+    pool.dispatch(in_dialog(packet_key(1, now_ms(), u16::from(b'h'))));
     thread::sleep(Duration::from_millis(150));
     field_holds(scene, "h");
     pool.dispatch(in_dialog(value_change(2, now_ms(), DIALOG)));
@@ -6472,7 +6893,7 @@ fn menu_item_click(seq: u64) -> RawEvent {
 #[test]
 fn regression_751_the_same_text_set_again_after_a_click_on_a_menu_item_is_not_written() {
     let (mut pool, scene, action_rx) = one_worker_pool(file_name_field(""));
-    dispatch_paste_of_h(&mut pool, &scene);
+    dispatch_typing_of_h(&mut pool, &scene);
 
     pool.dispatch(menu_item_click(3));
     thread::sleep(Duration::from_millis(150));
@@ -6492,7 +6913,7 @@ fn regression_751_the_same_text_set_again_after_a_click_on_a_menu_item_is_not_wr
 #[test]
 fn regression_751_a_click_on_a_menu_item_that_changed_nothing_writes_no_type() {
     let (mut pool, scene, action_rx) = one_worker_pool(file_name_field(""));
-    dispatch_paste_of_h(&mut pool, &scene);
+    dispatch_typing_of_h(&mut pool, &scene);
 
     pool.dispatch(menu_item_click(3));
     thread::sleep(Duration::from_millis(150));
@@ -6509,26 +6930,98 @@ fn regression_751_a_click_on_a_menu_item_that_changed_nothing_writes_no_type() {
     assert_eq!(type_values_of(&events), vec!["h"], "got {events:?}");
 }
 
-/// Other text set after a click on a menu item, behind a key pressed in its
-/// window in the second before it, changes the value, so it is written; the
-/// program's second report of it is not (DCP-13).
+/// Other text set after a click on a menu item (a paste chosen with the
+/// mouse), behind a key pressed in its window in the second before it: the
+/// click is the person's action and the change its effect, so it is no
+/// `type`, and the field is marked; the typing after it is keys (core CP-6,
+/// CP-21; DCP-9; docent#998, https://github.com/Arsarneq/docent/issues/998).
 #[test]
-fn regression_751_other_text_set_after_a_click_on_a_menu_item_is_one_type() {
+fn regression_751_other_text_set_after_a_click_on_a_menu_item_writes_no_type_and_marks_the_field() {
     let (mut pool, scene, action_rx) = one_worker_pool(file_name_field(""));
-    dispatch_paste_of_h(&mut pool, &scene);
+    dispatch_typing_of_h(&mut pool, &scene);
 
     pool.dispatch(menu_item_click(3));
     thread::sleep(Duration::from_millis(150));
-    field_holds(&scene, "g");
+    field_holds(&scene, "hg");
     pool.dispatch(in_dialog(value_change(4, now_ms(), DIALOG)));
     thread::sleep(Duration::from_millis(150));
     pool.dispatch(in_dialog(value_change(5, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    pool.dispatch(in_dialog(packet_key(6, now_ms(), u16::from(b'x'))));
+    thread::sleep(Duration::from_millis(150));
+    field_holds(&scene, "hgx");
+    pool.dispatch(in_dialog(value_change(7, now_ms(), DIALOG)));
 
     thread::sleep(Duration::from_millis(900));
     pool.shutdown();
     let events: Vec<ActionEvent> = action_rx.try_iter().collect();
 
-    assert_eq!(type_values_of(&events), vec!["h", "g"], "got {events:?}");
+    assert_eq!(
+        types_and_keys(&events),
+        vec!["type h", "key x"],
+        "got {events:?}"
+    );
+}
+
+/// A paste chosen with the mouse in a field the person moved to by a key
+/// (Tab, then a right-click and Paste in the field's menu), in the second
+/// after that key: the value change is no `type` and marks the field, and the
+/// typing after it is keys (core CP-6, CP-21; DCP-9; docent#998,
+/// https://github.com/Arsarneq/docent/issues/998).
+#[test]
+fn regression_998_a_paste_chosen_with_the_mouse_after_a_key_moved_to_the_field_marks_it() {
+    let mut arranged = field_controls("");
+    arranged.own.insert(OTHER_FIELD, other_field(""));
+    let (backend, scene, _queries, controls) =
+        MovingFocusBackend::with_controls(file_name_field(""), arranged);
+    let (mut pool, action_rx) = one_worker_pool_over(backend);
+    let other_holds = |text: &str| {
+        controls
+            .lock()
+            .unwrap()
+            .own
+            .get_mut(&OTHER_FIELD)
+            .unwrap()
+            .text = Some(text.to_string());
+        field_holds(&scene, text);
+    };
+    let in_other = |raw: RawEvent| {
+        let mut raw = at_epoch(in_dialog(raw), 2);
+        raw.callback_params[1] = OTHER_FIELD;
+        raw
+    };
+
+    pool.dispatch(in_field(layout_key(1, now_ms(), 0x09))); // Tab
+    thread::sleep(Duration::from_millis(150));
+    {
+        controls.lock().unwrap().focused = OTHER_FIELD;
+        let mut scene = scene.lock().unwrap();
+        scene.epoch = 2;
+        scene.element = other_field("");
+    }
+    let mut right_click = make_raw_event(RawEventType::RightClick, DIALOG);
+    right_click.sequence_id = 2;
+    pool.dispatch(right_click);
+    thread::sleep(Duration::from_millis(150));
+    pool.dispatch(menu_item_click(3));
+    thread::sleep(Duration::from_millis(150));
+    other_holds("pasted");
+    pool.dispatch(at_epoch(control_value_change(4, now_ms(), OTHER_FIELD), 2));
+    thread::sleep(Duration::from_millis(150));
+    pool.dispatch(in_other(packet_key(5, now_ms(), u16::from(b'x'))));
+    thread::sleep(Duration::from_millis(150));
+    other_holds("pastedx");
+    pool.dispatch(at_epoch(control_value_change(6, now_ms(), OTHER_FIELD), 2));
+
+    thread::sleep(Duration::from_millis(900));
+    pool.shutdown();
+    let events: Vec<ActionEvent> = action_rx.try_iter().collect();
+
+    assert_eq!(
+        types_and_keys(&events),
+        vec!["key Tab", "key x"],
+        "got {events:?}"
+    );
 }
 
 /// A password field reads as one bullet per character. Its change to text
@@ -6540,7 +7033,7 @@ fn regression_751_a_password_fields_same_length_change_with_no_typing_or_paste_k
     let mut field = file_name_field("");
     field.element.element_type = Some("password".to_string());
     let (mut pool, scene, action_rx) = one_worker_pool(field);
-    dispatch_paste_of_h(&mut pool, &scene);
+    dispatch_typing_of_h(&mut pool, &scene);
 
     // After a click on a menu item, the field changes to other text of the
     // same length.
@@ -6565,7 +7058,7 @@ fn regression_751_a_password_fields_same_length_change_with_no_typing_or_paste_k
 fn regression_751_a_paste_key_with_no_value_change_is_its_key_and_no_type() {
     let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
     let harness = WorkerTestHarness::new(backend);
-    paste_h_with_the_key(&harness, &scene);
+    type_h(&harness, &scene);
 
     // Select all and paste the same text: the program reports nothing.
     for (seq, code) in [(3, 0x41), (4, 0x56)] {
@@ -6579,15 +7072,15 @@ fn regression_751_a_paste_key_with_no_value_change_is_its_key_and_no_type() {
     let events = harness.shutdown();
 
     assert_eq!(type_values_of(&events), vec!["h"], "got {events:?}");
-    assert_eq!(key_names_of(&events), vec!["v", "a", "v"], "got {events:?}");
+    assert_eq!(key_names_of(&events), vec!["a", "v"], "got {events:?}");
 }
 
-/// Paste chosen in Notepad's Edit menu by Alt+E, then P (DCP-13): the P
-/// press goes to the field's control and is taken for a typing key there,
-/// so the field's value change after the paste is one `type`, also over
-/// the same text, and P is no `key`.
+/// Paste chosen in Notepad's Edit menu by Alt+E, then P, with the system
+/// reporting the menu open at P (DCP-13): P is its `key`, the field's value
+/// change behind it is no `type` and marks the field, and the typing after
+/// it is keys (docent#998, https://github.com/Arsarneq/docent/issues/998).
 #[test]
-fn regression_751_a_paste_chosen_from_a_menu_with_keys_is_one_type() {
+fn regression_998_a_key_into_an_open_menu_is_its_key_and_marks_the_field() {
     let (backend, _scene, _queries, controls) =
         MovingFocusBackend::with_controls(save_button_focused(), field_controls(""));
     let harness = WorkerTestHarness::new(backend);
@@ -6606,19 +7099,26 @@ fn regression_751_a_paste_chosen_from_a_menu_with_keys_is_one_type() {
     alt_e.modifiers = (false, false, true, false);
     harness.send_event(alt_e);
     thread::sleep(Duration::from_millis(150));
-    harness.send_event(in_field(layout_key(4, now_ms(), 0x50)));
+    let mut p = in_field(layout_key(4, now_ms(), 0x50));
+    p.callback_params[2] |= KEY_IN_OPEN_MENU;
+    harness.send_event(p);
     thread::sleep(Duration::from_millis(150));
+    control_holds("alpha onepasted");
     harness.send_event(control_value_change(5, now_ms(), FIELD));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(in_field(layout_key(6, now_ms(), 0x58)));
+    thread::sleep(Duration::from_millis(150));
+    control_holds("alpha onepastedx");
+    harness.send_event(control_value_change(7, now_ms(), FIELD));
 
     thread::sleep(Duration::from_millis(900));
     let events = harness.shutdown();
 
     assert_eq!(
-        type_values_of(&events),
-        vec!["alpha one", "alpha one"],
+        types_and_keys(&events),
+        vec!["type alpha one", "key e", "key p", "key x"],
         "got {events:?}"
     );
-    assert_eq!(key_names_of(&events), vec!["e"], "got {events:?}");
 }
 
 // Regression: a `type` read from its control wrote the value it read as the
@@ -7604,10 +8104,14 @@ fn a_click_completing_a_double_click_routes_to_the_previous_clicks_worker() {
                 match rx.recv() {
                     Ok(WorkerMessage::Event(raw)) => got.lock().unwrap().push(raw.sequence_id),
                     Ok(WorkerMessage::Flush(_))
-                    | Ok(WorkerMessage::EndTyping)
+                    | Ok(WorkerMessage::EndTyping | WorkerMessage::PointerPressed)
                     | Ok(WorkerMessage::WriteHeldKey)
                     | Ok(WorkerMessage::EndScroll(_))
-                    | Ok(WorkerMessage::UnrecordedKey { .. } | WorkerMessage::AccentsNotKnown)
+                    | Ok(
+                        WorkerMessage::UnrecordedKey { .. }
+                        | WorkerMessage::AccentsNotKnown
+                        | WorkerMessage::MarkDropTarget(_),
+                    )
                     | Ok(WorkerMessage::LookAtFocus) => {}
                     Ok(WorkerMessage::Shutdown) | Err(_) => break,
                 }
@@ -8501,6 +9005,20 @@ fn regression_708_a_key_in_a_dialog_whose_activation_was_not_recorded_is_introdu
     assert!(!contexts.switch_before(&key_in(DIALOG, 0x0D), DIALOG, DIALOG));
     // Back in Notepad, introduced already: no switch.
     assert!(!contexts.switch_before(&key_in(NOTEPAD, 0x43), NOTEPAD, NOTEPAD));
+}
+
+/// A value change dispatched only to mark the field that has the focus (no
+/// key in its window in the second before it, DCP-7) writes no action, so it
+/// introduces no window: the window's first action takes the switch
+/// (docent#998, https://github.com/Arsarneq/docent/issues/998).
+#[test]
+fn regression_998_a_value_change_that_only_marks_introduces_no_window() {
+    let mut contexts = ContextIntroductions::default();
+    assert!(!contexts.switch_before(&key_in(NOTEPAD, 0x41), NOTEPAD, NOTEPAD));
+    let mut marks = event_in(RawEventType::ValueChange, DIALOG, 0, NO_MODIFIERS);
+    marks.callback_params[2] = VALUE_CHANGE_WITH_NO_KEY;
+    assert!(!contexts.switch_before(&marks, DIALOG, DIALOG));
+    assert!(contexts.switch_before(&key_in(DIALOG, 0x46), DIALOG, DIALOG));
 }
 
 /// A window that the session introduced by a dispatched `context_switch` or
@@ -9903,28 +10421,24 @@ fn a_stop_writes_every_buffered_key_behind_the_type() {
 }
 
 /// KNOWN OPEN CASE, not the behavior wanted (docent#762): a value change no
-/// buffered key carries the text of (a paste, an accepted suggestion, a
-/// composed character), read only after a later key was dispatched, is not
-/// taken, and no key carries its text: the pasted text is recorded nowhere.
-/// Taking the late value could record a value the person never had.
+/// buffered key carries the text of (here a suggestion the field accepted at
+/// Tab), read only after a later key was dispatched, is not taken, and no key
+/// carries its text: the accepted text is recorded nowhere. Taking the late
+/// value could record a value the person never had.
 #[test]
-fn open_case_762_a_pasted_value_read_late_is_recorded_nowhere() {
-    let (backend, _scene, _queries, _controls) = MovingFocusBackend::with_controls(
-        save_button_focused(),
-        field_with_reads(&[("pasted", 2)]),
-    );
+fn open_case_762_an_accepted_suggestion_read_late_is_recorded_nowhere() {
+    let (backend, _scene, _queries, _controls) =
+        MovingFocusBackend::with_controls(save_button_focused(), field_with_reads(&[("hello", 2)]));
     let harness = WorkerTestHarness::new(backend);
     let t = now_ms();
-    let mut ctrl_v = numbered_in_field(layout_key(1, t, 0x56), 1);
-    ctrl_v.modifiers = (true, false, false, false);
-    harness.send_event(ctrl_v);
+    harness.send_event(numbered_in_field(layout_key(1, t, 0x09), 1)); // Tab
     harness.send_event(control_value_change(2, t + 1, FIELD)); // read after Enter
     harness.send_event(numbered_in_field(layout_key(3, t + 2, 0x0D), 2)); // Enter
     thread::sleep(Duration::from_millis(300));
     assert_eq!(
         typed_actions_of(&harness.shutdown()),
-        on_field(&["key v", "key Enter"]),
-        "the open case: the pasted text is recorded nowhere"
+        on_field(&["key Tab", "key Enter"]),
+        "the open case: the accepted text is recorded nowhere"
     );
 }
 
@@ -10584,9 +11098,10 @@ fn a_password_field_takes_none_of_the_values_its_events_carried_for_any_key() {
 }
 
 /// A paste whose value the field's event carried before Enter was dispatched:
-/// the pasted text is the `type`, where a late read leaves it in no action.
+/// the pasted text is no `type` all the same (DCP-9, DCP-18; docent#998,
+/// https://github.com/Arsarneq/docent/issues/998).
 #[test]
-fn a_pasted_value_the_fields_event_carried_before_a_later_key_is_the_type() {
+fn regression_998_a_carried_value_after_a_paste_key_is_no_type() {
     let (backend, _scene, _queries, controls) = MovingFocusBackend::with_controls(
         save_button_focused(),
         field_with_reads(&[("pasted", 2)]),
@@ -10606,7 +11121,82 @@ fn a_pasted_value_the_fields_event_carried_before_a_later_key_is_the_type() {
     thread::sleep(Duration::from_millis(300));
     assert_eq!(
         typed_in_recorded_order(&harness.shutdown()),
-        on_field(&["key v", "type pasted", "key Enter"])
+        on_field(&["key v", "key Enter"])
+    );
+}
+
+/// Typing into a field that took a paste, where the field's own event answers
+/// a password field at the value change and the key's description did not:
+/// the typing is the field's masked `type`, and no `key` names a character
+/// typed (DCP-9, DCP-11; docent#998,
+/// https://github.com/Arsarneq/docent/issues/998).
+#[test]
+fn regression_998_typing_in_a_pasted_field_its_event_answers_a_password_field_is_its_masked_type() {
+    let (backend, _scene, _queries, controls) =
+        MovingFocusBackend::with_controls(save_button_focused(), field_controls(""));
+    controls
+        .lock()
+        .unwrap()
+        .carried
+        .push((FIELD_ID, 3, Ev::Password));
+    let harness = WorkerTestHarness::new(backend);
+    let t = now_ms();
+    let mut ctrl_v = numbered_in_field(layout_key(1, t, 0x56), 1);
+    ctrl_v.modifiers = (true, false, false, false);
+    harness.send_event(ctrl_v);
+    harness.send_event(numbered_in_field(packet_key(2, t + 1, u16::from(b'a')), 2));
+    harness.send_event(numbered_in_field(packet_key(3, t + 2, u16::from(b'b')), 3));
+    harness.send_event(control_value_change(4, t + 3, FIELD)); // raised for `b`
+    harness.send_event(numbered_in_field(layout_key(5, t + 4, 0x0D), 4)); // Enter
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        typed_in_recorded_order(&harness.shutdown()),
+        on_field(&["key v", "type ••••••••", "key Enter"])
+    );
+}
+
+/// The same with no control: the field of a window that took a paste, not
+/// confirmed to be another field than the pasted one, whose own event answers
+/// a password field at the value change. The typing is its masked `type`,
+/// and no `key` names a character typed (DCP-9, DCP-11; docent#998,
+/// https://github.com/Arsarneq/docent/issues/998).
+#[test]
+fn regression_998_typing_in_a_field_taken_for_a_pasted_one_its_event_answers_a_password_field_is_its_masked_type(
+) {
+    let (mut backend, scene, _queries, controls) =
+        MovingFocusBackend::with_controls(file_name_field(""), Controls::default());
+    backend.no_marks = true;
+    controls
+        .lock()
+        .unwrap()
+        .carried
+        .push(("Dialog > Edit:Other", 3, Ev::Password));
+    let harness = WorkerTestHarness::new(backend);
+
+    harness.send_event(in_dialog(ctrl_v(1)));
+    thread::sleep(Duration::from_millis(150));
+    {
+        let mut scene = scene.lock().unwrap();
+        scene.epoch = 2;
+        scene.element = other_field("");
+    }
+    harness.send_event(at_epoch(
+        numbered_in_dialog(packet_key(2, now_ms(), u16::from(b'a')), 2),
+        2,
+    ));
+    harness.send_event(at_epoch(
+        numbered_in_dialog(packet_key(3, now_ms(), u16::from(b'b')), 3),
+        2,
+    ));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(at_epoch(in_dialog(value_change(4, now_ms(), DIALOG)), 2));
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+    assert_eq!(
+        types_and_keys(&events),
+        vec!["key v", "type ••••••••"],
+        "got {events:?}"
     );
 }
 

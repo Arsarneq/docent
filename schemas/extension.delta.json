@@ -96,6 +96,27 @@
       },
       "required": ["type", "timestamp", "element", "files", "context_id", "capture_mode"]
     },
+    "action_paste": {
+      "description": "A paste the browser makes with no paste key, such as Paste chosen in its own menu (its context menu or its Edit menu), standing in for the click on Paste the browser does not deliver to the extension. It carries no text: what the paste put in the field is its effect, not in the file. A paste made with a paste key is that key's `key` action.",
+      "properties": {
+        "type": {
+          "const": "paste"
+        },
+        "element": {
+          "$ref": "#/$defs/element"
+        },
+        "context_id": {
+          "$ref": "#/$defs/context_id"
+        },
+        "preferred_languages": {
+          "$ref": "#/$defs/preferred_languages"
+        },
+        "capture_mode": {
+          "$ref": "#/$defs/capture_mode"
+        }
+      },
+      "required": ["type", "timestamp", "element", "context_id", "capture_mode"]
+    },
     "action": {
       "type": "object",
       "required": ["type", "timestamp"],
@@ -132,6 +153,9 @@
         },
         {
           "$ref": "#/$defs/action_file_upload"
+        },
+        {
+          "$ref": "#/$defs/action_paste"
         },
         {
           "$ref": "#/$defs/action_drag_start"
@@ -296,18 +320,40 @@
       "additionalProperties": false
     },
     "locator_role_name": {
-      "x-value-derived": false,
+      "x-value-derived": true,
       "properties": {
         "strategy": {
           "const": "role_name"
         },
         "role": {
           "type": "string",
-          "description": "The element's ARIA role — the explicit role attribute value, or the role implied by the element."
+          "description": "The element's role: the first token of its role attribute that is a role the session-format document lists, else the role that document's table gives the element."
+        },
+        "role_source": {
+          "type": "string",
+          "enum": ["explicit", "implicit"],
+          "description": "Where role came from: \"explicit\" (the role attribute) or \"implicit\" (the element's tag and attributes)."
         },
         "name": {
           "type": "string",
-          "description": "The element's computed accessible name."
+          "description": "The element's name by the naming rules of the session-format document (Role, name and label on the extension), whitespace-normalized as the text strategy's value is. The rules never read what an entry control holds. The candidate is omitted when no rule gives a name or the name exceeds 100 characters. Match statistics count the elements of the same role in the stated scope whose name, by the same rules, equals this value; the pair is absent when more than 100 same-role elements would be compared."
+        },
+        "name_from": {
+          "type": "string",
+          "enum": [
+            "aria-labelledby",
+            "aria-label",
+            "label",
+            "value",
+            "alt",
+            "legend",
+            "caption",
+            "svg-title",
+            "content",
+            "title",
+            "placeholder"
+          ],
+          "description": "The naming rule that gave name. On a sensitive element a name by a rule that reads text the element itself shows is masked in place; the locator-resolution document (value-derived strategies) lists those rules."
         },
         "match_count": {
           "$ref": "#/$defs/locator_match_count"
@@ -319,7 +365,7 @@
           "$ref": "#/$defs/locator_masked"
         }
       },
-      "required": ["strategy", "role", "name"],
+      "required": ["strategy", "role", "role_source", "name", "name_from"],
       "additionalProperties": false
     },
     "locator_label": {
@@ -331,11 +377,11 @@
         "mechanism": {
           "type": "string",
           "enum": ["for", "wrapped", "aria-labelledby"],
-          "description": "How the label is associated with the element: \"for\" (label for-attribute), \"wrapped\" (element nested inside the label), or \"aria-labelledby\" (referenced by id)."
+          "description": "How the label is associated with the element: \"for\" (a label element naming it in its for attribute), \"wrapped\" (a label element with no for attribute that holds it), or \"aria-labelledby\" (an element the attribute names by id)."
         },
         "value": {
           "type": "string",
-          "description": "The label's visible text."
+          "description": "The label's text by the text rule of the session-format document (Role, name and label on the extension), whitespace-normalized; an entry control inside the label gives nothing. One entry per distinct text and mechanism; an entry whose text is empty or exceeds 100 characters is omitted. Match statistics count the elements in the stated scope that have a label of the same mechanism with an equal text; the pair is absent when more than 100 labels, or more than 100 elements carrying aria-labelledby, would be compared."
         },
         "match_count": {
           "$ref": "#/$defs/locator_match_count"

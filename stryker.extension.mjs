@@ -13,6 +13,7 @@ export default {
       'packages/extension/tests/unit/held-keys-relay.test.js',
       'packages/extension/tests/unit/navigation-logic.test.js',
       'packages/extension/tests/unit/recorder-logic.test.js',
+      'packages/extension/tests/unit/role-name-label.test.js',
       'packages/extension/tests/unit/recording-mode.test.js',
       'packages/extension/tests/unit/schema-validation.test.js',
       'packages/extension/tests/unit/seam-contract.test.js',
