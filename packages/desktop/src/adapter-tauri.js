@@ -579,12 +579,25 @@ function _stripSeqFields() {
 
 const _actionEventCallbacks = [];
 
+// Listeners for the notices the backend sends about the capture itself rather
+// than about anything the person did (DCP-22).
+const _captureNoticeCallbacks = [];
+
 // Handle one message from the capture:action stream. The step-commit flush
 // barrier (docent#298) rides this same stream: a `barrier_complete` sentinel is
 // consumed here to resolve the pending commit and is never inserted or exported.
 function _handleCaptureAction(action) {
   if (action && action.type === 'barrier_complete') {
     _resolveBarrier(action.barrier_id);
+    return;
+  }
+  // A `hook_silent` notice (DCP-22) says the low-level hooks were handed no
+  // input while Windows saw the person's. Like the sentinel it is no action:
+  // it goes to the notice listeners and never enters the pending list.
+  if (action && action.type === 'hook_silent') {
+    for (const cb of _captureNoticeCallbacks) {
+      cb({ kind: 'hook_silent', silentMs: action.silent_ms });
+    }
     return;
   }
   _insertOrdered(action);
@@ -798,6 +811,15 @@ const tauriAdapter = {
 
   onActionEvent(callback) {
     _actionEventCallbacks.push(callback);
+  },
+
+  /**
+   * Desktop-specific: subscribe to notices about the capture itself (DCP-22).
+   * The callback fires with `{ kind: 'hook_silent', silentMs }` when Windows
+   * saw input the capture hooks were not handed.
+   */
+  onCaptureNotice(callback) {
+    _captureNoticeCallbacks.push(callback);
   },
 
   // ── Pending actions management ────────────────────────────────────────────

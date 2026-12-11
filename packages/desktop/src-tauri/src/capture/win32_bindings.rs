@@ -238,6 +238,11 @@ pub unsafe fn GetKeyboardLayoutList(nbuff: i32, lplist: Option<*mut HKL>) -> i32
     unsafe { GetKeyboardLayoutList(nbuff, lplist.unwrap_or(core::mem::zeroed()) as _) }
 }
 #[inline]
+pub unsafe fn GetLastInputInfo(plii: *mut LASTINPUTINFO) -> windows_core::BOOL {
+    windows_core::link!("user32.dll" "system" fn GetLastInputInfo(plii : *mut LASTINPUTINFO) -> windows_core::BOOL);
+    unsafe { GetLastInputInfo(plii as _) }
+}
+#[inline]
 pub unsafe fn GetMessageW(
     lpmsg: *mut MSG,
     hwnd: Option<HWND>,
@@ -298,6 +303,11 @@ pub unsafe fn GetSystemDirectoryW(lpbuffer: Option<windows_core::PWSTR>, usize: 
 pub unsafe fn GetSystemMetrics(nindex: i32) -> i32 {
     windows_core::link!("user32.dll" "system" fn GetSystemMetrics(nindex : i32) -> i32);
     unsafe { GetSystemMetrics(nindex) }
+}
+#[inline]
+pub unsafe fn GetTickCount() -> u32 {
+    windows_core::link!("kernel32.dll" "system" fn GetTickCount() -> u32);
+    unsafe { GetTickCount() }
 }
 #[inline]
 pub unsafe fn GetUserPreferredUILanguages(
@@ -4805,6 +4815,12 @@ pub struct KEYBDINPUT {
 pub const KEYEVENTF_KEYUP: i32 = 2;
 pub const KEY_READ: i32 = 131097;
 pub const KLF_NOTELLSHELL: i32 = 128;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct LASTINPUTINFO {
+    pub cbSize: u32,
+    pub dwTime: u32,
+}
 pub const LBS_NOTIFY: i32 = 1;
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]

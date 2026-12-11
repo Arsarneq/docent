@@ -12,6 +12,7 @@ pub mod coordinate;
 pub mod element_mapping;
 pub mod held_keys;
 pub mod hook_diagnostics;
+pub mod hook_watch;
 pub mod key_value;
 pub mod language;
 pub mod layout_file;
@@ -601,6 +602,13 @@ pub enum ActionPayload {
     /// `sequence_id`, it is internal to Rust↔frontend communication and never
     /// enters the pending list or an export. It has no schema counterpart.
     BarrierComplete { barrier_id: u64 },
+    /// Internal notice that the low-level hooks were handed no input while
+    /// Windows saw the person's (DCP-22; [`hook_watch`]). NOT a user action:
+    /// the frontend consumes it to warn on the recording view, then drops it,
+    /// so it never enters the pending list or an export. It has no schema
+    /// counterpart. `silent_ms` is how much later than the hooks' last call
+    /// the latest input came.
+    HookSilent { silent_ms: u64 },
 }
 
 // ---------------------------------------------------------------------------
