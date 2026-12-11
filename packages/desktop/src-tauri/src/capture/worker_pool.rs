@@ -2686,10 +2686,6 @@ pub fn worker_loop_with_timings<B: AccessibilityBackend>(
         match receiver.recv_timeout(RECV_TIMEOUT) {
             Ok(WorkerMessage::Event(raw)) => {
                 queue_len.fetch_sub(1, Ordering::SeqCst);
-                let _t = super::diag_trace::span(&format!(
-                    "worker {worker_index} event {:?} hwnd {:#x}",
-                    raw.event_type, raw.window_handle
-                ));
 
                 // Catch panics in event processing so a single bad event
                 // doesn't kill the worker thread. The event is dropped (it
@@ -2775,7 +2771,6 @@ pub fn worker_loop_with_timings<B: AccessibilityBackend>(
             }
             Ok(WorkerMessage::AccentsNotKnown) => state.accents.forget(),
             Ok(WorkerMessage::LookAtFocus) => {
-                let _t = super::diag_trace::span(&format!("worker {worker_index} look-at-focus"));
                 // Backend calls only; the buffers are not touched.
                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     look_at_focused_control(
@@ -2787,7 +2782,6 @@ pub fn worker_loop_with_timings<B: AccessibilityBackend>(
                 }));
             }
             Ok(WorkerMessage::Shutdown) => {
-                let _t = super::diag_trace::span(&format!("worker {worker_index} shutdown"));
                 // Drain remaining events in the queue. A message that is no
                 // event does not end the drain: the events behind it are the
                 // person's too.

@@ -9,7 +9,6 @@
 
 pub mod action_mapping;
 pub mod coordinate;
-pub mod diag_trace;
 pub mod element_mapping;
 pub mod held_keys;
 pub mod hook_diagnostics;
