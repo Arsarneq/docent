@@ -301,7 +301,9 @@ fn start_window_thread() -> isize {
     rx.recv().expect("window thread failed to start")
 }
 
-/// `CreateWindowExW`, on the window thread ([`on_window_thread`]).
+/// `CreateWindowExW`, on the window thread ([`on_window_thread`]). When a
+/// test with such a window may assert how many keys or selects are written
+/// is stated at [`ResponsiveWindow`]: only after [`assert_took_foreground`].
 ///
 /// Regression: #1010 — a window created by the test's own thread answers
 /// nothing while the test sleeps, so a capture worker asking about it waited
@@ -409,9 +411,10 @@ fn assert_took_foreground(hwnd: HWND) {
 }
 
 /// Assert that the file holds two Tab presses and that each names an edit
-/// field. Which of the two fields is left open: the program moves the focus
-/// right behind the key, and the key names what answers when it is described.
-fn assert_tab_keys_name_their_fields(events: &[ActionEvent]) {
+/// field of the window titled `title`. Which of its fields is left open: the
+/// program moves the focus right behind the key, and the key names what
+/// answers when it is described.
+fn assert_tab_keys_name_their_fields(events: &[ActionEvent], title: &str) {
     let tabs: Vec<_> = events
         .iter()
         .filter_map(|e| match &e.payload {
@@ -421,8 +424,8 @@ fn assert_tab_keys_name_their_fields(events: &[ActionEvent]) {
         .collect();
     assert_eq!(tabs.len(), 2, "two Tab presses; written: {events:#?}");
     for element in tabs {
-        assert_eq!(
-            element.tag, "Edit",
+        assert!(
+            element.tag == "Edit" && element.selector.contains(title),
             "a Tab press names an edit field of the window; written: {events:#?}"
         );
     }
@@ -2178,7 +2181,7 @@ mod capture_behaviour {
         assert_captured_keys_well_formed(&events);
         // Both keys are in the file and name a field of this window, so the
         // empty list below is not the emptiness of a file that holds nothing.
-        assert_tab_keys_name_their_fields(&events);
+        assert_tab_keys_name_their_fields(&events, "Tab Focus Test");
         let focus_events = focuses(&events);
         assert!(
             focus_events.is_empty(),
@@ -3121,10 +3124,10 @@ mod completeness {
         unsafe { fire_selection(hwnd) };
         thread::sleep(Duration::from_millis(500));
 
+        capture.stop().unwrap();
         unsafe {
             let _ = destroy_window(hwnd);
         }
-        capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
 
         let selected = selects(&events);
@@ -3227,11 +3230,11 @@ mod completeness {
         unsafe { fire_selection(hwnd_a) };
         thread::sleep(Duration::from_millis(500));
 
+        capture.stop().unwrap();
         unsafe {
             let _ = destroy_window(hwnd_b);
             let _ = destroy_window(hwnd_a);
         }
-        capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
 
         // Both fires are deterministic synthetic events, so the count is
@@ -3267,10 +3270,10 @@ mod completeness {
         unsafe { fire_selection(hwnd) };
         thread::sleep(Duration::from_millis(500));
 
+        capture.stop().unwrap();
         unsafe {
             let _ = destroy_window(hwnd);
         }
-        capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
 
         assert!(
