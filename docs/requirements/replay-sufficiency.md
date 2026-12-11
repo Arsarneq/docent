@@ -40,6 +40,13 @@ the consumer's preparation, not the recording's burden:
   The recording states _where_ a value goes — the element's identity and its
   `redacted`/`masked` flags — and the consumer supplies _what_. A replay
   halting at a masked password is missing a parameter, not a recording defect.
+- **The text a paste or a drop brings into a field is a consumer-prepared
+  precondition.** A paste is recorded as the person's paste key or clicks, and
+  a drop as the drag; the text they bring into a field is not in the recording
+  ([Capture Principles CP-21](../architecture/system/capture-principles.md#distinguishing-action-from-effect)).
+  A paste key is recorded as a plain `key`, which does not say that it pasted.
+  Where the text was selected and copied, or dragged, inside the recording,
+  those actions bring it in again; otherwise the consumer supplies it.
 - **Client-profile state is a consumer-prepared precondition.** Consent
   banners, first-run tours, and other UI that never appeared during capture
   (because the recording profile had already dismissed them) cannot be stated

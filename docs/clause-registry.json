@@ -172,7 +172,7 @@
       "doc": "docs/architecture/system/capture-principles.md",
       "clause": "CP-21",
       "tag": "judgment-only",
-      "justification": "Whether a novel input is the person's action or a program's effect, and whether a stand-in is needed because the action itself cannot be captured, is a per-case design judgment; the worked cases illustrate the rule and no check can classify cases that do not exist yet. Each worked case's outcome is stated and checked in the platform documents' clauses (the extension's ECP-12 and ECP-15, the desktop's DCP-7 and DCP-13); CP-21 itself is checked by no case."
+      "justification": "Whether a novel input is the person's action or a program's effect, and whether a stand-in is needed because the action itself cannot be captured, is a per-case design judgment; the worked cases illustrate the rule and no check can classify cases that do not exist yet. Each worked case's outcome is stated and checked in the platform documents' clauses (the extension's ECP-12, ECP-13 and ECP-15, the desktop's DCP-7, DCP-9 and DCP-13); CP-21 itself is checked by no case."
     },
     {
       "doc": "docs/technical/locator-resolution.md",
