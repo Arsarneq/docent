@@ -151,6 +151,7 @@ proptest! {
                         Ok(WorkerMessage::Flush(_)) => {}
                         Ok(WorkerMessage::EndTyping)
                     | Ok(WorkerMessage::WriteHeldKey)
+                    | Ok(WorkerMessage::EndScroll(_))
                             | Ok(WorkerMessage::UnrecordedKey { .. } | WorkerMessage::AccentsNotKnown)
                             | Ok(WorkerMessage::LookAtFocus) => {}
                         Ok(WorkerMessage::Shutdown) => break,
@@ -320,6 +321,7 @@ proptest! {
                         Ok(WorkerMessage::Flush(_)) => {}
                         Ok(WorkerMessage::EndTyping)
                     | Ok(WorkerMessage::WriteHeldKey)
+                    | Ok(WorkerMessage::EndScroll(_))
                             | Ok(WorkerMessage::UnrecordedKey { .. } | WorkerMessage::AccentsNotKnown)
                             | Ok(WorkerMessage::LookAtFocus) => {}
                         Ok(WorkerMessage::Shutdown) => break,
@@ -1061,6 +1063,7 @@ fn worker_panic_respawns_and_redistributes() {
                         Ok(WorkerMessage::Flush(_)) => {}
                         Ok(WorkerMessage::EndTyping)
                         | Ok(WorkerMessage::WriteHeldKey)
+                        | Ok(WorkerMessage::EndScroll(_))
                         | Ok(
                             WorkerMessage::UnrecordedKey { .. } | WorkerMessage::AccentsNotKnown,
                         )
@@ -1140,6 +1143,7 @@ fn repeatedly_failing_workers_get_respawned_and_shutdown_completes() {
                     Ok(WorkerMessage::Flush(_)) => {}
                     Ok(WorkerMessage::EndTyping)
                     | Ok(WorkerMessage::WriteHeldKey)
+                    | Ok(WorkerMessage::EndScroll(_))
                     | Ok(WorkerMessage::UnrecordedKey { .. } | WorkerMessage::AccentsNotKnown)
                     | Ok(WorkerMessage::LookAtFocus) => {}
                     Ok(WorkerMessage::Shutdown) => {}
@@ -2997,15 +3001,6 @@ fn win_l_key_combo_is_captured_if_received() {
 
 const VK_PACKET: u32 = 0xE7;
 
-/// Wall-clock milliseconds, so the worker's debounce tick (which compares
-/// against the real clock) holds buffered keys until the test's own events land.
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as u64
-}
-
 /// A `VK_PACKET` keydown carrying one UTF-16 code unit, as the hook builds it.
 fn packet_key(seq: u64, timestamp: u64, unit: u16) -> RawEvent {
     RawEvent {
@@ -3788,6 +3783,7 @@ proptest! {
                         Ok(WorkerMessage::Flush(_)) => {}
                         Ok(WorkerMessage::EndTyping)
                     | Ok(WorkerMessage::WriteHeldKey)
+                    | Ok(WorkerMessage::EndScroll(_))
                             | Ok(WorkerMessage::UnrecordedKey { .. } | WorkerMessage::AccentsNotKnown)
                             | Ok(WorkerMessage::LookAtFocus) => {}
                         Ok(WorkerMessage::Shutdown) => break,
@@ -4352,6 +4348,7 @@ fn messages_sent_for(events: Vec<RawEvent>) -> Vec<Vec<&'static str>> {
                     Ok(WorkerMessage::Event(_)) => sent.lock().unwrap().push("event"),
                     Ok(WorkerMessage::EndTyping) => sent.lock().unwrap().push("end typing"),
                     Ok(WorkerMessage::WriteHeldKey) => sent.lock().unwrap().push("write held key"),
+                    Ok(WorkerMessage::EndScroll(_)) => sent.lock().unwrap().push("end scroll"),
                     Ok(WorkerMessage::LookAtFocus) => sent.lock().unwrap().push("look at focus"),
                     Ok(WorkerMessage::UnrecordedKey { .. } | WorkerMessage::AccentsNotKnown) => {
                         sent.lock().unwrap().push("unrecorded key")
@@ -7609,6 +7606,7 @@ fn a_click_completing_a_double_click_routes_to_the_previous_clicks_worker() {
                     Ok(WorkerMessage::Flush(_))
                     | Ok(WorkerMessage::EndTyping)
                     | Ok(WorkerMessage::WriteHeldKey)
+                    | Ok(WorkerMessage::EndScroll(_))
                     | Ok(WorkerMessage::UnrecordedKey { .. } | WorkerMessage::AccentsNotKnown)
                     | Ok(WorkerMessage::LookAtFocus) => {}
                     Ok(WorkerMessage::Shutdown) | Err(_) => break,
@@ -12799,4 +12797,231 @@ mod selection_control {
         let events = run(controls_with(Some(combo), &[]), vec![after_key(1, t, 1)]);
         assert_eq!(selects_of(&events), Vec::new(), "got {events:?}");
     }
+}
+
+/// A wheel event of a scroll still settling: `delta` wheel-delta units, made
+/// at `timestamp`, numbered `sequence_id`.
+fn wheel_event(sequence_id: u64, timestamp: u64, delta: f64) -> RawEvent {
+    let mut raw = make_raw_event(RawEventType::Scroll, 100);
+    raw.sequence_id = sequence_id;
+    raw.timestamp = timestamp;
+    raw.scroll_delta = delta;
+    raw
+}
+
+/// Wall-clock milliseconds, so the worker's debounce tick (which compares
+/// against the real clock) holds buffered keys until the test's own events land.
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
+}
+
+/// A pool of three workers, as the capture runs, over the stand-in backend,
+/// and the stream its actions arrive on.
+fn three_worker_pool() -> (WorkerPool, mpsc::Receiver<ActionEvent>) {
+    let (action_tx, action_rx) = mpsc::channel::<ActionEvent>();
+    let pool = WorkerPool::new(3, action_tx, |index, rx, queue_len, sender, pending| {
+        thread::spawn(move || {
+            let ep = Arc::new(AtomicU32::new(0));
+            worker_loop(
+                index,
+                MockBackend::new(),
+                rx,
+                queue_len,
+                sender,
+                ep,
+                pending,
+                None,
+            );
+        })
+    });
+    (pool, action_rx)
+}
+
+/// The scroll and the action of the press after it, in the order the panel's
+/// reorder buffer puts them (by sequence number, an unnumbered action where it
+/// arrives), with the scroll's number and time.
+fn in_panel_order(events: &[ActionEvent]) -> Vec<(&'static str, Option<u64>, u64)> {
+    let mut placed: Vec<(&'static str, Option<u64>, u64)> = Vec::new();
+    for e in events {
+        let name = match e.payload {
+            ActionPayload::Scroll { .. } => "scroll",
+            ActionPayload::Click { .. } => "click",
+            ActionPayload::Key { .. } => "key",
+            _ => continue,
+        };
+        let at = match e.sequence_id {
+            None => placed.len(),
+            Some(seq) => placed
+                .iter()
+                .position(|(_, other, _)| other.is_some_and(|o| o > seq))
+                .unwrap_or(placed.len()),
+        };
+        placed.insert(at, (name, e.sequence_id, e.timestamp));
+    }
+    placed
+}
+
+/// The array order is the person's order (replay-sufficiency.md, Field
+/// Taxonomy). A click made while the scroll before it is still settling ends
+/// that scroll (core CP-16): the scroll is written ahead of the click,
+/// numbered as the last wheel event it holds and timed no later than the
+/// click; the wheel turned after the click is the next scroll. It was one
+/// scroll, written when it settled, unnumbered, and so stood behind the
+/// click. The click goes to another worker than the wheel events, as a click
+/// can.
+#[test]
+fn a_scroll_still_settling_is_written_ahead_of_the_click_after_it() {
+    let (mut pool, actions) = three_worker_pool();
+    let now = now_ms();
+    for i in 0..3 {
+        pool.dispatch(wheel_event(i + 1, now + i * 10, 150.0));
+    }
+    let mut click = make_raw_event(RawEventType::Click, 100);
+    click.sequence_id = 4;
+    click.timestamp = now + 60;
+    pool.dispatch(click);
+    for i in 4..7 {
+        pool.dispatch(wheel_event(i + 1, now + 70 + (i - 4) * 10, 150.0));
+    }
+
+    thread::sleep(Duration::from_millis(100));
+    pool.shutdown();
+    let events: Vec<ActionEvent> = actions.try_iter().collect();
+
+    let placed = in_panel_order(&events);
+    let order: Vec<&str> = placed.iter().map(|(name, _, _)| *name).collect();
+    assert_eq!(
+        order,
+        ["scroll", "click", "scroll"],
+        "the click ends the scroll before it, which is written ahead of it"
+    );
+    assert_eq!(placed[0].1, Some(3), "numbered as its last wheel event");
+    assert_eq!(
+        placed[2].1,
+        Some(7),
+        "the scroll after the click is its own"
+    );
+    assert!(placed[0].2 <= now + 60, "timed no later than the click");
+    // The scroll the click ends is in the window its wheel events were made
+    // in, the click's window here.
+    let scroll = events
+        .iter()
+        .find(|e| matches!(e.payload, ActionPayload::Scroll { .. }) && e.sequence_id == Some(3))
+        .expect("the scroll the click ends");
+    let click = events
+        .iter()
+        .find(|e| matches!(e.payload, ActionPayload::Click { .. }))
+        .expect("the click");
+    assert!(scroll.context_id.is_some(), "the scroll names its window");
+    assert_eq!(scroll.context_id, click.context_id);
+    assert_eq!(scroll.window_rect, click.window_rect);
+}
+
+/// A key pressed while a scroll is still settling ends it the same way.
+#[test]
+fn a_scroll_still_settling_is_written_ahead_of_the_key_after_it() {
+    let (mut pool, actions) = three_worker_pool();
+    let now = now_ms();
+    for i in 0..3 {
+        pool.dispatch(wheel_event(i + 1, now + i * 10, 150.0));
+    }
+    let mut key = make_raw_event(RawEventType::Keyboard, 100);
+    key.sequence_id = 4;
+    key.timestamp = now + 60;
+    key.key_code = 0x1B; // Escape
+    pool.dispatch(key);
+    for i in 4..7 {
+        pool.dispatch(wheel_event(i + 1, now + 70 + (i - 4) * 10, 150.0));
+    }
+
+    thread::sleep(Duration::from_millis(100));
+    pool.shutdown();
+    let events: Vec<ActionEvent> = actions.try_iter().collect();
+
+    let placed = in_panel_order(&events);
+    let order: Vec<&str> = placed.iter().map(|(name, _, _)| *name).collect();
+    assert_eq!(
+        order,
+        ["scroll", "key", "scroll"],
+        "the key ends the scroll before it, which is written ahead of it"
+    );
+    assert_eq!(placed[0].1, Some(3));
+    assert!(placed[0].2 <= now + 60, "timed no later than the key");
+}
+
+/// A press dispatched after a wheel event tells the worker holding the scroll
+/// to end it, behind the wheel event on that worker's queue, whichever worker
+/// the press itself goes to; a press with no wheel event before it tells it
+/// nothing.
+#[test]
+fn a_press_after_a_wheel_event_ends_the_scroll_on_the_worker_holding_it() {
+    let sent = messages_sent_for(vec![
+        make_raw_event(RawEventType::Scroll, 100),
+        make_raw_event(RawEventType::Click, 100),
+        make_raw_event(RawEventType::Click, 100),
+    ]);
+    // The worker that got the wheel event is told to end its scroll after it.
+    assert!(
+        sent.iter().any(|worker| {
+            let event = worker.iter().position(|m| *m == "event");
+            let end = worker.iter().position(|m| *m == "end scroll");
+            matches!((event, end), (Some(event), Some(end)) if event < end)
+        }),
+        "got {sent:?}"
+    );
+    assert_eq!(
+        sent.iter()
+            .flatten()
+            .filter(|m| **m == "end scroll")
+            .count(),
+        1,
+        "got {sent:?}"
+    );
+}
+
+/// Wheel events that reach a busy worker late are one scroll where the
+/// person left less than the debounce between them: the time the worker reads
+/// them decides nothing.
+#[test]
+fn wheel_events_read_late_are_one_scroll_where_they_were_made_close_together() {
+    let harness = WorkerTestHarness::new(MockBackend::new());
+    let made = now_ms() - 2_000;
+    for i in 0..3 {
+        harness.send_event(wheel_event(i + 1, made + i * 10, 120.0));
+    }
+
+    thread::sleep(Duration::from_millis(100));
+    let events = harness.shutdown();
+
+    let scrolls: Vec<f64> = events
+        .iter()
+        .filter_map(|e| match e.payload {
+            ActionPayload::Scroll { delta_y, .. } => Some(delta_y),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(scrolls, [360.0], "one scroll of the three wheel events");
+}
+
+/// A scroll that settles by itself is numbered as its last wheel event too, so
+/// an action the panel received before it, made after it, stays behind it.
+#[test]
+fn a_scroll_that_settles_is_numbered_as_its_last_wheel_event() {
+    let harness = WorkerTestHarness::new(MockBackend::new());
+    let now = now_ms();
+    for i in 0..3 {
+        harness.send_event(wheel_event(i + 1, now + i * 10, 150.0));
+    }
+
+    thread::sleep(Duration::from_millis(600));
+    let events = harness.shutdown();
+
+    let scroll = events
+        .iter()
+        .find(|e| matches!(e.payload, ActionPayload::Scroll { .. }))
+        .expect("the scroll settles and is written");
+    assert_eq!(scroll.sequence_id, Some(3));
 }
