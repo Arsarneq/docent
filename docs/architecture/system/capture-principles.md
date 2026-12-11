@@ -270,7 +270,10 @@ documentation defect.
 
 **CP-16.** Scroll gestures are debounced (300 ms) and coalesced into one
 `scroll` action per settled sequence; a sequence whose net displacement stays
-within the floor on both axes is discarded
+within the floor on both axes is discarded. A press of a key (its repeat is no
+new press) or of a mouse button ends the sequence, and the `scroll` is written
+ahead of that press's action; a stop and a step commit end it too, and it is
+written into that recording and that step
 ([docent#232](https://github.com/Arsarneq/docent/issues/232) tracks revising
 the floor). The rule is the same on both platforms; the quantity it measures
 is each platform's own — the extension's change in the scrolled container's

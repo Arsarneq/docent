@@ -39,10 +39,12 @@ The keyboard hook asks the focused control's input-method window two questions a
 
 [The capture pipeline](capture-pipeline.md#pre-capture-at-a-click) states how the budget is computed, what it buys, and the cap on describers.
 
+**DCP-22.** A recording does not lose input without saying so. Windows removes a low-level hook that times out and gives the application no sign, and a hook is never handed an input to an application it cannot see. Where Windows saw input by the person more than 2 s after either low-level hook was last handed one, the person gets a warning on the recording view, and the action stream carries a `hook_silent` notice for it. The warning stays until the recording stops or is restarted. It makes no call into another program (core [CP-20](../../../../architecture/system/capture-principles.md#observing-from-outside)). The notice is no action: it is never in the pending list or the file. It says that Windows had input the hooks were not handed, not why, and what the person did in that time is not recorded. [The capture pipeline](capture-pipeline.md#silent-hooks) states the caveats.
+
 **DCP-2.** Events may arrive out-of-order from workers, and ordering is restored without delaying the user. These three rules hold:
 
 - The frontend delivers each event immediately, splicing it into the pending list by `sequence_id` (ordered insertion, no lag waiting on slower workers).
-- An event that carries no id is appended at its arrival point. That is a scroll flushed with no arriving event, by the worker's periodic tick or by a buffer drain; a scroll an arriving event flushes carries that event's id.
+- A scroll carries the id of the last wheel event it holds, so it stands ahead of every action made after it. An event that carries no id is appended at its arrival point.
 - Neither internal ever reaches a stored or exported recording: the sequence id is stripped before the action is stored or exported, and the barrier completion marker below never enters the pending list.
 
 Committing a step applies a **flush barrier**. The backend drains every worker's held buffers (DCP-12) into the action stream and emits a completion marker (the barrier _sentinel_ in the code and its tests) onto that same stream after them. The commit collects the step only once it has received that marker, so a commit never races a still-in-flight or still-buffered action. The commit waits for the marker, not for the drain command to return, and the barrier does not wait on sequence numbers.
@@ -640,7 +642,7 @@ What is lost is input that never became a held action, in exactly these four cas
 - the one event whose processing panics on a healthy worker. It is dropped by design and never retried, and the worker lives on;
 - an event no worker can take after every worker was replaced, which is reported on stderr.
 
-One role is held by one worker at a time: the typing worker takes every keyboard and value-change event, in the order dispatched.
+One role is held by one worker at a time: the typing worker takes every keyboard, value-change and wheel event, in the order dispatched, and so holds the scroll still settling that a press ends (core CP-16).
 
 Who holds the role, a closed list of three rules:
 

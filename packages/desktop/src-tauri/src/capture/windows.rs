@@ -50,24 +50,24 @@ use super::win32_bindings::{
     CUIAutomation, CallNextHookEx, CloseHandle, CoCreateInstance, CoInitializeEx, CoUninitialize,
     DispatchMessageW, EnumWindows, GetAncestor, GetAsyncKeyState, GetClassNameW,
     GetCurrentThreadId, GetDoubleClickTime, GetForegroundWindow, GetGUIThreadInfo, GetKeyState,
-    GetKeyboardLayout, GetKeyboardLayoutList, GetMessageW, GetParent, GetSystemDirectoryW,
-    GetSystemMetrics, GetUserPreferredUILanguages, GetWindow, GetWindowLongW, GetWindowTextW,
-    GetWindowThreadProcessId, IUIAutomation, IUIAutomationCondition, IUIAutomationElement,
-    IUIAutomationSelectionPattern, IUIAutomationTreeWalker, ImmGetDefaultIMEWnd,
-    InternalGetWindowText, IsWindow, IsWindowVisible, LCIDToLocaleName, MapVirtualKeyExW,
-    PeekMessageW, PostThreadMessageW, RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW,
-    SendMessageTimeoutW, SetProcessDpiAwarenessContext, SetWinEventHook, SetWindowsHookExW,
-    TranslateMessage, TreeScope_Descendants, TreeScope_Subtree, UnhookWinEvent,
-    UnhookWindowsHookEx, WindowFromPoint, ACCESS_MASK, CHILDID_SELF, CLSCTX_ALL,
+    GetKeyboardLayout, GetKeyboardLayoutList, GetLastInputInfo, GetMessageW, GetParent,
+    GetSystemDirectoryW, GetSystemMetrics, GetTickCount, GetUserPreferredUILanguages, GetWindow,
+    GetWindowLongW, GetWindowTextW, GetWindowThreadProcessId, IUIAutomation,
+    IUIAutomationCondition, IUIAutomationElement, IUIAutomationSelectionPattern,
+    IUIAutomationTreeWalker, ImmGetDefaultIMEWnd, InternalGetWindowText, IsWindow, IsWindowVisible,
+    LCIDToLocaleName, MapVirtualKeyExW, PeekMessageW, PostThreadMessageW, RegCloseKey,
+    RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, SendMessageTimeoutW, SetProcessDpiAwarenessContext,
+    SetWinEventHook, SetWindowsHookExW, TranslateMessage, TreeScope_Descendants, TreeScope_Subtree,
+    UnhookWinEvent, UnhookWindowsHookEx, WindowFromPoint, ACCESS_MASK, CHILDID_SELF, CLSCTX_ALL,
     COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
     EVENT_OBJECT_CREATE, EVENT_OBJECT_DESTROY, EVENT_OBJECT_FOCUS, EVENT_OBJECT_SELECTION,
     EVENT_OBJECT_VALUECHANGE, EVENT_SYSTEM_FOREGROUND, GA_ROOT, GA_ROOTOWNER, GUITHREADINFO,
     GWL_STYLE, GW_OWNER, HANDLE, HHOOK, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, HKL,
-    HWINEVENTHOOK, HWND, INVALID_HANDLE_VALUE, KBDLLHOOKSTRUCT, KEY_READ, LCID, LLKHF_EXTENDED,
-    LOCALE_ALLOW_NEUTRAL_NAMES, LOCALE_NAME_MAX_LENGTH, LPARAM, LRESULT, MAPVK_VK_TO_CHAR, MSG,
-    MSLLHOOKSTRUCT, MUI_LANGUAGE_NAME, OBJID_WINDOW, PM_NOREMOVE, POINT, PROPERTYID,
-    RRF_RT_REG_DWORD, RRF_RT_REG_SZ, SMTO_ABORTIFHUNG, SMTO_BLOCK, SM_CXDOUBLECLK, SM_CYDOUBLECLK,
-    UIA_HWND, VK_LWIN, VK_RWIN, VK_SHIFT, VT_EMPTY, WH_KEYBOARD_LL, WH_MOUSE_LL,
+    HWINEVENTHOOK, HWND, INVALID_HANDLE_VALUE, KBDLLHOOKSTRUCT, KEY_READ, LASTINPUTINFO, LCID,
+    LLKHF_EXTENDED, LOCALE_ALLOW_NEUTRAL_NAMES, LOCALE_NAME_MAX_LENGTH, LPARAM, LRESULT,
+    MAPVK_VK_TO_CHAR, MSG, MSLLHOOKSTRUCT, MUI_LANGUAGE_NAME, OBJID_WINDOW, PM_NOREMOVE, POINT,
+    PROPERTYID, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, SMTO_ABORTIFHUNG, SMTO_BLOCK, SM_CXDOUBLECLK,
+    SM_CYDOUBLECLK, UIA_HWND, VK_LWIN, VK_RWIN, VK_SHIFT, VT_EMPTY, WH_KEYBOARD_LL, WH_MOUSE_LL,
     WINEVENT_OUTOFCONTEXT, WM_APP, WM_IME_CONTROL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
     WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_QUIT, WM_RBUTTONDOWN,
     WM_SYSKEYDOWN, WM_USER, WPARAM, WS_CHILD,
@@ -84,6 +84,7 @@ use super::element_mapping::{
     NativeElementProperties,
 };
 use super::hook_diagnostics;
+use super::hook_watch::{self, HookWatch};
 use super::language::{names_a_language, parse_multi_string, tag_from_wide};
 use super::pre_capture::{
     pre_capture_click, Built, PreCapture, Readiness, SessionPreCapture, PROCESS_DESCRIBERS,
@@ -708,6 +709,9 @@ pub struct WindowsCapture {
     input_thread_id: Option<u32>,
     /// Join handle for the Input_Thread.
     input_thread: Option<JoinHandle<Result<(), CaptureError>>>,
+    /// The watcher that reports hooks gone silent while the person works
+    /// (DCP-22). Present only while capturing.
+    hook_watch_thread: Option<JoinHandle<()>>,
     /// Shared queue of pending commit-barrier requests handed to the
     /// Input_Thread (docent#298). Present only while capturing.
     flush_requests: Option<FlushQueue>,
@@ -741,6 +745,7 @@ impl WindowsCapture {
             bridge_thread: None,
             input_thread_id: None,
             input_thread: None,
+            hook_watch_thread: None,
             flush_requests: None,
             pending_directory: None,
             action_sender: None,
@@ -1005,6 +1010,55 @@ fn post_quit(tid: u32) -> bool {
     posted.as_bool()
 }
 
+/// The watcher of DCP-22: every [`hook_watch::HOOK_WATCH_POLL_MS`] it puts the
+/// time Windows last saw input by the person (`GetLastInputInfo`) beside the
+/// time either low-level hook was last handed one, and sends one
+/// [`hook_watch::notice`] on the action stream when the hooks went silent
+/// while the person worked. It reads nothing of another program, and it ends
+/// within [`HOOK_WATCH_STEP`] of `active` being cleared.
+fn spawn_hook_watch(active: Arc<AtomicBool>, sender: Sender<ActionEvent>) -> JoinHandle<()> {
+    thread::spawn(move || {
+        let mut watch = HookWatch::new();
+        let mut waited = Duration::ZERO;
+        let poll = Duration::from_millis(hook_watch::HOOK_WATCH_POLL_MS);
+        while active.load(Ordering::SeqCst) {
+            thread::sleep(HOOK_WATCH_STEP);
+            waited += HOOK_WATCH_STEP;
+            if waited < poll {
+                continue;
+            }
+            waited = Duration::ZERO;
+            let now = unsafe { GetTickCount() };
+            if let Some(silence) = watch.poll(now, last_input_tick(), hook_watch::last_hook_call())
+            {
+                eprintln!(
+                    "[WindowsCapture] Warning: Windows saw input {} ms after the last input \
+                     the capture hooks were handed; what the person did since is not recorded \
+                     (DCP-22)",
+                    silence.silent_ms
+                );
+                let _ = sender.send(hook_watch::notice(silence, current_timestamp_ms()));
+            }
+        }
+    })
+}
+
+/// How often the watcher looks at `active`, so a stop never waits on its poll.
+const HOOK_WATCH_STEP: Duration = Duration::from_millis(100);
+
+/// The tick of the person's last input as Windows holds it
+/// (`GetLastInputInfo`), `None` where Windows gives none.
+fn last_input_tick() -> Option<u32> {
+    let mut info = LASTINPUTINFO {
+        cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+        dwTime: 0,
+    };
+    // SAFETY: `info` is a LASTINPUTINFO with `cbSize` set, as the call needs.
+    unsafe { GetLastInputInfo(&mut info) }
+        .as_bool()
+        .then_some(info.dwTime)
+}
+
 /// Wait up to `timeout` for `handle` to finish, then join it. Returns the
 /// join's result, or `None` when the deadline passed with the thread still
 /// running: the handle is dropped, a warning naming the thread and `when` is
@@ -1239,6 +1293,13 @@ impl CaptureLayer for WindowsCapture {
             return Err(e);
         }
 
+        // The hooks count as called from the moment they are in place, so an
+        // input during a slow start is no silence (DCP-22).
+        hook_watch::begin_session(unsafe { GetTickCount() });
+        if let Some(tx) = self.action_sender.clone() {
+            self.hook_watch_thread = Some(spawn_hook_watch(self.active.clone(), tx));
+        }
+
         Ok(())
     }
 
@@ -1298,6 +1359,12 @@ impl CaptureLayer for WindowsCapture {
                     );
                 }
             }
+        }
+
+        // The hook watcher ends within one of its short sleeps once `active`
+        // is cleared; a bounded join, like the input thread's.
+        if let Some(handle) = self.hook_watch_thread.take() {
+            let _ = bounded_join(handle, STOP_INPUT_JOIN_TIMEOUT, "hook watch", "after stop");
         }
 
         // End the bridge to get the pool back for shutdown. The shutdown
@@ -2860,6 +2927,9 @@ unsafe extern "system" fn input_mouse_ll_proc(
     w_param: WPARAM,
     l_param: LPARAM,
 ) -> LRESULT {
+    if n_code >= 0 {
+        hook_watch::hook_called(GetTickCount());
+    }
     let depth = INPUT_MOUSE_HOOK_DEPTH.with(|d| {
         d.set(d.get() + 1);
         d.get()
@@ -3275,6 +3345,9 @@ unsafe extern "system" fn input_keyboard_ll_proc(
     w_param: WPARAM,
     l_param: LPARAM,
 ) -> LRESULT {
+    if n_code >= 0 {
+        hook_watch::hook_called(GetTickCount());
+    }
     // Which keys are down is kept for every keystroke the hook is handed, in
     // an excluded window and outside an active capture too: a key held down
     // across either boundary is still a held key when its next key-down is

@@ -144,8 +144,8 @@ pub fn debounce_elapsed(now_ms: u64, last_ms: u64, window_ms: u64) -> bool {
 // The low-level mouse hook waits for the click pre-capture's answer (DCP-1)
 // for at most a budget set at start from the system's low-level hook
 // timeout: the time Windows gives a low-level hook to return before it passes
-// the input on without it (and, it is understood though not verified, can
-// remove the hook). The budget is that timeout less a margin for the hook's
+// the input on without it (and, on Windows 7 and later, silently removes the
+// hook: Microsoft's LowLevelKeyboardProc and LowLevelMouseProc pages). The budget is that timeout less a margin for the hook's
 // own work, so the hook returns before the timeout whatever the clicked
 // application does, and Windows does not pass the clicks after a slow one on
 // unrecorded. A click whose description takes longer than the budget takes
@@ -176,7 +176,7 @@ pub const HOOK_TIMEOUT_CAP_MS: u64 = 1000;
 /// Chosen, not read from Microsoft's documentation, which could not be
 /// checked when it was set; unverified. Too high a value lets a hook call run
 /// past the system's real timeout, where the clicks after it are passed on
-/// unrecorded and, it is understood, the hook can be removed; too low a value
+/// unrecorded and the hook can be removed; too low a value
 /// sends a click whose description would have come in time down the late
 /// path. Losing the hook costs every click after it, the late path one
 /// click's element, so the value errs low.
