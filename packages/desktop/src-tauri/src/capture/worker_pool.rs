@@ -375,6 +375,11 @@ pub enum WorkerMessage {
     /// accent waits is not known ([`super::waiting_accents`]). Sent to the
     /// typing worker only.
     AccentsNotKnown,
+    /// A drop was dispatched (the event is its copy): the field at its point,
+    /// where it is one, took a drop and is marked (DCP-9). Sent to the typing
+    /// worker only, on its FIFO channel, so the mark stands before any key
+    /// dispatched after the drop is judged; it writes nothing.
+    MarkDropTarget(Box<RawEvent>),
     /// Poison pill — drain remaining events then exit.
     Shutdown,
 }
@@ -520,6 +525,11 @@ pub struct PendingBuffers {
     /// ([`NamedPresses`]), one for all its workers: handed to a worker with
     /// its buffers. No buffer of its own.
     pub named_presses: Arc<NamedPresses>,
+    /// The pool's record of the fields that took a paste or a drop
+    /// ([`MarkedFields`]), one for all its workers, so a mark outlives a
+    /// change of the typing worker: handed to a worker with its buffers. No
+    /// buffer of its own.
+    pub(crate) marked_fields: Arc<MarkedFields>,
 }
 
 impl PendingBuffers {
@@ -823,6 +833,9 @@ pub struct WorkerPool {
     /// What each key-down was named, shared by the workers
     /// ([`PendingBuffers::named_presses`]).
     named_presses: Arc<NamedPresses>,
+    /// The fields that took a paste or a drop, shared by the workers
+    /// ([`PendingBuffers::marked_fields`]).
+    marked_fields: Arc<MarkedFields>,
     /// The typing worker: the one worker every keyboard and value-change event
     /// reaches, so its queue processes a value change after the keystrokes
     /// that caused it and the typing state it judges them with (buffered keys,
@@ -888,6 +901,29 @@ impl WorkerPool {
             + Send
             + 'static,
     {
+        Self::with_marked_fields(count, action_sender, Arc::default(), spawn_worker)
+    }
+
+    /// [`new`](Self::new), with `marked_fields` as the record of the fields
+    /// that took a paste or a drop: the platform keeps one across its
+    /// captures, so a pause (a stop and a start) lifts no mark (DCP-9).
+    pub(crate) fn with_marked_fields<F>(
+        count: usize,
+        action_sender: mpsc::Sender<ActionEvent>,
+        marked_fields: Arc<MarkedFields>,
+        spawn_worker: F,
+    ) -> Self
+    where
+        F: Fn(
+                usize,
+                mpsc::Receiver<WorkerMessage>,
+                Arc<AtomicU64>,
+                mpsc::Sender<ActionEvent>,
+                SharedPendingBuffers,
+            ) -> JoinHandle<()>
+            + Send
+            + 'static,
+    {
         let mut workers = Vec::with_capacity(count);
         let named_presses = Arc::new(NamedPresses::new());
 
@@ -896,6 +932,7 @@ impl WorkerPool {
             let queue_len = Arc::new(AtomicU64::new(0));
             let pending: SharedPendingBuffers = Arc::new(Mutex::new(PendingBuffers {
                 named_presses: Arc::clone(&named_presses),
+                marked_fields: Arc::clone(&marked_fields),
                 ..PendingBuffers::new()
             }));
             let handle = spawn_worker(
@@ -922,6 +959,7 @@ impl WorkerPool {
             pending_directory,
             sequence_counter: Arc::new(AtomicU64::new(0)),
             named_presses,
+            marked_fields,
             typing_worker: AtomicUsize::new(NO_TYPING_WORKER),
             typing_worker_chosen_before: false,
             missed_last_barrier: AtomicU64::new(0),
@@ -982,6 +1020,16 @@ impl WorkerPool {
         }
         if matches!(event.event_type, RawEventType::Scroll) {
             self.tell_typing_worker(WorkerMessage::WriteHeldKey);
+        }
+        if matches!(event.event_type, RawEventType::Drop { .. }) {
+            // Chosen now where none holds the role: the keys after the drop
+            // go to that worker and are judged against the mark.
+            let index = self.typing_worker_index();
+            if let Some(worker) = self.workers.get(index) {
+                let _ = worker
+                    .sender
+                    .send(WorkerMessage::MarkDropTarget(Box::new(event.clone())));
+            }
         }
         let comes_to_front = matches!(event.event_type, RawEventType::Foreground);
         let worker_index = self.select_worker(&event);
@@ -1242,6 +1290,7 @@ impl WorkerPool {
         let queue_len = Arc::new(AtomicU64::new(0));
         let pending: SharedPendingBuffers = Arc::new(Mutex::new(PendingBuffers {
             named_presses: Arc::clone(&self.named_presses),
+            marked_fields: Arc::clone(&self.marked_fields),
             ..PendingBuffers::new()
         }));
         let thread = (self.spawn_worker)(
@@ -2697,7 +2746,13 @@ pub fn worker_loop_with_timings<B: AccessibilityBackend>(
         return;
     }
 
-    let mut state = WorkerState::new(Arc::clone(&lock_buffers(&pending).named_presses));
+    let mut state = {
+        let buffers = lock_buffers(&pending);
+        WorkerState::new(
+            Arc::clone(&buffers.named_presses),
+            Arc::clone(&buffers.marked_fields),
+        )
+    };
     state.timings = timings;
 
     loop {
@@ -2784,6 +2839,12 @@ pub fn worker_loop_with_timings<B: AccessibilityBackend>(
                 }
             }
             Ok(WorkerMessage::AccentsNotKnown) => state.accents.forget(),
+            Ok(WorkerMessage::MarkDropTarget(raw)) => {
+                // A backend call only; the buffers are not touched.
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    mark_drop_target(&raw, &backend, &state.marked_fields);
+                }));
+            }
             Ok(WorkerMessage::LookAtFocus) => {
                 // Backend calls only; the buffers are not touched.
                 let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -2820,6 +2881,12 @@ pub fn worker_loop_with_timings<B: AccessibilityBackend>(
                             }
                         }
                         WorkerMessage::AccentsNotKnown => state.accents.forget(),
+                        // Keys can still follow it in the queue.
+                        WorkerMessage::MarkDropTarget(raw) => {
+                            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                mark_drop_target(&raw, &backend, &state.marked_fields);
+                            }));
+                        }
                         WorkerMessage::EndTyping => {
                             lock_buffers(&pending)
                                 .end_typing(current_timestamp_ms(), &action_sender);
@@ -2921,11 +2988,9 @@ struct WorkerState {
     introduced_by_focus: std::collections::HashSet<i64>,
     /// The value of the field typed into last, as last taken for its `type`.
     last_value: Option<LastValue>,
-    /// The field a paste key (see [`is_paste_key`]) was pressed in, until a
-    /// value change is taken for that field: that one is the pasted text,
-    /// also where it repeats the field's value. A program can report the
-    /// paste after the keys that follow it, so no later key ends the wait.
-    pasted_into: Option<LastValue>,
+    /// The fields that took a paste or a drop (DCP-9), shared by the pool's
+    /// workers.
+    marked_fields: Arc<MarkedFields>,
     last_drag_element: Option<ElementDescription>,
     /// The file the last click selected in a file dialog's item view, read
     /// from the dialog at that click, for the click that completes a
@@ -2966,14 +3031,14 @@ struct WorkerState {
 }
 
 impl WorkerState {
-    fn new(named_presses: Arc<NamedPresses>) -> Self {
+    fn new(named_presses: Arc<NamedPresses>, marked_fields: Arc<MarkedFields>) -> Self {
         Self {
             accents: WaitingAccents::new(),
             named_presses,
             last_focus: None,
             introduced_by_focus: Default::default(),
             last_value: None,
-            pasted_into: None,
+            marked_fields,
             last_drag_element: None,
             file_pick: None,
             typing_focus: None,
@@ -3028,9 +3093,13 @@ struct LastKey {
     /// among that window's keys (see [`KeyNumbers`]); `0` when not numbered.
     window: i64,
     number: u64,
-    /// The key can enter text ([`is_printable_key`]): its value change is
-    /// typing, whatever else the key did.
+    /// The key can enter text ([`is_printable_key`]) and was pressed with no
+    /// menu open: its value change is typing, whatever else the key did.
     enters_text: bool,
+    /// The key was pressed while its program had a menu open
+    /// ([`key_in_open_menu`]): its value change is the menu command's, and
+    /// marks the field (DCP-9, DCP-13).
+    in_menu: bool,
     /// The watch of the field the key was recorded on (see [`Watched`]); `0`
     /// where that field is not watched.
     watch: u64,
@@ -3106,8 +3175,32 @@ fn focus_event_number(raw: &RawEvent) -> u64 {
 /// control, as the Input_Thread noted it when the key was pressed
 /// (`callback_params[2]`, see [`PartFocusNote`]); `0` when there was none.
 fn key_part_focus(raw: &RawEvent) -> i64 {
-    raw.callback_params[2]
+    raw.callback_params[2] & !KEY_IN_OPEN_MENU
 }
+
+/// Whether a keystroke was pressed while its program had a menu open
+/// ([`KEY_IN_OPEN_MENU`]).
+fn key_in_open_menu(raw: &RawEvent) -> bool {
+    matches!(raw.event_type, RawEventType::Keyboard)
+        && raw.callback_params[2] & KEY_IN_OPEN_MENU != 0
+}
+
+/// Whether a value change only marks the field that has the focus
+/// ([`VALUE_CHANGE_WITH_NO_KEY`]).
+fn marks_only(raw: &RawEvent) -> bool {
+    matches!(raw.event_type, RawEventType::ValueChange)
+        && raw.callback_params[2] & VALUE_CHANGE_WITH_NO_KEY != 0
+}
+
+/// The mark, in a keystroke's `callback_params[2]` above the part-focus
+/// number, that the system reported a menu of the key's program open at the
+/// key (on Windows the thread's menu-mode flags): the key works the menu.
+pub const KEY_IN_OPEN_MENU: i64 = 1 << 62;
+
+/// The mark, in a value change's `callback_params[2]`, that no key was pressed
+/// in its window in the second before it (DCP-7): it is dispatched only to
+/// mark the field that has the focus (DCP-9), and writes nothing.
+pub const VALUE_CHANGE_WITH_NO_KEY: i64 = 1;
 
 /// Whether a focus change a program reported names a part of a window rather
 /// than the window as a whole. A window as a whole is named by its own object
@@ -3407,6 +3500,8 @@ impl ContextIntroductions {
                 false
             }
             RawEventType::WindowDestroy | RawEventType::MouseDown | RawEventType::MouseUp => false,
+            // It writes no action (DCP-9).
+            RawEventType::ValueChange if marks_only(event) => false,
             RawEventType::Keyboard if is_modifier_only_key(&key_name(event)) => false,
             // A focus is no session's first context: the worker records it in
             // the window its element is in, which need not be this one
@@ -3831,6 +3926,26 @@ fn undescribed_element<B: AccessibilityBackend>(raw: &RawEvent, backend: &B) -> 
 // Event processing
 // ---------------------------------------------------------------------------
 
+/// An event's context, its top-level window, and that window's rectangle: as
+/// the Input_Thread read them at the input where it did, so a window closed
+/// or moved since changes neither; read now otherwise.
+fn window_of<B: AccessibilityBackend>(
+    raw: &RawEvent,
+    backend: &B,
+) -> (Option<i64>, Option<WindowRect>) {
+    match &raw.window_at_input {
+        Some(window) => (Some(window.root), window.rect.clone()),
+        None if raw.window_handle != 0 => {
+            let root = backend.root_window_handle(raw.window_handle);
+            (
+                Some(if root != 0 { root } else { raw.window_handle }),
+                backend.window_rect(raw.window_handle),
+            )
+        }
+        None => (None, None),
+    }
+}
+
 /// Process a single raw event, performing accessibility queries and emitting
 /// the appropriate `ActionEvent`.
 fn process_raw_event<B: AccessibilityBackend>(
@@ -3862,19 +3977,8 @@ fn process_raw_event<B: AccessibilityBackend>(
     let window_started = state.timing.mark();
 
     // The action's context is its top-level window, and its rectangle that
-    // window's: as the Input_Thread read them at the input where it did, so a
-    // window closed or moved since changes neither; read now otherwise.
-    let (context_id, window_rect) = match &raw.window_at_input {
-        Some(window) => (Some(window.root), window.rect.clone()),
-        None if raw.window_handle != 0 => {
-            let root = backend.root_window_handle(raw.window_handle);
-            (
-                Some(if root != 0 { root } else { raw.window_handle }),
-                backend.window_rect(raw.window_handle),
-            )
-        }
-        None => (None, None),
-    };
+    // window's (see `window_of`).
+    let (context_id, window_rect) = window_of(raw, backend);
     state.timing.took(Step::Window, window_started);
 
     // The typing in a field has ended: its `type` goes out ahead of this
@@ -4412,6 +4516,26 @@ fn handle_value_change<B: AccessibilityBackend>(
     state: &mut WorkerState,
     window_rect: Option<WindowRect>,
 ) -> bool {
+    // A value change with no key in its window in the second before it marks
+    // the field that has the focus, and writes nothing (DCP-7, DCP-9). It is
+    // left out of the timings: its trace would be new.
+    if marks_only(raw) {
+        state.timing.leave_out();
+        if let Some(FocusedNow {
+            element: Some(element),
+            ..
+        }) = describe_focused_for(
+            raw,
+            backend,
+            &mut state.mark_seq,
+            &mut state.marked_identity,
+        ) {
+            if is_text_field(&element) {
+                state.marked_fields.mark(context_id, &element);
+            }
+        }
+        return false;
+    }
     // Backend (UIA) calls happen BEFORE taking the buffer lock.
     //
     // The value is read from the focused element now, so that element has to
@@ -4422,6 +4546,8 @@ fn handle_value_change<B: AccessibilityBackend>(
         .last_key
         .as_ref()
         .filter(|k| k.context_id == context_id);
+    // A value change behind a key pressed with a menu open marks its field.
+    let marks_field = last_key.is_some_and(|k| k.in_menu);
     // The keystroke was recorded on its control: its value change is the one
     // that control reports about itself, and the value is read from the
     // control, whatever holds the focus by now. A value change from anywhere
@@ -4499,7 +4625,8 @@ fn handle_value_change<B: AccessibilityBackend>(
             context_id,
             pending,
             &mut state.last_value,
-            &mut state.pasted_into,
+            &state.marked_fields,
+            marks_field,
             window_rect,
             element,
             value,
@@ -4554,7 +4681,8 @@ fn handle_value_change<B: AccessibilityBackend>(
                 context_id,
                 pending,
                 &mut state.last_value,
-                &mut state.pasted_into,
+                &state.marked_fields,
+                marks_field,
                 window_rect,
                 element,
                 value,
@@ -4693,7 +4821,8 @@ fn handle_value_change<B: AccessibilityBackend>(
         context_id,
         pending,
         &mut state.last_value,
-        &mut state.pasted_into,
+        &state.marked_fields,
+        marks_field,
         window_rect,
         element,
         value,
@@ -4713,7 +4842,8 @@ fn record_type_value(
     context_id: Option<i64>,
     pending: &SharedPendingBuffers,
     last_value: &mut Option<LastValue>,
-    pasted_into: &mut Option<LastValue>,
+    marked_fields: &MarkedFields,
+    marks_field: bool,
     window_rect: Option<WindowRect>,
     mut element: ElementDescription,
     value: String,
@@ -4724,6 +4854,17 @@ fn record_type_value(
     // attributed to it is the effect of pressing it (the field a button
     // clears), and the key that pressed it stays the record.
     if takes_no_typed_text(&element) {
+        keep_keys_of_dropped_value_change(pending);
+        return false;
+    }
+    // A field that took a paste or a drop, or one not told from such a field,
+    // has no `type`: its value would hold that text (core CP-21). The keys
+    // typed into it are the record, and in a password field the masked
+    // `type` its keys started (DCP-9).
+    if marks_field {
+        marked_fields.mark(context_id, &element);
+    }
+    if marked_fields.holds(context_id, &element) {
         keep_keys_of_dropped_value_change(pending);
         return false;
     }
@@ -4740,23 +4881,17 @@ fn record_type_value(
     let mut buffers = lock_buffers(pending);
 
     // A value change that repeats the value just taken for this field, with
-    // no typing key and no paste key pressed for it, is the same change
-    // reported again (a program that reports one change twice) and adds
-    // nothing. With a typing key buffered it is typing: the person typed the
-    // same text over itself. A dead key waiting for the key after it is no
-    // such key: it enters nothing by itself. The first value change of a
-    // field after a paste key pressed in it is the pasted text: the same text
-    // pasted over itself. A repeat is written only after one of these keys
-    // because the value-change event names neither the change nor its cause
-    // (desktop capture DCP-13): with neither key, a repeat cannot be told
-    // from the same change reported again. Only the field typed into last is
-    // remembered, so a value the field held in an earlier typing run is never
-    // what a later one is compared with.
-    let pasted = pasted_into
-        .take_if(|field| field.is_of(context_id, &element))
-        .is_some();
+    // no typing key pressed for it, is the same change reported again (a
+    // program that reports one change twice) and adds nothing. With a typing
+    // key buffered it is typing: the person typed the same text over itself.
+    // A dead key waiting for the key after it is no such key: it enters
+    // nothing by itself. A repeat is written only after a typing key because
+    // the value-change event names neither the change nor its cause (desktop
+    // capture DCP-13): with none, a repeat cannot be told from the same
+    // change reported again. Only the field typed into last is remembered, so
+    // a value the field held in an earlier typing run is never what a later
+    // one is compared with.
     let repeats_last = buffers.pending_keys.len() == buffers.waiting_dead_keys()
-        && !pasted
         && last_value
             .as_ref()
             .is_some_and(|last| last.is_of(context_id, &element) && last.value == value);
@@ -4944,6 +5079,72 @@ fn keep_keys_of_dropped_value_change(pending: &SharedPendingBuffers) {
     if buffers.pending_type.is_some() {
         let kept = buffers.pending_keys.len() - buffers.waiting_dead_keys();
         buffers.keys_after_type = buffers.keys_after_type.max(kept);
+    }
+}
+
+/// The fields that took a paste or a drop (DCP-9), each by its window and its
+/// identity ([`FieldIdentity`]). A mark is never lifted while the capture runs.
+/// In a window that holds one, a field is another field only where the
+/// platform said it is another element ([`MarkedFields::holds`]).
+#[derive(Default)]
+pub(crate) struct MarkedFields(Mutex<Vec<MarkedField>>);
+
+struct MarkedField {
+    context_id: Option<i64>,
+    identity: FieldIdentity,
+}
+
+impl MarkedFields {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<MarkedField>> {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Mark `element` of the window `context_id`.
+    fn mark(&self, context_id: Option<i64>, element: &ElementDescription) {
+        let mut marked = self.lock();
+        let known = marked.iter().any(|field| {
+            field.context_id == context_id
+                && field.identity.same_element(&element.identity) == Some(true)
+        });
+        if !known {
+            marked.push(MarkedField {
+                context_id,
+                identity: element.identity,
+            });
+        }
+    }
+
+    /// Whether `element` of the window `context_id` is taken for a marked
+    /// field: its window holds one that the platform did not say is another
+    /// element than it. Neither the place under the window nor the selector
+    /// tells two fields apart for certain, so they are not asked.
+    fn holds(&self, context_id: Option<i64>, element: &ElementDescription) -> bool {
+        self.lock().iter().any(|field| {
+            field.context_id == context_id
+                && field.identity.same_element(&element.identity) != Some(false)
+        })
+    }
+}
+
+/// Whether `element` is a field a paste or a drop can enter text in: one
+/// that takes typed text and holds a value, or a password field (whose value
+/// is not read).
+fn is_text_field(element: &ElementDescription) -> bool {
+    !takes_no_typed_text(element)
+        && (element.value.is_some() || element.element_type.as_deref() == Some("password"))
+}
+
+/// Mark the field a drop was released on (DCP-9): the element at the drop's
+/// point, where it is a field.
+fn mark_drop_target<B: AccessibilityBackend>(
+    raw: &RawEvent,
+    backend: &B,
+    marked_fields: &MarkedFields,
+) {
+    if let Some(element) = described_at_point(raw, backend).filter(is_text_field) {
+        marked_fields.mark(window_of(raw, backend).0, &element);
     }
 }
 
@@ -5415,16 +5616,22 @@ fn handle_keyboard<B: AccessibilityBackend>(
     let raw = named.as_ref().unwrap_or(raw);
     let key = key_name(raw);
     let key_element = element.clone();
-    if is_paste_key(raw) {
-        state.pasted_into = Some(LastValue::of(context_id, &element, ""));
+    // A paste key marks the field it was pressed in, whether or not the
+    // program pasted anything (DCP-9).
+    if is_paste_key(raw) && !takes_no_typed_text(&element) {
+        state.marked_fields.mark(context_id, &element);
     }
+    // A key pressed while its program has a menu open works the menu: it is
+    // its `key`, and no typing (DCP-13).
+    let in_menu = key_in_open_menu(raw);
+    let enters_text = is_printable_key(raw) && !in_menu;
     // A key that types or pastes into a field its description reads as no
     // password field has the field watched; any other key, a key described
     // as a password field or as no field among them, ends the watch and
     // takes none (see `watch_of_key`).
     let types_into_field = !unknowable
         && element.element_type.as_deref() != Some("password")
-        && (is_paste_key(raw) || (is_printable_key(raw) && !takes_no_typed_text(&element)));
+        && (is_paste_key(raw) || (enters_text && !takes_no_typed_text(&element)));
     let watch = watch_of_key(
         &mut state.watched,
         backend,
@@ -5447,7 +5654,8 @@ fn handle_keyboard<B: AccessibilityBackend>(
         control,
         window: raw.window_handle,
         number: key_number_of(raw),
-        enters_text: is_printable_key(raw),
+        enters_text,
+        in_menu,
         watch,
         value_read: false,
     });
@@ -5490,7 +5698,7 @@ fn handle_keyboard<B: AccessibilityBackend>(
 
     // A typing key waits for the value change that would make it text, except
     // on a control that takes no typed text, where it is a key at once.
-    let buffered = is_printable_key(raw) && !takes_no_typed_text(&element);
+    let buffered = enters_text && !takes_no_typed_text(&element);
     // What the field holds at a dead key, where it was read for this key:
     // from its control, or with an element described just now. An element
     // remembered from an earlier key holds an earlier value and gives none.
@@ -5938,6 +6146,50 @@ mod tests {
         (pool, action_rx)
     }
 
+    /// docent#998 (https://github.com/Arsarneq/docent/issues/998): a field
+    /// marked in one capture keeps its mark in the next (a pause is a stop and
+    /// a start): the platform hands every pool it starts the same record of
+    /// the marked fields, and every worker of the pool, a respawned one too,
+    /// judges against it.
+    #[test]
+    fn regression_998_a_mark_outlives_the_pool_that_made_it() {
+        let marks = Arc::new(MarkedFields::default());
+        let field = ElementDescription {
+            tag: "Edit".to_string(),
+            value: Some(String::new()),
+            ..Default::default()
+        };
+        let pool_over = |marks: &Arc<MarkedFields>| {
+            let (action_tx, _action_rx) = mpsc::channel::<ActionEvent>();
+            let handed: Arc<Mutex<Vec<SharedPendingBuffers>>> = Arc::default();
+            let seen = Arc::clone(&handed);
+            let pool = WorkerPool::with_marked_fields(
+                2,
+                action_tx,
+                Arc::clone(marks),
+                move |_idx, rx, _queue_len, _sender, pending| {
+                    seen.lock().unwrap().push(pending);
+                    thread::spawn(move || {
+                        while !matches!(rx.recv(), Ok(WorkerMessage::Shutdown) | Err(_)) {}
+                    })
+                },
+            );
+            (pool, handed)
+        };
+
+        let (mut first, handed) = pool_over(&marks);
+        lock_buffers(&handed.lock().unwrap()[0])
+            .marked_fields
+            .mark(Some(7), &field);
+        first.shutdown();
+
+        let (mut second, handed) = pool_over(&marks);
+        for pending in handed.lock().unwrap().iter() {
+            assert!(lock_buffers(pending).marked_fields.holds(Some(7), &field));
+        }
+        second.shutdown();
+    }
+
     /// Build a key ActionEvent for seeding pending_keys in tests.
     fn key_event(key: &str) -> ActionEvent {
         ActionEvent {
@@ -6198,7 +6450,11 @@ mod tests {
                     }
                     Ok(WorkerMessage::EndTyping)
                     | Ok(WorkerMessage::WriteHeldKey)
-                    | Ok(WorkerMessage::UnrecordedKey { .. } | WorkerMessage::AccentsNotKnown)
+                    | Ok(
+                        WorkerMessage::UnrecordedKey { .. }
+                        | WorkerMessage::AccentsNotKnown
+                        | WorkerMessage::MarkDropTarget(_),
+                    )
                     | Ok(WorkerMessage::LookAtFocus) => {}
                     Ok(WorkerMessage::Shutdown) | Err(_) => break,
                 }
@@ -6299,6 +6555,7 @@ mod tests {
                     Ok(WorkerMessage::EndTyping)
                     | Ok(WorkerMessage::WriteHeldKey)
                     | Ok(WorkerMessage::UnrecordedKey { .. })
+                    | Ok(WorkerMessage::MarkDropTarget(_))
                     | Ok(WorkerMessage::LookAtFocus) => {}
                     Ok(WorkerMessage::Shutdown) | Err(_) => break,
                 }
@@ -7528,7 +7785,7 @@ mod tests {
     /// accent waits in it. A recording starts with no thread known
     /// ([`regression_836_at_the_start_no_thread_is_known`]).
     fn settled(presses: Arc<NamedPresses>) -> WorkerState {
-        let mut state = WorkerState::new(presses);
+        let mut state = WorkerState::new(presses, Arc::default());
         assert_eq!(named_in(&mut state, &probe_key(0x51, false, 0)), "q");
         state
     }
@@ -7539,7 +7796,7 @@ mod tests {
     /// accent would rename keeps its name.
     #[test]
     fn regression_836_at_the_start_no_thread_is_known() {
-        let start = || WorkerState::new(Arc::new(NamedPresses::new()));
+        let start = || WorkerState::new(Arc::new(NamedPresses::new()), Arc::default());
         let mut state = start();
         assert_eq!(
             named_in(&mut state, &probe_key(0x45, false, 1)),
