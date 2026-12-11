@@ -54,15 +54,9 @@ budget = hook timeout − HOOK_WORK_MARGIN_MS
 
 ## Silent hooks
 
-A hook Windows removed, or one that is never handed an input (an application of a higher integrity level, the secure desktop), gives no sign: nothing is recorded and nothing says so. A watcher thread started with the capture session compares two times every second (DCP-22): when Windows last saw input by the person (`GetLastInputInfo`), and when either hook was last handed one. It reads nothing of another program.
+A hook Windows removed, or one that is never handed an input (an application of a higher integrity level, the secure desktop), gives no sign: nothing is recorded and nothing says so. [DCP-22](capture-principles.md#architecture) states when the person is warned and what the warning holds.
 
-| What the watcher finds                                                                                                                 | What the person gets                                                                                                  |
-| -------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| Input more than `HOOK_SILENCE_GRACE_MS` (2 s) later than the last call of either hook, and at least `HOOK_SILENCE_SETTLE_MS` (1 s) old | One `hook_silent` notice on the action stream, one line on stderr, and a warning on the recording view until it stops |
-| The hooks were handed input again, then fall silent again                                                                              | The notice again                                                                                                      |
-| Windows reports no last input, or the hooks were handed every input                                                                    | Nothing                                                                                                               |
-
-The notice is not an action. The frontend consumes it like the barrier sentinel, and it never enters the pending list or the file. The watcher says what it saw (Windows had input the hooks were not handed), not why. Input to an application the hooks are not handed gives the same notice as a removed hook.
+The warning says what was seen (Windows had input the hooks were not handed), not why. Input to an application the hooks are not handed gives the same warning as a removed hook. It is not an action: it never enters the pending list or the file. The warning is sent again only after the hooks were handed an input and then fell silent again.
 
 ## The commit flush barrier
 

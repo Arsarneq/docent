@@ -559,7 +559,12 @@ fn write_dump(session: &str, events: &[ActionEvent]) {
     // committed truth is diffed against. Exclude it here.
     let events: Vec<ActionEvent> = events
         .iter()
-        .filter(|e| !matches!(e.payload, ActionPayload::BarrierComplete { .. }))
+        .filter(|e| {
+            !matches!(
+                e.payload,
+                ActionPayload::BarrierComplete { .. } | ActionPayload::HookSilent { .. }
+            )
+        })
         .cloned()
         .collect();
     let dump = Dump {

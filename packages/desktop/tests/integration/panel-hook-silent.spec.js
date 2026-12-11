@@ -46,4 +46,35 @@ test.describe('Desktop Panel — silent hooks warning', () => {
     await page.click('#btn-toggle-recording');
     await expect(warning).toBeHidden();
   });
+
+  test('a step commit restarts capture and clears the warning', async ({ page }) => {
+    await openPanel(page, server);
+    await page.click('#btn-settings');
+    await page.waitForSelector('#view-settings:not(.hidden)', { timeout: 5000 });
+    await page.locator('input[name="recording-mode"][value="simple"]').locator('..').click();
+    await page.click('#btn-settings-back');
+    await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 5000 });
+    await seedRecordedStep(page, {
+      project: 'Silent',
+      recording: 'Rec2',
+      actions: null,
+      narration: null,
+    });
+    await fireCaptureActions(page, [
+      {
+        type: 'click',
+        timestamp: Date.now(),
+        capture_mode: 'accessibility',
+        context_id: 1,
+        element: { text: 'A', tag: 'Button' },
+      },
+      { type: 'hook_silent', silent_ms: 3000, timestamp: Date.now() },
+    ]);
+    const warning = page.locator('#capture-warning');
+    await expect(warning).toBeVisible();
+
+    await page.click('#btn-commit-step-simple');
+
+    await expect(warning).toBeHidden();
+  });
 });

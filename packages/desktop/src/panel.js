@@ -1507,6 +1507,8 @@ async function openRerecord(step) {
  * a re-record set never outlasts the next such start.
  */
 async function startPlainCapture() {
+  // A new capture has fresh hooks: a warning about the last one is over.
+  captureWarning.classList.add('hidden');
   await invoke('set_capture_timings_measuring', { measuring: true });
   await invoke('start_capture', { pid: null });
 }
