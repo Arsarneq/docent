@@ -1071,6 +1071,27 @@
       ]
     },
     {
+      "doc": "docs/architecture/application/desktop/windows/capture-principles.md",
+      "clause": "DCP-22",
+      "tag": "check-exists",
+      "check-ref": "The cases named here pin the decision and what reaches the person: in-module cases of packages/desktop/src-tauri/src/capture/hook_watch.rs (npm run test:desktop:rust) pin that hooks handed the latest input are no silence, that an input more than 2 s after the hooks' last call is one and a gap of exactly 2 s is not, that an input under 1 s old is not yet judged, that no last input is no silence, that a silence is reported once while it lasts and again after a hook was handed an input and fell silent again, that the comparison holds across the wrap of the tick, that the stamp functions set the tick at the session and with each call, and that the notice is a hook_silent event with no action fields; packages/desktop/tests/unit/adapter-hook-silent.test.js (npm run test:desktop) pins that the adapter hands the notice to its listeners and never to the pending list or the live action list; packages/desktop/tests/integration/panel-hook-silent.spec.js pins that the panel shows the warning on the recording view until the recording stops and lists no action for it. Checked by no case: that start() sets the stamp once the hooks are in place, that the Windows hook procedures stamp each call, that the watcher thread polls GetLastInputInfo once a second, sends the notice and ends with the session (spawn_hook_watch, last_input_tick and the stamps in packages/desktop/src-tauri/src/capture/windows.rs, which need a Windows desktop with a removed or unseeing hook). The reviewer of any pull request that changes them reads them against the clause and records the outcome in that pull request's change record.",
+      "test-cases": [
+        "hooks_handed_the_latest_input_are_not_silent",
+        "an_input_long_after_the_hooks_last_call_is_silence",
+        "a_gap_up_to_the_grace_is_no_silence_and_one_millisecond_over_is",
+        "an_input_not_yet_settled_is_not_judged",
+        "no_last_input_is_no_silence",
+        "a_silence_is_reported_once_while_it_lasts",
+        "a_silence_after_the_hooks_were_handed_an_input_again_is_reported_again",
+        "the_comparison_holds_across_the_wrap_of_the_tick",
+        "the_hooks_stamp_starts_at_the_session_and_moves_with_each_call",
+        "the_notice_is_a_hook_silent_event_with_no_action_fields",
+        "a hook_silent notice reaches the notice listeners and never the pending list",
+        "a hook_silent notice is not shown to the live action list",
+        "a hook_silent notice shows a warning until the recording stops, and is no action"
+      ]
+    },
+    {
       "doc": "docs/api/sync-protocol.md",
       "clause": "SP-1",
       "tag": "check-exists",
