@@ -428,16 +428,23 @@ fn describe_window(hwnd: HWND) -> String {
     const CLOAKED: u32 = 14;
     let mut class = [0u16; 256];
     let mut cloaked = 0u32;
-    let class_len = unsafe {
-        let _ = DwmGetWindowAttribute(hwnd, CLOAKED, (&mut cloaked as *mut u32).cast(), 4);
-        GetClassNameW(hwnd, windows_core::PWSTR(class.as_mut_ptr()), 256)
+    let (read, class_len) = unsafe {
+        (
+            DwmGetWindowAttribute(hwnd, CLOAKED, (&mut cloaked as *mut u32).cast(), 4),
+            GetClassNameW(hwnd, windows_core::PWSTR(class.as_mut_ptr()), 256),
+        )
+    };
+    let cloaked = match (read, cloaked) {
+        (r, _) if r < 0 => "unknown",
+        (_, 0) => "no",
+        _ => "yes",
     };
     format!(
         "window {:#x}, class {:?}, title {:?}, cloaked {}",
         hwnd.0 as usize,
         String::from_utf16_lossy(&class[..class_len.max(0) as usize]),
         window_title(hwnd),
-        cloaked != 0,
+        cloaked,
     )
 }
 
