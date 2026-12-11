@@ -24,6 +24,7 @@ import {
   clearPendingActions,
   startRecordingFromAPage,
 } from '../helpers/extension-fixture.js';
+import { pressAndAwaitScrollEnd, lastScrollAt } from '../helpers/scroll-settle.js';
 
 const FIELDS_HTML = /* html */ `<!DOCTYPE html>
 <html><body>
@@ -32,6 +33,7 @@ const FIELDS_HTML = /* html */ `<!DOCTYPE html>
   <input id="date" type="date">
   <div id="editable" contenteditable="true" style="border:1px solid #ccc;min-height:2rem;"></div>
   <button id="other">Other</button>
+  <div style="height:6000px"></div>
 </body></html>`;
 
 /** The page with an editor in an iframe and a toolbar that keeps the focus. */
@@ -178,6 +180,57 @@ test.describe('The end of typing at a step commit and at a stop', () => {
     expect(result.step.actions.map((a) => [a.type, a.key])).toEqual([
       ['key', '1'],
       ['key', '2'],
+    ]);
+  });
+
+  test('an_editable_entry_still_in_focus_is_written_at_the_stop', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await testPage.focus('#editable');
+    await testPage.keyboard.type('keep');
+
+    expect((await send({ type: 'RECORDING_STOP' })).ok).toBe(true);
+
+    expect(written(await getPendingActions(serviceWorker))).toEqual([['type', 'keep']]);
+  });
+
+  // A scroll is written once it settles. The stop and the commit end it as
+  // they end typing: it is the person's input of that recording and that step.
+  test('a_scroll_still_settling_is_written_at_the_stop', async ({ testPage, serviceWorker }) => {
+    await testPage.click('#other');
+    await clearPendingActions(serviceWorker);
+    await pressAndAwaitScrollEnd(testPage, 'PageDown');
+
+    const stoppedAt = Date.now();
+    expect((await send({ type: 'RECORDING_STOP' })).ok).toBe(true);
+    expect(
+      stoppedAt - (await lastScrollAt(testPage)),
+      'precondition: the stop came within the 300 ms the scroll settles in',
+    ).toBeLessThan(300);
+
+    expect(written(await getPendingActions(serviceWorker))).toEqual([
+      ['key', undefined],
+      ['scroll', undefined],
+    ]);
+  });
+
+  test('a_scroll_still_settling_is_written_into_the_step_committed', async ({ testPage }) => {
+    await testPage.click('#other');
+    await pressAndAwaitScrollEnd(testPage, 'PageDown');
+
+    const committedAt = Date.now();
+    const result = await send({ type: 'STEP_COMMIT', narration: 'n', narration_source: 'typed' });
+    expect(
+      committedAt - (await lastScrollAt(testPage)),
+      'precondition: the commit came within the 300 ms the scroll settles in',
+    ).toBeLessThan(300);
+
+    expect(result.ok).toBe(true);
+    expect(written(result.step.actions)).toEqual([
+      ['click', undefined],
+      ['key', undefined],
+      ['scroll', undefined],
     ]);
   });
 

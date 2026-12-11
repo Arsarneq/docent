@@ -363,11 +363,17 @@ pub enum WorkerMessage {
     /// the key before it (DCP-9). Sent to the typing worker only, on its FIFO
     /// channel.
     PointerPressed,
-    /// A wheel event was dispatched. The scroll it becomes is written with no
-    /// place in the order of the events, so a key held behind a dead key
+    /// A wheel event was dispatched: a key held behind a dead key
     /// ([`PendingBuffers::key_behind_dead_keys`]) is written now, ahead of
-    /// it. Sent to the typing worker only; with no key held it does nothing.
+    /// the scroll it becomes. Sent to the typing worker only; with no key
+    /// held it does nothing.
     WriteHeldKey,
+    /// A press of a key or of a mouse button was dispatched (see
+    /// [`ends_scroll`]): the scroll still settling was made before it, and is
+    /// written now, timed at the press (Unix milliseconds). Sent to the typing
+    /// worker, which every wheel event goes to, on its FIFO channel, so it is
+    /// processed after every wheel event dispatched before the press.
+    EndScroll(u64),
     /// Capture started, or a window came to the front: look at the control
     /// that holds the keyboard focus now, so the first key typed into it finds
     /// it known and the field's first value is read without waiting on its
@@ -500,6 +506,13 @@ pub fn fallback_drain_and_seal(
 pub struct PendingBuffers {
     /// Accumulated scroll deltas awaiting debounce/threshold flush.
     pub scroll_acc: ScrollAccumulator,
+    /// The sequence number of the last wheel event in `scroll_acc`: the
+    /// scroll is numbered as it, so the panel's reorder buffer keeps it ahead
+    /// of every action made after it, however late it settles.
+    pub scroll_sequence_id: Option<u64>,
+    /// The `context_id` and `window_rect` of the last wheel event in
+    /// `scroll_acc`: the scroll is written in that window.
+    pub scroll_window: (Option<i64>, Option<WindowRect>),
     /// The `type` of the field being typed into, held until the typing ends.
     pub pending_type: Option<PendingTypeEvent>,
     /// Typing keys waiting for the value change that makes them text.
@@ -781,15 +794,37 @@ impl PendingBuffers {
     /// empties the buffers; subsequent calls are no-ops.
     fn drain_into(&mut self, action_sender: &mpsc::Sender<ActionEvent>) {
         self.drain_typing_into(action_sender);
-        if let Some(result) = self.scroll_acc.try_flush(u64::MAX) {
+        self.write_scroll(u64::MAX, current_timestamp_ms(), action_sender);
+    }
+
+    /// Write the scroll in `scroll_acc` where it has settled by `now` (where
+    /// it is past the floor), timed at `timestamp` and numbered as its last
+    /// wheel event and in its window; `now` as `u64::MAX` ends it whether or
+    /// not it settled.
+    fn write_scroll(
+        &mut self,
+        now: u64,
+        timestamp: u64,
+        action_sender: &mpsc::Sender<ActionEvent>,
+    ) {
+        if self.scroll_acc.is_empty() {
+            return;
+        }
+        let flushed = self.scroll_acc.try_flush(now);
+        if !self.scroll_acc.is_empty() {
+            return;
+        }
+        let sequence_id = self.scroll_sequence_id.take();
+        let (context_id, window_rect) = std::mem::take(&mut self.scroll_window);
+        if let Some(result) = flushed {
             let _ = action_sender.send(ActionEvent {
-                timestamp: current_timestamp_ms(),
-                context_id: None,
+                timestamp,
+                context_id,
                 capture_mode: CaptureMode::Accessibility,
                 frame_src: None,
-                window_rect: None,
+                window_rect,
                 preferred_languages: preferred_languages(),
-                sequence_id: None,
+                sequence_id,
                 payload: ActionPayload::Scroll {
                     element: None,
                     scroll_top: 0.0,
@@ -863,6 +898,9 @@ pub struct WorkerPool {
     /// after another is told that it did not get every key
     /// ([`WorkerMessage::AccentsNotKnown`]).
     typing_worker_chosen_before: bool,
+    /// A wheel event was dispatched since the last press: the scroll it is
+    /// in can still be settling, and the next press ends it.
+    scroll_dispatched: bool,
     /// The workers that did not answer the most recent flush barrier, one bit
     /// per index. The typing role is not given to one of them while another
     /// worker is available; a respawn clears its index's bit.
@@ -969,6 +1007,7 @@ impl WorkerPool {
             marked_fields,
             typing_worker: AtomicUsize::new(NO_TYPING_WORKER),
             typing_worker_chosen_before: false,
+            scroll_dispatched: false,
             missed_last_barrier: AtomicU64::new(0),
             window_affinity: HashMap::new(),
             last_drag_worker: None,
@@ -1003,8 +1042,8 @@ impl WorkerPool {
     /// Dispatch a `RawEvent` to the appropriate worker.
     ///
     /// Routing rules:
-    /// - `Keyboard`, `ValueChange` → the typing worker (one worker for all of
-    ///   them, whatever the window).
+    /// - `Keyboard`, `ValueChange`, `Scroll` → the typing worker (one worker
+    ///   for all of them, whatever the window).
     /// - `Selection` made by a key → the typing worker; any other →
     ///   sticky routing (same `window_handle` → same worker).
     /// - `DragStart`   → shortest-queue worker (index stored for the paired `Drop`).
@@ -1028,6 +1067,11 @@ impl WorkerPool {
         }
         if matches!(event.event_type, RawEventType::Scroll) {
             self.tell_typing_worker(WorkerMessage::WriteHeldKey);
+            self.scroll_dispatched = true;
+        }
+        if self.scroll_dispatched && ends_scroll(&event) {
+            self.tell_typing_worker(WorkerMessage::EndScroll(event.timestamp));
+            self.scroll_dispatched = false;
         }
         if matches!(event.event_type, RawEventType::Drop { .. }) {
             // Chosen now where none holds the role: the keys after the drop
@@ -1127,6 +1171,11 @@ impl WorkerPool {
             // them — spread over several workers, each would hold keystrokes
             // the value change's worker never sees.
             RawEventType::Keyboard | RawEventType::ValueChange => self.typing_worker_index(),
+            // Scroll: every wheel event goes to the typing worker too, so one
+            // worker holds the scroll still settling, and a press ends it
+            // there ([`WorkerMessage::EndScroll`]) after every wheel event
+            // dispatched before the press.
+            RawEventType::Scroll => self.typing_worker_index(),
             // Sticky routing: consecutive selections in the same window go to
             // the same worker, which processes them in order.
             // A selection a key made goes where the key and its value change
@@ -2780,6 +2829,10 @@ pub fn worker_loop_with_timings<B: AccessibilityBackend>(
                 // In-memory buffer mutation only — no backend calls inside.
                 lock_buffers(&pending).write_key_behind_dead_keys(&action_sender);
             }
+            Ok(WorkerMessage::EndScroll(at)) => {
+                // In-memory buffer mutation only — no backend calls inside.
+                lock_buffers(&pending).write_scroll(u64::MAX, at, &action_sender);
+            }
             Ok(WorkerMessage::UnrecordedKey {
                 layout,
                 thread,
@@ -2857,6 +2910,9 @@ pub fn worker_loop_with_timings<B: AccessibilityBackend>(
                         WorkerMessage::WriteHeldKey => {
                             lock_buffers(&pending).write_key_behind_dead_keys(&action_sender);
                         }
+                        WorkerMessage::EndScroll(at) => {
+                            lock_buffers(&pending).write_scroll(u64::MAX, at, &action_sender);
+                        }
                         // No key follows a stop: nothing to look at.
                         WorkerMessage::LookAtFocus => {}
                         // A key recorded can still follow in the queue.
@@ -2898,24 +2954,7 @@ pub fn worker_loop_with_timings<B: AccessibilityBackend>(
                 // that got no value change.
                 let now = current_timestamp_ms();
                 let mut buffers = lock_buffers(&pending);
-                if let Some(result) = buffers.scroll_acc.try_flush(now) {
-                    let _ = action_sender.send(ActionEvent {
-                        timestamp: now,
-                        context_id: None,
-                        capture_mode: CaptureMode::Accessibility,
-                        frame_src: None,
-                        window_rect: None,
-                        preferred_languages: preferred_languages(),
-                        sequence_id: None,
-                        payload: ActionPayload::Scroll {
-                            element: None,
-                            scroll_top: 0.0,
-                            scroll_left: 0.0,
-                            delta_y: result.total_delta_y,
-                            delta_x: result.total_delta_x,
-                        },
-                    });
-                }
+                buffers.write_scroll(now, now, &action_sender);
                 write_keys_that_took_no_text(&mut buffers, now, &action_sender);
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
@@ -3881,7 +3920,6 @@ fn process_raw_event<B: AccessibilityBackend>(
     ) {
         lock_buffers(pending).write_key_behind_dead_keys(action_sender);
     }
-
     match &raw.event_type {
         RawEventType::Click => {
             handle_click(
@@ -3995,32 +4033,28 @@ fn process_raw_event<B: AccessibilityBackend>(
         }
         RawEventType::Scroll => {
             let is_horizontal = raw.callback_params[0] == 1;
-            let now = current_timestamp_ms();
             let mut buffers = lock_buffers(pending);
+            // The scroll held settled before this wheel event where the person
+            // left the debounce between the two, however late this worker gets
+            // to them (a busy typing worker): it is written first, on its own.
+            // Input times decide, never the time this worker reads them.
+            let settled = buffers.scroll_acc.last_timestamp().is_some_and(|last| {
+                super::timing::debounce_elapsed(
+                    raw.timestamp,
+                    last,
+                    super::timing::SCROLL_DEBOUNCE_MS,
+                )
+            });
+            if settled {
+                buffers.write_scroll(u64::MAX, raw.timestamp, action_sender);
+            }
             buffers.scroll_acc.push(RawScrollEvent {
                 timestamp: raw.timestamp,
                 delta_x: if is_horizontal { raw.scroll_delta } else { 0.0 },
                 delta_y: if is_horizontal { 0.0 } else { raw.scroll_delta },
             });
-            // Check if debounce has elapsed (will be checked on timeout too).
-            if let Some(result) = buffers.scroll_acc.try_flush(now) {
-                let _ = action_sender.send(ActionEvent {
-                    timestamp: raw.timestamp,
-                    context_id,
-                    capture_mode: CaptureMode::Accessibility,
-                    frame_src: None,
-                    window_rect: window_rect.clone(),
-                    preferred_languages: preferred_languages(),
-                    sequence_id: Some(raw.sequence_id),
-                    payload: ActionPayload::Scroll {
-                        element: None,
-                        scroll_top: 0.0,
-                        scroll_left: 0.0,
-                        delta_y: result.total_delta_y,
-                        delta_x: result.total_delta_x,
-                    },
-                });
-            }
+            buffers.scroll_sequence_id = Some(raw.sequence_id);
+            buffers.scroll_window = (context_id, window_rect.clone());
         }
         RawEventType::DragStart { source_coords: _ } => {
             handle_drag_start(
@@ -5848,6 +5882,20 @@ fn write_keys_that_took_no_text(
 /// ([`switch_before_event`]): that window has not come to the front (a wheel
 /// turned or a drop made over it), and the action behind it ends the typing
 /// where it is one that does (docent#810).
+/// Whether `event` is a press that ends a scroll still settling: a press of a
+/// mouse button (written as its click, right-click or drag) or of a key. A
+/// repeat of a held key is no new press.
+fn ends_scroll(event: &RawEvent) -> bool {
+    match event.event_type {
+        RawEventType::Click
+        | RawEventType::RightClick
+        | RawEventType::DragStart { .. }
+        | RawEventType::Drop { .. } => true,
+        RawEventType::Keyboard => !is_repeat(event),
+        _ => false,
+    }
+}
+
 fn ends_typing(event: &RawEvent) -> bool {
     match event.event_type {
         RawEventType::Foreground => event.callback_params[3] != SWITCH_BEFORE_ITS_ACTION,
@@ -6251,6 +6299,7 @@ mod tests {
                     Ok(WorkerMessage::EndTyping)
                     | Ok(WorkerMessage::PointerPressed)
                     | Ok(WorkerMessage::WriteHeldKey)
+                    | Ok(WorkerMessage::EndScroll(_))
                     | Ok(
                         WorkerMessage::UnrecordedKey { .. }
                         | WorkerMessage::AccentsNotKnown
@@ -6356,6 +6405,7 @@ mod tests {
                     Ok(WorkerMessage::EndTyping)
                     | Ok(WorkerMessage::PointerPressed)
                     | Ok(WorkerMessage::WriteHeldKey)
+                    | Ok(WorkerMessage::EndScroll(_))
                     | Ok(WorkerMessage::UnrecordedKey { .. })
                     | Ok(WorkerMessage::MarkDropTarget(_))
                     | Ok(WorkerMessage::LookAtFocus) => {}
