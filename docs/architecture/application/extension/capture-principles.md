@@ -259,7 +259,7 @@ The extension knows fewer keys to be down than the desktop does (the `key` row).
 | In another recorded frame of the same tab                                              | Ahead of the action's own keys, until its release or the start of a drag, also where a press in a recorded frame moved the focus since    |
 | In a document the focus then left in any other way than by a press in a recorded frame | No                                                                                                                                        |
 
-The modifiers held at an action are exact wherever they were pressed, save a Ctrl or an Alt held with AltGr (ECP-12): `modifiers` carries them. The cases where a key held in another frame is missing or a released key is named are departures ECP-12 lists.
+The modifiers held at an action are exact wherever they were pressed, save where the browser gives the extension less with AltGr held, as Chrome on Windows does (ECP-12 states what is then written): `modifiers` carries them. The cases where a key held in another frame is missing or a released key is named are departures ECP-12 lists.
 
 ---
 
