@@ -142,7 +142,7 @@ A backstop sync runs about once a minute. It also carries every other kind of ed
 
 Two Settings toggles, both off by default, let a sync apply safe incoming changes without holding them for review:
 
-- **Auto-accept updates** applies an incoming change to a recording you have not changed, when the change only extends that recording (same name and metadata).
+- **Auto-accept updates** applies an incoming change to a recording you have not changed, when the change only extends that recording (same name and metadata). That includes another device's edits and deletions of existing steps: Docent records each as a new version. An edited step's earlier versions stay in its History view; a deleted step leaves the list, and its versions stay in the recording's history, which an export or a send carries.
 - **Auto-accept deletions** applies a server-side deletion of a recording or project you have not changed. A project whose name and metadata this client and the server have not yet agreed on counts as changed.
 
 Neither toggle ever resolves a conflict. A change to a recording you have open in a recording view of any side panel, or a deletion of the project that holds it, waits until you leave the recording; opening Settings, a step, its history or a review over the recording does not leave it. A recording that uncommitted actions wait for is kept the same way while they wait (see [What a sync does](#what-a-sync-does)). A toggle change takes effect from the next sync. It also covers items already waiting for your review: turn a toggle on and the next sync applies the matching undecided items. The exact rules are in the [Sync Protocol's reconcile phase](../api/sync-protocol.md#reconcile-phase).
