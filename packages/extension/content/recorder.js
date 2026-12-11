@@ -34,6 +34,8 @@
  *   - file uploads
  *   - select changes
  *   - drag and drop (dragstart + drop)
+ *   - a paste made with no paste key (the browser's own menu), as `paste`;
+ *     a field that took a paste or a drop is recorded by its keys from then on
  *   - right-click / context menu
  *   - scroll (debounced, significant scrolls only)
  *
@@ -81,6 +83,8 @@
         editableTypedInto = null;
         forgetPendingKeys();
         forgetScroll();
+        // A mark stays: a pause and a step commit turn the recording off and
+        // on again, and the field holds the pasted text through both.
       }
       // A composition open when a recording ends or begins is no part of the
       // next one, and neither is a key the input method took.
@@ -427,6 +431,440 @@
   }
 
   /**
+   * The roles a `role` attribute can give an element, and the roles that take
+   * no name: the first token of the attribute found in either list decides.
+   * The session-format document ("Role, name and label on the extension") is
+   * the home of these lists, of the table below and of the naming rules.
+   */
+  const NAMED_ROLES =
+    'alert alertdialog application article banner blockquote button cell checkbox columnheader combobox complementary contentinfo definition dialog directory document feed figure form grid gridcell group heading img link list listbox listitem log main marquee math menu menubar menuitem menuitemcheckbox menuitemradio meter navigation note option progressbar radio radiogroup region row rowgroup rowheader scrollbar search searchbox separator slider spinbutton status switch tab table tablist tabpanel term textbox time timer toolbar tooltip tree treegrid treeitem'.split(
+      ' ',
+    );
+  const UNNAMED_ROLES =
+    'caption code deletion emphasis generic insertion none paragraph presentation strong subscript superscript'.split(
+      ' ',
+    );
+
+  /** The role each tag gives by itself; `input`, `a`, `area`, `img`, `select`, `td` and `th` are decided in `roleOf`. */
+  const TAG_ROLES = {
+    BUTTON: 'button',
+    TEXTAREA: 'textbox',
+    OPTION: 'option',
+    OPTGROUP: 'group',
+    H1: 'heading',
+    H2: 'heading',
+    H3: 'heading',
+    H4: 'heading',
+    H5: 'heading',
+    H6: 'heading',
+    UL: 'list',
+    OL: 'list',
+    MENU: 'list',
+    LI: 'listitem',
+    TABLE: 'table',
+    TR: 'row',
+    NAV: 'navigation',
+    MAIN: 'main',
+    ASIDE: 'complementary',
+    DIALOG: 'dialog',
+    ARTICLE: 'article',
+    FIGURE: 'figure',
+    HR: 'separator',
+    FIELDSET: 'group',
+    DETAILS: 'group',
+    PROGRESS: 'progressbar',
+    METER: 'meter',
+    OUTPUT: 'status',
+  };
+
+  /** The role each `input` type gives; a type HTML does not define is a text field, as `password` is. */
+  const INPUT_ROLES = {
+    button: 'button',
+    submit: 'button',
+    reset: 'button',
+    image: 'button',
+    file: 'button',
+    checkbox: 'checkbox',
+    radio: 'radio',
+    range: 'slider',
+    number: 'spinbutton',
+    search: 'searchbox',
+    text: 'textbox',
+    email: 'textbox',
+    tel: 'textbox',
+    url: 'textbox',
+  };
+
+  /** The tags whose role `roleOf` decides from more than the tag, with the roles each can get. */
+  const SPLIT_TAG_ROLES = {
+    A: ['link'],
+    AREA: ['link'],
+    INPUT: [...new Set(Object.values(INPUT_ROLES)), 'combobox'],
+    SELECT: ['combobox', 'listbox'],
+    IMG: ['img'],
+    TD: ['cell', 'gridcell'],
+    TH: ['rowheader', 'columnheader'],
+  };
+  const ROLELESS_INPUT_TYPES = [
+    // none has a role of the ARIA list in the browser's accessibility tree
+    'color',
+    'date',
+    'datetime-local',
+    'hidden',
+    'month',
+    'time',
+    'week',
+  ];
+
+  /** The roles named from their content, and the roles of the controls a person enters something in. */
+  const CONTENT_NAMED_ROLES =
+    'button cell checkbox columnheader gridcell heading link menuitem menuitemcheckbox menuitemradio option radio row rowheader switch tab tooltip treeitem'.split(
+      ' ',
+    );
+  const ENTRY_ROLES = ['textbox', 'searchbox', 'combobox', 'listbox', 'slider', 'spinbutton'];
+
+  /** The tags whose elements take a `label` element. */
+  const LABELABLE_TAGS = ['BUTTON', 'INPUT', 'METER', 'OUTPUT', 'PROGRESS', 'SELECT', 'TEXTAREA'];
+
+  /** Whether the element is an HTML element: the table and the HTML naming rules hold for those only. */
+  function isHtmlElement(el) {
+    const ns = el.namespaceURI;
+    return !ns || ns === 'http://www.w3.org/1999/xhtml';
+  }
+
+  /** Whether the cell is a `td` that holds anything: a `th` beside one heads its row. */
+  function holdsData(cell) {
+    if (cell?.tagName !== 'TD') return false;
+    return textOf(cell).trim() !== '' || (cell.children ?? []).length > 0;
+  }
+
+  /** The role the table gives an HTML element from its tag and attributes, or null. */
+  function implicitRole(el) {
+    const has = (name) => el.getAttribute?.(name) != null;
+    switch (el.tagName) {
+      case 'A':
+      case 'AREA':
+        return has('href') ? 'link' : null;
+      case 'INPUT': {
+        const type = (el.getAttribute?.('type') || 'text').toLowerCase();
+        if (ROLELESS_INPUT_TYPES.includes(type)) return null;
+        const role = INPUT_ROLES[type] ?? 'textbox';
+        if (role !== 'textbox' && role !== 'searchbox') return role;
+        if (type === 'password' || !has('list')) return role;
+        const root = el.getRootNode?.() ?? el.ownerDocument;
+        const list = root?.getElementById?.(el.getAttribute('list'));
+        return list?.tagName === 'DATALIST' ? 'combobox' : role;
+      }
+      case 'SELECT':
+        return has('multiple') || Number(el.getAttribute?.('size')) > 1 ? 'listbox' : 'combobox';
+      case 'IMG':
+        return el.getAttribute?.('alt') === '' ? null : 'img';
+      case 'TD': {
+        let up = el.parentElement;
+        while (up && up.tagName !== 'TABLE') up = up.parentElement;
+        const grid = up ? roleOf(up)?.role : null;
+        return grid === 'grid' || grid === 'treegrid' ? 'gridcell' : 'cell';
+      }
+      case 'TH': {
+        const scope = (el.getAttribute?.('scope') || '').toLowerCase();
+        if (scope === 'row' || scope === 'rowgroup') return 'rowheader';
+        if (scope === 'col' || scope === 'colgroup') return 'columnheader';
+        const row = Array.prototype.slice.call(el.parentElement?.children ?? []);
+        const before = row[row.indexOf(el) - 1] ?? null;
+        const after = row[row.indexOf(el) + 1] ?? null;
+        if (!before && !after) {
+          let table = el.parentElement;
+          while (table && table.tagName !== 'TABLE') table = table.parentElement;
+          const rows = table?.querySelectorAll?.('tr') ?? [];
+          return table && rows.length <= 1 ? null : 'columnheader';
+        }
+        if (before?.tagName === 'TH' && after?.tagName === 'TH') return 'columnheader';
+        return holdsData(before) || holdsData(after) ? 'rowheader' : 'columnheader';
+      }
+      default:
+        return TAG_ROLES[el.tagName] ?? null;
+    }
+  }
+
+  /**
+   * The element's role for the `role_name` candidate: the first token of its
+   * `role` attribute that is a listed role, else the table's. Null when the
+   * element has no role or one that takes no name.
+   *
+   * @param {object} el — DOM-like element
+   * @returns {{ role: string, source: 'explicit'|'implicit' } | null}
+   */
+  function roleOf(el) {
+    const tokens = (el.getAttribute?.('role') || '').toLowerCase().split(/\s+/);
+    for (const token of tokens) {
+      if (UNNAMED_ROLES.includes(token)) return null;
+      if (NAMED_ROLES.includes(token)) return { role: token, source: 'explicit' };
+    }
+    const role = isHtmlElement(el) ? implicitRole(el) : null;
+    return role ? { role, source: 'implicit' } : null;
+  }
+
+  /** Whether the element is a control a person enters something in: it gives no text to any name or label. */
+  function isEntryControl(el) {
+    if (el.isContentEditable === true) return true;
+    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)) return true;
+    const role = roleOf(el);
+    return !!role && ENTRY_ROLES.includes(role.role);
+  }
+
+  /** The element's computed style where its document gives one, else null. */
+  function styleOf(el) {
+    try {
+      return el.ownerDocument?.defaultView?.getComputedStyle?.(el) ?? null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * The text of an element, by the rule the session-format document states:
+   * its text nodes in document order, less what hidden descendants, scripts,
+   * styles and entry controls hold, an `img` by its `alt`, a descendant with
+   * an `aria-label` by that. Not normalized.
+   *
+   * @param {object} node — DOM-like element
+   * @param {object} [skip] — an element inside `node` whose text is left out
+   * @returns {string}
+   */
+  function textOf(node, skip) {
+    let out = '';
+    for (const child of node.childNodes ?? []) {
+      if (child === skip) continue;
+      if (child.nodeType === 3) {
+        out += child.data ?? '';
+        continue;
+      }
+      if (child.nodeType !== 1) continue;
+      if (child.tagName === 'BR') {
+        out += ' ';
+        continue;
+      }
+      if (['SCRIPT', 'STYLE', 'TEMPLATE', 'NOSCRIPT'].includes(child.tagName)) continue;
+      if (child.getAttribute?.('aria-hidden') === 'true') continue;
+      if (child.getAttribute?.('hidden') != null) continue;
+      const style = styleOf(child);
+      const display = style?.display || 'inline';
+      if (display === 'none') continue;
+      if (['hidden', 'collapse'].includes(style?.visibility)) continue;
+      if (isEntryControl(child)) continue;
+      const label = child.getAttribute?.('aria-label');
+      const own =
+        label && label.trim()
+          ? label
+          : child.tagName === 'IMG'
+            ? (child.getAttribute?.('alt') ?? '')
+            : textOf(child, skip);
+      out +=
+        display.startsWith('inline') && child.tagName !== 'IMG' && !(label && label.trim())
+          ? own
+          : ` ${own} `;
+    }
+    return out;
+  }
+
+  /** Whether `node` is `el` or lies inside it. */
+  function within(node, el) {
+    for (let up = node; up; up = up.parentElement) if (up === el) return true;
+    return false;
+  }
+
+  /**
+   * The text an element gives as a label of `el` (an element an
+   * `aria-labelledby` names, or a `label` element), normalized: nothing for an
+   * entry control, for an element that sits in or holds an editable region,
+   * and for `el` itself or an element inside it. An element that holds `el`
+   * gives its text less `el`: the element's own text reaches no label.
+   */
+  function labelText(node, el) {
+    if (within(node, el) || isEntryControl(node) || holdsEnteredText(node)) return '';
+    const label = node.getAttribute?.('aria-label');
+    if (label && label.trim()) return normalizeText(label);
+    if (node.tagName === 'IMG') return normalizeText(node.getAttribute?.('alt') ?? '');
+    return normalizeText(textOf(node, el));
+  }
+
+  /** The elements the element's `aria-labelledby` names within its own tree, in the attribute's order. */
+  function labelledBy(el) {
+    const ids = (el.getAttribute?.('aria-labelledby') || '').split(/\s+/).filter(Boolean);
+    if (ids.length === 0) return [];
+    const root = el.getRootNode?.() ?? el.ownerDocument;
+    if (!root || typeof root.getElementById !== 'function') return [];
+    return ids.map((id) => root.getElementById(id)).filter(Boolean);
+  }
+
+  /** The `label` elements of an element that takes one, in the page's order. */
+  function labelElements(el) {
+    return LABELABLE_TAGS.includes(el.tagName) && isHtmlElement(el)
+      ? Array.prototype.slice.call(el.labels ?? [])
+      : [];
+  }
+
+  /** The texts the nodes give as labels of `el`, joined by a space. */
+  function labelsText(nodes, el) {
+    return nodes.map((node) => labelText(node, el)).join(' ');
+  }
+
+  /** The first child element of the tag, or null. */
+  function childOf(el, tag) {
+    return Array.prototype.find.call(el.children ?? [], (child) => child.tagName === tag) ?? null;
+  }
+
+  /**
+   * The element's name for the `role_name` candidate and the rule that gave
+   * it: the first of the session-format document's naming rules that gives a
+   * text. No rule reads what a control holds.
+   *
+   * @param {object} el — DOM-like element
+   * @param {string} role — the element's role (`roleOf`)
+   * @returns {{ name: string, from: string } | null}
+   */
+  function nameOf(el, role) {
+    const attr = (name) => normalizeText(el.getAttribute?.(name) ?? '');
+    const html = isHtmlElement(el);
+    const input = el.tagName === 'INPUT';
+    const type = input ? (el.getAttribute?.('type') || 'text').toLowerCase() : null;
+    const altTag = ['IMG', 'AREA'].includes(el.tagName) || type === 'image';
+    const rules = [
+      ['aria-labelledby', () => normalizeText(labelsText(labelledBy(el), el))],
+      ['aria-label', () => attr('aria-label')],
+      ['label', () => normalizeText(labelsText(labelElements(el), el))],
+      ['value', () => (['button', 'submit', 'reset'].includes(type) ? attr('value') : '')],
+      ['alt', () => (html && altTag ? attr('alt') : '')],
+      ...[
+        ['legend', 'FIELDSET', 'LEGEND'],
+        ['caption', 'TABLE', 'CAPTION'],
+      ].map(([from, tag, childTag]) => [
+        from,
+        () => {
+          const child = html && el.tagName === tag ? childOf(el, childTag) : null;
+          return child ? normalizeText(textOf(child)) : '';
+        },
+      ]),
+      [
+        'svg-title',
+        () => {
+          const child =
+            el.namespaceURI === 'http://www.w3.org/2000/svg' ? childOf(el, 'title') : null;
+          return child ? normalizeText(textOf(child)) : '';
+        },
+      ],
+      [
+        'content',
+        () =>
+          CONTENT_NAMED_ROLES.includes(role) && !holdsEnteredText(el)
+            ? normalizeText(textOf(el))
+            : '',
+      ],
+      ['title', () => attr('title')],
+      [
+        'placeholder',
+        () => (html && (type !== null || el.tagName === 'TEXTAREA') ? attr('placeholder') : ''),
+      ],
+    ];
+    for (const [from, read] of rules) {
+      const name = read();
+      if (name) return { name, from };
+    }
+    return null;
+  }
+
+  /**
+   * The element's labels for the `label` candidates: one per distinct text and
+   * mechanism, `for` then `wrapped` then `aria-labelledby`, a text that is
+   * empty or over 100 characters left out.
+   *
+   * @param {object} el — DOM-like element
+   * @returns {{ mechanism: string, value: string }[]}
+   */
+  function labelsOf(el) {
+    const found = [];
+    const add = (mechanism, node) => {
+      const value = labelText(node, el);
+      if (!value || value.length > 100) return;
+      if (found.some((entry) => entry.mechanism === mechanism && entry.value === value)) return;
+      found.push({ mechanism, value });
+    };
+    const labels = labelElements(el);
+    const mechanismOf = (label) => (label.getAttribute?.('for') != null ? 'for' : 'wrapped');
+    for (const mechanism of ['for', 'wrapped']) {
+      for (const label of labels) if (mechanismOf(label) === mechanism) add(mechanism, label);
+    }
+    for (const node of labelledBy(el)) add('aria-labelledby', node);
+    return found;
+  }
+
+  /** Where `el` stands among `matches`, as a measured pair, or null when it matches nothing. */
+  function pairOf(matches, el) {
+    if (matches.length === 0) return null;
+    const i = matches.indexOf(el);
+    return { match_count: matches.length, match_index: i === -1 ? null : i };
+  }
+
+  /** `selector`'s matches in the document as an array, or null where it cannot be asked. */
+  function queryAll(doc, selector) {
+    if (!doc || typeof doc.querySelectorAll !== 'function') return null;
+    try {
+      return Array.prototype.slice.call(doc.querySelectorAll(selector));
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * The pair of a `role_name` candidate: the document's elements of the role
+   * whose name is equal, in document order. Null (not measured) past
+   * `TEXT_MEASURE_MAX` elements of the role.
+   */
+  function roleNameStats(doc, el, role, name) {
+    const tags = Object.keys(TAG_ROLES).filter((tag) => TAG_ROLES[tag] === role);
+    const split = Object.keys(SPLIT_TAG_ROLES).filter((tag) => SPLIT_TAG_ROLES[tag].includes(role));
+    const all = queryAll(doc, ['[role]', ...split, ...tags].join(',').toLowerCase());
+    if (!all) return null;
+    const same = all.filter((node) => roleOf(node)?.role === role);
+    if (same.length > TEXT_MEASURE_MAX) return null;
+    return pairOf(
+      same.filter((node) => nameOf(node, role)?.name === name),
+      el,
+    );
+  }
+
+  /**
+   * The pair of a `label` candidate: the document's elements that have a label
+   * of the mechanism with the text, in document order. Null (not measured)
+   * past `TEXT_MEASURE_MAX` labels, or elements carrying `aria-labelledby`.
+   */
+  function labelStats(doc, el, mechanism, value) {
+    if (mechanism === 'aria-labelledby') {
+      const carriers = queryAll(doc, '[aria-labelledby]');
+      if (!carriers || carriers.length > TEXT_MEASURE_MAX) return null;
+      return pairOf(
+        carriers.filter((node) => labelledBy(node).some((ref) => labelText(ref, node) === value)),
+        el,
+      );
+    }
+    const labels = queryAll(doc, 'label');
+    if (!labels || labels.length > TEXT_MEASURE_MAX) return null;
+    const controls = [];
+    for (const label of labels) {
+      const control = label.control;
+      const own = label.getAttribute?.('for') != null ? 'for' : 'wrapped';
+      if (!control || own !== mechanism || labelText(label, control) !== value) continue;
+      if (!controls.includes(control)) controls.push(control);
+    }
+    if (controls.length < 2) return pairOf(controls, el);
+    const ordered = queryAll(doc, LABELABLE_TAGS.join(',').toLowerCase()) ?? [];
+    return pairOf(
+      ordered.filter((node) => controls.includes(node)),
+      el,
+    );
+  }
+
+  /**
    * Build the element's locator candidates (docent#132): observed facts about
    * how the element could be addressed, each with the measured
    * match_count/match_index pair where cheap to measure (absent = not
@@ -495,6 +933,25 @@
         stats = { match_count: tagList.length, match_index: i === -1 ? null : i };
       }
       add({ strategy: 'tag_name', value: tagSel }, stats);
+    }
+
+    const role = roleOf(el);
+    const named = role ? nameOf(el, role.role) : null;
+    if (named && named.name.length <= 100) {
+      add(
+        {
+          strategy: 'role_name',
+          role: role.role,
+          role_source: role.source,
+          name: named.name,
+          name_from: named.from,
+        },
+        roleNameStats(doc, el, role.role, named.name),
+      );
+    }
+
+    for (const { mechanism, value } of labelsOf(el)) {
+      add({ strategy: 'label', mechanism, value }, labelStats(doc, el, mechanism, value));
     }
 
     // A textarea's or an editable region's text is what a person entered there,
@@ -876,6 +1333,12 @@
   function writeEditableEntry(timestamp = Date.now()) {
     const el = editableTypedInto;
     if (!el) return Promise.resolve();
+    // Editable content that took a paste or a drop is recorded by its keys.
+    if (fieldsTakenPasteOrDrop.has(el)) {
+      editableTypedInto = null;
+      editableAtKeyBehind = null;
+      return Promise.resolve();
+    }
     const now = editableText(el);
     // The text taken at the press of a key that waited behind a dead key is
     // what that key ended. Text the element holds beyond it came with or
@@ -925,6 +1388,7 @@
   function hasUnwrittenEntry(el) {
     return (
       takesEntry(el) &&
+      !fieldsTakenPasteOrDrop.has(el) &&
       fieldsEditedByKey.has(el) &&
       (el.value !== fieldValueAtFocus.get(el) ||
         entryMadeAgain.has(el) ||
@@ -1047,7 +1511,7 @@
     // Editable content inside a shadow root is not taken for a host, as at
     // its `input` (which reaches this document as the shadow host's).
     if (field.getRootNode?.() !== document) return;
-    const host = field.closest?.('[contenteditable=""], [contenteditable="true"]') ?? field;
+    const host = editingHost(field);
     if (editableTypedInto !== host) writeEditableEntry();
     editableTypedInto = host;
   }
@@ -1301,6 +1765,100 @@
   // equals the one written or the value at focus (the same text typed over
   // itself, a value undone or removed and typed again).
   const entryMadeAgain = new WeakSet();
+
+  // Fields whose value the browser changed (typing, an autofill) since they
+  // took the focus or it committed them: what it commits next, at a change.
+  const fieldsChangedByInput = new WeakSet();
+
+  // ─── A field that took a paste or a drop (#998) ──────────────────────────────
+  //
+  // The text a paste or a drop enters is its effect, not the person's action
+  // (core CP-21), and a field's `type` holds its whole value. So a field or
+  // editable content a paste key is pressed in, or the browser reports a paste
+  // or a drop on, is marked for as long as the page stays open, whatever it
+  // holds later, wherever the focus goes and whether or not the recording is
+  // on: it gets no `type`, and each key typed in it is its `key` (a sensitive
+  // field's character keys its masked `type`). What it held before is written
+  // ahead of the mark. A paste key is the paste's record; a paste with no
+  // paste key down (the browser's own menu) is the `paste` action.
+  const fieldsTakenPasteOrDrop = new WeakSet();
+  // The paste keys that are down, by `code`: a paste while one is down is its.
+  const pasteKeysDown = new Set();
+
+  /**
+   * Whether a key press pastes: Ctrl+V or Cmd+V (with Shift too), Shift+Insert,
+   * the Paste key.
+   *
+   * @param {KeyboardEvent} e
+   * @returns {boolean}
+   */
+  function isPasteKey(e) {
+    if (e.key === 'Paste') return true;
+    if (e.key === 'Insert') return e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey;
+    const v = e.key === 'v' || e.key === 'V' || e.code === 'KeyV';
+    return v && (e.ctrlKey || e.metaKey) && !e.altKey;
+  }
+
+  /**
+   * The field or editable content a paste or a drop enters text in, or null
+   * where it lands on no such element. A document listener sees the host of a
+   * shadow tree as the target; where the focus is in that tree, the field is
+   * the element the focus rests on (a closed root included), the one its keys
+   * are judged on.
+   *
+   * @param {Event} e
+   * @returns {Element|null}
+   */
+  function fieldTakingText(e) {
+    const target = e.composedPath?.()[0] ?? e.target;
+    const focused = focusPath();
+    return textTaker(focused.includes(target) ? focused.at(-1) : target);
+  }
+
+  /** The field or editable content `el` enters text in, or null. */
+  function textTaker(el) {
+    const host = el?.isContentEditable === true ? editingHost(el) : el;
+    return mayTakeText(host) ? host : null;
+  }
+
+  /** Mark `field` as having taken a paste or a drop; nothing is written. */
+  function markTakenPasteOrDrop(field) {
+    if (field) fieldsTakenPasteOrDrop.add(field);
+  }
+
+  /** The editable content an element sits in, as its `input` names it. */
+  const editingHost = (el) => el.closest?.('[contenteditable=""], [contenteditable="true"]') ?? el;
+
+  /**
+   * Whether the field holds an entry that is written ahead of a paste's or a
+   * drop's mark: one the person made, typed or filled in, that no `type`
+   * holds yet (the typing, or a value the browser changed with no key, an
+   * autofill, which its commit would write).
+   *
+   * @param {Element} el
+   * @returns {boolean}
+   */
+  function holdsEntryAheadOfMark(el) {
+    if (!takesEntry(el) || fieldsTakenPasteOrDrop.has(el)) return false;
+    if (entryLastWritten.get(el) === el.value) return false;
+    return (
+      hasUnwrittenEntry(el) ||
+      (fieldsChangedByInput.has(el) && el.value !== fieldValueAtFocus.get(el))
+    );
+  }
+
+  /**
+   * A paste or a drop is about to mark `field`: the typing it ends and an entry
+   * the field holds that is not yet written go out first, holding what was
+   * there before the paste or the drop.
+   *
+   * @param {Element|null} field
+   */
+  function writeEntryAheadOfMark(field) {
+    resolvePendingKeys();
+    writeEditableEntry();
+    if (field && holdsEntryAheadOfMark(field)) writeEntry(field);
+  }
 
   /** Text was entered in `field`: what it holds is a new entry. */
   function noteEntryMadeAgain(field) {
@@ -1693,8 +2251,12 @@
   document.addEventListener(
     'keydown',
     (e) => {
-      if (!active) return;
       if (!e.isTrusted) return;
+      // A paste key marks its field also while the recording is off (ECP-15).
+      if (!active) {
+        if (isPasteKey(e)) markTakenPasteOrDrop(textTaker(focusPath().at(-1)));
+        return;
+      }
       // A scroll still settling was made before this press. (A repeat is no
       // new press: the scroll a held key makes is one gesture.)
       if (!e.repeat) writeSettledScroll();
@@ -1728,12 +2290,14 @@
       const focused = focusPath();
       const field = focused.at(-1) ?? null;
       const byParts = takesTextByParts(field);
+      // A field that took a paste or a drop is recorded by its keys.
+      const marked = focused.some((el) => fieldsTakenPasteOrDrop.has(el));
       // A press that enters a character where anything takes it.
       const character = kind === 'character' && !shortcut;
       // Whether the press can turn out to be text of the field, which is known
       // only after it. A space in a date or time field opens its picker and is
       // no text of the field.
-      const mayBeText = character && mayTakeText(field) && !(byParts && e.key === ' ');
+      const mayBeText = character && !marked && mayTakeText(field) && !(byParts && e.key === ' ');
       // The character keys typed into a date or time field wait together.
       const inRun = mayBeText && byParts;
       // A dead key waits for the character key after it.
@@ -1774,12 +2338,17 @@
       // as it stands, it is written ahead of the key (#703).
       // A key pressed inside a composition says it is still open.
       if (e.isComposing && fieldInFocus) takeBackEnd(fieldInFocus);
-      const entry =
+      // A paste key also has an entry filled in with no key written ahead of
+      // it: the paste is about to mark the field (#998).
+      const pasteKey = isPasteKey(e);
+      if (pasteKey) pasteKeysDown.add(e.code);
+      const unwritten =
         fieldInFocus &&
-        hasUnwrittenEntry(fieldInFocus) &&
-        entryLastWritten.get(fieldInFocus) !== fieldInFocus.value
-          ? { value: fieldInFocus.value }
-          : null;
+        (pasteKey
+          ? holdsEntryAheadOfMark(fieldInFocus)
+          : hasUnwrittenEntry(fieldInFocus) &&
+            entryLastWritten.get(fieldInFocus) !== fieldInFocus.value);
+      const entry = unwritten ? { value: fieldInFocus.value } : null;
       // A key that can become the field's text (a character key that is no
       // shortcut, or a key the input method takes) is a key pressed in the
       // field. Whether it makes what the field holds a new entry is known
@@ -1842,6 +2411,9 @@
       markKeyEvent();
       if (mayBeText || press.behindDead) pendingKeys.push(press);
       else writeKeyPress(press);
+      // The paste key marks the field at the key, behind what it wrote ahead
+      // of itself: a page that stops the paste leaves the field marked too.
+      if (pasteKey) markTakenPasteOrDrop(textTaker(field));
       // A key behind a dead key is written once the browser and the page
       // have handled it: the editable content's text is taken here, before
       // they act, for the entry that key ends.
@@ -1898,6 +2470,7 @@
       // The worker is told of the release of a key named as held, and of one
       // this document did not see go down: another document of the tab can
       // have named it. The release of a key typed as text here is not told.
+      pasteKeysDown.delete(e.code);
       const fromElsewhere = repeatedFromElsewhere.delete(e.code);
       if (keysDown.get(e.code) !== null || fromElsewhere) reportHeldKey('up', e.code);
       keysDown.delete(e.code);
@@ -1912,6 +2485,7 @@
         for (const code of downUnderMeta) {
           keysDown.delete(code);
           pressedKeysDown.delete(code);
+          pasteKeysDown.delete(code);
         }
         downUnderMeta.clear();
       }
@@ -1931,6 +2505,7 @@
       // No text comes for a press still waiting once the window is left.
       if (active) resolvePendingKeys();
       pressedKeysDown.clear();
+      pasteKeysDown.clear();
       keysDown.clear();
       downUnderMeta.clear();
       repeatedFromElsewhere.clear();
@@ -2015,6 +2590,9 @@
       if (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') {
         fieldValueAtFocus.set(el, el.value);
         fieldsEditedByKey.delete(el);
+        fieldsChangedByInput.delete(el);
+        // A field that took a paste or a drop gets no `type` (#998).
+        if (fieldsTakenPasteOrDrop.has(el)) return;
         // An entry already written, ahead of the key that followed it,
         // is not written again.
         if (entryLastWritten.get(el) === el.value) return;
@@ -2067,6 +2645,7 @@
       if (!takesEntry(e.target)) return;
       fieldValueAtFocus.set(e.target, e.target.value);
       fieldsEditedByKey.delete(e.target);
+      fieldsChangedByInput.delete(e.target);
       entryLastWritten.delete(e.target);
       entryMadeAgain.delete(e.target);
     },
@@ -2111,7 +2690,9 @@
       repeatedFromElsewhere.clear();
       if (!active) return;
       dragSource = e.composedPath()[0];
-      dragSourceElement = e.target;
+      // A drag of selected text starts on its text node: the source is the
+      // element that holds the text.
+      dragSourceElement = e.target.nodeType === 3 ? e.target.parentElement : e.target;
       // The drag's end reaches its source even where the page removed the
       // source during the drag, and the document then hears nothing of it.
       dragSource.addEventListener('dragend', onDragSourceEnd, {
@@ -2123,7 +2704,7 @@
         timestamp: Date.now(),
         modifiers: modifiersOf(e),
         held_keys: held,
-        element: describeElement(e.target),
+        element: describeElement(dragSourceElement),
       });
       // Told behind the `drag_start`, which still names the keys held in the
       // tab's other documents as it names this document's.
@@ -2136,7 +2717,11 @@
   document.addEventListener(
     'drop',
     (e) => {
-      if (!active) return;
+      // A drop marks its field also while the recording is off (ECP-15).
+      if (!active) {
+        if (e.isTrusted) markTakenPasteOrDrop(fieldTakingText(e));
+        return;
+      }
       // Allow drop if we have an active drag source from a trusted dragstart,
       // even if the drop event itself is untrusted (Playwright simulation).
       if (!e.isTrusted && !dragSourceElement) return;
@@ -2145,7 +2730,10 @@
       keysDown.clear();
       repeatedFromElsewhere.clear();
       reportHeldKey('clear');
-      resolvePendingKeys();
+      // The browser enters the dropped text after this event: what the field
+      // holds now is what it held before the drop (#998).
+      const field = fieldTakingText(e);
+      writeEntryAheadOfMark(field);
       appendAction({
         type: 'drop',
         timestamp: Date.now(),
@@ -2156,6 +2744,7 @@
         x: e.clientX,
         y: e.clientY,
       });
+      markTakenPasteOrDrop(field);
       endDrag();
     },
     { capture: true, passive: true },
@@ -2165,6 +2754,36 @@
     'dragend',
     () => {
       endDrag();
+    },
+    { capture: true, passive: true },
+  );
+
+  // ─── Paste capture (#998) ─────────────────────────────────────────────────────
+  // The browser's paste command comes before the pasted text enters the field.
+  // A paste key down at it is its record; a paste with none (the browser's own
+  // menu) is written as the `paste` action, standing in for the click on Paste
+  // the browser does not deliver. Either way the field is marked, also while
+  // the recording is off. What the event carries is never read.
+
+  document.addEventListener(
+    'paste',
+    (e) => {
+      if (!e.isTrusted) return;
+      const field = fieldTakingText(e);
+      // A paste while the recording is off marks its field and writes nothing.
+      if (active && pasteKeysDown.size === 0) {
+        writeEntryAheadOfMark(field);
+        // The element is the field or the editable content pasted into; in a
+        // shadow tree, the host the document sees, as for a key.
+        const inDocument = field?.getRootNode?.() === document;
+        appendAction({
+          type: 'paste',
+          timestamp: Date.now(),
+          element: describeElement(inDocument ? field : e.target),
+        });
+        markUserAction();
+      }
+      markTakenPasteOrDrop(field);
     },
     { capture: true, passive: true },
   );
@@ -2250,6 +2869,7 @@
       if (!active) return;
       if (!e.isTrusted) return;
       pendingKeysBecameText(e);
+      if (takesEntry(e.target)) fieldsChangedByInput.add(e.target);
       if (e.inputType === 'insertCompositionText') {
         noteComposingText(e);
       } else {
@@ -2263,6 +2883,7 @@
         el.getAttribute('contenteditable') !== ''
       )
         return;
+      if (fieldsTakenPasteOrDrop.has(el)) return;
       // Typing in another element ends the typing in the one before it.
       if (editableTypedInto !== el) writeEditableEntry();
       editableTypedInto = el;

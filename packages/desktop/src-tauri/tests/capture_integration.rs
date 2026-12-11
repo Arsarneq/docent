@@ -55,16 +55,17 @@ const SS_NOTIFY_STYLE: u32 = 0x0000_0100;
 /// thread. The pump exits when a `WM_QUIT` is posted to the thread (on `Drop`),
 /// and the window is destroyed on its owning thread (a Win32 requirement).
 ///
-/// Caveat (why integration tests can't assert capture *counts*): the worker's
+/// Caveat (when a test here may assert a capture *count*): the worker's
 /// `GetFocusedElement()` queries whatever holds *system keyboard focus*, not
-/// this window specifically. On a headless CI runner, `SetForegroundWindow`
-/// from a non-interactive process is denied and a bare `STATIC` cannot take
-/// keyboard focus, so focus resolves elsewhere — often to a window that does
-/// not pump. That makes "a key was captured" environment-dependent. The
-/// responsive/unresponsive capture contracts are therefore pinned
-/// deterministically at the worker layer (see `worker_pool.rs`); real-input
-/// tests here assert only the environment-independent contract that capture
-/// never *hangs*.
+/// this window specifically. On a headless CI runner, a bare
+/// `SetForegroundWindow` from a process that is not in front is denied, so
+/// the focus may resolve elsewhere, to a window this suite does not own and
+/// that may not answer. A test asserts how many keys or selects are written
+/// only after it has checked that its own window is in front
+/// ([`assert_took_foreground`]); every other real-input test asserts the
+/// contract that holds wherever the focus is: capture never *hangs*. The
+/// responsive/unresponsive capture contracts are pinned deterministically at
+/// the worker layer (see `worker_pool.rs`).
 struct ResponsiveWindow {
     /// Owning thread id — target of the `WM_QUIT` that stops the pump.
     thread_id: u32,
@@ -168,16 +169,189 @@ impl Drop for ResponsiveWindow {
     }
 }
 
+/// The window thread's own message window, as a number: a handle is not
+/// `Send`.
+static WINDOW_THREAD: std::sync::OnceLock<isize> = std::sync::OnceLock::new();
+
+/// The message that carries a job to the window thread: `WM_APP`.
+const JOB_MESSAGE: u32 = docent_desktop_lib::capture::win32_bindings::WM_APP as u32;
+
+/// Run `job` on the **window thread** and give back its answer.
+///
+/// The window thread owns every test window that is not a
+/// [`ResponsiveWindow`] and runs a continuous message pump for them, so each
+/// answers the capture workers' queries as a program's window does
+/// ([`create_window`], docent#1010). What only a window's own thread can do
+/// (create it, destroy it, move the keyboard focus to it) is done here. The
+/// job is sent, not posted, so it also runs while a window of the thread is
+/// in a loop of its own (an open menu, a move by the title bar).
+///
+/// `job` must not panic: it runs inside a window procedure. A job not run
+/// within 10 seconds ends the test process, since the job borrows from the
+/// caller.
+fn on_window_thread<R>(job: impl FnOnce() -> R) -> R {
+    use docent_desktop_lib::capture::win32_bindings::SendMessageTimeoutW;
+    use docent_desktop_lib::capture::win32_bindings::{LPARAM, WPARAM};
+
+    let helper = *WINDOW_THREAD.get_or_init(start_window_thread);
+    let mut job = Some(job);
+    let mut answer = None;
+    {
+        let mut run = || {
+            if let Some(job) = job.take() {
+                answer = Some(job());
+            }
+        };
+        let mut run: &mut dyn FnMut() = &mut run;
+        let sent = unsafe {
+            SendMessageTimeoutW(
+                HWND(helper as *mut _),
+                JOB_MESSAGE,
+                WPARAM(0),
+                LPARAM(&mut run as *mut &mut dyn FnMut() as isize),
+                0,
+                10_000,
+                None,
+            )
+        };
+        if sent.0 == 0 {
+            eprintln!(
+                "SETUP FAILURE (environment, not capture): the window thread did not run a job \
+                 within 10 seconds"
+            );
+            std::process::abort();
+        }
+    }
+    answer.expect("the window thread ran the job")
+}
+
+/// The window procedure of the window thread's message window: runs a job
+/// ([`on_window_thread`]).
+unsafe extern "system" fn window_thread_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: docent_desktop_lib::capture::win32_bindings::WPARAM,
+    lparam: docent_desktop_lib::capture::win32_bindings::LPARAM,
+) -> docent_desktop_lib::capture::win32_bindings::LRESULT {
+    use docent_desktop_lib::capture::win32_bindings::{DefWindowProcW, LRESULT};
+    if message == JOB_MESSAGE {
+        let job = &mut *(lparam.0 as *mut &mut dyn FnMut());
+        job();
+        return LRESULT(1);
+    }
+    DefWindowProcW(hwnd, message, wparam, lparam)
+}
+
+/// Start the window thread and give back its message window's handle.
+fn start_window_thread() -> isize {
+    use docent_desktop_lib::capture::win32_bindings::{
+        CreateWindowExW, DispatchMessageW, GetMessageW, RegisterClassW, TranslateMessage, MSG,
+        WM_SYSKEYDOWN, WNDCLASSW,
+    };
+    /// The virtual-key code of F4.
+    const VK_F4_KEY: usize = 0x73;
+    /// The parent of a message-only window: `HWND_MESSAGE`.
+    const MESSAGE_ONLY: isize = -3;
+
+    let (tx, rx) = mpsc::channel::<isize>();
+    thread::spawn(move || unsafe {
+        let class = windows_core::w!("DocentTestWindowThread");
+        let registered = RegisterClassW(&WNDCLASSW {
+            lpfnWndProc: Some(window_thread_proc),
+            lpszClassName: class,
+            ..Default::default()
+        });
+        assert!(
+            registered.0 != 0,
+            "Failed to register the window thread's class"
+        );
+        let helper = crate::expect_hwnd(
+            CreateWindowExW(
+                0,
+                class,
+                windows_core::w!(""),
+                0,
+                0,
+                0,
+                0,
+                0,
+                Some(HWND(MESSAGE_ONLY as *mut _)),
+                None,
+                None,
+                None,
+            ),
+            "Failed to create the window thread's message window",
+        );
+        tx.send(helper.0 as isize)
+            .expect("failed to hand back the message window");
+
+        // The pump of every window the thread owns; it runs until the test
+        // process ends.
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            // Alt+F4 is not handed to a window, as in `ResponsiveWindow`
+            // (docent#764).
+            if msg.message == WM_SYSKEYDOWN as u32 && msg.wParam.0 == VK_F4_KEY {
+                continue;
+            }
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    });
+    rx.recv().expect("window thread failed to start")
+}
+
+/// `CreateWindowExW`, on the window thread ([`on_window_thread`]). When a
+/// test with such a window may assert how many keys or selects are written
+/// is stated at [`ResponsiveWindow`]: only after [`assert_took_foreground`].
+///
+/// Regression: #1010 — a window created by the test's own thread answers
+/// nothing while the test sleeps, so a capture worker asking about it waited
+/// until the test destroyed it and then described whatever held the focus
+/// next; and a UI Automation call cut off by that destroy was seen to hold up
+/// the workers of every test after it for a minute.
+/// https://github.com/Arsarneq/docent/issues/1010
+#[allow(clippy::too_many_arguments)]
+unsafe fn create_window(
+    ex_style: u32,
+    class: windows_core::PCWSTR,
+    name: windows_core::PCWSTR,
+    style: u32,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    parent: Option<HWND>,
+    menu: Option<docent_desktop_lib::capture::win32_bindings::HMENU>,
+    instance: Option<docent_desktop_lib::capture::win32_bindings::HINSTANCE>,
+    param: Option<*const core::ffi::c_void>,
+) -> HWND {
+    use docent_desktop_lib::capture::win32_bindings::CreateWindowExW;
+    on_window_thread(|| unsafe {
+        CreateWindowExW(
+            ex_style, class, name, style, x, y, width, height, parent, menu, instance, param,
+        )
+    })
+}
+
+/// `DestroyWindow`, on the window thread, which owns the window
+/// ([`create_window`]).
+unsafe fn destroy_window(hwnd: HWND) -> windows_core::BOOL {
+    use docent_desktop_lib::capture::win32_bindings::DestroyWindow;
+    on_window_thread(|| unsafe { DestroyWindow(hwnd) })
+}
+
 /// Stop capture and assert it returns within the bounded-shutdown ceiling
 /// (never hangs), returning the collected events.
 ///
 /// This is the **environment-independent contract** every real-input keyboard
 /// test can rely on. The worker's synchronous `focused_element()` query targets
 /// whatever holds *system keyboard focus*, which on a headless CI runner may be
-/// an unresponsive window (`SetForegroundWindow` is denied for non-interactive
-/// processes and a bare STATIC can't take focus). In that case Docent correctly
-/// captures **nothing** for the in-flight event — a "cut line" — so the *count*
-/// of captured keys is environment-dependent and must not be asserted here.
+/// an unresponsive window (`SetForegroundWindow` is denied for a process that
+/// is not in front). In that case Docent correctly captures **nothing** for
+/// the in-flight event — a "cut line" — so a test that has not checked that
+/// its own window is in front ([`assert_took_foreground`]) must not assert
+/// the *count* of captured keys.
 /// What must ALWAYS hold is that capture never hangs. Capture counts /
 /// coalescing are pinned deterministically at the worker layer (worker_pool.rs).
 fn stop_capture_bounded(
@@ -192,6 +366,91 @@ fn stop_capture_bounded(
         start.elapsed()
     );
     rx.try_iter().collect()
+}
+
+/// Force the test window to the foreground and refuse to proceed if that
+/// did not take: a bare SetForegroundWindow is silently denied by the
+/// Windows foreground lock when the test process is not itself in front
+/// (file_dialog_test's force_foreground documents the same). Without
+/// foreground, the WinEvent pipeline's foreground-PID filter silently
+/// drops this test's events (making the negative tests pass vacuously),
+/// and any synthesized input leaks into the user's session.
+fn assert_took_foreground(hwnd: HWND) {
+    use docent_desktop_lib::capture::win32_bindings::{AttachThreadInput, GetCurrentThreadId};
+    use docent_desktop_lib::capture::win32_bindings::{
+        BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, SetForegroundWindow,
+    };
+    unsafe {
+        let our_thread = GetCurrentThreadId();
+        let fg = GetForegroundWindow();
+        let fg_thread = GetWindowThreadProcessId(fg, None);
+        let attached = fg_thread != 0 && fg_thread != our_thread;
+        if attached {
+            let _ = AttachThreadInput(our_thread, fg_thread, true);
+        }
+        let _ = BringWindowToTop(hwnd);
+        let _ = SetForegroundWindow(hwnd);
+        if attached {
+            let _ = AttachThreadInput(our_thread, fg_thread, false);
+        }
+    }
+    let start = std::time::Instant::now();
+    loop {
+        if unsafe { GetForegroundWindow() } == hwnd {
+            return;
+        }
+        if start.elapsed() > Duration::from_millis(2000) {
+            panic!(
+                "SETUP FAILURE (environment, not capture): the test window never \
+                 became the foreground window — refusing to run against a \
+                 pipeline that would filter this test's events"
+            );
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Assert that the file holds two Tab presses and that each names an edit
+/// field of the window titled `title`. Which of its fields is left open: the
+/// program moves the focus right behind the key, and the key names what
+/// answers when it is described.
+fn assert_tab_keys_name_their_fields(events: &[ActionEvent], title: &str) {
+    let tabs: Vec<_> = events
+        .iter()
+        .filter_map(|e| match &e.payload {
+            ActionPayload::Key { key, element, .. } if key == "Tab" => Some(element),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tabs.len(), 2, "two Tab presses; written: {events:#?}");
+    for element in tabs {
+        assert!(
+            element.tag == "Edit" && element.selector.contains(title),
+            "a Tab press names an edit field of the window; written: {events:#?}"
+        );
+    }
+}
+
+/// Assert that the file holds a `select` and that every one names the window
+/// titled `title`.
+fn assert_select_names_window(events: &[ActionEvent], title: &str) {
+    let selected: Vec<_> = events
+        .iter()
+        .filter_map(|e| match &e.payload {
+            ActionPayload::Select { element, .. } => Some(element),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        !selected.is_empty(),
+        "a selection made by a key is written as a select; written: {events:#?}"
+    );
+    for element in selected {
+        assert!(
+            element.selector.contains(title),
+            "the select names the window the selection was made in; written: {events:#?}"
+        );
+    }
 }
 
 /// Assert that every captured `Key` event is well-formed — a non-empty key name
@@ -926,8 +1185,7 @@ mod side_effects {
     use super::*;
     use docent_desktop_lib::capture::win32_bindings::HWND;
     use docent_desktop_lib::capture::win32_bindings::{
-        CreateWindowExW, DestroyWindow, SetForegroundWindow, SetWindowTextW, WS_OVERLAPPEDWINDOW,
-        WS_VISIBLE,
+        SetForegroundWindow, SetWindowTextW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
     use std::ptr;
     use windows_core::w;
@@ -938,7 +1196,7 @@ mod side_effects {
         let class = w!("STATIC"); // Use built-in STATIC class
 
         crate::expect_hwnd(
-            CreateWindowExW(
+            create_window(
                 0,
                 class,
                 windows_core::PCWSTR(title_wide.as_ptr()),
@@ -973,7 +1231,7 @@ mod side_effects {
 
         // Clean up.
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         thread::sleep(Duration::from_millis(300));
 
@@ -1019,7 +1277,7 @@ mod side_effects {
 
         // Clean up.
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         thread::sleep(Duration::from_millis(300));
 
@@ -1067,7 +1325,7 @@ mod side_effects {
 
         // Clean up.
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         thread::sleep(Duration::from_millis(300));
 
@@ -1109,7 +1367,7 @@ mod side_effects {
         thread::sleep(Duration::from_millis(600));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         thread::sleep(Duration::from_millis(300));
 
@@ -1134,8 +1392,8 @@ mod side_effects_additional {
     use super::*;
     use docent_desktop_lib::capture::win32_bindings::HWND;
     use docent_desktop_lib::capture::win32_bindings::{
-        CreateWindowExW, DestroyWindow, MoveWindow, SetForegroundWindow, ShowWindow, SW_MINIMIZE,
-        SW_RESTORE, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+        MoveWindow, SetForegroundWindow, ShowWindow, SW_MINIMIZE, SW_RESTORE, WS_OVERLAPPEDWINDOW,
+        WS_VISIBLE,
     };
     use std::ptr;
     use windows_core::w;
@@ -1144,7 +1402,7 @@ mod side_effects_additional {
         let title_wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
         let class = w!("STATIC");
         crate::expect_hwnd(
-            CreateWindowExW(
+            create_window(
                 0,
                 class,
                 windows_core::PCWSTR(title_wide.as_ptr()),
@@ -1182,7 +1440,7 @@ mod side_effects_additional {
         thread::sleep(Duration::from_millis(300));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         thread::sleep(Duration::from_millis(300));
 
@@ -1231,7 +1489,7 @@ mod side_effects_additional {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         thread::sleep(Duration::from_millis(300));
 
@@ -1281,9 +1539,9 @@ mod side_effects_additional {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd1);
-            let _ = DestroyWindow(hwnd2);
-            let _ = DestroyWindow(hwnd3);
+            let _ = destroy_window(hwnd1);
+            let _ = destroy_window(hwnd2);
+            let _ = destroy_window(hwnd3);
         }
         thread::sleep(Duration::from_millis(300));
 
@@ -1325,8 +1583,8 @@ mod side_effects_additional {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(child);
-            let _ = DestroyWindow(parent);
+            let _ = destroy_window(child);
+            let _ = destroy_window(parent);
         }
         thread::sleep(Duration::from_millis(300));
 
@@ -1489,8 +1747,7 @@ mod side_effects_more {
     use docent_desktop_lib::capture::win32_bindings::HWND;
     use docent_desktop_lib::capture::win32_bindings::WS_EX_TOPMOST;
     use docent_desktop_lib::capture::win32_bindings::{
-        CreateWindowExW, DestroyWindow, SetWindowTextW, ShowWindow, SW_HIDE, SW_SHOW,
-        WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
+        SetWindowTextW, ShowWindow, SW_HIDE, SW_SHOW, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
     };
     use std::ptr;
     use windows_core::w;
@@ -1498,7 +1755,7 @@ mod side_effects_more {
     unsafe fn create_test_window(title: &str) -> HWND {
         let title_wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
         crate::expect_hwnd(
-            CreateWindowExW(
+            create_window(
                 docent_desktop_lib::capture::win32_bindings::WS_EX_TOPMOST as u32,
                 w!("STATIC"),
                 windows_core::PCWSTR(title_wide.as_ptr()),
@@ -1540,7 +1797,7 @@ mod side_effects_more {
         thread::sleep(Duration::from_millis(600));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         thread::sleep(Duration::from_millis(300));
 
@@ -1571,7 +1828,7 @@ mod side_effects_more {
         let hwnd = unsafe {
             let title = w!("Notification");
             crate::expect_hwnd(
-                CreateWindowExW(
+                create_window(
                     WS_EX_TOPMOST as u32,
                     w!("STATIC"),
                     title,
@@ -1592,7 +1849,7 @@ mod side_effects_more {
 
         // Dismiss it.
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         thread::sleep(Duration::from_millis(300));
 
@@ -1644,7 +1901,7 @@ mod side_effects_more {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         thread::sleep(Duration::from_millis(300));
 
@@ -1677,8 +1934,7 @@ mod capture_behaviour {
     use docent_desktop_lib::capture::win32_bindings::HWND;
     use docent_desktop_lib::capture::win32_bindings::RECT;
     use docent_desktop_lib::capture::win32_bindings::{
-        CreateWindowExW, DestroyWindow, GetWindowRect, SetForegroundWindow, WS_OVERLAPPEDWINDOW,
-        WS_VISIBLE,
+        GetWindowRect, SetForegroundWindow, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
     use std::ptr;
     use windows_core::w;
@@ -1686,7 +1942,7 @@ mod capture_behaviour {
     unsafe fn create_target_window(title: &str) -> (HWND, i32, i32) {
         let title_wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
         let hwnd = crate::expect_hwnd(
-            CreateWindowExW(
+            create_window(
                 docent_desktop_lib::capture::win32_bindings::WS_EX_TOPMOST as u32,
                 w!("STATIC"),
                 windows_core::PCWSTR(title_wide.as_ptr()),
@@ -1803,7 +2059,7 @@ mod capture_behaviour {
         thread::sleep(Duration::from_millis(1500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -1844,13 +2100,16 @@ mod capture_behaviour {
     /// (core CP-20), so the test declares it.
     unsafe fn set_focus(hwnd: HWND) {
         windows_core::link!("user32.dll" "system" fn SetFocus(hwnd : HWND) -> HWND);
-        let _ = SetFocus(hwnd);
+        // Only the thread that owns a window can give it the focus.
+        crate::on_window_thread(|| {
+            let _ = SetFocus(hwnd);
+        });
     }
 
     unsafe fn create_edit(parent: HWND, y: i32) -> HWND {
         use docent_desktop_lib::capture::win32_bindings::{WS_BORDER, WS_CHILD};
         crate::expect_hwnd(
-            CreateWindowExW(
+            create_window(
                 0,
                 w!("EDIT"),
                 w!(""),
@@ -1883,6 +2142,7 @@ mod capture_behaviour {
         let (parent, _, _) = unsafe { create_target_window("Tab Focus Test") };
         let first = unsafe { create_edit(parent, 10) };
         let second = unsafe { create_edit(parent, 50) };
+        assert_took_foreground(parent);
         thread::sleep(Duration::from_millis(200));
 
         let mut enigo = Enigo::new(&Settings::default()).unwrap();
@@ -1908,15 +2168,20 @@ mod capture_behaviour {
             thread::sleep(Duration::from_millis(400));
         }
 
-        unsafe {
-            let _ = DestroyWindow(first);
-            let _ = DestroyWindow(second);
-            let _ = DestroyWindow(parent);
-        }
+        // The capture is stopped while the window still answers for its
+        // fields (docent#1010).
         capture.stop().unwrap();
+        unsafe {
+            let _ = destroy_window(first);
+            let _ = destroy_window(second);
+            let _ = destroy_window(parent);
+        }
         let events: Vec<_> = rx.try_iter().collect();
 
         assert_captured_keys_well_formed(&events);
+        // Both keys are in the file and name a field of this window, so the
+        // empty list below is not the emptiness of a file that holds nothing.
+        assert_tab_keys_name_their_fields(&events, "Tab Focus Test");
         let focus_events = focuses(&events);
         assert!(
             focus_events.is_empty(),
@@ -1945,7 +2210,7 @@ mod capture_behaviour {
         // Create a password edit control inside it.
         let edit = unsafe {
             crate::expect_hwnd(
-                CreateWindowExW(
+                create_window(
                     0,
                     w!("EDIT"),
                     w!(""),
@@ -1986,8 +2251,8 @@ mod capture_behaviour {
         thread::sleep(Duration::from_millis(800));
 
         unsafe {
-            let _ = DestroyWindow(edit);
-            let _ = DestroyWindow(parent);
+            let _ = destroy_window(edit);
+            let _ = destroy_window(parent);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -2034,8 +2299,8 @@ mod capture_behaviour {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd1);
-            let _ = DestroyWindow(hwnd2);
+            let _ = destroy_window(hwnd1);
+            let _ = destroy_window(hwnd2);
         }
         let events = stop_capture_bounded(capture, &rx);
         // The capture *count* is environment-dependent: synthesised Alt+Tab only
@@ -2058,8 +2323,7 @@ mod capture_behaviour {
 mod user_actions_extended {
     use super::*;
     use docent_desktop_lib::capture::win32_bindings::{
-        CreateWindowExW, DestroyWindow, GetWindowRect, SetForegroundWindow, WS_OVERLAPPEDWINDOW,
-        WS_VISIBLE,
+        GetWindowRect, SetForegroundWindow, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
     use docent_desktop_lib::capture::win32_bindings::{HWND, RECT};
     use std::ptr;
@@ -2068,7 +2332,7 @@ mod user_actions_extended {
     unsafe fn create_target_window(title: &str) -> (HWND, i32, i32) {
         let title_wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
         let hwnd = crate::expect_hwnd(
-            CreateWindowExW(
+            create_window(
                 docent_desktop_lib::capture::win32_bindings::WS_EX_TOPMOST as u32,
                 w!("STATIC"),
                 windows_core::PCWSTR(title_wide.as_ptr()),
@@ -2114,7 +2378,7 @@ mod user_actions_extended {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -2147,7 +2411,7 @@ mod user_actions_extended {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -2336,7 +2600,7 @@ mod user_actions_extended {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -2384,8 +2648,7 @@ mod user_actions_extended {
 mod scroll_behaviour {
     use super::*;
     use docent_desktop_lib::capture::win32_bindings::{
-        CreateWindowExW, DestroyWindow, GetWindowRect, SetForegroundWindow, WS_OVERLAPPEDWINDOW,
-        WS_VISIBLE,
+        GetWindowRect, SetForegroundWindow, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
     use docent_desktop_lib::capture::win32_bindings::{HWND, RECT};
     use std::ptr;
@@ -2393,7 +2656,7 @@ mod scroll_behaviour {
 
     unsafe fn create_target_window() -> (HWND, i32, i32) {
         let hwnd = crate::expect_hwnd(
-            CreateWindowExW(
+            create_window(
                 docent_desktop_lib::capture::win32_bindings::WS_EX_TOPMOST as u32,
                 w!("STATIC"),
                 w!("Scroll Test"),
@@ -2439,7 +2702,7 @@ mod scroll_behaviour {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -2478,7 +2741,7 @@ mod scroll_behaviour {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -2500,8 +2763,7 @@ mod scroll_behaviour {
 mod user_actions_missing {
     use super::*;
     use docent_desktop_lib::capture::win32_bindings::{
-        CreateWindowExW, DestroyWindow, GetWindowRect, SetForegroundWindow, WS_OVERLAPPEDWINDOW,
-        WS_VISIBLE,
+        GetWindowRect, SetForegroundWindow, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
     use docent_desktop_lib::capture::win32_bindings::{HWND, RECT};
     use std::ptr;
@@ -2510,7 +2772,7 @@ mod user_actions_missing {
     unsafe fn create_target_window(title: &str) -> (HWND, i32, i32) {
         let title_wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
         let hwnd = crate::expect_hwnd(
-            CreateWindowExW(
+            create_window(
                 docent_desktop_lib::capture::win32_bindings::WS_EX_TOPMOST as u32,
                 w!("STATIC"),
                 windows_core::PCWSTR(title_wide.as_ptr()),
@@ -2556,7 +2818,7 @@ mod user_actions_missing {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -2578,16 +2840,14 @@ mod side_effects_missing {
     use super::*;
     use docent_desktop_lib::capture::win32_bindings::ScrollWindow;
     use docent_desktop_lib::capture::win32_bindings::HWND;
-    use docent_desktop_lib::capture::win32_bindings::{
-        CreateWindowExW, DestroyWindow, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
-    };
+    use docent_desktop_lib::capture::win32_bindings::{WS_OVERLAPPEDWINDOW, WS_VISIBLE};
     use std::ptr;
     use windows_core::w;
 
     unsafe fn create_test_window(title: &str) -> HWND {
         let title_wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
         crate::expect_hwnd(
-            CreateWindowExW(
+            create_window(
                 docent_desktop_lib::capture::win32_bindings::WS_EX_TOPMOST as u32,
                 w!("STATIC"),
                 windows_core::PCWSTR(title_wide.as_ptr()),
@@ -2620,12 +2880,14 @@ mod side_effects_missing {
 
         // Programmatically scroll the window content.
         unsafe {
-            let _ = ScrollWindow(hwnd, 0, -100, None, None);
+            crate::on_window_thread(|| {
+                let _ = ScrollWindow(hwnd, 0, -100, None, None);
+            });
         }
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         thread::sleep(Duration::from_millis(300));
 
@@ -2649,8 +2911,7 @@ mod side_effects_missing {
 mod capture_behaviour_missing {
     use super::*;
     use docent_desktop_lib::capture::win32_bindings::{
-        CreateWindowExW, DestroyWindow, GetWindowRect, SetForegroundWindow, WS_OVERLAPPEDWINDOW,
-        WS_VISIBLE,
+        GetWindowRect, SetForegroundWindow, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
     use docent_desktop_lib::capture::win32_bindings::{HWND, RECT};
     use std::ptr;
@@ -2659,7 +2920,7 @@ mod capture_behaviour_missing {
     unsafe fn create_target_window(title: &str) -> (HWND, i32, i32) {
         let title_wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
         let hwnd = crate::expect_hwnd(
-            CreateWindowExW(
+            create_window(
                 docent_desktop_lib::capture::win32_bindings::WS_EX_TOPMOST as u32,
                 w!("STATIC"),
                 windows_core::PCWSTR(title_wide.as_ptr()),
@@ -2709,7 +2970,7 @@ mod capture_behaviour_missing {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -2760,7 +3021,7 @@ mod capture_behaviour_missing {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -2789,8 +3050,7 @@ mod capture_behaviour_missing {
 mod completeness {
     use super::*;
     use docent_desktop_lib::capture::win32_bindings::{
-        CreateWindowExW, DestroyWindow, GetWindowRect, SetForegroundWindow, SetWindowTextW,
-        WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+        GetWindowRect, SetForegroundWindow, SetWindowTextW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
     use docent_desktop_lib::capture::win32_bindings::{HWND, RECT};
     use std::ptr;
@@ -2799,7 +3059,7 @@ mod completeness {
     unsafe fn create_target_window(title: &str) -> (HWND, i32, i32) {
         let title_wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
         let hwnd = crate::expect_hwnd(
-            CreateWindowExW(
+            create_window(
                 docent_desktop_lib::capture::win32_bindings::WS_EX_TOPMOST as u32,
                 w!("STATIC"),
                 windows_core::PCWSTR(title_wide.as_ptr()),
@@ -2839,54 +3099,13 @@ mod completeness {
         );
     }
 
-    /// Force the test window to the foreground and refuse to proceed if that
-    /// did not take: a bare SetForegroundWindow is silently denied by the
-    /// Windows foreground lock when the test process is not itself in front
-    /// (file_dialog_test's force_foreground documents the same). Without
-    /// foreground, the WinEvent pipeline's foreground-PID filter silently
-    /// drops this test's events (making the negative tests pass vacuously),
-    /// and any synthesized input leaks into the user's session.
-    fn assert_took_foreground(hwnd: HWND) {
-        use docent_desktop_lib::capture::win32_bindings::{AttachThreadInput, GetCurrentThreadId};
-        use docent_desktop_lib::capture::win32_bindings::{
-            BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId,
-        };
-        unsafe {
-            let our_thread = GetCurrentThreadId();
-            let fg = GetForegroundWindow();
-            let fg_thread = GetWindowThreadProcessId(fg, None);
-            let attached = fg_thread != 0 && fg_thread != our_thread;
-            if attached {
-                let _ = AttachThreadInput(our_thread, fg_thread, true);
-            }
-            let _ = BringWindowToTop(hwnd);
-            let _ = SetForegroundWindow(hwnd);
-            if attached {
-                let _ = AttachThreadInput(our_thread, fg_thread, false);
-            }
-        }
-        let start = std::time::Instant::now();
-        loop {
-            if unsafe { GetForegroundWindow() } == hwnd {
-                return;
-            }
-            if start.elapsed() > Duration::from_millis(2000) {
-                panic!(
-                    "SETUP FAILURE (environment, not capture): the test window never \
-                     became the foreground window — refusing to run against a \
-                     pipeline that would filter this test's events"
-                );
-            }
-            thread::sleep(Duration::from_millis(50));
-        }
-    }
-
     /// EVENT_OBJECT_SELECTION with no correlated user input is the
     /// application's own doing (timers, async loads, background refresh) and
     /// must not be recorded — idle background apps fire these continuously,
     /// which used to leak phantom `select` actions into recordings.
     /// (Non-vacuity of this test's zero-assert is proven by
-    /// `input_correlated_selection_event_is_captured`, which shows the same
+    /// `regression_1010_a_key_made_selection_is_written_and_names_its_window`,
+    /// which shows the same
     /// delivery path producing a select when input correlates.)
     #[test]
     #[serial]
@@ -2905,10 +3124,10 @@ mod completeness {
         unsafe { fire_selection(hwnd) };
         thread::sleep(Duration::from_millis(500));
 
-        unsafe {
-            let _ = DestroyWindow(hwnd);
-        }
         capture.stop().unwrap();
+        unsafe {
+            let _ = destroy_window(hwnd);
+        }
         let events: Vec<_> = rx.try_iter().collect();
 
         let selected = selects(&events);
@@ -2920,17 +3139,26 @@ mod completeness {
 
     /// The same selection event correlated with recent real input IS captured
     /// — keyboard-driven selection is the legitimate source of `select`
-    /// actions, and the correlation gate must not swallow it.
+    /// actions, and the correlation gate must not swallow it — and the
+    /// select names the window the selection was made in.
+    ///
+    /// Regression: #1010 — the select was written, or lost, by what lay
+    /// behind the test's window: the window was owned by the test's own
+    /// thread, which answered nothing for it, so the worker waited on it
+    /// until the test destroyed it and then described whatever held the
+    /// focus next.
+    /// https://github.com/Arsarneq/docent/issues/1010
     #[test]
     #[serial]
-    fn input_correlated_selection_event_is_captured() {
+    fn regression_1010_a_key_made_selection_is_written_and_names_its_window() {
+        const TITLE: &str = "Selection Gate Test 2";
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
         capture.set_excluded_pid(None);
         capture.start(tx).unwrap();
         thread::sleep(Duration::from_millis(200));
 
-        let (hwnd, _cx, _cy) = unsafe { create_target_window("Selection Gate Test 2") };
+        let (hwnd, _cx, _cy) = unsafe { create_target_window(TITLE) };
         assert_took_foreground(hwnd);
         thread::sleep(Duration::from_millis(300));
 
@@ -2942,16 +3170,14 @@ mod completeness {
         unsafe { fire_selection(hwnd) };
         thread::sleep(Duration::from_millis(500));
 
-        unsafe {
-            let _ = DestroyWindow(hwnd);
-        }
+        // The capture is stopped while the window still answers.
         capture.stop().unwrap();
+        unsafe {
+            let _ = destroy_window(hwnd);
+        }
         let events: Vec<_> = rx.try_iter().collect();
 
-        assert!(
-            !selects(&events).is_empty(),
-            "an input-correlated selection event must be captured as a select action"
-        );
+        assert_select_names_window(&events, TITLE);
     }
 
     /// A selection firing in a DIFFERENT root window than the one that
@@ -2976,7 +3202,7 @@ mod completeness {
         // input (WS_EX_NOACTIVATE: created without stealing focus).
         let hwnd_b = unsafe {
             crate::expect_hwnd(
-                CreateWindowExW(
+                create_window(
                     WS_EX_NOACTIVATE as u32,
                     w!("STATIC"),
                     w!("Selection Root B"),
@@ -3004,11 +3230,11 @@ mod completeness {
         unsafe { fire_selection(hwnd_a) };
         thread::sleep(Duration::from_millis(500));
 
-        unsafe {
-            let _ = DestroyWindow(hwnd_b);
-            let _ = DestroyWindow(hwnd_a);
-        }
         capture.stop().unwrap();
+        unsafe {
+            let _ = destroy_window(hwnd_b);
+            let _ = destroy_window(hwnd_a);
+        }
         let events: Vec<_> = rx.try_iter().collect();
 
         // Both fires are deterministic synthetic events, so the count is
@@ -3044,10 +3270,10 @@ mod completeness {
         unsafe { fire_selection(hwnd) };
         thread::sleep(Duration::from_millis(500));
 
-        unsafe {
-            let _ = DestroyWindow(hwnd);
-        }
         capture.stop().unwrap();
+        unsafe {
+            let _ = destroy_window(hwnd);
+        }
         let events: Vec<_> = rx.try_iter().collect();
 
         assert!(
@@ -3079,7 +3305,7 @@ mod completeness {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
         // stop() runs the commit flush barrier as it stops, emitting an internal
@@ -3129,7 +3355,7 @@ mod completeness {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -3186,7 +3412,7 @@ mod completeness {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -3221,7 +3447,7 @@ mod completeness {
         thread::sleep(Duration::from_millis(800));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -3248,7 +3474,7 @@ mod completeness {
         let hwnd = unsafe {
             let title_wide: Vec<u16> = "Dedup Test\0".encode_utf16().collect();
             crate::expect_hwnd(
-                CreateWindowExW(
+                create_window(
                     0,
                     w!("EDIT"),
                     windows_core::PCWSTR(title_wide.as_ptr()),
@@ -3279,7 +3505,7 @@ mod completeness {
         thread::sleep(Duration::from_millis(800));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         thread::sleep(Duration::from_millis(300));
 
@@ -3351,7 +3577,7 @@ mod completeness {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -3380,8 +3606,8 @@ mod completeness {
 mod selection {
     use super::*;
     use docent_desktop_lib::capture::win32_bindings::{
-        CreateWindowExW, DestroyWindow, GetWindowRect, SendMessageW, SetForegroundWindow,
-        LBS_NOTIFY, WS_BORDER, WS_CHILD, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+        GetWindowRect, SendMessageW, SetForegroundWindow, LBS_NOTIFY, WS_BORDER, WS_CHILD,
+        WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
     use docent_desktop_lib::capture::win32_bindings::{LPARAM, RECT, WPARAM};
     use std::ptr;
@@ -3402,7 +3628,7 @@ mod selection {
         // Create parent window.
         let parent = unsafe {
             crate::expect_hwnd(
-                CreateWindowExW(
+                create_window(
                     docent_desktop_lib::capture::win32_bindings::WS_EX_TOPMOST as u32,
                     w!("STATIC"),
                     w!("Selection Test"),
@@ -3427,7 +3653,7 @@ mod selection {
         // Create a LISTBOX with items.
         let listbox = unsafe {
             crate::expect_hwnd(
-                CreateWindowExW(
+                create_window(
                     0,
                     w!("LISTBOX"),
                     w!(""),
@@ -3474,8 +3700,8 @@ mod selection {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(listbox);
-            let _ = DestroyWindow(parent);
+            let _ = destroy_window(listbox);
+            let _ = destroy_window(parent);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -3501,8 +3727,7 @@ mod selection {
 mod deduplication {
     use super::*;
     use docent_desktop_lib::capture::win32_bindings::{
-        CreateWindowExW, DestroyWindow, GetWindowRect, SetForegroundWindow, WS_OVERLAPPEDWINDOW,
-        WS_VISIBLE,
+        GetWindowRect, SetForegroundWindow, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
     use docent_desktop_lib::capture::win32_bindings::{HWND, RECT};
     use std::ptr;
@@ -3511,7 +3736,7 @@ mod deduplication {
     unsafe fn create_target_window(title: &str) -> (HWND, i32, i32) {
         let title_wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
         let hwnd = crate::expect_hwnd(
-            CreateWindowExW(
+            create_window(
                 docent_desktop_lib::capture::win32_bindings::WS_EX_TOPMOST as u32,
                 w!("STATIC"),
                 windows_core::PCWSTR(title_wide.as_ptr()),
@@ -3557,7 +3782,7 @@ mod deduplication {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -3592,7 +3817,7 @@ mod deduplication {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -3630,7 +3855,7 @@ mod deduplication {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -3669,7 +3894,7 @@ mod deduplication {
         // the creation, so it won't be captured as context_open.
         let hwnd = unsafe {
             crate::expect_hwnd(
-                CreateWindowExW(
+                create_window(
                     docent_desktop_lib::capture::win32_bindings::WS_EX_TOPMOST as u32,
                     w!("STATIC"),
                     w!("Ephemeral Window"),
@@ -3701,7 +3926,7 @@ mod deduplication {
         thread::sleep(Duration::from_millis(100));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         thread::sleep(Duration::from_millis(300));
 
@@ -3754,8 +3979,8 @@ mod deduplication {
         thread::sleep(Duration::from_millis(1500)); // Let the value changes arrive
 
         unsafe {
-            let _ = DestroyWindow(hwnd1);
-            let _ = DestroyWindow(hwnd2);
+            let _ = destroy_window(hwnd1);
+            let _ = destroy_window(hwnd2);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -3782,8 +4007,7 @@ mod deduplication {
 mod os_chrome {
     use super::*;
     use docent_desktop_lib::capture::win32_bindings::{
-        CreateWindowExW, DestroyWindow, GetWindowRect, SetForegroundWindow, WS_EX_TOPMOST,
-        WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+        GetWindowRect, SetForegroundWindow, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
     use docent_desktop_lib::capture::win32_bindings::{HWND, RECT};
     use std::ptr;
@@ -3794,7 +4018,7 @@ mod os_chrome {
         // SS_NOTIFY_STYLE + TOPMOST: see the file-level constant's doc — a bare
         // STATIC window is click-through and loses the stacking race.
         let hwnd = crate::expect_hwnd(
-            CreateWindowExW(
+            create_window(
                 WS_EX_TOPMOST as u32,
                 w!("STATIC"),
                 windows_core::PCWSTR(wide_title.as_ptr()),
@@ -3852,7 +4076,7 @@ mod os_chrome {
 
         // Window should be destroyed by the click, but just in case:
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -3892,7 +4116,7 @@ mod os_chrome {
         thread::sleep(Duration::from_millis(300));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -3986,7 +4210,7 @@ mod os_chrome {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -4043,8 +4267,7 @@ mod os_chrome {
 mod taskbar_chrome {
     use super::*;
     use docent_desktop_lib::capture::win32_bindings::{
-        CreateWindowExW, DestroyWindow, FindWindowW, GetWindowRect, SetForegroundWindow,
-        WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+        FindWindowW, GetWindowRect, SetForegroundWindow, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
     use docent_desktop_lib::capture::win32_bindings::{HWND, RECT};
     use std::ptr;
@@ -4053,7 +4276,7 @@ mod taskbar_chrome {
     unsafe fn create_target_window(title: &str) -> (HWND, i32, i32) {
         let wide_title: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
         let hwnd = crate::expect_hwnd(
-            CreateWindowExW(
+            create_window(
                 docent_desktop_lib::capture::win32_bindings::WS_EX_TOPMOST as u32,
                 w!("STATIC"),
                 windows_core::PCWSTR(wide_title.as_ptr()),
@@ -4120,7 +4343,7 @@ mod taskbar_chrome {
         thread::sleep(Duration::from_millis(800));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();

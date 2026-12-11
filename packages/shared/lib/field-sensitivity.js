@@ -33,6 +33,18 @@
 export const SENSITIVE_MASK = '••••••••';
 
 /**
+ * The naming rules (`name_from`) that give the extension's `role_name`
+ * locator candidate text the element itself shows: its content, the `value`
+ * attribute a button input shows as its face, and a `legend`, `caption` or
+ * SVG `title` inside it. On a sensitive element a name from one of these is
+ * masked in place; a name by any other rule stays, and none of those holds
+ * the element's content. One list for the extension's
+ * redaction chokepoint and for the sufficiency lint; the locator-resolution
+ * document (LR-24) is its home in the docs.
+ */
+export const OWN_TEXT_NAME_RULES = ['content', 'value', 'legend', 'caption', 'svg-title'];
+
+/**
  * `autocomplete` tokens (HTML spec) that designate payment fields we always mask.
  * Matched case-insensitively against the full token value. Exported because
  * the extension's recorder holds its own copy of this set and of the name

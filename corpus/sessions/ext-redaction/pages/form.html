@@ -5,7 +5,12 @@
     <title>corpus: ext-redaction</title>
   </head>
   <body>
+    <!-- Labels and an aria-label on sensitive fields: markup, so the label
+         candidates and the names taken from them stay readable beside the
+         masked values. -->
+    <label for="password">Password</label>
     <input id="password" name="password" data-testid="password" type="password" />
+    <label for="cc-number">Card number</label>
     <input
       id="cc-number"
       name="cc-number"
@@ -17,7 +22,13 @@
          innerText), its element carries a text-strategy locator, so the truth
          can pin the masked-in-place entry — the redaction chokepoint's
          strongest invariant, exercised on a real capture. -->
-    <select id="cc-exp" name="cc-exp" data-testid="cc-exp" autocomplete="cc-exp">
+    <select
+      id="cc-exp"
+      name="cc-exp"
+      data-testid="cc-exp"
+      autocomplete="cc-exp"
+      aria-label="Expiry"
+    >
       <option value="12-2026">12 / 2026</option>
       <option value="01-2027">01 / 2027</option>
     </select>

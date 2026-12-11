@@ -22,6 +22,7 @@ import {
   setTestContent,
   getPendingActions,
   clearPendingActions,
+  startRecordingFromAPage,
 } from '../helpers/extension-fixture.js';
 import { pressAndAwaitScrollEnd, lastScrollAt } from '../helpers/scroll-settle.js';
 
@@ -57,30 +58,6 @@ async function clickStored(serviceWorker) {
   await expect
     .poll(async () => written(await getPendingActions(serviceWorker)))
     .toContainEqual(['click', undefined]);
-}
-
-/**
- * Open an extension page in the background, start a recording from it, and
- * bring the test page back to the front. Returns a sender of worker messages
- * that name the active recording.
- */
-async function startRecordingFromAPage(context, serviceWorker, testPage) {
-  const extensionId = new URL(serviceWorker.url()).host;
-  const extensionPage = await context.newPage();
-  await extensionPage.goto(`chrome-extension://${extensionId}/sidepanel/index.html`);
-  const send = (message) =>
-    extensionPage.evaluate(async (m) => {
-      const ids = await chrome.storage.local.get(['activeProjectId', 'activeRecordingId']);
-      return chrome.runtime.sendMessage({
-        project_id: ids.activeProjectId ?? null,
-        recording_id: ids.activeRecordingId ?? null,
-        ...m,
-      });
-    }, message);
-  expect((await send({ type: 'PROJECT_CREATE', name: 'P' })).ok).toBe(true);
-  expect((await send({ type: 'RECORDING_CREATE', name: 'R' })).ok).toBe(true);
-  await testPage.bringToFront();
-  return send;
 }
 
 test.describe('The end of typing at a step commit and at a stop', () => {

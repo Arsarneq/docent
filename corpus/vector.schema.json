@@ -39,7 +39,9 @@
           "additionalProperties": false,
           "required": ["kind", "frame_src"],
           "properties": {
-            "kind": { "const": "frame" },
+            "kind": {
+              "const": "frame"
+            },
             "frame_src": {
               "type": ["string", "null"],
               "description": "The capturing frame's URL; null for the top frame."
@@ -51,7 +53,9 @@
           "additionalProperties": false,
           "required": ["kind", "window"],
           "properties": {
-            "kind": { "const": "window" },
+            "kind": {
+              "const": "window"
+            },
             "window": {
               "type": "string",
               "description": "The acted-on top-level window's title."
@@ -63,7 +67,9 @@
     "element_facts": {
       "type": "object",
       "description": "The recorded element object with its nested locators removed: the non-locator fact source. Deep validity is governed by the .docent.json schema for the platform, not restated here.",
-      "not": { "required": ["locators"] }
+      "not": {
+        "required": ["locators"]
+      }
     },
     "locators": {
       "type": "array",
@@ -73,7 +79,9 @@
         "type": "object",
         "required": ["strategy"],
         "properties": {
-          "strategy": { "type": "string" }
+          "strategy": {
+            "type": "string"
+          }
         }
       }
     },
@@ -96,7 +104,17 @@
       "type": "array",
       "description": "Parallel to locators, one entry per candidate: the node_ids the candidate's stated query selects over tree_snapshot, in document order; null for a candidate ineligible as a selector (masked, or match_index null).",
       "items": {
-        "oneOf": [{ "type": "null" }, { "type": "array", "items": { "type": "string" } }]
+        "oneOf": [
+          {
+            "type": "null"
+          },
+          {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        ]
       }
     },
     "expected_outcome": {
@@ -106,19 +124,43 @@
   },
   "allOf": [
     {
-      "if": { "properties": { "platform": { "const": "extension" } } },
-      "then": { "properties": { "tree_snapshot": { "$ref": "#/$defs/node" } } }
+      "if": {
+        "properties": {
+          "platform": {
+            "const": "extension"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "tree_snapshot": {
+            "$ref": "#/$defs/node"
+          }
+        }
+      }
     },
     {
-      "if": { "properties": { "platform": { "const": "desktop-windows" } } },
-      "then": { "properties": { "tree_snapshot": { "$ref": "#/$defs/desktop_node" } } }
+      "if": {
+        "properties": {
+          "platform": {
+            "const": "desktop-windows"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "tree_snapshot": {
+            "$ref": "#/$defs/desktop_node"
+          }
+        }
+      }
     }
   ],
   "$defs": {
     "node": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["node_id", "tag", "attrs", "text", "children"],
+      "required": ["node_id", "tag", "attrs", "text", "texts", "display", "visibility", "children"],
       "properties": {
         "node_id": {
           "type": "string",
@@ -131,31 +173,110 @@
         "attrs": {
           "type": "object",
           "additionalProperties": false,
-          "description": "The closed set of attributes the emitted strategy queries and the label relation consult; present keys only.",
+          "description": "The closed set of attributes the emitted strategy queries consult, the role, name and label rules among them; present keys only.",
           "properties": {
-            "id": { "type": "string" },
-            "name": { "type": "string" },
-            "class": { "type": "string" },
-            "placeholder": { "type": "string" },
-            "title": { "type": "string" },
-            "alt": { "type": "string" },
-            "type": { "type": "string" },
-            "for": { "type": "string" },
-            "aria-labelledby": { "type": "string" },
-            "data-testid": { "type": "string" },
-            "data-test": { "type": "string" },
-            "data-test-id": { "type": "string" },
-            "data-qa": { "type": "string" },
-            "data-cy": { "type": "string" }
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "class": {
+              "type": "string"
+            },
+            "placeholder": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "alt": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string"
+            },
+            "for": {
+              "type": "string"
+            },
+            "aria-labelledby": {
+              "type": "string"
+            },
+            "data-testid": {
+              "type": "string"
+            },
+            "data-test": {
+              "type": "string"
+            },
+            "data-test-id": {
+              "type": "string"
+            },
+            "data-qa": {
+              "type": "string"
+            },
+            "data-cy": {
+              "type": "string"
+            },
+            "aria-hidden": {
+              "type": "string"
+            },
+            "aria-label": {
+              "type": "string"
+            },
+            "contenteditable": {
+              "type": "string"
+            },
+            "hidden": {
+              "type": "string"
+            },
+            "href": {
+              "type": "string"
+            },
+            "list": {
+              "type": "string"
+            },
+            "multiple": {
+              "type": "string"
+            },
+            "role": {
+              "type": "string"
+            },
+            "scope": {
+              "type": "string"
+            },
+            "size": {
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
           }
         },
         "text": {
           "type": ["string", "null"],
           "description": "The node's visible text in the trim-only, 100-char element.text form; null when empty."
         },
+        "texts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "description": "The node's text nodes around its children, in order: one entry before each child and one after the last, each the text nodes there joined (empty where there are none)."
+        },
+        "display": {
+          "type": "string",
+          "description": "The node's computed display."
+        },
+        "visibility": {
+          "type": "string",
+          "description": "The node's computed visibility."
+        },
         "children": {
           "type": "array",
-          "items": { "$ref": "#/$defs/node" }
+          "items": {
+            "$ref": "#/$defs/node"
+          }
         }
       }
     },
@@ -215,7 +336,9 @@
         },
         "children": {
           "type": "array",
-          "items": { "$ref": "#/$defs/desktop_node" }
+          "items": {
+            "$ref": "#/$defs/desktop_node"
+          }
         }
       }
     }

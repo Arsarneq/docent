@@ -44,17 +44,18 @@ describe('Extension schema', () => {
     assert.strictEqual(defs.window_rect_or_null, undefined);
   });
 
-  it('has navigate and file_upload action types', () => {
+  it('has navigate, file_upload and paste action types', () => {
     assert.ok(defs.action_navigate);
     assert.ok(defs.action_file_upload);
+    assert.ok(defs.action_paste);
   });
 
   it('does NOT have file_dialog action type', () => {
     assert.strictEqual(defs.action_file_dialog, undefined);
   });
 
-  it('has 14 action types in oneOf', () => {
-    assert.strictEqual(defs.action.oneOf.length, 14);
+  it('has 15 action types in oneOf', () => {
+    assert.strictEqual(defs.action.oneOf.length, 15);
   });
 
   it('shared action types include frame_src', () => {
@@ -97,9 +98,10 @@ describe('Desktop Windows schema', () => {
     assert.ok(defs.action_file_dialog);
   });
 
-  it('does NOT have navigate or file_upload action types', () => {
+  it('does NOT have navigate, file_upload or paste action types', () => {
     assert.strictEqual(defs.action_navigate, undefined);
     assert.strictEqual(defs.action_file_upload, undefined);
+    assert.strictEqual(defs.action_paste, undefined);
   });
 
   it('has 13 action types in oneOf', () => {

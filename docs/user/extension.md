@@ -17,6 +17,8 @@ How to record and send workflows with the Docent Chrome extension. It needs Chro
 
 Captured actions collect in the **Captured actions** list until you commit the step ([Pending actions](#pending-actions) gives the rules). For the full capture rules (what is recorded, and the actions the extension leaves out), see [Extension capture](../architecture/application/extension/capture-principles.md).
 
+A paste is recorded as the key you pasted with (Ctrl+V, for example), or as a **paste into** line naming the field when you choose Paste in the browser's own menu; a drop is recorded as the drag. The text they put in the field is not recorded. Typing in a field that took a paste or a drop is then recorded key by key, one line per key, while the page stays open, and not as the field's text; in a password field it is still one masked entry. That holds also for a paste or a drop made while the recording is paused, which is itself not recorded. A paste made before the extension started recording in that page, or in a page you have since reloaded, is not seen, and typing in that field is recorded as its text, pasted part included. [Capture Principles CP-21](../architecture/system/capture-principles.md#distinguishing-action-from-effect) says why.
+
 ## Pending actions
 
 While you record, each captured action joins the **Captured actions** list as one of the step's pending actions. They become part of the recording only when you commit the step:
