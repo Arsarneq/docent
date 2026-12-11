@@ -749,14 +749,7 @@ describe('SERVICE WORKER: redactSensitive masks value-derived locator entries in
       });
     }
 
-    const MARKUP_RULES = [
-      'aria-labelledby',
-      'aria-label',
-      'label',
-      'alt',
-      'title',
-      'placeholder',
-    ];
+    const MARKUP_RULES = ['aria-labelledby', 'aria-label', 'label', 'alt', 'title', 'placeholder'];
     for (const from of MARKUP_RULES) {
       it(`leaves a name from ${from} as written`, () => {
         assert.deepEqual(flagged([roleName(from)]), [roleName(from)]);

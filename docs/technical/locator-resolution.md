@@ -143,7 +143,7 @@ work that emits them lands; conformance vectors cover emitted strategies only.
 
 **LR-25.** On the desktop, `role_name.role` binds to the non-localized control type — the
 same value as the recorded `element.tag` — never to the localized
-`element.role`; on the extension it is the role the session-format rules give. `role_name.name` participates in selection only.
+`element.role`. `role_name.name` participates in selection only.
 
 ### 3. Corroboration — the wrong-referent guard
 
@@ -304,16 +304,16 @@ window supplying the covered strategies.
 
 **LR-24.** The schema annotates each locator strategy definition with
 **`x-value-derived`** — an operational marker: `true` means the redaction
-chokepoint masks that strategy's value in place (with `masked: true`) when the
-element is sensitive. It is **not** a claim that unannotated strategies cannot
+chokepoint masks that strategy's text in place (with `masked: true`) when the
+element is sensitive: its `value`, or the `name` of the extension's `role_name`. It is **not** a claim that unannotated strategies cannot
 carry user-identifying content; it states what the chokepoint does today.
 
 - Extension: `text` is value-derived, and so is `role_name`, whose `name` is
   masked where `name_from` is `content`, `value`, `legend`, `caption` or
-  `svg-title`: the rules that read text the element itself shows. A name by
-  any other rule, and every `label` candidate, holds an attribute or another
-  element's text and stays; the element's own text and what a person entered
-  are in none of them
+  `svg-title`: the element's content, the face of a button input, and a
+  `legend`, `caption` or SVG `title` inside the element. A name by any other
+  rule, and every `label` candidate, stays; the element's content and what a
+  person entered are in none of them
   ([Session Format — Role, name and label on the extension](../technical/session-format.md#role-name-and-label-on-the-extension)).
   The derived `css` value is structural —
   exactly ids, test attributes, tag names and positions — and carries no rendered

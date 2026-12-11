@@ -234,6 +234,13 @@ const CASES = [
     { role: 'button', name: 'report' },
     { role: 'button', name: 'Open report' },
   ],
+  [
+    'names-holder',
+    '<div id="nh-box">Row 4 <button id="names-holder" aria-labelledby="nh-box">Edit</button></div>',
+    'aria-labelledby',
+    { role: 'button', name: 'Row 4 Edit' },
+    { role: 'button', name: 'Row 4' },
+  ],
   // A label gives the button it holds its text less the button, as the browser does.
   ['label-holds', '<label>Key <button id="label-holds">copy</button></label>', 'label'],
   // Left out by the rules: the name the browser supplies itself.

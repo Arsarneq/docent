@@ -7,13 +7,12 @@
 //   - a sensitive non-password field (cc/ssn/secret/payment-autocomplete) has
 //     its value masked and its element text nulled + flagged `redacted`;
 //   - its value-derived locator entries (the strategies the schema annotates
-//     `x-value-derived`: `text`, and a `role_name` whose name is the
-//     element's own shown text) have their value masked IN PLACE
+//     `x-value-derived`: `text`, and a `role_name` named by one of
+//     OWN_TEXT_NAME_RULES) have their text masked IN PLACE
 //     with `masked: true` — the entry is kept, never omitted, and its match
 //     statistics (measured pre-masking at capture) stay untouched.
-//     Identity-derived entries (id/test_id/name/…), a name from a label or
-//     an attribute and every `label` entry are markup, not user data,
-//     and are never masked;
+//     Identity-derived entries (id/test_id/name/…), a `role_name` named by any
+//     other rule and every `label` entry are never masked;
 //   - a `key` that enters a character on a sensitive field names that
 //     character, so it is stored as the field's masked `type` instead;
 //   - a `navigate` URL has its sensitive query-param values stripped.

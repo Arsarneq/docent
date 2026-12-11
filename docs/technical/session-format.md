@@ -791,7 +791,7 @@ The 100-character bounds on a name and a label text count UTF-16 code units.
 
 The desktop's `role_name` is another fact under the same name: the control type and the Name the application's accessibility provider reports, taken as given. UI Automation delivers that Name as one string with no statement of how the provider composed it, so the desktop entry has no `role_source` and no `name_from` (core CP-19).
 
-The rules leave out, of what a browser's own computation takes in: the current value of an entry control inside the named element, text a style sheet generates (`::before`, `::after`), an `aria-labelledby` on an element inside a referenced one, the content of a shadow tree, and the names a browser supplies itself (a submit button with no `value` attribute), and the element's own text where it names itself through `aria-labelledby`. Where one of these would have given the name, the `name` written is the one the rules give, or the candidate is omitted.
+The rules leave out, of what a browser's own computation takes in: the current value of an entry control inside the named element, text a style sheet generates (`::before`, `::after`), an `aria-labelledby` on an element inside a referenced one, the content of a shadow tree, and the names a browser supplies itself (a submit button with no `value` attribute), and the element's own text where `aria-labelledby` names the element itself, an element inside it or one that holds it. Where one of these would have given the name, the `name` written is the one the rules give, or the candidate is omitted.
 
 ### Desktop strategies
 

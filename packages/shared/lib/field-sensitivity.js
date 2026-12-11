@@ -37,8 +37,8 @@ export const SENSITIVE_MASK = '••••••••';
  * locator candidate text the element itself shows: its content, the `value`
  * attribute a button input shows as its face, and a `legend`, `caption` or
  * SVG `title` inside it. On a sensitive element a name from one of these is
- * masked in place. Every other rule reads an attribute or another element's
- * text, never the element's own, and stays. One list for the extension's
+ * masked in place; a name by any other rule stays, and none of those holds
+ * the element's content. One list for the extension's
  * redaction chokepoint and for the sufficiency lint; the locator-resolution
  * document (LR-24) is its home in the docs.
  */
