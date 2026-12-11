@@ -50,6 +50,7 @@ Windows.Win32.GetGUIThreadInfo
 Windows.Win32.GetKeyState
 Windows.Win32.GetKeyboardLayout
 Windows.Win32.GetKeyboardLayoutList
+Windows.Win32.GetLastInputInfo
 Windows.Win32.GetMessageW
 Windows.Win32.GetModuleFileNameExW
 Windows.Win32.GetOpenFileNameW
@@ -57,6 +58,7 @@ Windows.Win32.GetParent
 Windows.Win32.GetSaveFileNameW
 Windows.Win32.GetSystemDirectoryW
 Windows.Win32.GetSystemMetrics
+Windows.Win32.GetTickCount
 Windows.Win32.GetUserPreferredUILanguages
 Windows.Win32.GetWindow
 Windows.Win32.GetWindowLongW
@@ -95,6 +97,7 @@ Windows.Win32.KEYBDINPUT
 Windows.Win32.KEYEVENTF_KEYUP
 Windows.Win32.KEY_READ
 Windows.Win32.KLF_NOTELLSHELL
+Windows.Win32.LASTINPUTINFO
 Windows.Win32.LBS_NOTIFY
 Windows.Win32.LCIDToLocaleName
 Windows.Win32.LLKHF_EXTENDED
