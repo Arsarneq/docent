@@ -1122,6 +1122,8 @@ fn interpret_input_ready(
 
 impl CaptureLayer for WindowsCapture {
     fn start(&mut self, sender: Sender<ActionEvent>) -> Result<(), CaptureError> {
+        diag_foreground("start");
+        let _t = super::diag_trace::span("capture.start");
         if self.active.load(Ordering::SeqCst) {
             return Ok(());
         }
@@ -1304,6 +1306,8 @@ impl CaptureLayer for WindowsCapture {
     }
 
     fn stop(&mut self) -> Result<BarrierReport, CaptureError> {
+        diag_foreground("stop");
+        let _t = super::diag_trace::span("capture.stop");
         if !self.active.load(Ordering::SeqCst) {
             return Ok(BarrierReport {
                 barrier_id: 0,
@@ -1710,6 +1714,28 @@ static KEYS_DISPATCHED: super::worker_pool::KeyNumbers = super::worker_pool::Key
 /// and then every field's value is read.
 static VALUE_LISTENER: Mutex<Option<ValueListener<WatchTarget>>> = Mutex::new(None);
 
+/// TEMPORARY diagnostic for docent#1010: which window is in front and which
+/// control holds the focus.
+pub fn diag_foreground(at: &str) {
+    unsafe {
+        let foreground = GetForegroundWindow();
+        let mut pid = 0u32;
+        let tid = GetWindowThreadProcessId(foreground, Some(&mut pid));
+        let focus = focused_control_of_thread(tid);
+        let focus_hwnd = HWND(focus as *mut _);
+        super::diag_trace::note(&format!(
+            "{at} [{:?}]: foreground {:#x} class {:?} title {:?} pid {pid} (own {}) tid {tid}; focus {:#x} class {:?}",
+            std::thread::current().name(),
+            foreground.0 as usize,
+            get_class_name(foreground),
+            get_window_title(foreground),
+            std::process::id(),
+            focus,
+            if focus == 0 { String::new() } else { get_class_name(focus_hwnd) },
+        ));
+    }
+}
+
 /// The value listener, for a call that returns at once.
 fn with_value_listener<T>(ask: impl FnOnce(&ValueListener<WatchTarget>) -> T) -> Option<T> {
     let listener = VALUE_LISTENER
@@ -1829,6 +1855,7 @@ impl Registrar for UiaRegistrar {
     type Field = WatchTarget;
 
     fn watch(&mut self, field: WatchTarget, watch: u64, window: i64, slot: &Arc<Slot>) {
+        let _t = super::diag_trace::span("registrar.watch");
         let element = match field {
             WatchTarget::Control(control) => {
                 let hwnd = HWND(control as *mut _);
@@ -1869,6 +1896,7 @@ impl Registrar for UiaRegistrar {
     }
 
     fn unwatch(&mut self) {
+        let _t = super::diag_trace::span("registrar.unwatch");
         if let Some((element, handler)) = self.watched.take() {
             let _ = unsafe {
                 self.uia
@@ -5302,6 +5330,7 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
     }
 
     fn element_at_point(&self, x: i32, y: i32) -> Option<ElementDescription> {
+        let _t = super::diag_trace::span("element_at_point");
         let uia = self.uia.as_ref()?;
         let pt = POINT { x, y };
         let element = unsafe { uia.ElementFromPoint(pt).ok()? };
@@ -5309,23 +5338,30 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
     }
 
     fn focused_element(&self) -> Option<ElementDescription> {
+        let _t = super::diag_trace::span("focused_element");
         let uia = self.uia.as_ref()?;
+        diag_foreground("focused_element");
         let focused = unsafe { uia.GetFocusedElement().ok()? };
+        super::diag_trace::note("got focused element");
         unsafe { uia_element_to_description(uia, &focused) }
     }
 
     fn focused_element_marked(&self) -> Option<ElementDescription> {
+        let _t = super::diag_trace::span("focused_element_marked");
         // Nothing is marked unless this call describes an element.
         let before = self.marked.borrow_mut().take();
         *self.marked_before.borrow_mut() = before;
         let uia = self.uia.as_ref()?;
+        diag_foreground("focused_element_marked");
         let focused = unsafe { uia.GetFocusedElement().ok()? };
+        super::diag_trace::note("got focused element");
         let description = unsafe { uia_element_to_description(uia, &focused)? };
         *self.marked.borrow_mut() = Some(focused);
         Some(description)
     }
 
     fn focused_is_marked(&self) -> Option<bool> {
+        let _t = super::diag_trace::span("focused_is_marked");
         let uia = self.uia.as_ref()?;
         let marked = self.marked.borrow();
         let marked = marked.as_ref()?;
@@ -5336,6 +5372,7 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
     }
 
     fn same_as_marked_before(&self) -> Option<bool> {
+        let _t = super::diag_trace::span("same_as_marked_before");
         let uia = self.uia.as_ref()?;
         let marked = self.marked.borrow();
         let before = self.marked_before.borrow();
@@ -5357,6 +5394,7 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
     }
 
     fn watch_value(&self, control: i64, window: i64) -> u64 {
+        let _t = super::diag_trace::span("watch_value");
         let target = if control != 0 {
             WatchTarget::Control(control)
         } else {
@@ -5374,10 +5412,12 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
     }
 
     fn end_value_watch(&self) {
+        let _t = super::diag_trace::span("end_value_watch");
         with_value_listener(|listener| listener.unwatch());
     }
 
     fn carried_value(&self, watch: u64, number: u64) -> Option<CarriedValue> {
+        let _t = super::diag_trace::span("carried_value");
         with_value_listener(|listener| listener.take(watch, number)).flatten()
     }
 
@@ -5419,6 +5459,7 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
     }
 
     fn control_nature(&self, control: i64) -> ControlNature {
+        let _t = super::diag_trace::span("control_nature");
         match unsafe { self.control_element(control) } {
             Some((_, nature)) => nature,
             None => ControlNature::Gone,
@@ -5426,6 +5467,7 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
     }
 
     fn describe_control(&self, control: i64) -> ControlLook {
+        let _t = super::diag_trace::span("describe_control");
         let Some(uia) = self.uia.as_ref() else {
             return ControlLook::Gone;
         };
@@ -5444,6 +5486,7 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
     }
 
     fn control_value(&self, control: i64) -> Option<String> {
+        let _t = super::diag_trace::span("control_value");
         let uia = self.uia.as_ref()?;
         let hwnd = HWND(control as *mut _);
         unsafe {
@@ -5459,11 +5502,13 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
     }
 
     fn window_title(&self, window_handle: i64) -> String {
+        let _t = super::diag_trace::span("window_title");
         let hwnd = HWND(window_handle as *mut _);
         unsafe { get_window_title(hwnd) }
     }
 
     fn process_name(&self, window_handle: i64) -> String {
+        let _t = super::diag_trace::span("process_name");
         let hwnd = HWND(window_handle as *mut _);
         unsafe { get_process_name_for_hwnd(hwnd) }
     }
@@ -5501,6 +5546,7 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
     /// answers once it is back at its message loop; a thread the system
     /// already counts as hung is not waited on at all.
     fn answers_promptly(&self, control: i64) -> bool {
+        let _t = super::diag_trace::span("answers_promptly");
         unsafe {
             SendMessageTimeoutW(
                 HWND(control as *mut _),
@@ -5516,6 +5562,7 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
     }
 
     fn read_file_dialog_path(&self, window_handle: i64) -> Option<(String, String)> {
+        let _t = super::diag_trace::span("read_file_dialog_path");
         let uia = self.uia.as_ref()?;
         // A click names the control under the pointer (the Open button, the
         // item view), a child of the dialog: the dialog is its root window.
@@ -5577,6 +5624,7 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
     }
 
     fn selected_item_name(&self, _window_handle: i64) -> Option<(ElementDescription, String)> {
+        let _t = super::diag_trace::span("selected_item_name");
         let uia = self.uia.as_ref()?;
         let focused = unsafe { uia.GetFocusedElement().ok()? };
 
@@ -5606,6 +5654,7 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
     }
 
     fn selection_control(&self, raw: &RawEvent) -> Option<SelectionControl> {
+        let _t = super::diag_trace::span("selection_control");
         let uia = self.uia.as_ref()?;
         unsafe {
             let walker = uia.ControlViewWalker().ok()?;

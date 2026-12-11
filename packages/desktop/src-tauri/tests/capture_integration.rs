@@ -4919,3 +4919,13 @@ mod generic_modifier_codes {
         );
     }
 }
+
+/// TEMPORARY diagnostic for docent#1010; removed before merge. Runs last
+/// (module names sort) and fails so that its output is printed.
+#[cfg(target_os = "windows")]
+mod zz_diagnostic {
+    #[test]
+    fn dump_trace() {
+        panic!("TRACE\n{}", docent_desktop_lib::capture::diag_trace::dump());
+    }
+}
