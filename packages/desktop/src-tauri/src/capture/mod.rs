@@ -396,8 +396,7 @@ pub struct ElementDescription {
     #[serde(skip)]
     pub unsettled: UnsettledNames,
     /// What provides the element (see [`ProvidedBy`]); `None` on a
-    /// description read from no provider (a stand-in) and on a platform
-    /// that states none. Internal to the capture layer and never written:
+    /// description read from no provider (a stand-in). Internal to the capture layer and never written:
     /// the worker judges by it whether the element is in the recording's
     /// scope (DCP-14).
     #[serde(skip)]

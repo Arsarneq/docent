@@ -163,14 +163,15 @@ input is deliberately not foreground-gated: keyboard input is attributed to
 the foreground window by construction (or to no window, above), and a click into a background window
 is itself the user action that makes that window foreground.
 
-The filters judge an event's attributed process, and with it an element that process provides. The element a worker describes for the event can be another process's: the focus moved on or the window at the point changed before it was described, or the event's window holds a window of another process. Such an element is written only where the scope filters keep the process that provides it. That process is judged when the element is described, as an event's process is (DCP-5), with the element's top-level window as the window of the owned-window ground where one resolved, and no per-process verdict is read or kept for it. An element whose provider names no process is not written. Where the element is not written:
+The filters judge an event's attributed process, and with it an element that process provides. The element written for an action can be another process's: the focus moved on or the window at the point changed before the element was read, or the event's window holds a window of another process. Such an element is written only where the target filter and the self-capture exclusion (DCP-5) keep the process that provides it. An element whose provider names no process is not written. Where the element is not written:
 
 | Action                                       | What is written                                                                                  |
 | -------------------------------------------- | ------------------------------------------------------------------------------------------------ |
 | `select`                                     | Nothing                                                                                          |
 | `click`, `right_click`, `drag_start`, `drop` | The action, in `coordinate` mode, with the description of a point where nothing resolved (DCP-3) |
+| `scroll`                                     | The action, naming no container                                                                  |
 
-This holds for the element of each action the table names, a click's description made at the click included. A `key` and a `type` are written on the element focused while their window is in front (DCP-16).
+This holds for the element of each action the table names. The item a `select` takes its value from is held to the same rule: where the item is not written, the `select` is still written, with the value it has when no item is readable (the control's name). Whatever the filters say of the process, a `select` whose control is in another window of another process is not written, and an item there gives no value, and a scroll whose container is there names no container. A `key` and a `type` are written on the element focused while their window is in front (DCP-16), which this paragraph does not cover.
 
 ---
 

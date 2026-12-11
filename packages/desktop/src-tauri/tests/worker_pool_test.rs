@@ -17036,6 +17036,11 @@ mod described_element_scope {
     struct ScopeBackend {
         element: ElementDescription,
         selection: Option<SelectionControl>,
+        /// The selected item, read from the focus again after the element:
+        /// the focus can have moved on between the two reads.
+        selected_item: Option<ElementDescription>,
+        /// No element can be described: only the selected item is read.
+        describes_nothing: bool,
         asked: Arc<Mutex<Vec<(u32, i64)>>>,
     }
 
@@ -17050,6 +17055,8 @@ mod described_element_scope {
         ScopeBackend {
             element,
             selection: None,
+            selected_item: None,
+            describes_nothing: false,
             asked: Arc::new(Mutex::new(Vec::new())),
         }
     }
@@ -17063,7 +17070,7 @@ mod described_element_scope {
             Some(self.element.clone())
         }
         fn focused_element(&self) -> Option<ElementDescription> {
-            Some(self.element.clone())
+            (!self.describes_nothing).then(|| self.element.clone())
         }
         fn selection_control(&self, _raw: &RawEvent) -> Option<SelectionControl> {
             self.selection.clone()
@@ -17087,20 +17094,30 @@ mod described_element_scope {
             Some(rect_of(window_handle))
         }
         fn selected_item_name(&self, _window_handle: i64) -> Option<(ElementDescription, String)> {
-            None
+            let item = self.selected_item.clone()?;
+            let name = item.text.clone().unwrap_or_default();
+            Some((item, name))
         }
         fn process_id_of(&self, window_handle: i64) -> u32 {
-            if window_handle == self.element.provided_by.map_or(0, |from| from.window)
-                && window_handle != DIALOG
-            {
-                self.element.provided_by.map_or(0, |from| from.process_id)
-            } else {
+            // The event's window is its process's; every other window is
+            // another process's.
+            if window_handle == DIALOG {
                 EVENT_PROCESS
+            } else {
+                KEPT
             }
         }
         fn scope_keeps_process(&self, process_id: u32, window: i64) -> bool {
             self.asked.lock().unwrap().push((process_id, window));
             process_id != LEFT_OUT
+        }
+        /// The scrolled container at every point is `element`.
+        fn scroll_position_at_point(&self, _x: i32, _y: i32) -> Option<ScrollPosition> {
+            Some(ScrollPosition {
+                element: self.element.clone(),
+                vertical_percent: 40.0,
+                horizontal_percent: -1.0,
+            })
         }
     }
 
@@ -17200,6 +17217,75 @@ mod described_element_scope {
             RawEventType::Selection,
         );
         assert_eq!(elements_of(&events), vec![], "got {events:?}");
+    }
+
+    /// The item chosen is read from the focus after the control was
+    /// described, and the focus can have moved on in between: an item a
+    /// left-out process provides, or one in another process's window, is
+    /// not the `select`'s value. The control's own name is, as where no
+    /// item is readable.
+    #[test]
+    fn a_select_takes_no_value_from_an_item_outside_the_scope() {
+        for item in [
+            provided("ListItem", LEFT_OUT, DIALOG),
+            provided("ListItem", 0, DIALOG),
+            provided("ListItem", KEPT, NOTEPAD),
+        ] {
+            let mut list = scene_element("List", "Dialog > List:Fruit", None);
+            list.provided_by = Some(ProvidedBy {
+                process_id: EVENT_PROCESS,
+                window: DIALOG,
+            });
+            let mut scope = backend(list);
+            scope.selected_item = Some(item.clone());
+            let events = written(scope, RawEventType::Selection);
+            let values: Vec<&str> = events
+                .iter()
+                .filter_map(|e| match &e.payload {
+                    ActionPayload::Select { value, .. } => Some(value.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(values, vec!["Dialog > List:Fruit"], "{item:?}");
+            assert_nothing_of_the_left_out_program(&events);
+        }
+    }
+
+    /// Where the control could not be described, the `select` is the
+    /// stand-in with the item as its value: an item outside the scope
+    /// leaves the value empty.
+    #[test]
+    fn a_select_on_an_undescribed_control_takes_no_value_from_an_item_outside_the_scope() {
+        let mut scope = backend(provided("List", EVENT_PROCESS, DIALOG));
+        scope.describes_nothing = true;
+        scope.selected_item = Some(provided("ListItem", LEFT_OUT, DIALOG));
+        let events = written(scope, RawEventType::Selection);
+        let selects: Vec<(&str, &str)> = events
+            .iter()
+            .filter_map(|e| match &e.payload {
+                ActionPayload::Select { element, value } => {
+                    Some((element.tag.as_str(), value.as_str()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(selects, vec![("Unknown", "")], "got {events:?}");
+        assert_nothing_of_the_left_out_program(&events);
+    }
+
+    /// An item the event's own process provides is the value, as before.
+    #[test]
+    fn a_select_takes_the_value_of_an_item_in_scope() {
+        let mut scope = backend(provided("List", EVENT_PROCESS, DIALOG));
+        scope.selected_item = Some(provided("ListItem", EVENT_PROCESS, DIALOG));
+        let events = written(scope, RawEventType::Selection);
+        assert!(
+            events.iter().any(|e| matches!(
+                &e.payload,
+                ActionPayload::Select { value, .. } if value == ITS_TEXT
+            )),
+            "got {events:?}"
+        );
     }
 
     /// A control a kept process provides inside the event's window is
@@ -17333,6 +17419,59 @@ mod described_element_scope {
             assert_eq!(elements[0].1, CaptureMode::Accessibility, "{event_type:?}");
             assert_eq!(*asked.lock().unwrap(), vec![(KEPT, DIALOG)]);
         }
+    }
+
+    /// The container a settled scroll is read at, against `backend`: the
+    /// scroll's one element, `None` where it names none.
+    fn scroll_container(backend: ScopeBackend) -> Option<ElementDescription> {
+        let harness = WorkerTestHarness::new(backend);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        for i in 0..5 {
+            let mut raw = make_raw_event(RawEventType::Scroll, DIALOG);
+            raw.sequence_id = i + 1;
+            raw.timestamp = now + i * 20;
+            raw.scroll_delta = 100.0;
+            harness.send_event(raw);
+        }
+        thread::sleep(Duration::from_millis(600));
+        let events = harness.shutdown();
+        let scrolls: Vec<_> = events
+            .iter()
+            .filter_map(|e| match &e.payload {
+                ActionPayload::Scroll { element, .. } => Some(element.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(scrolls.len(), 1, "one scroll expected, got {events:?}");
+        scrolls.into_iter().next().unwrap()
+    }
+
+    /// The container is read after the scroll settled, when the window at
+    /// the point can have changed: a container a left-out process provides is
+    /// not written, and the scroll is.
+    #[test]
+    fn a_settled_scroll_names_no_container_a_left_out_process_provides() {
+        assert_eq!(
+            scroll_container(backend(provided("List", LEFT_OUT, DIALOG))),
+            None
+        );
+    }
+
+    #[test]
+    fn a_settled_scroll_names_no_container_in_another_process_s_window() {
+        assert_eq!(
+            scroll_container(backend(provided("List", KEPT, DIALOG + 1))),
+            None
+        );
+    }
+
+    #[test]
+    fn a_settled_scroll_names_a_container_a_kept_process_provides_inside_its_window() {
+        let container = scroll_container(backend(provided("List", KEPT, DIALOG)));
+        assert_eq!(container.map(|c| c.tag), Some("List".to_string()));
     }
 
     /// A stand-in is read from no provider and states none: a platform that

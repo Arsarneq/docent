@@ -753,6 +753,10 @@ pub struct PendingBuffers {
     /// The screen point of the last wheel event in `scroll_acc`: where the
     /// scrolled container is read once the scroll has settled (docent#228).
     pub scroll_point: Option<(i32, i32)>,
+    /// The process of the window of the last wheel event in `scroll_acc`:
+    /// what the scope filters judge the container read at the point against
+    /// (DCP-14).
+    pub scroll_process: u32,
     /// The modifier keys held at the last wheel event in `scroll_acc`: the
     /// scroll's `modifiers` (docent#1096).
     pub scroll_modifiers: Option<Modifiers>,
@@ -3776,13 +3780,32 @@ pub fn worker_loop_with_timings<B: AccessibilityBackend>(
                 // stands (docent#228), outside the lock: the read is a
                 // backend call. Nothing but a drain can take the scroll in
                 // between, and a drained scroll is written unread.
-                let point = lock_buffers(&pending).settled_scroll_point(now);
+                // The window at the point can have changed by now: a
+                // container outside the recording's scope is not written
+                // (DCP-14), and the scroll is, naming none.
+                let (point, process_id, context_id) = {
+                    let buffers = lock_buffers(&pending);
+                    (
+                        buffers.settled_scroll_point(now),
+                        buffers.scroll_process,
+                        buffers.scroll_window.0,
+                    )
+                };
                 let position = point.and_then(|(x, y)| {
                     std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         backend.scroll_position_at_point(x, y)
                     }))
                     .ok()
                     .flatten()
+                    .filter(|read| {
+                        process_in_scope(process_id, &read.element, &backend)
+                            && !in_another_process_s_window_of(
+                                process_id,
+                                &read.element,
+                                context_id,
+                                &backend,
+                            )
+                    })
                     .map(|mut read| {
                         // A worker describe: its gap to the scroll's
                         // timestamp (`now`, the flush) is the one observed.
@@ -5283,6 +5306,7 @@ fn process_raw_event<B: AccessibilityBackend>(
             buffers.scroll_sequence_id = Some(raw.sequence_id);
             buffers.scroll_window = (context_id, window_rect.clone());
             buffers.scroll_point = Some((raw.screen_x, raw.screen_y));
+            buffers.scroll_process = raw.process_id;
             buffers.scroll_modifiers = Some(modifiers);
         }
         RawEventType::DragStart { source_coords: _ } => {
@@ -5417,10 +5441,19 @@ fn in_scope<B: AccessibilityBackend>(
     element: &ElementDescription,
     backend: &B,
 ) -> bool {
+    process_in_scope(raw.process_id, element, backend)
+}
+
+/// [`in_scope`] for an element read for input of process `process_id`.
+fn process_in_scope<B: AccessibilityBackend>(
+    process_id: u32,
+    element: &ElementDescription,
+    backend: &B,
+) -> bool {
     match element.provided_by {
         None => true,
         Some(from) if from.process_id == 0 => false,
-        Some(from) if from.process_id == raw.process_id => true,
+        Some(from) if from.process_id == process_id => true,
         Some(from) => backend.scope_keeps_process(from.process_id, from.window),
     }
 }
@@ -5435,10 +5468,20 @@ fn in_another_process_s_window<B: AccessibilityBackend>(
     context_id: Option<i64>,
     backend: &B,
 ) -> bool {
+    in_another_process_s_window_of(raw.process_id, element, context_id, backend)
+}
+
+/// [`in_another_process_s_window`] for input of process `process_id`.
+fn in_another_process_s_window_of<B: AccessibilityBackend>(
+    process_id: u32,
+    element: &ElementDescription,
+    context_id: Option<i64>,
+    backend: &B,
+) -> bool {
     element.provided_by.is_some_and(|from| {
         from.window != 0
             && Some(from.window) != context_id
-            && backend.process_id_of(from.window) != raw.process_id
+            && backend.process_id_of(from.window) != process_id
     })
 }
 
@@ -6568,6 +6611,21 @@ fn written_for_selection<B: AccessibilityBackend>(
         && !in_another_process_s_window(raw, element, context_id, backend)
 }
 
+/// The name of the item chosen in the control of the selection event `raw`,
+/// where one is readable. The item is read from the focus now, which can
+/// have moved on since the control was described: an item a `select` is not
+/// written on ([`written_for_selection`]) names no value.
+fn selected_item_for<B: AccessibilityBackend>(
+    raw: &RawEvent,
+    context_id: Option<i64>,
+    backend: &B,
+) -> Option<String> {
+    backend
+        .selected_item_name(raw.window_handle)
+        .filter(|(item, _)| written_for_selection(raw, item, context_id, backend))
+        .map(|(_, name)| name)
+}
+
 fn handle_selection<B: AccessibilityBackend>(
     raw: &RawEvent,
     backend: &B,
@@ -6638,9 +6696,7 @@ fn handle_selection<B: AccessibilityBackend>(
                     // The first item of the container's selection names the
                     // value; with none readable, the container's own name does,
                     // where it is written.
-                    let value = backend
-                        .selected_item_name(raw.window_handle)
-                        .map(|(_, name)| name)
+                    let value = selected_item_for(raw, context_id, backend)
                         .unwrap_or_else(|| el.name.clone().unwrap_or_default());
                     (el, value)
                 }
@@ -6657,10 +6713,7 @@ fn handle_selection<B: AccessibilityBackend>(
                     // with no element writes (session format, `key`;
                     // docent#713), with the item the accessibility layer still
                     // reports as the value.
-                    let value = backend
-                        .selected_item_name(raw.window_handle)
-                        .map(|(_, name)| name)
-                        .unwrap_or_default();
+                    let value = selected_item_for(raw, context_id, backend).unwrap_or_default();
                     (undescribed_element(raw, backend), value)
                 }
             };
