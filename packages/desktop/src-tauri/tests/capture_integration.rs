@@ -55,6 +55,13 @@ const SS_NOTIFY_STYLE: u32 = 0x0000_0100;
 /// thread. The pump exits when a `WM_QUIT` is posted to the thread (on `Drop`),
 /// and the window is destroyed on its owning thread (a Win32 requirement).
 ///
+/// A test whose input goes to its own window hosts it here, and stops the
+/// capture before it lets go of the window (docent#1010). A window owned by
+/// the test's own thread answers nothing while the test sleeps: a worker
+/// waits on it until the test destroys it and then describes whatever holds
+/// the focus next, and a UI Automation call cut off that way was seen to hold
+/// up the workers of every test after it for a minute.
+///
 /// Caveat (why integration tests can't assert capture *counts*): the worker's
 /// `GetFocusedElement()` queries whatever holds *system keyboard focus*, not
 /// this window specifically. On a headless CI runner, `SetForegroundWindow`
@@ -3008,19 +3015,17 @@ mod completeness {
         );
     }
 
-    /// The same selection event correlated with recent real input IS captured
-    /// — keyboard-driven selection is the legitimate source of `select`
-    /// actions, and the correlation gate must not swallow it.
-    #[test]
-    #[serial]
-    fn input_correlated_selection_event_is_captured() {
+    /// What is written for a PageDown pressed in a window titled `title`,
+    /// in front and answering, and a selection event of that window right
+    /// behind the key.
+    fn key_then_selection_in(title: &str) -> Vec<ActionEvent> {
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
         capture.set_excluded_pid(None);
         capture.start(tx).unwrap();
         thread::sleep(Duration::from_millis(200));
 
-        let window = ResponsiveWindow::new("Selection Gate Test 2");
+        let window = ResponsiveWindow::new(title);
         let hwnd = window.hwnd();
         assert_took_foreground(hwnd);
         thread::sleep(Duration::from_millis(300));
@@ -3035,8 +3040,16 @@ mod completeness {
 
         capture.stop().unwrap();
         drop(window);
-        let events: Vec<_> = rx.try_iter().collect();
+        rx.try_iter().collect()
+    }
 
+    /// The same selection event correlated with recent real input IS captured
+    /// — keyboard-driven selection is the legitimate source of `select`
+    /// actions, and the correlation gate must not swallow it.
+    #[test]
+    #[serial]
+    fn input_correlated_selection_event_is_captured() {
+        let events = key_then_selection_in("Selection Gate Test 2");
         assert!(
             !selects(&events).is_empty(),
             "an input-correlated selection event must be captured as a select action"
@@ -3053,27 +3066,7 @@ mod completeness {
     #[serial]
     fn regression_1010_a_key_made_selection_names_the_window_it_was_made_in() {
         const TITLE: &str = "Selection In Its Window";
-        let (tx, rx) = mpsc::channel::<ActionEvent>();
-        let mut capture = WindowsCapture::new();
-        capture.set_excluded_pid(None);
-        capture.start(tx).unwrap();
-        thread::sleep(Duration::from_millis(200));
-
-        let window = ResponsiveWindow::new(TITLE);
-        let hwnd = window.hwnd();
-        assert_took_foreground(hwnd);
-        thread::sleep(Duration::from_millis(300));
-
-        let mut enigo = Enigo::new(&Settings::default()).unwrap();
-        enigo.key(enigo::Key::PageDown, Direction::Click).unwrap();
-        thread::sleep(Duration::from_millis(100));
-        unsafe { fire_selection(hwnd) };
-        thread::sleep(Duration::from_millis(500));
-
-        capture.stop().unwrap();
-        drop(window);
-        let events: Vec<_> = rx.try_iter().collect();
-
+        let events = key_then_selection_in(TITLE);
         assert_select_names_window(&events, TITLE);
     }
 
@@ -5042,194 +5035,5 @@ mod generic_modifier_codes {
              hook as a key-down by one of its key's codes, is written as no `key`, and the E \
              pressed while it is held is one `key` stating it in `modifiers`:\n{report}"
         );
-    }
-}
-
-/// TEMPORARY red proof for docent#1010; removed before merge. The same
-/// assertions against windows owned by the test's own thread, as before.
-#[cfg(target_os = "windows")]
-mod zy_red_proof {
-    use super::*;
-    use docent_desktop_lib::capture::win32_bindings::{
-        CreateWindowExW, DestroyWindow, GetWindowRect, SetForegroundWindow, WS_OVERLAPPEDWINDOW,
-        WS_VISIBLE,
-    };
-    use docent_desktop_lib::capture::win32_bindings::{HWND, RECT};
-    use std::ptr;
-    use windows_core::w;
-
-    unsafe fn create_target_window(title: &str) -> (HWND, i32, i32) {
-        let title_wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
-        let hwnd = crate::expect_hwnd(
-            CreateWindowExW(
-                docent_desktop_lib::capture::win32_bindings::WS_EX_TOPMOST as u32,
-                w!("STATIC"),
-                windows_core::PCWSTR(title_wide.as_ptr()),
-                (WS_OVERLAPPEDWINDOW | WS_VISIBLE) as u32 | SS_NOTIFY_STYLE,
-                200,
-                200,
-                600,
-                400,
-                None,
-                None,
-                None,
-                Some(ptr::null()),
-            ),
-            "Failed to create target window",
-        );
-        let _ = SetForegroundWindow(hwnd);
-        thread::sleep(Duration::from_millis(100));
-        let mut rect = RECT::default();
-        GetWindowRect(hwnd, &mut rect).unwrap();
-        (
-            (hwnd),
-            (rect.left + rect.right) / 2,
-            (rect.top + rect.bottom) / 2,
-        )
-    }
-
-    unsafe fn set_focus(hwnd: HWND) {
-        windows_core::link!("user32.dll" "system" fn SetFocus(hwnd : HWND) -> HWND);
-        let _ = SetFocus(hwnd);
-    }
-
-    unsafe fn create_edit(parent: HWND, y: i32) -> HWND {
-        use docent_desktop_lib::capture::win32_bindings::{WS_BORDER, WS_CHILD};
-        crate::expect_hwnd(
-            CreateWindowExW(
-                0,
-                w!("EDIT"),
-                w!(""),
-                (WS_CHILD | WS_VISIBLE | WS_BORDER) as u32,
-                10,
-                y,
-                200,
-                30,
-                Some(parent),
-                None,
-                None,
-                Some(ptr::null()),
-            ),
-            "Failed to create edit control",
-        )
-    }
-
-    unsafe fn fire_selection(hwnd: HWND) {
-        use docent_desktop_lib::capture::win32_bindings::NotifyWinEvent;
-        use docent_desktop_lib::capture::win32_bindings::{
-            CHILDID_SELF, EVENT_OBJECT_SELECTION, OBJID_CLIENT,
-        };
-        NotifyWinEvent(
-            EVENT_OBJECT_SELECTION as u32,
-            hwnd,
-            OBJID_CLIENT,
-            CHILDID_SELF,
-        );
-    }
-
-    fn assert_took_foreground(hwnd: HWND) {
-        use docent_desktop_lib::capture::win32_bindings::{AttachThreadInput, GetCurrentThreadId};
-        use docent_desktop_lib::capture::win32_bindings::{
-            BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId,
-        };
-        unsafe {
-            let our_thread = GetCurrentThreadId();
-            let fg = GetForegroundWindow();
-            let fg_thread = GetWindowThreadProcessId(fg, None);
-            let attached = fg_thread != 0 && fg_thread != our_thread;
-            if attached {
-                let _ = AttachThreadInput(our_thread, fg_thread, true);
-            }
-            let _ = BringWindowToTop(hwnd);
-            let _ = SetForegroundWindow(hwnd);
-            if attached {
-                let _ = AttachThreadInput(our_thread, fg_thread, false);
-            }
-        }
-        let start = std::time::Instant::now();
-        while unsafe { GetForegroundWindow() } != hwnd {
-            assert!(
-                start.elapsed() < Duration::from_millis(2000),
-                "SETUP FAILURE"
-            );
-            thread::sleep(Duration::from_millis(50));
-        }
-    }
-
-    #[test]
-    #[serial]
-    fn a_selection_before_the_fix() {
-        const TITLE: &str = "Selection In Its Window";
-        let (tx, rx) = mpsc::channel::<ActionEvent>();
-        let mut capture = WindowsCapture::new();
-        capture.set_excluded_pid(None);
-        capture.start(tx).unwrap();
-        thread::sleep(Duration::from_millis(200));
-
-        let (hwnd, _cx, _cy) = unsafe { create_target_window(TITLE) };
-        assert_took_foreground(hwnd);
-        thread::sleep(Duration::from_millis(300));
-
-        let mut enigo = Enigo::new(&Settings::default()).unwrap();
-        enigo.key(enigo::Key::PageDown, Direction::Click).unwrap();
-        thread::sleep(Duration::from_millis(100));
-        unsafe { fire_selection(hwnd) };
-        thread::sleep(Duration::from_millis(500));
-
-        unsafe {
-            let _ = DestroyWindow(hwnd);
-        }
-        capture.stop().unwrap();
-        let events: Vec<_> = rx.try_iter().collect();
-
-        assert_select_names_window(&events, TITLE);
-    }
-
-    #[test]
-    #[serial]
-    fn b_tab_presses_before_the_fix() {
-        let (tx, rx) = mpsc::channel::<ActionEvent>();
-        let mut capture = WindowsCapture::new();
-        capture.set_excluded_pid(None);
-        capture.start(tx).expect("Failed to start capture");
-        thread::sleep(Duration::from_millis(200));
-
-        let (parent, _, _) = unsafe { create_target_window("Tab Focus Test") };
-        let first = unsafe { create_edit(parent, 10) };
-        let second = unsafe { create_edit(parent, 50) };
-        thread::sleep(Duration::from_millis(200));
-
-        let mut enigo = Enigo::new(&Settings::default()).unwrap();
-        let mut rect = RECT::default();
-        unsafe {
-            GetWindowRect(first, &mut rect).unwrap();
-        }
-        enigo
-            .move_mouse(
-                (rect.left + rect.right) / 2,
-                (rect.top + rect.bottom) / 2,
-                Coordinate::Abs,
-            )
-            .unwrap();
-        enigo.button(enigo::Button::Left, Direction::Click).unwrap();
-        thread::sleep(Duration::from_millis(300));
-
-        // Tab, and the focus moves to the next field right behind it, then
-        // back to the first behind a second Tab.
-        for target in [second, first] {
-            enigo.key(enigo::Key::Tab, Direction::Click).unwrap();
-            unsafe { set_focus(target) };
-            thread::sleep(Duration::from_millis(400));
-        }
-
-        unsafe {
-            let _ = DestroyWindow(first);
-            let _ = DestroyWindow(second);
-            let _ = DestroyWindow(parent);
-        }
-        capture.stop().unwrap();
-        let events: Vec<_> = rx.try_iter().collect();
-
-        assert_tab_keys_name_their_fields(&events);
     }
 }
