@@ -3785,7 +3785,12 @@ test.describe('A field that took a paste', () => {
     ]);
   });
 
-  test('regression_998_a_mark_ends_with_its_recording', async ({ testPage, serviceWorker }) => {
+  test('regression_998_a_mark_outlives_a_pause_and_a_step_commit', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    // https://github.com/Arsarneq/docent/issues/998
+    // A pause and a step commit both turn the recording off and on again.
     const recording = (on) =>
       serviceWorker.evaluate(async (value) => {
         await chrome.storage.local.set({ recording: value });
@@ -3800,9 +3805,8 @@ test.describe('A field that took a paste', () => {
     await clearPendingActions(serviceWorker);
     await testPage.keyboard.type('x');
     await blur(testPage);
-    // The next recording did not see the paste: the field holds no mark there
-    // (ECP-12 states the limit).
-    expect(await written(serviceWorker, testPage)).toEqual([['type', 'CLIPx', 'text']]);
+    expect(await testPage.inputValue('#text')).toBe('CLIPx');
+    expect(await written(serviceWorker, testPage)).toEqual([['key', 'x', 'text']]);
   });
 
   test('regression_998_a_paste_while_the_recording_is_off_marks_nothing', async ({

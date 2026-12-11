@@ -85,8 +85,8 @@
       if (!active) {
         editableTypedInto = null;
         forgetPendingKeys();
-        // A mark is the recording's: the next one sees none of its pastes.
-        fieldsTakenPasteOrDrop = new WeakSet();
+        // A mark stays: a pause and a step commit turn the recording off and
+        // on again, and the field holds the pasted text through both.
       }
       // A composition open when a recording ends or begins is no part of the
       // next one, and neither is a key the input method took.
@@ -1323,12 +1323,12 @@
   // The text a paste or a drop enters is its effect, not the person's action
   // (core CP-21), and a field's `type` holds its whole value. So a field or
   // editable content the browser reports a paste or a drop on is marked for
-  // the rest of the recording, whatever it holds later and wherever the focus
+  // as long as the page lives, whatever it holds later and wherever the focus
   // goes: it gets no `type`, and each key typed in it is its `key` (a
   // sensitive field's character keys its masked `type`). What it held before
   // is written ahead of the mark. A paste key is the paste's record; a paste
   // with no paste key down (the browser's own menu) is the `paste` action.
-  let fieldsTakenPasteOrDrop = new WeakSet();
+  const fieldsTakenPasteOrDrop = new WeakSet();
   // The paste keys that are down, by `code`: a paste while one is down is its.
   const pasteKeysDown = new Set();
 

@@ -599,7 +599,7 @@
         "regression_998_an_autofill_not_yet_written_is_written_ahead_of_a_paste_key",
         "regression_998_an_autofill_in_a_pasted_field_writes_no_type",
         "regression_998_a_paste_while_the_recording_is_off_marks_nothing",
-        "regression_998_a_mark_ends_with_its_recording",
+        "regression_998_a_mark_outlives_a_pause_and_a_step_commit",
         "regression_998_a_drop_of_text_into_a_field_writes_no_type",
         "regression_998_typing_after_a_drop_is_written_as_keys",
         "regression_998_an_autofill_not_yet_written_is_written_ahead_of_a_drop",
