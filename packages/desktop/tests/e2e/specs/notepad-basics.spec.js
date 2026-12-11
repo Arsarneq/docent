@@ -5,13 +5,12 @@
  *
  * The expected recording was written from the specs before the code was read
  * (capture-principles DCP-6, DCP-7, DCP-9, DCP-10, DCP-11, DCP-13, DCP-14,
- * DCP-17, DCP-20, DCP-21;
+ * DCP-17, DCP-20;
  * session-format, Modifiers among it;
  * sufficiency-lint SL-1). Where the specs fix a value the test asserts it;
  * where they bound it the test checks the bound; where they leave it to timing
- * or to Notepad (timestamps, element identity, the dialog's focus, whether a
- * switch back or a focus comes after the dialog closes) the test does not
- * assert it. What such an action holds when it comes is asserted.
+ * or to Notepad (timestamps, element identity, whether a switch back comes
+ * after the dialog closes) the test does not assert it. What such an action holds when it comes is asserted.
  *
  * Input is real: key presses with scan codes, Unicode injection for a `text`
  * step, and mouse clicks, all through the input driver. The panel is driven
@@ -72,40 +71,30 @@ test('typing in Notepad and closing it unsaved exports exactly those actions', a
   expectKey(a4, { key: 'a', code: 'KeyA', on: ['ctrl'], context: ctxA });
   expectKey(a5, { key: 'F4', code: 'F4', on: ['alt'], context: ctxA });
 
-  // B: the save-changes dialog, introduced by a switch (DCP-7, DCP-20, DCP-13), an
-  // optional focus on its first control, then the answer.
+  // B: the save-changes dialog, introduced by a switch (DCP-7, DCP-20, DCP-13),
+  // then the answer. The focus the dialog gives its first control writes
+  // nothing (DCP-13).
   const [a6] = actions.slice(5);
   expect(a6.type).toBe('context_switch');
   expect(a6.source).toBe('notepad.exe');
   const ctxB = a6.context_id;
   expect(ctxB).not.toBe(ctxA);
-  let next = 6;
-  if (actions[next]?.type === 'focus') {
-    expect(actions[next].context_id).toBe(ctxB);
-    next += 1;
-  }
-  expectKey(actions[next], { key: 'n', code: 'KeyN', on: ['alt'], context: ctxB });
-  const answer = next;
+  const answer = 6;
+  expectKey(actions[answer], { key: 'n', code: 'KeyN', on: ['alt'], context: ctxB });
 
-  // After the dialog closes the specs allow a switch back and a focus, nothing
-  // else, and no close: Notepad was open before the recording (DCP-7, DCP-13).
+  // After the dialog closes the specs allow a switch back, nothing else, and no close: Notepad was open before the recording (DCP-7, DCP-13).
   // A switch back is the activation the system gives Notepad's main window, a
   // context the recording introduced (DCP-7), and passed the target filter
   // (DCP-5): it names Notepad's process, by name or by its id
   // (session-format, context_switch), and carries the main window's title,
-  // which Notepad never leaves empty. A focus is in the context of its
-  // element's window (DCP-21), so in one of Notepad's two windows.
+  // which Notepad never leaves empty.
   for (const a of actions.slice(answer + 1)) {
-    expect(['context_switch', 'focus'], `after the answer: ${a.type}`).toContain(a.type);
-    if (a.type === 'context_switch') {
-      expect(a.context_id, 'the switch back enters the main window').toBe(ctxA);
-      expect(['notepad.exe', `pid:${notepad.pid}`], 'the switch back names Notepad').toContain(
-        a.source,
-      );
-      expect(typeof a.title === 'string' && a.title.length > 0, `title ${a.title}`).toBe(true);
-    } else {
-      expect([ctxA, ctxB], 'a focus after the answer').toContain(a.context_id);
-    }
+    expect(a.type, `after the answer: ${a.type}`).toBe('context_switch');
+    expect(a.context_id, 'the switch back enters the main window').toBe(ctxA);
+    expect(['notepad.exe', `pid:${notepad.pid}`], 'the switch back names Notepad').toContain(
+      a.source,
+    );
+    expect(typeof a.title === 'string' && a.title.length > 0, `title ${a.title}`).toBe(true);
   }
 
   // The schema and the sufficiency lint (SL-1). The start point is a stated
@@ -159,7 +148,7 @@ test('clicks, Unicode typing, a long repeat and the Format menu in Notepad expor
 
   // A: Notepad's main window, the session's first context (DCP-20): the first
   // click is in the window in front, so no switch comes before it. A click
-  // ends the typing before it and its focus is redundant (DCP-7); a Unicode
+  // ends the typing before it (DCP-7); a Unicode
   // injected key is a typing key (DCP-9), so the text is one `type`; the text
   // typed over a selection is the field's whole value (session-format, type),
   // every repeated key kept.
@@ -193,9 +182,7 @@ test('clicks, Unicode typing, a long repeat and the Format menu in Notepad expor
   const clicks = rest.filter((a) => a.type === 'click');
   expect(clicks).toHaveLength(4);
   for (const a of rest) {
-    expect(['click', 'context_open', 'context_switch', 'focus'], `menu part: ${a.type}`).toContain(
-      a.type,
-    );
+    expect(['click', 'context_open', 'context_switch'], `menu part: ${a.type}`).toContain(a.type);
     if (a.type === 'context_open' || a.type === 'context_switch') {
       expect(['notepad.exe', `pid:${notepad.pid}`], `${a.type} names Notepad`).toContain(a.source);
     }

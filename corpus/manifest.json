@@ -15,7 +15,7 @@
       "page": "form.html",
       "script": "script.js",
       "knownDiffIssues": [],
-      "notes": "type then blur by clicking a neutral button (never Tab — correlation race); name + placeholder coverage"
+      "notes": "type then blur by clicking a neutral button; name + placeholder coverage"
     },
     {
       "id": "ext-select",

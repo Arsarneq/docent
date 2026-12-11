@@ -21,6 +21,7 @@ use super::language::preferred_languages;
 use super::physical_key::physical_key_code;
 use super::scroll::{RawScrollEvent, ScrollAccumulator};
 use super::timing_lines::{Look, Step, Subject, Timing, Timings};
+use super::value_listener::{Carried, CarriedValue};
 use super::waiting_accents::{NamedPresses, WaitingAccents};
 use super::{
     ActionEvent, ActionPayload, CaptureError, CaptureMode, ElementDescription, FieldIdentity,
@@ -69,7 +70,6 @@ pub enum RawEventType {
     Drop {
         source_coords: Option<(i32, i32)>,
     },
-    Focus,
     ValueChange,
     Selection,
     Keyboard,
@@ -129,9 +129,7 @@ pub struct RawEvent {
     ///
     /// On Windows: `[id_object, id_child, 0, 0]` from `SetWinEventHook`
     /// callbacks, which workers use to determine which sub-element triggered
-    /// the event, a focus event carrying its number among the focus events
-    /// dispatched in the third slot (see
-    /// [`AccessibilityBackend::focus_events_dispatched`]); `[axis, 0, 0, 0]` from the mouse hook's wheel path, where
+    /// the event; `[axis, 0, 0, 0]` from the mouse hook's wheel path, where
     /// 1 = horizontal (read by the scroll arm); `[scan_code, focused_control,
     /// part_focus, layout_char]` from the keyboard hook, all read by the
     /// keyboard arm: `scan_code` is the hook's scan code, for a `VK_PACKET`
@@ -521,9 +519,11 @@ pub struct PendingBuffers {
     pub key_behind_dead_keys: Option<ActionEvent>,
     /// How many of `pending_keys`, from the first, are written as keys after
     /// the pending `type`: their value change came, and its value was read after a later key of the
-    /// window had been dispatched, so it was not taken (docent#761). The
-    /// pending `type` keeps the last value read in time, and these keys are
-    /// written after it, as keys, unless a value read in time supersedes
+    /// window had been dispatched, so it was not taken (docent#761), or it
+    /// was no `type` while a `type` was pending
+    /// ([`keep_keys_of_dropped_value_change`]). The
+    /// pending `type` keeps the last value taken, and these keys are
+    /// written after it, as keys, unless a value taken later supersedes
     /// them.
     pub keys_after_type: usize,
     /// The pool's record of what each key-down was named
@@ -829,17 +829,13 @@ type SpawnWorkerFn = Box<
 /// The value of the pool's typing-worker slot while no worker holds the role.
 const NO_TYPING_WORKER: usize = usize::MAX;
 
-/// The value of the pool's focus-worker slot while no worker holds the role.
-const NO_FOCUS_WORKER: usize = usize::MAX;
-
 /// Platform-agnostic worker pool for dispatching raw events to accessibility
 /// worker threads.
 ///
 /// The pool manages a fixed set of workers, assigns monotonic sequence numbers
 /// to events, and routes events using shortest-queue dispatch with one typing
-/// worker for keyboard and value-change events, one focus worker for focus
-/// events, sticky routing for selection events, and paired routing for drag
-/// events and double-clicks.
+/// worker for keyboard and value-change events, sticky routing for selection
+/// events, and paired routing for drag events and double-clicks.
 ///
 /// When a worker panics, the pool detects the failure on the next dispatch
 /// attempt, immediately respawns a replacement worker at the same index, and
@@ -872,16 +868,9 @@ pub struct WorkerPool {
     /// in can still be settling, and the next press ends it.
     scroll_dispatched: bool,
     /// The workers that did not answer the most recent flush barrier, one bit
-    /// per index. The typing and focus roles are not given to one of them while another
+    /// per index. The typing role is not given to one of them while another
     /// worker is available; a respawn clears its index's bit.
     missed_last_barrier: AtomicU64,
-    /// The focus worker: the one worker every focus event reaches, whatever
-    /// window the event named, so it compares each focus with the last focus
-    /// it wrote (docent#735). Chosen like the typing worker, at
-    /// the first focus event, kept across a respawn of its index, and given up
-    /// the same way when a flush barrier finds it unresponsive.
-    /// `NO_FOCUS_WORKER` while none is chosen.
-    focus_worker: AtomicUsize,
     /// Sticky routing: maps `window_handle` → `worker_index` for selection
     /// events, so each window's selections reach one worker, in order.
     window_affinity: HashMap<i64, usize>,
@@ -961,7 +950,6 @@ impl WorkerPool {
             typing_worker_chosen_before: false,
             scroll_dispatched: false,
             missed_last_barrier: AtomicU64::new(0),
-            focus_worker: AtomicUsize::new(NO_FOCUS_WORKER),
             window_affinity: HashMap::new(),
             last_drag_worker: None,
             last_click_worker: None,
@@ -997,8 +985,6 @@ impl WorkerPool {
     /// Routing rules:
     /// - `Keyboard`, `ValueChange`, `Scroll` → the typing worker (one worker
     ///   for all of them, whatever the window).
-    /// - `Focus` → the focus worker (one worker for all of them, whatever the
-    ///   window).
     /// - `Selection` made by a key → the typing worker; any other →
     ///   sticky routing (same `window_handle` → same worker).
     /// - `DragStart`   → shortest-queue worker (index stored for the paired `Drop`).
@@ -1010,8 +996,8 @@ impl WorkerPool {
     /// If the selected worker has disconnected (panicked), it is marked dead
     /// and removed from future dispatch rotation. The event is retried on the
     /// next available worker. Sticky affinity entries pointing to the dead
-    /// worker are cleared so subsequent events are re-routed; the typing and
-    /// focus workers stay the respawned index.
+    /// worker are cleared so subsequent events are re-routed; the typing
+    /// worker stays the respawned index.
     pub fn dispatch(&mut self, event: RawEvent) {
         if ends_typing(&event) {
             self.tell_typing_worker(WorkerMessage::EndTyping);
@@ -1117,21 +1103,6 @@ impl WorkerPool {
             // there ([`WorkerMessage::EndScroll`]) after every wheel event
             // dispatched before the press.
             RawEventType::Scroll => self.typing_worker_index(),
-            // Focus: every focus event goes to one worker. A worker describes
-            // the element focused when it gets to the event, which need not
-            // be in the window the event named, and compares it with its last
-            // focus; routed by window, two events of one focus change could
-            // each be compared with a different last focus and both be
-            // written (docent#735).
-            RawEventType::Focus => {
-                let current = self.focus_worker.load(Ordering::SeqCst);
-                if current != NO_FOCUS_WORKER {
-                    return current;
-                }
-                let idx = self.responsive_shortest_queue_worker();
-                self.focus_worker.store(idx, Ordering::SeqCst);
-                idx
-            }
             // Sticky routing: consecutive selections in the same window go to
             // the same worker, which processes them in order.
             // A selection a key made goes where the key and its value change
@@ -1334,9 +1305,8 @@ impl WorkerPool {
                 .send(WorkerMessage::AccentsNotKnown);
         }
 
-        // The typing and focus workers keep their index: the replacement is
-        // installed at that index, so keyboard and value-change events stay
-        // together, and so do focus events. The
+        // The typing worker keeps its index: the replacement is installed at
+        // that index, so keyboard and value-change events stay together. The
         // replacement has missed no barrier.
         if index < 64 {
             self.missed_last_barrier
@@ -1533,12 +1503,6 @@ impl WorkerPool {
         if rescue.contains(&typing) {
             self.typing_worker.store(NO_TYPING_WORKER, Ordering::SeqCst);
         }
-        // The focus worker likewise, so focus events after this commit do not
-        // wait behind a wedged accessibility call.
-        let focus = self.focus_worker.load(Ordering::SeqCst);
-        if rescue.contains(&focus) {
-            self.focus_worker.store(NO_FOCUS_WORKER, Ordering::SeqCst);
-        }
 
         let mut rescued: Vec<usize> = rescue.into_iter().collect();
         rescued.sort_unstable();
@@ -1597,14 +1561,6 @@ pub trait AccessibilityBackend: Send + 'static {
     /// Query the currently focused element.
     fn focused_element(&self) -> Option<ElementDescription>;
 
-    /// Query the currently focused element together with the top-level window
-    /// it is in, both read in one description; the window is `0` when the
-    /// description resolved none. A focus action is recorded under the
-    /// context of that window (DCP-21).
-    fn focused_element_in_window(&self) -> Option<(ElementDescription, i64)> {
-        self.focused_element().map(|element| (element, 0))
-    }
-
     /// The current focus epoch: the Input_Thread's count of focus changes,
     /// in the two halves [`RawEvent::focus_epoch`] describes (not one plain
     /// number: compare for equality, or with `person_moved_focus_between`).
@@ -1615,26 +1571,6 @@ pub trait AccessibilityBackend: Send + 'static {
         0
     }
 
-    /// The number of the latest focus event the Input_Thread dispatched,
-    /// counted from 1; each focus event carries its own number
-    /// ([`RawEvent::callback_params`]). While the two are equal, no later
-    /// focus event has been dispatched, so no later event records the focus.
-    /// A platform that does not number its focus events returns `0` always.
-    fn focus_events_dispatched(&self) -> u64 {
-        0
-    }
-
-    /// Whether the context of the top-level window `window` was introduced
-    /// by an event the Input_Thread dispatched before the event numbered
-    /// `sequence_id`: a `context_switch` or `context_open` into it, or the
-    /// session's first action, where that is no focus, in it (DCP-20). A
-    /// worker that records an action in a window other than the one its event
-    /// named asks this, as the Input_Thread introduced only that one. A
-    /// platform that does not keep the record returns `true` always.
-    fn context_introduced_before(&self, _window: i64, _sequence_id: u64) -> bool {
-        true
-    }
-
     /// The number of the latest key press the Input_Thread dispatched in
     /// `window`; each keystroke carries its own number
     /// ([`RawEvent::callback_params`], see [`KeyNumbers`]). While the two are
@@ -1642,6 +1578,31 @@ pub trait AccessibilityBackend: Send + 'static {
     /// that numbers no keys returns `0` always, and its keystrokes carry `0`.
     fn keys_dispatched(&self, _window: i64) -> u64 {
         0
+    }
+
+    /// Watch the field a key was just recorded on for the value its own
+    /// value-change event carries (desktop capture DCP-18), in place of the
+    /// field watched before: the control with window handle `control`, or,
+    /// where `control` is `0`, the element the last
+    /// [`focused_element_marked`](Self::focused_element_marked) marked.
+    /// `window` is the key's window, whose keys stamp each event. Returns at
+    /// once with the watch's number; `0` where nothing is watched. A platform
+    /// with no such event watches nothing.
+    fn watch_value(&self, _control: i64, _window: i64) -> u64 {
+        0
+    }
+
+    /// Watch no field: the typing ended. Returns at once.
+    fn end_value_watch(&self) {}
+
+    /// What watch `watch`, while it is the current watch, gives the key
+    /// numbered `number`: a password answer, where an event of the watch
+    /// answered a password field; otherwise the value of the newest event
+    /// received while `number` was the latest key of the field's window. An
+    /// event given is not given again, nor an event of a lower key; an event
+    /// of the same key received after it is given at the next ask.
+    fn carried_value(&self, _watch: u64, _number: u64) -> Option<CarriedValue> {
+        None
     }
 
     /// Whether `window_handle`'s top-level window is the foreground window
@@ -2773,6 +2734,11 @@ pub fn worker_loop_with_timings<B: AccessibilityBackend>(
             Ok(WorkerMessage::EndTyping) => {
                 // In-memory buffer mutation only — no backend calls inside.
                 lock_buffers(&pending).end_typing(current_timestamp_ms(), &action_sender);
+                // The field typed into is watched no longer (DCP-18); the
+                // backend returns at once.
+                if state.watched.take().is_some() {
+                    backend.end_value_watch();
+                }
             }
             Ok(WorkerMessage::WriteHeldKey) => {
                 // In-memory buffer mutation only — no backend calls inside.
@@ -2912,7 +2878,7 @@ pub fn worker_loop_with_timings<B: AccessibilityBackend>(
 /// Mutable per-worker **dedup/correlation** state passed to `process_raw_event`.
 ///
 /// This holds only "forward-looking" state — used to decide whether to emit
-/// *future* events (focus/value/select dedup, drag pairing). It is deliberately
+/// *future* events (value/select dedup, drag pairing). It is deliberately
 /// **not** shared: once capture stops there are no future events to judge, so
 /// losing this state on a worker detach has no consequence.
 ///
@@ -2920,11 +2886,6 @@ pub fn worker_loop_with_timings<B: AccessibilityBackend>(
 /// separately in [`PendingBuffers`] behind a shared lock, so they survive a
 /// detach — see that type's docs.
 struct WorkerState {
-    /// The focus last written: its context and its element's selector.
-    last_focus: Option<(Option<i64>, String)>,
-    /// The windows a focus took a `context_switch` into, written by this
-    /// worker before it because no event introduced them (docent#817).
-    introduced_by_focus: std::collections::HashSet<i64>,
     /// The value of the field typed into last, as last taken for its `type`.
     last_value: Option<LastValue>,
     /// The field a paste key (see [`is_paste_key`]) was pressed in, until a
@@ -2948,6 +2909,8 @@ struct WorkerState {
     marked_identity: FieldIdentity,
     /// The element the last keystroke was recorded on, per window.
     last_key: Option<LastKey>,
+    /// The field watched for the value its event carries.
+    watched: Option<Watched>,
     /// What is known of the controls keys were pressed in, by window handle
     /// (see [`KnownControl`]).
     controls: HashMap<i64, KnownControl>,
@@ -2974,8 +2937,6 @@ impl WorkerState {
         Self {
             accents: WaitingAccents::new(),
             named_presses,
-            last_focus: None,
-            introduced_by_focus: Default::default(),
             last_value: None,
             pasted_into: None,
             last_drag_element: None,
@@ -2984,6 +2945,7 @@ impl WorkerState {
             mark_seq: 0,
             marked_identity: FieldIdentity::default(),
             last_key: None,
+            watched: None,
             controls: HashMap::new(),
             last_select: None,
             select_shown_in: None,
@@ -3034,6 +2996,28 @@ struct LastKey {
     /// The key can enter text ([`is_printable_key`]): its value change is
     /// typing, whatever else the key did.
     enters_text: bool,
+    /// The watch of the field the key was recorded on (see [`Watched`]); `0`
+    /// where that field is not watched.
+    watch: u64,
+    /// A value read in time was taken for this key: a value an event carried
+    /// for it is not taken after that.
+    value_read: bool,
+}
+
+/// The field being typed into, watched for the value its own value-change
+/// event carries (desktop capture DCP-18): only a field a recorded key went
+/// to, described at its latest key as no password field.
+struct Watched {
+    watch: u64,
+    context_id: Option<i64>,
+    /// The field's control, `0` where it was described by focus.
+    control: i64,
+    /// The field as its latest key described it: a carried value is its
+    /// `type`.
+    element: ElementDescription,
+    /// When the worker settled that description, in ms (the clock of
+    /// [`current_timestamp_ms`]).
+    described_at: u64,
 }
 
 /// A control keys were pressed in: a window handle that held the keyboard
@@ -3074,13 +3058,6 @@ fn key_control(raw: &RawEvent) -> i64 {
     } else {
         0
     }
-}
-
-/// The number the Input_Thread gave this focus event among the focus events
-/// it dispatched (`callback_params[2]`, see
-/// [`AccessibilityBackend::focus_events_dispatched`]); `0` when not numbered.
-fn focus_event_number(raw: &RawEvent) -> u64 {
-    raw.callback_params[2] as u64
 }
 
 /// The number of the latest focus change that named a part of this key's
@@ -3345,8 +3322,7 @@ impl ContextIntroductions {
     /// - A lone Shift, Ctrl or Alt press, which the worker drops (DCP-13),
     ///   and an event with no window, count for nothing.
     /// - Any other event is an action. The session's first, where it comes
-    ///   before any switch or open and is no focus (the worker can record a
-    ///   focus in another window), is in the session's first context, which
+    ///   before any switch or open, is in the session's first context, which
     ///   needs no introduction; one in a window not introduced yet takes
     ///   the switch, and the window is introduced from then on.
     ///
@@ -3369,15 +3345,6 @@ impl ContextIntroductions {
         self.introduced.contains(&root)
     }
 
-    /// The number the Input_Thread notes for `root` ([`ContextsIntroducedAt`])
-    /// once it has dispatched the event numbered `event`, and ahead of it the
-    /// switch numbered `switch` where [`switch_before`](Self::switch_before)
-    /// dispatched one: the switch's where there was one, the event's
-    /// otherwise; none where `root` is not introduced.
-    pub fn introduced_by(&self, root: i64, switch: Option<u64>, event: u64) -> Option<u64> {
-        self.is_introduced(root).then(|| switch.unwrap_or(event))
-    }
-
     fn introduces(&mut self, event: &RawEvent, root: i64) -> bool {
         if root == 0 {
             return false;
@@ -3389,10 +3356,6 @@ impl ContextIntroductions {
             }
             RawEventType::WindowDestroy | RawEventType::MouseDown | RawEventType::MouseUp => false,
             RawEventType::Keyboard if is_modifier_only_key(&key_name(event)) => false,
-            // A focus is no session's first context: the worker records it in
-            // the window its element is in, which need not be this one
-            // (DCP-21), so this window takes a switch before it (docent#822).
-            RawEventType::Focus => self.introduced.insert(root),
             _ => {
                 let first = self.introduced.is_empty();
                 self.introduced.insert(root) && !first
@@ -3401,72 +3364,23 @@ impl ContextIntroductions {
     }
 }
 
-/// The number of the event that introduced each context of a capture session,
-/// by top-level window handle: the `context_switch` or `context_open` into it,
-/// or its first action where that introduced it ([`ContextIntroductions`]).
-/// Noted by the Input_Thread as it dispatches, and read by a worker that
-/// records an action in a window other than the one its event named
-/// (docent#817), so it is shared, behind a lock held only for the map's own
-/// work.
-#[derive(Debug, Default)]
-pub struct ContextsIntroducedAt {
-    at: Mutex<std::collections::BTreeMap<i64, u64>>,
-}
-
-impl ContextsIntroducedAt {
-    /// None introduced, as a `static` can hold it.
-    pub const fn new() -> Self {
-        Self {
-            at: Mutex::new(std::collections::BTreeMap::new()),
-        }
-    }
-
-    /// Note that the event numbered `sequence_id` introduced `root`; a window
-    /// noted already keeps its number.
-    pub fn note(&self, root: i64, sequence_id: u64) {
-        let mut at = self.at.lock().unwrap_or_else(|e| e.into_inner());
-        at.entry(root).or_insert(sequence_id);
-    }
-
-    /// Whether an event dispatched before the event numbered `sequence_id`
-    /// introduced `root`.
-    pub fn introduced_before(&self, root: i64, sequence_id: u64) -> bool {
-        let at = self.at.lock().unwrap_or_else(|e| e.into_inner());
-        at.get(&root).is_some_and(|noted| *noted < sequence_id)
-    }
-
-    /// Forget every context, for a new capture session.
-    pub fn clear(&self) {
-        self.at.lock().unwrap_or_else(|e| e.into_inner()).clear();
-    }
-}
-
 /// The Input_Thread's dispatch of `event`, whose window's top-level window is
 /// `root`, while `foreground_root` is in front: where
 /// [`ContextIntroductions::switch_before`] says the window needs one, the
 /// switch `switch_into` makes for it is sent ahead of the event; then the
-/// event. `send` sends one event and answers the number it gave it. Where
-/// this dispatch introduced `root`, `introduced_at` notes the number of the
-/// switch, or of the event where it took none (docent#817).
+/// event.
 pub fn dispatch_introducing(
     contexts: &mut ContextIntroductions,
-    introduced_at: &ContextsIntroducedAt,
     event: RawEvent,
     root: i64,
     foreground_root: i64,
     switch_into: impl FnOnce(&RawEvent) -> RawEvent,
-    mut send: impl FnMut(RawEvent) -> u64,
+    mut send: impl FnMut(RawEvent),
 ) {
-    let known = contexts.is_introduced(root);
-    let switch = contexts
-        .switch_before(&event, root, foreground_root)
-        .then(|| send(switch_into(&event)));
-    let sequence_id = send(event);
-    if !known {
-        if let Some(by) = contexts.introduced_by(root, switch, sequence_id) {
-            introduced_at.note(root, by);
-        }
+    if contexts.switch_before(&event, root, foreground_root) {
+        send(switch_into(&event));
     }
+    send(event);
 }
 
 /// The window handle of the control a value change is about, when the control
@@ -3899,17 +3813,6 @@ fn process_raw_event<B: AccessibilityBackend>(
                 &state.named_presses,
             );
         }
-        RawEventType::Focus => {
-            handle_focus(
-                raw,
-                backend,
-                action_sender,
-                context_id,
-                &mut state.last_focus,
-                &mut state.introduced_by_focus,
-                window_rect.clone(),
-            );
-        }
         RawEventType::ValueChange => {
             let described = handle_value_change(
                 raw,
@@ -4271,111 +4174,6 @@ fn handle_click<B: AccessibilityBackend>(
 }
 
 // ---------------------------------------------------------------------------
-// Focus handling
-// ---------------------------------------------------------------------------
-
-fn handle_focus<B: AccessibilityBackend>(
-    raw: &RawEvent,
-    backend: &B,
-    action_sender: &mpsc::Sender<ActionEvent>,
-    context_id: Option<i64>,
-    last_focus: &mut Option<(Option<i64>, String)>,
-    introduced_by_focus: &mut std::collections::HashSet<i64>,
-    window_rect: Option<WindowRect>,
-) {
-    let (mut element, element_window) = match backend.focused_element_in_window() {
-        Some(found) => found,
-        None => return, // Can't resolve focused element — skip.
-    };
-    // A focus event dispatched after this one means the element described
-    // now need not be the one this event named, and the later event records
-    // the focus at its own place in the recording (docent#735). Read after
-    // the description, so an event dispatched during it counts. Only focus
-    // events actually dispatched count: a focus change the Input_Thread
-    // filters out sends no event that would record the focus instead.
-    let number = focus_event_number(raw);
-    if number != 0 && backend.focus_events_dispatched() != number {
-        return;
-    }
-    stamp_described_after(&mut element, raw.timestamp);
-    // The scope filters (DCP-5) judged the process of the window the focus
-    // event named. An element in another window of another process, or of a
-    // process that can no longer be read, was judged by no filter: the focus
-    // moved on to it while the event waited, and that process's own focus
-    // events may be the ones the filters drop. Nothing is written for it.
-    let elsewhere = element_window != 0 && Some(element_window) != context_id;
-    if elsewhere && backend.process_id_of(element_window) != raw.process_id {
-        return;
-    }
-    // The element is the one focused when it is described, which need not be
-    // in the window the focus event named: a dialog that closed as the focus
-    // went back to its owner, for one (docent#709). The focus is recorded in
-    // the context of the element's own window (DCP-21), the event's where the
-    // description resolved no window.
-    let (context_id, window_rect) = if elsewhere {
-        (Some(element_window), backend.window_rect(element_window))
-    } else {
-        (context_id, window_rect)
-    };
-
-    // Focus deduplication: skip the element of the last focus written, its
-    // selector within its window.
-    let key = (context_id, element.selector.clone());
-    if last_focus.as_ref() == Some(&key) {
-        return;
-    }
-
-    // The Input_Thread introduced the window the event named, not the
-    // element's (DCP-20). Where no event before this one introduced the
-    // element's window, the focus is the first action in its context, and a
-    // `context_switch` into it is written first, at the focus's own place in
-    // the recording (docent#817). It is named by the event's process, the
-    // one the scope filters judged, and titled as the window reads now. The
-    // window's process is read again after its title, and nothing about the
-    // window is read after that: a window that changed process since the
-    // check above (it closed, and its handle went to another process's
-    // window) is one no filter judged, and nothing is written.
-    let switch = if elsewhere
-        && !introduced_by_focus.contains(&element_window)
-        && !backend.context_introduced_before(element_window, raw.sequence_id)
-    {
-        let title = backend.window_title(element_window);
-        if backend.process_id_of(element_window) != raw.process_id {
-            return;
-        }
-        let source = backend
-            .process_name_of(raw.process_id)
-            .unwrap_or_else(|| format!("pid:{}", raw.process_id));
-        Some((source, title))
-    } else {
-        None
-    };
-    *last_focus = Some(key);
-    if let Some((source, title)) = switch {
-        introduced_by_focus.insert(element_window);
-        send_context_switch(
-            raw,
-            source,
-            title,
-            action_sender,
-            context_id,
-            window_rect.clone(),
-        );
-    }
-
-    let _ = action_sender.send(ActionEvent {
-        timestamp: raw.timestamp,
-        context_id,
-        capture_mode: CaptureMode::Accessibility,
-        frame_src: None,
-        window_rect,
-        preferred_languages: preferred_languages(),
-        sequence_id: Some(raw.sequence_id),
-        payload: ActionPayload::Focus { element },
-    });
-}
-
-// ---------------------------------------------------------------------------
 // Value-change handling (type coalescing)
 // ---------------------------------------------------------------------------
 
@@ -4420,9 +4218,27 @@ fn handle_value_change<B: AccessibilityBackend>(
         else {
             return false;
         };
-        let is_password = element.element_type.as_deref() == Some("password");
+        // A carried value is taken only where the control's description at
+        // the latest key and the event's own answer both read no password
+        // field; an event that answers a password field makes the value change
+        // a password field's (DCP-11).
+        let mut is_password = element.element_type.as_deref() == Some("password");
+        let carried = if is_password {
+            FromEvent::Nothing
+        } else {
+            carried_for(last_key, backend)
+        };
+        if matches!(carried, FromEvent::Password) {
+            as_password_field(&mut element);
+            is_password = true;
+        }
         let value = if is_password {
             PASSWORD_MASK.to_string()
+        } else if let FromEvent::Value(value) = carried {
+            // The value as of the change, in place of a read (DCP-18). Like a
+            // value read, it is the field's value, never its text.
+            element.value = Some(value.clone());
+            value
         } else {
             let started = state.timing.mark();
             let read = backend.control_value(key_control);
@@ -4436,12 +4252,15 @@ fn handle_value_change<B: AccessibilityBackend>(
                     // The value read is the field's value, never its text: the
                     // element keeps the text it was described with.
                     element.value = Some(value.clone());
+                    if let Some(k) = state.last_key.as_mut() {
+                        k.value_read = true;
+                    }
                     value
                 }
                 None => {
                     // The control is gone or gives no value: no `type`.
                     in_buffers(&mut state.timing, || {
-                        keep_keys_of_dropped_value_change(pending, action_sender)
+                        keep_keys_of_dropped_value_change(pending)
                     });
                     return false;
                 }
@@ -4459,6 +4278,7 @@ fn handle_value_change<B: AccessibilityBackend>(
             element,
             value,
             is_password,
+            None,
         );
         state.timing.took(Step::Buffers, started);
         return recorded;
@@ -4468,9 +4288,56 @@ fn handle_value_change<B: AccessibilityBackend>(
     // element to be the `type` of.
     if last_key.is_some_and(|k| k.mark.is_none()) {
         in_buffers(&mut state.timing, || {
-            keep_keys_of_dropped_value_change(pending, action_sender)
+            keep_keys_of_dropped_value_change(pending)
         });
         return false;
+    }
+    // A value the field's own event carried is the `type` of the field the
+    // keys were recorded on, also where the focus or the window has left it
+    // since (DCP-16, DCP-18): no description of the focused element is needed.
+    // It is taken only where the field's description at the latest key and
+    // the event's own answer both read no password field; an event that
+    // answers a password field makes the value change a password field's
+    // (DCP-11).
+    let carried_field = last_key.and_then(|k| {
+        state
+            .watched
+            .as_ref()
+            .filter(|w| w.watch == k.watch && w.context_id == k.context_id)
+            .map(|w| (w.element.clone(), Some(w.described_at)))
+    });
+    if let Some((mut element, described_at)) =
+        carried_field.filter(|(e, _)| e.element_type.as_deref() != Some("password"))
+    {
+        let taken = match carried_for(last_key, backend) {
+            FromEvent::Value(value) => {
+                element.value = Some(value.clone());
+                Some((value, false))
+            }
+            FromEvent::Password => {
+                as_password_field(&mut element);
+                Some((PASSWORD_MASK.to_string(), true))
+            }
+            FromEvent::Nothing => None,
+        };
+        if let Some((value, is_password)) = taken {
+            let started = state.timing.mark();
+            let recorded = record_type_value(
+                raw,
+                action_sender,
+                context_id,
+                pending,
+                &mut state.last_value,
+                &mut state.pasted_into,
+                window_rect,
+                element,
+                value,
+                is_password,
+                described_at,
+            );
+            state.timing.took(Step::Buffers, started);
+            return recorded;
+        }
     }
     // Identity first, where the key's element is still the marked one: a
     // description can change while the element stays (a window title in the
@@ -4486,7 +4353,7 @@ fn handle_value_change<B: AccessibilityBackend>(
     };
     if same_as_key == Some(false) {
         in_buffers(&mut state.timing, || {
-            keep_keys_of_dropped_value_change(pending, action_sender)
+            keep_keys_of_dropped_value_change(pending)
         });
         return false;
     }
@@ -4510,7 +4377,7 @@ fn handle_value_change<B: AccessibilityBackend>(
             k.mark = None;
         }
         in_buffers(&mut state.timing, || {
-            keep_keys_of_dropped_value_change(pending, action_sender)
+            keep_keys_of_dropped_value_change(pending)
         });
         return false;
     };
@@ -4523,7 +4390,7 @@ fn handle_value_change<B: AccessibilityBackend>(
             k.mark = None;
         }
         in_buffers(&mut state.timing, || {
-            keep_keys_of_dropped_value_change(pending, action_sender)
+            keep_keys_of_dropped_value_change(pending)
         });
         return false;
     }
@@ -4574,11 +4441,20 @@ fn handle_value_change<B: AccessibilityBackend>(
                 in_buffers(&mut state.timing, || keep_keys_after_late_read(pending));
                 return false;
             }
-            Some(value) => value,
+            Some(value) => {
+                if let Some(k) = state
+                    .last_key
+                    .as_mut()
+                    .filter(|k| k.context_id == context_id)
+                {
+                    k.value_read = true;
+                }
+                value
+            }
             None => {
                 // The element has no value: no `type`.
                 in_buffers(&mut state.timing, || {
-                    keep_keys_of_dropped_value_change(pending, action_sender)
+                    keep_keys_of_dropped_value_change(pending)
                 });
                 return false;
             }
@@ -4596,6 +4472,7 @@ fn handle_value_change<B: AccessibilityBackend>(
         element,
         value,
         is_password,
+        None,
     );
     state.timing.took(Step::Buffers, started);
     recorded
@@ -4615,18 +4492,23 @@ fn record_type_value(
     mut element: ElementDescription,
     value: String,
     is_password: bool,
+    described_at: Option<u64>,
 ) -> bool {
     // A control that takes no typed text has no `type`: a value change
     // attributed to it is the effect of pressing it (the field a button
     // clears), and the key that pressed it stays the record.
     if takes_no_typed_text(&element) {
-        keep_keys_of_dropped_value_change(pending, action_sender);
+        keep_keys_of_dropped_value_change(pending);
         return false;
     }
 
     // The first value-change describes the element; that element (and the
-    // matching timestamp) is what the coalesced type action exports.
-    stamp_described_after(&mut element, raw.timestamp);
+    // matching timestamp) is what the coalesced type action exports. An
+    // element described before now (`described_at`) states when it was.
+    match described_at {
+        Some(at) => element.described_after_ms = Some(at.saturating_sub(raw.timestamp)),
+        None => stamp_described_after(&mut element, raw.timestamp),
+    }
 
     // In-memory buffer mutation only — short lock, no backend calls inside.
     let mut buffers = lock_buffers(pending);
@@ -4707,6 +4589,105 @@ fn read_in_time<B: AccessibilityBackend>(last_key: Option<&LastKey>, backend: &B
     }
 }
 
+/// What the field's own value-change events give the value change of the
+/// last key (desktop capture DCP-11, DCP-18).
+enum FromEvent {
+    /// The value the event carried, which is the field's `type`: the event,
+    /// the newest of those received while the last key was the latest key of
+    /// its window, came through the watch of the field that key was recorded
+    /// on, with a password answer that read no password field, and no value
+    /// read in time was taken for that key.
+    /// The program had then received no later key, so the value holds nothing
+    /// a later key did.
+    Value(String),
+    /// An event of that watch answered that the field is a password field:
+    /// the value change is a password field's.
+    Password,
+    /// Nothing to take: the field is read as without the event.
+    Nothing,
+}
+
+fn carried_for<B: AccessibilityBackend>(last_key: Option<&LastKey>, backend: &B) -> FromEvent {
+    let Some(key) = last_key.filter(|k| k.watch != 0) else {
+        return FromEvent::Nothing;
+    };
+    match backend.carried_value(key.watch, key.number) {
+        Some(CarriedValue {
+            carried: Carried::Password,
+            ..
+        }) => FromEvent::Password,
+        Some(CarriedValue {
+            stamp,
+            carried: Carried::Value(value),
+            ..
+        }) if key.number != 0 && stamp == key.number && !key.value_read => FromEvent::Value(value),
+        _ => FromEvent::Nothing,
+    }
+}
+
+/// Make `element` a password field's, as an event that answered a password
+/// field shows it to be: no text and no value are kept (DCP-11).
+fn as_password_field(element: &mut ElementDescription) {
+    element.element_type = Some("password".to_string());
+    element.text = None;
+    element.value = None;
+}
+
+/// What [`watch_of_key`] knows of a key.
+struct WatchedKey<'a> {
+    context_id: Option<i64>,
+    control: i64,
+    element: &'a ElementDescription,
+    /// The key's element is the one the backend marked last.
+    marked_now: bool,
+    window: i64,
+    /// The key types or pastes into a field that is no password field.
+    types_into_field: bool,
+    /// When the worker settled the key's element (see [`Watched`]).
+    described_at: u64,
+}
+
+/// The watch of the field `key` was recorded on. A key that types or pastes
+/// into the field watched already keeps its watch, and its description
+/// becomes the field's; one that types into another field the backend can
+/// name (its control, or the element it marked last) has that field watched
+/// now in place of the last. Any other key (one described as a password
+/// field, one that types no text, one whose field the backend cannot name)
+/// ends the watch and takes none: `0`.
+fn watch_of_key<B: AccessibilityBackend>(
+    watched: &mut Option<Watched>,
+    backend: &B,
+    key: WatchedKey<'_>,
+) -> u64 {
+    if key.types_into_field {
+        if let Some(w) = watched.as_mut() {
+            if w.context_id == key.context_id
+                && w.control == key.control
+                && same_field(&w.element, key.element)
+            {
+                w.element = key.element.clone();
+                w.described_at = key.described_at;
+                return w.watch;
+            }
+        }
+    }
+    if !key.types_into_field || (key.control == 0 && !key.marked_now) {
+        if watched.take().is_some() {
+            backend.end_value_watch();
+        }
+        return 0;
+    }
+    let watch = backend.watch_value(key.control, key.window);
+    *watched = (watch != 0).then(|| Watched {
+        watch,
+        context_id: key.context_id,
+        control: key.control,
+        element: key.element.clone(),
+        described_at: key.described_at,
+    });
+    watch
+}
+
 /// Runs `keep`, a keeping of the held actions, timed under
 /// [`Step::Buffers`].
 fn in_buffers(timing: &mut Timing, keep: impl FnOnce()) {
@@ -4723,16 +4704,20 @@ fn keep_keys_after_late_read(pending: &SharedPendingBuffers) {
     buffers.keys_after_type = buffers.pending_keys.len();
 }
 
-/// A value change that is no `type` supersedes no keystroke. A `type` already
-/// pending would discard the buffered keys when it is written, so it is
-/// written now, ahead of them; the keys stay buffered and are written as keys.
-fn keep_keys_of_dropped_value_change(
-    pending: &SharedPendingBuffers,
-    action_sender: &mpsc::Sender<ActionEvent>,
-) {
+/// A value change that is no `type` supersedes no keystroke and ends no
+/// typing. A `type` already pending stays pending, and the keys buffered now
+/// are keys after it ([`keys_after_type`](PendingBuffers::keys_after_type)):
+/// a value taken later in the same typing is that `type`'s value and covers
+/// every key up to its own, and otherwise they are written as keys behind
+/// the `type` when the typing ends. A dead key waiting for the key after it
+/// is not among them: what it was is not decided yet. With no `type` pending
+/// every buffered key stays as it is, written as a key when the typing ends
+/// or its wait for a value change is over.
+fn keep_keys_of_dropped_value_change(pending: &SharedPendingBuffers) {
     let mut buffers = lock_buffers(pending);
-    if !buffers.pending_keys.is_empty() {
-        buffers.flush_pending_type_only(action_sender);
+    if buffers.pending_type.is_some() {
+        let kept = buffers.pending_keys.len() - buffers.waiting_dead_keys();
+        buffers.keys_after_type = buffers.keys_after_type.max(kept);
     }
 }
 
@@ -4834,7 +4819,13 @@ fn buffer_type_value(
     // Buffer or update the pending type event.
     match buffers.pending_type {
         Some(ref mut pt) => {
-            // Same element — carry the value forward.
+            // Same element — carry the value forward. A field that reads as a
+            // password field from this value on is a password field's `type`,
+            // its element as this value change shows it.
+            if is_password && !pt.is_password {
+                pt.is_password = true;
+                pt.element = element;
+            }
             pt.value = value;
             pt.sequence_id = raw.sequence_id;
         }
@@ -5185,6 +5176,9 @@ fn handle_keyboard<B: AccessibilityBackend>(
     };
     // The gap to the moment this worker settled the key's element.
     stamp_described_after(&mut element, raw.timestamp);
+    let described_at = raw
+        .timestamp
+        .saturating_add(element.described_after_ms.unwrap_or(0));
     // What the layout gives the key and the keys held at it: asked only now,
     // off the keyboard hook and with the element settled. The first ask of a
     // layout builds its table, which takes long enough for the focus to move.
@@ -5198,6 +5192,26 @@ fn handle_keyboard<B: AccessibilityBackend>(
     if is_paste_key(raw) {
         state.pasted_into = Some(LastValue::of(context_id, &element, ""));
     }
+    // A key that types or pastes into a field its description reads as no
+    // password field has the field watched; any other key, a key described
+    // as a password field or as no field among them, ends the watch and
+    // takes none (see `watch_of_key`).
+    let types_into_field = !unknowable
+        && element.element_type.as_deref() != Some("password")
+        && (is_paste_key(raw) || (is_printable_key(raw) && !takes_no_typed_text(&element)));
+    let watch = watch_of_key(
+        &mut state.watched,
+        backend,
+        WatchedKey {
+            context_id,
+            control,
+            element: &element,
+            marked_now: mark.is_some() && mark == Some(state.mark_seq),
+            window: raw.window_handle,
+            types_into_field,
+            described_at,
+        },
+    );
     state.last_key = Some(LastKey {
         context_id,
         selector: element.selector.clone(),
@@ -5208,6 +5222,8 @@ fn handle_keyboard<B: AccessibilityBackend>(
         window: raw.window_handle,
         number: key_number_of(raw),
         enters_text: is_printable_key(raw),
+        watch,
+        value_read: false,
     });
 
     // Typing into a password field is its masked type, never a key: a key is
@@ -5559,8 +5575,8 @@ fn write_keys_that_took_no_text(
     now: u64,
     action_sender: &mpsc::Sender<ActionEvent>,
 ) {
-    // The keys after the `type` (a value read too late) did take text: their value
-    // change came. They wait for the end of the typing, or for a value read
+    // The keys after the `type` (a value read too late, or a value change
+    // that was no `type`) had their value change. They wait for the end of the typing, or for a value read
     // in time that makes them part of the `type` (docent#761); the keys
     // behind them that no value change reached are written as any are.
     // While a dead key waits for the key after it, the wait writes nothing;
@@ -5589,10 +5605,8 @@ fn write_keys_that_took_no_text(
 /// `type` pending then is complete, and is written ahead of that event's
 /// action.
 ///
-/// A focus event is none: the key that moved the focus (Tab) has ended the
-/// typing already, and a program that reports the focus again on the field
-/// being typed into ends nothing. A value change that reaches the worker
-/// after one of these events starts the field's next `type`.
+/// A value change that reaches the worker after one of these events starts
+/// the field's next `type`.
 ///
 /// Nor is the foreground event the Input_Thread dispatches ahead of a first
 /// action in an inactive window the session had not introduced
@@ -5941,13 +5955,6 @@ mod tests {
         a_role_is_given_up_at_a_missed_barrier(RawEventType::Keyboard);
     }
 
-    #[test]
-    fn a_focus_worker_that_misses_the_flush_barrier_gives_the_role_up() {
-        // Every focus event follows one worker (docent#735); the role is
-        // freed like the typing worker's.
-        a_role_is_given_up_at_a_missed_barrier(RawEventType::Focus);
-    }
-
     /// Worker 0 takes the first event of `event_type` and wedges; after a
     /// barrier it misses, the next such event reaches worker 1.
     fn a_role_is_given_up_at_a_missed_barrier(event_type: RawEventType) {
@@ -6205,11 +6212,6 @@ mod tests {
         a_role_stays_at_its_index_across_a_respawn(RawEventType::Keyboard);
     }
 
-    #[test]
-    fn a_respawned_focus_worker_keeps_the_role_at_its_index() {
-        a_role_stays_at_its_index_across_a_respawn(RawEventType::Focus);
-    }
-
     /// The replacement for a dead worker is installed at its index, and a
     /// role stays with the index: worker 1 takes the role, worker 0 catches
     /// up, worker 1 dies, and its replacement takes the events of the role
@@ -6286,23 +6288,17 @@ mod tests {
 
     #[test]
     fn a_role_nobody_holds_goes_to_the_shortest_queue_when_every_worker_missed_the_barrier() {
-        // With no worker that answered the last barrier, a role chosen then
-        // goes to the shortest queue among all workers: the typing role to
-        // worker 1, as worker 0 holds a click, and then the focus role to
-        // worker 0, the two queues being even and ties going to the lower
-        // index.
+        // With no worker that answered the last barrier, the role chosen then
+        // goes to the shortest queue among all workers: to worker 1, as
+        // worker 0 holds a click.
         let (mut pool, received) = role_pool(2, |_, _| false);
         pool.dispatch(role_event(RawEventType::Click, 1, 0x41)); // to worker 0
         let missed = pool.flush_all(1, Duration::from_millis(200));
         assert_eq!(missed, vec![0, 1]);
         pool.dispatch(role_event(RawEventType::Keyboard, 1, 0x42));
-        pool.dispatch(role_event(RawEventType::Focus, 1, 0x43));
         thread::sleep(Duration::from_millis(100));
 
-        assert_eq!(
-            sorted(&received),
-            vec![(0, 0, 0x41), (0, 0, 0x43), (1, 0, 0x42)]
-        );
+        assert_eq!(sorted(&received), vec![(0, 0, 0x41), (1, 0, 0x42)]);
         pool.shutdown_with_timeout(Duration::from_millis(200));
     }
 

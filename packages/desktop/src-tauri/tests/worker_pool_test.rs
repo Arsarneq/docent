@@ -1,7 +1,7 @@
 // Property tests for the capture worker pool infrastructure.
 //
-// The principal subjects: sequence numbering, shortest-queue dispatch, typing,
-// focus and sticky routing, drag-pair and double-click routing, and the
+// The principal subjects: sequence numbering, shortest-queue dispatch, typing
+// and sticky routing, drag-pair and double-click routing, and the
 // dead-worker drain rescues (dispatch-time respawn and shutdown join) — the
 // pipeline-level truth-lock — alongside end-to-end action truth-locks over the
 // same pipeline (key, right-click, selection, scroll flush, locator pass-through,
@@ -15,6 +15,7 @@ use std::sync::mpsc;
 use std::sync::Arc;
 
 use docent_desktop_lib::capture::key_value::{answer_param, Held, LayoutAnswer};
+use docent_desktop_lib::capture::value_listener::{Carried as CarriedEvent, CarriedValue, Slot};
 use docent_desktop_lib::capture::worker_pool::{RawEvent, RawEventType, WorkerMessage, WorkerPool};
 use docent_desktop_lib::capture::ActionEvent;
 use proptest::prelude::*;
@@ -212,87 +213,66 @@ proptest! {
 }
 
 // ---------------------------------------------------------------------------
-// Focus worker and sticky selection routing
+// Sticky selection routing
 // ---------------------------------------------------------------------------
 
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(20))]
 
-    /// Focus and selection routing
+    /// Selection routing
     ///
-    /// Every focus event reaches one worker, whatever window it names
-    /// (docent#735), and every selection event in one window reaches one
-    /// worker.
+    /// Every selection event in one window reaches one worker.
     #[test]
-    fn focus_events_reach_one_worker_and_selections_route_sticky(
+    fn selections_in_one_window_reach_one_worker(
         window_handle in 1i64..10000,
-        kinds in proptest::collection::vec(proptest::bool::ANY, 2..50),
+        clicks_between in proptest::collection::vec(proptest::bool::ANY, 2..50),
     ) {
         let (action_tx, _action_rx) = mpsc::channel::<ActionEvent>();
-        // Per worker: [focus events, selection events] received.
-        let worker_counts: Vec<[Arc<AtomicU64>; 2]> = (0..3)
-            .map(|_| [Arc::new(AtomicU64::new(0)), Arc::new(AtomicU64::new(0))])
-            .collect();
+        let worker_counts: Vec<Arc<AtomicU64>> =
+            (0..3).map(|_| Arc::new(AtomicU64::new(0))).collect();
         let wc_clone = worker_counts.clone();
 
         let mut pool = WorkerPool::new(3, action_tx, move |index, rx, _queue_len, _sender, _pending| {
-            let [focus, selection] = wc_clone[index].clone();
+            let selection = wc_clone[index].clone();
             std::thread::spawn(move || {
                 loop {
                     match rx.recv() {
-                        Ok(WorkerMessage::Event(raw)) => match raw.event_type {
-                            RawEventType::Focus => {
-                                focus.fetch_add(1, Ordering::SeqCst);
-                            }
-                            RawEventType::Selection => {
+                        Ok(WorkerMessage::Event(raw)) => {
+                            if matches!(raw.event_type, RawEventType::Selection) {
                                 selection.fetch_add(1, Ordering::SeqCst);
                             }
-                            _ => {}
-                        },
-                        Ok(WorkerMessage::Flush(_)) => {}
-                        Ok(WorkerMessage::EndTyping)
-                    | Ok(WorkerMessage::WriteHeldKey)
-                    | Ok(WorkerMessage::EndScroll(_))
-                            | Ok(WorkerMessage::UnrecordedKey { .. } | WorkerMessage::AccentsNotKnown)
-                            | Ok(WorkerMessage::LookAtFocus) => {}
-                        Ok(WorkerMessage::Shutdown) => break,
-                        Err(_) => break,
+                        }
+                        Ok(WorkerMessage::Shutdown) | Err(_) => break,
+                        Ok(_) => {}
                     }
                 }
             })
         });
 
-        // Focus events naming three different windows, selections in one
-        // window, a click between them so the queue lengths keep moving.
-        for (i, is_focus) in kinds.iter().enumerate() {
-            if *is_focus {
-                let window = window_handle + 10_000 * (i as i64 % 3);
-                pool.dispatch(make_raw_event(RawEventType::Focus, window));
-            } else {
-                pool.dispatch(make_raw_event(RawEventType::Selection, window_handle));
+        // Selections in one window, clicks in another between some of them
+        // so the queue lengths keep moving.
+        for click_between in &clicks_between {
+            pool.dispatch(make_raw_event(RawEventType::Selection, window_handle));
+            if *click_between {
+                pool.dispatch(make_raw_event(RawEventType::Click, window_handle + 1));
             }
-            pool.dispatch(make_raw_event(RawEventType::Click, window_handle + 1));
         }
 
         // Give workers time to receive.
         std::thread::sleep(std::time::Duration::from_millis(50));
 
-        for (kind, name) in [(0usize, "focus"), (1usize, "selection")] {
-            let expected = kinds.iter().filter(|f| **f == (kind == 0)).count() as u64;
-            let counts: Vec<u64> = worker_counts
-                .iter()
-                .map(|c| c[kind].load(Ordering::SeqCst))
-                .collect();
-            let total: u64 = counts.iter().sum();
-            prop_assert_eq!(total, expected, "every {} event should arrive", name);
-            let receiving = counts.iter().filter(|c| **c > 0).count();
-            prop_assert!(
-                receiving <= 1,
-                "expected one worker to receive every {} event, got {:?}",
-                name,
-                counts
-            );
-        }
+        let counts: Vec<u64> = worker_counts
+            .iter()
+            .map(|c| c.load(Ordering::SeqCst))
+            .collect();
+        let total: u64 = counts.iter().sum();
+        prop_assert_eq!(total, clicks_between.len() as u64, "every selection event should arrive");
+        let receiving = counts.iter().filter(|c| **c > 0).count();
+        prop_assert!(
+            receiving <= 1,
+            "expected one worker to receive every selection event, got {:?}",
+            counts
+        );
 
         pool.shutdown();
     }
@@ -460,9 +440,8 @@ use std::time::Duration;
 
 use docent_desktop_lib::capture::worker_pool::{
     dispatch_introducing, focus_names_a_part, key_number_param, selection_params, worker_loop,
-    worker_loop_with_timings, AccessibilityBackend, ContextIntroductions, ContextsIntroducedAt,
-    ControlLook, ControlNature, PartFocusNote, PendingBuffers, SelectionControl,
-    FOCUS_EPOCH_PERSON_STEP,
+    worker_loop_with_timings, AccessibilityBackend, ContextIntroductions, ControlLook,
+    ControlNature, PartFocusNote, PendingBuffers, SelectionControl, FOCUS_EPOCH_PERSON_STEP,
 };
 use docent_desktop_lib::capture::{
     ActionPayload, CaptureError, CaptureMode, ElementDescription, Modifiers,
@@ -674,6 +653,23 @@ impl WorkerTestHarness {
             .unwrap();
     }
 
+    /// Wait until the worker has handled every event sent before this call, so
+    /// that a change the test makes after it reaches only the events sent
+    /// after it. A look at the focus is sent behind those events, and the
+    /// worker's ask for the focused control (`focus_looks`), which in a case
+    /// with no control only that look makes, shows it was handled.
+    fn settled(&self, controls: &Arc<Mutex<Controls>>) {
+        let before = controls.lock().unwrap().focus_looks;
+        self.event_tx.send(WorkerMessage::LookAtFocus).unwrap();
+        for _ in 0..1000 {
+            if controls.lock().unwrap().focus_looks > before {
+                return;
+            }
+            thread::sleep(Duration::from_millis(5));
+        }
+        panic!("the worker did not get to the look at the focus");
+    }
+
     /// Put completed key actions into the worker's held buffer, as keystrokes
     /// buffered a moment ago would sit there.
     fn seed_pending_keys(&self, keys: Vec<ActionEvent>) {
@@ -730,12 +726,11 @@ proptest! {
     #[test]
     fn sequence_id_preserved_from_raw_to_action(
         seq_id in 1u64..100000,
-        event_type_idx in 0u8..4,
+        event_type_idx in 0u8..3,
     ) {
         let event_type = match event_type_idx {
             0 => RawEventType::Click,
-            1 => RawEventType::Focus,
-            2 => RawEventType::Foreground,
+            1 => RawEventType::Foreground,
             _ => RawEventType::Selection,
         };
 
@@ -2262,273 +2257,6 @@ fn scroll_accumulator_flushes_on_shutdown() {
     assert!(
         !scroll_events.is_empty(),
         "expected scroll event from shutdown flush, got 0 (total events: {})",
-        events.len()
-    );
-}
-
-/// A wheel event of a scroll still settling: `delta` wheel-delta units, made
-/// at `timestamp`, numbered `sequence_id`.
-fn wheel_event(sequence_id: u64, timestamp: u64, delta: f64) -> RawEvent {
-    let mut raw = make_raw_event(RawEventType::Scroll, 100);
-    raw.sequence_id = sequence_id;
-    raw.timestamp = timestamp;
-    raw.scroll_delta = delta;
-    raw
-}
-
-/// Wall-clock milliseconds, so the worker's debounce tick (which compares
-/// against the real clock) holds buffered keys until the test's own events land.
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as u64
-}
-
-/// A pool of three workers, as the capture runs, over the stand-in backend,
-/// and the stream its actions arrive on.
-fn three_worker_pool() -> (WorkerPool, mpsc::Receiver<ActionEvent>) {
-    let (action_tx, action_rx) = mpsc::channel::<ActionEvent>();
-    let pool = WorkerPool::new(3, action_tx, |index, rx, queue_len, sender, pending| {
-        thread::spawn(move || {
-            let ep = Arc::new(AtomicU32::new(0));
-            worker_loop(
-                index,
-                MockBackend::new(),
-                rx,
-                queue_len,
-                sender,
-                ep,
-                pending,
-                None,
-            );
-        })
-    });
-    (pool, action_rx)
-}
-
-/// The scroll and the action of the press after it, in the order the panel's
-/// reorder buffer puts them (by sequence number, an unnumbered action where it
-/// arrives), with the scroll's number and time.
-fn in_panel_order(events: &[ActionEvent]) -> Vec<(&'static str, Option<u64>, u64)> {
-    let mut placed: Vec<(&'static str, Option<u64>, u64)> = Vec::new();
-    for e in events {
-        let name = match e.payload {
-            ActionPayload::Scroll { .. } => "scroll",
-            ActionPayload::Click { .. } => "click",
-            ActionPayload::Key { .. } => "key",
-            _ => continue,
-        };
-        let at = match e.sequence_id {
-            None => placed.len(),
-            Some(seq) => placed
-                .iter()
-                .position(|(_, other, _)| other.is_some_and(|o| o > seq))
-                .unwrap_or(placed.len()),
-        };
-        placed.insert(at, (name, e.sequence_id, e.timestamp));
-    }
-    placed
-}
-
-/// The array order is the person's order (replay-sufficiency.md, Field
-/// Taxonomy). A click made while the scroll before it is still settling ends
-/// that scroll (core CP-16): the scroll is written ahead of the click,
-/// numbered as the last wheel event it holds and timed no later than the
-/// click; the wheel turned after the click is the next scroll. It was one
-/// scroll, written when it settled, unnumbered, and so stood behind the
-/// click. The click goes to another worker than the wheel events, as a click
-/// can.
-#[test]
-fn a_scroll_still_settling_is_written_ahead_of_the_click_after_it() {
-    let (mut pool, actions) = three_worker_pool();
-    let now = now_ms();
-    for i in 0..3 {
-        pool.dispatch(wheel_event(i + 1, now + i * 10, 150.0));
-    }
-    let mut click = make_raw_event(RawEventType::Click, 100);
-    click.sequence_id = 4;
-    click.timestamp = now + 60;
-    pool.dispatch(click);
-    for i in 4..7 {
-        pool.dispatch(wheel_event(i + 1, now + 70 + (i - 4) * 10, 150.0));
-    }
-
-    thread::sleep(Duration::from_millis(100));
-    pool.shutdown();
-    let events: Vec<ActionEvent> = actions.try_iter().collect();
-
-    let placed = in_panel_order(&events);
-    let order: Vec<&str> = placed.iter().map(|(name, _, _)| *name).collect();
-    assert_eq!(
-        order,
-        ["scroll", "click", "scroll"],
-        "the click ends the scroll before it, which is written ahead of it"
-    );
-    assert_eq!(placed[0].1, Some(3), "numbered as its last wheel event");
-    assert_eq!(
-        placed[2].1,
-        Some(7),
-        "the scroll after the click is its own"
-    );
-    assert!(placed[0].2 <= now + 60, "timed no later than the click");
-}
-
-/// A key pressed while a scroll is still settling ends it the same way.
-#[test]
-fn a_scroll_still_settling_is_written_ahead_of_the_key_after_it() {
-    let (mut pool, actions) = three_worker_pool();
-    let now = now_ms();
-    for i in 0..3 {
-        pool.dispatch(wheel_event(i + 1, now + i * 10, 150.0));
-    }
-    let mut key = make_raw_event(RawEventType::Keyboard, 100);
-    key.sequence_id = 4;
-    key.timestamp = now + 60;
-    key.key_code = 0x1B; // Escape
-    pool.dispatch(key);
-    for i in 4..7 {
-        pool.dispatch(wheel_event(i + 1, now + 70 + (i - 4) * 10, 150.0));
-    }
-
-    thread::sleep(Duration::from_millis(100));
-    pool.shutdown();
-    let events: Vec<ActionEvent> = actions.try_iter().collect();
-
-    let placed = in_panel_order(&events);
-    let order: Vec<&str> = placed.iter().map(|(name, _, _)| *name).collect();
-    assert_eq!(
-        order,
-        ["scroll", "key", "scroll"],
-        "the key ends the scroll before it, which is written ahead of it"
-    );
-    assert_eq!(placed[0].1, Some(3));
-    assert!(placed[0].2 <= now + 60, "timed no later than the key");
-}
-
-/// A press dispatched after a wheel event tells the worker holding the scroll
-/// to end it, behind the wheel event on that worker's queue, whichever worker
-/// the press itself goes to; a press with no wheel event before it tells it
-/// nothing.
-#[test]
-fn a_press_after_a_wheel_event_ends_the_scroll_on_the_worker_holding_it() {
-    let sent = messages_sent_for(vec![
-        make_raw_event(RawEventType::Scroll, 100),
-        make_raw_event(RawEventType::Click, 100),
-        make_raw_event(RawEventType::Click, 100),
-    ]);
-    // The worker that got the wheel event is told to end its scroll after it.
-    assert!(
-        sent.iter().any(|worker| {
-            let event = worker.iter().position(|m| *m == "event");
-            let end = worker.iter().position(|m| *m == "end scroll");
-            matches!((event, end), (Some(event), Some(end)) if event < end)
-        }),
-        "got {sent:?}"
-    );
-    assert_eq!(
-        sent.iter()
-            .flatten()
-            .filter(|m| **m == "end scroll")
-            .count(),
-        1,
-        "got {sent:?}"
-    );
-}
-
-/// Wheel events that reach a busy worker late are one scroll where the
-/// person left less than the debounce between them: the time the worker reads
-/// them decides nothing.
-#[test]
-fn wheel_events_read_late_are_one_scroll_where_they_were_made_close_together() {
-    let harness = WorkerTestHarness::new(MockBackend::new());
-    let made = now_ms() - 2_000;
-    for i in 0..3 {
-        harness.send_event(wheel_event(i + 1, made + i * 10, 120.0));
-    }
-
-    thread::sleep(Duration::from_millis(100));
-    let events = harness.shutdown();
-
-    let scrolls: Vec<f64> = events
-        .iter()
-        .filter_map(|e| match e.payload {
-            ActionPayload::Scroll { delta_y, .. } => Some(delta_y),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(scrolls, [360.0], "one scroll of the three wheel events");
-}
-
-/// A scroll that settles by itself is numbered as its last wheel event too, so
-/// an action the panel received before it, made after it, stays behind it.
-#[test]
-fn a_scroll_that_settles_is_numbered_as_its_last_wheel_event() {
-    let harness = WorkerTestHarness::new(MockBackend::new());
-    let now = now_ms();
-    for i in 0..3 {
-        harness.send_event(wheel_event(i + 1, now + i * 10, 150.0));
-    }
-
-    thread::sleep(Duration::from_millis(600));
-    let events = harness.shutdown();
-
-    let scroll = events
-        .iter()
-        .find(|e| matches!(e.payload, ActionPayload::Scroll { .. }))
-        .expect("the scroll settles and is written");
-    assert_eq!(scroll.sequence_id, Some(3));
-}
-
-/// Test: focus deduplication — consecutive focus events on the same element
-/// should produce only one Focus action event.
-#[test]
-fn focus_deduplication_suppresses_consecutive_same_element() {
-    let backend = MockBackend::new();
-    let harness = WorkerTestHarness::new(backend);
-
-    // Send two focus events for the same window (same element via mock).
-    for i in 0..2 {
-        let raw = RawEvent {
-            event_type: RawEventType::Focus,
-            sequence_id: (i + 1) as u64,
-            timestamp: 10000 + (i as u64 * 100),
-            screen_x: 0,
-            screen_y: 0,
-            window_handle: 100,
-            process_id: 1,
-            key_code: 0,
-            modifiers: (false, false, false, false),
-            ctrl_alt_read: None,
-            scroll_delta: 0.0,
-            callback_params: [0; 4],
-            key_value: 0,
-            keyboard_layout: 0,
-            keyboard_thread: 0,
-            caps_lock: false,
-            pre_captured_element: None,
-            focus_epoch: 0,
-            held: Vec::new(),
-            window_title: None,
-            window_at_input: None,
-        };
-        harness.send_event(raw);
-    }
-
-    thread::sleep(Duration::from_millis(200));
-    let events = harness.shutdown();
-
-    // Only one focus event should be emitted (second is deduplicated).
-    let focus_events: Vec<&ActionEvent> = events
-        .iter()
-        .filter(|e| matches!(e.payload, ActionPayload::Focus { .. }))
-        .collect();
-
-    assert_eq!(
-        focus_events.len(),
-        1,
-        "expected 1 focus event (dedup), got {} (total events: {})",
-        focus_events.len(),
         events.len()
     );
 }
@@ -4342,436 +4070,6 @@ fn letter_keys(text: &str) -> Vec<String> {
     text.chars().map(|c| c.to_string()).collect()
 }
 
-fn focus_event(seq: u64, timestamp: u64, window_handle: i64) -> RawEvent {
-    let mut raw = make_raw_event(RawEventType::Focus, window_handle);
-    raw.sequence_id = seq;
-    raw.timestamp = timestamp;
-    raw
-}
-
-fn focus_selectors_of(events: &[ActionEvent]) -> Vec<String> {
-    let mut focuses: Vec<(u64, String)> = events
-        .iter()
-        .filter_map(|e| match &e.payload {
-            ActionPayload::Focus { element } => {
-                Some((e.sequence_id.unwrap_or(0), element.selector.clone()))
-            }
-            _ => None,
-        })
-        .collect();
-    focuses.sort();
-    focuses.into_iter().map(|(_, selector)| selector).collect()
-}
-
-/// Regression (https://github.com/Arsarneq/docent/issues/735): one focus
-/// change after a dialog closed was written as two identical focus actions.
-/// The focus events named two windows (the dialog's File name box, the
-/// owner's text area), so sticky routing gave them to two workers while the
-/// first was still busy; both described the element focused when they got to
-/// it, the owner's text area once the dialog had closed, and each compared it
-/// with its own last focus only.
-#[test]
-fn regression_735_one_focus_change_named_by_two_windows_is_one_focus() {
-    let dialog = 0x200;
-    let owner = 0x100;
-    let gate = closed_gate();
-    let (action_tx, action_rx) = mpsc::channel::<ActionEvent>();
-    let worker_gate = Arc::clone(&gate);
-    let mut pool = WorkerPool::new(
-        3,
-        action_tx,
-        move |index, rx, queue_len, sender, pending| {
-            // Every description, however late, finds the same element
-            // focused, in the owner's window. The events count no focus
-            // epoch, so only the comparison with the last focus judges them.
-            let backend = LateFocusBackend {
-                gate: Arc::clone(&worker_gate),
-                epoch: Arc::new(AtomicU64::new(0)),
-                focus_events: Arc::new(AtomicU64::new(0)),
-                window: owner,
-            };
-            thread::spawn(move || {
-                let ep = Arc::new(AtomicU32::new(0));
-                worker_loop(index, backend, rx, queue_len, sender, ep, pending, None);
-            })
-        },
-    );
-
-    let t = now_ms();
-    // The dialog's field reports the focus twice while the worker is busy,
-    // then the focus returns to the owner as the dialog closes.
-    pool.dispatch(focus_event(1, t, dialog));
-    pool.dispatch(focus_event(2, t + 5, dialog));
-    pool.dispatch(focus_event(3, t + 10, owner));
-    open_gate(&gate);
-
-    thread::sleep(Duration::from_millis(300));
-    pool.shutdown();
-    let events: Vec<ActionEvent> = action_rx.try_iter().collect();
-
-    assert_eq!(
-        focus_selectors_of(&events),
-        vec!["Window:delete_me.txt - Notepad > Edit:Text Editor".to_string()],
-        "focus events described as one element, with no other focus between \
-         them, are one focus action"
-    );
-}
-
-/// A focus that returns to an element after a focus elsewhere is a focus
-/// change of its own and is written, whichever windows the events named.
-#[test]
-fn a_focus_back_to_an_element_after_another_focus_is_written() {
-    let (action_tx, action_rx) = mpsc::channel::<ActionEvent>();
-    // Field A, field B, field A again: each description pops the next one.
-    let selectors = Arc::new(Mutex::new(VecDeque::from(vec![
-        "Edit#a".to_string(),
-        "Edit#b".to_string(),
-        "Edit#a".to_string(),
-    ])));
-    let worker_selectors = Arc::clone(&selectors);
-    let mut pool = WorkerPool::new(
-        3,
-        action_tx,
-        move |index, rx, queue_len, sender, pending| {
-            let backend = QueuedFocusBackend {
-                selectors: Arc::clone(&worker_selectors),
-            };
-            thread::spawn(move || {
-                let ep = Arc::new(AtomicU32::new(0));
-                worker_loop(index, backend, rx, queue_len, sender, ep, pending, None);
-            })
-        },
-    );
-
-    let t = now_ms();
-    for (seq, window) in [(1, 0x100), (2, 0x200), (3, 0x100)] {
-        pool.dispatch(focus_event(seq, t + seq * 5, window));
-        thread::sleep(Duration::from_millis(60));
-    }
-    pool.shutdown();
-    let events: Vec<ActionEvent> = action_rx.try_iter().collect();
-
-    assert_eq!(
-        focus_selectors_of(&events),
-        vec!["Edit#a", "Edit#b", "Edit#a"],
-    );
-}
-
-/// A focused element in Notepad's window `window`, described only once
-/// `gate` is open, under a focus epoch the test moves on.
-struct LateFocusBackend {
-    gate: Gate,
-    epoch: Arc<AtomicU64>,
-    /// The number of the latest focus event the Input_Thread dispatched.
-    focus_events: Arc<AtomicU64>,
-    window: i64,
-}
-
-impl AccessibilityBackend for LateFocusBackend {
-    fn init(&mut self) -> Result<(), CaptureError> {
-        Ok(())
-    }
-
-    fn cleanup(&mut self) {}
-
-    fn element_at_point(&self, _x: i32, _y: i32) -> Option<ElementDescription> {
-        None
-    }
-
-    fn focused_element(&self) -> Option<ElementDescription> {
-        let (open, signal) = &*self.gate;
-        let guard = open.lock().unwrap();
-        let _open = signal
-            .wait_timeout_while(guard, Duration::from_secs(10), |open| !*open)
-            .unwrap();
-        Some(ElementDescription {
-            tag: "Edit".to_string(),
-            name: Some("Text Editor".to_string()),
-            selector: "Window:delete_me.txt - Notepad > Edit:Text Editor".to_string(),
-            ..Default::default()
-        })
-    }
-
-    fn focused_element_in_window(&self) -> Option<(ElementDescription, i64)> {
-        self.focused_element().map(|element| (element, self.window))
-    }
-
-    fn focus_epoch(&self) -> u64 {
-        self.epoch.load(Ordering::SeqCst)
-    }
-
-    fn focus_events_dispatched(&self) -> u64 {
-        self.focus_events.load(Ordering::SeqCst)
-    }
-
-    /// Every window, the dialog and its owner alike, is Notepad's: the process
-    /// the test focus events come from.
-    fn process_id_of(&self, _window_handle: i64) -> u32 {
-        EVENT_PROCESS
-    }
-
-    fn window_title(&self, _window_handle: i64) -> String {
-        "Test Window".to_string()
-    }
-
-    fn process_name(&self, _window_handle: i64) -> String {
-        "test.exe".to_string()
-    }
-
-    fn read_file_dialog_path(&self, _window_handle: i64) -> Option<(String, String)> {
-        None
-    }
-
-    fn root_window_handle(&self, window_handle: i64) -> i64 {
-        window_handle
-    }
-
-    fn window_rect(&self, _window_handle: i64) -> Option<docent_desktop_lib::capture::WindowRect> {
-        None
-    }
-
-    fn selected_item_name(&self, _window_handle: i64) -> Option<(ElementDescription, String)> {
-        None
-    }
-}
-
-/// A focus event as the Input_Thread dispatches it: the focus change counted,
-/// the event numbered as the latest focus event dispatched, and stamped with
-/// both.
-fn dispatched_focus(
-    seq: u64,
-    timestamp: u64,
-    window_handle: i64,
-    epoch: &AtomicU64,
-    focus_events: &AtomicU64,
-) -> RawEvent {
-    epoch.fetch_add(1, Ordering::SeqCst);
-    let mut raw = focus_event(seq, timestamp, window_handle);
-    raw.focus_epoch = epoch.load(Ordering::SeqCst);
-    raw.callback_params[2] = (focus_events.fetch_add(1, Ordering::SeqCst) + 1) as i64;
-    raw
-}
-
-/// Regression (https://github.com/Arsarneq/docent/issues/735): the focus on
-/// a dialog's File name box waited behind a busy worker and was described
-/// after Enter had closed the dialog, as the owner's text area. Written at
-/// its own place, before the path was typed, it also made the owner's own
-/// focus after the Enter compare equal and go unwritten. A focus described
-/// after a later focus event was dispatched writes nothing; the later focus
-/// is written at its own place.
-#[test]
-fn regression_735_a_focus_described_after_a_later_focus_event_writes_nothing() {
-    const DIALOG: i64 = 0x200;
-    const OWNER: i64 = 0x100;
-    let gate = closed_gate();
-    let epoch = Arc::new(AtomicU64::new(1));
-    let focus_events = Arc::new(AtomicU64::new(0));
-    let (action_tx, action_rx) = mpsc::channel::<ActionEvent>();
-    let (worker_gate, worker_epoch, worker_focus_events) = (
-        Arc::clone(&gate),
-        Arc::clone(&epoch),
-        Arc::clone(&focus_events),
-    );
-    let mut pool = WorkerPool::new(
-        3,
-        action_tx,
-        move |index, rx, queue_len, sender, pending| {
-            let backend = LateFocusBackend {
-                gate: Arc::clone(&worker_gate),
-                epoch: Arc::clone(&worker_epoch),
-                focus_events: Arc::clone(&worker_focus_events),
-                window: OWNER,
-            };
-            thread::spawn(move || {
-                let ep = Arc::new(AtomicU32::new(0));
-                worker_loop(index, backend, rx, queue_len, sender, ep, pending, None);
-            })
-        },
-    );
-
-    let t = now_ms();
-    // The File name box takes the focus.
-    pool.dispatch(dispatched_focus(1, t, DIALOG, &epoch, &focus_events));
-    // The path is typed into the box, then Enter (a key that may move the
-    // focus, counted behind its own dispatch).
-    for (i, key_code) in [0x41u32, 0x42, 0x0D].into_iter().enumerate() {
-        let mut key = layout_key(2 + i as u64, t + 10 * (i as u64 + 1), key_code);
-        key.window_handle = DIALOG;
-        key.focus_epoch = epoch.load(Ordering::SeqCst);
-        pool.dispatch(key);
-    }
-    epoch.fetch_add(FOCUS_EPOCH_PERSON_STEP, Ordering::SeqCst);
-    // The dialog closes and the focus returns to the owner's text area.
-    pool.dispatch(dispatched_focus(5, t + 50, OWNER, &epoch, &focus_events));
-    open_gate(&gate);
-
-    thread::sleep(Duration::from_millis(300));
-    pool.shutdown();
-    let events: Vec<ActionEvent> = action_rx.try_iter().collect();
-
-    let focuses: Vec<u64> = events
-        .iter()
-        .filter(|e| matches!(e.payload, ActionPayload::Focus { .. }))
-        .map(|e| e.sequence_id.unwrap_or(0))
-        .collect();
-    assert_eq!(
-        focuses,
-        vec![5],
-        "one focus, at the owner's own focus event after the Enter"
-    );
-}
-
-/// Regression (https://github.com/Arsarneq/docent/issues/735): a focus
-/// change the Input_Thread counts but sends no focus event for (a background
-/// or out-of-scope program focusing inside its own window, for one) does not
-/// make a worker drop a focus it describes after it: no later focus event
-/// would record the focus in its place.
-#[test]
-fn regression_735_a_focus_described_after_a_counted_change_with_no_focus_event_is_written() {
-    const FIELD_WINDOW: i64 = 0x100;
-    let gate = closed_gate();
-    let epoch = Arc::new(AtomicU64::new(1));
-    let focus_events = Arc::new(AtomicU64::new(0));
-    let (action_tx, action_rx) = mpsc::channel::<ActionEvent>();
-    let (worker_gate, worker_epoch, worker_focus_events) = (
-        Arc::clone(&gate),
-        Arc::clone(&epoch),
-        Arc::clone(&focus_events),
-    );
-    let mut pool = WorkerPool::new(
-        3,
-        action_tx,
-        move |index, rx, queue_len, sender, pending| {
-            let backend = LateFocusBackend {
-                gate: Arc::clone(&worker_gate),
-                epoch: Arc::clone(&worker_epoch),
-                focus_events: Arc::clone(&worker_focus_events),
-                window: FIELD_WINDOW,
-            };
-            thread::spawn(move || {
-                let ep = Arc::new(AtomicU32::new(0));
-                worker_loop(index, backend, rx, queue_len, sender, ep, pending, None);
-            })
-        },
-    );
-
-    // Tab moves the focus to the field while the worker is busy.
-    pool.dispatch(dispatched_focus(
-        1,
-        now_ms(),
-        FIELD_WINDOW,
-        &epoch,
-        &focus_events,
-    ));
-    // Another program reports a focus change inside its own window: counted,
-    // and filtered out with no focus event sent.
-    epoch.fetch_add(1, Ordering::SeqCst);
-    open_gate(&gate);
-
-    thread::sleep(Duration::from_millis(300));
-    pool.shutdown();
-    let events: Vec<ActionEvent> = action_rx.try_iter().collect();
-
-    let focuses: Vec<u64> = events
-        .iter()
-        .filter(|e| matches!(e.payload, ActionPayload::Focus { .. }))
-        .map(|e| e.sequence_id.unwrap_or(0))
-        .collect();
-    assert_eq!(focuses, vec![1], "the field's focus is written");
-}
-
-/// A focus on an element whose selector equals that of the focus before it,
-/// in another window (two windows of one program with the same title), is a
-/// focus change and is written; the same element twice is one focus.
-#[test]
-fn a_focus_is_compared_with_the_last_within_its_window() {
-    let (action_tx, action_rx) = mpsc::channel::<ActionEvent>();
-    let selectors = Arc::new(Mutex::new(VecDeque::from(vec![
-        "Edit#a".to_string(),
-        "Edit#a".to_string(),
-        "Edit#a".to_string(),
-    ])));
-    let worker_selectors = Arc::clone(&selectors);
-    let mut pool = WorkerPool::new(
-        3,
-        action_tx,
-        move |index, rx, queue_len, sender, pending| {
-            let backend = QueuedFocusBackend {
-                selectors: Arc::clone(&worker_selectors),
-            };
-            thread::spawn(move || {
-                let ep = Arc::new(AtomicU32::new(0));
-                worker_loop(index, backend, rx, queue_len, sender, ep, pending, None);
-            })
-        },
-    );
-
-    let t = now_ms();
-    for (seq, window) in [(1, 0x100), (2, 0x200), (3, 0x200)] {
-        pool.dispatch(focus_event(seq, t + seq * 5, window));
-        thread::sleep(Duration::from_millis(60));
-    }
-    pool.shutdown();
-    let events: Vec<ActionEvent> = action_rx.try_iter().collect();
-
-    let focuses: Vec<(u64, Option<i64>)> = events
-        .iter()
-        .filter(|e| matches!(e.payload, ActionPayload::Focus { .. }))
-        .map(|e| (e.sequence_id.unwrap_or(0), e.context_id))
-        .collect();
-    assert_eq!(focuses, vec![(1, Some(0x100)), (2, Some(0x200))]);
-}
-
-/// A backend whose focused element is the next selector of a shared queue.
-struct QueuedFocusBackend {
-    selectors: Arc<Mutex<VecDeque<String>>>,
-}
-
-impl AccessibilityBackend for QueuedFocusBackend {
-    fn init(&mut self) -> Result<(), CaptureError> {
-        Ok(())
-    }
-
-    fn cleanup(&mut self) {}
-
-    fn element_at_point(&self, _x: i32, _y: i32) -> Option<ElementDescription> {
-        None
-    }
-
-    fn focused_element(&self) -> Option<ElementDescription> {
-        let selector = self.selectors.lock().unwrap().pop_front()?;
-        Some(ElementDescription {
-            tag: "Edit".to_string(),
-            selector,
-            ..Default::default()
-        })
-    }
-
-    fn window_title(&self, _window_handle: i64) -> String {
-        "Test Window".to_string()
-    }
-
-    fn process_name(&self, _window_handle: i64) -> String {
-        "test.exe".to_string()
-    }
-
-    fn read_file_dialog_path(&self, _window_handle: i64) -> Option<(String, String)> {
-        None
-    }
-
-    fn root_window_handle(&self, window_handle: i64) -> i64 {
-        window_handle
-    }
-
-    fn window_rect(&self, _window_handle: i64) -> Option<docent_desktop_lib::capture::WindowRect> {
-        None
-    }
-
-    fn selected_item_name(&self, _window_handle: i64) -> Option<(ElementDescription, String)> {
-        None
-    }
-}
-
 #[test]
 fn repeated_keystrokes_with_no_value_change_are_each_recorded_in_order() {
     let long_run = format!("k{}p", "e".repeat(24));
@@ -5105,7 +4403,6 @@ fn a_window_that_comes_to_the_front_has_the_typing_worker_look_at_its_focus() {
         .filter(|(_, t)| !matches!(t, RawEventType::Foreground))
         .chain([
             ("scroll", RawEventType::Scroll),
-            ("focus", RawEventType::Focus),
             ("key", RawEventType::Keyboard),
         ])
     {
@@ -5136,7 +4433,6 @@ fn a_wheel_event_has_the_typing_worker_write_the_key_it_holds() {
         "got {sent:?}"
     );
     for (name, event_type) in typing_enders().into_iter().chain([
-        ("focus", RawEventType::Focus),
         ("key", RawEventType::Keyboard),
         ("value change", RawEventType::ValueChange),
         ("selection", RawEventType::Selection),
@@ -5175,7 +4471,6 @@ fn an_event_that_ends_no_typing_sends_the_typing_worker_nothing() {
         RawEventType::ValueChange,
         RawEventType::Keyboard,
         RawEventType::Selection,
-        RawEventType::Focus,
     ] {
         let sent = messages_sent_for(vec![
             layout_key(1, 1000, 0x41),
@@ -5255,29 +4550,6 @@ fn a_value_change_arriving_after_the_click_starts_the_next_type() {
         vec![("a".to_string(), Some(2)), ("ab".to_string(), Some(5))],
         "got {events:?}"
     );
-}
-
-/// A focus event ends no typing: a program that reports the focus again on
-/// the field being typed into leaves its text the one `type`.
-#[test]
-fn a_focus_event_between_the_keys_leaves_the_typing_one_type() {
-    let gate = closed_gate();
-    open_gate(&gate);
-    let live = Arc::new(Mutex::new(String::new()));
-    let harness = WorkerTestHarness::new(TypingBackend::edit_live(&gate, &live));
-
-    let mut seq = 0;
-    for character in "ab".chars() {
-        type_character(&live, character, &mut seq, |raw| harness.send_event(raw));
-        seq += 1;
-        let mut focus = make_raw_event(RawEventType::Focus, 1234);
-        focus.sequence_id = seq;
-        focus.timestamp = now_ms();
-        harness.send_event(focus);
-    }
-    let events = harness.shutdown();
-
-    assert_eq!(type_values_of(&events), vec!["ab"], "got {events:?}");
 }
 
 /// A scroll or a pointer move is no end to the typing: the text typed around
@@ -5451,17 +4723,73 @@ struct Controls {
     latest_keys: HashMap<i64, u64>,
     /// Scripted value reads, first first: the value a control read answers
     /// and the number of the latest key dispatched in the control's window
-    /// once the read finished.
-    reads: VecDeque<(&'static str, u64)>,
+    /// once the read finished, or `None` where the read answers nothing.
+    reads: VecDeque<Option<(&'static str, u64)>>,
     /// The dialog's window answers no message in time (a hung program).
     hung: bool,
     /// The id of the process that owns the dialog.
     process_id: u32,
     /// The control a selection event is about, as the backend resolves it.
     selection: Option<SelectionControl>,
+    /// The values a field's own value-change event carried (desktop capture
+    /// DCP-18), in the order the desktop received them: the id of the element
+    /// the event came from, the number of the latest key of its window when
+    /// the desktop received the event, and what the event brought.
+    carried: Vec<Carried>,
+    /// The ids of the elements whose value the worker asked to have watched,
+    /// in the order asked.
+    watched: Vec<String>,
+    /// How many times the worker asked to watch no field.
+    ended: u64,
+    /// How many times the worker asked which control holds the focus.
+    focus_looks: u64,
+    /// The value listener's slot, holding the events of the field watched
+    /// last (see `watch_value`).
+    slot: Arc<Slot>,
+    /// Events of a field received only after the worker's ask for a carried
+    /// value numbered as given (counted from 1), each kept as `carry` keeps
+    /// it once that ask is answered.
+    later: Vec<(u64, Carried)>,
+    /// How many times the worker asked for a carried value.
+    asks: u64,
+}
+
+/// One value a field's own value-change event carried, as [`Controls`]
+/// holds it.
+type Carried = (&'static str, u64, Ev);
+
+/// What a field's own value-change event brought, as the test gives it.
+#[derive(Clone, Copy, Debug)]
+enum Ev {
+    /// Its password answer read no password field, and it carried this text.
+    Text(&'static str),
+    /// Its password answer read a password field.
+    Password,
+    /// It brought no password answer.
+    NoAnswer,
+}
+
+/// The event `event` is, as the listener keeps it.
+fn carried_event(event: Ev) -> CarriedEvent {
+    match event {
+        Ev::Text(text) => CarriedEvent::Value(text.to_string()),
+        Ev::Password => CarriedEvent::Password,
+        Ev::NoAnswer => CarriedEvent::NoAnswer,
+    }
 }
 
 impl Controls {
+    /// The field's own event `carried`, received now: the slot keeps it where
+    /// its field is the one watched.
+    fn carry(&mut self, carried: Carried) {
+        self.carried.push(carried);
+        let (element, stamp, event) = carried;
+        if self.watched.last().map(String::as_str) == Some(element) {
+            let watch = self.watched.len() as u64;
+            self.slot.keep(watch, stamp, carried_event(event));
+        }
+    }
+
     fn nature(&self, control: i64) -> ControlNature {
         if let Some(element) = self.own.get(&control) {
             ControlNature::Own {
@@ -5548,12 +4876,6 @@ impl AccessibilityBackend for MovingFocusBackend {
         Some(marked == before)
     }
 
-    /// The focused element is in the window in front.
-    fn focused_element_in_window(&self) -> Option<(ElementDescription, i64)> {
-        let element = self.focused_element()?;
-        Some((element, self.scene.lock().unwrap().foreground))
-    }
-
     fn focused_is_marked(&self) -> Option<bool> {
         if self.no_marks {
             return None;
@@ -5571,7 +4893,9 @@ impl AccessibilityBackend for MovingFocusBackend {
     }
 
     fn focused_control(&self) -> i64 {
-        self.controls.lock().unwrap().focused
+        let mut controls = self.controls.lock().unwrap();
+        controls.focus_looks += 1;
+        controls.focused
     }
 
     fn control_nature(&self, control: i64) -> ControlNature {
@@ -5595,7 +4919,8 @@ impl AccessibilityBackend for MovingFocusBackend {
     fn control_value(&self, control: i64) -> Option<String> {
         let mut controls = self.controls.lock().unwrap();
         controls.value_reads += 1;
-        if let Some((value, latest)) = controls.reads.pop_front() {
+        if let Some(answer) = controls.reads.pop_front() {
+            let (value, latest) = answer?;
             controls
                 .latest_keys
                 .insert(self.root_window_handle(control), latest);
@@ -5607,6 +4932,56 @@ impl AccessibilityBackend for MovingFocusBackend {
     fn keys_dispatched(&self, window: i64) -> u64 {
         let controls = self.controls.lock().unwrap();
         controls.latest_keys.get(&window).copied().unwrap_or(0)
+    }
+
+    /// Notes the field asked for by its id: the control's, or the marked
+    /// element's. Its watch is its place among the fields asked for, and the
+    /// listener's slot keeps, in the order given, each event the test gave
+    /// for that field.
+    fn watch_value(&self, control: i64, _window: i64) -> u64 {
+        let id = if control != 0 {
+            let controls = self.controls.lock().unwrap();
+            controls.own.get(&control).and_then(|e| e.id.clone())
+        } else {
+            self.marked.lock().unwrap().clone()
+        };
+        let Some(id) = id else { return 0 };
+        let mut controls = self.controls.lock().unwrap();
+        controls.watched.push(id);
+        let watch = controls.watched.len() as u64;
+        controls.slot.begin(watch);
+        let id = controls.watched.last().cloned().unwrap_or_default();
+        for &(element, stamp, event) in &controls.carried {
+            if element == id {
+                controls.slot.keep(watch, stamp, carried_event(event));
+            }
+        }
+        watch
+    }
+
+    /// What the listener's slot gives for `watch` and the key numbered
+    /// `number`.
+    fn carried_value(&self, watch: u64, number: u64) -> Option<CarriedValue> {
+        let mut controls = self.controls.lock().unwrap();
+        let given = controls.slot.take(watch, number);
+        controls.asks += 1;
+        let asks = controls.asks;
+        let arriving: Vec<Carried> = controls
+            .later
+            .iter()
+            .filter(|(after, _)| *after == asks)
+            .map(|(_, carried)| *carried)
+            .collect();
+        for carried in arriving {
+            controls.carry(carried);
+        }
+        given
+    }
+
+    fn end_value_watch(&self) {
+        let mut controls = self.controls.lock().unwrap();
+        controls.ended += 1;
+        controls.slot.begin(0);
     }
 
     fn answers_promptly(&self, control: i64) -> bool {
@@ -7260,7 +6635,11 @@ fn regression_noissue_a_type_on_its_control_keeps_the_entered_value_out_of_the_e
     controls.lock().unwrap().own.get_mut(&FIELD).unwrap().text = Some("File name".to_string());
     harness.send_event(in_field(packet_key(1, now_ms(), u16::from(b'x'))));
     thread::sleep(Duration::from_millis(150));
-    controls.lock().unwrap().reads.push_back(("alpha one", 0));
+    controls
+        .lock()
+        .unwrap()
+        .reads
+        .push_back(Some(("alpha one", 0)));
     harness.send_event(control_value_change(2, now_ms(), FIELD));
 
     thread::sleep(Duration::from_millis(900));
@@ -9057,7 +8436,7 @@ fn a_control_is_looked_at_again_after_a_focus_change_the_program_made() {
 }
 
 // ---------------------------------------------------------------------------
-// Context introduction and the context of a focus
+// Context introduction
 // ---------------------------------------------------------------------------
 
 const NOTEPAD: i64 = 4321;
@@ -9121,8 +8500,6 @@ fn regression_708_a_key_in_a_dialog_whose_activation_was_not_recorded_is_introdu
     assert!(!contexts.switch_before(&value_change, DIALOG, DIALOG));
     assert!(!contexts.switch_before(&key_in(DIALOG, 0x0D), DIALOG, DIALOG));
     // Back in Notepad, introduced already: no switch.
-    let focus = event_in(RawEventType::Focus, NOTEPAD, 0, NO_MODIFIERS);
-    assert!(!contexts.switch_before(&focus, NOTEPAD, NOTEPAD));
     assert!(!contexts.switch_before(&key_in(NOTEPAD, 0x43), NOTEPAD, NOTEPAD));
 }
 
@@ -9162,40 +8539,6 @@ fn a_lone_modifier_press_introduces_no_window() {
     assert!(contexts.switch_before(&key_in(DIALOG, 0x46), DIALOG, DIALOG));
     // An event with no window takes none.
     assert!(!contexts.switch_before(&key_in(0, 0x46), 0, 0));
-}
-
-/// Regression for docent#709: when Notepad's Save As dialog closed on Enter,
-/// the `focus` written for Notepad's text area carried the dialog's context:
-/// the focus event named the dialog, and the element described was the one
-/// focused by then, in Notepad. A focus is recorded under the context of the
-/// window its element is in.
-/// https://github.com/Arsarneq/docent/issues/709
-#[test]
-fn regression_709_a_focus_after_its_dialog_closed_carries_the_context_of_its_elements_window() {
-    let (backend, _scene, _) = MovingFocusBackend::new(FocusScene {
-        epoch: 2,
-        foreground: NOTEPAD,
-        element: scene_element("Document", "Notepad > Document:Text editor", None),
-    });
-    let harness = WorkerTestHarness::new(backend);
-    let mut focus = make_raw_event(RawEventType::Focus, DIALOG);
-    focus.sequence_id = 1;
-    harness.send_event(focus);
-    thread::sleep(Duration::from_millis(100));
-    let events = harness.shutdown();
-
-    let focuses: Vec<(Option<i64>, String)> = events
-        .iter()
-        .filter_map(|e| match &e.payload {
-            ActionPayload::Focus { element } => Some((e.context_id, element.selector.clone())),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(
-        focuses,
-        vec![(Some(NOTEPAD), "Notepad > Document:Text editor".to_string())],
-        "got {events:?}"
-    );
 }
 
 /// A window an action lands in without being in front (the window under a
@@ -9242,360 +8585,18 @@ fn an_action_after_a_switch_is_not_the_sessions_first_context() {
     assert!(contexts.switch_before(&key_in(DIALOG, 0x46), DIALOG, DIALOG));
 }
 
-/// A backend whose focused element is in `window` (0: the description
-/// resolved none), with a rectangle of its own for every window handle. Every
-/// window belongs to process 1, the process the test focus events come from,
-/// except `window` itself, which belongs to `window_process`. `window`'s
-/// context was introduced by the event numbered `window_introduced_at`, none
-/// where `None`; every other window's before any test event.
-struct FocusWindowBackend {
-    window: i64,
-    window_process: u32,
-    window_introduced_at: Option<u64>,
-    /// The focused element's selector.
-    selector: Arc<Mutex<String>>,
-    /// What `window`'s process reads as after its first read, where it
-    /// changes (the window closed and its handle was given to another
-    /// process's window, say).
-    window_process_later: Option<u32>,
-    window_process_reads: AtomicU64,
-    /// What `window`'s title reads as after its first read, which reads
-    /// empty, where given (a window of another process that took the
-    /// closed window's handle, say).
-    window_title_later: Option<String>,
-    window_title_reads: AtomicU64,
-    /// What `window`'s process reads as once its title has been read, where
-    /// given.
-    window_process_after_title: Option<u32>,
-}
-
-/// A [`FocusWindowBackend`] whose focused element is in `window` of
-/// `window_process`, introduced before every test event, and whose reads of
-/// `window` do not change.
-fn focus_backend(window: i64, window_process: u32) -> FocusWindowBackend {
-    FocusWindowBackend {
-        window,
-        window_process,
-        window_introduced_at: Some(0),
-        selector: Arc::new(Mutex::new("Notepad > Document:Text editor".to_string())),
-        window_process_later: None,
-        window_process_reads: AtomicU64::new(0),
-        window_title_later: None,
-        window_title_reads: AtomicU64::new(0),
-        window_process_after_title: None,
-    }
-}
-
-/// The process every test focus event comes from (`make_raw_event`).
+/// The process every test event comes from (`make_raw_event`).
 const EVENT_PROCESS: u32 = 1;
 
-fn rect_of(window_handle: i64) -> docent_desktop_lib::capture::WindowRect {
-    docent_desktop_lib::capture::WindowRect {
-        x: window_handle as i32,
-        y: 7,
-        width: 640,
-        height: 480,
-    }
-}
-
-impl AccessibilityBackend for FocusWindowBackend {
-    fn init(&mut self) -> Result<(), CaptureError> {
-        Ok(())
-    }
-    fn cleanup(&mut self) {}
-    fn element_at_point(&self, _x: i32, _y: i32) -> Option<ElementDescription> {
-        None
-    }
-    fn focused_element(&self) -> Option<ElementDescription> {
-        Some(scene_element(
-            "Document",
-            &self.selector.lock().unwrap(),
-            None,
-        ))
-    }
-    fn focused_element_in_window(&self) -> Option<(ElementDescription, i64)> {
-        Some((self.focused_element()?, self.window))
-    }
-    fn window_title(&self, window_handle: i64) -> String {
-        let reads = if window_handle == self.window {
-            self.window_title_reads.fetch_add(1, Ordering::SeqCst)
-        } else {
-            0
-        };
-        match &self.window_title_later {
-            Some(later) if window_handle == self.window && reads > 0 => later.clone(),
-            _ => String::new(),
-        }
-    }
-    fn process_name(&self, _window_handle: i64) -> String {
-        "test.exe".to_string()
-    }
-    fn read_file_dialog_path(&self, _window_handle: i64) -> Option<(String, String)> {
-        None
-    }
-    fn root_window_handle(&self, window_handle: i64) -> i64 {
-        window_handle
-    }
-    fn window_rect(&self, window_handle: i64) -> Option<docent_desktop_lib::capture::WindowRect> {
-        Some(rect_of(window_handle))
-    }
-    fn selected_item_name(&self, _window_handle: i64) -> Option<(ElementDescription, String)> {
-        None
-    }
-    fn process_id_of(&self, window_handle: i64) -> u32 {
-        if window_handle == self.window {
-            let reads = self.window_process_reads.fetch_add(1, Ordering::SeqCst);
-            let title_read = self.window_title_reads.load(Ordering::SeqCst) > 0;
-            match (self.window_process_after_title, self.window_process_later) {
-                (Some(after_title), _) if title_read => after_title,
-                (_, Some(later)) if reads > 0 => later,
-                _ => self.window_process,
-            }
-        } else {
-            EVENT_PROCESS
-        }
-    }
-    fn context_introduced_before(&self, window_handle: i64, sequence_id: u64) -> bool {
-        if window_handle == self.window {
-            self.window_introduced_at.is_some_and(|at| at < sequence_id)
-        } else {
-            true
-        }
-    }
-}
-
-/// The context and rectangle of the focus written for one focus event named
-/// `DIALOG`, with the focused element in `window` of the event's own process.
-fn focus_written_with_element_in(
-    window: i64,
-) -> Vec<(Option<i64>, Option<docent_desktop_lib::capture::WindowRect>)> {
-    focus_written_with_element_in_process(window, EVENT_PROCESS)
-}
-
-/// The context and rectangle of the focus written for one focus event named
-/// `DIALOG`, with the focused element in `window`, which belongs to
-/// `window_process`.
-fn focus_written_with_element_in_process(
-    window: i64,
-    window_process: u32,
-) -> Vec<(Option<i64>, Option<docent_desktop_lib::capture::WindowRect>)> {
-    let harness = WorkerTestHarness::new(focus_backend(window, window_process));
-    let mut focus = make_raw_event(RawEventType::Focus, DIALOG);
-    focus.sequence_id = 1;
-    harness.send_event(focus);
-    thread::sleep(Duration::from_millis(100));
-    harness
-        .shutdown()
-        .into_iter()
-        .filter(|e| matches!(e.payload, ActionPayload::Focus { .. }))
-        .map(|e| (e.context_id, e.window_rect))
-        .collect()
-}
-
-/// A focus takes the rectangle of the window its element is in, with its
-/// context.
-#[test]
-fn a_focus_takes_the_rectangle_of_its_elements_window() {
-    assert_eq!(
-        focus_written_with_element_in(NOTEPAD),
-        vec![(Some(NOTEPAD), Some(rect_of(NOTEPAD)))]
-    );
-}
-
-/// Where the element's description resolved no window, the focus keeps the
-/// context and rectangle of the window the event named.
-#[test]
-fn a_focus_whose_element_resolved_no_window_keeps_the_events_window() {
-    assert_eq!(
-        focus_written_with_element_in(0),
-        vec![(Some(DIALOG), Some(rect_of(DIALOG)))]
-    );
-}
-
-/// A focus whose element is in the window the event named is written there,
-/// whatever that window's process reads as: the scope filters judged it with
-/// the event.
-#[test]
-fn a_focus_whose_element_is_in_the_events_own_window_is_written_there() {
-    assert_eq!(
-        focus_written_with_element_in_process(DIALOG, 0),
-        vec![(Some(DIALOG), Some(rect_of(DIALOG)))]
-    );
-}
-
-/// The scope filters judged the process the focus event came from, not the
-/// process of the window the element is in by the time it is described (the
-/// focus can move on to another application's window while the event waits,
-/// one whose own focus events the filters drop): a focus whose element is in
-/// a window of another process writes nothing.
-#[test]
-fn a_focus_whose_element_is_in_another_process_s_window_writes_nothing() {
-    const OTHER_PROCESS: u32 = 99;
-    assert_eq!(
-        focus_written_with_element_in_process(NOTEPAD, OTHER_PROCESS),
-        vec![]
-    );
-}
-
-/// A window whose process can no longer be read is not one the scope filters
-/// kept (DCP-5's resolvable-window filter): a focus whose element is in such a
-/// window writes nothing.
-#[test]
-fn a_focus_whose_element_s_window_has_no_readable_process_writes_nothing() {
-    assert_eq!(focus_written_with_element_in_process(NOTEPAD, 0), vec![]);
-}
-
-/// What is written, as (kind, context), for one focus event named `DIALOG`
-/// and numbered 5, with the focused element in `NOTEPAD` of the event's own
-/// process, whose context was introduced by the event numbered
-/// `notepad_introduced_at` (`None`: by no event).
-fn written_for_focus_into_notepad_introduced_at(
-    notepad_introduced_at: Option<u64>,
-) -> Vec<(&'static str, Option<i64>)> {
-    written_for_focus_into_notepad(notepad_introduced_at, EVENT_PROCESS, None)
-}
-
-/// What is written, as (kind, context), for one focus event named `DIALOG`
-/// and numbered 5, with the focused element in `NOTEPAD`, whose process reads
-/// as `notepad_process` and, after its first read, as `notepad_process_later`
-/// where given, and whose context was introduced by the event numbered
-/// `notepad_introduced_at`.
-fn written_for_focus_into_notepad(
-    notepad_introduced_at: Option<u64>,
-    notepad_process: u32,
-    notepad_process_later: Option<u32>,
-) -> Vec<(&'static str, Option<i64>)> {
-    let harness = WorkerTestHarness::new(FocusWindowBackend {
-        window_introduced_at: notepad_introduced_at,
-        window_process_later: notepad_process_later,
-        ..focus_backend(NOTEPAD, notepad_process)
-    });
-    let mut focus = make_raw_event(RawEventType::Focus, DIALOG);
-    focus.sequence_id = 5;
-    harness.send_event(focus);
-    thread::sleep(Duration::from_millis(100));
-    harness
-        .shutdown()
-        .into_iter()
-        .filter_map(|e| match e.payload {
-            ActionPayload::Focus { .. } => Some(("focus", e.context_id)),
-            ActionPayload::ContextSwitch { .. } => Some(("context_switch", e.context_id)),
-            _ => None,
-        })
-        .collect()
-}
-
-/// Regression for docent#817: a focus is recorded in the window its element
-/// is in (docent#709), and the Input_Thread introduces the window the focus
-/// event named, not that one. Where no switch or open dispatched before the
-/// focus introduced the element's window, the focus is the first action in
-/// its context, and a `context_switch` into it is written before it (core
-/// CP-17, session-format SF-10).
-/// https://github.com/Arsarneq/docent/issues/817
-#[test]
-fn regression_817_a_focus_in_a_window_no_event_before_it_introduced_is_preceded_by_a_switch() {
-    let switch_then_focus = vec![("context_switch", Some(NOTEPAD)), ("focus", Some(NOTEPAD))];
-    // Introduced by no event.
-    assert_eq!(
-        written_for_focus_into_notepad_introduced_at(None),
-        switch_then_focus
-    );
-    // Introduced only by an event dispatched after the focus (the activation
-    // the dialog's closing caused, say), which the recording holds after it.
-    assert_eq!(
-        written_for_focus_into_notepad_introduced_at(Some(6)),
-        switch_then_focus
-    );
-}
-
-/// A second focus in a window no event introduced, on another element, takes
-/// no second switch: the first focus's switch introduced the window.
-#[test]
-fn a_second_focus_in_a_window_a_focus_introduced_takes_no_second_switch() {
-    let selector = Arc::new(Mutex::new(String::new()));
-    let harness = WorkerTestHarness::new(FocusWindowBackend {
-        window_introduced_at: None,
-        selector: selector.clone(),
-        ..focus_backend(NOTEPAD, EVENT_PROCESS)
-    });
-    for (sequence_id, element) in [
-        (5, "Notepad > Document:Text editor"),
-        (7, "Notepad > Edit:Find"),
-    ] {
-        *selector.lock().unwrap() = element.to_string();
-        let mut focus = make_raw_event(RawEventType::Focus, DIALOG);
-        focus.sequence_id = sequence_id;
-        harness.send_event(focus);
-        thread::sleep(Duration::from_millis(100));
-    }
-    let written: Vec<(&str, Option<i64>)> = harness
-        .shutdown()
-        .into_iter()
-        .filter_map(|e| match e.payload {
-            ActionPayload::Focus { .. } => Some(("focus", e.context_id)),
-            ActionPayload::ContextSwitch { .. } => Some(("context_switch", e.context_id)),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(
-        written,
-        vec![
-            ("context_switch", Some(NOTEPAD)),
-            ("focus", Some(NOTEPAD)),
-            ("focus", Some(NOTEPAD)),
-        ]
-    );
-}
-
-/// The Input_Thread's record of when each context was introduced keeps the
-/// earliest event that introduced it, and a context counts as introduced
-/// before an event only by an event dispatched earlier.
-#[test]
-fn a_context_is_introduced_before_an_event_by_the_earliest_event_that_introduced_it() {
-    let record = ContextsIntroducedAt::default();
-    assert!(!record.introduced_before(NOTEPAD, 10));
-    record.note(NOTEPAD, 4);
-    record.note(NOTEPAD, 9);
-    assert!(!record.introduced_before(NOTEPAD, 4));
-    assert!(record.introduced_before(NOTEPAD, 5));
-    assert!(!record.introduced_before(DIALOG, 5));
-    // A new capture session starts with none introduced.
-    record.clear();
-    assert!(!record.introduced_before(NOTEPAD, 5));
-}
-
-/// What the Input_Thread notes after it dispatches an event (and the switch
-/// it dispatched ahead of it, where it did): the switch's number where the
-/// switch introduced the window, the event's where the event did, and
-/// nothing where the window is not introduced.
-#[test]
-fn the_number_noted_for_a_window_is_that_of_the_switch_or_event_that_introduced_it() {
-    let mut contexts = ContextIntroductions::default();
-    // The session's first action introduces its window.
-    contexts.switch_before(&key_in(NOTEPAD, 0x41), NOTEPAD, NOTEPAD);
-    assert_eq!(contexts.introduced_by(NOTEPAD, None, 1), Some(1));
-    // A switch dispatched ahead of the first key in the dialog introduced it.
-    assert!(contexts.switch_before(&key_in(DIALOG, 0x46), DIALOG, DIALOG));
-    assert_eq!(contexts.introduced_by(DIALOG, Some(2), 3), Some(2));
-    // A close introduces nothing.
-    const B: i64 = 557;
-    let close = event_in(RawEventType::WindowDestroy, B, 0, NO_MODIFIERS);
-    contexts.switch_before(&close, B, NOTEPAD);
-    assert_eq!(contexts.introduced_by(B, None, 4), None);
-}
-
 /// The Input_Thread's dispatch of one event: the switch ahead of it where
-/// the window needs one, then the event, each numbered as it is sent, and
-/// the window noted with the number of the one that introduced it.
+/// the window needs one, then the event.
 #[test]
-fn a_dispatched_event_notes_the_number_of_what_introduced_its_window() {
+fn a_dispatched_event_is_sent_behind_the_switch_into_its_window() {
     let mut contexts = ContextIntroductions::default();
-    let record = ContextsIntroducedAt::new();
     let mut sent: Vec<(String, i64)> = Vec::new();
     let mut dispatch = |contexts: &mut ContextIntroductions, event: RawEvent, root: i64| {
         dispatch_introducing(
             contexts,
-            &record,
             event,
             root,
             NOTEPAD,
@@ -9609,15 +8610,14 @@ fn a_dispatched_event_notes_the_number_of_what_introduced_its_window() {
             },
             |event| {
                 sent.push((format!("{:?}", event.event_type), event.window_handle));
-                sent.len() as u64
             },
         )
     };
-    // 1: the session's first key, in Notepad, introduces it.
+    // The session's first key, in Notepad, takes no switch.
     dispatch(&mut contexts, key_in(NOTEPAD, 0x41), NOTEPAD);
-    // 2, 3: a key in the dialog takes a switch ahead of it, which introduces it.
+    // A key in the dialog takes a switch ahead of it.
     dispatch(&mut contexts, key_in(DIALOG, 0x46), DIALOG);
-    // 4: a close introduces nothing.
+    // A close takes none.
     const B: i64 = 558;
     dispatch(
         &mut contexts,
@@ -9633,9 +8633,6 @@ fn a_dispatched_event_notes_the_number_of_what_introduced_its_window() {
             ("WindowDestroy".to_string(), B),
         ]
     );
-    assert!(record.introduced_before(NOTEPAD, 2) && !record.introduced_before(NOTEPAD, 1));
-    assert!(record.introduced_before(DIALOG, 3) && !record.introduced_before(DIALOG, 2));
-    assert!(!record.introduced_before(B, 5));
 }
 
 /// What the Input_Thread notes of a context it introduces: `is_introduced`
@@ -9653,192 +8650,6 @@ fn a_window_is_introduced_by_its_first_switch_open_or_action() {
     let open = event_in(RawEventType::WindowCreate, DIALOG, 0, NO_MODIFIERS);
     contexts.switch_before(&open, DIALOG, NOTEPAD);
     assert!(contexts.is_introduced(DIALOG));
-}
-
-/// The scope filters judged the event's process: a focus whose element is in
-/// a window of another process, or of one that cannot be read, writes
-/// nothing, not even a switch, where no event introduced that window.
-#[test]
-fn a_focus_in_another_process_s_window_no_event_introduced_writes_no_switch() {
-    const OTHER_PROCESS: u32 = 99;
-    assert_eq!(
-        written_for_focus_into_notepad(None, OTHER_PROCESS, None),
-        vec![]
-    );
-    assert_eq!(written_for_focus_into_notepad(None, 0, None), vec![]);
-}
-
-/// The switch before a focus names the window's process and title as read
-/// when the focus is described. Where the window no longer belongs to the
-/// event's process by the time its title is read (it closed, and its handle
-/// went to another process's window), nothing is written: no filter judged
-/// that process.
-#[test]
-fn a_focus_whose_window_changes_process_before_its_switch_is_written_writes_nothing() {
-    const OTHER_PROCESS: u32 = 99;
-    assert_eq!(
-        written_for_focus_into_notepad(None, EVENT_PROCESS, Some(OTHER_PROCESS)),
-        vec![]
-    );
-}
-
-/// The switch ahead of a focus and the focus, as (kind, context, title),
-/// written for one focus event named `DIALOG` and numbered 5, with `backend`
-/// describing the focused element.
-fn written_for_focus_with(
-    backend: FocusWindowBackend,
-) -> Vec<(&'static str, Option<i64>, Option<String>)> {
-    let harness = WorkerTestHarness::new(backend);
-    let mut focus = make_raw_event(RawEventType::Focus, DIALOG);
-    focus.sequence_id = 5;
-    harness.send_event(focus);
-    thread::sleep(Duration::from_millis(100));
-    harness
-        .shutdown()
-        .into_iter()
-        .filter_map(|e| match e.payload {
-            ActionPayload::Focus { .. } => Some(("focus", e.context_id, None)),
-            ActionPayload::ContextSwitch { title, .. } => {
-                Some(("context_switch", e.context_id, title))
-            }
-            _ => None,
-        })
-        .collect()
-}
-
-/// The switch ahead of a focus takes the window's title as read once: where
-/// it read empty, the switch has none, and the window is not read again
-/// (by then its handle may name another process's window).
-#[test]
-fn the_switch_ahead_of_a_focus_reads_its_window_s_title_once() {
-    assert_eq!(
-        written_for_focus_with(FocusWindowBackend {
-            window_introduced_at: None,
-            window_title_later: Some("Another program's window".to_string()),
-            ..focus_backend(NOTEPAD, EVENT_PROCESS)
-        }),
-        vec![
-            ("context_switch", Some(NOTEPAD), None),
-            ("focus", Some(NOTEPAD), None)
-        ]
-    );
-}
-
-/// The window's process is read again after its title: where the window
-/// belongs to another process by the time its title is read (it closed, and
-/// its handle went to another process's window), nothing is written, and the
-/// title, which no filter judged, is not either.
-#[test]
-fn a_focus_whose_window_changes_process_as_its_title_is_read_writes_nothing() {
-    const OTHER_PROCESS: u32 = 99;
-    assert_eq!(
-        written_for_focus_with(FocusWindowBackend {
-            window_introduced_at: None,
-            window_title_later: Some("Another program's window".to_string()),
-            window_process_after_title: Some(OTHER_PROCESS),
-            ..focus_backend(NOTEPAD, EVENT_PROCESS)
-        }),
-        vec![]
-    );
-}
-
-/// A focus as the session's first event takes a switch into its window: it
-/// is no session's first context.
-#[test]
-fn a_focus_is_no_session_s_first_context() {
-    let mut contexts = ContextIntroductions::default();
-    let focus = event_in(RawEventType::Focus, DIALOG, 0, NO_MODIFIERS);
-    assert!(contexts.switch_before(&focus, DIALOG, DIALOG));
-    // The dialog is introduced from then on.
-    assert!(!contexts.switch_before(&key_in(DIALOG, 0x41), DIALOG, DIALOG));
-    // A key first in a session still opens its first context.
-    let mut contexts = ContextIntroductions::default();
-    assert!(!contexts.switch_before(&key_in(NOTEPAD, 0x41), NOTEPAD, NOTEPAD));
-}
-
-/// A capture session whose first event is a focus that names the dialog,
-/// recorded in Notepad, the window its element is in (docent#709): a
-/// focus is no session's first context, so the dialog, in front, takes a
-/// switch ahead of it, and a wheel over the dialog after it, while Notepad is
-/// in front, finds the dialog introduced (core CP-17, session-format SF-10,
-/// docent#822).
-#[test]
-fn regression_822_the_window_a_first_focus_names_is_introduced_by_a_switch() {
-    let mut contexts = ContextIntroductions::default();
-    let record = ContextsIntroducedAt::new();
-    let mut dispatched: Vec<RawEvent> = Vec::new();
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as u64;
-    let mut wheel = make_raw_event(RawEventType::Scroll, DIALOG);
-    // Stamped past the debounce; the scroll is written in the wheel event's
-    // window, whenever it is written.
-    wheel.timestamp = now - 1000;
-    wheel.scroll_delta = 300.0;
-    for (event, foreground) in [
-        (make_raw_event(RawEventType::Focus, DIALOG), DIALOG),
-        (wheel, NOTEPAD),
-    ] {
-        let root = event.window_handle;
-        dispatch_introducing(
-            &mut contexts,
-            &record,
-            event,
-            root,
-            foreground,
-            |action| {
-                event_in(
-                    RawEventType::Foreground,
-                    action.window_handle,
-                    0,
-                    NO_MODIFIERS,
-                )
-            },
-            |mut event| {
-                event.sequence_id = dispatched.len() as u64 + 1;
-                dispatched.push(event);
-                dispatched.len() as u64
-            },
-        );
-    }
-    let harness = WorkerTestHarness::new(FocusWindowBackend {
-        window_introduced_at: None,
-        ..focus_backend(NOTEPAD, EVENT_PROCESS)
-    });
-    for event in dispatched {
-        harness.send_event(event);
-    }
-    thread::sleep(Duration::from_millis(100));
-    let written: Vec<(&str, Option<i64>)> = harness
-        .shutdown()
-        .into_iter()
-        .filter_map(|e| match e.payload {
-            ActionPayload::Focus { .. } => Some(("focus", e.context_id)),
-            ActionPayload::ContextSwitch { .. } => Some(("context_switch", e.context_id)),
-            ActionPayload::Scroll { .. } => Some(("scroll", e.context_id)),
-            _ => None,
-        })
-        .collect();
-    assert_eq!(
-        written,
-        vec![
-            ("context_switch", Some(DIALOG)),
-            ("context_switch", Some(NOTEPAD)),
-            ("focus", Some(NOTEPAD)),
-            ("scroll", Some(DIALOG)),
-        ]
-    );
-}
-
-/// A focus in another window of its process that an event before it
-/// introduced takes no switch.
-#[test]
-fn a_focus_in_a_window_introduced_before_it_takes_no_switch() {
-    assert_eq!(
-        written_for_focus_into_notepad_introduced_at(Some(4)),
-        vec![("focus", Some(NOTEPAD))]
-    );
 }
 
 /// A right or middle press into an inactive window not introduced yet writes
@@ -10658,6 +9469,15 @@ fn numbered_in_field(raw: RawEvent, number: u64) -> RawEvent {
 /// The field's controls, with the value reads the test scripts.
 fn field_with_reads(reads: &[(&'static str, u64)]) -> Controls {
     Controls {
+        reads: reads.iter().copied().map(Some).collect(),
+        ..field_controls("")
+    }
+}
+
+/// The field's controls, with the value reads the test scripts, a read that
+/// answers nothing among them (`None`).
+fn field_with_answers(reads: &[Option<(&'static str, u64)>]) -> Controls {
+    Controls {
         reads: reads.iter().copied().collect(),
         ..field_controls("")
     }
@@ -11108,6 +9928,1009 @@ fn open_case_762_a_pasted_value_read_late_is_recorded_nowhere() {
     );
 }
 
+// The value a field's own value-change event carried (desktop capture DCP-18,
+// docent#762). Where the desktop received the event before a later key of the
+// field's window was dispatched, the value holds nothing a later key did, and
+// it is the field's `type` in place of a read, on the field the keys were
+// recorded on (DCP-16). One received after a later key, or from another
+// field, is not taken, and a password field's is never taken (DCP-11).
+
+/// The file-name field's id, as its own value-change event names it.
+const FIELD_ID: &str = "Dialog > Edit:File name";
+/// The id of the dialog's next field.
+const NEXT_FIELD_ID: &str = "Dialog > Edit:Next";
+
+/// `a` and `b` typed into the field's control, then the value change the
+/// program raised for `b`, then Enter: the field's value is read only after
+/// Enter was dispatched (the scripted read answers "ab" with key 3 dispatched).
+/// The field's own event carried `carried`.
+fn type_ab_enter_read_late(
+    arranged: Controls,
+    carried: &[Carried],
+) -> (Vec<ActionEvent>, Arc<Mutex<Controls>>) {
+    let (backend, _scene, _queries, controls) = MovingFocusBackend::with_controls(
+        save_button_focused(),
+        Controls {
+            reads: VecDeque::from([Some(("ab", 3))]),
+            ..arranged
+        },
+    );
+    controls.lock().unwrap().carried.extend_from_slice(carried);
+    let harness = WorkerTestHarness::new(backend);
+    let t = now_ms();
+    harness.send_event(numbered_in_field(packet_key(1, t, u16::from(b'a')), 1));
+    harness.send_event(numbered_in_field(packet_key(2, t + 1, u16::from(b'b')), 2));
+    harness.send_event(control_value_change(3, t + 2, FIELD)); // raised for `b`
+    harness.send_event(numbered_in_field(layout_key(4, t + 3, 0x0D), 3)); // Enter
+    thread::sleep(Duration::from_millis(300));
+    (harness.shutdown(), controls)
+}
+
+/// What the file holds when no value of the field was taken: the keys alone.
+fn keys_alone() -> Vec<String> {
+    on_field(&["key a", "key b", "key Enter"])
+}
+
+/// The value the field's event carried, received while `b` was the latest key,
+/// is the `type`, and the field is not read for it.
+#[test]
+fn a_value_the_fields_event_carried_before_a_later_key_is_the_type_with_no_read() {
+    let (events, controls) =
+        type_ab_enter_read_late(field_controls(""), &[(FIELD_ID, 2, Ev::Text("ab"))]);
+    assert_eq!(
+        typed_actions_of(&events),
+        on_field(&["type ab", "key Enter"]),
+        "got {events:?}"
+    );
+    assert_eq!(
+        controls.lock().unwrap().value_reads,
+        0,
+        "the carried value, not a read"
+    );
+}
+
+/// A carried value is the field's value, never its text, as a value read is:
+/// the `type`'s element keeps the text it was described with (session format,
+/// `text`).
+#[test]
+fn a_carried_value_on_its_control_keeps_the_entered_value_out_of_the_element_text() {
+    let (events, _controls) = type_ab_enter_read_late(
+        field_controls("File name"),
+        &[(FIELD_ID, 2, Ev::Text("ab"))],
+    );
+    let types: Vec<(String, Option<String>)> = events
+        .iter()
+        .filter_map(|e| match &e.payload {
+            ActionPayload::Type { value, element } => Some((value.clone(), element.text.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        types,
+        vec![("ab".to_string(), Some("File name".to_string()))],
+        "got {events:?}"
+    );
+}
+
+/// A carried value received before `b` was dispatched may lack `b`: it is not
+/// the value of `b`'s change, and the late read leaves the keys.
+#[test]
+fn a_carried_value_received_before_the_last_key_is_not_taken() {
+    let (events, _controls) =
+        type_ab_enter_read_late(field_controls(""), &[(FIELD_ID, 1, Ev::Text("a"))]);
+    assert_eq!(typed_actions_of(&events), keys_alone(), "got {events:?}");
+}
+
+/// A carried value received after Enter was dispatched could hold what Enter
+/// did: it is not taken.
+#[test]
+fn a_carried_value_received_after_a_later_key_is_not_taken() {
+    let (events, _controls) =
+        type_ab_enter_read_late(field_controls(""), &[(FIELD_ID, 3, Ev::Text("ab"))]);
+    assert_eq!(typed_actions_of(&events), keys_alone(), "got {events:?}");
+}
+
+/// A value another field's event carried is no value of this field.
+#[test]
+fn a_value_another_fields_event_carried_is_not_taken() {
+    let (events, _controls) =
+        type_ab_enter_read_late(field_controls(""), &[(NEXT_FIELD_ID, 2, Ev::Text("zz"))]);
+    assert_eq!(typed_actions_of(&events), keys_alone(), "got {events:?}");
+}
+
+/// An event whose own password answer reads a password field makes the value
+/// change a password field's, also where the field's description reads no
+/// password field: the `type` is the mask on an element written as a password
+/// field, with no text, and the field is not read.
+#[test]
+fn an_event_that_reads_a_password_field_gives_the_masked_type() {
+    let (events, controls) =
+        type_ab_enter_read_late(field_controls("File name"), &[(FIELD_ID, 2, Ev::Password)]);
+    assert_eq!(
+        typed_actions_of(&events),
+        on_field(&["type ••••••••", "key Enter"]),
+        "got {events:?}"
+    );
+    let typed: Vec<(Option<String>, Option<String>)> = events
+        .iter()
+        .filter_map(|e| match &e.payload {
+            ActionPayload::Type { element, .. } => {
+                Some((element.element_type.clone(), element.text.clone()))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        typed,
+        vec![(Some("password".to_string()), None)],
+        "got {events:?}"
+    );
+    assert_eq!(controls.lock().unwrap().value_reads, 0);
+}
+
+/// An event that brought no password answer brings no value: the field is
+/// read as without the event.
+#[test]
+fn an_event_with_no_password_answer_brings_no_value_and_the_field_is_read() {
+    let (events, controls) =
+        type_ab_enter_read_late(field_controls(""), &[(FIELD_ID, 2, Ev::NoAnswer)]);
+    assert_eq!(typed_actions_of(&events), keys_alone(), "got {events:?}");
+    assert_eq!(controls.lock().unwrap().value_reads, 1);
+}
+
+/// A field described as a password field takes no carried value, even one
+/// whose event read it as no password field, and is not watched: its `type`
+/// is the mask, and the carried text is in no action.
+#[test]
+fn a_password_field_takes_no_carried_value_and_is_not_watched() {
+    let mut arranged = field_controls("");
+    let field = arranged.own.get_mut(&FIELD).unwrap();
+    field.element_type = Some("password".to_string());
+    field.text = None;
+    let (events, controls) =
+        type_ab_enter_read_late(arranged, &[(FIELD_ID, 2, Ev::Text("secret"))]);
+    assert_eq!(
+        typed_actions_of(&events),
+        on_field(&["type ••••••••", "key Enter"]),
+        "got {events:?}"
+    );
+    assert!(!format!("{events:?}").contains("secret"), "got {events:?}");
+    let controls = controls.lock().unwrap();
+    assert_eq!(controls.value_reads, 0);
+    assert!(
+        controls.watched.is_empty(),
+        "watched {:?}",
+        controls.watched
+    );
+}
+
+/// A carried value received after the worker has read the field in time
+/// changes nothing: a second value change for the same key reads the field
+/// again, and the value read stays the `type`.
+#[test]
+fn a_carried_value_received_after_the_read_changes_nothing() {
+    let (backend, _scene, _queries, controls) = MovingFocusBackend::with_controls(
+        save_button_focused(),
+        field_with_reads(&[("ab", 2), ("ab", 2)]),
+    );
+    let harness = WorkerTestHarness::new(backend);
+    let t = now_ms();
+    harness.send_event(numbered_in_field(packet_key(1, t, u16::from(b'a')), 1));
+    harness.send_event(numbered_in_field(packet_key(2, t + 1, u16::from(b'b')), 2));
+    harness.send_event(control_value_change(3, t + 2, FIELD));
+    reads_reach(&controls, 1);
+    controls.lock().unwrap().carry((FIELD_ID, 2, Ev::Text("a")));
+    harness.send_event(control_value_change(4, now_ms(), FIELD)); // the same key's
+    harness.send_event(numbered_in_field(layout_key(5, now_ms(), 0x0D), 3)); // Enter
+    let events = harness.shutdown();
+    assert_eq!(
+        typed_actions_of(&events),
+        on_field(&["type ab", "key Enter"]),
+        "got {events:?}"
+    );
+}
+
+/// Wait until the worker has read a control's value `count` times. A case
+/// whose next value change is handled only after such a read can then give
+/// the stand-in what came after the read.
+fn reads_reach(controls: &Arc<Mutex<Controls>>, count: u64) {
+    for _ in 0..1000 {
+        if controls.lock().unwrap().value_reads >= count {
+            return;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    panic!("the worker did not read the control {count} times");
+}
+
+// A value change that is no `type` leaves the keys typed before it buffered:
+// a value taken later in the same typing covers every key up to its own, so
+// none of them is written beside it (DCP-18).
+
+/// `a` and `b` typed into the field's control: `a`'s value is read after `b`
+/// was dispatched, and `b`'s value change finds the control answering
+/// nothing. Then `c` and its value change, whose value the scripted reads
+/// or the `carried` values give. The reads answer in the order the script
+/// gives them: the first after `b`, the second nothing, then `rest`.
+fn type_abc_with_a_dropped_change(
+    rest: &[Option<(&'static str, u64)>],
+    carried: &[Carried],
+) -> Vec<ActionEvent> {
+    let mut reads = vec![Some(("a", 2)), None];
+    reads.extend_from_slice(rest);
+    let (backend, _scene, _queries, controls) =
+        MovingFocusBackend::with_controls(save_button_focused(), field_with_answers(&reads));
+    controls.lock().unwrap().carried.extend_from_slice(carried);
+    let harness = WorkerTestHarness::new(backend);
+    let t = now_ms();
+    harness.send_event(numbered_in_field(packet_key(1, t, u16::from(b'a')), 1));
+    harness.send_event(control_value_change(2, t + 1, FIELD)); // read after `b`
+    harness.send_event(numbered_in_field(packet_key(3, t + 2, u16::from(b'b')), 2));
+    harness.send_event(control_value_change(4, t + 3, FIELD)); // answers nothing
+    harness.send_event(numbered_in_field(packet_key(5, t + 4, u16::from(b'c')), 3));
+    harness.send_event(control_value_change(6, t + 5, FIELD));
+    harness.shutdown()
+}
+
+/// The value of `c`, read in time, holds what `a` and `b` entered: it is the
+/// one `type`, and no key of the typing is written beside it.
+#[test]
+fn a_dropped_value_change_leaves_earlier_keys_to_a_value_read_in_time() {
+    let events = type_abc_with_a_dropped_change(&[Some(("abc", 3))], &[]);
+    assert_eq!(
+        typed_in_recorded_order(&events),
+        on_field(&["type abc"]),
+        "got {events:?}"
+    );
+}
+
+/// The same with the value of `c` carried by the field's own event.
+#[test]
+fn a_dropped_value_change_leaves_earlier_keys_to_a_carried_value() {
+    let events = type_abc_with_a_dropped_change(&[], &[(FIELD_ID, 3, Ev::Text("abc"))]);
+    assert_eq!(
+        typed_in_recorded_order(&events),
+        on_field(&["type abc"]),
+        "got {events:?}"
+    );
+}
+
+/// On a field described by focus: `b`'s value change finds the focus moved
+/// off the field by the program, and is no `type`. The value of `c`, read in
+/// time once the focus is back, is the one `type`.
+#[test]
+fn a_value_change_dropped_off_the_marked_field_leaves_earlier_keys_to_a_later_value() {
+    let (backend, scene, _queries, controls) =
+        MovingFocusBackend::with_controls(file_name_field(""), Controls::default());
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(numbered_in_dialog(
+        packet_key(1, now_ms(), u16::from(b'a')),
+        1,
+    ));
+    harness.settled(&controls);
+    show_value(&scene, "a");
+    controls.lock().unwrap().latest_keys.insert(DIALOG, 2); // read after `b`
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    harness.send_event(numbered_in_dialog(
+        packet_key(3, now_ms(), u16::from(b'b')),
+        2,
+    ));
+    harness.settled(&controls);
+    let field = scene.lock().unwrap().element.clone();
+    scene.lock().unwrap().element = scene_element("Button", "Dialog > Button:Save", None);
+    harness.send_event(in_dialog(value_change(4, now_ms(), DIALOG)));
+    harness.settled(&controls);
+    scene.lock().unwrap().element = field;
+    show_value(&scene, "abc");
+    controls.lock().unwrap().latest_keys.insert(DIALOG, 3);
+    harness.send_event(numbered_in_dialog(
+        packet_key(5, now_ms(), u16::from(b'c')),
+        3,
+    ));
+    harness.send_event(in_dialog(value_change(6, now_ms(), DIALOG)));
+    let events = harness.shutdown();
+    assert_eq!(
+        typed_in_recorded_order(&events),
+        on_field(&["type abc"]),
+        "got {events:?}"
+    );
+}
+
+/// With no later value taken, the keys come out when the typing ends, after
+/// the `type` taken before them, in the order pressed: `a` read in time, `b`
+/// read after `c`, `c`'s value change answering nothing, then Enter.
+#[test]
+fn keys_a_dropped_value_change_leaves_come_out_when_the_typing_ends() {
+    let (backend, _scene, _queries, _controls) = MovingFocusBackend::with_controls(
+        save_button_focused(),
+        field_with_answers(&[Some(("a", 1)), Some(("ab", 3)), None]),
+    );
+    let harness = WorkerTestHarness::new(backend);
+    let t = now_ms();
+    harness.send_event(numbered_in_field(packet_key(1, t, u16::from(b'a')), 1));
+    harness.send_event(control_value_change(2, t + 1, FIELD)); // in time
+    harness.send_event(numbered_in_field(packet_key(3, t + 2, u16::from(b'b')), 2));
+    harness.send_event(control_value_change(4, t + 3, FIELD)); // read after `c`
+    harness.send_event(numbered_in_field(packet_key(5, t + 4, u16::from(b'c')), 3));
+    harness.send_event(control_value_change(6, t + 5, FIELD)); // answers nothing
+    harness.send_event(numbered_in_field(layout_key(7, t + 6, 0x0D), 4)); // Enter
+    let events = harness.shutdown();
+    assert_eq!(
+        typed_in_recorded_order(&events),
+        on_field(&["type a", "key b", "key c", "key Enter"]),
+        "got {events:?}"
+    );
+}
+
+// A `type` pending at a value change that is no `type` stays the field's one
+// `type`: a value taken later in the same typing is its value (DCP-16,
+// DCP-18).
+
+/// `a` typed into the field's control and its value read in time, so its
+/// `type` is pending; then `b`, whose value change finds the control
+/// answering nothing; then what `then` sends. The reads answer in the order
+/// the script gives them: "a" in time, nothing, then `rest`.
+fn type_a_then_b_with_a_dropped_change(
+    rest: &[Option<(&'static str, u64)>],
+    carried: &[Carried],
+    then: impl FnOnce(&WorkerTestHarness, u64),
+) -> Vec<ActionEvent> {
+    let mut reads = vec![Some(("a", 1)), None];
+    reads.extend_from_slice(rest);
+    let (backend, _scene, _queries, controls) =
+        MovingFocusBackend::with_controls(save_button_focused(), field_with_answers(&reads));
+    controls.lock().unwrap().carried.extend_from_slice(carried);
+    let harness = WorkerTestHarness::new(backend);
+    let t = now_ms();
+    harness.send_event(numbered_in_field(packet_key(1, t, u16::from(b'a')), 1));
+    harness.send_event(control_value_change(2, t + 1, FIELD)); // in time
+    harness.send_event(numbered_in_field(packet_key(3, t + 2, u16::from(b'b')), 2));
+    harness.send_event(control_value_change(4, t + 3, FIELD)); // answers nothing
+    then(&harness, t + 4);
+    harness.shutdown()
+}
+
+/// `c` and its value change, sent at `t`.
+fn then_c_and_its_value_change(harness: &WorkerTestHarness, t: u64) {
+    harness.send_event(numbered_in_field(packet_key(5, t, u16::from(b'c')), 3));
+    harness.send_event(control_value_change(6, t + 1, FIELD));
+}
+
+/// The value of `c`, read in time, is the value of the `type` pending since
+/// `a`: the typing is one `type`, and no key of it is written beside it.
+#[test]
+fn a_type_pending_at_a_dropped_value_change_takes_a_later_value_read_in_time() {
+    let events =
+        type_a_then_b_with_a_dropped_change(&[Some(("abc", 3))], &[], then_c_and_its_value_change);
+    assert_eq!(
+        typed_actions_of(&events),
+        on_field(&["type abc"]),
+        "got {events:?}"
+    );
+}
+
+/// The same with the value of `c` carried by the field's own event.
+#[test]
+fn a_type_pending_at_a_dropped_value_change_takes_a_later_carried_value() {
+    let events = type_a_then_b_with_a_dropped_change(
+        &[],
+        &[(FIELD_ID, 3, Ev::Text("abc"))],
+        then_c_and_its_value_change,
+    );
+    assert_eq!(
+        typed_actions_of(&events),
+        on_field(&["type abc"]),
+        "got {events:?}"
+    );
+}
+
+/// With no later value taken, the pending `type` and then the key come out
+/// when the typing ends, in the order typed, ahead of the Enter that ended
+/// it.
+#[test]
+fn a_type_pending_at_a_dropped_value_change_comes_out_ahead_of_its_keys_when_the_typing_ends() {
+    let events = type_a_then_b_with_a_dropped_change(&[], &[], |harness, t| {
+        harness.send_event(numbered_in_field(layout_key(5, t, 0x0D), 3)); // Enter
+    });
+    assert_eq!(
+        typed_actions_of(&events),
+        on_field(&["type a", "key b", "key Enter"]),
+        "got {events:?}"
+    );
+}
+
+/// A pause ends nothing for the key either: its value change came, so the
+/// wait for keys that took no text does not write it, and the value of `c`,
+/// read in time after the pause, makes it part of the one `type`.
+#[test]
+fn a_key_kept_at_a_dropped_value_change_waits_through_a_pause() {
+    let events = type_a_then_b_with_a_dropped_change(&[Some(("abc", 3))], &[], |harness, _| {
+        thread::sleep(Duration::from_millis(900));
+        then_c_and_its_value_change(harness, now_ms());
+    });
+    assert_eq!(
+        typed_actions_of(&events),
+        on_field(&["type abc"]),
+        "got {events:?}"
+    );
+}
+
+/// A dead key waiting for the key after it when the value change comes is
+/// no key after the pending `type`: what it was is not decided yet. `c` and
+/// its value, a dead key, a value change that gives no value, then Enter,
+/// with which the program enters the accent. The `type` pending since `c` is
+/// written at Enter with no `key` for the dead key behind it, and the dead
+/// key is part of the text entered then (docent#769).
+#[test]
+fn a_dead_key_waiting_at_a_dropped_value_change_is_no_key_after_the_type() {
+    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(in_dialog(layout_key(1, now_ms(), 0x43)));
+    field_holds(&scene, "c");
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_key(3));
+    thread::sleep(Duration::from_millis(150));
+    {
+        let mut scene = scene.lock().unwrap();
+        scene.element.text = None;
+        scene.element.value = None;
+    }
+    harness.send_event(in_dialog(value_change(4, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    field_holds(&scene, "c");
+    harness.send_event(in_dialog(layout_key(5, now_ms(), 0x0D)));
+    field_holds(&scene, "c\u{b4}\r\n");
+    harness.send_event(in_dialog(value_change(6, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(900));
+    assert_eq!(
+        types_and_keys(&harness.shutdown()),
+        vec!["type c", "key Enter", "type c\u{b4}\r\n"]
+    );
+}
+
+/// On a field described by focus, with a `type` pending: the value of `a`
+/// is read in time, `b`'s value change finds the focus moved off the field
+/// by the program and is no `type`, and the value of `c`, read in time once
+/// the focus is back, is the value of the `type` pending since `a`.
+#[test]
+fn a_type_pending_at_a_value_change_dropped_off_the_marked_field_takes_a_later_value() {
+    let (backend, scene, _queries, controls) =
+        MovingFocusBackend::with_controls(file_name_field(""), Controls::default());
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(numbered_in_dialog(
+        packet_key(1, now_ms(), u16::from(b'a')),
+        1,
+    ));
+    harness.settled(&controls);
+    show_value(&scene, "a");
+    controls.lock().unwrap().latest_keys.insert(DIALOG, 1); // read in time
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    harness.send_event(numbered_in_dialog(
+        packet_key(3, now_ms(), u16::from(b'b')),
+        2,
+    ));
+    harness.settled(&controls);
+    let field = scene.lock().unwrap().element.clone();
+    scene.lock().unwrap().element = scene_element("Button", "Dialog > Button:Save", None);
+    harness.send_event(in_dialog(value_change(4, now_ms(), DIALOG)));
+    harness.settled(&controls);
+    scene.lock().unwrap().element = field;
+    show_value(&scene, "abc");
+    controls.lock().unwrap().latest_keys.insert(DIALOG, 3);
+    harness.send_event(numbered_in_dialog(
+        packet_key(5, now_ms(), u16::from(b'c')),
+        3,
+    ));
+    harness.send_event(in_dialog(value_change(6, now_ms(), DIALOG)));
+    let events = harness.shutdown();
+    assert_eq!(
+        typed_in_recorded_order(&events),
+        on_field(&["type abc"]),
+        "got {events:?}"
+    );
+}
+
+// The value change of a key takes the value an event carried for that key
+// also where the worker gets to it after later keys carried values of their
+// own (DCP-18).
+
+/// `a` and `b` typed into the field's control, each followed by its value
+/// change, then the key `ender`: every read of the field comes after `ender`
+/// was dispatched. The field's own events, `carried`, were all received
+/// before the worker got to the first value change.
+fn type_ab_then_with_events(ender: u32, carried: &[Carried]) -> Vec<ActionEvent> {
+    let (backend, _scene, _queries, controls) = MovingFocusBackend::with_controls(
+        save_button_focused(),
+        field_with_reads(&[("ab", 3), ("ab", 3)]),
+    );
+    controls.lock().unwrap().carried.extend_from_slice(carried);
+    let harness = WorkerTestHarness::new(backend);
+    let t = now_ms();
+    harness.send_event(numbered_in_field(packet_key(1, t, u16::from(b'a')), 1));
+    harness.send_event(control_value_change(2, t + 1, FIELD));
+    harness.send_event(numbered_in_field(packet_key(3, t + 2, u16::from(b'b')), 2));
+    harness.send_event(control_value_change(4, t + 3, FIELD));
+    harness.send_event(numbered_in_field(layout_key(5, t + 4, ender), 3));
+    harness.shutdown()
+}
+
+/// Events stamped with `a`, `b` and Enter, all received before the worker got
+/// to `a`'s value change: each value change takes the value carried for its
+/// own key, and the one `type` holds both letters.
+#[test]
+fn each_value_change_takes_the_value_carried_for_its_own_key_when_later_keys_carried_values_too() {
+    let events = type_ab_then_with_events(
+        0x0D,
+        &[
+            (FIELD_ID, 1, Ev::Text("a")),
+            (FIELD_ID, 2, Ev::Text("ab")),
+            (FIELD_ID, 3, Ev::Text("ab")),
+        ],
+    );
+    assert_eq!(
+        typed_in_recorded_order(&events),
+        on_field(&["type ab", "key Enter"]),
+        "got {events:?}"
+    );
+}
+
+/// The event of `b` came only after Tab was dispatched: the `type` holds the
+/// value carried for `a`, then `b` and Tab are keys.
+#[test]
+fn a_last_key_whose_event_came_after_the_next_key_is_a_key_behind_the_value_taken_before_it() {
+    let events = type_ab_then_with_events(
+        0x09,
+        &[(FIELD_ID, 1, Ev::Text("a")), (FIELD_ID, 3, Ev::Text("ab"))],
+    );
+    assert_eq!(
+        typed_in_recorded_order(&events),
+        on_field(&["type a", "key b", "key Tab"]),
+        "got {events:?}"
+    );
+}
+
+/// `a` typed, its value carried in time; then `b` and `c`, and only then the
+/// value changes raised for them, then Enter. The event of `b` came after `c`
+/// was dispatched and carried "ab"; the event of `c`, carrying "abc", came
+/// before Enter but only after the worker had taken "ab" for `c`. Each value
+/// is taken for its own value change: the one `type` holds "abc".
+#[test]
+fn a_later_event_of_a_key_given_a_value_is_taken_for_the_next_value_change() {
+    let (backend, _scene, _queries, controls) =
+        MovingFocusBackend::with_controls(save_button_focused(), field_with_reads(&[("abc", 4)]));
+    {
+        let mut controls = controls.lock().unwrap();
+        controls
+            .carried
+            .extend_from_slice(&[(FIELD_ID, 1, Ev::Text("a")), (FIELD_ID, 3, Ev::Text("ab"))]);
+        controls.later.push((2, (FIELD_ID, 3, Ev::Text("abc"))));
+    }
+    let harness = WorkerTestHarness::new(backend);
+    let t = now_ms();
+    harness.send_event(numbered_in_field(packet_key(1, t, u16::from(b'a')), 1));
+    harness.send_event(control_value_change(2, t + 1, FIELD));
+    harness.send_event(numbered_in_field(packet_key(3, t + 2, u16::from(b'b')), 2));
+    harness.send_event(numbered_in_field(packet_key(4, t + 3, u16::from(b'c')), 3));
+    harness.send_event(control_value_change(5, t + 4, FIELD)); // raised for `b`
+    harness.send_event(control_value_change(6, t + 5, FIELD)); // raised for `c`
+    harness.send_event(numbered_in_field(layout_key(7, t + 6, 0x0D), 4)); // Enter
+    let events = harness.shutdown();
+    assert_eq!(
+        typed_in_recorded_order(&events),
+        on_field(&["type abc", "key Enter"]),
+        "got {events:?}"
+    );
+}
+
+/// An earlier event of the field answered a password field, and a newer one
+/// answered no password field and carried a value: the value change is a
+/// password field's, its `type` the mask, and the value is in no action.
+#[test]
+fn a_password_answer_that_is_not_the_newest_event_gives_the_masked_type() {
+    let (events, controls) = type_ab_enter_read_late(
+        field_controls("File name"),
+        &[(FIELD_ID, 1, Ev::Password), (FIELD_ID, 2, Ev::Text("ab"))],
+    );
+    assert_eq!(
+        typed_actions_of(&events),
+        on_field(&["type ••••••••", "key Enter"]),
+        "got {events:?}"
+    );
+    assert!(!format!("{events:?}").contains("\"ab\""), "got {events:?}");
+    assert_eq!(controls.lock().unwrap().value_reads, 0);
+}
+
+/// The field's events received while `b` was the latest key carried "ab",
+/// then brought no password answer: `b` has no value from an event, and the
+/// field is read as without one.
+#[test]
+fn an_event_with_no_password_answer_after_a_value_of_its_key_brings_that_key_no_value() {
+    let (events, controls) = type_ab_enter_read_late(
+        field_controls(""),
+        &[(FIELD_ID, 2, Ev::Text("ab")), (FIELD_ID, 2, Ev::NoAnswer)],
+    );
+    assert_eq!(typed_actions_of(&events), keys_alone(), "got {events:?}");
+    assert_eq!(controls.lock().unwrap().value_reads, 1);
+}
+
+/// A field described as a password field takes none of the values its events
+/// carried, whichever key each was received at: its `type` is the mask.
+#[test]
+fn a_password_field_takes_none_of_the_values_its_events_carried_for_any_key() {
+    let mut arranged = field_controls("");
+    let field = arranged.own.get_mut(&FIELD).unwrap();
+    field.element_type = Some("password".to_string());
+    field.text = None;
+    let (events, controls) = type_ab_enter_read_late(
+        arranged,
+        &[
+            (FIELD_ID, 1, Ev::Text("s")),
+            (FIELD_ID, 2, Ev::Text("se")),
+            (FIELD_ID, 3, Ev::Text("sec")),
+        ],
+    );
+    assert_eq!(
+        typed_actions_of(&events),
+        on_field(&["type ••••••••", "key Enter"]),
+        "got {events:?}"
+    );
+    let written = format!("{events:?}");
+    assert!(
+        !written.contains("\"s\"") && !written.contains("\"se\"") && !written.contains("\"sec\""),
+        "got {events:?}"
+    );
+    assert!(controls.lock().unwrap().watched.is_empty());
+}
+
+/// A paste whose value the field's event carried before Enter was dispatched:
+/// the pasted text is the `type`, where a late read leaves it in no action.
+#[test]
+fn a_pasted_value_the_fields_event_carried_before_a_later_key_is_the_type() {
+    let (backend, _scene, _queries, controls) = MovingFocusBackend::with_controls(
+        save_button_focused(),
+        field_with_reads(&[("pasted", 2)]),
+    );
+    controls
+        .lock()
+        .unwrap()
+        .carried
+        .push((FIELD_ID, 1, Ev::Text("pasted")));
+    let harness = WorkerTestHarness::new(backend);
+    let t = now_ms();
+    let mut ctrl_v = numbered_in_field(layout_key(1, t, 0x56), 1);
+    ctrl_v.modifiers = (true, false, false, false);
+    harness.send_event(ctrl_v);
+    harness.send_event(control_value_change(2, t + 1, FIELD)); // read after Enter
+    harness.send_event(numbered_in_field(layout_key(3, t + 2, 0x0D), 2)); // Enter
+    thread::sleep(Duration::from_millis(300));
+    assert_eq!(
+        typed_in_recorded_order(&harness.shutdown()),
+        on_field(&["key v", "type pasted", "key Enter"])
+    );
+}
+
+/// Show `value` in the scene's field.
+fn show_value(scene: &Mutex<FocusScene>, value: &str) {
+    let mut scene = scene.lock().unwrap();
+    scene.element.text = Some(value.to_string());
+    scene.element.value = Some(value.to_string());
+}
+
+/// The dialog's next field, focused after a focus change the person made.
+fn next_field_focused() -> FocusScene {
+    FocusScene {
+        epoch: 2,
+        foreground: DIALOG,
+        element: scene_element("Edit", NEXT_FIELD_ID, Some("")),
+    }
+}
+
+/// A key of the dialog, numbered `number` among the dialog's keys.
+fn numbered_in_dialog(raw: RawEvent, number: u64) -> RawEvent {
+    let mut raw = in_dialog(raw);
+    raw.callback_params[3] |= key_number_param(number);
+    raw
+}
+
+/// Where the person is when the worker gets to the value change raised for
+/// `b` (see [`type_ab_then_by_focus`]).
+enum AfterB {
+    /// Still in the field typed into.
+    Stays,
+    /// In the dialog's next field.
+    NextField,
+    /// In another window, brought to the front.
+    OtherWindow,
+}
+
+/// `a` and `b` typed into a field described by focus, then `ender`. The value
+/// of `a` is read in time; that of `b` only after `ender` was dispatched, and,
+/// as `after_b` says, after the focus or the window left the field. The
+/// field's own event carried "ab" while `b` was the latest key.
+fn type_ab_then_by_focus(ender: u32, after_b: AfterB) -> Vec<ActionEvent> {
+    let (backend, scene, _queries, controls) =
+        MovingFocusBackend::with_controls(file_name_field(""), Controls::default());
+    controls
+        .lock()
+        .unwrap()
+        .carried
+        .push((FIELD_ID, 2, Ev::Text("ab")));
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(numbered_in_dialog(
+        packet_key(1, now_ms(), u16::from(b'a')),
+        1,
+    ));
+    thread::sleep(Duration::from_millis(150));
+    show_value(&scene, "a");
+    controls.lock().unwrap().latest_keys.insert(DIALOG, 1);
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(numbered_in_dialog(
+        packet_key(3, now_ms(), u16::from(b'b')),
+        2,
+    ));
+    thread::sleep(Duration::from_millis(150));
+    controls.lock().unwrap().latest_keys.insert(DIALOG, 3);
+    match after_b {
+        AfterB::Stays => show_value(&scene, "ab"),
+        AfterB::NextField => *scene.lock().unwrap() = next_field_focused(),
+        AfterB::OtherWindow => {
+            *scene.lock().unwrap() = FocusScene {
+                epoch: 2,
+                foreground: OTHER_WINDOW,
+                element: scene_element("Edit", "Document > Edit:Text Editor", Some("text")),
+            }
+        }
+    }
+    harness.send_event(in_dialog(value_change(4, now_ms(), DIALOG))); // raised for `b`
+    thread::sleep(Duration::from_millis(150));
+    let mut end = numbered_in_dialog(layout_key(5, now_ms(), ender), 3);
+    end.focus_epoch = scene.lock().unwrap().epoch;
+    harness.send_event(end);
+    thread::sleep(Duration::from_millis(900));
+    harness.shutdown()
+}
+
+/// The measured case of a field described by focus: Enter came before the
+/// last letter's value was read. The value the event carried is the `type`.
+#[test]
+fn a_value_carried_before_enter_in_a_field_described_by_focus_is_the_type() {
+    let events = type_ab_then_by_focus(0x0D, AfterB::Stays);
+    assert_eq!(
+        typed_actions_of(&events),
+        on_field(&["type ab", "key Enter"]),
+        "got {events:?}"
+    );
+}
+
+/// Tab moved the focus to the next field before the last letter's value was
+/// read: the value the event carried is the `type` of the field the keys were
+/// recorded on, and `b` is no `key`.
+#[test]
+fn a_value_carried_before_tab_moved_the_focus_is_the_type_of_the_field_typed_into() {
+    let events = type_ab_then_by_focus(0x09, AfterB::NextField);
+    let actions = typed_actions_of(&events);
+    assert!(
+        actions.contains(&format!("type ab {IN_FIELD}")),
+        "got {actions:?}"
+    );
+    assert!(
+        !actions.iter().any(|a| a.starts_with("key b ")),
+        "got {actions:?}"
+    );
+}
+
+/// Another window came to the front before the last letter's value was read:
+/// the value the event carried is the `type` of the field the keys were
+/// recorded on, and `b` is no `key`.
+#[test]
+fn a_value_carried_before_another_window_came_to_the_front_is_the_type_of_the_field_typed_into() {
+    let events = type_ab_then_by_focus(0x0D, AfterB::OtherWindow);
+    let actions = typed_actions_of(&events);
+    assert!(
+        actions.contains(&format!("type ab {IN_FIELD}")),
+        "got {actions:?}"
+    );
+    assert!(
+        !actions.iter().any(|a| a.starts_with("key b ")),
+        "got {actions:?}"
+    );
+}
+
+/// The field being typed into is watched for its value, once however many
+/// keys go to it, and the next field typed into is watched in its turn.
+#[test]
+fn the_field_being_typed_into_is_watched_once_and_then_the_next() {
+    let (backend, scene, _queries, controls) =
+        MovingFocusBackend::with_controls(file_name_field(""), Controls::default());
+    let harness = WorkerTestHarness::new(backend);
+    for (seq, unit) in [(1, b'a'), (2, b'b')] {
+        harness.send_event(in_dialog(packet_key(seq, now_ms(), u16::from(unit))));
+        thread::sleep(Duration::from_millis(150));
+    }
+    *scene.lock().unwrap() = next_field_focused();
+    let mut x = in_dialog(packet_key(3, now_ms(), u16::from(b'x')));
+    x.focus_epoch = 2;
+    harness.send_event(x);
+    thread::sleep(Duration::from_millis(300));
+    harness.shutdown();
+    assert_eq!(
+        controls.lock().unwrap().watched,
+        vec![FIELD_ID.to_string(), NEXT_FIELD_ID.to_string()]
+    );
+}
+
+/// The `type` a carried value makes on a field described by focus states
+/// when its element was described: when the worker settled the latest key's
+/// element, not when it got to the value change (session format,
+/// `described_after_ms`).
+#[test]
+fn a_carried_value_by_focus_states_when_its_key_described_the_field() {
+    let (backend, _scene, _queries, controls) =
+        MovingFocusBackend::with_controls(file_name_field(""), Controls::default());
+    controls
+        .lock()
+        .unwrap()
+        .carried
+        .push((FIELD_ID, 2, Ev::Text("ab")));
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(numbered_in_dialog(
+        packet_key(1, now_ms(), u16::from(b'a')),
+        1,
+    ));
+    let b_at = now_ms();
+    harness.send_event(numbered_in_dialog(packet_key(2, b_at, u16::from(b'b')), 2));
+    // The worker gets to the value change raised for `b` well after `b`.
+    thread::sleep(Duration::from_millis(400));
+    harness.send_event(in_dialog(value_change(3, b_at + 1, DIALOG)));
+    thread::sleep(Duration::from_millis(300));
+    let events = harness.shutdown();
+
+    let typed: Vec<(String, Option<u64>)> = events
+        .iter()
+        .filter_map(|e| match &e.payload {
+            ActionPayload::Type { value, element } => {
+                Some((value.clone(), element.described_after_ms))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(typed.len(), 1, "got {events:?}");
+    assert_eq!(typed[0].0, "ab", "got {events:?}");
+    assert!(
+        typed[0].1.is_some_and(|ms| ms < 200),
+        "described {:?} ms after the value change",
+        typed[0].1
+    );
+}
+
+/// A field described by focus that reads as a password field from the latest
+/// key on (the person ticked "hide"): that key ends the watch, and the value
+/// its event carried with a no-password answer is not taken. The value change
+/// is the field's masked `type`, and the text is in no action.
+#[test]
+fn a_field_that_turns_password_while_typed_into_takes_no_carried_value() {
+    let (backend, scene, _queries, controls) =
+        MovingFocusBackend::with_controls(file_name_field(""), Controls::default());
+    controls
+        .lock()
+        .unwrap()
+        .carried
+        .push((FIELD_ID, 2, Ev::Text("ab")));
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(numbered_in_dialog(
+        packet_key(1, now_ms(), u16::from(b'a')),
+        1,
+    ));
+    thread::sleep(Duration::from_millis(150));
+    let epoch = 1 + FOCUS_EPOCH_PERSON_STEP;
+    {
+        let mut scene = scene.lock().unwrap();
+        scene.epoch = epoch;
+        scene.element.element_type = Some("password".to_string());
+        scene.element.text = None;
+        scene.element.value = None;
+    }
+    let mut b = numbered_in_dialog(packet_key(2, now_ms(), u16::from(b'b')), 2);
+    b.focus_epoch = epoch;
+    harness.send_event(b);
+    thread::sleep(Duration::from_millis(150));
+    controls.lock().unwrap().latest_keys.insert(DIALOG, 2);
+    let ended = controls.lock().unwrap().ended;
+    let mut change = in_dialog(value_change(3, now_ms(), DIALOG));
+    change.focus_epoch = epoch;
+    harness.send_event(change);
+    thread::sleep(Duration::from_millis(300));
+    let events = harness.shutdown();
+
+    assert_eq!(ended, 1, "the password-described key ended the watch");
+    let types = type_values_of(&events);
+    assert!(!types.is_empty(), "got {events:?}");
+    assert!(
+        types.iter().all(|value| value == "••••••••"),
+        "got {events:?}"
+    );
+    assert!(!format!("{events:?}").contains("\"ab\""), "got {events:?}");
+}
+
+/// The field watched since its first key, re-described as a password field at
+/// a later key: that key ends the watch and starts none, and the carried text
+/// is in no action.
+#[test]
+fn a_key_described_as_a_password_field_ends_the_watch_of_its_own_field() {
+    let (backend, scene, _, controls) =
+        MovingFocusBackend::with_controls(save_button_focused(), field_controls(""));
+    controls
+        .lock()
+        .unwrap()
+        .carried
+        .push((FIELD_ID, 3, Ev::Text("ase")));
+    let harness = WorkerTestHarness::new(backend);
+
+    let t = now_ms();
+    harness.send_event(numbered_in_field(packet_key(1, t, u16::from(b'a')), 1));
+    thread::sleep(Duration::from_millis(150));
+    let epoch = 1 + FOCUS_EPOCH_PERSON_STEP;
+    scene.lock().unwrap().epoch = epoch;
+    {
+        let mut controls = controls.lock().unwrap();
+        let field = controls.own.get_mut(&FIELD).unwrap();
+        field.element_type = Some("password".to_string());
+        field.text = None;
+        field.value = None;
+    }
+    for (i, unit) in b"se".iter().copied().enumerate() {
+        let number = 2 + i as u64;
+        let mut key = numbered_in_field(packet_key(number, t + number, u16::from(unit)), number);
+        key.focus_epoch = epoch;
+        harness.send_event(key);
+    }
+    thread::sleep(Duration::from_millis(150));
+    let ended = controls.lock().unwrap().ended;
+    let mut change = control_value_change(4, t + 4, FIELD);
+    change.focus_epoch = epoch;
+    harness.send_event(change);
+    thread::sleep(Duration::from_millis(300));
+    let events = harness.shutdown();
+
+    assert_eq!(ended, 1, "the first password-described key ended the watch");
+    assert_eq!(controls.lock().unwrap().watched, vec![FIELD_ID.to_string()]);
+    assert!(!format!("{events:?}").contains("ase"), "got {events:?}");
+}
+
+/// A key that types no text into the field (Backspace) ends the watch and
+/// takes none: its own value change is read, not taken from an event.
+#[test]
+fn a_key_that_types_no_text_ends_the_watch() {
+    let (backend, _scene, _queries, controls) = MovingFocusBackend::with_controls(
+        save_button_focused(),
+        field_with_reads(&[("a", 1), ("", 2)]),
+    );
+    controls
+        .lock()
+        .unwrap()
+        .carried
+        .push((FIELD_ID, 2, Ev::Text("x")));
+    let harness = WorkerTestHarness::new(backend);
+    let t = now_ms();
+    harness.send_event(numbered_in_field(packet_key(1, t, u16::from(b'a')), 1));
+    harness.send_event(control_value_change(2, t + 1, FIELD));
+    harness.send_event(numbered_in_field(layout_key(3, t + 2, 0x08), 2)); // Backspace
+    thread::sleep(Duration::from_millis(150));
+    let ended = controls.lock().unwrap().ended;
+    harness.send_event(control_value_change(4, t + 3, FIELD));
+    thread::sleep(Duration::from_millis(300));
+    let events = harness.shutdown();
+
+    assert_eq!(ended, 1, "Backspace ended the watch");
+    assert!(
+        !type_values_of(&events).contains(&"x".to_string()),
+        "got {events:?}"
+    );
+    assert_eq!(controls.lock().unwrap().value_reads, 2);
+}
+
 /// The `type` and `key` actions of a recording, each as one word and its
 /// text, in the order they were written.
 fn types_and_keys(events: &[ActionEvent]) -> Vec<String> {
@@ -11504,8 +11327,8 @@ fn a_key_that_took_no_text_is_written_ahead_of_the_dead_key_behind_it_when_the_t
 
 #[test]
 fn a_value_reported_again_while_only_a_dead_key_waits_is_no_second_type() {
-    // C and its value, a dead key, a value change that gives no value (it
-    // writes the `type` and keeps the keys), and then the program reports the
+    // C and its value, a dead key, a value change that gives no value (no
+    // `type`: the pending one stays pending), and then the program reports the
     // field's value once more. Only the dead key is buffered, and it enters
     // nothing, so the report is a repeat and no text typed over itself.
     let set_value = |scene: &Arc<Mutex<FocusScene>>, value: Option<&str>| {
@@ -12974,4 +12797,231 @@ mod selection_control {
         let events = run(controls_with(Some(combo), &[]), vec![after_key(1, t, 1)]);
         assert_eq!(selects_of(&events), Vec::new(), "got {events:?}");
     }
+}
+
+/// A wheel event of a scroll still settling: `delta` wheel-delta units, made
+/// at `timestamp`, numbered `sequence_id`.
+fn wheel_event(sequence_id: u64, timestamp: u64, delta: f64) -> RawEvent {
+    let mut raw = make_raw_event(RawEventType::Scroll, 100);
+    raw.sequence_id = sequence_id;
+    raw.timestamp = timestamp;
+    raw.scroll_delta = delta;
+    raw
+}
+
+/// Wall-clock milliseconds, so the worker's debounce tick (which compares
+/// against the real clock) holds buffered keys until the test's own events land.
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64
+}
+
+/// A pool of three workers, as the capture runs, over the stand-in backend,
+/// and the stream its actions arrive on.
+fn three_worker_pool() -> (WorkerPool, mpsc::Receiver<ActionEvent>) {
+    let (action_tx, action_rx) = mpsc::channel::<ActionEvent>();
+    let pool = WorkerPool::new(3, action_tx, |index, rx, queue_len, sender, pending| {
+        thread::spawn(move || {
+            let ep = Arc::new(AtomicU32::new(0));
+            worker_loop(
+                index,
+                MockBackend::new(),
+                rx,
+                queue_len,
+                sender,
+                ep,
+                pending,
+                None,
+            );
+        })
+    });
+    (pool, action_rx)
+}
+
+/// The scroll and the action of the press after it, in the order the panel's
+/// reorder buffer puts them (by sequence number, an unnumbered action where it
+/// arrives), with the scroll's number and time.
+fn in_panel_order(events: &[ActionEvent]) -> Vec<(&'static str, Option<u64>, u64)> {
+    let mut placed: Vec<(&'static str, Option<u64>, u64)> = Vec::new();
+    for e in events {
+        let name = match e.payload {
+            ActionPayload::Scroll { .. } => "scroll",
+            ActionPayload::Click { .. } => "click",
+            ActionPayload::Key { .. } => "key",
+            _ => continue,
+        };
+        let at = match e.sequence_id {
+            None => placed.len(),
+            Some(seq) => placed
+                .iter()
+                .position(|(_, other, _)| other.is_some_and(|o| o > seq))
+                .unwrap_or(placed.len()),
+        };
+        placed.insert(at, (name, e.sequence_id, e.timestamp));
+    }
+    placed
+}
+
+/// The array order is the person's order (replay-sufficiency.md, Field
+/// Taxonomy). A click made while the scroll before it is still settling ends
+/// that scroll (core CP-16): the scroll is written ahead of the click,
+/// numbered as the last wheel event it holds and timed no later than the
+/// click; the wheel turned after the click is the next scroll. It was one
+/// scroll, written when it settled, unnumbered, and so stood behind the
+/// click. The click goes to another worker than the wheel events, as a click
+/// can.
+#[test]
+fn a_scroll_still_settling_is_written_ahead_of_the_click_after_it() {
+    let (mut pool, actions) = three_worker_pool();
+    let now = now_ms();
+    for i in 0..3 {
+        pool.dispatch(wheel_event(i + 1, now + i * 10, 150.0));
+    }
+    let mut click = make_raw_event(RawEventType::Click, 100);
+    click.sequence_id = 4;
+    click.timestamp = now + 60;
+    pool.dispatch(click);
+    for i in 4..7 {
+        pool.dispatch(wheel_event(i + 1, now + 70 + (i - 4) * 10, 150.0));
+    }
+
+    thread::sleep(Duration::from_millis(100));
+    pool.shutdown();
+    let events: Vec<ActionEvent> = actions.try_iter().collect();
+
+    let placed = in_panel_order(&events);
+    let order: Vec<&str> = placed.iter().map(|(name, _, _)| *name).collect();
+    assert_eq!(
+        order,
+        ["scroll", "click", "scroll"],
+        "the click ends the scroll before it, which is written ahead of it"
+    );
+    assert_eq!(placed[0].1, Some(3), "numbered as its last wheel event");
+    assert_eq!(
+        placed[2].1,
+        Some(7),
+        "the scroll after the click is its own"
+    );
+    assert!(placed[0].2 <= now + 60, "timed no later than the click");
+    // The scroll the click ends is in the window its wheel events were made
+    // in, the click's window here.
+    let scroll = events
+        .iter()
+        .find(|e| matches!(e.payload, ActionPayload::Scroll { .. }) && e.sequence_id == Some(3))
+        .expect("the scroll the click ends");
+    let click = events
+        .iter()
+        .find(|e| matches!(e.payload, ActionPayload::Click { .. }))
+        .expect("the click");
+    assert!(scroll.context_id.is_some(), "the scroll names its window");
+    assert_eq!(scroll.context_id, click.context_id);
+    assert_eq!(scroll.window_rect, click.window_rect);
+}
+
+/// A key pressed while a scroll is still settling ends it the same way.
+#[test]
+fn a_scroll_still_settling_is_written_ahead_of_the_key_after_it() {
+    let (mut pool, actions) = three_worker_pool();
+    let now = now_ms();
+    for i in 0..3 {
+        pool.dispatch(wheel_event(i + 1, now + i * 10, 150.0));
+    }
+    let mut key = make_raw_event(RawEventType::Keyboard, 100);
+    key.sequence_id = 4;
+    key.timestamp = now + 60;
+    key.key_code = 0x1B; // Escape
+    pool.dispatch(key);
+    for i in 4..7 {
+        pool.dispatch(wheel_event(i + 1, now + 70 + (i - 4) * 10, 150.0));
+    }
+
+    thread::sleep(Duration::from_millis(100));
+    pool.shutdown();
+    let events: Vec<ActionEvent> = actions.try_iter().collect();
+
+    let placed = in_panel_order(&events);
+    let order: Vec<&str> = placed.iter().map(|(name, _, _)| *name).collect();
+    assert_eq!(
+        order,
+        ["scroll", "key", "scroll"],
+        "the key ends the scroll before it, which is written ahead of it"
+    );
+    assert_eq!(placed[0].1, Some(3));
+    assert!(placed[0].2 <= now + 60, "timed no later than the key");
+}
+
+/// A press dispatched after a wheel event tells the worker holding the scroll
+/// to end it, behind the wheel event on that worker's queue, whichever worker
+/// the press itself goes to; a press with no wheel event before it tells it
+/// nothing.
+#[test]
+fn a_press_after_a_wheel_event_ends_the_scroll_on_the_worker_holding_it() {
+    let sent = messages_sent_for(vec![
+        make_raw_event(RawEventType::Scroll, 100),
+        make_raw_event(RawEventType::Click, 100),
+        make_raw_event(RawEventType::Click, 100),
+    ]);
+    // The worker that got the wheel event is told to end its scroll after it.
+    assert!(
+        sent.iter().any(|worker| {
+            let event = worker.iter().position(|m| *m == "event");
+            let end = worker.iter().position(|m| *m == "end scroll");
+            matches!((event, end), (Some(event), Some(end)) if event < end)
+        }),
+        "got {sent:?}"
+    );
+    assert_eq!(
+        sent.iter()
+            .flatten()
+            .filter(|m| **m == "end scroll")
+            .count(),
+        1,
+        "got {sent:?}"
+    );
+}
+
+/// Wheel events that reach a busy worker late are one scroll where the
+/// person left less than the debounce between them: the time the worker reads
+/// them decides nothing.
+#[test]
+fn wheel_events_read_late_are_one_scroll_where_they_were_made_close_together() {
+    let harness = WorkerTestHarness::new(MockBackend::new());
+    let made = now_ms() - 2_000;
+    for i in 0..3 {
+        harness.send_event(wheel_event(i + 1, made + i * 10, 120.0));
+    }
+
+    thread::sleep(Duration::from_millis(100));
+    let events = harness.shutdown();
+
+    let scrolls: Vec<f64> = events
+        .iter()
+        .filter_map(|e| match e.payload {
+            ActionPayload::Scroll { delta_y, .. } => Some(delta_y),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(scrolls, [360.0], "one scroll of the three wheel events");
+}
+
+/// A scroll that settles by itself is numbered as its last wheel event too, so
+/// an action the panel received before it, made after it, stays behind it.
+#[test]
+fn a_scroll_that_settles_is_numbered_as_its_last_wheel_event() {
+    let harness = WorkerTestHarness::new(MockBackend::new());
+    let now = now_ms();
+    for i in 0..3 {
+        harness.send_event(wheel_event(i + 1, now + i * 10, 150.0));
+    }
+
+    thread::sleep(Duration::from_millis(600));
+    let events = harness.shutdown();
+
+    let scroll = events
+        .iter()
+        .find(|e| matches!(e.payload, ActionPayload::Scroll { .. }))
+        .expect("the scroll settles and is written");
+    assert_eq!(scroll.sequence_id, Some(3));
 }

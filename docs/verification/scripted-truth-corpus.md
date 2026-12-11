@@ -279,9 +279,7 @@ STC-4's hermetic serving:
 
 **STC-7.** Input drivers use only trusted-input-safe APIs — an API that
 synthesizes untrusted events records nothing (Playwright's `selectOption` is
-the known example; sessions drive dropdowns with real clicks and keys). A
-driver never uses Tab to move focus off a field it just typed into (the blur
-races the input-correlation window); deliberate blurs click a neutral target.
+the known example; sessions drive dropdowns with real clicks and keys).
 File uploads supply buffer-backed files with fixed names and bytes, never
 machine-local paths.
 

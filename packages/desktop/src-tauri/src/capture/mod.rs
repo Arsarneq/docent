@@ -21,6 +21,7 @@ pub mod scroll;
 pub mod selection_input;
 pub mod timing;
 pub mod timing_lines;
+pub mod value_listener;
 pub mod waiting_accents;
 pub mod worker_pool;
 

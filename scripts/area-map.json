@@ -796,7 +796,7 @@
       "governed-by": ["docs/architecture/system/shared-core.md"]
     },
     {
-      "path": "packages/shared/tests/unit/{agreed-unit-edit-push,connection-test,declined-review-push,dispatch-cooldown,dispatch-core,dispatch-payload,failed-pull-not-a-deletion,held-recording-absent-here-push,http-transport,local-recording-deletion-push,locked-project-deletion,new-project-edit-push,new-recording-edit-push,placement-contract,project-deletion-decision,reconcile-step-live-work,resolve-conflict-fixtures,revision-r1-scenarios,server-recording-deletion-push,sync-baseline,sync-capture-toggle,sync-interruption,sync-large-payload,sync-scheduler,sync-settings-state-machine,sync-store}.test.js",
+      "path": "packages/shared/tests/unit/{agreed-unit-edit-push,connection-test,declined-review-push,dispatch-cooldown,dispatch-core,dispatch-payload,failed-pull-not-a-deletion,held-recording-absent-here-push,http-transport,local-recording-deletion-push,locked-project-deletion,new-project-edit-push,new-recording-edit-push,placement-contract,project-deletion-decision,project-review-decision,reconcile-step-live-work,resolve-conflict-fixtures,revision-r1-scenarios,server-recording-deletion-push,sync-baseline,sync-capture-toggle,sync-interruption,sync-large-payload,sync-scheduler,sync-settings-state-machine,sync-store}.test.js",
       "reason": "Sync-subject example and contract suites — they drive the sync client and its transport, scheduler, store, baseline, and resolution fixtures against a stubbed server; their contract is the sync area's doctrine as a unit — the protocol and dispatch specifications and the user-facing sync guides — and the unit-suite orientation lists them.",
       "governed-by": ["area:sync", "docs/test/unit.md"]
     },
@@ -963,6 +963,14 @@
       "path": "packages/desktop/src-tauri/tests/passive_observer_test.rs",
       "reason": "The guard that the desktop observes a program from outside: it reads the application's own source and fails on a call into another process, a hook that runs in one, or a call that sends input or changes a window. The cross-platform capture doctrine states the rule and its row names this binary (CP-20), and the suite orientation lists it.",
       "governed-by": ["docs/architecture/system/capture-principles.md", "docs/test/desktop-rust.md"]
+    },
+    {
+      "path": "packages/desktop/src-tauri/tests/focus_not_written_test.rs",
+      "reason": "The guard that the desktop writes no focus action: it reads the capture sources and fails where one outside the mapping of the format's type builds one. The Windows capture doctrine states the rule (DCP-13) and the suite orientation lists the binary.",
+      "governed-by": [
+        "docs/architecture/application/desktop/windows/capture-principles.md",
+        "docs/test/desktop-rust.md"
+      ]
     },
     {
       "path": "packages/desktop/src-tauri/tests/control_look_test.rs",

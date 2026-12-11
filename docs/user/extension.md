@@ -140,7 +140,7 @@ A backstop sync runs about once a minute. It also carries every other kind of ed
 
 Two Settings toggles, both off by default, let a sync apply safe incoming changes without holding them for review:
 
-- **Auto-accept updates** applies an incoming change to a recording you have not changed, when the change only extends that recording (same name and metadata).
+- **Auto-accept updates** applies an incoming change to a recording you have not changed, when the change only extends that recording (same name and metadata). That includes another device's edits and deletions of existing steps: Docent records each as a new version. An edited step's earlier versions stay in its History view; a deleted step leaves the list, and its versions stay in the recording's history, which an export or a send carries.
 - **Auto-accept deletions** applies a server-side deletion of a recording or project you have not changed. A project whose name and metadata this client and the server have not yet agreed on counts as changed.
 
 Neither toggle ever resolves a conflict. A change to a recording you have open in a recording view of any side panel, or a deletion of the project that holds it, waits until you leave the recording; opening Settings, a step, its history or a review over the recording does not leave it. A recording that uncommitted actions wait for is kept the same way while they wait (see [What a sync does](#what-a-sync-does)). A toggle change takes effect from the next sync. It also covers items already waiting for your review: turn a toggle on and the next sync applies the matching undecided items. The exact rules are in the [Sync Protocol's reconcile phase](../api/sync-protocol.md#reconcile-phase).
@@ -183,7 +183,7 @@ A badge also goes away at a sync that finds this device and the server holding t
 
 ### Resolve a review
 
-The review view shows the incoming version. **Accept** applies it to your data and clears the badge. **Decline** keeps your version here, and the server keeps its own: your version does not reach the server or your other devices. If you later edit that item, the two versions become a conflict and you choose between them. The same incoming version is not offered again, but a newer one is.
+The review view shows the incoming version. **Accept** applies it to your data and clears the badge; for a project you still have, it applies the project's name and metadata, and each recording keeps its own badge. A project that was deleted on the server is removed when you accept. **Decline** keeps your version here, and the server keeps its own: your version does not reach the server or your other devices. If you later edit that item, the two versions become a conflict and you choose between them. The same incoming version is not offered again, but a newer one is.
 
 ### Resolve a conflict
 

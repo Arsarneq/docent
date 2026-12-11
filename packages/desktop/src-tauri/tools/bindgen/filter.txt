@@ -70,6 +70,7 @@ Windows.Win32.HKL
 Windows.Win32.HMENU
 Windows.Win32.HWINEVENTHOOK
 Windows.Win32.HWND
+Windows.Win32.IAgileObject
 Windows.Win32.INPUT
 Windows.Win32.INPUT_KEYBOARD
 Windows.Win32.INVALID_HANDLE_VALUE
@@ -78,9 +79,11 @@ Windows.Win32.IRawElementProviderFragmentRoot
 Windows.Win32.IRawElementProviderHwndOverride
 Windows.Win32.IRawElementProviderSimple
 Windows.Win32.IUIAutomation
+Windows.Win32.IUIAutomationCacheRequest
 Windows.Win32.IUIAutomationCondition
 Windows.Win32.IUIAutomationElement
 Windows.Win32.IUIAutomationElementArray
+Windows.Win32.IUIAutomationPropertyChangedEventHandler
 Windows.Win32.IUIAutomationSelectionPattern
 Windows.Win32.IUIAutomationTreeWalker
 Windows.Win32.ImmGetDefaultIMEWnd
@@ -171,6 +174,7 @@ Windows.Win32.TH32CS_SNAPPROCESS
 Windows.Win32.ToUnicodeEx
 Windows.Win32.TranslateMessage
 Windows.Win32.TreeScope_Descendants
+Windows.Win32.TreeScope_Element
 Windows.Win32.TreeScope_Subtree
 Windows.Win32.UiaRect
 Windows.Win32.UnhookWinEvent

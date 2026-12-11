@@ -1686,6 +1686,42 @@ describe('SERVICE WORKER: messages from a panel that is not the last to open a p
     assert.equal(workerStorage.recording, false);
   });
 
+  it('regression_977_accepting_a_review_of_a_project_name_renames_it_and_keeps_its_recordings', async () => {
+    const project = stored(shown.project_id);
+    workerStorage.docentSyncState = {
+      reviews: {
+        [shown.project_id]: {
+          kind: 'review',
+          unitRef: shown.project_id,
+          project_id: shown.project_id,
+          recording_id: null,
+          incoming: {
+            project_id: shown.project_id,
+            name: 'Renamed elsewhere',
+            created_at: project.created_at,
+            recordings: [],
+          },
+          detectedAt: 1,
+        },
+      },
+    };
+    const steps = activeStepIds(shown.project_id, shown.recording_id);
+
+    const response = await send({
+      type: 'SYNC_DECIDE',
+      action: 'accept',
+      unitRef: shown.project_id,
+    });
+
+    assert.equal(response.applied, true);
+    assert.equal(stored(shown.project_id).name, 'Renamed elsewhere');
+    assert.deepEqual(
+      activeStepIds(shown.project_id, shown.recording_id),
+      steps,
+      'the recording stays',
+    );
+  });
+
   it('deleting the capturing recording or its project from another panel stops capture', async () => {
     assert.equal((await send({ type: 'RECORDING_DELETE', ...other })).ok, true);
     assert.equal(workerStorage.recording, false);

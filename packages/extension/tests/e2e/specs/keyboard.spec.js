@@ -324,10 +324,7 @@ test.describe('Every key press that is not text', () => {
 
   const written = async (serviceWorker, testPage) => {
     await waitForActionsToSettle(serviceWorker, testPage);
-    // The focus a Tab moves is its effect, recorded beside it; these cases are about the keys.
-    return (await getPendingActions(serviceWorker))
-      .filter((a) => a.type !== 'focus')
-      .map((a) => [a.type, a.key ?? a.value]);
+    return (await getPendingActions(serviceWorker)).map((a) => [a.type, a.key ?? a.value]);
   };
 
   test('regression_702_a_letter_on_a_button_is_a_key', async ({ testPage, serviceWorker }) => {
@@ -1537,7 +1534,7 @@ test.describe('Every key press that is not text', () => {
     await testPage.keyboard.press('Tab');
     await testPage.keyboard.up('x');
     await waitForActionsToSettle(serviceWorker, testPage);
-    const actions = (await getPendingActions(serviceWorker)).filter((a) => a.type !== 'focus');
+    const actions = await getPendingActions(serviceWorker);
     expect(actions.map((a) => [a.type, a.key ?? a.value, a.held_keys])).toEqual([
       ['type', '••••••••', undefined],
       ['key', 'Tab', []],
@@ -1698,7 +1695,7 @@ test.describe('Every key press that is not text', () => {
     await testPage.keyboard.press('Tab');
     await testPage.keyboard.up('4');
     await waitForActionsToSettle(serviceWorker, testPage);
-    const actions = (await getPendingActions(serviceWorker)).filter((a) => a.type !== 'focus');
+    const actions = await getPendingActions(serviceWorker);
     expect(actions.map((a) => [a.type, a.key ?? a.value, a.held_keys])).toEqual([
       ['type', '••••••••', undefined],
       ['key', 'Tab', []],
@@ -1716,7 +1713,7 @@ test.describe('Every key press that is not text', () => {
     await testPage.focus('#pw');
     await testPage.keyboard.press('Alt+a');
     await waitForActionsToSettle(serviceWorker, testPage);
-    const actions = (await getPendingActions(serviceWorker)).filter((a) => a.type !== 'focus');
+    const actions = await getPendingActions(serviceWorker);
     expect(actions.map((a) => [a.type, a.key, a.modifiers?.alt])).toEqual([
       ['key', 'a', true],
       ['key', 'a', true],
@@ -1786,7 +1783,7 @@ test.describe('Every key press that is not text', () => {
     await testPage.keyboard.type('12');
     await testPage.keyboard.press('Tab');
     await waitForActionsToSettle(serviceWorker, testPage);
-    const actions = (await getPendingActions(serviceWorker)).filter((a) => a.type !== 'focus');
+    const actions = await getPendingActions(serviceWorker);
     expect(actions.map((a) => [a.type, a.key ?? a.value, a.element.id])).toEqual([
       ['type', '1', 'a1'],
       ['type', '2', 'a2'],
@@ -2055,9 +2052,7 @@ test.describe('Every key press that is not text', () => {
       await testPage.waitForTimeout(50);
       await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...behind });
       await testPage.locator('#btn').click();
-      const actions = (await written(serviceWorker, testPage)).filter(
-        ([type]) => type !== 'click' && type !== 'focus',
-      );
+      const actions = (await written(serviceWorker, testPage)).filter(([type]) => type !== 'click');
       expect(actions).toEqual(expected);
     });
   }
@@ -2343,7 +2338,7 @@ test.describe('Every key press that is not text', () => {
     await testPage.keyboard.press('x');
     await testPage.keyboard.press('NumpadEnter');
     await waitForActionsToSettle(serviceWorker, testPage);
-    const actions = (await getPendingActions(serviceWorker)).filter((a) => a.type !== 'focus');
+    const actions = await getPendingActions(serviceWorker);
     expect(actions.map((a) => [a.type, a.value ?? a.key, a.code])).toEqual([
       ['type', '••••••••', undefined],
       ['type', '••••••••', undefined],
@@ -2454,7 +2449,7 @@ test.describe('Keyboard activation', () => {
     await waitForActionsToSettle(serviceWorker, testPage);
 
     const actions = await getPendingActions(serviceWorker);
-    expect(summary(actions.filter((a) => a.type !== 'focus'))).toEqual([
+    expect(summary(actions)).toEqual([
       ['click', '#box'],
       ['key', 'Space', false, '#box'],
       ['key', 'Tab', false, '#box'],
@@ -2623,9 +2618,7 @@ test.describe('Keyboard activation', () => {
     await waitForActionsToSettle(serviceWorker, testPage);
 
     const actions = await getPendingActions(serviceWorker);
-    const held = actions
-      .filter((a) => a.type !== 'focus')
-      .map((a) => [a.type, a.key ?? null, a.held_keys]);
+    const held = actions.map((a) => [a.type, a.key ?? null, a.held_keys]);
     expect(held).toEqual([
       ['click', null, []],
       ['key', 'Space', []],
@@ -2649,7 +2642,7 @@ test.describe('Keyboard activation', () => {
     await waitForActionsToSettle(serviceWorker, testPage);
 
     const actions = await getPendingActions(serviceWorker);
-    expect(actions.filter((a) => a.type !== 'focus').map((a) => [a.type, a.held_keys])).toEqual([
+    expect(actions.map((a) => [a.type, a.held_keys])).toEqual([
       ['key', []],
       ['right_click', ['Space']],
       ['click', ['Space']],
@@ -2819,9 +2812,7 @@ test.describe('Keyboard activation', () => {
   // frame's recorder saw only the keys of its own document.
   // https://github.com/Arsarneq/docent/issues/779
   const heldAt = (actions) =>
-    actions
-      .filter((a) => a.type !== 'focus')
-      .map((a) => [a.type, a.key ?? null, a.held_keys, a.element?.selector]);
+    actions.map((a) => [a.type, a.key ?? null, a.held_keys, a.element?.selector]);
 
   test('regression_779_a_click_in_a_frame_names_the_key_held_outside_it', async ({
     testPage,
