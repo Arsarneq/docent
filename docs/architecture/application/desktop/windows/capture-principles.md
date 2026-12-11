@@ -181,22 +181,11 @@ dispatched only when correlated with a preceding low-level input event.
 | WinEvent                   | Correlation source  | Additional filter                                                                                                                                                                                                                                                  |
 | -------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `EVENT_SYSTEM_FOREGROUND`  | Any low-level input | Skipped when its root window is the one the last switch into the window in front named (a left, right or middle press into a different window dispatches its switch at button-down, before the press; the switches that introduce a window count as DCP-20 states) |
-| `EVENT_OBJECT_FOCUS`       | Any low-level input | Suppressed while the left button is held or within `CLICK_REDUNDANCY_MS` of a click (redundant)                                                                                                                                                                    |
+| `EVENT_OBJECT_FOCUS`       | Not dispatched      | Writes nothing (DCP-13)                                                                                                                                                                                                                                            |
 | `EVENT_OBJECT_CREATE`      | Any low-level input | A real, visible top-level window with no parent (no `WS_CHILD` style; `GetParent` returns nothing — for a popup window that is its owner); within `WINDOW_LIFECYCLE_CORRELATION_MS`                                                                                |
 | `EVENT_OBJECT_DESTROY`     | Any low-level input | A titled, unowned top-level window whose open was dispatched and whose root is not the foreground window; within `WINDOW_LIFECYCLE_CORRELATION_MS`                                                                                                                 |
 | `EVENT_OBJECT_VALUECHANGE` | Keyboard input only | Same root window as keyboard                                                                                                                                                                                                                                       |
 | `EVENT_OBJECT_SELECTION`   | Any low-level input | Same root window as the input; one a press made, by a click or a drag, is written after that press's action, and only in a list or combo box the focus is in (session format, `select`)                                                                            |
-
-Both click gates treat a focus event as an effect of the left
-press, which the press's own action records (a `click`, or the
-`drag_start`/`drop` pair DCP-10 states) when the scope filters keep its release.
-The held-button gate runs from a left button-down that the scope filters keep to
-that button's release, whatever the time between them, so a press held past
-`CLICK_REDUNDANCY_MS` (a drag, for example) still suppresses focus events. The
-click-redundancy window is measured from the most recent left click, stamped at
-left button-down and again when the release classifies as a click; its boundary
-is inclusive, so a focus event arriving exactly `CLICK_REDUNDANCY_MS` after that
-stamp is suppressed.
 
 By the foreground row, a foreground change is recorded as a `context_switch` whenever it
 passes the scope filters (DCP-5), follows a low-level input within
@@ -232,7 +221,7 @@ Timing constants and correlation windows live in `src/capture/timing.rs`.
 A window counts as introduced in a capture session once one of these is in the file, a closed list:
 
 - a `context_switch` written for its activation or ahead of an action in it, or a `context_open` for it;
-- the session's first action, where that action is in the window, precedes every such switch and open, and is no focus, which can be recorded in another window (below): the session's first context.
+- the session's first action, where that action is in the window and precedes every such switch and open: the session's first context.
 
 The switch carries the timestamp of the action it stands ahead of.
 
@@ -244,14 +233,6 @@ Three events take no switch and introduce no window:
 
 An action in a window introduced earlier carries that window's `context_id` with no switch before it (after a wheel over an inactive window, a key in the window in front, for example).
 
-A focus can be recorded in another window of its process than the one its event named (DCP-21's table). Where nothing introduced that window, a `context_switch` into it is written ahead of the focus, at the focus's place in the recording. It is named by the event's process, the one the scope filters judged, and titled by the window's title when the focus was described, so a window with no title gives a switch with none. Nothing is written where the window no longer belongs to the event's process.
-
-That switch is not in that list: a later focus that worker writes in the window takes no second switch, and the switch stands for no activation and ends no typing (DCP-9). So the file can hold a second switch into the same window, one of:
-
-- the window's activation;
-- the switch ahead of the first action there;
-- another switch ahead of a later focus, after the focus worker was respawned or the role went to another worker (DCP-12).
-
 Whether a switch written ahead of an action stands for the window's activation (DCP-7's foreground row) follows from where the window is:
 
 | The switch is into  | It counts as that window's activation | So                                                            |
@@ -261,35 +242,9 @@ Whether a switch written ahead of an action stands for the window's activation (
 
 Three cases stay open:
 
-- A capture session started again later in a recording begins in its first context with no switch, where its first action is no focus, whether or not the recording's earlier sessions introduced that context.
-- A switch dispatched before an event the worker then does not write (a focus DCP-21 leaves unwritten, for example) is written all the same.
+- A capture session started again later in a recording begins in its first context with no switch, whether or not the recording's earlier sessions introduced that context.
+- A switch dispatched before an event the worker then does not write (a value change that is no `type`, DCP-16, for example) is written all the same.
 - The switch before an action in an inactive window records that window's context, not an activation the person made.
-
-### Which focus is written, and where
-
-**DCP-21.** A focus is recorded on the element focused when a worker describes it. That need not be the element the focus event named: the focus can move on before the worker describes it (a dialog that closed as the focus went back to its owner, for example). So focus events naming two windows can describe one element.
-
-A focus on the element of the last focus written, in the window it is recorded in, is not written (DCP-13).
-
-Where a later focus event is dispatched before the first is described, the file holds the later focus only, at its own place. A focus change the filters of DCP-5, DCP-14 and DCP-7 drop, and a foreground change, are no such later event.
-
-One worker at a time writes the focus (DCP-12), and "the last focus written" is the last that worker wrote. So after the focus worker is respawned its first focus is written even on the element written last, and after the role goes to another worker a focus on the element that worker wrote when it last held the role is not written (DCP-12).
-
-Where a focus is recorded follows from the top-level window its element is in, as the description resolved it. It is one of these four:
-
-| The element's top-level window                                        | The focus is written                                             |
-| --------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| None resolved                                                         | In the context and rectangle of the window the event named       |
-| The window the event named                                            | In that window's context, with its rectangle                     |
-| Another window of the event's process                                 | In that window's context, with its rectangle                     |
-| Another window of another process, or of a process that can't be read | Not at all: the scope filters (DCP-5) judged the event's process |
-
-For the third row, DCP-20 states the switch written ahead of the focus where nothing introduced that window.
-
-Two cases stay open:
-
-- The element the earlier event named is recorded by no focus, since the focus left it before any description could be made. The later event records where the focus went, and writes nothing when that is the element the focus worker wrote last (the person moved the focus away and back) or an element the accessibility layer cannot describe.
-- A description made after the focus moved but before the later focus event was dispatched, or after a focus change that sends no event, names the element focused by then and is written at the earlier event's place, save where the table above has it write nothing.
 
 ---
 
@@ -340,14 +295,14 @@ Every other key counts as text there: a character, `Space`, `Dead`, `Unidentifie
 
 Nothing else ends the typing. Six things that might seem to:
 
-| What happens                                                                                                                                           | Why the typing goes on                                                                                                                                             |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| A pointer press on a left-out window that does not come to the front (an on-screen keyboard, the emoji panel)                                          | The person is still typing in the field                                                                                                                            |
-| A focus event, also one with a `context_switch` written ahead of it (DCP-20)                                                                           | The key that moved the focus has ended the typing already, and a program that reports the focus again on the field being typed into leaves its text the one `type` |
-| A change of a title (an editor that adds or drops its unsaved mark, a page that writes into its title), where One field or two (below) finds one field | A field is the same field whatever title its window or the elements above it show                                                                                  |
-| A pause between two keys                                                                                                                               | The session format's `type` row holds this for both platforms                                                                                                      |
-| A turn of the wheel                                                                                                                                    | The pointer is not pressed                                                                                                                                         |
-| A value change that is no `type` (DCP-16)                                                                                                              | The person is still typing in the field (DCP-18)                                                                                                                   |
+| What happens                                                                                                                                           | Why the typing goes on                                                                                                                                                      |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A pointer press on a left-out window that does not come to the front (an on-screen keyboard, the emoji panel)                                          | The person is still typing in the field                                                                                                                                     |
+| A focus change a program reports                                                                                                                       | The key or press that moved the focus has ended the typing already, and a program that reports the focus again on the field being typed into leaves its text the one `type` |
+| A change of a title (an editor that adds or drops its unsaved mark, a page that writes into its title), where One field or two (below) finds one field | A field is the same field whatever title its window or the elements above it show                                                                                           |
+| A pause between two keys                                                                                                                               | The session format's `type` row holds this for both platforms                                                                                                               |
+| A turn of the wheel                                                                                                                                    | The pointer is not pressed                                                                                                                                                  |
+| A value change that is no `type` (DCP-16)                                                                                                              | The person is still typing in the field (DCP-18)                                                                                                                            |
 
 **The buffered keys when the typing ends.** One of these two, a closed list:
 
@@ -685,16 +640,13 @@ What is lost is input that never became a held action, in exactly these four cas
 - the one event whose processing panics on a healthy worker. It is dropped by design and never retried, and the worker lives on;
 - an event no worker can take after every worker was replaced, which is reported on stderr.
 
-Two roles are each held by one worker at a time, a closed list:
+One role is held by one worker at a time: the typing worker takes every keyboard and value-change event, in the order dispatched.
 
-- the typing worker takes every keyboard and value-change event, in the order dispatched;
-- the focus worker takes every focus event, in the order dispatched.
+Who holds the role, a closed list of three rules:
 
-Who holds a role, a closed list of three rules:
-
-- A dead worker's replacement takes its role. It starts with none of the state its predecessor compared with, so what a clause compares with the last thing written starts anew (the focus in DCP-21, the repeated value in DCP-13).
+- A dead worker's replacement takes its role. It starts with none of the state its predecessor compared with, so what a clause compares with the last thing written starts anew (the repeated value in DCP-13).
 - A worker gives its role up only when it does not answer a commit's flush barrier in time.
-- A role nobody holds goes, at the next event or look at the focus that needs it, to a worker that answered the most recent flush barrier (a replacement counts as one that did), or to any worker where none answered.
+- Where nobody holds the role it goes, at the next event or look at the focus that needs it, to a worker that answered the most recent flush barrier (a replacement counts as one that did), or to any worker where none answered.
 
 After a typing worker gives its role up at a commit, two things hold for delivery:
 
@@ -821,9 +773,7 @@ After a typing worker gives its role up at a commit, two things hold for deliver
 
 - Keys typed into a field whose value was not taken are written as `key` actions, not as the field's text, and where those keys went in the field is missing data: a departure DCP-18 states. So is a second `type` after the key that ended the typing, where DCP-18 states it.
 - A key, or text no key carries, that a value read leaves in no action is not written: the two open cases DCP-18 states.
-- A focus on the element of the last focus written (its selector within its window; DCP-21) is not written. A departure (core CP-18; [docent#856](https://github.com/Arsarneq/docent/issues/856)).
-- Where the focus moves again before the first focus is described, only the later focus is written (DCP-21), save in the open cases DCP-21 states. A departure (core CP-18; [docent#856](https://github.com/Arsarneq/docent/issues/856)).
-- A focus whose element is in a window of a process the scope filters did not judge (DCP-21's table) is not written. A departure (core CP-18; [docent#856](https://github.com/Arsarneq/docent/issues/856)).
+- No `focus` is written for a focus change, whatever moved the focus (core CP-21). None stands in (core CP-7) for an input the desktop was not given, an assistive technology that moves the focus, for example: a focus change with no low-level input behind it reads the same as one the program made itself, the limit of input correlation stated above.
 - A key pressed where the input method was read as on (`input_method_open` true) is written as a `key` named `Unidentified`: every key, the letters of a romanized reading, Space, Enter, Escape, an arrow, Backspace and the shortcuts among them. Its `code` names the physical key where the press has one. Which presses are text in a password field (DCP-9) is decided by the name the key has without this entry. A typing key for which the field reports a value change is in the field's `type` instead, as where a field reports the composing text as its value. The composed text is the field's `type` when it is confirmed. A composition given up leaves its keys, and no `type` where the field reported no value for it.
 
   What is not read is whether the input method took a key or the program got it. The keyboard hook is handed each key ahead of the input method, and nothing readable from outside the program says it for every key. Measured with the Japanese Microsoft IME:
@@ -843,13 +793,13 @@ After a typing worker gives its role up at a commit, two things hold for deliver
 
   The extension, which the browser tells, writes no typing key of a composition as a `key`, its text being in the `type`, and names the keys the input method leaves to the page (ECP-12); the differences come from the platforms themselves (core CP-19; [docent#237](https://github.com/Arsarneq/docent/issues/237)). That it writes none of the keys of a composition that enter no text is the extension's departure (ECP-12).
 
-- A focus or value change on an element the accessibility layer cannot describe is not written; the keys typed for the value change are written as keys (DCP-16). A departure (core CP-18; [docent#856](https://github.com/Arsarneq/docent/issues/856)).
+- A value change on an element the accessibility layer cannot describe is not written; the keys typed for it are written as keys (DCP-16). A departure (core CP-18; [docent#856](https://github.com/Arsarneq/docent/issues/856)).
 - A title-bar close of a window the recording did not see open (a window open before the recording started, the target window itself, introduced by a `context_switch`, among them) records no `context_close` (DCP-7). A departure (core CP-18; [docent#857](https://github.com/Arsarneq/docent/issues/857)).
 - An owned popup window (a dialog such as Find, for example): its creation records no `context_open` and its title-bar close no `context_close` (DCP-7); a `context_switch` introduces it when its activation correlates, and otherwise before the first action taken in it (DCP-20). A departure (core CP-18; [docent#857](https://github.com/Arsarneq/docent/issues/857)).
 - An owned top-level window without the popup style: its creation, when DCP-7's create test passes, records a `context_open`, and its close records no `context_close`: an owned window does not pass DCP-7's destroy test. A departure (core CP-18; [docent#857](https://github.com/Arsarneq/docent/issues/857)).
 - A window whose title is empty when it closes: its creation, when DCP-7's create test passes, records a `context_open`, and its close none (the destroy test requires a title). A departure (core CP-18; [docent#857](https://github.com/Arsarneq/docent/issues/857)).
 - A selection the application changes within 1000 ms (`SELECTION_CORRELATION_MS` in `src/capture/timing.rs`) of an input, in the control the focus is in, is recorded as a `select`: UI Automation carries no per-event trust flag, so a correlated application-fired selection cannot be told from the user's (the inverse of the assistive-technology limit above). One the application makes in another list, combo box, tree or data grid (a list refilled for the choice made in another) is not recorded.
-- Typing, focus and selection in the web content of a WebView2-based application other than Docent: no `focus`, `type` or `select` is written in any filter setting, since the content windows belong to the webview runtime's process and not to the host's (DCP-14). The key presses, attributed to the host's foreground window, are written as `key` actions one by one, with no `type`. A departure (core CP-18; [docent#858](https://github.com/Arsarneq/docent/issues/858)).
+- Typing and selection in the web content of a WebView2-based application other than Docent: no `type` or `select` is written in any filter setting, since the content windows belong to the webview runtime's process and not to the host's (DCP-14). The key presses, attributed to the host's foreground window, are written as `key` actions one by one, with no `type`. A departure (core CP-18; [docent#858](https://github.com/Arsarneq/docent/issues/858)).
 - Clicks, wheel and drags over that web content are not written while the self-capture exclusion is on (its default, DCP-5) or the application is the selected target: the content window under the pointer belongs to the webview runtime's process, though the content lies within the default or the selected scope. A departure (core CP-18; [docent#858](https://github.com/Arsarneq/docent/issues/858)).
 - A window activation, opening or close that follows its causing input by more than its correlation window, 100 ms for an activation (`FOREGROUND_CORRELATION_MS`) and 200 ms for an opening or a close (`WINDOW_LIFECYCLE_CORRELATION_MS`) (an Alt+Tab whose Alt is released late, a slow-starting application, a window closed late after its click, for example) is classified as programmatic: the `key` or `click` is written, the `context_switch`, `context_open` or `context_close` is not. A window that came in front this way and has no context the session introduced takes a `context_switch` before the first action taken in it (DCP-20). A departure (core CP-18; [docent#857](https://github.com/Arsarneq/docent/issues/857)).
 - A window activation, opening or close whose causing input fell outside the scope filters (a taskbar or Start-menu switch into a selected target, for example) is classified as programmatic: no `context_switch`, `context_open` or `context_close`. A window that came in front this way and has no context the session introduced takes a `context_switch` before the first action taken in it (DCP-20).

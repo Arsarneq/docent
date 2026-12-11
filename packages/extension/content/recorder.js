@@ -35,7 +35,6 @@
  *   - select changes
  *   - drag and drop (dragstart + drop)
  *   - right-click / context menu
- *   - focus (on inputs, to capture autocomplete triggers)
  *   - scroll (debounced, significant scrolls only)
  *
  * Cross-document navigations, tab lifecycle events (open/close/switch),
@@ -57,8 +56,6 @@
   // The scroll handler below additionally duplicates SCROLL_DEBOUNCE (300) and
   // SCROLL_MIN_DISTANCE_PX (200) inline at its setTimeout/threshold sites.
   const SELECT_SYNTHETIC_CLICK_WINDOW = 50;
-  const TAB_FOCUS_CORRELATION_WINDOW = 150;
-  const CLICK_FOCUS_DEDUP_WINDOW = 100;
 
   let active = false;
   let tabId = null;
@@ -1216,8 +1213,6 @@
     'input[type="reset"]',
   ].join(', ');
 
-  let lastClickedEl = null;
-  let lastClickTime = 0;
   // The keydown, keypress or keyup of a key press that is written, or waits to
   // be, is being dispatched. The browser derives a key's click while it
   // handles one of them (#695), and a page's own handlers run then; the flag
@@ -1461,7 +1456,6 @@
     noteEntryMadeAgain(field);
   }
 
-  let lastTabKeyTimestamp = 0;
   let lastSelectTimestamp = 0;
   let lastFileInputClickEl = null;
   let lastFileInputClickTime = 0;
@@ -1572,8 +1566,6 @@
         return;
       const el = e.target.closest(INTERACTIVE) ?? e.target;
       if (el === document.body || el === document.documentElement) return;
-      lastClickedEl = e.target; // track raw target for focus deduplication
-      lastClickTime = Date.now();
       // The file input the click opens is the one it landed on, whatever
       // control holds it; a label's click reaches its input as the click the
       // label sends on.
@@ -1795,9 +1787,6 @@
       // A key pressed while the Meta key is held may never be seen released.
       if (e.metaKey && e.key !== 'Meta') downUnderMeta.add(e.code);
       const key = keyActionName(e.key);
-      // Set Tab timestamp BEFORE the element is read — focus after Tab on body
-      // still needs to be captured (it tells us where focus went).
-      if (key === 'Tab') lastTabKeyTimestamp = Date.now();
       // With nothing focused the body is the active element, and the key is
       // written on it. A document with no body has no element to write it on.
       const el = document.activeElement;
@@ -2052,46 +2041,20 @@
     writeEntry(el);
   }
 
-  // ─── Focus capture ────────────────────────────────────────────────────────────
-  // Records focus only when correlated with a preceding Tab key press within
-  // TAB_FOCUS_CORRELATION_WINDOW.
-  // Click-caused focus is suppressed (click already captures the action).
-  // Programmatic focus (element.focus()) is not captured.
+  // ─── A field taking the focus ─────────────────────────────────────────────────
+  // Writes nothing: where the focus goes is the effect of the input that moved
+  // it. What the field holds as it takes the focus is what its entry is
+  // compared with.
 
   document.addEventListener(
     'focusin',
     (e) => {
       if (!active) return;
-      if (takesEntry(e.target)) {
-        fieldValueAtFocus.set(e.target, e.target.value);
-        fieldsEditedByKey.delete(e.target);
-        entryLastWritten.delete(e.target);
-        entryMadeAgain.delete(e.target);
-      }
-      if (document.visibilityState === 'hidden') return;
-      const el = e.target;
-      const isInput =
-        el.tagName === 'INPUT' ||
-        el.tagName === 'TEXTAREA' ||
-        el.getAttribute('contenteditable') === 'true' ||
-        el.getAttribute('contenteditable') === '';
-      if (!isInput) return;
-      if (el.type === 'password') return;
-      const capturedEl = el;
-      setTimeout(() => {
-        if (!active) return;
-        // Only record focus if it follows a Tab key press within
-        // TAB_FOCUS_CORRELATION_WINDOW
-        if (Date.now() - lastTabKeyTimestamp > TAB_FOCUS_CORRELATION_WINDOW) return;
-        // Suppress click-caused focus on the same element (click already captures the action)
-        if (capturedEl === lastClickedEl && Date.now() - lastClickTime < CLICK_FOCUS_DEDUP_WINDOW)
-          return;
-        appendAction({
-          type: 'focus',
-          timestamp: Date.now(),
-          element: describeElement(capturedEl),
-        });
-      }, 50);
+      if (!takesEntry(e.target)) return;
+      fieldValueAtFocus.set(e.target, e.target.value);
+      fieldsEditedByKey.delete(e.target);
+      entryLastWritten.delete(e.target);
+      entryMadeAgain.delete(e.target);
     },
     { capture: true, passive: true },
   );

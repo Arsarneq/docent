@@ -48,12 +48,6 @@ export const INJECT_TO_READY_BOUND = DELIBERATE_ACTION_FLOOR / 2;
 /** Suppress synthetic clicks from native select confirmation. */
 export const SELECT_SYNTHETIC_CLICK_WINDOW = 50;
 
-/** Correlate focus events with a preceding Tab key press. */
-export const TAB_FOCUS_CORRELATION_WINDOW = 150;
-
-/** Suppress click-caused focus on the same element. */
-export const CLICK_FOCUS_DEDUP_WINDOW = 100;
-
 /**
  * Scroll settle debounce: a scroll action is committed once no further scroll
  * event arrives for this long.

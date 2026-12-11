@@ -655,9 +655,8 @@ thread_local! {
 
     /// Timestamp of the most recent left click — stamped at WM_LBUTTONDOWN (a
     /// selection can fire between down and up) and again when WM_LBUTTONUP
-    /// classifies a click. Focus WinEvents within `timing::CLICK_REDUNDANCY_MS`
-    /// of it are suppressed as redundant; a selection within it is the click's
-    /// (DCP-7).
+    /// classifies a click. A selection within `timing::CLICK_REDUNDANCY_MS` of
+    /// it is the click's (DCP-7).
     static INPUT_LAST_CLICK_TIMESTAMP: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 
     /// Selections made while the left button was down, held until its
@@ -1445,7 +1444,6 @@ fn input_thread_main(
     // --- Store thread-local state for hook callbacks ---
     INPUT_RAW_SENDER.with(|s| *s.borrow_mut() = Some(raw_tx));
     INPUT_SEQUENCE_COUNTER.with(|c| *c.borrow_mut() = Some(sequence_counter));
-    CONTEXTS_INTRODUCED_AT.clear();
     INPUT_ACTIVE.with(|a| *a.borrow_mut() = Some(active.clone()));
     INPUT_EXCLUDED_PID.with(|p| *p.borrow_mut() = Some(excluded_pid));
     INPUT_INCLUDED_PID.with(|p| *p.borrow_mut() = Some(included_pid));
@@ -1605,7 +1603,6 @@ fn input_thread_main(
     INPUT_FLUSH_REQUESTS.with(|q| *q.borrow_mut() = None);
     INPUT_FOREGROUND_PID.with(|p| p.set(0));
     INPUT_CONTEXTS.with(|c| *c.borrow_mut() = Default::default());
-    CONTEXTS_INTRODUCED_AT.clear();
     INPUT_MOUSE_DOWN_POS.with(|p| p.set(None));
     INPUT_LEFT_PRESS.with(|p| p.set(None));
     INPUT_LEFT_PRESS_PLACE.with(|p| *p.borrow_mut() = None);
@@ -1635,18 +1632,6 @@ fn input_thread_main(
 /// keystroke or value change (`AccessibilityBackend::focus_epoch`). Starts at
 /// 1; 0 means "not counted". Process-wide, so the workers read it directly.
 static FOCUS_EPOCH: AtomicU64 = AtomicU64::new(1);
-
-/// The number of the latest focus event the Input_Thread dispatched
-/// (`AccessibilityBackend::focus_events_dispatched`); `0` before the first.
-/// Process-wide, so the workers read it directly.
-static FOCUS_EVENTS_DISPATCHED: AtomicU64 = AtomicU64::new(0);
-
-/// The number of the event that introduced each context of the capture
-/// session (`AccessibilityBackend::context_introduced_before`, docent#817).
-/// Noted on the Input_Thread as it dispatches; process-wide, so the workers
-/// read it directly. Cleared when the Input_Thread starts and stops.
-static CONTEXTS_INTRODUCED_AT: super::worker_pool::ContextsIntroducedAt =
-    super::worker_pool::ContextsIntroducedAt::new();
 
 /// The key presses the Input_Thread dispatched, numbered per window
 /// (`AccessibilityBackend::keys_dispatched`, docent#761). Process-wide, so the
@@ -1923,7 +1908,6 @@ fn input_dispatch_raw_event(mut event: RawEvent) {
     INPUT_CONTEXTS.with(|c| {
         super::worker_pool::dispatch_introducing(
             &mut c.borrow_mut(),
-            &CONTEXTS_INTRODUCED_AT,
             event,
             root,
             foreground_root,
@@ -1972,9 +1956,8 @@ fn input_root_of(window_handle: i64) -> i64 {
     }
 }
 
-/// Assign a sequence ID and send a `RawEvent` to the bridge thread; the ID
-/// assigned.
-fn input_send_raw_event(mut event: RawEvent) -> u64 {
+/// Assign a sequence ID and send a `RawEvent` to the bridge thread.
+fn input_send_raw_event(mut event: RawEvent) {
     event.focus_epoch = FOCUS_EPOCH.load(Ordering::SeqCst);
     // Assign monotonic sequence ID.
     let seq_id = INPUT_SEQUENCE_COUNTER.with(|c| {
@@ -1993,7 +1976,6 @@ fn input_send_raw_event(mut event: RawEvent) -> u64 {
             let _ = sender.send(BridgeMessage::Event(Box::new(event)));
         }
     });
-    seq_id
 }
 
 /// What the Input_Thread does with a window event the scope filters drop:
@@ -2631,59 +2613,6 @@ unsafe fn input_win_event_handle(
             }
         }
 
-        x if x == EVENT_OBJECT_FOCUS as u32 => {
-            // Only dispatch focus if correlated with recent user input.
-            // Programmatic focus changes (e.g., SetFocus calls from apps)
-            // will not have a preceding input event within the window.
-            if !input_correlated(timestamp, timing::FOCUS_CORRELATION_MS) {
-                return; // Programmatic focus — suppress.
-            }
-
-            // Suppress focus events that follow a mouse click —
-            // timing::is_click_redundant decides. The click already captures
-            // the interaction — focus is redundant.
-            // Focus is only meaningful when caused by Tab key (keyboard navigation).
-            let mouse_down = INPUT_MOUSE_DOWN_POS.with(|p| p.get().is_some());
-            if mouse_down {
-                return; // Click in progress — focus is redundant.
-            }
-            let last_click = INPUT_LAST_CLICK_TIMESTAMP.with(|t| t.get());
-            if timing::is_click_redundant(timestamp, last_click) {
-                return; // Recent click — focus is redundant.
-            }
-
-            input_dispatch_raw_event(RawEvent {
-                event_type: RawEventType::Focus,
-                sequence_id: 0,
-                timestamp,
-                screen_x: 0,
-                screen_y: 0,
-                window_handle,
-                process_id,
-                key_code: 0,
-                modifiers: (false, false, false, false),
-                ctrl_alt_read: None,
-                scroll_delta: 0.0,
-                // The event's number among the focus events dispatched,
-                // counted here, where the event is sure to be sent.
-                callback_params: [
-                    id_object as i64,
-                    id_child as i64,
-                    (FOCUS_EVENTS_DISPATCHED.fetch_add(1, Ordering::SeqCst) + 1) as i64,
-                    0,
-                ],
-                key_value: 0,
-                keyboard_layout: 0,
-                keyboard_thread: 0,
-                caps_lock: false,
-                pre_captured_element: None,
-                focus_epoch: 0,
-                held: Vec::new(),
-                window_title: None,
-                window_at_input: None,
-            });
-        }
-
         x if x == EVENT_OBJECT_VALUECHANGE as u32 => {
             // Only dispatch value-change if correlated with recent keyboard input
             // that targeted the SAME window (root ancestor). This prevents
@@ -2749,7 +2678,7 @@ unsafe fn input_win_event_handle(
             // A selection is user-caused only when correlated with recent
             // input — uncorrelated events are the application's own doing
             // (timers, async loads, background refresh), and idle background
-            // apps fire them continuously. Same doctrine as the focus gate.
+            // apps fire them continuously.
             if !input_correlated(timestamp, timing::SELECTION_CORRELATION_MS) {
                 return; // No recent user input — programmatic selection.
             }
@@ -4316,22 +4245,11 @@ pub(crate) unsafe fn uia_element_to_description(
     uia: &IUIAutomation,
     element: &IUIAutomationElement,
 ) -> Option<ElementDescription> {
-    uia_element_to_description_in_window(uia, element).map(|(description, _)| description)
-}
-
-/// [`uia_element_to_description`], together with the top-level window handle
-/// the description resolved for the element (`0` when it resolved none): the
-/// handle a context id is made of.
-pub(crate) unsafe fn uia_element_to_description_in_window(
-    uia: &IUIAutomation,
-    element: &IUIAutomationElement,
-) -> Option<(ElementDescription, i64)> {
-    let (mut props, control_type_id, window_root, window_handle) =
-        gather_native_properties(uia, element);
+    let (mut props, control_type_id, window_root, _) = gather_native_properties(uia, element);
     if let Some(root) = window_root {
         props.measurements = measure_candidates(uia, &root, element, control_type_id, &props);
     }
-    Some((map_element(&props), window_handle))
+    Some(map_element(&props))
 }
 
 /// Convert a UIA element to an `ElementDescription` WITHOUT measuring match
@@ -5323,12 +5241,6 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
         unsafe { uia_element_to_description(uia, &focused) }
     }
 
-    fn focused_element_in_window(&self) -> Option<(ElementDescription, i64)> {
-        let uia = self.uia.as_ref()?;
-        let focused = unsafe { uia.GetFocusedElement().ok()? };
-        unsafe { uia_element_to_description_in_window(uia, &focused) }
-    }
-
     fn focused_element_marked(&self) -> Option<ElementDescription> {
         // Nothing is marked unless this call describes an element.
         let before = self.marked.borrow_mut().take();
@@ -5365,14 +5277,6 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
 
     fn focus_epoch(&self) -> u64 {
         FOCUS_EPOCH.load(Ordering::SeqCst)
-    }
-
-    fn focus_events_dispatched(&self) -> u64 {
-        FOCUS_EVENTS_DISPATCHED.load(Ordering::SeqCst)
-    }
-
-    fn context_introduced_before(&self, window: i64, sequence_id: u64) -> bool {
-        CONTEXTS_INTRODUCED_AT.introduced_before(window, sequence_id)
     }
 
     fn keys_dispatched(&self, window: i64) -> u64 {
