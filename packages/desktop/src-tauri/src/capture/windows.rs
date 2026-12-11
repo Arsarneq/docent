@@ -1264,6 +1264,7 @@ impl CaptureLayer for WindowsCapture {
         }
         self.timings = self.timings.clone().with_measuring(self.timings_measuring);
         let excluded_pid = self.excluded_pid.clone();
+        let included_pid = self.included_pid.clone();
 
         // Each worker signals here once it has finished its (possibly cold)
         // UIA/COM init; start() blocks (bounded) until all are ready, so capture
@@ -1280,14 +1281,19 @@ impl CaptureLayer for WindowsCapture {
             Arc::clone(&self.marked_fields),
             {
                 let excluded_pid = excluded_pid.clone();
+                let included_pid = included_pid.clone();
                 let ready_tx = ready_tx.clone();
                 let timings = self.timings.clone();
                 move |index, rx, queue_len, action_sender, pending| {
                     let excluded_pid = excluded_pid.clone();
+                    let included_pid = included_pid.clone();
                     let ready_tx = ready_tx.clone();
                     let timings = timings.clone();
                     thread::spawn(move || {
-                        let backend = WindowsAccessibilityBackend::new();
+                        let backend = WindowsAccessibilityBackend::in_scope_of(
+                            excluded_pid.clone(),
+                            included_pid,
+                        );
                         worker_loop_with_timings(
                             index,
                             backend,
@@ -2833,6 +2839,32 @@ fn scope_filter_decision(
     };
     record_verdict(event_pid, keep);
     keep
+}
+
+/// The scope filters' decision (DCP-5) on the process that provides an
+/// element a worker described for an event, where that is not the event's
+/// own process (DCP-14): [`scope_filter_decision`] itself, so an element's
+/// process is judged as an event's is, with the element's top-level window
+/// as the window of the owned-window ground (`owned_by_excluded`). Judged
+/// anew each time: no per-process verdict is read or recorded, so the
+/// verdict the Input_Thread keeps for the process's own events neither
+/// decides this nor is changed by it.
+fn described_element_scope_decision(
+    process_id: u32,
+    included_pid: Option<u32>,
+    excluded_pid: Option<u32>,
+    tree_and_name_keep: impl FnOnce(u32, Option<u32>) -> bool,
+    owned_by_excluded: impl FnOnce(u32) -> bool,
+) -> bool {
+    scope_filter_decision(
+        process_id,
+        included_pid,
+        excluded_pid,
+        |_| None,
+        |_, _| {},
+        tree_and_name_keep,
+        owned_by_excluded,
+    )
 }
 
 /// Apply the scope filters to an event on the Input_Thread: reads the target
@@ -5131,9 +5163,16 @@ unsafe fn gather_native_properties(
         None => Default::default(),
     };
 
+    // The process that provides the element; no answer reads as none.
+    let process_id = element
+        .CurrentProcessId()
+        .ok()
+        .and_then(|id| u32::try_from(id).ok())
+        .unwrap_or(0);
+
     let props = NativeElementProperties {
-        process_id: 0,
-        top_level_window: 0,
+        process_id,
+        top_level_window: window_handle,
         tag: control_type_name(control_type_id).to_string(),
         automation_id,
         name,
@@ -6816,9 +6855,7 @@ pub struct WindowsAccessibilityBackend {
     /// The capture's self-capture exclusion and target application (`0`:
     /// none), as the Input_Thread reads them: what the scope filters judge
     /// the process of a described element by (`scope_keeps_process`).
-    #[allow(dead_code)]
     excluded_pid: Arc<AtomicU32>,
-    #[allow(dead_code)]
     included_pid: Arc<AtomicU32>,
     /// The element last described by `focused_element_marked`, kept so
     /// `focused_is_marked` can ask UIA whether the focused element is that
@@ -7324,6 +7361,17 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
 
     fn layout_alt_gr(&self, layout: i64) -> Option<bool> {
         layout_alt_gr(layout)
+    }
+
+    fn scope_keeps_process(&self, process_id: u32, window: i64) -> bool {
+        let set = |pid: &Arc<AtomicU32>| Some(pid.load(Ordering::SeqCst)).filter(|pid| *pid != 0);
+        described_element_scope_decision(
+            process_id,
+            set(&self.included_pid),
+            set(&self.excluded_pid),
+            windows_should_keep_event,
+            |excl| window != 0 && unsafe { is_owned_by_excluded(HWND(window as *mut _), excl) },
+        )
     }
 
     fn process_id_of(&self, window_handle: i64) -> u32 {

@@ -5017,11 +5017,12 @@ fn describe_focused_for<B: AccessibilityBackend>(
 
 /// The description of a keystroke's field from its two reads: `first`, read
 /// while the worker checked the focus, and `whole`, read of the same element
-/// after. The second read cannot make the field less sensitive: the field is
-/// a password field if either read says so, its identity is the first read's,
-/// and a name or id only the first read gave is kept. A second read that found
-/// no element any more (no path, or its own kind unknown, where the first had
-/// them) reads nothing, and the first description stands.
+/// after. The second read cannot make the field less sensitive nor move it to
+/// another program: the field is a password field if either read says so, its
+/// program and identity are the first read's, and a name or id only the first
+/// read gave is kept. A second read that found no element any more (no path,
+/// or its own kind unknown, where the first had them) reads nothing, and the
+/// first description stands.
 fn made_whole(first: ElementDescription, mut whole: ElementDescription) -> ElementDescription {
     let own_kind_unknown = whole.tag == "Unknown"
         || whole.selector == "Unknown"
@@ -5045,6 +5046,7 @@ fn made_whole(first: ElementDescription, mut whole: ElementDescription) -> Eleme
     if whole.provider_name().is_none() {
         whole.raw_name = first.provider_name().map(str::to_string);
     }
+    whole.provided_by = first.provided_by;
     whole.identity = first.identity;
     whole
 }
@@ -5401,14 +5403,57 @@ fn in_its_mode(mut element: ElementDescription) -> (CaptureMode, ElementDescript
     }
 }
 
+/// Whether an element described for `raw` is in the recording's scope
+/// (DCP-14). The scope filters judged the event's process, and an element
+/// that process provides with it. An element another process provides (the
+/// focus moved on or the window at the point changed while the event
+/// waited, or the event's window holds a window of another process) is in
+/// scope only where the filters keep that process, asked now; one whose
+/// provider named no process was judged by no filter. A description that
+/// states no provider (a stand-in, or a platform that states none) is taken
+/// as the event's.
+fn in_scope<B: AccessibilityBackend>(
+    raw: &RawEvent,
+    element: &ElementDescription,
+    backend: &B,
+) -> bool {
+    match element.provided_by {
+        None => true,
+        Some(from) if from.process_id == 0 => false,
+        Some(from) if from.process_id == raw.process_id => true,
+        Some(from) => backend.scope_keeps_process(from.process_id, from.window),
+    }
+}
+
+/// Whether an element described for `raw` is in another top-level window
+/// than `context_id`, the event's, of another process than the event's: not
+/// the element the event's window reported, whatever the scope filters say
+/// of that process (DCP-14).
+fn in_another_process_s_window<B: AccessibilityBackend>(
+    raw: &RawEvent,
+    element: &ElementDescription,
+    context_id: Option<i64>,
+    backend: &B,
+) -> bool {
+    element.provided_by.is_some_and(|from| {
+        from.window != 0
+            && Some(from.window) != context_id
+            && backend.process_id_of(from.window) != raw.process_id
+    })
+}
+
 /// The element at the input's point, described by the worker now; `None`
-/// where nothing resolved there (the window may have closed), for which
+/// where nothing resolved there (the window may have closed) or what
+/// resolved is outside the recording's scope ([`in_scope`]), for which
 /// [`nothing_at_point`] gives the coordinate-mode stand-in.
 fn described_at_point<B: AccessibilityBackend>(
     raw: &RawEvent,
     backend: &B,
 ) -> Option<ElementDescription> {
     let mut element = backend.element_at_point(raw.screen_x, raw.screen_y)?;
+    if !in_scope(raw, &element, backend) {
+        return None;
+    }
     stamp_described_after(&mut element, raw.timestamp);
     Some(element)
 }
@@ -5458,13 +5503,19 @@ fn handle_click<B: AccessibilityBackend>(
     // 3. Otherwise the coordinate-mode stand-in, named by the title read at
     //    the click
     let (capture_mode, element_desc) = if let Some(ref pre) = raw.pre_captured_element {
-        // The pre-capture described the element pressed — use it, with the
-        // names the search of its window allows (the pre-capture, which the
-        // hook waits on, runs none).
-        let mut el = backend.settle_names(pre.clone(), raw.screen_x, raw.screen_y);
-        // Described at the input, while the hook waited on it.
-        el.described_after_ms = Some(0);
-        in_its_mode(el)
+        if in_scope(raw, pre, backend) {
+            // The pre-capture described the element pressed — use it, with
+            // the names the search of its window allows (the pre-capture,
+            // which the hook waits on, runs none).
+            let mut el = backend.settle_names(pre.clone(), raw.screen_x, raw.screen_y);
+            // Described at the input, while the hook waited on it.
+            el.described_after_ms = Some(0);
+            in_its_mode(el)
+        } else {
+            // What was at the input's point is outside the recording's
+            // scope, and the point is not described again.
+            (CaptureMode::Coordinate, nothing_at_point(raw, backend))
+        }
     } else {
         // No pre-captured element — query from the worker, unless another
         // top-level window holds the point by now (the window clicked closed
@@ -6316,13 +6367,19 @@ fn is_text_field(element: &ElementDescription) -> bool {
 }
 
 /// Mark the field a drop was released on (DCP-9): the element at the drop's
-/// point, where it is a field.
+/// point, where it is a field. The mark writes nothing, so the point is read
+/// without the scope test of [`described_at_point`]: a field that test would
+/// keep out of the recording now is still marked, and the typing in it later
+/// stays keys.
 fn mark_drop_target<B: AccessibilityBackend>(
     raw: &RawEvent,
     backend: &B,
     marked_fields: &MarkedFields,
 ) {
-    if let Some(element) = described_at_point(raw, backend).filter(is_text_field) {
+    if let Some(element) = backend
+        .element_at_point(raw.screen_x, raw.screen_y)
+        .filter(is_text_field)
+    {
         marked_fields.mark(window_of(raw, backend).0, &element);
     }
 }
@@ -6498,6 +6555,19 @@ struct LastSelect {
     value: String,
 }
 
+/// Whether `element`, described for the selection event `raw`, is one a
+/// `select` is written on: in the recording's scope ([`in_scope`]) and not
+/// in another process's window ([`in_another_process_s_window`]).
+fn written_for_selection<B: AccessibilityBackend>(
+    raw: &RawEvent,
+    element: &ElementDescription,
+    context_id: Option<i64>,
+    backend: &B,
+) -> bool {
+    in_scope(raw, element, backend)
+        && !in_another_process_s_window(raw, element, context_id, backend)
+}
+
 fn handle_selection<B: AccessibilityBackend>(
     raw: &RawEvent,
     backend: &B,
@@ -6513,6 +6583,13 @@ fn handle_selection<B: AccessibilityBackend>(
     // the item chosen, as on the extension (core CP-19), the control read
     // from the event itself.
     let (final_element, value, own_edit) = match backend.selection_control(raw) {
+        // The control is read from the focus where the event's window names
+        // none, and the focus can have moved on while the event waited: a
+        // control outside the recording's scope, or in another process's
+        // window, is not the one the event reported (DCP-14).
+        Some(control) if !written_for_selection(raw, &control.element, context_id, backend) => {
+            return
+        }
         // A control the person is not acting in changed by the program's
         // doing (a dialog refilling one list for the choice made in another).
         Some(control) if !control.holds_focus => return,
@@ -6552,6 +6629,9 @@ fn handle_selection<B: AccessibilityBackend>(
         None if click != 0 => return,
         None => {
             let (element, value) = match backend.focused_element() {
+                // The focus moved on, out of the scope or into another
+                // process's window: the choice was not made there.
+                Some(el) if !written_for_selection(raw, &el, context_id, backend) => return,
                 Some(el)
                     if matches!(el.tag.as_str(), "List" | "ComboBox" | "Tree" | "DataGrid") =>
                 {

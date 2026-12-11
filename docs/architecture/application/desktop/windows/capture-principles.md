@@ -75,7 +75,7 @@ can mix both:
 | `accessibility` | ElementFromPoint returns a specific control | Full: tag, id, name, role, text and tree path among its fields (the session format's element definition holds the set)                                  |
 | `coordinate`    | ElementFromPoint returns Window/Pane only   | Fallback: the window-level description (window control type + tree path) when the window resolved; tag="unknown", selector="coord:x,y" when nothing did |
 
-The mode is chosen this way for a click, a right-click and a `drop`. A `drag_start` is written in `coordinate` mode only where nothing resolved at its point, a departure the session format's [`drag_start` row](../../../../technical/session-format.md#action-types) states. Every other action is written in `accessibility` mode; a `key` or a `select` whose element could not be described carries a stand-in, as the session format's `key` and `select` rows state.
+The mode is chosen this way for a click, a right-click and a `drop`. A point whose element is outside the recording's scope (DCP-14) is written as one where nothing resolved. A `drag_start` is written in `coordinate` mode only where nothing resolved at its point, a departure the session format's [`drag_start` row](../../../../technical/session-format.md#action-types) states. Every other action is written in `accessibility` mode; a `key` or a `select` whose element could not be described carries a stand-in, as the session format's `key` and `select` rows state.
 
 ---
 
@@ -162,6 +162,15 @@ foreground change MUST NOT be dispatched from any other process, save the destro
 input is deliberately not foreground-gated: keyboard input is attributed to
 the foreground window by construction (or to no window, above), and a click into a background window
 is itself the user action that makes that window foreground.
+
+The filters judge an event's attributed process, and with it an element that process provides. The element a worker describes for the event can be another process's: the focus moved on or the window at the point changed before it was described, or the event's window holds a window of another process. Such an element is written only where the scope filters keep the process that provides it. That process is judged when the element is described, as an event's process is (DCP-5), with the element's top-level window as the window of the owned-window ground where one resolved, and no per-process verdict is read or kept for it. An element whose provider names no process is not written. Where the element is not written:
+
+| Action                                       | What is written                                                                                  |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `select`                                     | Nothing                                                                                          |
+| `click`, `right_click`, `drag_start`, `drop` | The action, in `coordinate` mode, with the description of a point where nothing resolved (DCP-3) |
+
+This holds for the element of each action the table names, a click's description made at the click included. A `key` and a `type` are written on the element focused while their window is in front (DCP-16).
 
 ---
 
@@ -573,7 +582,7 @@ What an element the chokepoint flags is stored without is stated by the `redacte
 - **Describe latency.** Every accessibility-described element carries `described_after_ms`, the measured gap between the input and the moment its description was captured: `0` for a click described on the hook, the real gap for a worker's describe, and for a keystroke recorded on an element described earlier (DCP-16) the gap to the moment it was recorded on that element. That gap can grow under queue backlog, and the number says so.
 - **Locator match statistics.** They are measured on the worker at the moment the element is described, never inside the low-level input hook. A click element described on the hook carries candidate values only, with the `match_count` and `match_index` pair absent.
 - **Names.** Which names an element description writes is stated in [Session Format: Entered text](../../../../technical/session-format.md#entered-text), for a click element described on the hook as for any other. The file-dialog rows of DCP-6 read the provider's names, withheld or not.
-- **Coordinate mode.** A coordinate-mode element describes the container the point fell in, not a specific control. It is the window-level description DCP-3 states (the window or generic pane the point resolved to, its `name` that container's name) or, when nothing resolved, a description whose `name` is the text of the action's attributed window (DCP-14). Coordinate mode records where the user acted and in which window, not which element the accessibility layer resolved (core CP-18).
+- **Coordinate mode.** A coordinate-mode element describes the container the point fell in, not a specific control. It is the window-level description DCP-3 states (the window or generic pane the point resolved to, its `name` that container's name) or, when nothing resolved or what resolved is outside the recording's scope, a description whose `name` is the text of the action's attributed window (DCP-14). Coordinate mode records where the user acted and in which window, not which element the accessibility layer resolved (core CP-18).
 - **What coordinate mode leaves out.** Of the fields an accessibility-described desktop element can carry, a coordinate-mode element never carries exactly these: the locators, the provider facts (`position_in_set`, `size_of_set`, `level`, `framework_id`, and `language`, which it states as null) and the describe latency.
 
 The language facts are read from Windows as it reports them ([Session Format: Shown text](../../../../technical/session-format.md#shown-text)). There are exactly these two, and the three rules after the table bound how a culture is read:

@@ -11,7 +11,9 @@
 //
 // Governance declared in scripts/area-map.json (see its declared-governance entry): the element descriptions and locator candidates mapped here are .docent.json fields; the per-platform schemas are authoritative for field semantics.
 
-use super::{ElementDescription, LocatorEntry, LocatorMatch, NameFreePath, UnsettledNames};
+use super::{
+    ElementDescription, LocatorEntry, LocatorMatch, NameFreePath, ProvidedBy, UnsettledNames,
+};
 use std::time::{Duration, Instant};
 
 // ---------------------------------------------------------------------------
@@ -1544,7 +1546,10 @@ pub fn map_element(props: &NativeElementProperties) -> ElementDescription {
         // Set by the typing worker, which asks the platform (FieldIdentity).
         identity: Default::default(),
         unsettled: Default::default(),
-        provided_by: None,
+        provided_by: Some(ProvidedBy {
+            process_id: props.process_id,
+            window: props.top_level_window,
+        }),
     }
 }
 

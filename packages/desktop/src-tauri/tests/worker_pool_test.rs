@@ -5164,6 +5164,9 @@ struct MovingFocusBackend {
     no_marks: bool,
     /// The element at any point is the focused one (a drop on the field).
     points_at_focus: bool,
+    /// The provider the element at a point is described with, where the test
+    /// sets one (the focused element keeps its own).
+    point_provider: Option<docent_desktop_lib::capture::ProvidedBy>,
     controls: Arc<Mutex<Controls>>,
     /// Making a description whole moves the focus, as the person can while
     /// a large window is searched: the person's half of the count steps on,
@@ -5303,6 +5306,7 @@ impl MovingFocusBackend {
                 fails: false,
                 no_marks: false,
                 points_at_focus: false,
+                point_provider: None,
                 controls: Arc::default(),
                 whole_moves_focus: false,
                 whole_read: None,
@@ -5329,8 +5333,13 @@ impl AccessibilityBackend for MovingFocusBackend {
     fn cleanup(&mut self) {}
 
     fn element_at_point(&self, _x: i32, _y: i32) -> Option<ElementDescription> {
-        self.points_at_focus
-            .then(|| self.scene.lock().unwrap().element.clone())
+        self.points_at_focus.then(|| {
+            let mut element = self.scene.lock().unwrap().element.clone();
+            if self.point_provider.is_some() {
+                element.provided_by = self.point_provider;
+            }
+            element
+        })
     }
 
     fn focused_element(&self) -> Option<ElementDescription> {
@@ -7587,6 +7596,49 @@ fn one_worker_pool_over(backend: MovingFocusBackend) -> (WorkerPool, mpsc::Recei
 fn regression_998_a_drop_on_a_field_marks_it() {
     let (mut backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
     backend.points_at_focus = true;
+    let (mut pool, action_rx) = one_worker_pool_over(backend);
+
+    let mut drag = make_raw_event(
+        RawEventType::DragStart {
+            source_coords: (10, 10),
+        },
+        DIALOG,
+    );
+    drag.sequence_id = 1;
+    pool.dispatch(drag);
+    let mut drop = make_raw_event(
+        RawEventType::Drop {
+            source_coords: Some((10, 10)),
+        },
+        DIALOG,
+    );
+    drop.sequence_id = 2;
+    pool.dispatch(drop);
+    thread::sleep(Duration::from_millis(150));
+    field_holds(&scene, "h");
+    pool.dispatch(in_dialog(packet_key(3, now_ms(), u16::from(b'x'))));
+    thread::sleep(Duration::from_millis(150));
+    field_holds(&scene, "hx");
+    pool.dispatch(in_dialog(value_change(4, now_ms(), DIALOG)));
+
+    thread::sleep(Duration::from_millis(900));
+    pool.shutdown();
+    let events: Vec<ActionEvent> = action_rx.try_iter().collect();
+    assert_eq!(types_and_keys(&events), vec!["key x"], "got {events:?}");
+}
+
+/// A drop on a field marks it even where the field, described at the drop's
+/// point, would not be written: the mark writes nothing, and the typing after
+/// it must still be keys. Here the provider's process could not be read at
+/// the drop (DCP-9, DCP-14).
+#[test]
+fn a_drop_marks_its_field_where_the_point_s_provider_named_no_process() {
+    let (mut backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    backend.points_at_focus = true;
+    backend.point_provider = Some(docent_desktop_lib::capture::ProvidedBy {
+        process_id: 0,
+        window: DIALOG,
+    });
     let (mut pool, action_rx) = one_worker_pool_over(backend);
 
     let mut drag = make_raw_event(
@@ -17298,14 +17350,18 @@ mod described_element_scope {
 }
 
 /// The second read of a keystroke's field (the one that makes its
-/// description whole) cannot make a password field less sensitive, nor leave
-/// the keystroke no field.
+/// description whole) cannot make a password field less sensitive, nor move
+/// the keystroke to another program, nor leave it no field.
 mod second_read_of_a_keys_field {
     use super::*;
 
     fn password_field() -> FocusScene {
         let mut element = scene_element("Edit", "Dialog > Edit:Password", None);
         element.element_type = Some("password".to_string());
+        element.provided_by = Some(docent_desktop_lib::capture::ProvidedBy {
+            process_id: 41,
+            window: DIALOG,
+        });
         FocusScene {
             epoch: 5,
             foreground: DIALOG,
@@ -17414,6 +17470,27 @@ mod second_read_of_a_keys_field {
         thread::sleep(Duration::from_millis(900));
         let events = harness.shutdown();
         assert_eq!(typed_actions_of(&events), masked_on_the_password_field());
+    }
+
+    #[test]
+    fn the_program_of_the_key_is_the_first_reads() {
+        let events = keys_typed_with(Some(|first| ElementDescription {
+            provided_by: Some(docent_desktop_lib::capture::ProvidedBy {
+                process_id: 77,
+                window: 9,
+            }),
+            ..first.clone()
+        }));
+        let processes: Vec<_> = events
+            .iter()
+            .filter_map(|e| match &e.payload {
+                ActionPayload::Type { element, .. } | ActionPayload::Key { element, .. } => {
+                    Some(element.provided_by.map(|p| p.process_id))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(processes, vec![Some(41)]);
     }
 
     #[test]
