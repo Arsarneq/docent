@@ -92,13 +92,17 @@ defines it), and the definitions annotated `true` form the enforced set. The lin
 MUST refuse to run on a malformed annotation contract rather than guess;
 exactly these malformations halt it loudly: a strategy definition that does not
 declare the annotation (absence must mean nothing, never a silent false), an
-annotated definition with no `strategy` const, or one with no `value` field.
+annotated definition with no `strategy` const, or one with no field to mask
+(`value`, or `name` on the extension's `role_name`).
 
 On that contract, `masked-locator-honesty` enforces exactly:
 
 - on a `redacted` element, every value-derived entry is masked in place —
-  the exact mask as its `value`, with `masked: true`;
-- an entry the contract does not mark value-derived never claims
+  the exact mask as its `value`, with `masked: true`. A `role_name` entry
+  is held to this in its `name`, and only where its `name_from` says the name
+  is the element's own shown text (`content` or `value`);
+- an entry the contract does not mark value-derived, and a `role_name` entry
+  whose name comes from a label or an attribute, never claims
   `masked: true`;
 - off `redacted` elements, no entry claims `masked: true` at all.
 

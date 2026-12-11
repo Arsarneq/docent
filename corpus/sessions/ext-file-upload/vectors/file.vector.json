@@ -55,18 +55,27 @@
     "tag": "HTML",
     "attrs": {},
     "text": null,
+    "texts": ["", "\n  ", ""],
+    "display": "block",
+    "visibility": "visible",
     "children": [
       {
         "node_id": "n1",
         "tag": "HEAD",
         "attrs": {},
         "text": "corpus: ext-file-upload",
+        "texts": ["\n    ", "\n    ", "\n  "],
+        "display": "none",
+        "visibility": "visible",
         "children": [
           {
             "node_id": "n2",
             "tag": "META",
             "attrs": {},
             "text": null,
+            "texts": [""],
+            "display": "none",
+            "visibility": "visible",
             "children": []
           },
           {
@@ -74,6 +83,9 @@
             "tag": "TITLE",
             "attrs": {},
             "text": "corpus: ext-file-upload",
+            "texts": ["corpus: ext-file-upload"],
+            "display": "none",
+            "visibility": "visible",
             "children": []
           }
         ]
@@ -83,6 +95,9 @@
         "tag": "BODY",
         "attrs": {},
         "text": null,
+        "texts": ["\n    ", "\n  \n\n"],
+        "display": "block",
+        "visibility": "visible",
         "children": [
           {
             "node_id": "n5",
@@ -94,6 +109,9 @@
               "type": "file"
             },
             "text": null,
+            "texts": [""],
+            "display": "inline-block",
+            "visibility": "visible",
             "children": []
           }
         ]

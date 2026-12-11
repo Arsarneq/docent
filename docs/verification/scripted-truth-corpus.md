@@ -430,9 +430,7 @@ at element granularity (extension rows carry exactly `session`, `vector`,
 every strategy in the test's per-platform emitted lists (kept in step with the
 emitters by hand) to a real committed vector — on the desktop, a
 strategy MAY instead carry a recorded reason on the ledger's gap side, and
-the union equals the emitted set. On the extension, `role_name` and `label`
-are schema-reserved and not emitted, so they are outside the extension's
-vector scope.
+the union equals the emitted set.
 
 ### Determinism
 

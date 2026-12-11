@@ -238,7 +238,7 @@
       "doc": "docs/technical/locator-resolution.md",
       "clause": "LR-11",
       "tag": "check-exists",
-      "check-ref": "The coverage-ledger lock (corpus/vectors-coverage.json, locked in packages/shared/tests/unit/conformance-vectors.test.js) ties every strategy in the test's per-platform EMITTED lists — hand-maintained constants that match the emitters today, not derived from them — to a committed vector on the extension, and on the desktop to a committed vector or an accounted-for gap (the gap list is empty today), and keeps reserved strategies outside vector scope; run via npm run test:shared."
+      "check-ref": "The coverage-ledger lock (corpus/vectors-coverage.json, locked in packages/shared/tests/unit/conformance-vectors.test.js) ties every strategy in the test's per-platform EMITTED lists — hand-maintained constants that match the emitters today, not derived from them — to a committed vector on the extension, and on the desktop to a committed vector or an accounted-for gap (the gap list is empty today); run via npm run test:shared."
     },
     {
       "doc": "docs/technical/locator-resolution.md",

@@ -58,6 +58,15 @@
                   {
                     "match_count": 1,
                     "match_index": 0,
+                    "name": "Top button",
+                    "name_from": "content",
+                    "role": "button",
+                    "role_source": "implicit",
+                    "strategy": "role_name"
+                  },
+                  {
+                    "match_count": 1,
+                    "match_index": 0,
                     "strategy": "text",
                     "value": "Top button"
                   },
@@ -116,6 +125,15 @@
                     "match_index": 0,
                     "strategy": "tag_name",
                     "value": "button"
+                  },
+                  {
+                    "match_count": 1,
+                    "match_index": 0,
+                    "name": "Frame button",
+                    "name_from": "content",
+                    "role": "button",
+                    "role_source": "implicit",
+                    "strategy": "role_name"
                   },
                   {
                     "match_count": 1,

@@ -57,7 +57,7 @@ import {
   relaxVersionStamp,
   locatorStrategyDefs,
 } from './build-schemas.js';
-import { SENSITIVE_MASK } from '../packages/shared/lib/field-sensitivity.js';
+import { OWN_TEXT_NAME_RULES, SENSITIVE_MASK } from '../packages/shared/lib/field-sensitivity.js';
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..');
 
@@ -95,6 +95,23 @@ function validatorFor(platform) {
   return validatorCache.get(platform);
 }
 
+/**
+ * The field of a locator entry that the chokepoint masks in place: `value`,
+ * and `name` on a `role_name` entry, which has no `value`.
+ */
+function maskedField(loc) {
+  return loc.strategy === 'role_name' ? 'name' : 'value';
+}
+
+/**
+ * Whether an entry of a value-derived strategy holds the element's own shown
+ * text: always, save a `role_name` entry, whose `name_from` says whether its
+ * name is that text or comes from a label or an attribute.
+ */
+function holdsOwnText(loc) {
+  return loc.strategy !== 'role_name' || OWN_TEXT_NAME_RULES.includes(loc.name_from);
+}
+
 const valueDerivedCache = new Map();
 /**
  * The strategies whose recorded locator value the redaction chokepoint masks
@@ -127,7 +144,7 @@ export function valueDerivedStrategies(platform) {
           `${platform}: value-derived locator def ${label} carries no string strategy const — the annotation cannot be mapped to locator entries`,
         );
       }
-      if (!def.properties?.value) {
+      if (!def.properties?.[maskedField({ strategy })]) {
         throw new Error(
           `${platform}: value-derived locator def ${label} declares no value field — there is nothing for the chokepoint to mask in place`,
         );
@@ -288,13 +305,13 @@ export const PREDICATES = [
       const derived = valueDerivedStrategies(platform);
       const redacted = a.element.redacted === true;
       for (const loc of a.element.locators) {
-        if (redacted && derived.has(loc.strategy)) {
-          if (loc.masked !== true || loc.value !== SENSITIVE_MASK) {
+        if (redacted && derived.has(loc.strategy) && holdsOwnText(loc)) {
+          if (loc.masked !== true || loc[maskedField(loc)] !== SENSITIVE_MASK) {
             return `value-derived locator "${loc.strategy}" on a redacted element is not masked in place`;
           }
         } else if (loc.masked === true) {
           return redacted
-            ? `locator "${loc.strategy}" claims masked: true but the contract does not mark it value-derived`
+            ? `locator "${loc.strategy}" claims masked: true but the contract does not mark it value-derived, or its name is not the element's own text`
             : `locator "${loc.strategy}" claims masked: true on a non-redacted element`;
         }
       }

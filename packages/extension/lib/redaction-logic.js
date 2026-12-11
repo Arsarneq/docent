@@ -6,11 +6,13 @@
 // persisted:
 //   - a sensitive non-password field (cc/ssn/secret/payment-autocomplete) has
 //     its value masked and its element text nulled + flagged `redacted`;
-//   - its value-derived locator entries (`text` strategy — the strategies the
-//     schema annotates `x-value-derived`) have their value masked IN PLACE
+//   - its value-derived locator entries (the strategies the schema annotates
+//     `x-value-derived`: `text`, and a `role_name` whose name is the
+//     element's own shown text) have their value masked IN PLACE
 //     with `masked: true` — the entry is kept, never omitted, and its match
 //     statistics (measured pre-masking at capture) stay untouched.
-//     Identity-derived entries (id/test_id/name/…) are markup, not user data,
+//     Identity-derived entries (id/test_id/name/…), a name from a label or
+//     an attribute and every `label` entry are markup, not user data,
 //     and are never masked;
 //   - a `key` that enters a character on a sensitive field names that
 //     character, so it is stored as the field's masked `type` instead;
@@ -24,7 +26,12 @@
 // Licensed under the GNU General Public License v3.0
 // See LICENSE in the project root for license information.
 
-import { isSensitiveField, redactUrl, SENSITIVE_MASK } from '../shared/lib/field-sensitivity.js';
+import {
+  isSensitiveField,
+  redactUrl,
+  OWN_TEXT_NAME_RULES,
+  SENSITIVE_MASK,
+} from '../shared/lib/field-sensitivity.js';
 
 /** The `input` types that take no typed text: a key pressed on one presses or toggles it. */
 export const NON_TEXT_INPUT_TYPES = new Set([
@@ -125,6 +132,10 @@ export function redactSensitive(action) {
       for (const loc of el.locators) {
         if (loc && loc.strategy === 'text' && typeof loc.value === 'string') {
           loc.value = SENSITIVE_MASK;
+          loc.masked = true;
+        }
+        if (loc && loc.strategy === 'role_name' && OWN_TEXT_NAME_RULES.includes(loc.name_from)) {
+          loc.name = SENSITIVE_MASK;
           loc.masked = true;
         }
       }

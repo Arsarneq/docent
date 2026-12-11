@@ -113,19 +113,19 @@ listed do not participate in the query.
 **Extension** (queries run over the bound document root; standard,
 non-piercing matching):
 
-| `strategy`    | Live query                                                                                                                  |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `id`          | elements whose `id` attribute equals `value`                                                                                |
-| `test_id`     | elements whose attribute named `attribute` equals `value`                                                                   |
-| `name`        | elements whose `name` attribute equals `value`                                                                              |
-| `tag_name`    | elements with tag `value`                                                                                                   |
-| `text`        | elements whose normalized visible text equals `value` (the recorded value is normalized and capped as stated in the schema) |
-| `placeholder` | elements whose `placeholder` attribute equals `value`                                                                       |
-| `title`       | elements whose `title` attribute equals `value`                                                                             |
-| `alt_text`    | elements whose `alt` attribute equals `value`                                                                               |
-| `css`         | elements matched by the selector `value`                                                                                    |
-| `role_name`   | _schema-reserved; not currently captured_ (accessible-name computation is pending capture work)                             |
-| `label`       | _schema-reserved; not currently captured_                                                                                   |
+| `strategy`    | Live query                                                                                                                                                                                                                                                              |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`          | elements whose `id` attribute equals `value`                                                                                                                                                                                                                            |
+| `test_id`     | elements whose attribute named `attribute` equals `value`                                                                                                                                                                                                               |
+| `name`        | elements whose `name` attribute equals `value`                                                                                                                                                                                                                          |
+| `tag_name`    | elements with tag `value`                                                                                                                                                                                                                                               |
+| `text`        | elements whose normalized visible text equals `value` (the recorded value is normalized and capped as stated in the schema)                                                                                                                                             |
+| `placeholder` | elements whose `placeholder` attribute equals `value`                                                                                                                                                                                                                   |
+| `title`       | elements whose `title` attribute equals `value`                                                                                                                                                                                                                         |
+| `alt_text`    | elements whose `alt` attribute equals `value`                                                                                                                                                                                                                           |
+| `css`         | elements matched by the selector `value`                                                                                                                                                                                                                                |
+| `role_name`   | elements whose role equals `role` and whose name equals `name`, role and name by the rules of [Session Format — Role, name and label on the extension](../technical/session-format.md#role-name-and-label-on-the-extension); `role_source` and `name_from` take no part |
+| `label`       | elements that have a label associated by `mechanism` whose text, by the same section's rules, equals `value`                                                                                                                                                            |
 
 **Desktop** (queries run over the bound top-level window, Control view,
 window itself included):
@@ -308,7 +308,13 @@ chokepoint masks that strategy's value in place (with `masked: true`) when the
 element is sensitive. It is **not** a claim that unannotated strategies cannot
 carry user-identifying content; it states what the chokepoint does today.
 
-- Extension: `text` is value-derived. The derived `css` value is structural —
+- Extension: `text` is value-derived, and so is `role_name`, whose `name` is
+  masked where `name_from` is `content` or `value`: the element's own shown
+  text, which the `text` candidate holds too. A name from a label or an attribute, and
+  every `label` candidate, is markup and stays, as `placeholder` and `title`
+  do; what a person entered is in none of them
+  ([Session Format — Role, name and label on the extension](../technical/session-format.md#role-name-and-label-on-the-extension)).
+  The derived `css` value is structural —
   exactly ids, test attributes, tag names and positions — and carries no rendered
   text; an enrichment that ever embeds rendered text in a selector requires
   re-annotation.

@@ -719,6 +719,82 @@ describe('SERVICE WORKER: redactSensitive masks value-derived locator entries in
     assert.equal(out.value, SENSITIVE_MASK);
   });
 
+  // docent#211: a `role_name` candidate's name is the element's own shown
+  // text where it came from the content or from a button input's `value`
+  // attribute, and markup everywhere else. On a sensitive element the first
+  // kind is masked in place, as the `text` candidate is; a name from a label
+  // or an attribute, and every `label` candidate, stays.
+  describe('role_name and label on a sensitive element', () => {
+    const flagged = (locators) =>
+      redactSensitive({
+        type: 'click',
+        element: { tag: 'DIV', id: 'api-key', role: 'button', selector: '#api-key', locators },
+      }).element.locators;
+    const roleName = (name_from) => ({
+      strategy: 'role_name',
+      role: 'button',
+      role_source: 'explicit',
+      name: 'sk-live-123',
+      name_from,
+      match_count: 2,
+      match_index: 1,
+    });
+
+    for (const from of ['content', 'value']) {
+      it(`masks a name from ${from} in place, keeping the rest of the entry`, () => {
+        assert.deepEqual(flagged([roleName(from)]), [
+          { ...roleName(from), name: SENSITIVE_MASK, masked: true },
+        ]);
+      });
+    }
+
+    const MARKUP_RULES = [
+      'aria-labelledby',
+      'aria-label',
+      'label',
+      'alt',
+      'legend',
+      'caption',
+      'svg-title',
+      'title',
+      'placeholder',
+    ];
+    for (const from of MARKUP_RULES) {
+      it(`leaves a name from ${from} as written`, () => {
+        assert.deepEqual(flagged([roleName(from)]), [roleName(from)]);
+      });
+    }
+
+    it("the two lists are the schema's name_from values, each on one side", () => {
+      const def = locatorStrategyDefs(composePlatform('extension'))
+        .map((entry) => entry.def)
+        .find((entry) => entry.properties.strategy.const === 'role_name');
+      assert.deepEqual(
+        [...def.properties.name_from.enum].sort(),
+        ['content', 'value', ...MARKUP_RULES].sort(),
+      );
+    });
+
+    it('leaves every label candidate as written', () => {
+      const labels = ['for', 'wrapped', 'aria-labelledby'].map((mechanism) => ({
+        strategy: 'label',
+        mechanism,
+        value: 'Password',
+        match_count: 1,
+        match_index: 0,
+      }));
+      assert.deepEqual(flagged(structuredClone(labels)), labels);
+    });
+
+    it('leaves a name from content on an element that is not sensitive', () => {
+      const action = redactSensitive({
+        type: 'click',
+        element: { tag: 'BUTTON', id: 'save', selector: '#save', locators: [roleName('content')] },
+      });
+      assert.deepEqual(action.element.locators, [roleName('content')]);
+    });
+  });
+
   it("drift guard: the masked set equals the schema's x-value-derived strategies", () => {
     // The schema annotates which strategies the redaction chokepoint masks in
     // place (`x-value-derived`). This drives the REAL redactSensitive on a
@@ -742,14 +818,19 @@ describe('SERVICE WORKER: redactSensitive masks value-derived locator entries in
         type: 'text',
         text: '4111 1111 1111 1111',
         selector: '#card_number',
+        // One entry per strategy, each holding the element's own shown text
+        // where the strategy can: a `role_name` says so in `name_from`.
         locators: defs.map((def) => ({
           strategy: def.properties.strategy.const,
-          value: `value-${def.properties.strategy.const}`,
+          ...(def.properties.strategy.const === 'role_name'
+            ? { role: 'textbox', name: 'value-role_name', name_from: 'content' }
+            : { value: `value-${def.properties.strategy.const}` }),
           match_count: 1,
           match_index: 0,
         })),
       },
     });
+    const shown = (loc) => (loc.strategy === 'role_name' ? loc.name : loc.value);
 
     const maskedStrategies = action.element.locators
       .filter((loc) => loc.masked === true)
@@ -757,9 +838,9 @@ describe('SERVICE WORKER: redactSensitive masks value-derived locator entries in
     assert.deepStrictEqual(maskedStrategies.sort(), [...annotated].sort());
     for (const loc of action.element.locators) {
       if (loc.masked === true) {
-        assert.equal(loc.value, SENSITIVE_MASK, `${loc.strategy} masked but value not the mask`);
+        assert.equal(shown(loc), SENSITIVE_MASK, `${loc.strategy} masked but value not the mask`);
       } else {
-        assert.equal(loc.value, `value-${loc.strategy}`, `${loc.strategy} value must be verbatim`);
+        assert.equal(shown(loc), `value-${loc.strategy}`, `${loc.strategy} value must be verbatim`);
       }
       assert.equal(loc.match_count, 1, `${loc.strategy} match stats must survive masking`);
       assert.equal(loc.match_index, 0, `${loc.strategy} match stats must survive masking`);
