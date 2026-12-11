@@ -329,7 +329,7 @@
             "title",
             "placeholder"
           ],
-          "description": "The naming rule that gave name. On a sensitive element a name from \"content\" or \"value\", the element's own shown text, is masked in place."
+          "description": "The naming rule that gave name. On a sensitive element a name by a rule that reads text the element itself shows is masked in place; the locator-resolution document (value-derived strategies) lists those rules."
         },
         "match_count": {
           "$ref": "#/$defs/locator_match_count"
@@ -341,7 +341,7 @@
           "$ref": "#/$defs/locator_masked"
         }
       },
-      "required": ["strategy", "role", "name"],
+      "required": ["strategy", "role", "role_source", "name", "name_from"],
       "additionalProperties": false
     },
     "locator_label": {

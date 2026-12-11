@@ -629,3 +629,68 @@ describe('buildLocators: label', () => {
     ]);
   });
 });
+
+describe("the element's own text reaches no label and no aria-labelledby name", () => {
+  it('an element that names itself gives nothing to that rule; the others it names still do', () => {
+    const el = h('button', { id: 'b', 'aria-labelledby': 'b f' }, 'Delete');
+    page(el, h('span', { id: 'f' }, 'file.txt'));
+    assert.deepEqual(nameOf(el, 'button'), { name: 'file.txt', from: 'aria-labelledby' });
+    assert.deepEqual(labelsOf(el), [{ mechanism: 'aria-labelledby', value: 'file.txt' }]);
+  });
+
+  it('a named element inside the element gives nothing: the content rule reads it', () => {
+    const el = h('div', { role: 'button', 'aria-labelledby': 'k' }, h('span', { id: 'k' }, 'sk'));
+    page(el);
+    assert.deepEqual(nameOf(el, 'button'), { name: 'sk', from: 'content' });
+    assert.deepEqual(labelsOf(el), []);
+  });
+
+  it('a label that holds the element gives its text less the element', () => {
+    const el = h('button', {}, 'sk-live');
+    page(h('label', {}, 'Key ', el, ' here'));
+    assert.deepEqual(nameOf(el, 'button'), { name: 'Key here', from: 'label' });
+    assert.deepEqual(labelsOf(el), [{ mechanism: 'wrapped', value: 'Key here' }]);
+  });
+
+  it('a label that holds only the element gives nothing', () => {
+    const el = h('output', { id: 'o' }, '123-45-6789');
+    page(h('label', {}, el));
+    assert.deepEqual(labelsOf(el), []);
+    assert.notEqual(nameOf(el, 'status')?.from, 'label');
+  });
+
+  it('a named element that holds the element gives its text less the element', () => {
+    const el = h('button', { 'aria-labelledby': 'o' }, 'in');
+    page(h('div', { id: 'o' }, 'pre ', h('span', {}, el)));
+    assert.deepEqual(nameOf(el, 'button'), { name: 'pre', from: 'aria-labelledby' });
+  });
+
+  it('a label inside the element gives nothing', () => {
+    const el = h('button', { id: 'b' }, h('label', { for: 'b' }, 'x'));
+    page(el);
+    assert.deepEqual(nameOf(el, 'button'), { name: 'x', from: 'content' });
+    assert.deepEqual(labelsOf(el), []);
+  });
+});
+
+describe('roleOf: a td under a table whose role attribute has more than one token', () => {
+  it('follows the role the table has by the role rule', () => {
+    const td = h('td', {}, 'c');
+    page(h('table', { role: 'bogus grid' }, h('tr', {}, td)));
+    assert.equal(roleOf(td).role, 'gridcell');
+    const plain = h('td', {}, 'c');
+    page(h('table', { role: 'presentation grid' }, h('tr', {}, plain)));
+    assert.equal(roleOf(plain).role, 'cell');
+  });
+});
+
+describe('buildLocators: order', () => {
+  it('writes role_name and label in schema declaration order, ahead of placeholder', () => {
+    const input = h('input', { id: 'f', placeholder: 'you@example.com' });
+    page(h('label', { for: 'f' }, 'Email'), input);
+    assert.deepEqual(
+      buildLocators(input, '#f').map((l) => l.strategy),
+      ['id', 'tag_name', 'role_name', 'label', 'placeholder', 'css'],
+    );
+  });
+});

@@ -447,7 +447,7 @@ describe('Sufficiency lint: predicate pins', () => {
         ),
       ).includes('fail:masked-locator-honesty');
 
-    for (const name_from of ['content', 'value']) {
+    for (const name_from of ['content', 'value', 'legend', 'caption', 'svg-title']) {
       it(`fires on a name from ${name_from} left unmasked on a redacted element`, () => {
         assert.equal(lint(true, roleName({ name: 'leaked', name_from })), true);
         assert.equal(lint(true, roleName({ name: 'leaked', name_from, masked: true })), true);

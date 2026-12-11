@@ -740,7 +740,8 @@ describe('SERVICE WORKER: redactSensitive masks value-derived locator entries in
       match_index: 1,
     });
 
-    for (const from of ['content', 'value']) {
+    const OWN_TEXT_RULES = ['content', 'value', 'legend', 'caption', 'svg-title'];
+    for (const from of OWN_TEXT_RULES) {
       it(`masks a name from ${from} in place, keeping the rest of the entry`, () => {
         assert.deepEqual(flagged([roleName(from)]), [
           { ...roleName(from), name: SENSITIVE_MASK, masked: true },
@@ -753,9 +754,6 @@ describe('SERVICE WORKER: redactSensitive masks value-derived locator entries in
       'aria-label',
       'label',
       'alt',
-      'legend',
-      'caption',
-      'svg-title',
       'title',
       'placeholder',
     ];
@@ -771,7 +769,7 @@ describe('SERVICE WORKER: redactSensitive masks value-derived locator entries in
         .find((entry) => entry.properties.strategy.const === 'role_name');
       assert.deepEqual(
         [...def.properties.name_from.enum].sort(),
-        ['content', 'value', ...MARKUP_RULES].sort(),
+        [...OWN_TEXT_RULES, ...MARKUP_RULES].sort(),
       );
     });
 

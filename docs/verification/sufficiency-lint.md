@@ -99,11 +99,10 @@ On that contract, `masked-locator-honesty` enforces exactly:
 
 - on a `redacted` element, every value-derived entry is masked in place —
   the exact mask as its `value`, with `masked: true`. A `role_name` entry
-  is held to this in its `name`, and only where its `name_from` says the name
-  is the element's own shown text (`content` or `value`);
+  is held to this in its `name`, and only where its `name_from` is one of the
+  rules LR-24 lists as masked;
 - an entry the contract does not mark value-derived, and a `role_name` entry
-  whose name comes from a label or an attribute, never claims
-  `masked: true`;
+  named by any other rule, never claims `masked: true`;
 - off `redacted` elements, no entry claims `masked: true` at all.
 
 Match statistics remain legal on masked entries — they were measured

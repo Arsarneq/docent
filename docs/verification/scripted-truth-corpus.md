@@ -261,11 +261,11 @@ STC-4's hermetic serving:
   candidate (`match_count: 1`, `match_index: 0`) on at least one element —
   the conformance-vector work reuses these pages unchanged:
 
-  | strategy                                                       | covered by      |
-  | -------------------------------------------------------------- | --------------- |
-  | id, test_id, text, title, alt_text, tag_name, css (structural) | ext-click-basic |
-  | name                                                           | ext-file-upload |
-  | placeholder                                                    | ext-type-blur   |
+  | strategy                                                                  | covered by      |
+  | ------------------------------------------------------------------------- | --------------- |
+  | id, test_id, text, title, alt_text, tag_name, role_name, css (structural) | ext-click-basic |
+  | name                                                                      | ext-file-upload |
+  | placeholder, label                                                        | ext-type-blur   |
 
 - Fixed pixel sizes for geometry the session depends on (scroll containers);
   no animation, no time/locale-dependent text, `lang="en"` on the document element — EXCEPT the two pages that pin how the recorded `language` is read: `ext-click-basic` gives one button a `lang` of its own, and the `ext-iframe` frame page declares none — no external

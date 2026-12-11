@@ -23,7 +23,8 @@ import {
 /**
  * Each case: the element's id, its markup, and `from`, the naming rule
  * expected (null: no `role_name`). `browser` states what the browser's tree
- * holds where the rules leave it: `{ role, name }`.
+ * holds where the rules leave it: `{ role, name }`, and `written` then states
+ * the `{ role, name }` the rules give instead.
  */
 const CASES = [
   ['btn-content', '<button id="btn-content">Save draft</button>', 'content'],
@@ -208,6 +209,7 @@ const CASES = [
     '<div id="holds-control" role="button">Amount <input value="250" aria-label="amount"> kr</div>',
     'content',
     { role: 'button', name: 'Amount 250 kr' },
+    { role: 'button', name: 'Amount kr' },
   ],
   // Left out by the rules: text a style sheet generates.
   [
@@ -215,7 +217,25 @@ const CASES = [
     '<style>#generated::before { content: "New: "; }</style><button id="generated">Message</button>',
     'content',
     { role: 'button', name: 'New: Message' },
+    { role: 'button', name: 'Message' },
   ],
+  // Left out by the rules: the element's own text where it names itself.
+  [
+    'names-self',
+    '<button id="names-self" aria-labelledby="names-self ns-file">Delete</button><span id="ns-file">file.txt</span>',
+    'aria-labelledby',
+    { role: 'button', name: 'Delete file.txt' },
+    { role: 'button', name: 'file.txt' },
+  ],
+  [
+    'names-inside',
+    '<button id="names-inside" aria-labelledby="ni-part">Open <span id="ni-part">report</span></button>',
+    'content',
+    { role: 'button', name: 'report' },
+    { role: 'button', name: 'Open report' },
+  ],
+  // A label gives the button it holds its text less the button, as the browser does.
+  ['label-holds', '<label>Key <button id="label-holds">copy</button></label>', 'label'],
   // Left out by the rules: the name the browser supplies itself.
   [
     'bare-submit',
@@ -265,8 +285,8 @@ async function actOn(testPage, serviceWorker, id) {
   return on();
 }
 
-/** The tree names two roles otherwise than ARIA does. */
-const BROWSER_ROLE_NAMES = { image: 'img', LabelText: null };
+/** The tree names one role otherwise than ARIA does. */
+const BROWSER_ROLE_NAMES = { image: 'img' };
 
 test.describe('role_name against the browser accessibility tree', () => {
   test.beforeEach(async ({ testPage, serviceWorker }) => {
@@ -283,7 +303,7 @@ test.describe('role_name against the browser accessibility tree', () => {
     const cdp = await testPage.context().newCDPSession(testPage);
     await cdp.send('Accessibility.enable');
     const report = [];
-    for (const [id, , from, browser] of CASES) {
+    for (const [id, , from, browser, written] of CASES) {
       const inTree = await browserRoleAndName(cdp, id);
       await clearPendingActions(serviceWorker);
       const action = await actOn(testPage, serviceWorker, id);
@@ -307,11 +327,9 @@ test.describe('role_name against the browser accessibility tree', () => {
       expect.soft(recorded.name_from, `${id}: naming rule`).toBe(from);
       expect.soft(recorded.match_count, `${id}: measured unique`).toBe(1);
       expect.soft(recorded.match_index, `${id}: measured unique`).toBe(0);
-      if (!browser) {
-        expect
-          .soft({ role: recorded.role, name: recorded.name }, `${id}: the browser's role and name`)
-          .toEqual({ role: treeRole, name: inTree.name });
-      }
+      expect
+        .soft({ role: recorded.role, name: recorded.name }, `${id}: the role and name written`)
+        .toEqual(browser ? written : { role: treeRole, name: inTree.name });
     }
     if (process.env.ROLE_NAME_REPORT) console.log(JSON.stringify(report));
   });
@@ -325,6 +343,10 @@ test.describe('role_name and label on sensitive elements', () => {
     <label>Card number <input id="cc" autocomplete="cc-number" value="prefilled"></label>
     <div id="api-key" role="button" tabindex="0">sk-live-123</div>
     <input id="secret-button" type="button" value="tok-456">
+    <div id="secret-self" role="button" tabindex="0" aria-labelledby="secret-self">sk-self-999</div>
+    <div id="secret-part" role="button" tabindex="0" aria-labelledby="sp">key <span id="sp">sk-part-888</span></div>
+    <label>Key <button id="secret-held">tok-held-789</button></label>
+    <fieldset id="secret-group"><legend>grp-777</legend>x</fieldset>
     <div id="wrapper" role="button" tabindex="0">Comment: <span id="region" contenteditable="true" style="display:inline-block;min-width:80px;min-height:16px"></span></div>
   </body></html>`;
 
@@ -421,5 +443,91 @@ test.describe('role_name and label on sensitive elements', () => {
     const stored = JSON.stringify(actions);
     expect(stored).not.toContain('sk-live-123');
     expect(stored).not.toContain('tok-456');
+  });
+
+  test('the own text of a sensitive element is in no name and no label, however it is labelled', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    for (const id of ['secret-self', 'secret-part', 'secret-held']) {
+      await testPage.locator(`#${id}`).click();
+    }
+    await testPage.locator('#secret-group').click({ position: { x: 3, y: 3 } });
+    await waitForActionsToSettle(serviceWorker, testPage);
+    const actions = await getPendingActions(serviceWorker);
+
+    for (const id of ['secret-self', 'secret-part', 'secret-held', 'secret-group']) {
+      expect(
+        actions.some((a) => a.element?.id === id),
+        `an action on ${id}`,
+      ).toBe(true);
+    }
+    const stored = JSON.stringify(actions);
+    for (const shown of ['sk-self-999', 'sk-part-888', 'tok-held-789', 'grp-777']) {
+      expect(stored, `"${shown}" is nowhere in the recording`).not.toContain(shown);
+    }
+    expect(find(actions, 'secret-held', 'label')).toEqual([
+      { strategy: 'label', mechanism: 'wrapped', value: 'Key', match_count: 1, match_index: 0 },
+    ]);
+    expect(find(actions, 'secret-held', 'role_name')[0]).toMatchObject({
+      name: 'Key',
+      name_from: 'label',
+    });
+    expect(find(actions, 'secret-group', 'role_name')[0]).toMatchObject({
+      name: MASK,
+      name_from: 'legend',
+      masked: true,
+    });
+  });
+});
+
+test.describe('label candidates and names shared by more than one element', () => {
+  const PAGE = /* html */ `<!DOCTYPE html>
+  <html lang="en"><body>
+    <label for="mail">Email</label><label for="mail">Work</label><input id="mail">
+    <span id="h1">Contact</span><input id="phone" aria-labelledby="h1">
+    <button id="first">Remove</button><button id="second">Remove</button>
+  </body></html>`;
+
+  test('one label entry per label element, and the pair counts equal names of the role', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await setTestContent(testPage, PAGE);
+    await testPage.waitForTimeout(200);
+    await clearPendingActions(serviceWorker);
+    for (const id of ['mail', 'phone', 'second']) await testPage.locator(`#${id}`).click();
+    await waitForActionsToSettle(serviceWorker, testPage);
+    const actions = await getPendingActions(serviceWorker);
+    const of = (id, strategy) =>
+      actions
+        .find((a) => a.type === 'click' && a.element?.id === id)
+        .element.locators.filter((l) => l.strategy === strategy);
+
+    expect(of('mail', 'label')).toEqual([
+      { strategy: 'label', mechanism: 'for', value: 'Email', match_count: 1, match_index: 0 },
+      { strategy: 'label', mechanism: 'for', value: 'Work', match_count: 1, match_index: 0 },
+    ]);
+    expect(of('mail', 'role_name')[0]).toMatchObject({ name: 'Email Work', name_from: 'label' });
+    expect(of('phone', 'label')).toEqual([
+      {
+        strategy: 'label',
+        mechanism: 'aria-labelledby',
+        value: 'Contact',
+        match_count: 1,
+        match_index: 0,
+      },
+    ]);
+    expect(of('second', 'role_name')).toEqual([
+      {
+        strategy: 'role_name',
+        role: 'button',
+        role_source: 'implicit',
+        name: 'Remove',
+        name_from: 'content',
+        match_count: 2,
+        match_index: 1,
+      },
+    ]);
   });
 });

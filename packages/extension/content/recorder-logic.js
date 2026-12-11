@@ -361,9 +361,6 @@ const TAG_ROLES = {
   OUTPUT: 'status',
 };
 
-/** The tags whose role `roleOf` decides from more than the tag. */
-const SPLIT_ROLE_TAGS = ['A', 'AREA', 'INPUT', 'SELECT', 'IMG', 'TD', 'TH'];
-
 /** The role each `input` type gives; a type HTML does not define is a text field, as `password` is. */
 const INPUT_ROLES = {
   button: 'button',
@@ -380,6 +377,17 @@ const INPUT_ROLES = {
   email: 'textbox',
   tel: 'textbox',
   url: 'textbox',
+};
+
+/** The tags whose role `roleOf` decides from more than the tag, with the roles each can get. */
+const SPLIT_TAG_ROLES = {
+  A: ['link'],
+  AREA: ['link'],
+  INPUT: [...new Set(Object.values(INPUT_ROLES)), 'combobox'],
+  SELECT: ['combobox', 'listbox'],
+  IMG: ['img'],
+  TD: ['cell', 'gridcell'],
+  TH: ['rowheader', 'columnheader'],
 };
 const ROLELESS_INPUT_TYPES = [
   // none has a role of the ARIA list in the browser's accessibility tree
@@ -438,7 +446,7 @@ function implicitRole(el) {
     case 'TD': {
       let up = el.parentElement;
       while (up && up.tagName !== 'TABLE') up = up.parentElement;
-      const grid = (up?.getAttribute?.('role') || '').trim().toLowerCase();
+      const grid = up ? roleOf(up)?.role : null;
       return grid === 'grid' || grid === 'treegrid' ? 'gridcell' : 'cell';
     }
     case 'TH': {
@@ -504,11 +512,13 @@ function styleOf(el) {
  * an `aria-label` by that. Not normalized.
  *
  * @param {object} node — DOM-like element
+ * @param {object} [skip] — an element inside `node` whose text is left out
  * @returns {string}
  */
-export function textOf(node) {
+export function textOf(node, skip) {
   let out = '';
   for (const child of node.childNodes ?? []) {
+    if (child === skip) continue;
     if (child.nodeType === 3) {
       out += child.data ?? '';
       continue;
@@ -532,7 +542,7 @@ export function textOf(node) {
         ? label
         : child.tagName === 'IMG'
           ? (child.getAttribute?.('alt') ?? '')
-          : textOf(child);
+          : textOf(child, skip);
     out +=
       display.startsWith('inline') && child.tagName !== 'IMG' && !(label && label.trim())
         ? own
@@ -541,17 +551,25 @@ export function textOf(node) {
   return out;
 }
 
+/** Whether `node` is `el` or lies inside it. */
+function within(node, el) {
+  for (let up = node; up; up = up.parentElement) if (up === el) return true;
+  return false;
+}
+
 /**
- * The text an element gives as a label of another (an element an
+ * The text an element gives as a label of `el` (an element an
  * `aria-labelledby` names, or a `label` element), normalized: nothing for an
- * entry control and for an element that sits in or holds an editable region.
+ * entry control, for an element that sits in or holds an editable region,
+ * and for `el` itself or an element inside it. An element that holds `el`
+ * gives its text less `el`: the element's own text reaches no label.
  */
-function labelText(node) {
-  if (isEntryControl(node) || holdsEnteredText(node)) return '';
+function labelText(node, el) {
+  if (within(node, el) || isEntryControl(node) || holdsEnteredText(node)) return '';
   const label = node.getAttribute?.('aria-label');
   if (label && label.trim()) return normalizeText(label);
   if (node.tagName === 'IMG') return normalizeText(node.getAttribute?.('alt') ?? '');
-  return normalizeText(textOf(node));
+  return normalizeText(textOf(node, el));
 }
 
 /** The elements the element's `aria-labelledby` names within its own tree, in the attribute's order. */
@@ -568,6 +586,11 @@ function labelElements(el) {
   return LABELABLE_TAGS.includes(el.tagName) && isHtmlElement(el)
     ? Array.prototype.slice.call(el.labels ?? [])
     : [];
+}
+
+/** The texts the nodes give as labels of `el`, joined by a space. */
+function labelsText(nodes, el) {
+  return nodes.map((node) => labelText(node, el)).join(' ');
 }
 
 /** The first child element of the tag, or null. */
@@ -591,9 +614,9 @@ export function nameOf(el, role) {
   const type = input ? (el.getAttribute?.('type') || 'text').toLowerCase() : null;
   const altTag = ['IMG', 'AREA'].includes(el.tagName) || type === 'image';
   const rules = [
-    ['aria-labelledby', () => normalizeText(labelledBy(el).map(labelText).join(' '))],
+    ['aria-labelledby', () => normalizeText(labelsText(labelledBy(el), el))],
     ['aria-label', () => attr('aria-label')],
-    ['label', () => normalizeText(labelElements(el).map(labelText).join(' '))],
+    ['label', () => normalizeText(labelsText(labelElements(el), el))],
     ['value', () => (['button', 'submit', 'reset'].includes(type) ? attr('value') : '')],
     ['alt', () => (html && altTag ? attr('alt') : '')],
     ...[
@@ -645,7 +668,7 @@ export function nameOf(el, role) {
 export function labelsOf(el) {
   const found = [];
   const add = (mechanism, node) => {
-    const value = labelText(node);
+    const value = labelText(node, el);
     if (!value || value.length > 100) return;
     if (found.some((entry) => entry.mechanism === mechanism && entry.value === value)) return;
     found.push({ mechanism, value });
@@ -683,7 +706,8 @@ function queryAll(doc, selector) {
  */
 function roleNameStats(doc, el, role, name) {
   const tags = Object.keys(TAG_ROLES).filter((tag) => TAG_ROLES[tag] === role);
-  const all = queryAll(doc, ['[role]', ...SPLIT_ROLE_TAGS, ...tags].join(',').toLowerCase());
+  const split = Object.keys(SPLIT_TAG_ROLES).filter((tag) => SPLIT_TAG_ROLES[tag].includes(role));
+  const all = queryAll(doc, ['[role]', ...split, ...tags].join(',').toLowerCase());
   if (!all) return null;
   const same = all.filter((node) => roleOf(node)?.role === role);
   if (same.length > TEXT_MEASURE_MAX) return null;
@@ -703,7 +727,7 @@ function labelStats(doc, el, mechanism, value) {
     const carriers = queryAll(doc, '[aria-labelledby]');
     if (!carriers || carriers.length > TEXT_MEASURE_MAX) return null;
     return pairOf(
-      carriers.filter((node) => labelledBy(node).some((ref) => labelText(ref) === value)),
+      carriers.filter((node) => labelledBy(node).some((ref) => labelText(ref, node) === value)),
       el,
     );
   }
@@ -713,7 +737,7 @@ function labelStats(doc, el, mechanism, value) {
   for (const label of labels) {
     const control = label.control;
     const own = label.getAttribute?.('for') != null ? 'for' : 'wrapped';
-    if (!control || own !== mechanism || labelText(label) !== value) continue;
+    if (!control || own !== mechanism || labelText(label, control) !== value) continue;
     if (!controls.includes(control)) controls.push(control);
   }
   if (controls.length < 2) return pairOf(controls, el);

@@ -146,7 +146,7 @@ export function valueDerivedStrategies(platform) {
       }
       if (!def.properties?.[maskedField({ strategy })]) {
         throw new Error(
-          `${platform}: value-derived locator def ${label} declares no value field — there is nothing for the chokepoint to mask in place`,
+          `${platform}: value-derived locator def ${label} declares no field to mask (value, or name on role_name) — there is nothing for the chokepoint to mask in place`,
         );
       }
       derived.add(strategy);

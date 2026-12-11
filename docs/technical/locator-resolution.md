@@ -141,9 +141,9 @@ window itself included):
 **LR-11.** Reserved strategies have no application semantics until the capture
 work that emits them lands; conformance vectors cover emitted strategies only.
 
-**LR-25.** `role_name.role` binds to the non-localized control type — the
+**LR-25.** On the desktop, `role_name.role` binds to the non-localized control type — the
 same value as the recorded `element.tag` — never to the localized
-`element.role`. `role_name.name` participates in selection only.
+`element.role`; on the extension it is the role the session-format rules give. `role_name.name` participates in selection only.
 
 ### 3. Corroboration — the wrong-referent guard
 
@@ -309,10 +309,11 @@ element is sensitive. It is **not** a claim that unannotated strategies cannot
 carry user-identifying content; it states what the chokepoint does today.
 
 - Extension: `text` is value-derived, and so is `role_name`, whose `name` is
-  masked where `name_from` is `content` or `value`: the element's own shown
-  text, which the `text` candidate holds too. A name from a label or an attribute, and
-  every `label` candidate, is markup and stays, as `placeholder` and `title`
-  do; what a person entered is in none of them
+  masked where `name_from` is `content`, `value`, `legend`, `caption` or
+  `svg-title`: the rules that read text the element itself shows. A name by
+  any other rule, and every `label` candidate, holds an attribute or another
+  element's text and stays; the element's own text and what a person entered
+  are in none of them
   ([Session Format — Role, name and label on the extension](../technical/session-format.md#role-name-and-label-on-the-extension)).
   The derived `css` value is structural —
   exactly ids, test attributes, tag names and positions — and carries no rendered

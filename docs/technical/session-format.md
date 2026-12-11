@@ -675,7 +675,7 @@ Entries are per-strategy shapes discriminated on `strategy` (the same pattern ac
 
 Which strategies `masked` can honestly apply to is stated by the contract itself: every
 strategy definition declares the **`x-value-derived`** annotation (boolean) — `true` means
-the redaction chokepoint masks that strategy's value in place when the element is sensitive.
+the redaction chokepoint masks that strategy's text in place when the element is sensitive (`value`; on the extension's `role_name` the `name`, by the naming rules that section lists).
 It is an operational marker of what redaction does today, not a data-safety claim; the
 [Value-Derived Strategies](../technical/locator-resolution.md#value-derived-strategies) section of the
 resolution procedure defines it, and the sufficiency lint enforces the masking it promises.
@@ -734,7 +734,7 @@ signal that the container is virtualized.
 
 A browser gives a content script neither the role nor the name its accessibility tree holds for an element, so the extension derives both from the markup by the rules of this section, which are the whole definition of the `role_name` and `label` candidates. They follow the W3C accessible-name computation and the HTML accessibility mappings as far as stated here and no further, and where those and the Chromium accessibility tree part, the tree: a `figure` takes no name from its `figcaption`, and a `th` takes its role from the cells beside it.
 
-**Role.** The first token of the `role` attribute that is a role of this list, lower-cased (`role_source: "explicit"`): `alert`, `alertdialog`, `application`, `article`, `banner`, `blockquote`, `button`, `cell`, `checkbox`, `columnheader`, `combobox`, `complementary`, `contentinfo`, `definition`, `dialog`, `directory`, `document`, `feed`, `figure`, `form`, `grid`, `gridcell`, `group`, `heading`, `img`, `link`, `list`, `listbox`, `listitem`, `log`, `main`, `marquee`, `math`, `menu`, `menubar`, `menuitem`, `menuitemcheckbox`, `menuitemradio`, `meter`, `navigation`, `note`, `option`, `progressbar`, `radio`, `radiogroup`, `region`, `row`, `rowgroup`, `rowheader`, `scrollbar`, `search`, `searchbox`, `separator`, `slider`, `spinbutton`, `status`, `switch`, `tab`, `table`, `tablist`, `tabpanel`, `term`, `textbox`, `time`, `timer`, `toolbar`, `tooltip`, `tree`, `treegrid`, `treeitem`. A first token among `caption`, `code`, `deletion`, `emphasis`, `generic`, `insertion`, `none`, `paragraph`, `presentation`, `strong`, `subscript` and `superscript`, roles that take no name, gives the element no role. With no token of either list, the role is the one this table gives the element (`role_source: "implicit"`), and an element the table does not hold has no role:
+**Role.** The first token of the `role` attribute, lower-cased, that is in one of two lists decides. A token of this list is the role (`role_source: "explicit"`): `alert`, `alertdialog`, `application`, `article`, `banner`, `blockquote`, `button`, `cell`, `checkbox`, `columnheader`, `combobox`, `complementary`, `contentinfo`, `definition`, `dialog`, `directory`, `document`, `feed`, `figure`, `form`, `grid`, `gridcell`, `group`, `heading`, `img`, `link`, `list`, `listbox`, `listitem`, `log`, `main`, `marquee`, `math`, `menu`, `menubar`, `menuitem`, `menuitemcheckbox`, `menuitemradio`, `meter`, `navigation`, `note`, `option`, `progressbar`, `radio`, `radiogroup`, `region`, `row`, `rowgroup`, `rowheader`, `scrollbar`, `search`, `searchbox`, `separator`, `slider`, `spinbutton`, `status`, `switch`, `tab`, `table`, `tablist`, `tabpanel`, `term`, `textbox`, `time`, `timer`, `toolbar`, `tooltip`, `tree`, `treegrid`, `treeitem`. A token of the second list, roles that take no name, gives the element no role: `caption`, `code`, `deletion`, `emphasis`, `generic`, `insertion`, `none`, `paragraph`, `presentation`, `strong`, `subscript`, `superscript`. A token of neither list is passed over. With no token of either list, the role is the one this table gives the element (`role_source: "implicit"`), and an element the table does not hold has no role:
 
 | Element                                                                                        | Role                                                                                                                                                                                                                                                                                                                                                                                                                |
 | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -763,10 +763,10 @@ A browser gives a content script neither the role nor the name its accessibility
 
 **Name.** The first of these rules that gives a text which is not empty once normalized as the `text` candidate's is; `name_from` names the rule:
 
-1. `aria-labelledby`: the texts of the elements the attribute's ids name within the element's own tree, in the attribute's order, joined by a space.
+1. `aria-labelledby`: the label texts (below) of the elements the attribute's ids name within the element's own tree, in the attribute's order, joined by a space.
 2. `aria-label`: the attribute.
 3. The element's label in HTML:
-   - `label`: the texts of the `label` elements of a `button`, `input`, `meter`, `output`, `progress`, `select` or `textarea`, in the page's order, joined by a space;
+   - `label`: the label texts (below) of the `label` elements HTML associates with a `button`, `input`, `meter`, `output`, `progress`, `select` or `textarea` (the element a `for` attribute names, else the first such element inside the label), in the page's order, joined by a space;
    - `value`: the `value` attribute of an `input` of type `button`, `submit` or `reset`;
    - `alt`: the `alt` attribute of an `img`, an `area` or an `input` of type `image`;
    - `legend`, `caption`: the text of the first such child of a `fieldset` or a `table`;
@@ -781,13 +781,17 @@ A browser gives a content script neither the role nor the name its accessibility
 - **an entry control gives nothing**: an `input`, a `textarea`, a `select`, an editable region, and an element whose role by the rule above is `textbox`, `searchbox`, `combobox`, `listbox`, `slider` or `spinbutton`. What a control holds is thereby in no name and no label;
 - an `img` gives its `alt` attribute;
 - one with a non-empty `aria-label` gives that attribute in place of its content;
-- one whose computed `display` does not begin with `inline`, and a `br`, are set off from the text around them by a space.
+- one whose computed `display` does not begin with `inline`, an `img`, one that gives its `aria-label`, and a `br`, are set off from the text around them by a space.
 
-An element an `aria-labelledby` names, and a `label` element, give their text by the same rules, and nothing when they are an entry control or sit in or hold an editable region.
+**A label text** is what an element an `aria-labelledby` names, or a `label` element, gives the element it labels: its non-empty `aria-label` attribute, else its `alt` when it is an `img`, else its text by the rules above. It gives nothing when it is an entry control or sits in or holds an editable region.
+
+**The element's own text is in no label text.** A labelling element that is the labelled element itself, or lies inside it, gives nothing, and one that holds the labelled element gives its text less that element. An element's own text thereby reaches a name only by the rules `value`, `legend`, `caption`, `svg-title` and `content`, and reaches no `label` candidate. The same holds for the ids a `label` candidate of the `aria-labelledby` mechanism reads: they are looked up in the element's own tree.
+
+The 100-character bounds on a name and a label text count UTF-16 code units.
 
 The desktop's `role_name` is another fact under the same name: the control type and the Name the application's accessibility provider reports, taken as given. UI Automation delivers that Name as one string with no statement of how the provider composed it, so the desktop entry has no `role_source` and no `name_from` (core CP-19).
 
-The rules leave out, of what a browser's own computation takes in: the current value of an entry control inside the named element, text a style sheet generates (`::before`, `::after`), an `aria-labelledby` on an element inside a referenced one, the content of a shadow tree, and the names a browser supplies itself (a submit button with no `value` attribute). Where one of these would have given the name, the `name` written is the one the rules give, or the candidate is omitted.
+The rules leave out, of what a browser's own computation takes in: the current value of an entry control inside the named element, text a style sheet generates (`::before`, `::after`), an `aria-labelledby` on an element inside a referenced one, the content of a shadow tree, and the names a browser supplies itself (a submit button with no `value` attribute), and the element's own text where it names itself through `aria-labelledby`. Where one of these would have given the name, the `name` written is the one the rules give, or the candidate is omitted.
 
 ### Desktop strategies
 
