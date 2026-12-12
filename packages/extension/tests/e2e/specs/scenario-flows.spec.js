@@ -117,7 +117,7 @@ test.describe('A label of a radio', () => {
 });
 
 test.describe('Ctrl+Enter on a link', () => {
-  test('is the key with Ctrl and the navigate of the background tab, with no context_open yet (docent#252)', async ({
+  test('is the key with Ctrl and the context_open and navigate of the background tab', async ({
     context,
     testPage,
     serviceWorker,
@@ -154,16 +154,14 @@ test.describe('Ctrl+Enter on a link', () => {
     // the active tab, and no `context_switch` is written.
     expect(actions.filter((a) => a.type === 'context_switch')).toEqual([]);
     // Core CP-17: the new tab's entries are its `context_open` and the
-    // navigation that loads the link's target, beside the key. The extension
-    // withholds that `context_open` for a tab created within 500 ms of an
-    // in-page action, as the session format's `context_open` row states (a gap
-    // or a departure there, docent#252); this pins it, and flips when it is
-    // fixed.
-    expect(actions.filter((a) => a.type === 'context_open')).toEqual([]);
+    // navigation that loads the link's target, beside the key.
+    const opens = actions.filter((a) => a.type === 'context_open');
+    expect(opens).toHaveLength(1);
+    expect(opens[0].opener_context_id).toBe(key.context_id);
     const navigations = actions.filter((a) => a.type === 'navigate');
     expect(navigations.map((a) => [a.nav_type, a.url])).toEqual([['link', target]]);
-    expect(navigations[0].context_id).not.toBe(key.context_id);
-    expect(summary(actions).map((row) => row[0])).toEqual(['key', 'navigate']);
+    expect(navigations[0].context_id).toBe(opens[0].context_id);
+    expect(summary(actions).map((row) => row[0])).toEqual(['key', 'context_open', 'navigate']);
   });
 });
 

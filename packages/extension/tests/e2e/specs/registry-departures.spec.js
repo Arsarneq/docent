@@ -132,7 +132,7 @@ const test = baseTest.extend({
   // Readiness is the projects view rendering, not a clock bet.
   panelPage: async ({ context, extensionId }, use) => {
     const page = await context.newPage();
-    await page.goto(`chrome-extension://${extensionId}/manifest.json`);
+    await page.goto(`chrome-extension://${extensionId}/sidepanel/index.html`);
     await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 10000 });
     await use(page);
     await page.close();

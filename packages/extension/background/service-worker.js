@@ -842,6 +842,9 @@ chrome.webNavigation.onCommitted.addListener(async (details) => {
     tabCreatedSuppressionMs: TAB_CREATED_NAVIGATION_SUPPRESSION,
   });
   if (decision.action === 'skip') return;
+  // A tab's own context_open goes into the stream ahead of the navigations in
+  // it (session format SF-10): wait out the tab-created handling still running.
+  await tabCreations.get(details.tabId);
   const { navType } = decision;
 
   if (decision.path === 'new-tab-link') {
@@ -901,6 +904,12 @@ let lastTabRemovedTimestamp = 0;
 let lastTabCreatedTimestamp = 0;
 let lastTabCreatedId = null;
 
+// The tab-created handling still running, per tab: a navigation in the tab
+// waits for it, so the tab's context_open is written first. Transient
+// coordination state (extension runtime ERT-1): it orders work and holds no
+// fact; an entry lost to a suspension leaves nothing to wait for.
+const tabCreations = new Map();
+
 // The tabs created just after an in-page action (window.open, link target=_blank):
 // a close of one soon after an in-page action is taken for the page's
 // window.close() and not recorded (extension capture principles ECP-8). Held in
@@ -955,27 +964,36 @@ chrome.tabs.onActivated.addListener(async ({ tabId, windowId: _windowId }) => {
 // decision lives in lib/navigation-logic.js; this listener supplies the recording
 // state and the recent-action read, and owns the mark and the append. Track the
 // timestamp so onActivated can suppress the subsequent activation.
-chrome.tabs.onCreated.addListener(async (tab) => {
-  lastTabCreatedTimestamp = Date.now();
-  lastTabCreatedId = tab.id;
-  const recording = await isRecording();
-  // A recent in-page user action marks this tab page-opened; read only while recording.
-  const decision = shouldCaptureTabCreated(tab, {
-    isRecording: recording,
-    hadRecentUserAction: recording
-      ? !!(await wasRecentUserAction(TAB_CREATED_USER_ACTION_WINDOW))
-      : false,
+chrome.tabs.onCreated.addListener((tab) => {
+  const handled = (async () => {
+    lastTabCreatedTimestamp = Date.now();
+    lastTabCreatedId = tab.id;
+    const recording = await isRecording();
+    // A recent in-page user action marks this tab page-opened; read only while recording.
+    const decision = shouldCaptureTabCreated(tab, {
+      isRecording: recording,
+      hadRecentUserAction: recording
+        ? !!(await wasRecentUserAction(TAB_CREATED_USER_ACTION_WINDOW))
+        : false,
+    });
+    if (decision.action === 'skip') return;
+    // The mark is written beside the append rather than ahead of it, so the
+    // context_open is not held back by a second storage write.
+    const marked = decision.pageOpened ? pageOpenedTabs.add(tab.id) : null;
+    await appendSwAction({
+      type: 'context_open',
+      timestamp: Date.now(),
+      context_id: tab.id,
+      opener_context_id: tab.openerTabId ?? null,
+      source: tab.url || null,
+      capture_mode: 'dom',
+    });
+    await marked;
+  })().finally(() => {
+    if (tabCreations.get(tab.id) === handled) tabCreations.delete(tab.id);
   });
-  if (decision.action === 'skip') return;
-  if (decision.pageOpened) await pageOpenedTabs.add(tab.id);
-  await appendSwAction({
-    type: 'context_open',
-    timestamp: Date.now(),
-    context_id: tab.id,
-    opener_context_id: tab.openerTabId ?? null,
-    source: tab.url || null,
-    capture_mode: 'dom',
-  });
+  tabCreations.set(tab.id, handled);
+  return handled;
 });
 
 // Context closed — capture as proxy for browser chrome actions (Ctrl+W, click X button).

@@ -1173,7 +1173,7 @@
     },
     {
       "path": "packages/extension/tests/e2e/specs/registry-departures.spec.js",
-      "reason": "The registry departure-route spec: the departure routes and the arrival-side lazy reseed pinned through the worker-state introspection handle, with suspension loss simulated and labeled. The extension capture doctrine owns the departure routes and its row names this spec (ECP-3); the extension runtime states the handle's surface, and its persisted-state judgment cites this spec's simulated-loss probes of the rebuildable-state class and the programmatic-tab correlation marker (ERT-1); the extension capture doctrine's exceptions judgment names this spec in its justification (ECP-12); the end-to-end suite document lists it and states the harness contract.",
+      "reason": "The registry departure-route spec: the departure routes and the arrival-side lazy reseed pinned through the worker-state introspection handle, with the registry's suspension loss simulated and labeled and the page-opened tab set held across a real worker stop. The extension capture doctrine owns the departure routes and its row names this spec (ECP-3); the extension runtime states the handle's surface, and its persisted-state judgment cites this spec's simulated-loss probe of the rebuildable-state class and its worker-stop case for the page-opened tab set (ERT-1); the extension capture doctrine's exceptions judgment names this spec in its justification (ECP-12); the end-to-end suite document lists it and states the harness contract.",
       "governed-by": [
         "docs/architecture/application/extension/capture-principles.md",
         "docs/architecture/application/extension/runtime.md",

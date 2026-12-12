@@ -292,7 +292,7 @@ describe('shouldCaptureTabCreated — session restore (Ctrl+Shift+T, manual test
   });
 });
 
-describe('shouldCaptureTabCreated — link target=_blank (docent#252)', () => {
+describe('shouldCaptureTabCreated — a tab a link opens', () => {
   it('captures a target=_blank tab beside the click (recent user action + openerTabId)', () => {
     const result = shouldCaptureTabCreated(
       { id: 8, openerTabId: 1, url: 'https://external.example.com' },

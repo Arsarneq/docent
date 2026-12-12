@@ -317,8 +317,7 @@ observable signals:
 - Chrome's `transitionType` identifies browser chrome navigations vs effects
 - the page-opened tab set holds every tab created within 500 ms after an
   in-page action (`window.open()` and its like), so that a close of such a tab
-  soon after an in-page action is taken for the page's `window.close()`; it is
-  held in `chrome.storage.session`, so a worker suspension keeps it
+  soon after an in-page action is taken for the page's `window.close()`
 - Timing windows (ECP-5 states where each lives; see code for values)
 
 The listed signals illustrate how this clause reads the stream;

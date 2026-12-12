@@ -81,8 +81,10 @@ worker:
   one at a time (`cycleChain`) and order the worker's own sync-state writes
   outside a cycle (`syncStateWrites`); and the reconcile step's hold on the
   panel messages (`messagesInFlight`, `idleWaiters`, `stepHeld`,
-  `stepAdoptions`); and the timer that keeps the worker busy while a cycle
-  runs. Each holds no data of its own, only the order of work on
+  `stepAdoptions`); the tab-created handling still running per tab
+  (`tabCreations`), which a navigation in that tab waits for so the tab's
+  `context_open` is written ahead of it; and the timer that keeps the worker
+  busy while a cycle runs. Each holds no data of its own, only the order of work on
   persisted keys; a stop ends a cycle under way, which leaves the sync state
   as its last persist wrote it
   ([SP-19](../../../api/sync-protocol.md#cycle-atomicity-and-halt-outcomes)).
