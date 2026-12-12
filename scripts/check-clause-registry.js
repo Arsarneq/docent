@@ -271,8 +271,8 @@ const TEXT_FIELDS = ['check-ref', 'justification'];
 export const TEST_CASES_FIELD = 'test-cases';
 
 /**
- * Whether a check-ref cell CLAIMS a pin: says, in the word `pin`, `pins` or
- * `pinned`, that a named case holds the clause. A pin the cell denies ("is not
+ * Whether a check-ref cell CLAIMS a pin: says, in the word `pin`, `pins`,
+ * `pinned` or `pinning`, that a named case holds the clause. A pin the cell denies ("is not
  * pinned", "nothing pins", "never pinned"; `unpinned` is another word) is no
  * claim, and a cell that claims one pin and denies another still claims the
  * first. This is a lexical floor: the words decide, and whether the cases the
@@ -297,8 +297,8 @@ export function pinClaimPhrase(text) {
   if (typeof text !== 'string') return null;
   // A denial governs the pin it stands directly before: a negating word and the
   // pin word with at most three plain words between, no punctuation or hyphen
-  // (`never-overlap` and `no-CORS` are compound words, not denials), or the pin
-  // word followed by `nothing`. `cannot be pinned` is a denial too.
+  // (`never-overlap` and `no-CORS` are compound words, not denials), or `pin` or `pins`
+  // followed by `nothing`. `cannot be pinned` is a denial too.
   const denied =
     /\b(?:not|never|no|nothing|neither|nor|none|cannot|can't)\s+(?:\w+\s+){0,3}?pin(?:s|ned|ning)?\b|\bpins?\s+nothing\b/gi;
   // A path or file name is no prose: `pin-history.yml` names a file.
