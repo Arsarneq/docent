@@ -1361,11 +1361,7 @@ impl CaptureLayer for WindowsCapture {
         // and working with self-capture exclusion off. The subsequent shutdown
         // drain is idempotent over the same buffers (whoever drains first empties
         // them; a later drain finds nothing to re-emit).
-        let report = BarrierReport {
-            barrier_id: 0,
-            wedged_workers: 0,
-            completion: BarrierCompletion::NotRun,
-        };
+        let report = self.run_flush_barrier();
 
         // Signal the Input_Thread to stop.
         self.active.store(false, Ordering::SeqCst);
