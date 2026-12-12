@@ -510,9 +510,13 @@ fn keys_held_down() -> Vec<&'static str> {
 /// fails it, with `TEST LEAK`, if
 ///
 /// - a window of this process that was not there before is still shown,
-/// - any other window that was not there before is still shown after three
-///   seconds, or
+/// - after three seconds, any other window that was not there before is
+///   still shown, or a window that was shown before is not, or
 /// - a modifier key or a mouse button is still held down.
+///
+/// The three seconds are also what keeps the next test from starting on a
+/// desktop that is still on its way back: the guard returns when the
+/// windows are as they were.
 ///
 /// Either way, failed or not, it first puts back what it can, so the next
 /// test does not pay: it releases the held keys and destroys the windows the
@@ -529,17 +533,25 @@ impl DesktopGuard {
     }
 
     /// The windows shown now that were not shown before, as those of this
-    /// process and those of others.
-    fn left_behind(&self) -> (Vec<HWND>, Vec<HWND>) {
+    /// process and those of others, and the windows shown before that are
+    /// not shown now.
+    fn difference(&self) -> (Vec<HWND>, Vec<HWND>, Vec<HWND>) {
         use docent_desktop_lib::capture::win32_bindings::GetWindowThreadProcessId;
-        windows_on_the_desktop()
+        let now = windows_on_the_desktop();
+        let (own, others) = now
             .difference(&self.before)
             .map(|&hwnd| HWND(hwnd as *mut _))
             .partition(|&hwnd| {
                 let mut process = 0u32;
                 unsafe { GetWindowThreadProcessId(hwnd, Some(&mut process)) };
                 process == std::process::id()
-            })
+            });
+        let gone = self
+            .before
+            .difference(&now)
+            .map(|&hwnd| HWND(hwnd as *mut _))
+            .collect();
+        (own, others, gone)
     }
 }
 
@@ -571,7 +583,7 @@ impl Drop for DesktopGuard {
 
         // A window on its way out is given time to go; one of this process
         // has no such excuse, the test's own teardown has run by now.
-        let (own, _) = self.left_behind();
+        let (own, _, _) = self.difference();
         for &hwnd in &own {
             leaks.push(format!(
                 "left shown by this process: {}",
@@ -580,15 +592,19 @@ impl Drop for DesktopGuard {
             let _ = unsafe { destroy_window(hwnd) };
         }
         let waited = Instant::now();
-        let others = loop {
-            let (_, others) = self.left_behind();
-            if others.is_empty() || waited.elapsed() >= Duration::from_secs(3) {
-                break others;
+        let (others, gone) = loop {
+            let (_, others, gone) = self.difference();
+            if (others.is_empty() && gone.is_empty()) || waited.elapsed() >= Duration::from_secs(3)
+            {
+                break (others, gone);
             }
             thread::sleep(Duration::from_millis(100));
         };
         for hwnd in others {
             leaks.push(format!("left shown: {}", describe_window(hwnd)));
+        }
+        for hwnd in gone {
+            leaks.push(format!("no longer shown: {}", describe_window(hwnd)));
         }
 
         if !leaks.is_empty() && !thread::panicking() {
@@ -639,6 +655,10 @@ fn desktop_guard_fails_a_test_that_leaves_a_key_held() {
     let mut enigo = Enigo::new(&Settings::default()).unwrap();
     enigo.key(enigo::Key::Shift, Direction::Press).unwrap();
     thread::sleep(Duration::from_millis(100));
+    // The input library releases what it holds when it is dropped; a test
+    // that sends its input another way has no such net, so this one takes
+    // the net away.
+    std::mem::forget(enigo);
 }
 
 /// The guard lets a test through that puts back what it took.
