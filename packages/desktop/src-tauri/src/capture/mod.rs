@@ -243,8 +243,8 @@ pub struct LocatorMatch {
     pub match_count: Option<u32>,
     /// Zero-based position of the acted-on element among the matches.
     /// Outer `None` = not measured (key absent). `Some(None)` = JSON `null`
-    /// (the candidate did not match the acted-on element). `Some(Some(i))` =
-    /// the ordinal.
+    /// (the candidate did not match the acted-on element; with `match_count`
+    /// `None` it matched nothing at all). `Some(Some(i))` = the ordinal.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub match_index: Option<Option<u32>>,
 }
