@@ -46,14 +46,23 @@ export function normalizeImportedStep(s) {
 /**
  * Build a local project from an imported `.docent.json` export object. When a
  * project with the same `project_id` already exists in the store, the import is
- * taken as a copy — a fresh `project_id` and a `" (copy)"` name — so it never
- * overwrites; otherwise identity is preserved.
+ * taken as a copy — a fresh `project_id`, fresh `recording_id`s and a
+ * `" (copy)"` name — so it never overwrites; otherwise identity is preserved.
  *
  * @param {object[]} existingProjects - the projects already in the local store
  * @param {object} exportData - the parsed `.docent.json` export object
  * @returns {object} the new local project (not yet persisted)
+ * @throws {Error} 'Invalid export file' when the export has no project object or
+ *   no recordings list (reachable only when the import validator is unavailable)
  */
 export function buildImportedProject(existingProjects, exportData) {
+  if (
+    exportData?.project == null ||
+    typeof exportData.project !== 'object' ||
+    !Array.isArray(exportData.recordings)
+  ) {
+    throw new Error('Invalid export file');
+  }
   const imported = exportData.project;
   const exists = existingProjects.some((p) => p.project_id === imported.project_id);
 
@@ -64,12 +73,27 @@ export function buildImportedProject(existingProjects, exportData) {
     // Carry project/recording metadata the way buildExport does, so the two stay
     // symmetric and user-entered metadata survives a round-trip.
     ...(imported.metadata && { metadata: imported.metadata }),
-    recordings: (exportData.recordings ?? []).map((r) => ({
-      recording_id: r.recording_id,
+    recordings: exportData.recordings.map((r) => ({
+      // A copy's recordings are new recordings too: a recording_id is unique
+      // across the store (session-format), so a copy never reuses one.
+      recording_id: exists ? uuidv7() : r.recording_id,
       name: r.name,
       created_at: r.created_at,
       ...(r.metadata && { metadata: r.metadata }),
       steps: (r.steps ?? []).map(normalizeImportedStep),
     })),
   };
+}
+
+/**
+ * Read the text of an imported file as JSON. A UTF-8 byte-order mark at its
+ * start is not part of the JSON and is read without it (session-format SF-13),
+ * whichever way the platform read the file's bytes.
+ *
+ * @param {string} text - the file's text
+ * @returns {any} the parsed value
+ * @throws {SyntaxError} when the text is not JSON
+ */
+export function parseImportText(text) {
+  return JSON.parse(text.startsWith('\uFEFF') ? text.slice(1) : text);
 }

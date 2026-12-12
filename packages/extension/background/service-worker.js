@@ -45,7 +45,7 @@ import {
   resolveActiveSteps,
   committedStepNumber,
 } from '../shared/lib/session.js';
-import { uuidv7 } from '../shared/lib/uuid-v7.js';
+import { buildImportedProject } from '../shared/lib/import-project.js';
 import { redactSensitive, repeatsMaskedEntry } from '../lib/redaction-logic.js';
 import {
   TAB_CREATED_USER_ACTION_WINDOW,
@@ -1920,29 +1920,13 @@ async function handle(msg) {
     // ── Import / Export ───────────────────────────────────────────────────────
 
     case 'PROJECT_IMPORT': {
-      const { exportData } = msg;
-      if (!exportData?.project || !exportData?.recordings) {
-        return { ok: false, error: 'Invalid export file' };
+      // The one import builder both platforms store through (shared-core SC-1).
+      let project;
+      try {
+        project = buildImportedProject(projects, msg.exportData);
+      } catch (err) {
+        return { ok: false, error: err.message };
       }
-
-      let projectData = exportData.project;
-
-      // If project_id already exists, import as a copy with a new ID and modified name
-      const existing = projects.find((p) => p.project_id === projectData.project_id);
-      if (existing) {
-        projectData = {
-          ...projectData,
-          project_id: uuidv7(),
-          name: `${projectData.name} (copy)`,
-          created_at: new Date().toISOString(),
-        };
-      }
-
-      const project = {
-        ...projectData,
-        recordings: exportData.recordings.map(({ activeSteps: _, ...r }) => r),
-      };
-
       projects.push(project);
       await persist();
       return { ok: true, project };

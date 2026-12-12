@@ -25,7 +25,11 @@ import Ajv from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import { composePlatform } from '../../../../scripts/build-schemas.js';
 import { buildExport } from '../../lib/export-project.js';
-import { buildImportedProject, normalizeImportedStep } from '../../lib/import-project.js';
+import {
+  buildImportedProject,
+  normalizeImportedStep,
+  parseImportText,
+} from '../../lib/import-project.js';
 
 const UUIDV7_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -222,5 +226,53 @@ describe('buildImportedProject', () => {
     assert.notEqual(project.project_id, file.project.project_id);
     assert.equal(project.name, `${file.project.name} (copy)`);
     assert.match(project.project_id, UUIDV7_RE);
+  });
+
+  it('regression_noissue_a_copy_gets_new_recording_ids_so_no_two_stored_recordings_share_one', () => {
+    const file = importFileWith(SIMPLE_STEP);
+    const original = buildImportedProject([], file);
+    const copy = buildImportedProject([original], file);
+    const originalIds = new Set(original.recordings.map((r) => r.recording_id));
+    assert.equal(copy.recordings.length, original.recordings.length);
+    for (const r of copy.recordings) {
+      assert.match(r.recording_id, UUIDV7_RE);
+      assert.ok(!originalIds.has(r.recording_id), 'the copy shares no recording id');
+    }
+  });
+
+  it('keeps the recording ids of a project it does not already hold', () => {
+    const file = importFileWith(SIMPLE_STEP);
+    const project = buildImportedProject([], file);
+    assert.deepEqual(
+      project.recordings.map((r) => r.recording_id),
+      file.recordings.map((r) => r.recording_id),
+    );
+  });
+});
+
+describe('buildImportedProject — what it refuses', () => {
+  it('regression_noissue_refuses_an_export_with_no_recordings_list_instead_of_importing_it_empty', () => {
+    const file = importFileWith(SIMPLE_STEP);
+    delete file.recordings;
+    assert.throws(() => buildImportedProject([], file), { message: 'Invalid export file' });
+  });
+
+  it('refuses an export with no project object', () => {
+    assert.throws(() => buildImportedProject([], { recordings: [] }), {
+      message: 'Invalid export file',
+    });
+    assert.throws(() => buildImportedProject([], null), { message: 'Invalid export file' });
+  });
+});
+
+describe('parseImportText', () => {
+  it('regression_noissue_reads_a_file_that_starts_with_a_byte_order_mark', () => {
+    assert.deepEqual(parseImportText('\uFEFF{"a":1}'), { a: 1 });
+  });
+
+  it('reads a file without one unchanged, and throws on text that is not JSON', () => {
+    assert.deepEqual(parseImportText('{"a":[1,2]}'), { a: [1, 2] });
+    assert.throws(() => parseImportText('not json'), SyntaxError);
+    assert.throws(() => parseImportText('\uFEFF\uFEFF{}'), SyntaxError);
   });
 });
