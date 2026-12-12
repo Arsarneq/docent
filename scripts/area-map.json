@@ -1289,6 +1289,15 @@
       ]
     },
     {
+      "path": "packages/desktop/tests/integration/panel-import-path.spec.js",
+      "reason": "The desktop panel's import path through the shared reader and builder: a file with a leading byte-order mark, a file that is not JSON, a file with no project, and a file with no recordings list or no project id while the validator is unavailable. The session format defines import acceptance and the byte-order mark, with a row naming this spec (SF-13); the user guide states the import texts; the integration-suite document owns the harness and lists it.",
+      "governed-by": [
+        "docs/technical/session-format.md",
+        "docs/user/extension.md",
+        "docs/test/integration/desktop.md"
+      ]
+    },
+    {
       "path": "packages/desktop/tests/integration/panel-advanced-flows.spec.js",
       "reason": "The desktop panel's advanced-flow integration spec: dispatch send, inline rename, the dispatch selector, re-record cancel and the new-project and new-recording forms, which the desktop test area's documents orient, and the sync flows the sync protocol states and the registry names this spec for: what a sync that ends does to the view, the reconcile step's protections for what the view shows, work done while a sync runs, and a local data change starting an Auto-Sync cycle (SP-6, SP-7, SP-19, SP-21).",
       "governed-by": ["area:desktop-windows/tests", "docs/api/sync-protocol.md"]

@@ -249,29 +249,6 @@ async function handle(msg) {
       return { ok: true, activeSteps: resolveActiveSteps(recording) };
     }
 
-    case 'PROJECT_IMPORT': {
-      const { exportData } = msg;
-      if (!exportData?.project || !exportData?.recordings) {
-        return { ok: false, error: 'Invalid export file' };
-      }
-      let projectData = exportData.project;
-      const existing = projects.find((p) => p.project_id === projectData.project_id);
-      if (existing) {
-        projectData = {
-          ...projectData,
-          project_id: 'new-id-' + Date.now(),
-          name: `${projectData.name} (copy)`,
-          created_at: new Date().toISOString(),
-        };
-      }
-      const project = {
-        ...projectData,
-        recordings: exportData.recordings.map(({ activeSteps: _, ...r }) => r),
-      };
-      projects.push(project);
-      return { ok: true, project };
-    }
-
     case 'PROJECT_EXPORT': {
       const project = projects.find((p) => p.project_id === msg.project_id);
       if (!project) return { ok: false, error: 'Project not found' };
@@ -544,50 +521,8 @@ describe('SERVICE WORKER: STEP_DELETE', () => {
   });
 });
 
-// ─── PROJECT_IMPORT and PROJECT_EXPORT ────────────────────────────────────────
-
-describe('SERVICE WORKER: PROJECT_IMPORT', () => {
-  beforeEach(reset);
-
-  it('imports a new project', async () => {
-    const exportData = {
-      project: { project_id: 'imp-1', name: 'Imported', created_at: '2026-01-01T00:00:00Z' },
-      recordings: [
-        { recording_id: 'r-1', name: 'Rec', created_at: '2026-01-01T00:00:00Z', steps: [] },
-      ],
-    };
-    const result = await handle({ type: 'PROJECT_IMPORT', exportData });
-    assert.equal(result.ok, true);
-    assert.equal(result.project.name, 'Imported');
-  });
-
-  it('creates copy when project_id already exists', async () => {
-    const { project } = await handle({ type: 'PROJECT_CREATE', name: 'Existing' });
-    const exportData = {
-      project: {
-        project_id: project.project_id,
-        name: 'Existing',
-        created_at: '2026-01-01T00:00:00Z',
-      },
-      recordings: [],
-    };
-    const result = await handle({ type: 'PROJECT_IMPORT', exportData });
-    assert.equal(result.ok, true);
-    assert.match(result.project.name, /\(copy\)/);
-    assert.notEqual(result.project.project_id, project.project_id);
-  });
-
-  it('returns error for invalid export data', async () => {
-    const result = await handle({ type: 'PROJECT_IMPORT', exportData: { invalid: true } });
-    assert.equal(result.ok, false);
-    assert.match(result.error, /Invalid export file/);
-  });
-
-  it('returns error for null export data', async () => {
-    const result = await handle({ type: 'PROJECT_IMPORT', exportData: null });
-    assert.equal(result.ok, false);
-  });
-});
+// ─── PROJECT_EXPORT ───────────────────────────────────────────────────────────
+// (The worker's import runs the shipped worker in service-worker-import.test.js.)
 
 describe('SERVICE WORKER: PROJECT_EXPORT', () => {
   beforeEach(reset);

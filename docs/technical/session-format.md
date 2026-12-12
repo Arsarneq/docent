@@ -904,7 +904,8 @@ in the same change:
 passes the stamp rule below and the file then validates against the importing
 platform's schema in every part but the stamp's `schema_version` `const`, which
 the stamp rule has already judged. A file that fails validation is refused
-with the validation errors as its reason.
+with the validation errors as its reason. A UTF-8 byte-order mark at the start
+of the file is not part of its JSON, and an importer reads the file without it.
 
 The stamp rule compares the file's stamp with the importing platform's own,
 read off that platform's schema. A version is the whole string
