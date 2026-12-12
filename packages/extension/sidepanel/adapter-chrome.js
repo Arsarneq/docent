@@ -417,6 +417,7 @@ const chromeAdapter = {
       port.onDisconnect.addListener(() => {
         const view = views.get(port);
         views.delete(port);
+        lastShown.delete(port); // a panel known by its id keeps its entry
         if (view) justOpened.delete(view.panelId);
         change();
       });
