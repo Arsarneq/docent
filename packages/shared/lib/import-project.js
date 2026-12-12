@@ -52,14 +52,16 @@ export function normalizeImportedStep(s) {
  * @param {object[]} existingProjects - the projects already in the local store
  * @param {object} exportData - the parsed `.docent.json` export object
  * @returns {object} the new local project (not yet persisted)
- * @throws {Error} 'Invalid export file' when the export has no project object or
- *   no recordings list (reachable only when the import validator is unavailable)
+ * @throws {Error} 'Invalid export file' when the export has no project with a
+ *   `project_id`, or no recordings list whose every entry has a `recording_id`
+ *   (reachable only when the import validator is unavailable)
  */
 export function buildImportedProject(existingProjects, exportData) {
+  const hasId = (o, key) => o != null && typeof o === 'object' && typeof o[key] === 'string';
   if (
-    exportData?.project == null ||
-    typeof exportData.project !== 'object' ||
-    !Array.isArray(exportData.recordings)
+    !hasId(exportData?.project, 'project_id') ||
+    !Array.isArray(exportData.recordings) ||
+    !exportData.recordings.every((r) => hasId(r, 'recording_id'))
   ) {
     throw new Error('Invalid export file');
   }

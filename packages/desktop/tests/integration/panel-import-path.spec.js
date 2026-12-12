@@ -77,4 +77,18 @@ test.describe('Desktop Panel — the import path', () => {
     expect(message).toBe('Import failed: Invalid export file');
     await expect(page.locator('#project-list [data-action="open"]')).toHaveCount(0);
   });
+
+  test('with the validator unavailable, a project with no id is refused, not stored', async ({
+    page,
+  }) => {
+    await page.route('**/validate-desktop-windows.js', (route) => route.abort());
+    await openPanel(page, server);
+    const { project_id: _, ...noId } = PROJECT;
+    const message = await importText(
+      page,
+      JSON.stringify({ docent_format: DESKTOP_STAMP, project: noId, recordings: [] }),
+    );
+    expect(message).toBe('Import failed: Invalid export file');
+    await expect(page.locator('#project-list [data-action="open"]')).toHaveCount(0);
+  });
 });

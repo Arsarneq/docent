@@ -257,6 +257,22 @@ describe('buildImportedProject — what it refuses', () => {
     assert.throws(() => buildImportedProject([], file), { message: 'Invalid export file' });
   });
 
+  it('regression_noissue_refuses_a_project_or_recording_with_no_id_the_store_keys_on', () => {
+    const noProjectId = importFileWith(SIMPLE_STEP);
+    delete noProjectId.project.project_id;
+    assert.throws(() => buildImportedProject([], noProjectId), { message: 'Invalid export file' });
+    const noRecordingId = importFileWith(SIMPLE_STEP);
+    delete noRecordingId.recordings[0].recording_id;
+    assert.throws(() => buildImportedProject([], noRecordingId), {
+      message: 'Invalid export file',
+    });
+    const nullRecording = importFileWith(SIMPLE_STEP);
+    nullRecording.recordings.push(null);
+    assert.throws(() => buildImportedProject([], nullRecording), {
+      message: 'Invalid export file',
+    });
+  });
+
   it('refuses an export with no project object', () => {
     assert.throws(() => buildImportedProject([], { recordings: [] }), {
       message: 'Invalid export file',

@@ -114,7 +114,7 @@ machinery under `scripts/`.
 | `http-transport.test.js` | The platform HTTP seam: the default global transport, a bound one, the lazy read, and the reset. |
 | `idempotent-detection.property.test.js` | Repeated cycles over unchanging inputs neither duplicate a deferred record nor flip a Unit between Review and Conflict. |
 | `import-acceptance.test.js` | Import acceptance on each platform's real schema: every row of the stamp rule's outcome table, and a lower same-major file the schema refuses. |
-| `import-project.test.js` | The shared import builder and reader: a reconstructed project re-exports to a file that still validates, a copy gets new recording ids, an export with no project or no recordings list is refused, and a leading byte-order mark is read past. |
+| `import-project.test.js` | The shared import builder and reader: a reconstructed project re-exports to a file that still validates, a copy gets new recording ids, an export missing its project, a project or recording id, or its recordings list is refused, and a leading byte-order mark is read past. |
 | `interaction-free-automatic.property.test.js` | The automatic half of a cycle completes with no user interaction and adopts no deferred incoming change. |
 | `internal-failure-blocking.property.test.js` | An internal detection or resolution failure blocks the cycle and leaves the durable store exactly as it was. |
 | `item-type-routing-guard.property.test.js` | The routing guard rejects the other type's interface for a deferred item, without mutating any state. |
@@ -242,11 +242,11 @@ half of the extension is documented in
 | `seam-contract.test.js` | The shared seam contract (`packages/shared/tests/support/seam-contract.js`) over the extension's own sync-state store and HTTP transport. |
 | `secret-crypto.test.js` | At-rest key encryption: the envelope shape, the round trip, the path taken after a restart, and tampered ciphertext. |
 | `service-worker-held-keys.test.js` | The worker adding the keys held in a tab's other frames to an action: the holding frame asked first, behind a standing hold too; a late release not named; the keys of a silent or gone frame or an earlier document forgotten, as at a navigation, a tab or window switch, and a stop. |
+| `service-worker-import.test.js` | The shipped worker imports through the shared builder: each step through the step allowlist, a copy that keeps the file's `created_at` and gets new recording ids, and a file with no recordings list refused with nothing stored. |
 | `service-worker-mirror-parity.test.js` | The append chokepoint's and the active-unit helpers' second copies stay textually identical to the shipped functions, the chokepoint under indentation only. |
 | `service-worker-navigation.test.js` | The worker's navigation proxy through its registered listeners: the duplicate check, the last-URL marker and its self-clear, and the new-tab link path. |
 | `service-worker-static-import.test.js` | A static-source guard that the background path uses the statically imported validator, never a dynamic import. |
 | `service-worker-stored-non-list-projects.test.js` | A worker started over a stored projects value that is no list takes it as it is, so a save does not write an empty list over it. |
-| `service-worker-import.test.js` | The shipped worker imports through the shared builder: each step through the step allowlist, a copy that keeps the file's `created_at` and gets new recording ids, and a file with no recordings list refused with nothing stored. |
 | `service-worker-stored-null-project.test.js` | A worker started over a stored projects list holding null where an earlier version removed a project: it lists the projects alone and deletes a project from such a list. |
 | `service-worker-wake-unread.test.js` | A worker whose read of its stored state failed, through its registered listener: it answers every panel request with that error and writes nothing over the stored projects. |
 | `service-worker-wake.test.js` | The worker's first messages after a wake, behind a storage that answers late: projects listed and created before the stored state is read are kept with the stored ones, and a recording can be created in such a project. |
