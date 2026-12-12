@@ -1680,12 +1680,14 @@ jobs:
   # releases). Runs the module's own pyramid-layered suites, tests/unit and
   # tests/integration under reference-implementations/control-client, which
   # run nowhere else in CI. The module is its own npm install root with one
-  # runtime dependency (ws) and reads nothing from the repository root, so it
-  # installs its own lockfile and nothing else.
+  # runtime dependency (ws), so it installs its own lockfile and nothing else.
+  # Its test scripts load the runner preload and the test isolation guard from
+  # packages/shared/tests/support, so the job is gated on shared too.
   control-client-tests:
     needs: [lint, changes]
     if: |
       needs.changes.outputs.referenceServer == 'true' ||
+      needs.changes.outputs.shared == 'true' ||
       needs.changes.outputs.ciCore == 'true' ||
       github.event_name == 'release' ||
       github.event_name == 'push' ||
@@ -1716,11 +1718,14 @@ jobs:
   # tests/integration under reference-implementations/mcp-server, which run
   # nowhere else in CI. The server is its own npm install root and builds on
   # the control client beside it, which npm links rather than copies, so both
-  # roots install their own lockfiles.
+  # roots install their own lockfiles. Its test scripts load the runner preload
+  # and the test isolation guard from packages/shared/tests/support, so the job
+  # is gated on shared too.
   mcp-server-tests:
     needs: [lint, changes]
     if: |
       needs.changes.outputs.referenceServer == 'true' ||
+      needs.changes.outputs.shared == 'true' ||
       needs.changes.outputs.ciCore == 'true' ||
       github.event_name == 'release' ||
       github.event_name == 'push' ||
