@@ -57,7 +57,7 @@ import {
   HELD_KEYS_ASK_BOUND,
 } from '../lib/capture-timing.js';
 import { STORAGE_QUOTA_KEY, classifyStoragePressure } from '../lib/storage-quota.js';
-import { isTrustedActionSender } from '../lib/frame-trust.js';
+import { isTrustedActionSender, isCurrentDocumentOf } from '../lib/frame-trust.js';
 import { createHeldKeysRelay } from '../lib/held-keys-relay.js';
 import { createPageOpenedTabs } from '../lib/page-opened-tabs.js';
 import { NOT_ACTIVE_RECORDING, namesActiveRecording } from '../lib/active-recording.js';
@@ -748,19 +748,29 @@ async function appendSwAction(action) {
 }
 
 /**
- * Bring back the two things a suspended worker comes back without, ahead of a
+ * Bring back what a suspended worker or a clear can leave missing, ahead of a
  * sender test (extension capture-principles ECP-3): the stored recording flag,
- * and the sender's tab in the registry. If a recording is live but the tab has
- * no entry, its registration is missing — a suspension lost the registry, or a
- * clear took a key the following seed does not re-cover — so the tab's frames
- * are rebuilt from webNavigation BEFORE the test, rather than false-rejecting
- * a legitimate frame.
+ * the sender's tab in the registry, and the sender's frame. If a recording is
+ * live but the tab has no entry, its registration is missing — a suspension
+ * lost the registry, or a clear took a key the following seed does not
+ * re-cover — so the tab's frames are rebuilt from webNavigation BEFORE the
+ * test, rather than false-rejecting a legitimate frame. If the tab keeps an
+ * entry without the sender's frame, the frame is registered when the browser's
+ * frame table names the sender's document as its current, active one.
  */
 async function restoreWhatSuspensionLost(sender) {
   await stateRestored.catch(() => undefined);
   const tabId = sender?.tab?.id;
   if (liveRecording && tabId != null && !activeFrames.has(tabId)) {
     await seedFramesForTab(tabId);
+  }
+  // A frame of a tab that keeps an entry can still be missing from it (another
+  // frame registered again first): admit it by its document (docent#854).
+  if (liveRecording && tabId != null && !activeFrames.get(tabId)?.has(sender.frameId)) {
+    const frame = await chrome.webNavigation
+      .getFrame({ tabId, frameId: sender.frameId })
+      .catch(() => null);
+    if (isCurrentDocumentOf(sender, frame)) registerFrame(tabId, sender.frameId);
   }
 }
 

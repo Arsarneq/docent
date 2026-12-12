@@ -53,3 +53,23 @@ export function isTrustedActionSender({ sender, runtimeId, liveRecording, active
   // Must originate from a specific frame in the active-frame registry.
   return frames.has(sender.frameId);
 }
+
+/**
+ * Decide whether a sender missing from the registry may be admitted by its
+ * document: the browser's frame table names the sender's document as the
+ * frame's current, active document (extension capture-principles ECP-3). A
+ * document the frame has navigated away from, or one cached, prerendered or
+ * being deleted, is refused; so is one of the extension's own pages, where no
+ * recorder runs.
+ *
+ * @param {object} sender — chrome.runtime message sender (`documentId`, `url`)
+ * @param {object|null} frame — `chrome.webNavigation.getFrame`'s answer for
+ *   the sender's (tab, frame), or null where the frame is gone
+ * @returns {boolean}
+ */
+export function isCurrentDocumentOf(sender, frame) {
+  if (!sender?.documentId || !frame) return false;
+  if (typeof sender.url === 'string' && sender.url.startsWith('chrome-extension:')) return false;
+  if ((frame.documentLifecycle ?? 'active') !== 'active') return false;
+  return frame.documentId === sender.documentId;
+}

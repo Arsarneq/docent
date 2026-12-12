@@ -904,6 +904,41 @@ test.describe('worker capture bookkeeping through the introspection handle', () 
     expect([...healed.keys()]).toContain(appendingTabId);
   });
 
+  test('a frame missing from a tab that keeps an entry is admitted by its document (docent#854)', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    // A tab with two frames, each registered. The simulated suspension loss
+    // empties the registry, and the main frame is registered again the way a
+    // production registration does, as a load or a readiness beacon of that
+    // frame would after a real suspension: the tab keeps an entry, so no lazy
+    // reseed runs for it, and the subframe's registration is gone.
+    await setTestContent(
+      testPage,
+      '<iframe id="f" srcdoc="<button id=\'inner\' style=\'width:200px;height:60px\'>in</button>"></iframe>',
+    );
+    const both = await waitForRegistry(serviceWorker, (r) =>
+      [...r.values()].some((frames) => frames.length >= 2),
+    );
+    const [tabId, frames] = [...both].find(([, f]) => f.length >= 2);
+    const subframeId = frames.find((f) => f !== 0);
+    await wipeFrameRegistry(serviceWorker);
+    await plantFrame(serviceWorker, tabId, 0);
+    expect(await readRegistry(serviceWorker)).toEqual(new Map([[tabId, [0]]]));
+
+    // The person's click in the subframe is written, and the subframe is
+    // registered again: its document is the frame's current one.
+    const clicksBefore = (await getPendingActions(serviceWorker)).filter(
+      (a) => a.type === 'click',
+    ).length;
+    await testPage.frameLocator('#f').locator('#inner').click();
+    await waitForActions(
+      serviceWorker,
+      (actions) => actions.filter((a) => a.type === 'click').length === clicksBefore + 1,
+    );
+    expect((await readRegistry(serviceWorker)).get(tabId)).toContain(subframeId);
+  });
+
   test('the page-opened tab set outlives a real worker stop, so a scripted close after it is still not written', async ({
     testPage,
     serviceWorker,

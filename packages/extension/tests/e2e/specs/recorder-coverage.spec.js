@@ -684,13 +684,12 @@ test.describe('Recording State Transitions', () => {
   });
 
   // ── The active-frame registry's subframe departure route (ECP-3) ───────────
-  // The registry drops a subframe as it navigates away, so a stale frame id
-  // cannot be reused. The observable is the pair the append-attempt probe
-  // makes visible: the departing document's recorder is still live and still
-  // ATTEMPTS the append (so the absence is not a dead recorder), and the
-  // action does not reach the stream (so the registry rejected it). The main
-  // frame keeps the tab's registry entry alive throughout, which is what stops
-  // the worker's lazy reseed from rescuing the departing frame.
+  // The registry drops a subframe as it navigates away. Until the navigation
+  // replaces its document, that document is still the frame's current one and
+  // still on screen, so a click in it is the person's and is written: the
+  // worker admits the frame again by its document. The main frame keeps the
+  // tab's registry entry alive throughout, so the tab-level lazy reseed plays
+  // no part; the drop and the admission are read off the registry itself.
   //
   // The departure is held open with a navigation the test server never
   // answers: onBeforeNavigate has fired, the old document is still loaded and
@@ -721,7 +720,7 @@ test.describe('Recording State Transitions', () => {
   const getDepartures = (serviceWorker) =>
     serviceWorker.evaluate(() => globalThis.__departures ?? []);
 
-  test('a subframe that navigates away loses the registry entry its appends need', async ({
+  test('a subframe still showing its document while it navigates away has its click written', async ({
     testPage,
     serviceWorker,
   }) => {
@@ -802,22 +801,32 @@ test.describe('Recording State Transitions', () => {
       )
       .toBe(true);
 
-    // The old document is still loaded and its recorder still live.
-    await serviceWorker.evaluate(() => {
-      globalThis.__appendAttempts = [];
-    });
+    // The departure dropped the subframe from the registry.
+    const registeredFrames = () =>
+      serviceWorker.evaluate(
+        (t) => new Map(globalThis.__docentCaptureBookkeeping.frameRegistry()).get(t) ?? [],
+        testTabId,
+      );
+    await expect
+      .poll(async () => (await registeredFrames()).filter((f) => f !== 0), {
+        message: 'the departing subframe left the registry',
+      })
+      .toEqual([]);
+
+    // The old document is still loaded and its recorder still live: the
+    // person's click in it is written, and the frame registered again.
     await clearPendingActions(serviceWorker);
     await clickChild();
-    await testPage.waitForTimeout(IDLE_ABSENCE_WINDOW_MS);
-
-    expect(
-      (await getAppendAttempts(serviceWorker)).filter((a) => a.type === 'click').length,
-      'the departing subframe’s recorder still attempts the append — the absence below is the registry, not a dead recorder',
-    ).toBeGreaterThan(0);
-    expect(
-      await getPendingActions(serviceWorker),
-      'and the append is dropped: the departing subframe left the registry',
-    ).toEqual([]);
+    await expect
+      .poll(
+        async () =>
+          (await getPendingActions(serviceWorker)).filter((a) => a.type === 'click').length,
+        {
+          message: 'the click in the document still shown is written',
+        },
+      )
+      .toBe(1);
+    expect((await registeredFrames()).filter((f) => f !== 0)).toHaveLength(1);
 
     if (stalled) await stalled.abort();
     await testPage.unroute(`${origin}/**`);

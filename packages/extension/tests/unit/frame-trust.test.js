@@ -9,7 +9,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { isTrustedActionSender } from '../../lib/frame-trust.js';
+import { isTrustedActionSender, isCurrentDocumentOf } from '../../lib/frame-trust.js';
 
 const RUNTIME_ID = 'docent-extension-id';
 
@@ -106,6 +106,62 @@ describe('isTrustedActionSender', () => {
         liveRecording: true,
         activeFrames: makeActiveFrames(7, [0]),
       }),
+      false,
+    );
+  });
+});
+
+// ─── isCurrentDocumentOf (docent#854) ────────────────────────────────────────
+// A frame missing from a tab that keeps a registry entry is admitted when the
+// browser's frame table names the sender's document as the frame's current,
+// active document (extension capture-principles ECP-3).
+
+describe('isCurrentDocumentOf', () => {
+  const sender = {
+    id: RUNTIME_ID,
+    frameId: 3,
+    tab: { id: 7 },
+    documentId: 'DOC-A',
+    url: 'https://a.example/',
+  };
+
+  it("admits the sender whose document is the frame's current, active document", () => {
+    assert.equal(
+      isCurrentDocumentOf(sender, { documentId: 'DOC-A', documentLifecycle: 'active' }),
+      true,
+    );
+  });
+
+  it('refuses a document the frame has navigated away from', () => {
+    assert.equal(
+      isCurrentDocumentOf(sender, { documentId: 'DOC-B', documentLifecycle: 'active' }),
+      false,
+    );
+  });
+
+  it('refuses a document that is not active (cached, prerendered, being deleted)', () => {
+    for (const documentLifecycle of ['cached', 'prerender', 'pending_deletion']) {
+      assert.equal(isCurrentDocumentOf(sender, { documentId: 'DOC-A', documentLifecycle }), false);
+    }
+  });
+
+  it('refuses when the frame is gone from the frame table, or the sender names no document', () => {
+    assert.equal(isCurrentDocumentOf(sender, null), false);
+    assert.equal(
+      isCurrentDocumentOf(
+        { ...sender, documentId: undefined },
+        { documentId: undefined, documentLifecycle: 'active' },
+      ),
+      false,
+    );
+  });
+
+  it("refuses one of the extension's own pages, which no recorder runs in", () => {
+    assert.equal(
+      isCurrentDocumentOf(
+        { ...sender, url: 'chrome-extension://abc/sidepanel/index.html' },
+        { documentId: 'DOC-A', documentLifecycle: 'active' },
+      ),
       false,
     );
   });
