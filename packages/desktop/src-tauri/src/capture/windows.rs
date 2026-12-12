@@ -4506,8 +4506,8 @@ unsafe fn control_view_condition(
 
 /// Measure one candidate: ONE `FindAll(TreeScope_Subtree, …)` over the window
 /// root (window itself included), then a bounded identity scan. Returns
-/// `None` when the query failed or matched nothing (pair absent = not
-/// measured; the schema minimum for `match_count` is 1).
+/// `None` when the query failed (pair absent = not measured); a query that
+/// matched nothing is a measured zero.
 unsafe fn measure_pair(
     uia: &IUIAutomation,
     scope: &IUIAutomationElement,

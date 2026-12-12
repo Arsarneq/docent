@@ -631,12 +631,12 @@
     "locator_match_count": {
       "type": "integer",
       "minimum": 1,
-      "description": "How many elements this candidate matched, measured under the scope, order, and timing stated by this schema's locator definition. Present only where it was cheap to measure at capture time; absent means not measured, never a guess — though the current producers also write no pair for a candidate measured and matching nothing, the case the format encodes as match_index null with no match_count."
+      "description": "How many elements this candidate matched, measured under the scope, order, and timing stated by this schema's locator definition. Present only where it was cheap to measure at capture time; absent means not measured, never a guess. A candidate measured and matching nothing is written as match_index null with no match_count."
     },
     "locator_match_index": {
       "type": ["integer", "null"],
       "minimum": 0,
-      "description": "Zero-based position of the acted-on element in this candidate's match list, measured together with match_count (0 <= match_index < match_count; the upper bound is stated here because it cannot be schema-enforced). Null means this candidate did not match the acted-on element at all (the current producers write it only beside a match_count). Absent means not measured — or, from the current producers, measured and matching nothing, as match_count states."
+      "description": "Zero-based position of the acted-on element in this candidate's match list, measured together with match_count (0 <= match_index < match_count; the upper bound is stated here because it cannot be schema-enforced). Null means this candidate did not match the acted-on element at all; with no match_count it means the candidate matched nothing. Absent means not measured."
     },
     "locator_masked": {
       "type": "boolean",

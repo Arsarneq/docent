@@ -71,21 +71,20 @@ worker:
   rebuildable from the browser's frame table.
 - **Correlation markers** — the tab-lifecycle suppression timestamps and ids,
   whose meaning expires within the timing windows centralized in
-  [`lib/capture-timing.js`](../../../../packages/extension/lib/capture-timing.js),
-  and the programmatic-tab set, whose membership lasts as long as its tab
-  (the entry is deleted as its tab closes) — losing it to a suspension
-  degrades capture to the heuristic boundary those detections already admit
-  ([ECP-12](capture-principles.md#exceptions-within-the-surface)). The
-  correlation signals that must outlive a single worker instance or cross
-  contexts (`lastUserActionTimestamp`, `lastTabNavUrl`) are persisted
-  instead.
+  [`lib/capture-timing.js`](../../../../packages/extension/lib/capture-timing.js).
+  The correlation signals that must outlive a single worker instance or cross
+  contexts (`lastUserActionTimestamp`, `lastTabNavUrl`, and the page-opened
+  tab set [ECP-8](capture-principles.md#filtering-approach) states) are
+  persisted instead.
 - **Transient coordination state** — the serialized write queue through which
   the worker orders its pending-buffer writes; the chains that run sync cycles
   one at a time (`cycleChain`) and order the worker's own sync-state writes
   outside a cycle (`syncStateWrites`); and the reconcile step's hold on the
   panel messages (`messagesInFlight`, `idleWaiters`, `stepHeld`,
-  `stepAdoptions`); and the timer that keeps the worker busy while a cycle
-  runs. Each holds no data of its own, only the order of work on
+  `stepAdoptions`); the tab-created handling still running per tab
+  (`tabCreations`), which a navigation in that tab waits for so the tab's
+  `context_open` is written ahead of it; and the timer that keeps the worker
+  busy while a cycle runs. Each holds no data of its own, only the order of work on
   persisted keys; a stop ends a cycle under way, which leaves the sync state
   as its last persist wrote it
   ([SP-19](../../../api/sync-protocol.md#cycle-atomicity-and-halt-outcomes)).
@@ -99,24 +98,25 @@ A change that introduces worker in-memory state MUST place it in one of
 these classes or extend this enumeration in the same change.
 
 **ERT-5.** The worker also assigns an introspection handle over the
-rebuildable-state class and one correlation marker — the frame registry and the
-programmatic-tab set — on its own `globalThis` (`__docentCaptureBookkeeping` in
-`background/service-worker.js`): it reads facts — the two structures, and the
-tabs a record-start seed would target, answered by running the seed's own
-query so an observer of what a clear spared never restates that set — plants
-entries, and simulates suspension loss with raw wipes run outside any
-production trigger; each structure's removal paths run from production events
-— the registry's at the sites that implement the departures
+rebuildable-state class and one persisted correlation signal — the frame
+registry and the page-opened tab set — on its own `globalThis`
+(`__docentCaptureBookkeeping` in `background/service-worker.js`): it reads
+facts — the two structures, and the tabs a record-start seed would target,
+answered by running the seed's own query so an observer of what a clear spared
+never restates that set — plants entries, and simulates the registry's
+suspension loss with a raw wipe run outside any production trigger; each
+structure's removal paths run from production events — the registry's at the
+sites that implement the departures
 [ECP-3](capture-principles.md#frame-trust-and-readiness) states, the
 recording-flag watch included (Injection, below; which clears run on which
 flag change is stated at
 [ECP-3](capture-principles.md#frame-trust-and-readiness)), the set's by the
-per-tab delete stated above — the wipes from none. Each structure's writers
-likewise run from production events — the registry's the ones
-[ECP-3](capture-principles.md#frame-trust-and-readiness) states, the on-load
-registration included (Injection, below), the set's the tab-created
-suppression decision behind the correlation marker above — the plants from
-none. It decides nothing and holds no state of its own — the structures it
+removal of a tab's entry as its tab closes — the wipe from none. Each
+structure's writers likewise run from production events — the registry's the
+ones [ECP-3](capture-principles.md#frame-trust-and-readiness) states, the
+on-load registration included (Injection, below), the set's the tab-created
+decision [ECP-8](capture-principles.md#filtering-approach) states — the plants
+from none. It decides nothing and holds no state of its own — the structures it
 reaches are the ones placed above, and it adds none — so it introduces no
 worker in-memory state for
 [ERT-1](#lifecycle-and-the-persisted-state-model)'s placement rule to place, and
@@ -135,15 +135,14 @@ same change. A row states what its member reaches by the worker's own
 binding names, backticked, separated by commas — or `none`, where the member
 reaches no worker binding at all and stands on a platform call alone.
 
-| Member                 | Reaches                  | What it does                                                                                                                     |
-| ---------------------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
-| `frameRegistry`        | `activeFrames`           | Answers a snapshot of the registry, as frame ids per tab.                                                                        |
-| `programmaticTabs`     | `programmaticTabs`       | Answers a snapshot of the set, as tab ids.                                                                                       |
-| `captureTargetTabIds`  | `queryCaptureTargetTabs` | Answers the tab ids a record-start would target, by running the record-start seed's own query, reaching no structure of its own. |
-| `plantFrame`           | `registerFrame`          | Adds a (tab, frame) entry the way a production registration does.                                                                |
-| `plantProgrammaticTab` | `programmaticTabs`       | Adds a tab id to the set.                                                                                                        |
-| `wipeFrameRegistry`    | `activeFrames`           | Empties the registry directly, outside any production trigger, simulating suspension loss.                                       |
-| `wipeProgrammaticTabs` | `programmaticTabs`       | Empties the set the same way, for the same purpose.                                                                              |
+| Member                | Reaches                  | What it does                                                                                                                     |
+| --------------------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| `frameRegistry`       | `activeFrames`           | Answers a snapshot of the registry, as frame ids per tab.                                                                        |
+| `pageOpenedTabs`      | `pageOpenedTabs`         | Answers a snapshot of the set, as tab ids.                                                                                       |
+| `captureTargetTabIds` | `queryCaptureTargetTabs` | Answers the tab ids a record-start would target, by running the record-start seed's own query, reaching no structure of its own. |
+| `plantFrame`          | `registerFrame`          | Adds a (tab, frame) entry the way a production registration does.                                                                |
+| `plantPageOpenedTab`  | `pageOpenedTabs`         | Adds a tab id to the set the way the tab-created decision does.                                                                  |
+| `wipeFrameRegistry`   | `activeFrames`           | Empties the registry directly, outside any production trigger, simulating suspension loss.                                       |
 
 **ERT-6.** The handle ships in release builds: the packaged extension carries
 the worker as written, so a released build assigns the members the table
@@ -254,7 +253,7 @@ Sent by the worker to a recorder, one frame at a time, are two requests.
 whether it was text, as the `key` it was, and then the entry typed into the
 field in focus and into editable content, through `APPEND_ACTION` as any action, and answers
 `{ ok: true, heldReports }` once the worker has answered those appends. The worker sends
-it to every registered frame ahead of a step commit and ahead of a stop, and
+it to the frames [ECP-3](capture-principles.md#frame-trust-and-readiness) names ahead of a step commit and ahead of a stop, and
 waits for the answers up to a bound, so the step and the recording hold the
 entry; and to the other frames of a tab on `POINTER_PRESSED`, held to the
 sender test of `APPEND_ACTION` (the lazy reseed included), where the worker
@@ -312,7 +311,7 @@ The panel reads `ok` on every answer before it uses the answer's fields. When th
 
 A stop that an action sends first, as creating a recording does, stands when the action then fails.
 
-A successful response to a message in the worker's data-event set (`STEP_COMMIT`, `RECORDING_STOP`, `PROJECT_CREATE`, `PROJECT_DELETE`, `RECORDING_CREATE`, `RECORDING_DELETE`) also fires a background Auto-Sync trigger. A `RECORDING_STOP` fires it whether refused or not: a refused stop comes only while capture runs, when the scheduler drops the trigger. The set stands in for the six events [SP-21](../../../api/sync-protocol.md#automatic-sync-auto-sync) enumerates. `RECORDING_STOP` is sent more widely than the clause's recording close; SP-21 records that departure.
+A successful response to a message in the worker's data-event set (`STEP_COMMIT`, `PROJECT_CREATE`, `PROJECT_DELETE`, `RECORDING_CREATE`, `RECORDING_DELETE`) also fires a background Auto-Sync trigger. The sixth event [SP-21](../../../api/sync-protocol.md#automatic-sync-auto-sync) enumerates, the recording close, comes from the panels' ports: a panel whose reported view leaves the recording it showed, for another view or another recording, fires the trigger. A panel that reports the same recording again on a new port has not left it, and a `RECORDING_STOP` requests no cycle. A panel that closes reports no view and requests no cycle, as SP-21 states.
 
 ### Response contract
 
@@ -365,9 +364,10 @@ for an existing key, MUST extend these tables in the same change.
 `chrome.storage.session` (held in memory by the browser, cleared on browser
 restart):
 
-| Key               | Holds                                                   | Written by                   |
-| ----------------- | ------------------------------------------------------- | ---------------------------- |
-| `docentSecretKey` | The ephemeral AES key for the encrypted settings values | Side panel, on settings save |
+| Key                      | Holds                                                                                                                 | Written by                   |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
+| `docentSecretKey`        | The ephemeral AES key for the encrypted settings values                                                               | Side panel, on settings save |
+| `pageOpenedTab:<tab id>` | One per tab in the page-opened tab set ([ECP-8](capture-principles.md#filtering-approach)), removed as its tab closes | Service worker               |
 
 Two consequences the rest of the runtime relies on: the model keys have a
 single writer, so the panel mutates the model only through the

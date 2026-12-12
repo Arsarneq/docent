@@ -136,3 +136,65 @@ export function settingsFingerprint(serverUrl, apiKey) {
     apiKey: apiKey === undefined ? null : apiKey,
   });
 }
+
+/**
+ * The settings an automatic cycle rejected for its key leaves behind, on both
+ * hosts (sync protocol SP-23): Auto-Sync off, and the failed authentication
+ * stored in place of the pass. The tested fingerprint is kept, so the failure
+ * belongs to the settings it was taken against and the status line shows it.
+ *
+ * @returns {{ autoSync: false, connectionTest: 'auth' }}
+ */
+export function authDisablePatch() {
+  return { autoSync: false, connectionTest: 'auth' };
+}
+
+/**
+ * The Settings status line for the stored connection-test result, as both
+ * panels show it: the result counts only while it was taken against the
+ * current settings, so a result for other settings, or none, shows no line.
+ *
+ * @param {{ connectionTest?: ('pass'|'auth'|'unreachable'|null), testedSettingsFingerprint?: (string|null) }} settings
+ *   the stored client-local settings
+ * @param {string|null} serverUrl - the configured sync server, or null
+ * @param {string|null} [apiKey] - the plaintext API key, or null
+ * @returns {{ text: string, tone: ('ok'|'error') } | null}
+ */
+export function connectionStatusLine(settings, serverUrl, apiKey) {
+  if (!serverUrl || !settings.connectionTest) return null;
+  if (settings.testedSettingsFingerprint !== settingsFingerprint(serverUrl, apiKey)) return null;
+  switch (settings.connectionTest) {
+    case 'pass':
+      return { text: 'Connection OK.', tone: 'ok' };
+    case 'auth':
+      return {
+        text: 'Authentication failed — check your API key, then test again.',
+        tone: 'error',
+      };
+    default:
+      return { text: 'Server unreachable — check the address, then test again.', tone: 'error' };
+  }
+}
+
+/**
+ * The hint under the Auto-sync toggle, as both panels show it: what is missing
+ * while Auto-sync cannot be turned on, including a re-test after an
+ * authentication failure turned it off; nothing while it is on or can be.
+ *
+ * @param {{ connectionTest?: ('pass'|'auth'|'unreachable'|null) }} settings - the stored client-local settings
+ * @param {{ hasServer: boolean, active: boolean, enableable: boolean }} state
+ * @returns {{ text: string, isError: boolean } | null}
+ */
+export function autoSyncHint(settings, { hasServer, active, enableable }) {
+  if (active || enableable) return null;
+  if (!hasServer) {
+    return { text: 'Configure a sync server above to enable Auto-sync.', isError: false };
+  }
+  if (settings.connectionTest === 'auth') {
+    return {
+      text: 'Auto-sync was turned off after an authentication failure. Test again to re-enable.',
+      isError: true,
+    };
+  }
+  return { text: 'Test the connection to enable Auto-sync.', isError: false };
+}

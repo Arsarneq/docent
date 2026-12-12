@@ -73,6 +73,8 @@ Docent never deletes anything to make room, so only your own actions free space:
 
 With the keyboard: press Tab to a step's text and Enter to view its recorded actions, and Alt+Up or Alt+Down to move the step one place up or down. To rename a project or a recording, click its title, or press Tab to it and Enter; a box asks for the new name.
 
+A project and a recording each have a **Metadata** list of key and value rows. A value with a comma is saved as a list of its parts, and rows that share a key are saved as one list of all their values. A row you have not edited keeps the value it was saved with.
+
 ## Export
 
 Click **Export** on the project view to download a `.docent.json` file.
@@ -122,7 +124,7 @@ Sync keeps projects in step with a sync server, so recordings made on one machin
 3. Optionally enter an **API key**, sent as `Authorization: Bearer <key>`.
 4. Click **Save**.
 
-Saving a changed URL or API key invalidates the previous connection test and turns Auto-sync off until a fresh test passes. Saving unchanged settings leaves the previous test valid.
+Saving a changed URL or API key invalidates the previous connection test and turns Auto-sync off until a fresh test passes. Saving unchanged settings leaves the previous test valid. Saving with an empty URL removes the sync server and its API key.
 
 ### Test the connection
 
@@ -145,7 +147,7 @@ Auto-sync runs in the background, with the side panel closed and across browser 
 A sync follows the main recording events, with bursts of events folded together:
 
 - committing a step;
-- closing a recording (leaving its view; in the extension, pausing capture also requests one);
+- closing a recording (leaving its view; closing the side panel is not leaving it, and the backstop sync below carries what follows);
 - creating or deleting a project or recording.
 
 A backstop sync runs about once a minute. It also carries every other kind of edit and brings in other machines' changes. While you are recording, automatic syncs stay quiet. An authentication failure during any sync turns Auto-sync off. Test the connection again to re-enable it.
