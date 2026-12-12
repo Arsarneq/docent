@@ -7,12 +7,14 @@ export default {
     'packages/shared/sync-client.js',
   ],
   testRunner: 'command',
-  // Each mutant runs the whole kill set below, four runs at a time. The kill
+  // Each mutant runs the whole kill set below, as many runs at a time as the
+  // machine has cores (Stryker's default; four on the CI runner). The kill
   // set's files run in one process, one at a time (`--test-isolation=none`,
-  // `--test-concurrency=1`): a process per file, each spreading over every
-  // core, made four parallel runs fight for the runner's four cores, and the
-  // 2026-12-07 run passed its job's bound. Measured on four cores, eight runs
-  // four at a time: 12.5 s with a process per file, 5.2 s in one process.
+  // `--test-concurrency=1`), so they share that process's globals: a process
+  // per file, each spreading over every core, made the parallel runs fight
+  // for the cores, and the 2026-12-07 run exceeded its job's bound. Measured
+  // on four cores, eight runs four at a time: 12.5 s with a process per file,
+  // 5.2 s in one process.
   commandRunner: {
     command: [
       'node --test-concurrency=1 --test-isolation=none --test',
@@ -69,5 +71,10 @@ export default {
   thresholds: { break: 71 },
   coverageAnalysis: 'off',
   tempDirName: '.stryker-tmp',
-  timeoutMS: 30000,
+  // A mutant whose kill set never ends is a timeout, and a timeout counts as
+  // caught; on 2026-12-12 157 of 2,184 mutants hung that way. Stryker waits
+  // 1.5 times the kill set's own run plus this many milliseconds before it
+  // calls one: fifteen seconds is still about five times what one run takes
+  // with four running at a time, so a run that ends is not cut short.
+  timeoutMS: 15000,
 };
