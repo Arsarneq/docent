@@ -85,7 +85,7 @@ Dispatch recordings directly from the extension, with no terminal or Node.js.
 ### Configure the endpoint
 
 1. Click the gear icon to open Settings.
-2. Enter the **Dispatch endpoint** URL (`http://` or `https://`). Once an API key is set, `https://` is required except for a loopback address. The full policy is in [Dispatch — endpoint URL policy](../api/dispatch.md#endpoint-url-policy).
+2. Enter the **Dispatch endpoint** URL (`https://`; `http://` only for a loopback address such as `localhost`). The full policy is in [Dispatch — endpoint URL policy](../api/dispatch.md#endpoint-url-policy).
 3. Optionally enter an **API key**, sent as `Authorization: Bearer <key>`.
 4. Click **Save**.
 
@@ -106,7 +106,7 @@ Sync keeps projects in step with a sync server, so recordings made on one machin
 ### Configure the sync server
 
 1. Click the gear icon to open Settings.
-2. Enter the **Sync server** URL (`http://` or `https://`). Once an API key is set, `https://` is required except for a loopback address.
+2. Enter the **Sync server** URL (`https://`; `http://` only for a loopback address such as `localhost`).
 3. Optionally enter an **API key**, sent as `Authorization: Bearer <key>`.
 4. Click **Save**.
 

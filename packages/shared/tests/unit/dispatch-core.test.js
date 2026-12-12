@@ -490,46 +490,37 @@ describe('buildPayload — metadata handling', () => {
   });
 });
 
-// ─── plaintext-HTTP + API key rejection ─────────────────────────────────
+// ─── plaintext-HTTP rejection (one policy for both platforms, DI-10) ─────
 
 describe('validateEndpointUrl — plaintext HTTP guard', () => {
-  it('rejects http:// when an API key is set (non-loopback host)', () => {
-    const err = validateEndpointUrl('http://api.example.com/dispatch', { hasApiKey: true });
-    assert.ok(err !== null, 'http + key on a public host must be rejected');
+  it('rejects http:// to a non-loopback host', () => {
+    const err = validateEndpointUrl('http://api.example.com/dispatch');
+    assert.ok(err !== null, 'http on a public host must be rejected');
     assert.match(err, /https/);
   });
 
-  it('allows https:// when an API key is set', () => {
-    assert.equal(
-      validateEndpointUrl('https://api.example.com/dispatch', { hasApiKey: true }),
-      null,
-    );
+  it('regression_noissue_rejects_plaintext_http_to_a_lan_host_without_an_api_key', () => {
+    const err = validateEndpointUrl('http://192.168.1.10:8080/v1');
+    assert.ok(err !== null, 'a LAN host over http:// carries the payload in clear');
+    assert.match(err, /https/);
   });
 
-  it('allows http:// + key for loopback (localhost / 127.x / [::1])', () => {
-    assert.equal(validateEndpointUrl('http://localhost:3000', { hasApiKey: true }), null);
-    assert.equal(validateEndpointUrl('http://127.0.0.1:8080/v1', { hasApiKey: true }), null);
-    assert.equal(validateEndpointUrl('http://127.5.5.5/v1', { hasApiKey: true }), null);
-    assert.equal(validateEndpointUrl('http://[::1]:3000', { hasApiKey: true }), null);
+  it('allows https:// to any host', () => {
+    assert.equal(validateEndpointUrl('https://api.example.com/dispatch'), null);
+    assert.equal(validateEndpointUrl('https://192.168.1.10:8443/v1'), null);
   });
 
-  it('still allows http:// on a public host when NO API key is set', () => {
-    assert.equal(
-      validateEndpointUrl('http://api.example.com/dispatch', { hasApiKey: false }),
-      null,
-    );
-    // Default (no opts) preserves the prior behaviour for existing callers.
-    assert.equal(validateEndpointUrl('http://api.example.com/dispatch'), null);
+  it('allows http:// for loopback (localhost / 127.x / [::1])', () => {
+    assert.equal(validateEndpointUrl('http://localhost:3000'), null);
+    assert.equal(validateEndpointUrl('http://127.0.0.1:8080/v1'), null);
+    assert.equal(validateEndpointUrl('http://127.5.5.5/v1'), null);
+    assert.equal(validateEndpointUrl('http://[::1]:3000'), null);
   });
 
-  it('blocks the link-local / cloud-metadata range regardless of key or scheme', () => {
+  it('blocks the link-local / cloud-metadata range on either scheme', () => {
     assert.ok(validateEndpointUrl('http://169.254.169.254/latest/meta-data') !== null);
-    assert.ok(validateEndpointUrl('https://169.254.169.254/', { hasApiKey: true }) !== null);
-    assert.ok(validateEndpointUrl('http://169.254.1.1/', { hasApiKey: false }) !== null);
-  });
-
-  it('still allows private LAN hosts (not blocked by the plaintext-HTTP guard)', () => {
-    assert.equal(validateEndpointUrl('http://192.168.1.10:8080/v1', { hasApiKey: false }), null);
+    assert.ok(validateEndpointUrl('https://169.254.169.254/') !== null);
+    assert.ok(validateEndpointUrl('http://169.254.1.1/') !== null);
   });
 });
 

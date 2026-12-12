@@ -276,7 +276,7 @@ test.describe('Desktop Panel — Sync Settings', () => {
     await page.waitForSelector('#view-settings:not(.hidden)', { timeout: 5000 });
 
     // Configure an endpoint, then record a passing Connection_Test against it.
-    await page.fill('#settings-sync-url', 'http://sync.example.com');
+    await page.fill('#settings-sync-url', 'https://sync.example.com');
     await page.click('#btn-settings-sync-save');
     await page.waitForTimeout(300);
     await page.click('#btn-test-connection');
@@ -312,7 +312,7 @@ test.describe('Desktop Panel — Sync Button', () => {
 
     await page.click('#btn-settings');
     await page.waitForSelector('#view-settings:not(.hidden)', { timeout: 5000 });
-    await page.fill('#settings-sync-url', 'http://sync.example.com');
+    await page.fill('#settings-sync-url', 'https://sync.example.com');
     await page.click('#btn-settings-sync-save');
     await page.waitForTimeout(300);
     await page.click('#btn-settings-back');

@@ -31,6 +31,12 @@ import {
   sendPayload,
   DispatchError,
 } from '../shared/dispatch-core.js';
+import {
+  shouldDispatchButtonBeEnabled,
+  getRecordingsWithActiveSteps,
+  countActiveSteps,
+  buildConfirmationValues,
+} from '../shared/lib/send-gate.js';
 import { createDispatchCooldown } from '../shared/dispatch-cooldown.js';
 import { checkImportFile, importFailureMessage } from '../shared/lib/validate-import.js';
 import { sync } from '../shared/sync-client.js';
@@ -1057,20 +1063,14 @@ btnExportProject.addEventListener('click', async () => {
 // Dispatch project
 btnDispatchProject.addEventListener('click', () => openDispatchFlow());
 
-function resolveActiveStepsForRecording(r) {
-  return resolveActiveSteps(r);
-}
-
 function openDispatchFlow() {
-  const recordings = activeProject?.recordings ?? [];
-  const recordingsWithSteps = recordings
-    .map((r) => ({ ...r, activeSteps: resolveActiveStepsForRecording(r) }))
-    .filter((r) => r.activeSteps.length > 0);
+  // The recordings with active steps, each annotated with them (shared send-gate.js).
+  const recordingsWithSteps = getRecordingsWithActiveSteps(activeProject);
 
   if (recordingsWithSteps.length === 0) return;
 
   if (recordingsWithSteps.length === 1) {
-    showConfirmation(recordingsWithSteps, recordingsWithSteps[0].activeSteps.length);
+    showConfirmation(recordingsWithSteps);
     return;
   }
 
@@ -1079,7 +1079,7 @@ function openDispatchFlow() {
 
   const allLi = document.createElement('li');
   allLi.className = 'card-item';
-  const totalSteps = recordingsWithSteps.reduce((n, r) => n + r.activeSteps.length, 0);
+  const totalSteps = countActiveSteps(recordingsWithSteps);
   allLi.innerHTML = `
     <div class="card-item-main">
       <span class="card-item-name">Send all recordings</span>
@@ -1090,7 +1090,7 @@ function openDispatchFlow() {
     </div>
   `;
   allLi.querySelector('button').addEventListener('click', () => {
-    showConfirmation(recordingsWithSteps, totalSteps);
+    showConfirmation(recordingsWithSteps);
   });
   recordingSelectorList.appendChild(allLi);
 
@@ -1107,7 +1107,7 @@ function openDispatchFlow() {
       </div>
     `;
     li.querySelector('button').addEventListener('click', () => {
-      showConfirmation([r], r.activeSteps.length);
+      showConfirmation([r]);
     });
     recordingSelectorList.appendChild(li);
   });
@@ -1115,11 +1115,12 @@ function openDispatchFlow() {
   showView('recordingSelector');
 }
 
-function showConfirmation(recordings, totalSteps) {
-  dispatchSelection = { recordings, totalSteps };
-  confirmEndpoint.textContent = dispatchSettings.endpointUrl ?? '';
-  confirmRecordings.textContent = recordings.map((r) => r.name).join(', ');
-  confirmSteps.textContent = String(totalSteps);
+function showConfirmation(recordings) {
+  const values = buildConfirmationValues(dispatchSettings, recordings);
+  dispatchSelection = { recordings, totalSteps: values.totalSteps };
+  confirmEndpoint.textContent = values.endpoint;
+  confirmRecordings.textContent = values.recordings;
+  confirmSteps.textContent = values.steps;
   showView('dispatchConfirm');
 }
 
@@ -1720,7 +1721,7 @@ async function loadAndPopulateDispatchSettings() {
 btnSettingsDispatchSave.addEventListener('click', async () => {
   const url = settingsEndpointUrl.value.trim();
   const apiKey = settingsApiKey.value.trim();
-  const error = validateEndpointUrl(url, { hasApiKey: !!apiKey });
+  const error = validateEndpointUrl(url);
   if (error) {
     settingsEndpointError.textContent = error;
     settingsEndpointError.classList.remove('hidden');
@@ -1759,8 +1760,7 @@ function updateDispatchButton() {
     btnDispatchProject.title = 'Configure an endpoint in Settings to enable dispatch';
     return;
   }
-  const recordings = activeProject?.recordings ?? [];
-  const hasActiveSteps = recordings.some((r) => resolveActiveSteps(r).length > 0);
+  const hasActiveSteps = shouldDispatchButtonBeEnabled(dispatchSettings, activeProject);
 
   // Post-send cooldown: hold the button disabled briefly after a send to
   // guard against rapid re-dispatch, counting down a remaining-seconds hint.
@@ -1806,7 +1806,7 @@ btnSettingsSyncSave.addEventListener('click', async () => {
 
   // Validate URL if non-empty
   if (url) {
-    const error = validateEndpointUrl(url, { hasApiKey: !!apiKey });
+    const error = validateEndpointUrl(url);
     if (error) {
       settingsSyncError.textContent = error;
       settingsSyncError.classList.remove('hidden');

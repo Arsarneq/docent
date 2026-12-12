@@ -15,7 +15,12 @@
 import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { httpRequest, setHttpTransport, resetHttpTransport } from '../../lib/http-transport.js';
+import {
+  httpRequest,
+  setHttpTransport,
+  resetHttpTransport,
+  REQUEST_TIMEOUT_MS,
+} from '../../lib/http-transport.js';
 
 const originalFetch = globalThis.fetch;
 
@@ -25,7 +30,7 @@ afterEach(() => {
 });
 
 describe('httpRequest — default (unbound)', () => {
-  it('forwards to globalThis.fetch with the same arguments', async () => {
+  it('forwards to globalThis.fetch with the URL and options, adding its own signal', async () => {
     const calls = [];
     globalThis.fetch = async (url, options) => {
       calls.push({ url, options });
@@ -37,7 +42,11 @@ describe('httpRequest — default (unbound)', () => {
     assert.equal(res.status, 200);
     assert.equal(calls.length, 1);
     assert.equal(calls[0].url, 'https://example.com/projects');
-    assert.deepEqual(calls[0].options, { method: 'GET' });
+    assert.equal(calls[0].options.method, 'GET');
+    assert.ok(
+      calls[0].options.signal instanceof globalThis.AbortSignal,
+      'the time limit rides a signal',
+    );
   });
 
   it('reads globalThis.fetch lazily (a later swap takes effect)', async () => {
@@ -98,5 +107,82 @@ describe('httpRequest — bound transport', () => {
     };
     await httpRequest('https://example.com');
     assert.ok(fetchCalled);
+  });
+});
+
+describe('httpRequest — the request policy (DI-11, both platforms)', () => {
+  it('regression_noissue_refuses_plaintext_http_to_a_lan_host_before_sending', async () => {
+    let called = false;
+    globalThis.fetch = async () => {
+      called = true;
+      return { ok: true, status: 200 };
+    };
+    await assert.rejects(() => httpRequest('http://192.168.1.10:8080/projects'), /localhost/);
+    assert.equal(called, false, 'nothing is sent');
+  });
+
+  it('refuses a link-local address on either scheme before sending', async () => {
+    let called = false;
+    globalThis.fetch = async () => {
+      called = true;
+      return { ok: true, status: 200 };
+    };
+    await assert.rejects(() => httpRequest('https://169.254.169.254/projects'), /link-local/);
+    assert.equal(called, false, 'nothing is sent');
+  });
+
+  it('sends plaintext http to loopback and https to any host', async () => {
+    const urls = [];
+    globalThis.fetch = async (url) => {
+      urls.push(url);
+      return { ok: true, status: 200 };
+    };
+    await httpRequest('http://localhost:8787/projects');
+    await httpRequest('https://sync.example.com/projects');
+    assert.deepEqual(urls, ['http://localhost:8787/projects', 'https://sync.example.com/projects']);
+  });
+});
+
+describe('httpRequest — the time limit (one bound on both platforms)', () => {
+  it('regression_noissue_a_request_that_never_answers_fails_at_the_bound', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    globalThis.fetch = (_url, options) =>
+      new Promise((_resolve, reject) => {
+        options.signal.addEventListener('abort', () => reject(options.signal.reason));
+      });
+    const pending = httpRequest('https://sync.example.com/projects');
+    t.mock.timers.tick(REQUEST_TIMEOUT_MS);
+    await assert.rejects(pending, /timed out/);
+  });
+
+  it('the bound is 30 seconds, the same as the desktop native client', () => {
+    assert.equal(REQUEST_TIMEOUT_MS, 30_000);
+  });
+
+  it("keeps the caller's own abort", async () => {
+    const controller = new AbortController();
+    globalThis.fetch = (_url, options) =>
+      new Promise((_resolve, reject) => {
+        options.signal.addEventListener('abort', () => reject(new Error('aborted by caller')));
+      });
+    const pending = httpRequest('https://sync.example.com/projects', { signal: controller.signal });
+    controller.abort();
+    await assert.rejects(pending, /aborted by caller/);
+  });
+
+  it('a body read after the answer is held to the same bound', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    globalThis.fetch = async (_url, options) => ({
+      ok: true,
+      status: 200,
+      json: () =>
+        new Promise((_resolve, reject) => {
+          options.signal.addEventListener('abort', () => reject(options.signal.reason));
+        }),
+    });
+    const res = await httpRequest('https://sync.example.com/projects');
+    const body = res.json();
+    t.mock.timers.tick(REQUEST_TIMEOUT_MS);
+    await assert.rejects(body, /timed out/);
   });
 });

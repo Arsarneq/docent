@@ -1559,29 +1559,30 @@
       "doc": "docs/api/dispatch.md",
       "clause": "DI-10",
       "tag": "check-exists",
-      "check-ref": "The rule set is pinned by the validateEndpointUrl describes in packages/shared/tests/unit/dispatch-core.test.js (scheme, malformed, embedded credentials, empty-clears, link-local block, the plaintext-HTTP-with-key guard and its loopback allowance) and the embedded-credential/scheme cases in packages/shared/tests/unit/security.test.js (npm run test:shared); the save-time wiring by the invalid-URL settings cases in packages/desktop/tests/integration/panel-dispatch-sync.spec.js (npm run test:integration) — a dedicated pin for the extension panel's save-time wiring is a named gap (the extension adapter re-validates in saveSettings, exercised by packages/extension/tests/unit/dispatch.test.js)."
+      "check-ref": "The rule set is pinned by the validateEndpointUrl describes in packages/shared/tests/unit/dispatch-core.test.js (scheme, malformed, embedded credentials, empty-clears, link-local block, the plaintext-HTTP guard, which allows http:// only to a loopback host with or without a key) and the embedded-credential/scheme cases in packages/shared/tests/unit/security.test.js (npm run test:shared); the save-time wiring by the invalid-URL settings cases in packages/desktop/tests/integration/panel-dispatch-sync.spec.js (npm run test:integration) — a dedicated pin for the extension panel's save-time wiring is a named gap (the extension adapter re-validates in saveSettings, exercised by packages/extension/tests/unit/dispatch.test.js)."
     },
     {
       "doc": "docs/api/dispatch.md",
       "clause": "DI-11",
       "tag": "check-exists",
-      "check-ref": "The native URL policy (https to any host, http only to loopback, link-local rejected on either scheme, non-HTTP schemes and hostless URLs rejected) is pinned by the validate_sync_url unit tests in packages/desktop/src-tauri/src/sync_http.rs (npm run test:desktop:rust); the 30 s timeout constant and the single-chokepoint claim are comment-pinned at the command and review-held."
+      "check-ref": "The native URL policy (https to any host, http only to loopback, link-local rejected on either scheme, non-HTTP schemes and hostless URLs rejected) is pinned by the validate_sync_url unit tests in packages/desktop/src-tauri/src/sync_http.rs (npm run test:desktop:rust); the native command's 30 s timeout constant and the single-chokepoint claim are comment-pinned at the command and review-held. The seam's holding of both platforms to the same policy and the same 30 s bound is pinned by the request-policy and time-limit cases in packages/shared/tests/unit/http-transport.test.js (npm run test:shared)."
     },
     {
       "doc": "docs/api/dispatch.md",
       "clause": "DI-12",
       "tag": "check-exists",
-      "check-ref": "The seam contract — lazy fetch default, bound-transport routing, reset, non-function fallback — is pinned by packages/shared/tests/unit/http-transport.test.js (npm run test:shared); the desktop binding is exercised end-to-end by the integration suites driving the real adapter against a mocked sync_http_request command (packages/desktop/tests/integration/panel-dispatch-sync.spec.js; npm run test:integration)."
+      "check-ref": "The seam contract — lazy fetch default, bound-transport routing, reset, non-function fallback — and the seam's own request policy — the URL check before any request is made, the 30 s time limit over the response and its body, and a caller's abort — are pinned by packages/shared/tests/unit/http-transport.test.js (npm run test:shared); the desktop binding is exercised end-to-end by the integration suites driving the real adapter against a mocked sync_http_request command (packages/desktop/tests/integration/panel-dispatch-sync.spec.js; npm run test:integration)."
     },
     {
       "doc": "docs/api/dispatch.md",
       "clause": "DI-13",
       "tag": "check-exists",
-      "check-ref": "'dispatch button disabled without endpoint configured' and 'dispatch flow shows confirmation with step count' in packages/desktop/tests/integration/panel-dispatch-sync.spec.js pin the desktop panel's endpoint gate and its confirmation's endpoint and step count (the recording names the confirmation also shows are unpinned; npm run test:integration). The extension panel's active-steps eligibility filter, recording selection and confirmation values are pinned by packages/extension/tests/unit/panel.test.js against the send-gate module the panel calls (npm run test:extension), and its endpoint gate by 'configure endpoint → Send button becomes enabled' in packages/extension/tests/e2e/specs/panel-core-flows.spec.js (npm run test:e2e). Named gap: the desktop panel's active-steps eligibility filter has no dedicated pin and is review-held.",
+      "check-ref": "'dispatch button disabled without endpoint configured' and 'dispatch flow shows confirmation with step count' in packages/desktop/tests/integration/panel-dispatch-sync.spec.js pin the desktop panel's endpoint gate and its confirmation's endpoint and step count (the recording names the confirmation also shows are unpinned; npm run test:integration). Both panels call the one send-gate module, packages/shared/lib/send-gate.js; its active-steps eligibility filter, recording selection and confirmation values are pinned by packages/shared/tests/unit/send-gate.test.js (npm run test:shared), and the desktop panel's use of it, a recording with no steps at all beside one with a step, by 'regression_noissue_a_stepless_recording_beside_one_with_a_step_leaves_send_on_and_offers_the_one_with_a_step' in packages/desktop/tests/integration/panel-send-eligibility.spec.js (npm run test:integration). The extension panel's endpoint gate is pinned by 'configure endpoint → Send button becomes enabled' in packages/extension/tests/e2e/specs/panel-core-flows.spec.js (npm run test:e2e).",
       "test-cases": [
         "dispatch button disabled without endpoint configured",
         "dispatch flow shows confirmation with step count",
-        "configure endpoint → Send button becomes enabled"
+        "configure endpoint → Send button becomes enabled",
+        "regression_noissue_a_stepless_recording_beside_one_with_a_step_leaves_send_on_and_offers_the_one_with_a_step"
       ]
     },
     {

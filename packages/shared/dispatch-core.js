@@ -13,75 +13,9 @@
 import { stampFromSchema } from './lib/format-stamp.js';
 import { httpRequest } from './lib/http-transport.js';
 
-/**
- * Validates an endpoint URL string.
- *
- * @param {string} url
- * @param {object} [opts]
- * @param {boolean} [opts.hasApiKey=false] — whether an API key is configured for
- *   this endpoint. When true, a plaintext `http://` endpoint is rejected unless
- *   it targets loopback, because the `Authorization: Bearer` header (and the
- *   session payload, which may contain PII) would travel unencrypted and be
- *   readable by an on-path attacker.
- * @returns {string|null} null if valid, error string if invalid
- */
-export function validateEndpointUrl(url, { hasApiKey = false } = {}) {
-  if (url === '') return null;
-  if (!url.startsWith('http://') && !url.startsWith('https://')) {
-    return 'Endpoint URL must start with http:// or https://';
-  }
-  // Validate URL is well-formed
-  let parsed;
-  try {
-    parsed = new URL(url);
-  } catch {
-    return 'Endpoint URL is not a valid URL';
-  }
-  // Reject embedded credentials (security risk)
-  if (parsed.username || parsed.password) {
-    return 'Endpoint URL must not contain embedded credentials';
-  }
-  // Reject empty hostname
-  if (!parsed.hostname) {
-    return 'Endpoint URL must have a hostname';
-  }
-
-  const host = normalizeHostname(parsed.hostname);
-
-  // Always reject the link-local / cloud-metadata range (169.254.0.0/16,
-  // including the 169.254.169.254 metadata endpoint) — never a legitimate
-  // dispatch/sync target, and a classic SSRF pivot.
-  if (isLinkLocalIpv4(host)) {
-    return 'Endpoint URL must not target a link-local address (169.254.0.0/16)';
-  }
-
-  // An API key over plaintext http:// exposes the key and payload in transit.
-  // Permit http:// only for loopback (local dev); require https:// otherwise.
-  if (hasApiKey && parsed.protocol === 'http:' && !isLoopbackHost(host)) {
-    return 'Use https:// when an API key is set (http:// is allowed only for localhost)';
-  }
-
-  return null;
-}
-
-/** Lower-cases and strips IPv6 brackets from a URL hostname. */
-function normalizeHostname(hostname) {
-  return hostname.toLowerCase().replace(/^\[/, '').replace(/\]$/, '');
-}
-
-/** True for loopback hosts: localhost, 127.0.0.0/8, and ::1. */
-function isLoopbackHost(host) {
-  if (host === 'localhost' || host === '::1') return true;
-  // 127.0.0.0/8
-  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
-  return m !== null && Number(m[1]) === 127;
-}
-
-/** True for IPv4 link-local 169.254.0.0/16 (cloud metadata endpoint range). */
-function isLinkLocalIpv4(host) {
-  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
-  return m !== null && Number(m[1]) === 169 && Number(m[2]) === 254;
-}
+// The endpoint URL policy is the transport's (DI-10, DI-11): the settings
+// forms validate with it, and every request is held to it.
+export { validateEndpointUrl } from './lib/http-transport.js';
 
 /**
  * Builds the dispatch payload from a project and selected recordings.
