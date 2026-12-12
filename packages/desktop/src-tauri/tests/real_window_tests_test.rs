@@ -3,7 +3,11 @@
 //! desktop, its front window and UI Automation with every other such test,
 //! so those tests run one at a time: each carries
 //! `#[serial_test::serial(real_windows)]`. These tests read the library's
-//! Rust source and fail on one that does not.
+//! Rust source and fail on one that does not. A test opens a window when it
+//! names a listed call, or calls a function that does, through any number of
+//! functions in between.
+//! The reading goes by the formatter's layout and by name: a call through a
+//! method (`value.open()`), a function pointer or a macro is not seen.
 //! They run on every platform: nothing here calls Windows.
 
 use std::fs;
@@ -15,21 +19,16 @@ const ONE_AT_A_TIME: &str = "#[serial_test::serial(real_windows)]";
 /// Calls that open a real window or dialog on the desktop.
 const OPENS_A_WINDOW: &[&str] = &["CreateWindowExW", "GetOpenFileNameW", "GetSaveFileNameW"];
 
-/// The test helpers that open one for a test, as a test calls them. A helper
-/// the tests gain is added here; `every_helper_that_opens_a_window_is_listed`
-/// fails until it is.
-const HELPERS: &[&str] = &["open_test_dialog", "ChoiceWindow::open"];
-
 /// One function of a source file.
 struct Function {
     file: String,
     line: usize,
     name: String,
+    /// The type of the `impl` block it stands in, if it stands in one.
+    owner: Option<String>,
     /// The attribute lines that stand right above it.
     attributes: Vec<String>,
     body: String,
-    /// Whether it stands behind the file's first `#[cfg(test)]` line.
-    in_test_code: bool,
 }
 
 impl Function {
@@ -51,12 +50,70 @@ impl Function {
             .any(|token| names.contains(&token))
     }
 
-    /// Whether the body calls one of the listed helpers.
-    fn calls_a_helper(&self) -> bool {
-        HELPERS
-            .iter()
-            .any(|helper| self.body.contains(&format!("{helper}(")))
+    /// The name a caller writes: `Type::name` in an `impl` block, else
+    /// `name`.
+    fn call_name(&self) -> String {
+        match &self.owner {
+            Some(owner) => format!("{owner}::{}", self.name),
+            None => self.name.clone(),
+        }
     }
+
+    /// Whether the body calls `other`: its call name and an opening bracket,
+    /// not as the tail of a longer name or a method of a value. Inside the
+    /// same `impl` block, `Self::name(` counts too.
+    fn calls(&self, other: &Function) -> bool {
+        let mut written = vec![format!("{}(", other.call_name())];
+        if other.owner.is_some() && other.owner == self.owner {
+            written.push(format!("Self::{}(", other.name));
+        }
+        // The first line is the signature, which names the function itself.
+        self.body
+            .lines()
+            .skip(1)
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .any(|line| {
+                written.iter().any(|call| {
+                    line.match_indices(call.as_str()).any(|(at, _)| {
+                        !line[..at]
+                            .chars()
+                            .next_back()
+                            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+                    })
+                })
+            })
+    }
+}
+
+/// For each function, whether it opens a window: it names a listed call, or
+/// calls a function that opens one. Repeated until a round adds none.
+fn opens_a_window(all: &[Function]) -> Vec<bool> {
+    let mut opens: Vec<bool> = all.iter().map(|f| f.names_any(OPENS_A_WINDOW)).collect();
+    loop {
+        let mut added = false;
+        for index in 0..all.len() {
+            if !opens[index]
+                && (0..all.len()).any(|other| opens[other] && all[index].calls(&all[other]))
+            {
+                opens[index] = true;
+                added = true;
+            }
+        }
+        if !added {
+            return opens;
+        }
+    }
+}
+
+/// The tests among `all` that open a window, each with whether it carries
+/// the attribute.
+fn window_tests(all: &[Function]) -> Vec<(&Function, bool)> {
+    let opens = opens_a_window(all);
+    all.iter()
+        .zip(opens)
+        .filter(|(f, opens)| f.is_test() && *opens)
+        .map(|(f, _)| (f, f.attributes.iter().any(|line| line == ONE_AT_A_TIME)))
+        .collect()
 }
 
 /// Every Rust source file under `dir`.
@@ -82,7 +139,6 @@ fn rust_files(dir: &Path) -> Vec<PathBuf> {
 /// `pub fn` and the like) and ends on the next line that is `<indent>}`.
 fn functions(file: &str, text: &str) -> Vec<Function> {
     let lines: Vec<&str> = text.lines().collect();
-    let first_test_line = lines.iter().position(|line| line.trim() == "#[cfg(test)]");
     let mut found = Vec::new();
     for (index, line) in lines.iter().enumerate() {
         let trimmed = line.trim_start();
@@ -125,16 +181,46 @@ fn functions(file: &str, text: &str) -> Vec<Function> {
             .filter(|l| l.starts_with("#["))
             .map(str::to_string)
             .collect();
+        // The `impl` block it stands in: the nearest line above with less
+        // indent, when that line opens one.
+        let owner = lines[..index]
+            .iter()
+            .rev()
+            .find(|l| !l.trim().is_empty() && l.len() - l.trim_start().len() < indent.len())
+            .map(|l| l.trim())
+            .filter(|l| l.starts_with("impl") && l.ends_with('{'))
+            .and_then(impl_type);
         found.push(Function {
             file: file.to_string(),
             line: index + 1,
             name,
+            owner,
             attributes,
             body: lines[index..index + length].join("\n"),
-            in_test_code: first_test_line.is_some_and(|first| index > first),
         });
     }
     found
+}
+
+/// The type an `impl` line is for: `impl Type {`, `impl Trait for Type {`,
+/// with or without type parameters.
+fn impl_type(line: &str) -> Option<String> {
+    let after = match line.split_once(" for ") {
+        Some((_, after)) => after,
+        None => {
+            let after = line.strip_prefix("impl")?;
+            match after.strip_prefix('<') {
+                Some(parameters) => parameters.split_once("> ")?.1,
+                None => after,
+            }
+        }
+    };
+    let name: String = after
+        .trim_start()
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect();
+    (!name.is_empty()).then_some(name)
 }
 
 /// Every function of the library's source.
@@ -158,20 +244,24 @@ fn library_functions() -> Vec<Function> {
 #[test]
 fn every_unit_test_that_opens_a_real_window_runs_one_at_a_time() {
     let all = library_functions();
-    let tests: Vec<&Function> = all.iter().filter(|f| f.is_test()).collect();
-    let opening: Vec<&&Function> = tests
-        .iter()
-        .filter(|f| f.names_any(OPENS_A_WINDOW) || f.calls_a_helper())
-        .collect();
-    // The reading can hit: the library has hundreds of tests, and some of
-    // them open a window.
-    assert!(tests.len() > 300, "only {} tests were read", tests.len());
-    assert!(!opening.is_empty(), "no test that opens a window was read");
+    let tests = all.iter().filter(|f| f.is_test()).count();
+    let opening = window_tests(&all);
+    // The reading can hit: the library has hundreds of tests, some of them
+    // open a window themselves, and some through a helper.
+    assert!(tests > 300, "only {tests} tests were read");
+    assert!(
+        opening.iter().any(|(f, _)| f.names_any(OPENS_A_WINDOW)),
+        "no test that opens a window itself was read"
+    );
+    assert!(
+        opening.iter().any(|(f, _)| !f.names_any(OPENS_A_WINDOW)),
+        "no test that opens a window through a helper was read"
+    );
 
     let missing: Vec<String> = opening
         .iter()
-        .filter(|f| !f.attributes.iter().any(|line| line == ONE_AT_A_TIME))
-        .map(|f| f.place())
+        .filter(|(_, marked)| !marked)
+        .map(|(f, _)| f.place())
         .collect();
     assert!(
         missing.is_empty(),
@@ -181,33 +271,139 @@ fn every_unit_test_that_opens_a_real_window_runs_one_at_a_time() {
 }
 
 #[test]
-fn every_helper_that_opens_a_window_is_listed() {
-    let unlisted: Vec<String> = library_functions()
-        .iter()
-        .filter(|f| f.in_test_code && !f.is_test() && f.names_any(OPENS_A_WINDOW))
-        .filter(|f| {
-            !HELPERS
-                .iter()
-                .any(|helper| helper.rsplit("::").next() == Some(f.name.as_str()))
-        })
-        .map(|f| f.place())
-        .collect();
-    assert!(
-        unlisted.is_empty(),
-        "these test helpers open a real window or dialog and are not in HELPERS, \
-         so the tests that call them are not held to {ONE_AT_A_TIME}:\n  {}",
-        unlisted.join("\n  ")
-    );
-}
-
-#[test]
 fn the_reading_finds_a_function_with_its_attributes_and_body() {
-    let text = "mod m {\n    /// Doc.\n    #[test]\n    #[serial_test::serial(real_windows)]\n    fn opens() {\n        open_test_dialog(1);\n    }\n\n    fn plain() {\n        let x = 1;\n    }\n}\n";
+    let text = "mod m {\n    /// Doc.\n    #[test]\n    #[serial_test::serial(real_windows)]\n    fn opens() {\n        open_test_dialog(1);\n    }\n\n    impl Drop for Thing {\n        fn drop(&mut self) {\n            let x = 1;\n        }\n    }\n}\n";
     let found = functions("m.rs", text);
     assert_eq!(found.len(), 2);
     assert!(found[0].is_test());
     assert!(found[0].attributes.iter().any(|line| line == ONE_AT_A_TIME));
-    assert!(found[0].calls_a_helper());
+    assert_eq!(found[0].call_name(), "opens");
     assert!(!found[1].is_test());
-    assert!(!found[1].calls_a_helper() && !found[1].names_any(OPENS_A_WINDOW));
+    assert_eq!(found[1].call_name(), "Thing::drop");
+    assert_eq!(impl_type("impl Thing {").as_deref(), Some("Thing"));
+    assert_eq!(
+        impl_type("impl<T: Copy> Thing<T> {").as_deref(),
+        Some("Thing")
+    );
+    assert_eq!(
+        impl_type("impl<T> From<T> for Thing<T> {").as_deref(),
+        Some("Thing")
+    );
+    assert!(!found[1].names_any(OPENS_A_WINDOW));
+}
+
+/// A source where each test reaches a window by another road, and two reach
+/// none.
+const ROADS: &str = "\
+fn open_many_dialogs() {
+    open_two_dialogs();
+}
+
+fn open_two_dialogs() {
+    open_test_dialog();
+    open_test_dialog();
+}
+
+fn open_test_dialog() {
+    unsafe { GetOpenFileNameW(&mut ofn) };
+}
+
+impl ChoiceWindow {
+    fn open() -> Self {
+        unsafe { CreateWindowExW(0) }
+    }
+
+    fn open_twice() -> Self {
+        Self::open();
+        Self::open()
+    }
+}
+
+impl OtherWindow {
+    fn open() -> Self {
+        unsafe { CreateWindowExW(0) }
+    }
+}
+
+impl Reader {
+    fn open() -> Self {
+        Reader
+    }
+}
+
+#[test]
+fn directly() {
+    unsafe { CreateWindowExW(0) };
+}
+
+#[test]
+fn through_a_helper() {
+    super::open_test_dialog();
+}
+
+#[test]
+fn through_a_helper_of_a_helper() {
+    open_two_dialogs();
+}
+
+#[test]
+fn through_a_helper_written_above_its_helper() {
+    open_many_dialogs();
+}
+
+#[test]
+fn through_a_type() {
+    ChoiceWindow::open();
+}
+
+#[test]
+fn through_self_in_the_type() {
+    ChoiceWindow::open_twice();
+}
+
+#[test]
+fn through_another_type_with_the_same_name() {
+    OtherWindow::open();
+}
+
+#[test]
+#[serial_test::serial(real_windows)]
+fn marked() {
+    open_two_dialogs();
+}
+
+#[test]
+fn opens_a_file_only() {
+    Reader::open();
+    File::open(path);
+    reopen_test_dialog();
+    // open_test_dialog();
+}
+
+#[test]
+fn opens_nothing() {
+    let x = 1;
+}
+";
+
+#[test]
+fn a_test_opens_a_window_by_any_road_of_function_calls() {
+    let all = functions("roads.rs", ROADS);
+    let found: Vec<(&str, bool)> = window_tests(&all)
+        .iter()
+        .map(|(f, marked)| (f.name.as_str(), *marked))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("directly", false),
+            ("through_a_helper", false),
+            ("through_a_helper_of_a_helper", false),
+            ("through_a_helper_written_above_its_helper", false),
+            ("through_a_type", false),
+            ("through_self_in_the_type", false),
+            ("through_another_type_with_the_same_name", false),
+            ("marked", true),
+        ]
+    );
 }
