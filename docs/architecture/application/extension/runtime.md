@@ -253,7 +253,7 @@ Sent by the worker to a recorder, one frame at a time, are two requests.
 whether it was text, as the `key` it was, and then the entry typed into the
 field in focus and into editable content, through `APPEND_ACTION` as any action, and answers
 `{ ok: true, heldReports }` once the worker has answered those appends. The worker sends
-it to every registered frame ahead of a step commit and ahead of a stop, and
+it to the frames [ECP-3](capture-principles.md#frame-trust-and-readiness) names ahead of a step commit and ahead of a stop, and
 waits for the answers up to a bound, so the step and the recording hold the
 entry; and to the other frames of a tab on `POINTER_PRESSED`, held to the
 sender test of `APPEND_ACTION` (the lazy reseed included), where the worker
