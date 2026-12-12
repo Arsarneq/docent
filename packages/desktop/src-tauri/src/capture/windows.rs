@@ -5071,7 +5071,7 @@ unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> BOOL 
 /// The units of the buffer a window title or an executable path is read
 /// into: what is read holds at most one unit less, the rest is cut (the
 /// session format's `context_switch` row states the cut).
-const TEXT_READ_UNITS: usize = 512;
+const TEXT_READ_UNITS: usize = 1024;
 
 /// The title of `hwnd`, cut to fit [`TEXT_READ_UNITS`]; empty when it has
 /// none.
