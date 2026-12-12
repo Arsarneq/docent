@@ -1,0 +1,100 @@
+/**
+ * isolation-guard.js — a unit test leaves its process as it found it, or
+ * fails (see docs/test/unit.md).
+ *
+ * The tests of one file share one process: its globals, its timers, its
+ * environment and its working directory. What one test leaves behind is what
+ * the next one starts on. Loaded by the runner preload beside this file, the
+ * guard notes those four before each test and compares after the test and all
+ * of its `afterEach` hooks have run. A difference fails that test with
+ * `TEST LEAK` and a line per item:
+ *
+ * - `global added`, `global changed`, `global removed` — a property of
+ *   `globalThis`, compared by identity;
+ * - `still running` — a timer, an interval or an immediate the test started
+ *   and did not clear;
+ * - `environment changed` — a name in `process.env` added, changed or removed;
+ * - `working directory changed`.
+ *
+ * A test that needs one of these changed puts it back itself, in its body or
+ * in an `afterEach`. What a file sets up once, at load or in a `before`
+ * hook, is part of what each of its tests finds, and is not compared.
+ */
+
+import { beforeEach } from 'node:test';
+
+/**
+ * Globals the runtime sets by itself, on first use, which no test put there.
+ * `fetch`'s first call installs its dispatcher under this symbol.
+ */
+const RUNTIME_OWNED = new Set(['Symbol(undici.globalDispatcher.1)']);
+
+/** The kinds of pending work a test can leave running. */
+const WATCHED_RESOURCES = new Set(['Timeout', 'Immediate']);
+
+function globalsNow() {
+  const found = new Map();
+  for (const key of Reflect.ownKeys(globalThis)) {
+    if (RUNTIME_OWNED.has(String(key))) continue;
+    const property = Object.getOwnPropertyDescriptor(globalThis, key);
+    found.set(key, 'value' in property ? property.value : property.get);
+  }
+  return found;
+}
+
+function resourcesNow() {
+  const counts = {};
+  for (const kind of process.getActiveResourcesInfo()) {
+    if (WATCHED_RESOURCES.has(kind)) counts[kind] = (counts[kind] ?? 0) + 1;
+  }
+  return counts;
+}
+
+function stateNow() {
+  return {
+    globals: globalsNow(),
+    resources: resourcesNow(),
+    env: { ...process.env },
+    cwd: process.cwd(),
+  };
+}
+
+/**
+ * What differs between two states, one line per item.
+ * @returns {string[]}
+ */
+function differences(before, after) {
+  const found = [];
+  for (const key of after.globals.keys()) {
+    if (!before.globals.has(key)) found.push(`global added: ${String(key)}`);
+    else if (!Object.is(before.globals.get(key), after.globals.get(key)))
+      found.push(`global changed: ${String(key)}`);
+  }
+  for (const key of before.globals.keys()) {
+    if (!after.globals.has(key)) found.push(`global removed: ${String(key)}`);
+  }
+  for (const [kind, count] of Object.entries(after.resources)) {
+    const more = count - (before.resources[kind] ?? 0);
+    if (more > 0) found.push(`still running: ${kind} (${more})`);
+  }
+  for (const name of new Set([...Object.keys(before.env), ...Object.keys(after.env)])) {
+    if (before.env[name] !== after.env[name]) found.push(`environment changed: ${name}`);
+  }
+  if (before.cwd !== after.cwd) found.push(`working directory changed: ${after.cwd}`);
+  return found;
+}
+
+// A hook registered here, ahead of the test file, runs before every test of
+// the file, nested ones too. The comparison is registered on the test itself,
+// so it runs after the file's own `afterEach` hooks and fails that test.
+beforeEach((t) => {
+  const before = stateNow();
+  t.after(() => {
+    const found = differences(before, stateNow());
+    if (found.length > 0) {
+      throw new Error(
+        `TEST LEAK: the test did not leave its process as it found it:\n  ${found.join('\n  ')}`,
+      );
+    }
+  });
+});
