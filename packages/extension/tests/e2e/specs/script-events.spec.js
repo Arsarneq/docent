@@ -8,8 +8,11 @@
  * sends one event from the page's script to the listeners the other specs'
  * programmatic twins leave out, while the recorder holds the state the event
  * would act on, and asserts the recording is what the person's own input alone
- * gives. Every case ends with a real click on a control, so a pass is never an
- * idle recorder: the click is written, in its place among the rest.
+ * gives. Every case but the two pinned ones ends with a real click on a control,
+ * so a pass is never an idle recorder: the click is written, in its place among
+ * the rest. Not pinned here: a script's keypress, window focus, pagehide and
+ * dragend (the last has no trust check; a script's dragend ending a drag the
+ * person started cannot be told from Playwright's own untrusted drop).
  *
  * What each case reads, and what the event would change if its listener took
  * it for the person's:
