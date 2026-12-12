@@ -139,10 +139,10 @@ export function buildDesktopVector(dump) {
   const locators = capturedLocators.map((l) => {
     if (!HARNESS_MEASURED.has(l.strategy)) return l;
     // Augment labeled_by / tree_path with a harness-measured stats pair derived
-    // from the committed snapshot (only when the strategy actually selects — the
-    // schema minimum for match_count is 1).
+    // from the committed snapshot. A strategy that selects nothing is a measured
+    // zero: match_index null with no match_count (the format's encoding).
     const matched = measureDesktopStrategyMatches(snapshot, l);
-    if (matched.length === 0) return l;
+    if (matched.length === 0) return { ...l, match_index: null };
     const idx = matched.indexOf(gt);
     return { ...l, match_count: matched.length, match_index: idx === -1 ? null : idx };
   });
