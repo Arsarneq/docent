@@ -61,9 +61,9 @@ Every wait for capture readiness goes through these helpers, after **every** nav
 
 ### Isolation guard
 
-Every spec takes `test` from `helpers/guarded-test.js`, the runner's own `test` with the guard of `packages/shared/tests/support/playwright-isolation.js`. The guard is set up before a test's other fixtures and torn down after them. A fixture that lives as long as the worker is the exception: it starts inside the first test that needs it and stays, so a suite names such fixtures to the guard (`startedOncePerWorker`), which waits for them before it notes anything. This suite has none. A test fails with `TEST LEAK`, naming what it left, when it ends with any of these:
+Every spec takes `test` from `helpers/guarded-test.js`, directly or through the shared fixture built on it, the runner's own `test` with the guard of `packages/shared/tests/support/playwright-isolation.js`. The guard is set up before a test's other fixtures and torn down after them. A fixture that lives as long as the worker is the exception: it starts inside the first test that needs it and stays, so a suite names such fixtures to the guard (`startedOncePerWorker`), which waits for them before it notes anything. This suite has none. A test fails with `TEST LEAK`, naming what it left, when it ends with any of these:
 
-- a process it started, or one of its fixtures started, still running below the worker after a three-second wait. The guard stops it. On Windows this comparison is not made.
+- a process it started, or one of its fixtures started, still running below the worker after a three-second wait. The guard stops it. On Windows this comparison is not made. The two cases of `isolation-guard.spec.js` on a process left running are skipped there.
 - a listening server opened in the worker process and not closed.
 - an entry in its temp folder. Each test gets an empty temp folder of its own, named by `TMPDIR`, `TMP` and `TEMP` while it runs, so other runs on the machine stay out of the comparison. The folder is removed when the test ends.
 

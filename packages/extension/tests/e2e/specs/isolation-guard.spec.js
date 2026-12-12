@@ -45,6 +45,7 @@ test.describe('the isolation guard', () => {
   });
 
   test('a test that leaves a process running fails, and the process is stopped', () => {
+    test.skip(process.platform === 'win32', 'the guard compares no processes on Windows');
     const { status, output } = run('leaves-a-process.fixture.js', tmp);
     expect(status).toBe(1);
     expect(output).toContain('TEST LEAK');
@@ -80,6 +81,7 @@ test.describe('the isolation guard', () => {
   });
 
   test('what the worker starts once, not named to the guard, fails the test that needed it first', () => {
+    test.skip(process.platform === 'win32', 'the guard compares no processes on Windows');
     const { status, output } = run('worker-fixture-unnamed.fixture.js', tmp);
     expect(status).toBe(1);
     expect(output).toMatch(/TEST LEAK[\s\S]*process left running: \d+ /);
