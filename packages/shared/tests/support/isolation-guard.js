@@ -30,10 +30,12 @@
 import { beforeEach } from 'node:test';
 
 /**
- * Globals the runtime sets by itself, on first use, which no test put there.
- * `fetch`'s first call installs its dispatcher under this symbol.
+ * Whether the runtime set this global by itself, on first use, so no test put
+ * it there: the dispatcher `fetch` installs under a symbol whose number
+ * differs between Node versions.
  */
-const RUNTIME_OWNED = new Set(['Symbol(undici.globalDispatcher.1)']);
+const runtimeOwned = (key) =>
+  typeof key === 'symbol' && (key.description ?? '').startsWith('undici.globalDispatcher.');
 
 /** The kinds of pending work a test can leave running. */
 const WATCHED_RESOURCES = new Set(['Timeout', 'Immediate']);
@@ -41,7 +43,7 @@ const WATCHED_RESOURCES = new Set(['Timeout', 'Immediate']);
 function globalsNow() {
   const found = new Map();
   for (const key of Reflect.ownKeys(globalThis)) {
-    if (RUNTIME_OWNED.has(String(key))) continue;
+    if (runtimeOwned(key)) continue;
     const property = Object.getOwnPropertyDescriptor(globalThis, key);
     found.set(key, 'value' in property ? property.value : property.get);
   }

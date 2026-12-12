@@ -32,7 +32,7 @@ function runFixture(lines) {
   try {
     const run = spawnSync(
       process.execPath,
-      ['--test', '--import', pathToFileURL(PRELOAD).href, fixture],
+      ['--test', '--test-reporter=tap', '--import', pathToFileURL(PRELOAD).href, fixture],
       { cwd: ROOT, encoding: 'utf8', env },
     );
     return { status: run.status, output: run.stdout + run.stderr };
@@ -93,6 +93,15 @@ describe('the test isolation guard', () => {
     ]);
     assert.notEqual(run.status, 0, run.output);
     assert.match(run.output, /global added: setUpEachTime/);
+  });
+
+  it('does not count what the runtime installs by itself on a first fetch', () => {
+    const run = runFixture([
+      "test('fetches for the first time', async () => {",
+      "  await fetch('http://127.0.0.1:1/').catch(() => {});",
+      '});',
+    ]);
+    assert.equal(run.status, 0, run.output);
   });
 
   it('fails the test that leaves the environment changed', () => {
