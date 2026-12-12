@@ -529,13 +529,13 @@ fn keys_held_down() -> Vec<&'static str> {
 ///
 /// The tests run one at a time in one process and share one desktop, so what
 /// one leaves behind is what the next starts on: a window over the next
-/// test's window (docent#1012), a key still held, a call still waiting
-/// (docent#1010). When the test ends without a failure of its own, the guard
+/// test's window (docent#1012) or a key still held. When the test ends without a failure of its own, the guard
 /// fails it, with `TEST LEAK`, if
 ///
 /// - a window of this process that was not there before is still shown,
 /// - after three seconds, any other window that was not there before is
-///   still shown, or a window that was shown before is not, or
+///   still shown, or a window that was shown before still exists and is
+///   not shown, or
 /// - a modifier key or a mouse button is still held down.
 ///
 /// The three seconds are also what keeps the next test from starting on a
@@ -611,10 +611,10 @@ impl DesktopGuard {
     }
 
     /// The windows shown now that were not shown before, as those of this
-    /// process and those of others, and the windows shown before that are
-    /// not shown now.
+    /// process and those of others, and the windows shown before that still
+    /// exist and are not shown now.
     fn difference(&self) -> (Vec<HWND>, Vec<HWND>, Vec<HWND>) {
-        use docent_desktop_lib::capture::win32_bindings::GetWindowThreadProcessId;
+        use docent_desktop_lib::capture::win32_bindings::{GetWindowThreadProcessId, IsWindow};
         let now = windows_on_the_desktop();
         let (own, others) = now
             .difference(&self.before)
@@ -628,6 +628,9 @@ impl DesktopGuard {
             .before
             .difference(&now)
             .map(|&hwnd| HWND(hwnd as *mut _))
+            // A window that no longer exists is not counted: tooltips and
+            // notices of other programs come and go by themselves.
+            .filter(|&hwnd| unsafe { IsWindow(Some(hwnd)).as_bool() })
             .collect();
         (own, others, gone)
     }
@@ -646,6 +649,7 @@ impl DesktopGuard {
             {
                 return;
             }
+            eprintln!("[desktop guard] pressing Escape to close what the system opened");
             let _ = enigo.key(enigo::Key::Escape, Direction::Click);
             thread::sleep(Duration::from_millis(500));
         }
@@ -712,6 +716,13 @@ impl Drop for DesktopGuard {
             leaks.push(format!("no longer shown: {}", describe_window(hwnd)));
         }
 
+        if !leaks.is_empty() && thread::panicking() {
+            // The test has failed already; what it left is still said.
+            eprintln!(
+                "[desktop guard] the failed test also left:\n  {}",
+                leaks.join("\n  ")
+            );
+        }
         if !leaks.is_empty() && !thread::panicking() {
             let front =
                 unsafe { docent_desktop_lib::capture::win32_bindings::GetForegroundWindow() };
@@ -1467,8 +1478,8 @@ mod user_actions {
     #[test]
     #[serial]
     fn regression_noissue_a_drag_from_outside_the_scope_writes_its_drop_alone() {
-        let _desktop = DesktopGuard::new();
         use docent_desktop_lib::capture::win32_bindings::FindWindowW;
+        let _desktop = DesktopGuard::new();
 
         /// Ends the other process however the test ends, so its window,
         /// which stays on top, is not left over the tests that follow.
@@ -3637,8 +3648,8 @@ mod completeness {
     #[test]
     #[serial]
     fn selection_from_a_different_root_than_the_input_is_not_captured() {
-        let _desktop = DesktopGuard::new();
         use docent_desktop_lib::capture::win32_bindings::WS_EX_NOACTIVATE;
+        let _desktop = DesktopGuard::new();
 
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
@@ -4606,8 +4617,8 @@ mod os_chrome {
     #[test]
     #[serial]
     fn coordinate_fallback_for_plain_window() {
-        let _desktop = DesktopGuard::new();
         use docent_desktop_lib::capture::CaptureMode;
+        let _desktop = DesktopGuard::new();
 
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
@@ -4750,11 +4761,12 @@ mod taskbar_chrome {
         (hwnd, cx, cy)
     }
 
-    /// Manual test 11: Click the taskbar to switch apps.
-    /// Computes taskbar position from the difference between screen size and work area.
+    /// Manual test 11: a click on the taskbar is captured. The click lands on
+    /// an empty part of the taskbar, so it switches to no other program; a
+    /// switch through a taskbar button is not exercised here.
     #[test]
     #[serial]
-    fn taskbar_click_produces_context_switch() {
+    fn taskbar_click_is_captured() {
         let _desktop = DesktopGuard::new();
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
@@ -4813,11 +4825,14 @@ mod taskbar_chrome {
         _desktop.close_what_the_system_opened(&mut enigo);
         let events: Vec<_> = rx.try_iter().collect();
 
-        // Should have at least a click event on the taskbar.
+        // Two clicks were made while the capture ran: the one on the
+        // taskbar and the one back in the window. Both are written, so the
+        // click back cannot stand in for a taskbar click that was lost.
         let click_events = clicks(&events);
         assert!(
-            !click_events.is_empty(),
-            "Expected click on taskbar, got 0 clicks (total events: {})",
+            click_events.len() >= 2,
+            "Expected the taskbar click and the click back in the window, got {} click(s) (total events: {})",
+            click_events.len(),
             events.len()
         );
     }
