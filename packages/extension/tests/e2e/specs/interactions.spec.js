@@ -562,6 +562,134 @@ test.describe('Contenteditable', () => {
   });
 });
 
+// The editing that ECP-12 lists as written with a caveat, or not written:
+// each case holds its entry, so a change to what the recorder does turns it
+// red until the list says what it now does.
+test.describe('Contenteditable and shadow-root entries ECP-12 lists', () => {
+  test('editing a contenteditable host holding more than 500 characters writes its first 500, with no mark of the cut', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await setTestContent(
+      testPage,
+      /* html */ `<!DOCTYPE html>
+      <html><body>
+        <div id="editable" contenteditable="true" style="word-break:break-all;">${'a'.repeat(600)}</div>
+        <button id="blur-target">Blur</button>
+      </body></html>`,
+    );
+    await testPage.waitForTimeout(200);
+    await testPage.click('#editable');
+    await testPage.keyboard.press('Control+End');
+    await clearPendingActions(serviceWorker);
+    await testPage.keyboard.type('b');
+    await testPage.click('#blur-target');
+    await waitForActionsToSettle(serviceWorker, testPage);
+
+    const typeActions = (await getPendingActions(serviceWorker)).filter((a) => a.type === 'type');
+    expect(typeActions.length).toBe(1);
+    expect(typeActions[0].value).toBe('a'.repeat(500));
+  });
+
+  for (const attribute of ['plaintext-only', 'TRUE']) {
+    test(`editing a contenteditable="${attribute}" host writes no type`, async ({
+      testPage,
+      serviceWorker,
+    }) => {
+      await setTestContent(
+        testPage,
+        /* html */ `<!DOCTYPE html>
+        <html><body>
+          <div id="editable" contenteditable="${attribute}" style="min-height:2rem;"></div>
+          <button id="blur-target">Blur</button>
+        </body></html>`,
+      );
+      await testPage.waitForTimeout(200);
+      await testPage.click('#editable');
+      await clearPendingActions(serviceWorker);
+      await testPage.keyboard.type('hello');
+      await testPage.click('#blur-target');
+      await waitForActionsToSettle(serviceWorker, testPage);
+
+      // The host takes the text: the editing happened, and wrote no type.
+      expect(await testPage.textContent('#editable')).toBe('hello');
+      const actions = await getPendingActions(serviceWorker);
+      expect(actions.filter((a) => a.type === 'type')).toEqual([]);
+    });
+  }
+
+  const SHADOW_HTML = (inner) => /* html */ `<!DOCTYPE html>
+  <html><body>
+    <div id="host"></div>
+    <button id="blur-target">Blur</button>
+    <script>
+      document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = ${JSON.stringify(inner)};
+    </script>
+  </body></html>`;
+
+  test('editing a contenteditable host inside a shadow root writes no type', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await setTestContent(
+      testPage,
+      SHADOW_HTML('<div id="editable" contenteditable="true" style="min-height:2rem;"></div>'),
+    );
+    await testPage.waitForTimeout(200);
+    const editable = testPage.locator('#host').locator('#editable');
+    await editable.click();
+    await clearPendingActions(serviceWorker);
+    await testPage.keyboard.type('hello');
+    await testPage.click('#blur-target');
+    await waitForActionsToSettle(serviceWorker, testPage);
+
+    expect(await editable.textContent()).toBe('hello');
+    const actions = await getPendingActions(serviceWorker);
+    expect(actions.filter((a) => a.type === 'type')).toEqual([]);
+  });
+
+  test('a value committed in an input inside a shadow root writes no type', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await setTestContent(testPage, SHADOW_HTML('<input id="field" type="text">'));
+    await testPage.waitForTimeout(200);
+    const field = testPage.locator('#host').locator('#field');
+    await field.click();
+    await clearPendingActions(serviceWorker);
+    await testPage.keyboard.type('hello');
+    await testPage.click('#blur-target');
+    await waitForActionsToSettle(serviceWorker, testPage);
+
+    expect(await field.inputValue()).toBe('hello');
+    const actions = await getPendingActions(serviceWorker);
+    expect(actions.filter((a) => a.type === 'type')).toEqual([]);
+  });
+
+  test('a value committed in a select inside a shadow root writes no select', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await setTestContent(
+      testPage,
+      SHADOW_HTML(
+        '<select id="choice"><option value="a">A</option><option value="b">B</option></select>',
+      ),
+    );
+    await testPage.waitForTimeout(200);
+    const choice = testPage.locator('#host').locator('#choice');
+    await choice.focus();
+    await clearPendingActions(serviceWorker);
+    await testPage.keyboard.press('ArrowDown');
+    await testPage.click('#blur-target');
+    await waitForActionsToSettle(serviceWorker, testPage);
+
+    expect(await choice.inputValue()).toBe('b');
+    const actions = await getPendingActions(serviceWorker);
+    expect(actions.filter((a) => a.type === 'select')).toEqual([]);
+  });
+});
+
 // Regression: #654 — a checkbox or radio click was recorded twice: the click,
 // then a `type` whose value was the control's `value` attribute ("on"), not
 // its checked state. The toggle is recorded by what the person did: the click,
