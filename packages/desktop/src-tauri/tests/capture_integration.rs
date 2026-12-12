@@ -542,9 +542,14 @@ fn keys_held_down() -> Vec<&'static str> {
 /// desktop that is still on its way back: the guard returns when the
 /// windows are as they were.
 ///
-/// Either way, failed or not, it first puts back what it can, so the next
-/// test does not pay: it moves the mouse pointer back to where it was,
-/// releases the held keys and destroys the windows the window thread owns.
+/// It also makes the test's own start: the desktop itself is put in front
+/// before the windows are counted, so no test starts under a system surface
+/// an earlier one left in front.
+///
+/// At the end, failed or not, it first puts back what it can, so the next
+/// test does not pay: it moves the mouse pointer back to where it was, puts
+/// the desktop in front again, releases the held keys and destroys the
+/// windows the window thread owns.
 struct DesktopGuard {
     before: std::collections::BTreeSet<isize>,
     /// Where the mouse pointer was.
