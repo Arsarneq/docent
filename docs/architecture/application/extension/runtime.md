@@ -311,7 +311,7 @@ The panel reads `ok` on every answer before it uses the answer's fields. When th
 
 A stop that an action sends first, as creating a recording does, stands when the action then fails.
 
-A successful response to a message in the worker's data-event set (`STEP_COMMIT`, `RECORDING_STOP`, `PROJECT_CREATE`, `PROJECT_DELETE`, `RECORDING_CREATE`, `RECORDING_DELETE`) also fires a background Auto-Sync trigger. A `RECORDING_STOP` fires it whether refused or not: a refused stop comes only while capture runs, when the scheduler drops the trigger. The set stands in for the six events [SP-21](../../../api/sync-protocol.md#automatic-sync-auto-sync) enumerates. `RECORDING_STOP` is sent more widely than the clause's recording close; SP-21 records that departure.
+A successful response to a message in the worker's data-event set (`STEP_COMMIT`, `PROJECT_CREATE`, `PROJECT_DELETE`, `RECORDING_CREATE`, `RECORDING_DELETE`) also fires a background Auto-Sync trigger. The sixth event [SP-21](../../../api/sync-protocol.md#automatic-sync-auto-sync) enumerates, the recording close, comes from the panels' ports: a panel whose reported view leaves the recording it showed, for another view or another recording, fires the trigger. A panel that reports the same recording again on a new port has not left it, and a `RECORDING_STOP` requests no cycle. A panel that closes reports no view and requests no cycle, as SP-21 states.
 
 ### Response contract
 

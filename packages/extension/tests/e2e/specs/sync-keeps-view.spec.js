@@ -750,9 +750,9 @@ test.describe('regression_879: what the panel shows when a background sync ends'
     expect(await storedNarrations(serviceWorker, 'Synced', 'Flow')).toEqual(['Before the sync']);
     expect(await capturing(serviceWorker)).toBe(true);
 
-    // Pausing starts a cycle while the view still shows it, so it stays
-    // locked. Leaving it starts the next cycle, once the scheduler's cooldown
-    // is out (syncAgain says why), and that one removes the project.
+    // Pausing stops capture and requests no cycle. Leaving the view starts
+    // the next cycle, once the halted cycle's cooldown is out (syncAgain says
+    // why), and that one removes the project.
     await panelPage.click('#btn-toggle-recording');
     await expect(panelPage.locator('#recording-badge')).toHaveText('Paused');
     await panelPage.waitForTimeout(DISPATCH_COOLDOWN_MS);
@@ -850,10 +850,14 @@ test.describe('regression_879: what the panel shows when a background sync ends'
       });
     });
     const before = dialogs.length;
-    // Pausing stops capture, and its stop is a data event: the worker runs a
-    // cycle while "Flow" is open.
+    // Pausing stops capture; the ~60 s backstop, fired now, runs a cycle while
+    // "Flow" is open.
     await panelPage.click('#btn-toggle-recording');
     await expect(panelPage.locator('#recording-badge')).toHaveText('Paused');
+    await new Promise((r) => setTimeout(r, DISPATCH_COOLDOWN_MS));
+    await serviceWorker.evaluate(() =>
+      chrome.alarms.create('docent-auto-sync-backstop', { when: Date.now() }),
+    );
     await expect
       .poll(() => panelPage.evaluate(() => window.__cycleEnded), { timeout: 15000 })
       .toBe(true);
