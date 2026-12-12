@@ -149,11 +149,6 @@ fn close_own_window(hwnd: HWND) {
     use docent_desktop_lib::capture::win32_bindings::{
         SendMessageTimeoutW, LPARAM, SMTO_ABORTIFHUNG, WM_CLOSE, WPARAM,
     };
-    // RED ON PURPOSE for one run: the close is switched off, to see the test
-    // of it fail.
-    if true {
-        return;
-    }
     unsafe {
         let _ = SendMessageTimeoutW(
             hwnd,
