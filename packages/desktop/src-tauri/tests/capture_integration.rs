@@ -638,12 +638,19 @@ impl Drop for DesktopGuard {
         // the system's own surfaces leaves it in front (the taskbar then
         // stays above every window and shows its pop-ups), and the next test
         // would start under it. Where no window was in front, or that window
-        // is gone, the desktop itself is put in front, as a click on it does.
+        // is gone or hidden (a closed system pop-up stays in front, hidden),
+        // the desktop itself is put in front, as a click on it does.
         windows_core::link!("user32.dll" "system" fn GetShellWindow() -> HWND);
         unsafe {
-            use docent_desktop_lib::capture::win32_bindings::{GetForegroundWindow, IsWindow};
+            use docent_desktop_lib::capture::win32_bindings::{
+                GetForegroundWindow, IsWindow, IsWindowVisible,
+            };
             let was = HWND(self.front as *mut _);
-            let target = if self.front != 0 && IsWindow(Some(was)).as_bool() {
+            let target = if self.front != 0
+                && IsWindow(Some(was)).as_bool()
+                && IsWindowVisible(was).as_bool()
+                && is_cloaked(was) != Some(true)
+            {
                 was
             } else {
                 GetShellWindow()
