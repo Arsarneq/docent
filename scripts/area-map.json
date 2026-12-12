@@ -903,7 +903,17 @@
     },
     {
       "path": "packages/shared/tests/support/git-env-preload.js",
-      "reason": "The runner-level preload a `node --test` line takes through `--import` — it drops git's environment before a test file loads, calling the child-environment home beside it. Which runner lines carry it, and its contract, are what the unit-suite document states about the runner and the locks that hold it.",
+      "reason": "The runner-level preload a `node --test` line takes through `--import` — it drops git's environment before a test file loads, calling the child-environment home beside it, and loads the test isolation guard beside it. Which runner lines carry it, and its contract, are what the unit-suite document states about the runner and the locks that hold it.",
+      "governed-by": ["docs/test/unit.md"]
+    },
+    {
+      "path": "packages/shared/tests/support/isolation-guard.js",
+      "reason": "The guard the runner-level preload loads beside the git-environment drop: it fails a test that leaves a global, a running timer, the environment or the working directory changed for the next test of its file. Its contract is what the unit-suite document states about the runner.",
+      "governed-by": ["docs/test/unit.md"]
+    },
+    {
+      "path": "packages/shared/tests/unit/test-isolation-guard.test.js",
+      "reason": "Holds the test isolation guard: fixtures run under the runner preload fail for each kind of state left behind and pass when it is put back. Its contract is what the unit-suite document states about the runner.",
       "governed-by": ["docs/test/unit.md"]
     },
     {
@@ -971,6 +981,11 @@
       "path": "packages/desktop/src-tauri/tests/passive_observer_test.rs",
       "reason": "The guard that the desktop observes a program from outside: it reads the application's own source and fails on a call into another process, a hook that runs in one, or a call that sends input or changes a window. The cross-platform capture doctrine states the rule and its row names this binary (CP-20), and the suite orientation lists it.",
       "governed-by": ["docs/architecture/system/capture-principles.md", "docs/test/desktop-rust.md"]
+    },
+    {
+      "path": "packages/desktop/src-tauri/tests/real_window_tests_test.rs",
+      "reason": "The guard that a unit test opening a real window or dialog runs one at a time: it reads the crate's source and fails where such a test lacks the serial mark. It states no capture rule; the suite orientation lists the binary.",
+      "governed-by": ["docs/test/desktop-rust.md"]
     },
     {
       "path": "packages/desktop/src-tauri/tests/focus_not_written_test.rs",
