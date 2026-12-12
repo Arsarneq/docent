@@ -1175,26 +1175,17 @@ let autoSyncNotify = null;
 // Tracks whether the trigger is currently started, so start/stop are idempotent.
 let autoSyncActive = false;
 
-// Local data events that should fire an Auto-Sync trigger: a step
-// commit, a recording close, and project/recording create or delete (sync
-// SP-21). RECORDING_STOP stands in for the recording close and is sent more
-// widely than the clause's leaving-the-recording-view moment — the departure
-// SP-21 records. Fired centrally from the message dispatcher on a successful
-// response, and on every RECORDING_STOP.
+// Local data events that fire an Auto-Sync trigger on a successful response: a
+// step commit and project/recording create or delete (sync SP-21). The sixth,
+// the recording close, is a panel's view leaving its recording, which the
+// panels' ports report (`watchPanelViews`).
 const AUTO_SYNC_DATA_EVENTS = new Set([
   'STEP_COMMIT',
-  'RECORDING_STOP',
   'PROJECT_CREATE',
   'PROJECT_DELETE',
   'RECORDING_CREATE',
   'RECORDING_DELETE',
 ]);
-
-// The data events that fire the trigger whatever they are answered: a
-// RECORDING_STOP requests a cycle wherever the panel sends it, refused or not.
-// A refused stop changed nothing, and capture is running then, so the
-// scheduler drops the trigger.
-const AUTO_SYNC_ON_EVERY_RESPONSE = new Set(['RECORDING_STOP']);
 
 function fireAutoSyncTrigger() {
   // No-op when Auto-Sync is off (notify is null); the scheduler also drops the
@@ -1277,7 +1268,7 @@ async function reconcileAutoSync() {
 // The recordings the open panels' views show, with the ones they lock (sync
 // protocol SP-7). Each panel reports its view on a port and the view goes
 // when the panel closes (extension runtime, the panel-worker surface).
-const panelViews = chromeAdapter.watchPanelViews();
+const panelViews = chromeAdapter.watchPanelViews({ onRecordingLeft: fireAutoSyncTrigger });
 
 // The reconcile step's hold on the panel messages (sync protocol SP-6). A
 // panel message is handled in turns of the worker's model that await storage;
@@ -1636,8 +1627,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       // worker accepted it — and on every RECORDING_STOP, accepted or not.
       // The scheduler coalesces bursts and drops triggers while capture is
       // active; this is a no-op when Auto-Sync is off.
-      const requests = response?.ok || AUTO_SYNC_ON_EVERY_RESPONSE.has(message.type);
-      if (requests && AUTO_SYNC_DATA_EVENTS.has(message.type)) {
+      if (response?.ok && AUTO_SYNC_DATA_EVENTS.has(message.type)) {
         fireAutoSyncTrigger();
       }
       sendResponse(response);

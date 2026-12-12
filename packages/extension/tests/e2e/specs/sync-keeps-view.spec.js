@@ -850,10 +850,14 @@ test.describe('regression_879: what the panel shows when a background sync ends'
       });
     });
     const before = dialogs.length;
-    // Pausing stops capture, and its stop is a data event: the worker runs a
-    // cycle while "Flow" is open.
+    // Pausing stops capture; the ~60 s backstop, fired now, runs a cycle while
+    // "Flow" is open.
     await panelPage.click('#btn-toggle-recording');
     await expect(panelPage.locator('#recording-badge')).toHaveText('Paused');
+    await new Promise((r) => setTimeout(r, DISPATCH_COOLDOWN_MS));
+    await serviceWorker.evaluate(() =>
+      chrome.alarms.create('docent-auto-sync-backstop', { when: Date.now() }),
+    );
     await expect
       .poll(() => panelPage.evaluate(() => window.__cycleEnded), { timeout: 15000 })
       .toBe(true);

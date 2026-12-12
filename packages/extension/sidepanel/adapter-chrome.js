@@ -382,14 +382,21 @@ const chromeAdapter = {
    *   not reported is one more listed panel than there are reported ports to
    *   match it, and the step waits for it.
    *
+   * `onRecordingLeft` is called when a panel's view leaves the recording it
+   * showed: the panel reports another view, or another recording (the recording
+   * close sync protocol SP-21 counts). A panel known by its id that reports the
+   * same recording again on a new port has not left it.
+   *
+   * @param {{ onRecordingLeft?: () => void }} [hooks]
    * @returns {{
    *   shown: () => Set<string>,
    *   opened: (panelId: string | undefined, recordingId: string) => void,
    *   allReported: () => Promise<void>,
    * }}
    */
-  watchPanelViews() {
+  watchPanelViews({ onRecordingLeft = () => {} } = {}) {
     const views = new Map(); // port → { panelId, recordingId }, once reported
+    const lastShown = new Map(); // panel id (or port) → the recording it last showed
     const justOpened = new Map(); // panel id → recording id
     let changed = () => {};
     const change = () => changed();
@@ -401,7 +408,11 @@ const chromeAdapter = {
         const recordingId = typeof message.recording_id === 'string' ? message.recording_id : null;
         views.set(port, { panelId, recordingId });
         justOpened.delete(panelId);
+        const panel = panelId ?? port;
+        const left = lastShown.get(panel) ?? null;
+        lastShown.set(panel, recordingId);
         change();
+        if (left !== null && left !== recordingId) onRecordingLeft();
       });
       port.onDisconnect.addListener(() => {
         const view = views.get(port);
