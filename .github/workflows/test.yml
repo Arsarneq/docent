@@ -720,7 +720,7 @@ jobs:
       ((github.event_name == 'release' || github.event_name == 'workflow_dispatch') &&
         (inputs.platform == '' || inputs.platform == 'extension'))
     # Not a measurement: the job's bound stands above the sum of its step
-    # bounds (10 + 4 + 40), which lint:workflow-bounds holds.
+    # bounds, which lint:workflow-bounds holds.
     timeout-minutes: 60
     runs-on: ubuntu-latest
     steps:
@@ -803,8 +803,10 @@ jobs:
       # mid-suite is indistinguishable from a suite that is merely slow. Sized
       # against this step's own observed maximum, whose run-to-run spread the
       # margin has to leave room above: on main the step took 20.0 to 23.8
-      # minutes over four push runs (2026-12-12), a pull request's run took
-      # 24.5, and one whose tests all passed ran past a 25-minute bound.
+      # minutes over four push runs (2026-12-12), and a pull request's run
+      # whose 668 tests all passed was cut off at 25.2, so the observed maximum
+      # is above 25.2. Splitting the suite into shards is the planned way to
+      # bring this bound back down.
       - name: Run Playwright tests
         working-directory: packages/extension/tests/e2e
         timeout-minutes: 40
