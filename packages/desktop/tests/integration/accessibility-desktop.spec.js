@@ -46,7 +46,15 @@ const THEMES = ['light', 'dark'];
 
 async function openThemedPanel(page, theme) {
   await openPanel(page, server);
-  await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme);
+  await page.evaluate(async (t) => {
+    document.documentElement.setAttribute('data-theme', t);
+    // A theme change fades colors through the stylesheet's transitions; axe
+    // reads the colors on screen, so the scan waits for those to settle and
+    // judges the theme, not a blend of the old and new ones.
+    window.getComputedStyle(document.documentElement).color;
+    const fades = document.getAnimations().filter((a) => a instanceof window.CSSTransition);
+    await Promise.all(fades.map((a) => a.finished));
+  }, theme);
 }
 
 async function configureEndpoint(page) {
