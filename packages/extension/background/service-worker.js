@@ -1622,10 +1622,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       () => STATE_NOT_READ,
     )
     .then((response) => {
-      // Fire an Auto-Sync trigger on a local data event: a step commit, a
-      // recording close, or a project/recording create/delete, when the
-      // worker accepted it — and on every RECORDING_STOP, accepted or not.
-      // The scheduler coalesces bursts and drops triggers while capture is
+      // Fire an Auto-Sync trigger on a local data event the worker accepted:
+      // a step commit or a project/recording create/delete (the recording
+      // close comes from the panels' ports, watchPanelViews). The scheduler coalesces bursts and drops triggers while capture is
       // active; this is a no-op when Auto-Sync is off.
       if (response?.ok && AUTO_SYNC_DATA_EVENTS.has(message.type)) {
         fireAutoSyncTrigger();

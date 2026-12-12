@@ -411,6 +411,39 @@ describe('extension background Auto-Sync host (service worker)', () => {
     }
   });
 
+  it('regression_noissue_a_panel_that_leaves_for_another_recording_requests_a_cycle', async () => {
+    storageData[SYNC_URL_KEY] = 'https://sync.test';
+    await setAutoSync(true);
+    const panel = connectPanel('another-panel');
+    try {
+      panel.show('first-recording');
+      for (let i = 0; i < 20; i++) await tick();
+      assert.equal(fetchedManifestFrom('https://sync.test'), false);
+      panel.show('second-recording');
+      await waitFor(() => fetchedManifestFrom('https://sync.test'));
+    } finally {
+      panel.close();
+      await setAutoSync(false);
+    }
+  });
+
+  it('regression_noissue_a_leave_a_panel_reports_on_a_new_port_requests_a_cycle', async () => {
+    storageData[SYNC_URL_KEY] = 'https://sync.test';
+    await setAutoSync(true);
+    const first = connectPanel('reconnected-panel');
+    const again = connectPanel('reconnected-panel');
+    try {
+      first.show('shown-recording');
+      // The port dropped; the panel's next report, on a new port, leaves.
+      first.close();
+      again.show(null);
+      await waitFor(() => fetchedManifestFrom('https://sync.test'));
+    } finally {
+      again.close();
+      await setAutoSync(false);
+    }
+  });
+
   it('regression_noissue_a_panel_that_reports_the_same_recording_again_requests_no_cycle', async () => {
     storageData[SYNC_URL_KEY] = 'https://sync.test';
     await setAutoSync(true);

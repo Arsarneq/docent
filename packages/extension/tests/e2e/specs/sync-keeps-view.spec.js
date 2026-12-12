@@ -750,9 +750,9 @@ test.describe('regression_879: what the panel shows when a background sync ends'
     expect(await storedNarrations(serviceWorker, 'Synced', 'Flow')).toEqual(['Before the sync']);
     expect(await capturing(serviceWorker)).toBe(true);
 
-    // Pausing starts a cycle while the view still shows it, so it stays
-    // locked. Leaving it starts the next cycle, once the scheduler's cooldown
-    // is out (syncAgain says why), and that one removes the project.
+    // Pausing stops capture and requests no cycle. Leaving the view starts
+    // the next cycle, once the halted cycle's cooldown is out (syncAgain says
+    // why), and that one removes the project.
     await panelPage.click('#btn-toggle-recording');
     await expect(panelPage.locator('#recording-badge')).toHaveText('Paused');
     await panelPage.waitForTimeout(DISPATCH_COOLDOWN_MS);
