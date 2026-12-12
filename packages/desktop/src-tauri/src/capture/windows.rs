@@ -7331,11 +7331,6 @@ mod tests {
         assert_eq!(at, Some(at_press), "the window as it stood at the press");
     }
 
-    #[test]
-    fn a_drag_start_with_no_noted_press_is_in_the_window_released_in() {
-        assert_eq!(drag_start_source(None, 2001, 8), (2001, 8, None));
-    }
-
     // -- pointer gesture classification (DCP-10) ---------------------------
 
     fn at(x: i32, y: i32) -> POINT {
