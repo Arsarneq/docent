@@ -477,6 +477,22 @@
       "governed-by": ["area:panel-ui", "docs/technical/session-format.md", "docs/test/unit.md"]
     },
     {
+      "path": "packages/extension/sidepanel/index.shell.html",
+      "reason": "The extension shell page — the accessibility requirements document states the ARIA facts of this shell's own markup, so an edit here owes that document a line beside the sidepanel area's doctrine.",
+      "governed-by": [
+        "area:extension/sidepanel",
+        "docs/requirements/non-functional/accessibility.md"
+      ]
+    },
+    {
+      "path": "packages/desktop/src/index.shell.html",
+      "reason": "The desktop shell page — the accessibility requirements document states the ARIA facts of this shell's own markup, so an edit here owes that document a line beside the shell area's doctrine.",
+      "governed-by": [
+        "area:desktop-windows/shell",
+        "docs/requirements/non-functional/accessibility.md"
+      ]
+    },
+    {
       "path": "packages/shared/{conflict-resolution,sync-digest,sync-client}.js",
       "reason": "Sync chokepoints implementing the format's step-history and field-shape rules — its committed format pointer would, after the schema-contract split, drag that area's locator and taxonomy docs onto a module that emits no locators; this declaration states its true governors: its areas' docs plus the format doc the pointer names.",
       "governed-by": ["area:sync", "docs/technical/session-format.md"]

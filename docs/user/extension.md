@@ -15,7 +15,7 @@ How to record and send workflows with the Docent Chrome extension. It needs Chro
 3. Click **Done this step** (labeled **Commit** in simple mode).
 4. Repeat for each step.
 
-Captured actions collect in the **Captured actions** list until you commit the step ([Pending actions](#pending-actions) gives the rules). For the full capture rules (what is recorded, and the actions the extension leaves out), see [Extension capture](../architecture/application/extension/capture-principles.md).
+Captured actions collect in the **Captured actions** list until you commit the step ([Pending actions](#pending-actions) gives the rules). For the full capture rules (what is recorded, and the actions the extension leaves out), see [Extension capture](../architecture/application/extension/capture-principles.md). If an action you took is missing from the recording, the [troubleshooting index](troubleshooting.md#capture) lists the usual causes.
 
 A paste is recorded as the key you pasted with (Ctrl+V, for example), or as a **paste into** line naming the field when you choose Paste in the browser's own menu; a drop is recorded as the drag. The text they put in the field is not recorded. Typing in a field that took a paste or a drop is then recorded key by key, one line per key, while the page stays open, and not as the field's text; in a password field it is still one masked entry. That holds also for a paste or a drop made while the recording is paused, which is itself not recorded. A paste made before the extension started recording in that page, or in a page you have since reloaded, is not seen, and typing in that field is recorded as its text, pasted part included. [Capture Principles CP-21](../architecture/system/capture-principles.md#distinguishing-action-from-effect) says why.
 
@@ -48,6 +48,18 @@ Each browser window has its own side panel. Each panel works on the project and 
 - A refused action changes nothing, and the panel then shows its recording as paused.
 
 To record into this panel's recording again, open it again from its project.
+
+## Storage warning
+
+The extension keeps projects and captured actions in the browser's storage, which has a quota of 10 MiB. A banner on every view warns before it runs out:
+
+| Banner                                                                                | Appears                                                  | Capture                                                                                 |
+| ------------------------------------------------------------------------------------- | -------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| "Storage is almost full — capture paused. Export or delete a project to free space."  | At 8 MiB in use                                          | Paused: an action you perform meanwhile is not captured. **Keep recording** resumes it. |
+| "Storage is almost full — still recording. Export or delete a project to free space." | After you choose **Keep recording**                      | Running.                                                                                |
+| "Storage is full — capture stopped. Export or delete a project to free space."        | When the browser refuses a write because storage is full | Stopped. **Keep recording** is not offered.                                             |
+
+Docent never deletes anything to make room, so only your own actions free space: export the projects you want to keep, then delete projects or recordings you no longer need, or clear pending actions. The two almost-full banners clear, and capture resumes, once usage is below 7.5 MiB. The [persistence document](../architecture/system/persistence.md#storage-pressure) has the bands.
 
 ## Edit steps
 
