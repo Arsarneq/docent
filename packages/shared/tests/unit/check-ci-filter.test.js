@@ -291,9 +291,8 @@ describe('evaluateContract — invariant 3 (required per-job flags)', () => {
   for (const job of ['control-client-tests', 'mcp-server-tests']) {
     it(`fires when ${job} does not gate on shared`, () => {
       // Its test scripts load the runner preload and the test isolation guard
-      // from packages/shared/tests/support through a sub-package `npm test`,
-      // which the command model reads as no invocation: this entry is what
-      // holds the gate.
+      // from packages/shared/tests/support, which no closure of the check
+      // derives: this entry is what holds the gate.
       const base = withJobFlags(makeWorkflow(), job, ['referenceServer', 'ciCore']);
       assert.deepEqual(evaluateContract(base), [`job \`${job}\` must gate on the \`shared\` flag`]);
     });

@@ -32,7 +32,10 @@
  *      sub-package `npm test` the job runs in its `working-directory`, a form
  *      the command model below reads as no invocation), `referenceServer` on
  *      unit-tests (its shared suite walks reference-implementations/ for the
- *      resolution-procedure tokens no shipped file may carry), and the held
+ *      resolution-procedure tokens no shipped file may carry), `shared` on
+ *      control-client-tests and mcp-server-tests (their test scripts load the
+ *      runner preload and the test isolation guard from
+ *      packages/shared/tests/support), and the held
  *      flags on the jobs whose suites hold their entries: `releasePipeline` on
  *      reference-server-tests and unit-tests, and, on unit-tests alone, the
  *      narrow flags `contractDocs`, `dispositionWorkflow` and `suiteHeld`.

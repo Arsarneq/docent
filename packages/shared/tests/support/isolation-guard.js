@@ -1,12 +1,12 @@
 /**
- * isolation-guard.js — a test run by Node's test runner (the packages' unit
- * suites, the reference implementations' unit and integration suites) leaves
- * its process as it found it, or fails (see docs/test/unit.md).
+ * isolation-guard.js — a test on a runner line that carries the preload
+ * leaves its process as it found it, or fails (docs/test/unit.md lists the
+ * lines and states the rule).
  *
- * The tests of one file share one process: its globals, its timers, its
- * environment and its working directory. What one test leaves behind is what
+ * The tests of one file share one process: its globals, its timers and
+ * immediates, its environment and its working directory. What one test leaves behind is what
  * the next one starts on. Loaded by the runner preload beside this file, the
- * guard notes those four before each test and compares after the test and all
+ * guard notes those before each test and compares after the test and all
  * of its `afterEach` hooks have run. A difference fails that test with
  * `TEST LEAK` and a line per item:
  *
