@@ -9,8 +9,11 @@
  *
  *   - the processes below this worker process (a browser, a server, a tool
  *     the test started). One still running after a short wait is stopped,
- *     and the test fails. On Windows this comparison is not made: a parent
- *     id there can name a process that has ended and whose id another took.
+ *     and the test fails. What a process from before the test starts is
+ *     that process's own (a browser that lives as long as the worker
+ *     starts helpers while a test runs). On Windows a parent id can name a process
+ *     that has ended and whose id another took, so a process counts there
+ *     only when it was created no earlier than the one its parent id names.
  *   - the listening servers this worker process holds;
  *   - the temp folder. Each test gets an empty temp folder of its own (the
  *     environment's TMPDIR, TMP and TEMP name it while the test runs, so
@@ -18,6 +21,9 @@
  *     be empty again when the test ends. Other runs on the machine write to
  *     the temp folder too; a folder per test keeps their entries out of the
  *     comparison. What a test left is removed with the folder.
+ *     A folder named `playwright-tracing-…` is made for a traced attempt
+ *     and is read after the test's fixtures have ended: it is no leak, and
+ *     it is removed with the test's folder when the worker ends.
  *
  * It fails the test with a message that starts with TEST LEAK and names
  * each thing left behind.
@@ -52,41 +58,88 @@ import path from 'path';
 /** How long a process the test started may take to end by itself. */
 const PROCESS_EXIT_WAIT_MS = 3000;
 
-/** Every process on the machine: pid, parent pid and command line. */
+/**
+ * Every process on the machine: pid, parent pid and command line; on Windows
+ * also when it was created, which is what tells a parent id that still names
+ * its process from one whose process ended and whose id another took.
+ */
 function listProcesses() {
-  const listing = spawnSync('ps', ['-A', '-o', 'pid=,ppid=,args='], { encoding: 'utf8' });
+  const windows = process.platform === 'win32';
+  const listing = windows
+    ? spawnSync(
+        'powershell.exe',
+        [
+          '-NoProfile',
+          '-NonInteractive',
+          '-Command',
+          'Get-CimInstance Win32_Process | ForEach-Object { ' +
+            '$c = if ($_.CreationDate) { $_.CreationDate.ToFileTimeUtc() } else { 0 }; ' +
+            '"$($_.ProcessId) $($_.ParentProcessId) $c $($_.CommandLine)" }',
+        ],
+        { encoding: 'utf8' },
+      )
+    : spawnSync('ps', ['-A', '-o', 'pid=,ppid=,args='], { encoding: 'utf8' });
   if (listing.status !== 0) {
     throw new Error(`isolation guard: the process list could not be read: ${listing.stderr}`);
   }
+  const line = windows ? /^(\d+)\s+(\d+)\s+(\d+)\s*(.*)$/ : /^(\d+)\s+(\d+)()\s*(.*)$/;
   const found = [];
-  for (const line of listing.stdout.split('\n')) {
-    const match = line.trim().match(/^(\d+)\s+(\d+)\s*(.*)$/);
+  for (const text of listing.stdout.split('\n')) {
+    const match = text.trim().match(line);
     if (!match) continue;
     const pid = Number(match[1]);
     // The listing's own process is one of ours for as long as it runs.
     if (pid === listing.pid) continue;
-    found.push({ pid, parent: Number(match[2]), command: match[3] });
+    const entry = { pid, parent: Number(match[2]), command: match[4] };
+    if (windows) entry.created = Number(match[3]);
+    found.push(entry);
   }
   return found;
 }
 
-/** The processes below this one, by pid; none is read on Windows. */
-function processesBelowThisOne() {
-  if (process.platform === 'win32') return new Map();
-  const all = listProcesses();
+/**
+ * The processes of `all` that stand below the process `root`, by pid: its
+ * children and theirs. Where the entries carry a creation time, a process
+ * counts as a child only when it was created no earlier than the process its
+ * parent id names.
+ */
+export function processesBelow(all, root) {
+  const byPid = new Map(all.map((entry) => [entry.pid, entry]));
   const below = new Map();
-  let frontier = [process.pid];
+  let frontier = [root];
   while (frontier.length > 0) {
     const next = [];
     for (const candidate of all) {
-      if (frontier.includes(candidate.parent) && !below.has(candidate.pid)) {
-        below.set(candidate.pid, candidate.command);
-        next.push(candidate.pid);
-      }
+      if (below.has(candidate.pid) || candidate.pid === root) continue;
+      if (!frontier.includes(candidate.parent)) continue;
+      const parent = byPid.get(candidate.parent);
+      const afterItsParent =
+        candidate.created === undefined ||
+        (parent?.created !== undefined && candidate.created >= parent.created);
+      if (!afterItsParent) continue;
+      below.set(candidate.pid, candidate.command);
+      next.push(candidate.pid);
     }
     frontier = next;
   }
   return below;
+}
+
+/**
+ * The processes of `all` below `root` that were started since `before` (a
+ * set of pids) was noted, and that no process of `before` stands above. What
+ * an older process starts is its own: a browser that lives as long as the
+ * worker starts helpers of its own while a test runs.
+ */
+export function processesStartedSince(all, root, before) {
+  return processesBelow(
+    all.filter((entry) => !before.has(entry.pid)),
+    root,
+  );
+}
+
+function processesBelowThisOne() {
+  return processesBelow(listProcesses(), process.pid);
 }
 
 /** The listening servers this process holds, as `address:port`. */
@@ -100,6 +153,16 @@ function listeningServers() {
   }
   return found;
 }
+
+/**
+ * Temp entries made for a traced attempt. The trace is put together from
+ * them after the test's fixtures have ended, so the guard may not remove
+ * them as a test ends.
+ */
+const TRACE_FOLDER = /^playwright-tracing-/;
+
+/** Temp folders of this worker's tests that still held a trace folder. */
+const foldersKeptForTheTrace = [];
 
 /** The environment names a process reads its temp folder from. */
 const TEMP_NAMES = ['TMPDIR', 'TMP', 'TEMP'];
@@ -129,11 +192,11 @@ function isRunning(pid) {
   }
 }
 
-/** The processes started since `before` that are still running after the wait. */
+/** The processes the test started that are still running after the wait. */
 async function processesLeftRunning(before) {
   const deadline = Date.now() + PROCESS_EXIT_WAIT_MS;
   for (;;) {
-    const left = [...processesBelowThisOne()].filter(([pid]) => !before.has(pid));
+    const left = [...processesStartedSince(listProcesses(), process.pid, before)];
     if (left.length === 0 || Date.now() >= deadline) return left;
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
@@ -145,11 +208,27 @@ export const isolationFixtures = {
   // eslint-disable-next-line no-empty-pattern
   startedOncePerWorker: [async ({}, use) => use(), { scope: 'worker' }],
 
+  // Removes, as the worker ends, the temp folders kept for their trace folders.
+  tempFoldersKeptForTheTrace: [
+    // eslint-disable-next-line no-empty-pattern
+    async ({}, use) => {
+      try {
+        await use();
+      } finally {
+        for (const folder of foldersKeptForTheTrace.splice(0)) {
+          fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
+        }
+      }
+    },
+    { scope: 'worker' },
+  ],
+
   isolationGuard: [
-    async ({ startedOncePerWorker }, use) => {
+    async ({ startedOncePerWorker, tempFoldersKeptForTheTrace }, use) => {
       void startedOncePerWorker;
+      void tempFoldersKeptForTheTrace;
       const before = {
-        processes: processesBelowThisOne(),
+        processes: new Set(processesBelowThisOne().keys()),
         servers: listeningServers(),
       };
       const temp = ownTempFolder();
@@ -175,10 +254,21 @@ export const isolationFixtures = {
         // Whatever failed above, the next test starts from the shared temp
         // folder again and not from inside this one.
         temp.putBack();
-        for (const entry of fs.readdirSync(temp.folder)) {
-          left.push(`temp entry left behind: ${entry}`);
+        const entries = fs.readdirSync(temp.folder);
+        const theTests = entries.filter((entry) => !TRACE_FOLDER.test(entry));
+        for (const entry of theTests) left.push(`temp entry left behind: ${entry}`);
+        if (theTests.length === entries.length) {
+          fs.rmSync(temp.folder, { recursive: true, force: true, maxRetries: 5 });
+        } else {
+          for (const entry of theTests) {
+            fs.rmSync(path.join(temp.folder, entry), {
+              recursive: true,
+              force: true,
+              maxRetries: 5,
+            });
+          }
+          foldersKeptForTheTrace.push(temp.folder);
         }
-        fs.rmSync(temp.folder, { recursive: true, force: true, maxRetries: 5 });
       }
       if (left.length > 0) {
         throw new Error(

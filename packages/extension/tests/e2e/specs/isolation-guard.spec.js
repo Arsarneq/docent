@@ -3,37 +3,15 @@
 // with TEST LEAK, and one that cleans up passes. Each case runs one file of
 // isolation-fixtures/ in a runner of its own, with a temp folder of its own.
 
-import { spawnSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { runGuardCase } from '../../../../shared/tests/support/guard-case-run.js';
 import { test, expect } from '../helpers/guarded-test.js';
 
 const e2eDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const cli = path.join(e2eDir, 'node_modules', '@playwright', 'test', 'cli.js');
-
-function run(fixture, tmp) {
-  const result = spawnSync(
-    process.execPath,
-    [
-      cli,
-      'test',
-      '--config',
-      'isolation-fixtures/playwright.config.js',
-      // Its own results folder: the default is this suite's, which a run clears.
-      '--output',
-      path.join(tmp, 'results'),
-      fixture,
-    ],
-    {
-      cwd: e2eDir,
-      encoding: 'utf8',
-      env: { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp },
-    },
-  );
-  return { status: result.status, output: result.stdout + result.stderr };
-}
+const run = (fixture, tmp) => runGuardCase(e2eDir, fixture, tmp);
 
 test.describe('the isolation guard', () => {
   let tmp;
@@ -45,7 +23,6 @@ test.describe('the isolation guard', () => {
   });
 
   test('a test that leaves a process running fails, and the process is stopped', () => {
-    test.skip(process.platform === 'win32', 'the guard compares no processes on Windows');
     const { status, output } = run('leaves-a-process.fixture.js', tmp);
     expect(status).toBe(1);
     expect(output).toContain('TEST LEAK');
@@ -81,10 +58,23 @@ test.describe('the isolation guard', () => {
   });
 
   test('what the worker starts once, not named to the guard, fails the test that needed it first', () => {
-    test.skip(process.platform === 'win32', 'the guard compares no processes on Windows');
     const { status, output } = run('worker-fixture-unnamed.fixture.js', tmp);
     expect(status).toBe(1);
     expect(output).toMatch(/TEST LEAK[\s\S]*process left running: \d+ /);
+  });
+
+  test('a trace folder is no leak, stays while the worker runs and is gone after it', () => {
+    // The fixture's second test fails unless the first one's entry is still there.
+    const { status, output } = run('runner-trace-folder.fixture.js', tmp);
+    expect(output).not.toContain('TEST LEAK');
+    expect(status).toBe(0);
+    expect(fs.readdirSync(tmp).filter((name) => name.startsWith('docent-test-'))).toEqual([]);
+  });
+
+  test('another temp entry with the runner name in front is a leak', () => {
+    const { status, output } = run('leaves-a-playwright-folder.fixture.js', tmp);
+    expect(status).toBe(1);
+    expect(output).toMatch(/temp entry left behind: playwright-artifacts-left/);
   });
 
   test('a test that fails by itself shows its own failure and the leak', () => {

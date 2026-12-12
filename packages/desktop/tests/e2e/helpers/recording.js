@@ -4,8 +4,7 @@
  * against what the specs fix for them.
  */
 
-import { copyFileSync, mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { lintFile } from '../../../../../scripts/sufficiency-lint.js';
 import { expect, bringToFront, exportProject, pauseCapture } from './desktop.js';
@@ -75,7 +74,7 @@ export async function startRecording(panel, child, projectName, processName = 'n
  */
 export async function commitAndExport(app, narration, testInfo) {
   const { panel } = app;
-  const file = join(mkdtempSync(join(tmpdir(), 'docent-e2e-')), 'smoke.docent.json');
+  const file = join(app.scratch, 'smoke.docent.json');
   // The fixture turns the capture timings on: the stop writes their block,
   // and the keys typed were measured.
   const timings = await pauseCapture(app);

@@ -18,6 +18,7 @@
  */
 
 import { test as base, chromium, expect } from '@playwright/test';
+import { isolationFixtures } from '../../../../shared/tests/support/playwright-isolation.js';
 import { spawn, spawnSync } from 'node:child_process';
 import {
   closeSync,
@@ -92,9 +93,10 @@ function killTree(pid) {
  * Starts the built app on fresh data and returns its panel as a page. With
  * `logPath`, the app's stdout and stderr go to that file, after a first line
  * naming the build, so a test's results keep what the app wrote. The capture
- * timings are on.
+ * timings are on. `scratch` is the folder for the files the test has the app
+ * write (the `scratch` fixture's), returned as `app.scratch`.
  */
-export async function launchApp({ logPath } = {}) {
+export async function launchApp({ logPath, scratch } = {}) {
   if (!existsSync(APP_EXE)) throw new Error(`no app build at ${APP_EXE}`);
   const appData = mkdtempSync(join(tmpdir(), 'docent-e2e-data-'));
   const log = logPath ? openSync(logPath, 'w') : null;
@@ -119,6 +121,7 @@ export async function launchApp({ logPath } = {}) {
       panel,
       logPath,
       appData,
+      scratch,
       async close() {
         await browser.close().catch(() => {});
         killTree(child.pid);
@@ -376,9 +379,22 @@ function reportScreenOnFailure(testInfo) {
  * the capture timings on; `notepad` is Notepad, started for the test;
  * `valueWindow` is the suite's value window, started for the test with the
  * delay `valueWindowDelayMs`. Each ends after the test, a failed test reports the screen first, and a capture still
- * recording is paused before the app ends.
+ * recording is paused before the app ends. `scratch` is a folder for the
+ * files a test has a program write, made for the test and removed after it
+ * (`app.scratch` is the same folder); the value window's program is built
+ * into it.
  */
 export const test = base.extend({
+  ...isolationFixtures,
+  // eslint-disable-next-line no-empty-pattern
+  scratch: async ({}, use) => {
+    const dir = mkdtempSync(join(tmpdir(), 'docent-e2e-'));
+    try {
+      await use(dir);
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+    }
+  },
   // eslint-disable-next-line no-empty-pattern
   notepad: async ({}, use, testInfo) => {
     const child = spawn('notepad.exe', [], { stdio: 'ignore' });
@@ -391,8 +407,8 @@ export const test = base.extend({
   },
   // The value window's delay, set by a spec with test.use (helpers/value-window.js).
   valueWindowDelayMs: [1000, { option: true }],
-  valueWindow: async ({ valueWindowDelayMs }, use, testInfo) => {
-    const child = startValueWindow(valueWindowDelayMs);
+  valueWindow: async ({ scratch, valueWindowDelayMs }, use, testInfo) => {
+    const child = startValueWindow(scratch, valueWindowDelayMs);
     try {
       await use(child);
     } finally {
@@ -400,9 +416,8 @@ export const test = base.extend({
       killTree(child.pid);
     }
   },
-  // eslint-disable-next-line no-empty-pattern
-  app: async ({}, use, testInfo) => {
-    const app = await launchApp({ logPath: testInfo.outputPath('app.log') });
+  app: async ({ scratch }, use, testInfo) => {
+    const app = await launchApp({ logPath: testInfo.outputPath('app.log'), scratch });
     try {
       await use(app);
     } finally {
