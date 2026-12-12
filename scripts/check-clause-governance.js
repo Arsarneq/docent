@@ -167,6 +167,19 @@ export const CITED_PATH_RE = /(?:[A-Za-z0-9_\-.*{},]+\/)*[A-Za-z0-9_\-.*{},]+\.[
  *      reason names the check that holds the coupling the citation records.
  */
 export const ALLOWLIST = new Map([
+  // Class 2 — suites a row names as the case that holds a pin.
+  [
+    'SF-3\tpackages/extension/tests/unit/service-worker.test.js',
+    'the drift guard that holds the value-derived annotation against the extension redaction code; the suite is governed by the sufficiency-lint doc, which states that guard',
+  ],
+  [
+    'SF-3\tpackages/desktop/tests/unit/adapter-tauri.test.js',
+    'the drift guard that holds the value-derived annotation against the desktop redaction code; the suite is governed by the sufficiency-lint doc, which states that guard',
+  ],
+  [
+    'DCP-5\tpackages/desktop/tests/integration/panel-coverage-boost.spec.js',
+    'the toggle case for the self-capture exclusion; the spec is governed by the desktop integration doc, which lists it',
+  ],
   // Class 1 — verification scripts (declined coupling; maintainer's open call).
   [
     'CP-2\tscripts/corpus-compare.js',

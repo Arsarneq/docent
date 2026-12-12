@@ -265,6 +265,25 @@ const TEXT_FIELDS = ['check-ref', 'justification'];
 export const TEST_CASES_FIELD = 'test-cases';
 
 /**
+ * Whether a check-ref cell CLAIMS a pin: says, in the word `pin`, `pins` or
+ * `pinned`, that a named case holds the clause. A pin the cell denies ("is not
+ * pinned", "nothing pins", "never pinned"; `unpinned` is another word) is no
+ * claim, and a cell that claims one pin and denies another still claims the
+ * first. This is a lexical floor: the words decide, and whether the cases the
+ * row names assert what the cell says stays review's judgment.
+ *
+ * @param {string} text — a check-ref cell
+ * @returns {boolean}
+ */
+export function claimsPin(text) {
+  if (typeof text !== 'string') return false;
+  const denied = /\b(?:not|never|no|nothing|neither|nor|none)\b[^.;]{0,60}?\bpin(?:s|ned)?\b/gi;
+  // A path or file name is no prose: `pin-history.yml` names a file.
+  const prose = text.replace(/\S*\/\S*|\S+\.(?:m?js|rs|md|json|ya?ml|toml)\b\S*/g, ' ');
+  return /\bpin(?:s|ned)?\b/i.test(prose.replace(denied, ' '));
+}
+
+/**
  * The closed row grammar: the complete set of keys a registry row states. Every
  * leg here reads a key from this list, so a key outside it is read by nothing —
  * which is what makes a near-miss spelling of a real field (a singular or
@@ -947,6 +966,11 @@ export function auditClauseRegistry({ registry, files, readFile, packageScripts 
       }
     } else if (typeof row['check-ref'] !== 'string' || !row['check-ref'].trim()) {
       r.rowErrors.push(`clause "${id}" is ${row.tag} but states no check-ref`);
+    }
+    if (row.tag !== 'judgment-only' && claimsPin(row['check-ref']) && !(TEST_CASES_FIELD in row)) {
+      r.rowErrors.push(
+        `clause "${id}" claims a pin in its check-ref and states no ${TEST_CASES_FIELD}; a pin is a case a cited file declares, so name the cases, or say what the cell holds without the claim`,
+      );
     }
 
     // One resolution grammar over both text fields.
