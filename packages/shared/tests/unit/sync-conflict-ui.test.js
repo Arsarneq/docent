@@ -219,17 +219,26 @@ describe('Conflict workflow rendering', () => {
     assert.ok(!result.html.includes(`data-action="${UI_ACTIONS.DECLINE_REVIEW}"`));
   });
 
-  // A kept deleted side removes the other version, and a kept version replaces
-  // the other's project name and metadata: the view claims no recovery the
-  // panel does not offer (the guide's Resolve a conflict says what is kept).
-  it('regression_noissue_the_conflict_view_claims_no_recovery_of_the_version_not_kept', () => {
+  // The view says what a choice does, as the guide's Resolve a conflict does:
+  // the version kept becomes the active one, and keeping a deleted side
+  // removes the unit.
+  it('regression_noissue_the_conflict_view_says_what_keeping_each_side_does', () => {
     const state = seedState();
     const item = state.conflicts[CONFLICT_REF];
-    for (const conflict of [item, { ...item, local: null }, { ...item, incoming: null }]) {
-      const html = renderConflictWorkflow(conflict);
-      assert.ok(!/recoverable/i.test(html), html);
-      assert.ok(html.includes('Choose which version to keep.'));
+    const desc = (conflict) =>
+      /<p class="sync-workflow-desc">(.*?)<\/p>/.exec(renderConflictWorkflow(conflict))[1];
+    const asked = 'Both your copy and the incoming copy changed. Choose which version to keep.';
+    assert.equal(desc(item), asked);
+    for (const conflict of [
+      { ...item, local: null },
+      { ...item, incoming: null },
+    ]) {
+      assert.equal(desc(conflict), `${asked} Keeping the deleted side removes the recording.`);
     }
+    assert.equal(
+      desc({ ...item, unitRef: CONFLICT_PROJECT, incoming: null }),
+      `${asked} Keeping the deleted side removes the project.`,
+    );
   });
 
   it('renderConflictWorkflow ties both choices to the item unitRef', () => {
