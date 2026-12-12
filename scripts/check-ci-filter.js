@@ -235,6 +235,8 @@ const REQUIRED_JOB_FLAGS = {
 // (invariant 9 holds the filter to it).
 const SUITE_HELD_HOLDINGS = {
   '.github/PUBLISHING.md': "the release-output suite's automation-branch tokens",
+  '.github/dependabot.yml':
+    "the npm-advisories suite's hold of its npm directories to the install roots",
   '.github/workflows/docs-disposition-audit.yml':
     "the disposition suite's schedule welds — the cron field, its comment, and the guide's row and section",
   '.github/workflows/mutation.yml':
