@@ -1,0 +1,409 @@
+//! The unit tests of the library run in one process, many at a time, on one
+//! desktop. A test that opens a real window or dialog there shares that
+//! desktop, its front window and UI Automation with every other such test,
+//! so those tests run one at a time: each carries
+//! `#[serial_test::serial(real_windows)]`. These tests read the library's
+//! Rust source and fail on one that does not. A test opens a window when it
+//! names a listed call, or calls a function that does, through any number of
+//! functions in between.
+//! The reading goes by the formatter's layout and by name: a call through a
+//! method (`value.open()`), a function pointer or a macro is not seen.
+//! They run on every platform: nothing here calls Windows.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// The attribute a test that opens a real window carries.
+const ONE_AT_A_TIME: &str = "#[serial_test::serial(real_windows)]";
+
+/// Calls that open a real window or dialog on the desktop.
+const OPENS_A_WINDOW: &[&str] = &["CreateWindowExW", "GetOpenFileNameW", "GetSaveFileNameW"];
+
+/// One function of a source file.
+struct Function {
+    file: String,
+    line: usize,
+    name: String,
+    /// The type of the `impl` block it stands in, if it stands in one.
+    owner: Option<String>,
+    /// The attribute lines that stand right above it.
+    attributes: Vec<String>,
+    body: String,
+}
+
+impl Function {
+    fn is_test(&self) -> bool {
+        self.attributes.iter().any(|line| line == "#[test]")
+    }
+
+    fn place(&self) -> String {
+        format!("{}:{} {}", self.file, self.line, self.name)
+    }
+
+    /// Whether the body names one of `names` as a whole identifier, comments
+    /// left out.
+    fn names_any(&self, names: &[&str]) -> bool {
+        self.body
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .flat_map(|line| line.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')))
+            .any(|token| names.contains(&token))
+    }
+
+    /// The name a caller writes: `Type::name` in an `impl` block, else
+    /// `name`.
+    fn call_name(&self) -> String {
+        match &self.owner {
+            Some(owner) => format!("{owner}::{}", self.name),
+            None => self.name.clone(),
+        }
+    }
+
+    /// Whether the body calls `other`: its call name and an opening bracket,
+    /// not as the tail of a longer name or a method of a value. Inside the
+    /// same `impl` block, `Self::name(` counts too.
+    fn calls(&self, other: &Function) -> bool {
+        let mut written = vec![format!("{}(", other.call_name())];
+        if other.owner.is_some() && other.owner == self.owner {
+            written.push(format!("Self::{}(", other.name));
+        }
+        // The first line is the signature, which names the function itself.
+        self.body
+            .lines()
+            .skip(1)
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .any(|line| {
+                written.iter().any(|call| {
+                    line.match_indices(call.as_str()).any(|(at, _)| {
+                        !line[..at]
+                            .chars()
+                            .next_back()
+                            .is_some_and(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.')
+                    })
+                })
+            })
+    }
+}
+
+/// For each function, whether it opens a window: it names a listed call, or
+/// calls a function that opens one. Repeated until a round adds none.
+fn opens_a_window(all: &[Function]) -> Vec<bool> {
+    let mut opens: Vec<bool> = all.iter().map(|f| f.names_any(OPENS_A_WINDOW)).collect();
+    loop {
+        let mut added = false;
+        for index in 0..all.len() {
+            if !opens[index]
+                && (0..all.len()).any(|other| opens[other] && all[index].calls(&all[other]))
+            {
+                opens[index] = true;
+                added = true;
+            }
+        }
+        if !added {
+            return opens;
+        }
+    }
+}
+
+/// The tests among `all` that open a window, each with whether it carries
+/// the attribute.
+fn window_tests(all: &[Function]) -> Vec<(&Function, bool)> {
+    let opens = opens_a_window(all);
+    all.iter()
+        .zip(opens)
+        .filter(|(f, opens)| f.is_test() && *opens)
+        .map(|(f, _)| (f, f.attributes.iter().any(|line| line == ONE_AT_A_TIME)))
+        .collect()
+}
+
+/// Every Rust source file under `dir`.
+fn rust_files(dir: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut entries: Vec<PathBuf> = fs::read_dir(dir)
+        .unwrap_or_else(|e| panic!("{}: {e}", dir.display()))
+        .map(|entry| entry.expect("a directory entry").path())
+        .collect();
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            found.extend(rust_files(&path));
+        } else if path.extension().is_some_and(|ext| ext == "rs") {
+            found.push(path);
+        }
+    }
+    found
+}
+
+/// The functions of `text`, read by the layout the formatter gives every
+/// file: a function opens on a line `<indent>fn name(` (or `unsafe fn`,
+/// `pub fn` and the like) and ends on the next line that is `<indent>}`.
+fn functions(file: &str, text: &str) -> Vec<Function> {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut found = Vec::new();
+    for (index, line) in lines.iter().enumerate() {
+        let trimmed = line.trim_start();
+        let Some(after_fn) = trimmed
+            .split_once("fn ")
+            .filter(|(before, _)| {
+                before.split_whitespace().all(|word| {
+                    [
+                        "pub",
+                        "pub(crate)",
+                        "pub(super)",
+                        "unsafe",
+                        "async",
+                        "const",
+                    ]
+                    .contains(&word)
+                })
+            })
+            .map(|(_, after)| after)
+        else {
+            continue;
+        };
+        let name: String = after_fn
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+            .collect();
+        if name.is_empty() {
+            continue;
+        }
+        let indent = &line[..line.len() - trimmed.len()];
+        let closing = format!("{indent}}}");
+        let Some(length) = lines[index..].iter().position(|l| *l == closing) else {
+            continue;
+        };
+        let attributes = lines[..index]
+            .iter()
+            .rev()
+            .map(|l| l.trim())
+            .take_while(|l| l.starts_with("#[") || l.starts_with("//"))
+            .filter(|l| l.starts_with("#["))
+            .map(str::to_string)
+            .collect();
+        // The `impl` block it stands in: the nearest line above with less
+        // indent, when that line opens one.
+        let owner = lines[..index]
+            .iter()
+            .rev()
+            .find(|l| !l.trim().is_empty() && l.len() - l.trim_start().len() < indent.len())
+            .map(|l| l.trim())
+            .filter(|l| l.starts_with("impl") && l.ends_with('{'))
+            .and_then(impl_type);
+        found.push(Function {
+            file: file.to_string(),
+            line: index + 1,
+            name,
+            owner,
+            attributes,
+            body: lines[index..index + length].join("\n"),
+        });
+    }
+    found
+}
+
+/// The type an `impl` line is for: `impl Type {`, `impl Trait for Type {`,
+/// with or without type parameters.
+fn impl_type(line: &str) -> Option<String> {
+    let after = match line.split_once(" for ") {
+        Some((_, after)) => after,
+        None => {
+            let after = line.strip_prefix("impl")?;
+            match after.strip_prefix('<') {
+                Some(parameters) => parameters.split_once("> ")?.1,
+                None => after,
+            }
+        }
+    };
+    let name: String = after
+        .trim_start()
+        .chars()
+        .take_while(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .collect();
+    (!name.is_empty()).then_some(name)
+}
+
+/// Every function of the library's source.
+fn library_functions() -> Vec<Function> {
+    let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+    rust_files(&src)
+        .iter()
+        .flat_map(|path| {
+            let text =
+                fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            let file = path
+                .strip_prefix(&src)
+                .expect("a file under src")
+                .to_string_lossy()
+                .replace('\\', "/");
+            functions(&file, &text)
+        })
+        .collect()
+}
+
+#[test]
+fn every_unit_test_that_opens_a_real_window_runs_one_at_a_time() {
+    let all = library_functions();
+    let tests = all.iter().filter(|f| f.is_test()).count();
+    let opening = window_tests(&all);
+    // The reading can hit: the library has hundreds of tests, some of them
+    // open a window themselves, and some through a helper.
+    assert!(tests > 300, "only {tests} tests were read");
+    assert!(
+        opening.iter().any(|(f, _)| f.names_any(OPENS_A_WINDOW)),
+        "no test that opens a window itself was read"
+    );
+    assert!(
+        opening.iter().any(|(f, _)| !f.names_any(OPENS_A_WINDOW)),
+        "no test that opens a window through a helper was read"
+    );
+
+    let missing: Vec<String> = opening
+        .iter()
+        .filter(|(_, marked)| !marked)
+        .map(|(f, _)| f.place())
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "these tests open a real window or dialog and do not carry {ONE_AT_A_TIME}:\n  {}",
+        missing.join("\n  ")
+    );
+}
+
+#[test]
+fn the_reading_finds_a_function_with_its_attributes_and_body() {
+    let text = "mod m {\n    /// Doc.\n    #[test]\n    #[serial_test::serial(real_windows)]\n    fn opens() {\n        open_test_dialog(1);\n    }\n\n    impl Drop for Thing {\n        fn drop(&mut self) {\n            let x = 1;\n        }\n    }\n}\n";
+    let found = functions("m.rs", text);
+    assert_eq!(found.len(), 2);
+    assert!(found[0].is_test());
+    assert!(found[0].attributes.iter().any(|line| line == ONE_AT_A_TIME));
+    assert_eq!(found[0].call_name(), "opens");
+    assert!(!found[1].is_test());
+    assert_eq!(found[1].call_name(), "Thing::drop");
+    assert_eq!(impl_type("impl Thing {").as_deref(), Some("Thing"));
+    assert_eq!(
+        impl_type("impl<T: Copy> Thing<T> {").as_deref(),
+        Some("Thing")
+    );
+    assert_eq!(
+        impl_type("impl<T> From<T> for Thing<T> {").as_deref(),
+        Some("Thing")
+    );
+    assert!(!found[1].names_any(OPENS_A_WINDOW));
+}
+
+/// A source where each test reaches a window by another road, and two reach
+/// none.
+const ROADS: &str = "\
+fn open_many_dialogs() {
+    open_two_dialogs();
+}
+
+fn open_two_dialogs() {
+    open_test_dialog();
+    open_test_dialog();
+}
+
+fn open_test_dialog() {
+    unsafe { GetOpenFileNameW(&mut ofn) };
+}
+
+impl ChoiceWindow {
+    fn open() -> Self {
+        unsafe { CreateWindowExW(0) }
+    }
+
+    fn open_twice() -> Self {
+        Self::open();
+        Self::open()
+    }
+}
+
+impl OtherWindow {
+    fn open() -> Self {
+        unsafe { CreateWindowExW(0) }
+    }
+}
+
+impl Reader {
+    fn open() -> Self {
+        Reader
+    }
+}
+
+#[test]
+fn directly() {
+    unsafe { CreateWindowExW(0) };
+}
+
+#[test]
+fn through_a_helper() {
+    super::open_test_dialog();
+}
+
+#[test]
+fn through_a_helper_of_a_helper() {
+    open_two_dialogs();
+}
+
+#[test]
+fn through_a_helper_written_above_its_helper() {
+    open_many_dialogs();
+}
+
+#[test]
+fn through_a_type() {
+    ChoiceWindow::open();
+}
+
+#[test]
+fn through_self_in_the_type() {
+    ChoiceWindow::open_twice();
+}
+
+#[test]
+fn through_another_type_with_the_same_name() {
+    OtherWindow::open();
+}
+
+#[test]
+#[serial_test::serial(real_windows)]
+fn marked() {
+    open_two_dialogs();
+}
+
+#[test]
+fn opens_a_file_only() {
+    Reader::open();
+    File::open(path);
+    reopen_test_dialog();
+    // open_test_dialog();
+}
+
+#[test]
+fn opens_nothing() {
+    let x = 1;
+}
+";
+
+#[test]
+fn a_test_opens_a_window_by_any_road_of_function_calls() {
+    let all = functions("roads.rs", ROADS);
+    let found: Vec<(&str, bool)> = window_tests(&all)
+        .iter()
+        .map(|(f, marked)| (f.name.as_str(), *marked))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("directly", false),
+            ("through_a_helper", false),
+            ("through_a_helper_of_a_helper", false),
+            ("through_a_helper_written_above_its_helper", false),
+            ("through_a_type", false),
+            ("through_self_in_the_type", false),
+            ("through_another_type_with_the_same_name", false),
+            ("marked", true),
+        ]
+    );
+}
