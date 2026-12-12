@@ -77,6 +77,7 @@ import { sync, CycleStopError } from '../shared/sync-client.js';
 import { loadSyncState, saveSyncState, getSettings, setSettings } from '../shared/sync-store.js';
 import { acceptReview, declineReview, resolveConflict } from '../shared/conflict-resolution.js';
 import { buildResolvedState } from '../shared/sync-conflict-ui.js';
+import { authDisablePatch } from '../shared/connection-test.js';
 // The generated platform validator, applied to each pulled payload. The
 // panel loads this via dynamic import (adapter-chrome.loadValidator), but a
 // Manifest V3 service worker CANNOT use dynamic import() — so the background
@@ -1533,7 +1534,7 @@ async function disableAutoSyncOnAuthFailure() {
   try {
     await writeSyncState(async () => {
       const state = await loadSyncState(adapterSyncStore);
-      setSettings(state, { autoSync: false, connectionTest: 'auth' });
+      setSettings(state, authDisablePatch());
       await saveSyncState(adapterSyncStore, state);
     });
   } catch (err) {

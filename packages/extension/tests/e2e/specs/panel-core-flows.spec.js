@@ -312,6 +312,25 @@ test.describe('Step Detail View', () => {
     await expect(panelPage.locator('#step-detail-title')).toContainText('Fill form and submit');
   });
 
+  test('regression_noissue_settings_opens_from_a_step_detail_and_back_returns_to_it', async ({
+    panelPage,
+    serviceWorker,
+  }) => {
+    await createProjectAndRecording(panelPage);
+    await simulatePendingActions(serviceWorker, [{ type: 'click', timestamp: Date.now() }]);
+    await panelPage.waitForTimeout(300);
+    await panelPage.fill('#narration-input', 'A step');
+    await panelPage.click('#btn-commit-step');
+    await panelPage.waitForTimeout(500);
+    await panelPage.click('.step-narration');
+    await panelPage.waitForSelector('#view-step-detail:not(.hidden)', { timeout: 5000 });
+
+    await panelPage.click('#btn-settings');
+    await panelPage.waitForSelector('#view-settings:not(.hidden)', { timeout: 5000 });
+    await panelPage.click('#btn-settings-back');
+    await panelPage.waitForSelector('#view-step-detail:not(.hidden)', { timeout: 5000 });
+  });
+
   test('back button returns to recording view', async ({ panelPage, serviceWorker }) => {
     await createProjectAndRecording(panelPage);
 

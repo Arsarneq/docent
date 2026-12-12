@@ -356,6 +356,34 @@ describe('extension background Auto-Sync host (service worker)', () => {
     await setAutoSync(false);
   });
 
+  // SP-23: an authentication failure during an automatic cycle turns Auto-Sync
+  // off and stores the failed-auth outcome in place of the pass, for the
+  // settings it was taken against, so the panel prompts a re-test.
+  it('regression_noissue_an_automatic_cycle_rejected_for_its_key_turns_auto_sync_off', async () => {
+    storageData[SYNC_URL_KEY] = 'https://sync.test';
+    await setAutoSync(true);
+    storageData[SYNC_STATE_KEY].settings.testedSettingsFingerprint = 'tested';
+    const clearsBefore = alarmClearCalls.length;
+    syncServer = async () => ({
+      ok: false,
+      status: 401,
+      json: async () => ({}),
+      text: async () => '',
+    });
+    try {
+      fireBackstopAlarm();
+      await waitFor(() => getSettings(storageData[SYNC_STATE_KEY]).autoSync === false);
+    } finally {
+      syncServer = null;
+    }
+
+    const settings = getSettings(storageData[SYNC_STATE_KEY]);
+    assert.equal(settings.connectionTest, 'auth');
+    assert.equal(settings.testedSettingsFingerprint, 'tested');
+    // The worker tore its own trigger down; the store already reads off.
+    assert.ok(alarmClearCalls.length > clearsBefore, 'the background trigger is stopped');
+  });
+
   it('a stop the panel sends requests a cycle, whatever recording it names', async () => {
     storageData[SYNC_URL_KEY] = 'https://sync.test';
     await setAutoSync(true);
