@@ -16,6 +16,7 @@
  */
 
 import { test as base } from '@playwright/test';
+import { isolationFixtures } from '../../../shared/tests/support/playwright-isolation.js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -48,6 +49,17 @@ let testCounter = 0;
  * Extended test fixture that starts/stops JS coverage on each page.
  */
 export const test = base.extend({
+  ...isolationFixtures,
+  // The runner's browser lives as long as the worker: it starts before the
+  // isolation guard notes what runs, and is no test's to end.
+  startedOncePerWorker: [
+    async ({ browser }, use) => {
+      void browser;
+      await use();
+    },
+    { scope: 'worker' },
+  ],
+
   page: async ({ page }, use) => {
     // Start V8 JS coverage BEFORE navigation so we capture module initialization
     await page.coverage.startJSCoverage({ resetOnNavigation: false });
