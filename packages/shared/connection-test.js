@@ -178,8 +178,9 @@ export function connectionStatusLine(settings, serverUrl, apiKey) {
 
 /**
  * The hint under the Auto-sync toggle, as both panels show it: what is missing
- * while Auto-sync cannot be turned on, including a re-test after an
- * authentication failure turned it off; nothing while it is on or can be.
+ * while Auto-sync cannot be turned on, including a re-test after a rejected
+ * key, whether a manual test or an automatic cycle met it; nothing while it is
+ * on or can be.
  *
  * @param {{ connectionTest?: ('pass'|'auth'|'unreachable'|null) }} settings - the stored client-local settings
  * @param {{ hasServer: boolean, active: boolean, enableable: boolean }} state

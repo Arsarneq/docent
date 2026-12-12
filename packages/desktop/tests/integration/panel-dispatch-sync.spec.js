@@ -503,7 +503,10 @@ test.describe('Desktop Panel — Connection test texts', () => {
     await expect(page.locator('#settings-connection-status')).toHaveText(
       'Authentication failed — check your API key, then test again.',
     );
-    await expect(page.locator('#settings-auto-sync-hint')).not.toContainText('turned off');
+    const hint = page.locator('#settings-auto-sync-hint');
+    await expect(hint).toBeVisible();
+    await expect(hint).toHaveText('Test the connection again to enable Auto-sync.');
+    await expect(hint).toHaveClass(/is-error/);
   });
 
   test('regression_noissue_an_unreachable_server_reads_as_the_guide_states', async ({ page }) => {
