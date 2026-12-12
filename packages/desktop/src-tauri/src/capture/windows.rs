@@ -494,6 +494,7 @@ fn down_dispatch_event_type(msg: u32) -> Option<RawEventType> {
     match msg as i32 {
         WM_MBUTTONDOWN => Some(RawEventType::Click),
         WM_RBUTTONDOWN => Some(RawEventType::RightClick),
+        0x020B => Some(RawEventType::Click),
         _ => None,
     }
 }
@@ -3270,7 +3271,7 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                 }
                 // The middle and right buttons record on the press itself, each
                 // dispatching the raw event its message maps to.
-                WM_MBUTTONDOWN | WM_RBUTTONDOWN => {
+                WM_MBUTTONDOWN | WM_RBUTTONDOWN | 0x020B => {
                     // Another button between two left clicks breaks a
                     // double-click.
                     double_click_break_pair();
