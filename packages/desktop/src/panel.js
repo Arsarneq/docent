@@ -31,11 +31,23 @@ import {
   sendPayload,
   DispatchError,
 } from '../shared/dispatch-core.js';
+import {
+  shouldDispatchButtonBeEnabled,
+  getRecordingsWithActiveSteps,
+  countActiveSteps,
+  buildConfirmationValues,
+} from '../shared/lib/send-gate.js';
 import { createDispatchCooldown } from '../shared/dispatch-cooldown.js';
 import { checkImportFile, importFailureMessage } from '../shared/lib/validate-import.js';
 import { sync } from '../shared/sync-client.js';
 import { saveSyncState, loadSyncState, getSettings, setSettings } from '../shared/sync-store.js';
-import { testConnection, settingsFingerprint } from '../shared/connection-test.js';
+import {
+  testConnection,
+  settingsFingerprint,
+  connectionStatusLine,
+  autoSyncHint,
+  authDisablePatch,
+} from '../shared/connection-test.js';
 import { createAutoSyncHost } from './auto-sync-host.js';
 import {
   loadSessionState,
@@ -63,7 +75,7 @@ import {
   DELETE_RESOLUTION,
 } from '../shared/conflict-resolution.js';
 import { buildExport } from '../shared/lib/export-project.js';
-import { buildImportedProject } from '../shared/lib/import-project.js';
+import { buildImportedProject, parseImportText } from '../shared/lib/import-project.js';
 import adapter, { commitWithCompleteness, stopWithCompleteness } from './adapter-tauri.js';
 import {
   deleteProjectQuestionText,
@@ -76,6 +88,7 @@ import {
   renderStepList as renderStepListHtml,
   renderStepDetail as renderStepDetailHtml,
 } from '../shared/views/render.js';
+import { metadataRowsFor, collectMetadata } from '../shared/views/metadata-editor.js';
 import {
   createProject,
   createRecording,
@@ -107,6 +120,7 @@ const views = {
   recordingSelector: $('view-recording-selector'),
   dispatchConfirm: $('view-dispatch-confirm'),
   dispatchResult: $('view-dispatch-result'),
+  syncWorkflow: $('view-sync-workflow'),
 };
 
 const breadcrumb = $('breadcrumb');
@@ -262,6 +276,8 @@ let dispatchSelection = null;
 const dispatchCooldown = createDispatchCooldown();
 let cooldownTimer = null; // setInterval handle while the cooldown counts down
 let syncSettings = { serverUrl: null, apiKey: null };
+/** Whether a Connection_Test is running; the button stays disabled meanwhile. */
+let connectionTestInFlight = false;
 let isSyncing = false;
 // The notice for a project the reconcile step took away while it was open,
 // shown when the cycle ends (refreshViewAfterSync).
@@ -404,7 +420,7 @@ const liveState = {
     removedWhileOpen = syncRemovedNotice('project', activeProject.name);
     activeProject = null;
     renderProjectsList();
-    closeWorkflow();
+    forgetOpenWorkflow();
   },
 };
 
@@ -557,10 +573,11 @@ function stopAutoSyncHost() {
  * Persist `autoSync: false` and tear the host down. Used by the auth-disable
  * path, by a settings change, and by an explicit user toggle-off.
  *
- * The optional `invalidateTest` also clears the prior Connection_Test so Settings
- * demands a fresh pass before re-enabling. It distinguishes WHY
- * the pass no longer applies, which the UI surfaces differently:
- *   - `'auth'`     — a genuine 401/403 occurred; Settings shows an auth error.
+ * The optional `invalidateTest` says why the prior pass no longer applies, so
+ * Settings demands a fresh pass before re-enabling:
+ *   - `'auth'`     — a genuine 401/403 occurred; the failure replaces the pass
+ *                    for the same settings (`authDisablePatch`), and Settings
+ *                    shows the auth error.
  *   - `'untested'` — the endpoint/key changed, so the prior pass simply no longer
  *                    applies. This is NOT a failure, so it must NOT be labelled
  *                    `'auth'` (doing so wrongly shows "Authentication failed" after
@@ -574,9 +591,11 @@ function stopAutoSyncHost() {
  */
 async function disableAutoSync({ invalidateTest = false } = {}) {
   const state = (await loadSyncState(panelSyncStore)) ?? {};
-  const patch = { autoSync: false };
-  if (invalidateTest) {
-    patch.connectionTest = invalidateTest === 'auth' ? 'auth' : null;
+  // An authentication failure is stored in place of the pass, for the settings
+  // it was taken against (SP-23); a settings change leaves the result untested.
+  const patch = invalidateTest === 'auth' ? authDisablePatch() : { autoSync: false };
+  if (invalidateTest === 'untested') {
+    patch.connectionTest = null;
     patch.testedSettingsFingerprint = null;
   }
   setSettings(state, patch);
@@ -638,6 +657,15 @@ adapter.onActionEvent((action) => {
   appendLiveAction(action);
 });
 
+// The capture hooks went silent while the person worked (DCP-22): a warning
+// on the recording until it stops. Windows tells the app nothing of a removed
+// hook, so this notice is the only sign.
+const captureWarning = $('capture-warning');
+
+adapter.onCaptureNotice((notice) => {
+  if (notice.kind === 'hook_silent' && isRecording) captureWarning.classList.remove('hidden');
+});
+
 function appendLiveAction(action) {
   const html = renderStepDetailHtml([action]);
   pendingActionsSection.classList.remove('hidden');
@@ -697,6 +725,8 @@ function settleFocus(viewKey) {
 function showView(viewKey) {
   Object.values(views).forEach((v) => v && v.classList.add('hidden'));
   views[viewKey].classList.remove('hidden');
+  // A resolution item is kept only while it is shown or Settings covers it.
+  if (viewKey !== 'syncWorkflow' && viewKey !== 'settings') forgetOpenWorkflow();
   if (['projects', 'newProject', 'project', 'newRecording'].includes(viewKey)) {
     activeRecording = null;
     // A re-record belongs to the recording it was started in: leaving that
@@ -850,18 +880,23 @@ newProjectName.addEventListener('keydown', (e) => {
 });
 
 // Import project
+const READ_FAILED = 'Could not read file — make sure it is a valid .docent.json';
+
 btnImportProject.addEventListener('click', async () => {
-  if (adapter.hasNativeFileDialog) {
-    try {
-      const json = await invoke('import_file');
-      if (!json) return; // user cancelled
-      handleImportData(JSON.parse(json));
-    } catch (err) {
-      alert(`Import failed: ${err.message || err}`);
-    }
-  } else {
+  if (!adapter.hasNativeFileDialog) {
     importFileInput.click();
+    return;
   }
+  let exportData;
+  try {
+    const json = await invoke('import_file');
+    if (!json) return; // user cancelled
+    exportData = parseImportText(json);
+  } catch {
+    alert(READ_FAILED);
+    return;
+  }
+  await handleImportData(exportData);
 });
 
 if (importFileInput) {
@@ -869,21 +904,18 @@ if (importFileInput) {
     const file = importFileInput.files[0];
     if (!file) return;
     importFileInput.value = '';
+    let exportData;
     try {
-      const exportData = JSON.parse(await file.text());
-      handleImportData(exportData);
+      exportData = parseImportText(await file.text());
     } catch {
-      alert('Could not read file — make sure it is a valid .docent.json');
+      alert(READ_FAILED);
+      return;
     }
+    await handleImportData(exportData);
   });
 }
 
 async function handleImportData(exportData) {
-  if (!exportData?.project?.project_id) {
-    alert('Invalid file: missing project data.');
-    return;
-  }
-
   // Import acceptance (session-format SF-13) before persisting. Reject-but-log.
   const [validator, schema] = await Promise.all([adapter.loadValidator(), adapter.loadSchema()]);
   const { accepted, reasons, warnings } = checkImportFile(exportData, { validator, schema });
@@ -894,7 +926,13 @@ async function handleImportData(exportData) {
     return;
   }
 
-  const newProject = buildImportedProject(sessionState.projects, exportData);
+  let newProject;
+  try {
+    newProject = buildImportedProject(sessionState.projects, exportData);
+  } catch (err) {
+    alert(`Import failed: ${err.message}`);
+    return;
+  }
 
   sessionState.projects.push(newProject);
   await saveState();
@@ -1048,20 +1086,14 @@ btnExportProject.addEventListener('click', async () => {
 // Dispatch project
 btnDispatchProject.addEventListener('click', () => openDispatchFlow());
 
-function resolveActiveStepsForRecording(r) {
-  return resolveActiveSteps(r);
-}
-
 function openDispatchFlow() {
-  const recordings = activeProject?.recordings ?? [];
-  const recordingsWithSteps = recordings
-    .map((r) => ({ ...r, activeSteps: resolveActiveStepsForRecording(r) }))
-    .filter((r) => r.activeSteps.length > 0);
+  // The recordings with active steps, each annotated with them (shared send-gate.js).
+  const recordingsWithSteps = getRecordingsWithActiveSteps(activeProject);
 
   if (recordingsWithSteps.length === 0) return;
 
   if (recordingsWithSteps.length === 1) {
-    showConfirmation(recordingsWithSteps, recordingsWithSteps[0].activeSteps.length);
+    showConfirmation(recordingsWithSteps);
     return;
   }
 
@@ -1070,7 +1102,7 @@ function openDispatchFlow() {
 
   const allLi = document.createElement('li');
   allLi.className = 'card-item';
-  const totalSteps = recordingsWithSteps.reduce((n, r) => n + r.activeSteps.length, 0);
+  const totalSteps = countActiveSteps(recordingsWithSteps);
   allLi.innerHTML = `
     <div class="card-item-main">
       <span class="card-item-name">Send all recordings</span>
@@ -1081,7 +1113,7 @@ function openDispatchFlow() {
     </div>
   `;
   allLi.querySelector('button').addEventListener('click', () => {
-    showConfirmation(recordingsWithSteps, totalSteps);
+    showConfirmation(recordingsWithSteps);
   });
   recordingSelectorList.appendChild(allLi);
 
@@ -1098,7 +1130,7 @@ function openDispatchFlow() {
       </div>
     `;
     li.querySelector('button').addEventListener('click', () => {
-      showConfirmation([r], r.activeSteps.length);
+      showConfirmation([r]);
     });
     recordingSelectorList.appendChild(li);
   });
@@ -1106,11 +1138,12 @@ function openDispatchFlow() {
   showView('recordingSelector');
 }
 
-function showConfirmation(recordings, totalSteps) {
-  dispatchSelection = { recordings, totalSteps };
-  confirmEndpoint.textContent = dispatchSettings.endpointUrl ?? '';
-  confirmRecordings.textContent = recordings.map((r) => r.name).join(', ');
-  confirmSteps.textContent = String(totalSteps);
+function showConfirmation(recordings) {
+  const values = buildConfirmationValues(dispatchSettings, recordings);
+  dispatchSelection = { recordings, totalSteps: values.totalSteps };
+  confirmEndpoint.textContent = values.endpoint;
+  confirmRecordings.textContent = values.recordings;
+  confirmSteps.textContent = values.steps;
   showView('dispatchConfirm');
 }
 
@@ -1173,6 +1206,7 @@ const SVG_RESUME = `<svg viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.or
 const SVG_REC_DOT = `<svg viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><circle cx="10" cy="10" r="5" fill="currentColor"/></svg>`;
 
 function updateRecordingUI() {
+  if (!isRecording) captureWarning.classList.add('hidden');
   if (isRecording) {
     recordingBadge.innerHTML = `${SVG_REC_DOT} Recording`;
     recordingBadge.className = 'badge badge--recording';
@@ -1497,6 +1531,8 @@ async function openRerecord(step) {
  * a re-record set never outlasts the next such start.
  */
 async function startPlainCapture() {
+  // A new capture has fresh hooks: a warning about the last one is over.
+  captureWarning.classList.add('hidden');
   await invoke('set_capture_timings_measuring', { measuring: true });
   await invoke('start_capture', { pid: null });
 }
@@ -1708,7 +1744,7 @@ async function loadAndPopulateDispatchSettings() {
 btnSettingsDispatchSave.addEventListener('click', async () => {
   const url = settingsEndpointUrl.value.trim();
   const apiKey = settingsApiKey.value.trim();
-  const error = validateEndpointUrl(url, { hasApiKey: !!apiKey });
+  const error = validateEndpointUrl(url);
   if (error) {
     settingsEndpointError.textContent = error;
     settingsEndpointError.classList.remove('hidden');
@@ -1747,8 +1783,7 @@ function updateDispatchButton() {
     btnDispatchProject.title = 'Configure an endpoint in Settings to enable dispatch';
     return;
   }
-  const recordings = activeProject?.recordings ?? [];
-  const hasActiveSteps = recordings.some((r) => resolveActiveSteps(r).length > 0);
+  const hasActiveSteps = shouldDispatchButtonBeEnabled(dispatchSettings, activeProject);
 
   // Post-send cooldown: hold the button disabled briefly after a send to
   // guard against rapid re-dispatch, counting down a remaining-seconds hint.
@@ -1794,7 +1829,7 @@ btnSettingsSyncSave.addEventListener('click', async () => {
 
   // Validate URL if non-empty
   if (url) {
-    const error = validateEndpointUrl(url, { hasApiKey: !!apiKey });
+    const error = validateEndpointUrl(url);
     if (error) {
       settingsSyncError.textContent = error;
       settingsSyncError.classList.remove('hidden');
@@ -1806,34 +1841,29 @@ btnSettingsSyncSave.addEventListener('click', async () => {
   settingsSyncError.classList.add('hidden');
 
   try {
+    // The values this save stores: an empty sync server URL clears the key with
+    // it, whatever the key field still holds (the seam's member contract in the
+    // PlatformAdapter typedef, shared/views/adapter.js).
+    const nextUrl = url || null;
+    const nextKey = nextUrl ? apiKey || null : null;
+    const changed =
+      settingsFingerprint(nextUrl, nextKey) !==
+      settingsFingerprint(syncSettings.serverUrl, syncSettings.apiKey);
     await adapter.saveSyncSettings(url, apiKey);
     // Mirror the seam's write back into sessionState before anything saves it
-    // again: disableAutoSync below reaches saveState(), which serializes this
-    // whole in-memory blob over the file the adapter just wrote. A cleared sync
-    // server URL makes the adapter's write omit both keys; clearing both fields
-    // is what has the mirror-back here write them null, and that null is what
-    // deletes the key's credential entry (application-shell DSH-2). The rule
-    // this follows — and what it prevents — is the desktop caller model in the
-    // PlatformAdapter typedef's header (shared/views/adapter.js).
-    sessionState.settings.syncUrl = url || null;
-    sessionState.settings.syncApiKey = apiKey || null;
-    syncSettings = {
-      serverUrl: url || null,
-      apiKey: apiKey || null,
-    };
-    // changing the endpoint or API key invalidates the prior
-    // Connection_Test and disables Auto-Sync until a fresh test passes. Tear the
-    // background host down here; the user re-tests + re-enables from Settings.
-    // This is a settings change, not an auth failure — invalidate to the untested
-    // state so Settings prompts a re-test rather than reporting "Authentication
-    // failed".
-    await disableAutoSync({ invalidateTest: 'untested' });
-    // Clear any transient Connection_Test result from the previous settings; it
-    // was taken against a now-stale endpoint/key. updateAutoSyncControls re-derives
-    // the correct prompt ("Test the connection to enable Auto-sync.").
-    settingsConnectionStatus.textContent = '';
-    settingsConnectionStatus.classList.add('hidden');
-    settingsConnectionStatus.classList.remove('is-ok', 'is-error');
+    // again; why, and what the null does, is the paragraph above DSH-2 in
+    // docs/architecture/application/desktop/windows/application-shell.md.
+    sessionState.settings.syncUrl = nextUrl;
+    sessionState.settings.syncApiKey = nextKey;
+    syncSettings = { serverUrl: nextUrl, apiKey: nextKey };
+    if (changed) {
+      // A changed endpoint or API key invalidates the prior Connection_Test and
+      // turns Auto-Sync off until a fresh test passes (SP-23). This is a
+      // settings change, not an auth failure: invalidate to the untested state
+      // so Settings prompts a re-test; updateAutoSyncControls derives the
+      // status line and the prompt from the stored result.
+      await disableAutoSync({ invalidateTest: 'untested' });
+    }
     updateSyncButton();
     updateAutoSyncControls();
   } catch (err) {
@@ -1873,11 +1903,7 @@ function loadAndPopulateReconciliationSettings() {
   const settings = getSettings(getSyncState() ?? {});
   toggleAutoAcceptUpdates.checked = settings.autoAcceptUpdates === true;
   toggleAutoAcceptDeletions.checked = settings.autoAcceptDeletions === true;
-  // Clear any transient Connection_Test result line from a previous visit; the
-  // needs-retest case is re-derived by updateAutoSyncControls below.
-  settingsConnectionStatus.textContent = '';
-  settingsConnectionStatus.classList.add('hidden');
-  settingsConnectionStatus.classList.remove('is-ok', 'is-error');
+  // The status line and hint are derived from the stored result below.
   updateAutoSyncControls();
 }
 
@@ -1949,23 +1975,23 @@ function updateAutoSyncControls() {
   // Active indicator: only while the background host is running.
   settingsAutoSyncStatus.classList.toggle('hidden', !active);
 
-  // Enable prompt: when Auto-Sync is off and cannot yet be enabled, explain why
-  // (no endpoint, or no fresh passing test). Hidden once it is enableable/on.
-  if (!enabled && !canEnable) {
-    settingsAutoSyncHint.textContent = !syncSettings.serverUrl
-      ? 'Configure a sync server above to enable Auto-sync.'
-      : 'Test the connection to enable Auto-sync.';
-    settingsAutoSyncHint.classList.remove('hidden');
-  } else {
-    settingsAutoSyncHint.classList.add('hidden');
+  // The hint says what is missing while Auto-Sync cannot be turned on, and the
+  // status line reads the stored result for the current settings; both texts
+  // are the shared ones the extension shows.
+  const hint = autoSyncHint(settings, {
+    hasServer: !!syncSettings.serverUrl,
+    active: enabled,
+    enableable: canEnable,
+  });
+  settingsAutoSyncHint.classList.toggle('is-error', !!hint?.isError);
+  settingsAutoSyncHint.classList.toggle('hidden', !hint);
+  settingsAutoSyncHint.textContent = hint?.text ?? '';
+  if (!connectionTestInFlight) {
+    const line = connectionStatusLine(settings, syncSettings.serverUrl, syncSettings.apiKey);
+    if (line) showConnectionStatus(line.text, line.tone === 'ok' ? 'is-ok' : 'is-error');
+    else hideConnectionStatus();
   }
-
-  // a prior 401/403 auto-disable stored connectionTest='auth' and cleared
-  // the tested fingerprint. Surface that as a needs-retest prompt so the user
-  // knows to re-test rather than wondering why Auto-sync turned itself off.
-  if (!enabled && settings.connectionTest === 'auth' && syncSettings.serverUrl) {
-    showConnectionStatus('Authentication failed — re-test your connection.', 'is-error');
-  }
+  btnTestConnection.disabled = !syncSettings.serverUrl || connectionTestInFlight;
 }
 
 /**
@@ -1981,43 +2007,39 @@ function showConnectionStatus(message, flavor = '') {
   if (flavor) settingsConnectionStatus.classList.add(flavor);
 }
 
-btnTestConnection.addEventListener('click', async () => {
-  // the enable rule verifies an endpoint is present BEFORE invoking the
-  // Connection_Test; never call testConnection with an empty/absent endpoint.
-  if (!syncSettings.serverUrl) {
-    showConnectionStatus('Configure a sync server above first.', 'is-error');
-    return;
-  }
+/** Hide the Connection_Test result line. */
+function hideConnectionStatus() {
+  settingsConnectionStatus.textContent = '';
+  settingsConnectionStatus.classList.add('hidden');
+  settingsConnectionStatus.classList.remove('is-ok', 'is-error');
+}
 
+btnTestConnection.addEventListener('click', async () => {
+  // The button is disabled without a sync server and while a test runs; guard
+  // anyway, so testConnection is never called without an endpoint.
+  if (connectionTestInFlight || !syncSettings.serverUrl) return;
+
+  connectionTestInFlight = true;
   btnTestConnection.disabled = true;
   showConnectionStatus('Testing…');
+  // The result is stored with the fingerprint of the settings it was taken
+  // against, a failure too, so the status line shows it for those settings and
+  // the enable rule counts only a pass for the current ones (SP-23).
+  const fingerprint = settingsFingerprint(syncSettings.serverUrl, syncSettings.apiKey);
+  let reason;
   try {
-    const { ok, reason } = await testConnection(syncSettings.serverUrl, syncSettings.apiKey);
-    const state = (await loadSyncState(panelSyncStore)) ?? {};
-    if (ok) {
-      // Record the pass against the CURRENT plaintext fingerprint so a later
-      // endpoint/key change invalidates it.
-      setSettings(state, {
-        connectionTest: 'pass',
-        testedSettingsFingerprint: settingsFingerprint(syncSettings.serverUrl, syncSettings.apiKey),
-      });
-      await saveSyncState(panelSyncStore, state);
-      showConnectionStatus('Connection OK — Auto-sync can be enabled.', 'is-ok');
-    } else {
-      // A failing test clears any prior pass so Auto-Sync stays not-enableable.
-      setSettings(state, { connectionTest: reason, testedSettingsFingerprint: null });
-      await saveSyncState(panelSyncStore, state);
-      showConnectionStatus(
-        reason === 'auth'
-          ? 'Authentication failed — check your API key.'
-          : 'Could not reach the server — check the endpoint.',
-        'is-error',
-      );
-    }
+    ({ reason } = await testConnection(syncSettings.serverUrl, syncSettings.apiKey));
   } catch {
-    showConnectionStatus('Could not reach the server — check the endpoint.', 'is-error');
+    // testConnection classifies network failures itself and never throws; a
+    // last-resort guard so the line never stays at "Testing…".
+    reason = 'unreachable';
+  }
+  try {
+    const state = (await loadSyncState(panelSyncStore)) ?? {};
+    setSettings(state, { connectionTest: reason, testedSettingsFingerprint: fingerprint });
+    await saveSyncState(panelSyncStore, state);
   } finally {
-    btnTestConnection.disabled = false;
+    connectionTestInFlight = false;
     updateAutoSyncControls();
   }
 });
@@ -2149,12 +2171,11 @@ function showSyncSummary(result) {
 // render the SAME shared indicators (renderIndicatorBadge) and the SAME workflow
 // (renderWorkflow) from sync-conflict-ui.js, and wire the UI_ACTIONS hooks to the
 // shared resolution functions (acceptReview / declineReview / resolveConflict).
-// Desktop has no static workflow <section> in the shared views.html, so the
-// workflow is hosted in a lazily-created overlay rather than the showView() flow.
+// The workflow is hosted in the shared views' resolution view, as on the
+// extension (sync-resolution-ui.md).
 
-let workflowOverlay = null;
-let workflowBody = null;
-/** The Unit whose resolution item the overlay shows, or null while it is closed. */
+const workflowBody = $('sync-workflow-body');
+/** The Unit whose resolution item the view shows or Settings covers, else null. */
 let openWorkflowUnitRef = null;
 
 /**
@@ -2215,40 +2236,40 @@ function attachProjectRowBadges(li, badges) {
   }
 }
 
-/** Lazily create the overlay that hosts the resolution workflow HTML. */
-function ensureWorkflowOverlay() {
-  if (workflowOverlay) return;
-  workflowOverlay = document.createElement('div');
-  workflowOverlay.id = 'sync-workflow-overlay';
-  workflowOverlay.className = 'sync-workflow-overlay hidden';
-  workflowOverlay.innerHTML =
-    '<div class="sync-workflow-dialog" role="dialog" aria-modal="true" aria-label="Resolve sync item">' +
-    '<button type="button" class="btn btn--ghost btn--sm sync-workflow-close" aria-label="Close">Close</button>' +
-    '<div class="sync-workflow-host"></div>' +
-    '</div>';
-  document.body.appendChild(workflowOverlay);
-  workflowBody = workflowOverlay.querySelector('.sync-workflow-host');
-  // Close on the explicit button or by clicking the backdrop.
-  workflowOverlay.querySelector('.sync-workflow-close').addEventListener('click', closeWorkflow);
-  workflowOverlay.addEventListener('click', (e) => {
-    if (e.target === workflowOverlay) closeWorkflow();
-  });
-}
-
-function closeWorkflow() {
-  if (workflowOverlay) workflowOverlay.classList.add('hidden');
+/** Forget the open resolution item; the view in front stays. */
+function forgetOpenWorkflow() {
   openWorkflowUnitRef = null;
 }
 
 /**
+ * Leave the resolution view for the view it was opened from: the open project,
+ * or the projects list when no project is open, each redrawn so its badges
+ * read the current sync state.
+ */
+function leaveWorkflow() {
+  forgetOpenWorkflow();
+  if (activeProject) {
+    renderProjectDetail();
+    showView('project');
+  } else {
+    renderProjectsList();
+  }
+}
+
+$('btn-sync-workflow-back').addEventListener('click', leaveWorkflow);
+
+/**
  * Redraw the open resolution item from the current sync state, or, where the
- * state holds nothing to resolve for it any more, close it and say so.
+ * state holds nothing to resolve for it any more, close it and say so. While
+ * another view covers it, it is left for `returnFromSettings` to redraw.
  */
 function refreshOpenWorkflow() {
   const unitRef = openWorkflowUnitRef;
   if (!unitRef) return;
+  // Covered by Settings: redrawn when the person goes back to it.
+  if (views.syncWorkflow.classList.contains('hidden')) return;
   if (renderWorkflow(getSyncState(), unitRef).kind === null) {
-    closeWorkflow();
+    leaveWorkflow();
     alert(syncSettledNotice(unitRef, sessionState.projects));
     return;
   }
@@ -2269,11 +2290,20 @@ function refreshOpenWorkflow() {
  * @returns {void}
  */
 function openConflictWorkflow(unitRef, requestedKind = null) {
-  ensureWorkflowOverlay();
-  const { html } = renderWorkflow(getSyncState(), unitRef, requestedKind);
+  const { kind, html } = renderWorkflow(
+    getSyncState(),
+    unitRef,
+    requestedKind,
+    sessionState.projects,
+  );
+  if (kind === null) {
+    // Nothing to resolve (already resolved): back to the views it was opened from.
+    leaveWorkflow();
+    return;
+  }
   workflowBody.innerHTML = html;
-  workflowOverlay.classList.remove('hidden');
   openWorkflowUnitRef = unitRef;
+  showView('syncWorkflow');
 
   // Wire the shared action hooks to the shared resolution functions. Each
   // handler persists the mutated SyncState through the SyncStore and re-renders.
@@ -2303,36 +2333,31 @@ async function persistResolution(result) {
   // local projects are persisted together in one write.
   sessionState.projects = result.projects;
   await saveSyncState(panelSyncStore, getSyncState() ?? {});
-  // Refresh whichever list is in view so the now-cleared indicator disappears.
   if (activeProject) {
     activeProject =
       sessionState.projects.find((p) => p.project_id === activeProject.project_id) ?? null;
-  }
-  if (activeProject && !views.project.classList.contains('hidden')) {
-    renderProjectDetail();
-  } else {
-    renderProjectsList();
   }
 }
 
 async function handleAcceptReview(unitRef) {
   const result = acceptReview(getSyncState(), sessionState.projects, unitRef);
   if (!result.ok) {
-    alert('Could not apply this change. It may already have been resolved.');
+    // Not applied (the item is gone or needs the other interface): redraw it.
+    openConflictWorkflow(unitRef);
     return;
   }
   await persistResolution(result);
-  closeWorkflow();
+  leaveWorkflow();
 }
 
 async function handleDeclineReview(unitRef) {
   const result = declineReview(getSyncState(), sessionState.projects, unitRef);
   if (!result.ok) {
-    alert('Could not decline this change. It may already have been resolved.');
+    openConflictWorkflow(unitRef);
     return;
   }
   await persistResolution(result);
-  closeWorkflow();
+  leaveWorkflow();
 }
 
 /**
@@ -2351,7 +2376,7 @@ async function handleResolveConflict(unitRef, side) {
   const state = getSyncState();
   const item = state && state.conflicts ? state.conflicts[unitRef] : null;
   if (!item) {
-    alert('Could not resolve this item. It may already have been resolved.');
+    leaveWorkflow();
     return;
   }
 
@@ -2365,21 +2390,20 @@ async function handleResolveConflict(unitRef, side) {
 
   const result = resolveConflict(state, sessionState.projects, unitRef, resolvedState);
   if (!result.ok) {
-    alert('Could not resolve this conflict. Please try again.');
+    openConflictWorkflow(unitRef);
     return;
   }
   await persistResolution(result);
-  closeWorkflow();
+  leaveWorkflow();
 }
 
 btnSettings.addEventListener('click', () => {
   if (!views.settings.classList.contains('hidden')) {
-    showView(settingsReturnView);
-    if (settingsReturnView === 'project') updateDispatchButton();
+    returnFromSettings();
     return;
   }
   const current = Object.entries(views).find(
-    ([key, el]) => key !== 'settings' && !el.classList.contains('hidden'),
+    ([key, el]) => key !== 'settings' && el && !el.classList.contains('hidden'),
   );
   settingsReturnView = current ? current[0] : 'projects';
   loadAndPopulateDispatchSettings();
@@ -2388,10 +2412,18 @@ btnSettings.addEventListener('click', () => {
   showView('settings');
 });
 
-btnSettingsBack.addEventListener('click', () => {
+/**
+ * Show the view Settings was opened from again. A resolution item is redrawn
+ * from the current sync state, since a sync may have ended while Settings
+ * covered it.
+ */
+function returnFromSettings() {
   showView(settingsReturnView);
   if (settingsReturnView === 'project') updateDispatchButton();
-});
+  if (settingsReturnView === 'syncWorkflow') refreshOpenWorkflow();
+}
+
+btnSettingsBack.addEventListener('click', returnFromSettings);
 
 // ─── Target application selection (desktop-specific) ──────────────────────────
 
@@ -2433,8 +2465,8 @@ if (targetAppSelect) {
 
 // ─── Self-capture exclusion toggle ────────────────────────────────────────────
 
+// The checkbox takes the stored choice at Init, once the state is loaded.
 if (selfCaptureToggle) {
-  selfCaptureToggle.checked = sessionState.settings.selfCaptureExclusion ?? true;
   selfCaptureToggle.addEventListener('change', async () => {
     sessionState.settings.selfCaptureExclusion = selfCaptureToggle.checked;
     await saveState();
@@ -2450,38 +2482,30 @@ if (selfCaptureToggle) {
 
 function renderMetadataList(container, metadata) {
   container.innerHTML = '';
-  if (!metadata || Object.keys(metadata).length === 0) return;
-  for (const [key, value] of Object.entries(metadata)) {
+  for (const { key, text, stored } of metadataRowsFor(metadata)) {
     const row = document.createElement('div');
     row.className = 'metadata-row';
-    const displayValue = Array.isArray(value) ? value.join(', ') : value;
     row.innerHTML = `
       <input class="metadata-key" type="text" value="${escapeHtml(key)}" placeholder="key" />
       <span class="metadata-eq">=</span>
-      <input class="metadata-value" type="text" value="${escapeHtml(displayValue)}" placeholder="value (comma = list)" />
+      <input class="metadata-value" type="text" value="${escapeHtml(text)}" placeholder="value (comma = list)" />
       <button class="btn btn--ghost btn--sm metadata-remove" title="Remove">&times;</button>
     `;
+    // The stored entry the row was drawn from: the shared editor writes an
+    // untouched row back with it (shared/views/metadata-editor.js).
+    row.storedMetadata = stored;
     container.appendChild(row);
   }
 }
 
-function collectMetadata(container) {
-  const rows = container.querySelectorAll('.metadata-row');
-  const metadata = {};
-  for (const row of rows) {
-    const key = row.querySelector('.metadata-key').value.trim();
-    const value = row.querySelector('.metadata-value').value.trim();
-    if (key) {
-      // If value contains commas, store as array
-      metadata[key] = value.includes(',')
-        ? value
-            .split(',')
-            .map((v) => v.trim())
-            .filter(Boolean)
-        : value;
-    }
-  }
-  return Object.keys(metadata).length > 0 ? metadata : undefined;
+/** The map a save writes for what the list holds now, over the map it was drawn from. */
+function readMetadataList(container, stored) {
+  const rows = [...container.querySelectorAll('.metadata-row')].map((row) => ({
+    key: row.querySelector('.metadata-key').value,
+    text: row.querySelector('.metadata-value').value,
+    stored: row.storedMetadata,
+  }));
+  return collectMetadata(rows, stored);
 }
 
 function addMetadataRow(container) {
@@ -2504,7 +2528,7 @@ btnAddProjectMetadata.addEventListener('click', () => {
 projectMetadataList.addEventListener('click', async (e) => {
   if (e.target.classList.contains('metadata-remove')) {
     e.target.closest('.metadata-row').remove();
-    const metadata = collectMetadata(projectMetadataList);
+    const metadata = readMetadataList(projectMetadataList, activeProject.metadata);
     if (metadata) activeProject.metadata = metadata;
     else delete activeProject.metadata;
     await saveState();
@@ -2512,7 +2536,7 @@ projectMetadataList.addEventListener('click', async (e) => {
 });
 
 projectMetadataList.addEventListener('change', async () => {
-  const metadata = collectMetadata(projectMetadataList);
+  const metadata = readMetadataList(projectMetadataList, activeProject.metadata);
   if (metadata) activeProject.metadata = metadata;
   else delete activeProject.metadata;
   await saveState();
@@ -2526,7 +2550,7 @@ btnAddRecordingMetadata.addEventListener('click', () => {
 recordingMetadataList.addEventListener('click', async (e) => {
   if (e.target.classList.contains('metadata-remove')) {
     e.target.closest('.metadata-row').remove();
-    const metadata = collectMetadata(recordingMetadataList);
+    const metadata = readMetadataList(recordingMetadataList, activeRecording.metadata);
     if (metadata) activeRecording.metadata = metadata;
     else delete activeRecording.metadata;
     await saveState();
@@ -2534,7 +2558,7 @@ recordingMetadataList.addEventListener('click', async (e) => {
 });
 
 recordingMetadataList.addEventListener('change', async () => {
-  const metadata = collectMetadata(recordingMetadataList);
+  const metadata = readMetadataList(recordingMetadataList, activeRecording.metadata);
   if (metadata) activeRecording.metadata = metadata;
   else delete activeRecording.metadata;
   await saveState();
@@ -2548,7 +2572,10 @@ loadRecordingMode();
 await loadWindowList();
 updateSyncButton();
 
-// Set initial self-capture exclusion based on persisted setting
+// Set initial self-capture exclusion based on persisted setting, and show it
+if (selfCaptureToggle) {
+  selfCaptureToggle.checked = sessionState.settings.selfCaptureExclusion ?? true;
+}
 try {
   await invoke('set_self_capture_exclusion', {
     enabled: sessionState.settings.selfCaptureExclusion ?? true,

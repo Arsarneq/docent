@@ -14,10 +14,9 @@
  * is the sync-settings save (`saveSyncSettings`), whose values it mirrors back
  * into that model afterwards. That mirror-back is load-bearing: the panel's
  * next whole-blob save replaces an unmirrored seam write with the copy it was
- * already holding. A cleared sync server URL makes the adapter's write omit both
- * keys; clearing both fields is what has the panel's mirror-back write them
- * null, and that null is the write that deletes the key's credential entry
- * (application-shell DSH-2). The requirement itself — that a desktop caller
+ * already holding. What the mirror-back writes when the sync server URL is
+ * cleared, and why, is the paragraph above application-shell DSH-2. The
+ * requirement itself — that a desktop caller
  * taking the seam route mirrors what it saved — belongs to the typedef's header
  * (shared/views/adapter.js), where the seam declares it.
  *
@@ -485,21 +484,24 @@ function _waitForBarrierSentinel(barrierId, timeoutMs = _barrierWaitTimeoutMs) {
       return;
     }
     let settled = false;
+    let bound = null;
     const done = (outcome) => {
       if (settled) return;
       settled = true;
+      // The bound is no longer needed once the wait has ended.
+      clearTimeout(bound);
       _barrierResolvers.delete(barrierId);
       resolve(outcome);
     };
     _barrierResolvers.set(barrierId, () => done('sentinel'));
-    setTimeout(() => done('timeout'), timeoutMs);
+    bound = setTimeout(() => done('timeout'), timeoutMs);
   });
 }
 
 // Wait for a barrier `report`'s delivery sentinel (if the barrier engaged), then
 // strip the internal _seq fields from the collected actions. Shared by the
-// stop-path flush and the stopped-capture commit. A falsy or zero `barrier_id` means
-// nothing was flushed — no active capture, or an unsupported platform — so we
+// stop-path flush and the panel's step commit when capture is already stopped.
+// A falsy or zero `barrier_id` means nothing was flushed — no active capture, or an unsupported platform — so we
 // just normalise what is already pending.
 async function _completeBarrier(report) {
   if (!report || !report.barrier_id) {
@@ -579,12 +581,25 @@ function _stripSeqFields() {
 
 const _actionEventCallbacks = [];
 
+// Listeners for the notices the backend sends about the capture itself rather
+// than about anything the person did (DCP-22).
+const _captureNoticeCallbacks = [];
+
 // Handle one message from the capture:action stream. The step-commit flush
 // barrier (docent#298) rides this same stream: a `barrier_complete` sentinel is
 // consumed here to resolve the pending commit and is never inserted or exported.
 function _handleCaptureAction(action) {
   if (action && action.type === 'barrier_complete') {
     _resolveBarrier(action.barrier_id);
+    return;
+  }
+  // A `hook_silent` notice (DCP-22) says the low-level hooks were handed no
+  // input while Windows saw the person's. Like the sentinel it is no action:
+  // it goes to the notice listeners and never enters the pending list.
+  if (action && action.type === 'hook_silent') {
+    for (const cb of _captureNoticeCallbacks) {
+      cb({ kind: 'hook_silent', silentMs: action.silent_ms });
+    }
     return;
   }
   _insertOrdered(action);
@@ -640,7 +655,7 @@ const tauriAdapter = {
   },
 
   async saveSettings(endpointUrl, apiKey) {
-    const urlError = _validateEndpointUrl(endpointUrl, { hasApiKey: !!apiKey });
+    const urlError = _validateEndpointUrl(endpointUrl);
     if (endpointUrl !== '' && urlError !== null) {
       throw new Error(urlError);
     }
@@ -673,7 +688,7 @@ const tauriAdapter = {
   },
 
   async saveSyncSettings(serverUrl, apiKey) {
-    const urlError = _validateEndpointUrl(serverUrl, { hasApiKey: !!apiKey });
+    const urlError = _validateEndpointUrl(serverUrl);
     if (serverUrl !== '' && urlError !== null) {
       throw new Error(urlError);
     }
@@ -798,6 +813,15 @@ const tauriAdapter = {
 
   onActionEvent(callback) {
     _actionEventCallbacks.push(callback);
+  },
+
+  /**
+   * Desktop-specific: subscribe to notices about the capture itself (DCP-22).
+   * The callback fires with `{ kind: 'hook_silent', silentMs }` when Windows
+   * saw input the capture hooks were not handed.
+   */
+  onCaptureNotice(callback) {
+    _captureNoticeCallbacks.push(callback);
   },
 
   // ── Pending actions management ────────────────────────────────────────────

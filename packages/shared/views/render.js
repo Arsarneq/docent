@@ -82,6 +82,8 @@ export function describeAction(action) {
       return `drag ${escapeHtml(action.element?.text || action.element?.selector || '')}`;
     case 'drop':
       return `drop onto ${escapeHtml(action.element?.text || action.element?.selector || '')}`;
+    case 'paste':
+      return `paste into ${escapeHtml(action.element?.selector || '')}`;
     case 'scroll':
       return `scroll ${action.delta_y > 0 ? '↓' : '↑'} ${Math.abs(action.delta_y)}px`;
     case 'context_switch':

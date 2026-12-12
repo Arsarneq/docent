@@ -42,41 +42,50 @@ use super::uia_core_api::{
     UIA_SelectionPatternId, UIA_SizeOfSetPropertyId, UIA_ToolBarControlTypeId,
     UIA_ValueIsReadOnlyPropertyId, UIA_ValueValuePropertyId,
 };
+use super::value_listener::{
+    carried_of, CarriedValue, PasswordAnswer, Registrar, Slot, ValueListener,
+};
 use super::variant::Variant;
 use super::win32_bindings::{
     CUIAutomation, CallNextHookEx, CloseHandle, CoCreateInstance, CoInitializeEx, CoUninitialize,
     DispatchMessageW, EnumWindows, GetAncestor, GetAsyncKeyState, GetClassNameW,
     GetCurrentThreadId, GetDoubleClickTime, GetForegroundWindow, GetGUIThreadInfo, GetKeyState,
-    GetKeyboardLayout, GetKeyboardLayoutList, GetMessageW, GetParent, GetSystemDirectoryW,
-    GetSystemMetrics, GetUserPreferredUILanguages, GetWindow, GetWindowLongW, GetWindowTextW,
-    GetWindowThreadProcessId, IUIAutomation, IUIAutomationCondition, IUIAutomationElement,
-    IUIAutomationSelectionPattern, IUIAutomationTreeWalker, ImmGetDefaultIMEWnd,
-    InternalGetWindowText, IsWindow, IsWindowVisible, LCIDToLocaleName, MapVirtualKeyExW,
-    PeekMessageW, PostThreadMessageW, RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW,
-    SendMessageTimeoutW, SetProcessDpiAwarenessContext, SetWinEventHook, SetWindowsHookExW,
-    TranslateMessage, TreeScope_Descendants, TreeScope_Subtree, UnhookWinEvent,
-    UnhookWindowsHookEx, WindowFromPoint, ACCESS_MASK, CHILDID_SELF, CLSCTX_ALL,
+    GetKeyboardLayout, GetKeyboardLayoutList, GetLastInputInfo, GetMessageW, GetParent,
+    GetSystemDirectoryW, GetSystemMetrics, GetTickCount, GetUserPreferredUILanguages, GetWindow,
+    GetWindowLongW, GetWindowTextW, GetWindowThreadProcessId, IUIAutomation,
+    IUIAutomationCondition, IUIAutomationElement, IUIAutomationSelectionPattern,
+    IUIAutomationTreeWalker, ImmGetDefaultIMEWnd, InternalGetWindowText, IsWindow, IsWindowVisible,
+    LCIDToLocaleName, MapVirtualKeyExW, PeekMessageW, PostThreadMessageW, RegCloseKey,
+    RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, SendMessageTimeoutW, SetProcessDpiAwarenessContext,
+    SetWinEventHook, SetWindowsHookExW, TranslateMessage, TreeScope_Descendants, TreeScope_Subtree,
+    UnhookWinEvent, UnhookWindowsHookEx, WindowFromPoint, ACCESS_MASK, CHILDID_SELF, CLSCTX_ALL,
     COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
     EVENT_OBJECT_CREATE, EVENT_OBJECT_DESTROY, EVENT_OBJECT_FOCUS, EVENT_OBJECT_SELECTION,
     EVENT_OBJECT_VALUECHANGE, EVENT_SYSTEM_FOREGROUND, GA_ROOT, GA_ROOTOWNER, GUITHREADINFO,
-    GWL_STYLE, GW_OWNER, HANDLE, HHOOK, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, HKL,
-    HWINEVENTHOOK, HWND, INVALID_HANDLE_VALUE, KBDLLHOOKSTRUCT, KEY_READ, LCID, LLKHF_EXTENDED,
-    LOCALE_ALLOW_NEUTRAL_NAMES, LOCALE_NAME_MAX_LENGTH, LPARAM, LRESULT, MAPVK_VK_TO_CHAR, MSG,
-    MSLLHOOKSTRUCT, MUI_LANGUAGE_NAME, OBJID_WINDOW, PM_NOREMOVE, POINT, PROPERTYID,
-    RRF_RT_REG_DWORD, RRF_RT_REG_SZ, SMTO_ABORTIFHUNG, SMTO_BLOCK, SM_CXDOUBLECLK, SM_CYDOUBLECLK,
-    UIA_HWND, VK_LWIN, VK_RWIN, VK_SHIFT, VT_EMPTY, WH_KEYBOARD_LL, WH_MOUSE_LL,
-    WINEVENT_OUTOFCONTEXT, WM_APP, WM_IME_CONTROL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_QUIT, WM_RBUTTONDOWN,
-    WM_SYSKEYDOWN, WM_USER, WPARAM, WS_CHILD,
+    GUI_INMENUMODE, GUI_POPUPMENUMODE, GUI_SYSTEMMENUMODE, GWL_STYLE, GW_OWNER, HANDLE, HHOOK,
+    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, HKL, HWINEVENTHOOK, HWND, INVALID_HANDLE_VALUE,
+    KBDLLHOOKSTRUCT, KEY_READ, LASTINPUTINFO, LCID, LLKHF_EXTENDED, LOCALE_ALLOW_NEUTRAL_NAMES,
+    LOCALE_NAME_MAX_LENGTH, LPARAM, LRESULT, MAPVK_VK_TO_CHAR, MSG, MSLLHOOKSTRUCT,
+    MUI_LANGUAGE_NAME, OBJID_WINDOW, PM_NOREMOVE, POINT, PROPERTYID, RRF_RT_REG_DWORD,
+    RRF_RT_REG_SZ, SMTO_ABORTIFHUNG, SMTO_BLOCK, SM_CXDOUBLECLK, SM_CYDOUBLECLK, UIA_HWND, VK_LWIN,
+    VK_RWIN, VK_SHIFT, VT_EMPTY, WH_KEYBOARD_LL, WH_MOUSE_LL, WINEVENT_OUTOFCONTEXT, WM_APP,
+    WM_IME_CONTROL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEHWHEEL,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_QUIT, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_USER, WPARAM,
+    WS_CHILD,
+};
+use super::win32_bindings::{
+    IAgileObject, IUIAutomationCacheRequest, IUIAutomationPropertyChangedEventHandler,
+    IUIAutomationPropertyChangedEventHandler_Impl, TreeScope_Element, VARIANT,
 };
 use super::win32_bindings::{RtlGetVersion, ToUnicodeEx, OSVERSIONINFOW};
-use windows_core::{Error, Interface, BOOL, BSTR, PWSTR};
+use windows_core::{implement, Error, Interface, BOOL, BSTR, PWSTR};
 
 use super::element_mapping::{
-    map_element, truncate_text, LocatorMeasurements, MeasuredIndex, MeasuredPair,
-    NativeElementProperties,
+    map_element, scan_for_target, truncate_text, walk_tree_path, LocatorMeasurements, MeasuredPair,
+    NativeElementProperties, TreePathNode,
 };
 use super::hook_diagnostics;
+use super::hook_watch::{self, HookWatch};
 use super::language::{names_a_language, parse_multi_string, tag_from_wide};
 use super::pre_capture::{
     pre_capture_click, Built, PreCapture, Readiness, SessionPreCapture, PROCESS_DESCRIBERS,
@@ -378,6 +387,31 @@ struct DragSource {
     at_press: WindowAtInput,
 }
 
+/// Whether an event in `event_window` fires in the root window that received
+/// the input, `input_window` (DCP-8). With no input window noted, or the
+/// event in the input's own window, it does; otherwise the two windows' roots
+/// decide, `root_of` giving a window with no root as itself.
+fn in_the_input_root(event_window: i64, input_window: i64, root_of: impl Fn(i64) -> i64) -> bool {
+    input_window == 0
+        || input_window == event_window
+        || root_of(event_window) == root_of(input_window)
+}
+
+/// The window a drag start is written in: the window pressed in, as it stood
+/// at the press. A kept press always notes its place; were it missing, the
+/// window released in stands in, its root and rectangle read by the worker
+/// when it gets the event.
+fn drag_start_source(
+    drag_source: Option<DragSource>,
+    release_window: i64,
+    release_pid: u32,
+) -> (i64, u32, Option<WindowAtInput>) {
+    match drag_source {
+        Some(source) => (source.window, source.process_id, Some(source.at_press)),
+        None => (release_window, release_pid, None),
+    }
+}
+
 /// The rectangle of the top-level window `root`; `None` where it could not
 /// be read or reads as empty (a window already destroyed). Sends the window no
 /// message, so it is safe on the hooks.
@@ -646,11 +680,15 @@ thread_local! {
     /// dialog that opens afterwards.
     static INPUT_LAST_KEYBOARD_WINDOW: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
 
+    /// The focus epoch under which a value change with no keyboard input was
+    /// last dispatched to mark the focused field
+    /// (`input_dispatch_marking_value_change`); `0` for none.
+    static INPUT_MARKING_EPOCH: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+
     /// Timestamp of the most recent left click — stamped at WM_LBUTTONDOWN (a
     /// selection can fire between down and up) and again when WM_LBUTTONUP
-    /// classifies a click. Focus WinEvents within `timing::CLICK_REDUNDANCY_MS`
-    /// of it are suppressed as redundant; a selection within it is the click's
-    /// (DCP-7).
+    /// classifies a click. A selection within `timing::CLICK_REDUNDANCY_MS` of
+    /// it is the click's (DCP-7).
     static INPUT_LAST_CLICK_TIMESTAMP: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 
     /// Selections made while the left button was down, held until its
@@ -702,6 +740,9 @@ pub struct WindowsCapture {
     input_thread_id: Option<u32>,
     /// Join handle for the Input_Thread.
     input_thread: Option<JoinHandle<Result<(), CaptureError>>>,
+    /// The watcher that reports hooks gone silent while the person works
+    /// (DCP-22). Present only while capturing.
+    hook_watch_thread: Option<JoinHandle<()>>,
     /// Shared queue of pending commit-barrier requests handed to the
     /// Input_Thread (docent#298). Present only while capturing.
     flush_requests: Option<FlushQueue>,
@@ -723,6 +764,9 @@ pub struct WindowsCapture {
     /// Whether the captures this layer starts measure their timings: not
     /// while a re-record is open.
     timings_measuring: bool,
+    /// The fields that took a paste or a drop, kept across this layer's
+    /// captures: a pause is a stop and a start, and lifts no mark (DCP-9).
+    marked_fields: Arc<super::worker_pool::MarkedFields>,
 }
 
 impl WindowsCapture {
@@ -735,6 +779,7 @@ impl WindowsCapture {
             bridge_thread: None,
             input_thread_id: None,
             input_thread: None,
+            hook_watch_thread: None,
             flush_requests: None,
             pending_directory: None,
             action_sender: None,
@@ -742,6 +787,7 @@ impl WindowsCapture {
             timings: Timings::off(),
             timings_sink: None,
             timings_measuring: true,
+            marked_fields: Arc::default(),
         }
     }
 }
@@ -899,6 +945,7 @@ impl WindowsCapture {
     /// warning rather than allowed to hang `start()`'s error path.
     fn abort_failed_start(&mut self) {
         self.active.store(false, Ordering::SeqCst);
+        stop_value_listener();
         self.input_thread_id = None;
 
         if let Some(handle) = self.input_thread.take() {
@@ -998,6 +1045,55 @@ fn post_quit(tid: u32) -> bool {
     posted.as_bool()
 }
 
+/// The watcher of DCP-22: every [`hook_watch::HOOK_WATCH_POLL_MS`] it puts the
+/// time Windows last saw input by the person (`GetLastInputInfo`) beside the
+/// time either low-level hook was last handed one, and sends one
+/// [`hook_watch::notice`] on the action stream when the hooks went silent
+/// while the person worked. It reads nothing of another program, and it ends
+/// within [`HOOK_WATCH_STEP`] of `active` being cleared.
+fn spawn_hook_watch(active: Arc<AtomicBool>, sender: Sender<ActionEvent>) -> JoinHandle<()> {
+    thread::spawn(move || {
+        let mut watch = HookWatch::new();
+        let mut waited = Duration::ZERO;
+        let poll = Duration::from_millis(hook_watch::HOOK_WATCH_POLL_MS);
+        while active.load(Ordering::SeqCst) {
+            thread::sleep(HOOK_WATCH_STEP);
+            waited += HOOK_WATCH_STEP;
+            if waited < poll {
+                continue;
+            }
+            waited = Duration::ZERO;
+            let now = unsafe { GetTickCount() };
+            if let Some(silence) = watch.poll(now, last_input_tick(), hook_watch::last_hook_call())
+            {
+                eprintln!(
+                    "[WindowsCapture] Warning: Windows saw input {} ms after the last input \
+                     the capture hooks were handed; what the person did since is not recorded \
+                     (DCP-22)",
+                    silence.silent_ms
+                );
+                let _ = sender.send(hook_watch::notice(silence, current_timestamp_ms()));
+            }
+        }
+    })
+}
+
+/// How often the watcher looks at `active`, so a stop never waits on its poll.
+const HOOK_WATCH_STEP: Duration = Duration::from_millis(100);
+
+/// The tick of the person's last input as Windows holds it
+/// (`GetLastInputInfo`), `None` where Windows gives none.
+fn last_input_tick() -> Option<u32> {
+    let mut info = LASTINPUTINFO {
+        cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,
+        dwTime: 0,
+    };
+    // SAFETY: `info` is a LASTINPUTINFO with `cbSize` set, as the call needs.
+    unsafe { GetLastInputInfo(&mut info) }
+        .as_bool()
+        .then_some(info.dwTime)
+}
+
 /// Wait up to `timeout` for `handle` to finish, then join it. Returns the
 /// join's result, or `None` when the deadline passed with the thread still
 /// running: the handle is dropped, a warning naming the thread and `when` is
@@ -1067,6 +1163,8 @@ impl CaptureLayer for WindowsCapture {
 
         self.active.store(true, Ordering::SeqCst);
         hook_diagnostics::reset();
+        // A listener that does not start leaves every field's value read.
+        start_value_listener();
         self.timings = Timings::from_environment();
         if let Some(sink) = &self.timings_sink {
             self.timings = Timings::sending_to(self.timings.is_on(), sink.clone());
@@ -1083,30 +1181,35 @@ impl CaptureLayer for WindowsCapture {
         let (ready_tx, ready_rx) = std::sync::mpsc::channel::<()>();
 
         // --- Create WorkerPool with WORKER_COUNT workers ---
-        let mut pool = WorkerPool::new(WORKER_COUNT, sender.clone(), {
-            let excluded_pid = excluded_pid.clone();
-            let ready_tx = ready_tx.clone();
-            let timings = self.timings.clone();
-            move |index, rx, queue_len, action_sender, pending| {
+        let mut pool = WorkerPool::with_marked_fields(
+            WORKER_COUNT,
+            sender.clone(),
+            Arc::clone(&self.marked_fields),
+            {
                 let excluded_pid = excluded_pid.clone();
                 let ready_tx = ready_tx.clone();
-                let timings = timings.clone();
-                thread::spawn(move || {
-                    let backend = WindowsAccessibilityBackend::new();
-                    worker_loop_with_timings(
-                        index,
-                        backend,
-                        rx,
-                        queue_len,
-                        action_sender,
-                        excluded_pid,
-                        pending,
-                        Some(ready_tx),
-                        timings,
-                    );
-                })
-            }
-        });
+                let timings = self.timings.clone();
+                move |index, rx, queue_len, action_sender, pending| {
+                    let excluded_pid = excluded_pid.clone();
+                    let ready_tx = ready_tx.clone();
+                    let timings = timings.clone();
+                    thread::spawn(move || {
+                        let backend = WindowsAccessibilityBackend::new();
+                        worker_loop_with_timings(
+                            index,
+                            backend,
+                            rx,
+                            queue_len,
+                            action_sender,
+                            excluded_pid,
+                            pending,
+                            Some(ready_tx),
+                            timings,
+                        );
+                    })
+                }
+            },
+        );
 
         // Block (bounded) until every worker is past its cold init and looping.
         // We expect exactly WORKER_COUNT "ready" signals; the generous per-signal
@@ -1230,6 +1333,13 @@ impl CaptureLayer for WindowsCapture {
             return Err(e);
         }
 
+        // The hooks count as called from the moment they are in place, so an
+        // input during a slow start is no silence (DCP-22).
+        hook_watch::begin_session(unsafe { GetTickCount() });
+        if let Some(tx) = self.action_sender.clone() {
+            self.hook_watch_thread = Some(spawn_hook_watch(self.active.clone(), tx));
+        }
+
         Ok(())
     }
 
@@ -1291,6 +1401,12 @@ impl CaptureLayer for WindowsCapture {
             }
         }
 
+        // The hook watcher ends within one of its short sleeps once `active`
+        // is cleared; a bounded join, like the input thread's.
+        if let Some(handle) = self.hook_watch_thread.take() {
+            let _ = bounded_join(handle, STOP_INPUT_JOIN_TIMEOUT, "hook watch", "after stop");
+        }
+
         // End the bridge to get the pool back for shutdown. The shutdown
         // message, not the Input_Thread's exit, ends it, so an abandoned
         // Input_Thread still holding its sender cannot keep it waiting.
@@ -1310,6 +1426,10 @@ impl CaptureLayer for WindowsCapture {
         if let Some(mut pool) = self.worker_pool.take() {
             pool.shutdown();
         }
+
+        // No worker takes a carried value any more; the listener lets go of
+        // its watch on its own thread, and nothing waits on it.
+        stop_value_listener();
 
         self.flush_requests = None;
         self.pending_directory = None;
@@ -1431,7 +1551,6 @@ fn input_thread_main(
     // --- Store thread-local state for hook callbacks ---
     INPUT_RAW_SENDER.with(|s| *s.borrow_mut() = Some(raw_tx));
     INPUT_SEQUENCE_COUNTER.with(|c| *c.borrow_mut() = Some(sequence_counter));
-    CONTEXTS_INTRODUCED_AT.clear();
     INPUT_ACTIVE.with(|a| *a.borrow_mut() = Some(active.clone()));
     INPUT_EXCLUDED_PID.with(|p| *p.borrow_mut() = Some(excluded_pid));
     INPUT_INCLUDED_PID.with(|p| *p.borrow_mut() = Some(included_pid));
@@ -1591,7 +1710,6 @@ fn input_thread_main(
     INPUT_FLUSH_REQUESTS.with(|q| *q.borrow_mut() = None);
     INPUT_FOREGROUND_PID.with(|p| p.set(0));
     INPUT_CONTEXTS.with(|c| *c.borrow_mut() = Default::default());
-    CONTEXTS_INTRODUCED_AT.clear();
     INPUT_MOUSE_DOWN_POS.with(|p| p.set(None));
     INPUT_LEFT_PRESS.with(|p| p.set(None));
     INPUT_LEFT_PRESS_PLACE.with(|p| *p.borrow_mut() = None);
@@ -1603,6 +1721,7 @@ fn input_thread_main(
     INPUT_LAST_INPUT_WINDOW.with(|w| w.set(0));
     INPUT_LAST_KEYBOARD_TIMESTAMP.with(|t| t.set(0));
     INPUT_LAST_KEYBOARD_WINDOW.with(|w| w.set(0));
+    INPUT_MARKING_EPOCH.with(|e| e.set(0));
     INPUT_LAST_CLICK_TIMESTAMP.with(|t| t.set(0));
 
     Ok(())
@@ -1622,22 +1741,243 @@ fn input_thread_main(
 /// 1; 0 means "not counted". Process-wide, so the workers read it directly.
 static FOCUS_EPOCH: AtomicU64 = AtomicU64::new(1);
 
-/// The number of the latest focus event the Input_Thread dispatched
-/// (`AccessibilityBackend::focus_events_dispatched`); `0` before the first.
-/// Process-wide, so the workers read it directly.
-static FOCUS_EVENTS_DISPATCHED: AtomicU64 = AtomicU64::new(0);
-
-/// The number of the event that introduced each context of the capture
-/// session (`AccessibilityBackend::context_introduced_before`, docent#817).
-/// Noted on the Input_Thread as it dispatches; process-wide, so the workers
-/// read it directly. Cleared when the Input_Thread starts and stops.
-static CONTEXTS_INTRODUCED_AT: super::worker_pool::ContextsIntroducedAt =
-    super::worker_pool::ContextsIntroducedAt::new();
-
 /// The key presses the Input_Thread dispatched, numbered per window
 /// (`AccessibilityBackend::keys_dispatched`, docent#761). Process-wide, so the
 /// workers read it directly.
 static KEYS_DISPATCHED: super::worker_pool::KeyNumbers = super::worker_pool::KeyNumbers::new();
+
+/// The capture session's value listener (desktop capture DCP-1, DCP-18), shared
+/// by the workers; `None` while no capture runs, or where it could not start,
+/// and then every field's value is read.
+static VALUE_LISTENER: Mutex<Option<ValueListener<WatchTarget>>> = Mutex::new(None);
+
+/// The value listener, for a call that returns at once.
+fn with_value_listener<T>(ask: impl FnOnce(&ValueListener<WatchTarget>) -> T) -> Option<T> {
+    let listener = VALUE_LISTENER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    listener.as_ref().map(ask)
+}
+
+/// Start the session's value listener, in place of any left from before.
+fn start_value_listener() {
+    let started = ValueListener::start("docent-value-listener", UiaRegistrar::build);
+    let old = std::mem::replace(
+        &mut *VALUE_LISTENER
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+        started,
+    );
+    if let Some(old) = old {
+        old.stop();
+    }
+}
+
+/// Stop the session's value listener; nothing waits on its thread.
+fn stop_value_listener() {
+    let old = VALUE_LISTENER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take();
+    if let Some(old) = old {
+        old.stop();
+    }
+}
+
+/// The field a watch is on, as the listener's thread finds it.
+enum WatchTarget {
+    /// A control, by its window handle: the listener finds its element itself.
+    Control(i64),
+    /// An element a worker described.
+    Element(AgileElement),
+}
+
+/// A UI Automation element that says it can be used from any thread: it
+/// answers the `IAgileObject` query. Only such an element is handed to the
+/// listener's thread; a field whose element does not is not watched, and its
+/// value is read.
+struct AgileElement(IUIAutomationElement);
+
+// SAFETY: built only by `AgileElement::of`, for an element that answered the
+// `IAgileObject` query, which COM defines as an object that may be used from
+// any thread of the process.
+unsafe impl Send for AgileElement {}
+
+impl AgileElement {
+    fn of(element: &IUIAutomationElement) -> Option<Self> {
+        element.cast::<IAgileObject>().ok()?;
+        Some(Self(element.clone()))
+    }
+}
+
+/// Whether a call's answer is a success, in either form a binding gives it.
+trait Succeeded {
+    fn succeeded(self) -> bool;
+}
+
+impl Succeeded for windows_core::HRESULT {
+    fn succeeded(self) -> bool {
+        self.is_ok()
+    }
+}
+
+impl Succeeded for windows_core::Result<()> {
+    fn succeeded(self) -> bool {
+        self.is_ok()
+    }
+}
+
+/// The listener's side of UI Automation, on the listener's own thread: its
+/// own apartment and client, a cache request that brings each event's
+/// password answer with it, and the one registration it holds.
+struct UiaRegistrar {
+    uia: IUIAutomation,
+    cache: IUIAutomationCacheRequest,
+    watched: Option<(
+        IUIAutomationElement,
+        IUIAutomationPropertyChangedEventHandler,
+    )>,
+    // Dropped last: the interfaces above are released before COM ends.
+    _apartment: ComApartment,
+}
+
+impl UiaRegistrar {
+    /// Built on the listener's thread. `None` where COM, the client or the
+    /// cache request could not be had: then nothing is watched.
+    fn build() -> Option<Self> {
+        unsafe {
+            let apartment = CoInitializeEx(None, COINIT_MULTITHREADED as u32)
+                .ok()
+                .ok()
+                .map(|()| ComApartment)?;
+            let uia: IUIAutomation =
+                CoCreateInstance(&CUIAutomation, None, CLSCTX_ALL as u32).ok()?;
+            let cache = uia.CreateCacheRequest().ok()?;
+            if !cache.AddProperty(UIA_IsPasswordPropertyId).succeeded() {
+                return None;
+            }
+            Some(Self {
+                uia,
+                cache,
+                watched: None,
+                _apartment: apartment,
+            })
+        }
+    }
+}
+
+impl Registrar for UiaRegistrar {
+    type Field = WatchTarget;
+
+    fn watch(&mut self, field: WatchTarget, watch: u64, window: i64, slot: &Arc<Slot>) {
+        let element = match field {
+            WatchTarget::Control(control) => {
+                let hwnd = HWND(control as *mut _);
+                if control == 0 || !unsafe { IsWindow(Some(hwnd)) }.as_bool() {
+                    return;
+                }
+                match unsafe {
+                    self.uia
+                        .ElementFromHandle(UIA_HWND(control as isize as *mut _))
+                } {
+                    Ok(element) => element,
+                    Err(_) => return,
+                }
+            }
+            WatchTarget::Element(AgileElement(element)) => element,
+        };
+        let handler: IUIAutomationPropertyChangedEventHandler = OnValueChange {
+            watch,
+            window,
+            slot: Arc::clone(slot),
+        }
+        .into();
+        let properties = [UIA_ValueValuePropertyId];
+        let added = unsafe {
+            self.uia.AddPropertyChangedEventHandlerNativeArray(
+                &element,
+                TreeScope_Element,
+                &self.cache,
+                &handler,
+                properties.as_ptr(),
+                properties.len() as i32,
+            )
+        };
+        if !added.succeeded() {
+            return;
+        }
+        self.watched = Some((element, handler));
+    }
+
+    fn unwatch(&mut self) {
+        if let Some((element, handler)) = self.watched.take() {
+            let _ = unsafe {
+                self.uia
+                    .RemovePropertyChangedEventHandler(&element, &handler)
+            };
+        }
+    }
+}
+
+/// The handler of one watch's value-change events. It runs on a thread UI
+/// Automation picks, with another program's data: it asks nothing of that
+/// program, has no path that panics, and writes nothing to a log. It stamps
+/// the event with the latest key of the field's window first, then leaves
+/// what [`carried_of`] keeps, in the order it states.
+#[implement(IUIAutomationPropertyChangedEventHandler)]
+struct OnValueChange {
+    watch: u64,
+    window: i64,
+    slot: Arc<Slot>,
+}
+
+impl IUIAutomationPropertyChangedEventHandler_Impl for OnValueChange_Impl {
+    fn HandlePropertyChangedEvent(
+        &self,
+        sender: windows_core::Ref<'_, IUIAutomationElement>,
+        _property: PROPERTYID,
+        new_value: &VARIANT,
+    ) -> windows_core::Result<()> {
+        let stamp = KEYS_DISPATCHED.latest(self.window);
+        let kept = carried_of(
+            self.slot.is_current(self.watch),
+            || match sender.as_ref() {
+                Some(element) => unsafe { cached_password(element) },
+                None => PasswordAnswer::NoAnswer,
+            },
+            || unsafe { carried_text(new_value) },
+        );
+        if let Some(carried) = kept {
+            self.slot.keep(self.watch, stamp, carried);
+        }
+        Ok(())
+    }
+}
+
+/// The password answer an event's element brought with it (the cache request
+/// asked for it). Only a `VT_BOOL` answer is an answer here: `true` a password
+/// field, `false` no password field. A failed read, an empty answer and an
+/// answer of any other type are no answer, and the event's value is not
+/// taken (DCP-11, DCP-18).
+unsafe fn cached_password(element: &IUIAutomationElement) -> PasswordAnswer {
+    let answer = element
+        .GetCachedPropertyValueEx(UIA_IsPasswordPropertyId, true)
+        .ok()
+        .and_then(|answer| Variant::from_raw(answer).as_bool());
+    match answer {
+        Some(true) => PasswordAnswer::Password,
+        Some(false) => PasswordAnswer::NoPassword,
+        None => PasswordAnswer::NoAnswer,
+    }
+}
+
+/// The text a value-change event carried, copied out of the event's VARIANT,
+/// which stays the event's; `None` for any type but a string.
+unsafe fn carried_text(value: &VARIANT) -> Option<String> {
+    // A bitwise view that is never cleared: what it views is not ours.
+    let view = std::mem::ManuallyDrop::new(Variant::from_raw(std::ptr::read(value)));
+    view.as_bstr().map(|text| String::from_utf16_lossy(text))
+}
 
 /// Count a focus or foreground change a program reported (the low half of
 /// the epoch). One atomic add.
@@ -1653,6 +1993,53 @@ fn focus_epoch_advance_by_person() {
         super::worker_pool::FOCUS_EPOCH_PERSON_STEP,
         Ordering::SeqCst,
     );
+}
+
+/// A value change with no keyboard input in its window in the second before
+/// it (DCP-7) writes nothing; it is dispatched to mark the field that has the
+/// focus (DCP-9, [`super::worker_pool::VALUE_CHANGE_WITH_NO_KEY`]) when it
+/// comes from the control that holds the keyboard focus in the window in
+/// front, and only the first such change under one focus epoch: the focused
+/// field is the same for the rest, and a program that changes a value many
+/// times a second (a progress bar, a clock) is described once.
+fn input_dispatch_marking_value_change(
+    hwnd: HWND,
+    window_handle: i64,
+    process_id: u32,
+    timestamp: u64,
+) {
+    let foreground = unsafe { GetForegroundWindow() };
+    let focused = unsafe { focused_control_of_thread(GetWindowThreadProcessId(foreground, None)) };
+    if foreground.0.is_null() || focused != hwnd.0 as i64 {
+        return;
+    }
+    let epoch = FOCUS_EPOCH.load(Ordering::SeqCst);
+    if INPUT_MARKING_EPOCH.with(|last| last.replace(epoch)) == epoch {
+        return;
+    }
+    input_dispatch_raw_event(RawEvent {
+        event_type: RawEventType::ValueChange,
+        sequence_id: 0,
+        timestamp,
+        screen_x: 0,
+        screen_y: 0,
+        window_handle,
+        process_id,
+        key_code: 0,
+        modifiers: (false, false, false, false),
+        ctrl_alt_read: None,
+        scroll_delta: 0.0,
+        callback_params: [0, 0, super::worker_pool::VALUE_CHANGE_WITH_NO_KEY, 0],
+        key_value: 0,
+        keyboard_layout: 0,
+        keyboard_thread: 0,
+        caps_lock: false,
+        pre_captured_element: None,
+        focus_epoch: 0,
+        held: Vec::new(),
+        window_title: None,
+        window_at_input: None,
+    });
 }
 
 /// Dispatch a `RawEvent` to the bridge thread, after the foreground event
@@ -1676,7 +2063,6 @@ fn input_dispatch_raw_event(mut event: RawEvent) {
     INPUT_CONTEXTS.with(|c| {
         super::worker_pool::dispatch_introducing(
             &mut c.borrow_mut(),
-            &CONTEXTS_INTRODUCED_AT,
             event,
             root,
             foreground_root,
@@ -1703,10 +2089,11 @@ fn input_dispatch_raw_event(mut event: RawEvent) {
 /// The title of `hwnd` as the system holds it, read on the Input_Thread with
 /// a foreground event, while the window is there (docent#801). It sends the
 /// window no message, so a window whose thread does not answer cannot hold
-/// the hooks. Read into the 512-unit buffer [`get_window_title`] uses;
+/// the hooks. Read into the buffer [`get_window_title`] uses
+/// ([`TEXT_READ_UNITS`]);
 /// `None` when the window has no title or is gone.
 fn input_window_title(hwnd: HWND) -> Option<String> {
-    let mut buf = [0u16; 512];
+    let mut buf = [0u16; TEXT_READ_UNITS];
     let len = unsafe { InternalGetWindowText(hwnd, PWSTR(buf.as_mut_ptr()), buf.len() as i32) };
     (len > 0).then(|| String::from_utf16_lossy(&buf[..len as usize]))
 }
@@ -1725,9 +2112,8 @@ fn input_root_of(window_handle: i64) -> i64 {
     }
 }
 
-/// Assign a sequence ID and send a `RawEvent` to the bridge thread; the ID
-/// assigned.
-fn input_send_raw_event(mut event: RawEvent) -> u64 {
+/// Assign a sequence ID and send a `RawEvent` to the bridge thread.
+fn input_send_raw_event(mut event: RawEvent) {
     event.focus_epoch = FOCUS_EPOCH.load(Ordering::SeqCst);
     // Assign monotonic sequence ID.
     let seq_id = INPUT_SEQUENCE_COUNTER.with(|c| {
@@ -1746,7 +2132,6 @@ fn input_send_raw_event(mut event: RawEvent) -> u64 {
             let _ = sender.send(BridgeMessage::Event(Box::new(event)));
         }
     });
-    seq_id
 }
 
 /// What the Input_Thread does with a window event the scope filters drop:
@@ -2384,59 +2769,6 @@ unsafe fn input_win_event_handle(
             }
         }
 
-        x if x == EVENT_OBJECT_FOCUS as u32 => {
-            // Only dispatch focus if correlated with recent user input.
-            // Programmatic focus changes (e.g., SetFocus calls from apps)
-            // will not have a preceding input event within the window.
-            if !input_correlated(timestamp, timing::FOCUS_CORRELATION_MS) {
-                return; // Programmatic focus — suppress.
-            }
-
-            // Suppress focus events that follow a mouse click —
-            // timing::is_click_redundant decides. The click already captures
-            // the interaction — focus is redundant.
-            // Focus is only meaningful when caused by Tab key (keyboard navigation).
-            let mouse_down = INPUT_MOUSE_DOWN_POS.with(|p| p.get().is_some());
-            if mouse_down {
-                return; // Click in progress — focus is redundant.
-            }
-            let last_click = INPUT_LAST_CLICK_TIMESTAMP.with(|t| t.get());
-            if timing::is_click_redundant(timestamp, last_click) {
-                return; // Recent click — focus is redundant.
-            }
-
-            input_dispatch_raw_event(RawEvent {
-                event_type: RawEventType::Focus,
-                sequence_id: 0,
-                timestamp,
-                screen_x: 0,
-                screen_y: 0,
-                window_handle,
-                process_id,
-                key_code: 0,
-                modifiers: (false, false, false, false),
-                ctrl_alt_read: None,
-                scroll_delta: 0.0,
-                // The event's number among the focus events dispatched,
-                // counted here, where the event is sure to be sent.
-                callback_params: [
-                    id_object as i64,
-                    id_child as i64,
-                    (FOCUS_EVENTS_DISPATCHED.fetch_add(1, Ordering::SeqCst) + 1) as i64,
-                    0,
-                ],
-                key_value: 0,
-                keyboard_layout: 0,
-                keyboard_thread: 0,
-                caps_lock: false,
-                pre_captured_element: None,
-                focus_epoch: 0,
-                held: Vec::new(),
-                window_title: None,
-                window_at_input: None,
-            });
-        }
-
         x if x == EVENT_OBJECT_VALUECHANGE as u32 => {
             // Only dispatch value-change if correlated with recent keyboard input
             // that targeted the SAME window (root ancestor). This prevents
@@ -2448,29 +2780,19 @@ unsafe fn input_win_event_handle(
                 last_keyboard,
                 timing::VALUE_CHANGE_CORRELATION_MS,
             ) {
-                return; // No recent keyboard input — suppress.
+                // No recent keyboard input: nothing to write, but it can
+                // mark the field that has the focus (DCP-9).
+                input_dispatch_marking_value_change(hwnd, window_handle, process_id, timestamp);
+                return;
             }
             // Check that the keyboard input targeted the same root window.
             let last_kb_window = INPUT_LAST_KEYBOARD_WINDOW.with(|w| w.get());
-            if last_kb_window != 0 && last_kb_window != window_handle {
-                // Keyboard was in a different window — this value change is
-                // from a newly opened dialog, not from user typing.
-                let vc_root = GetAncestor(hwnd, GA_ROOT as u32);
-                let kb_root = HWND(last_kb_window as *mut _);
-                let kb_root_resolved = GetAncestor(kb_root, GA_ROOT as u32);
-                let vc_root_h = if vc_root.0.is_null() {
-                    hwnd.0 as i64
-                } else {
-                    vc_root.0 as i64
-                };
-                let kb_root_h = if kb_root_resolved.0.is_null() {
-                    last_kb_window
-                } else {
-                    kb_root_resolved.0 as i64
-                };
-                if vc_root_h != kb_root_h {
-                    return; // Different root window — suppress.
-                }
+            if !in_the_input_root(window_handle, last_kb_window, input_root_of) {
+                // Keyboard was in a different root window: this value change
+                // is from a newly opened dialog, not from user typing. Nothing
+                // to write, but it can mark the field that has the focus (DCP-9).
+                input_dispatch_marking_value_change(hwnd, window_handle, process_id, timestamp);
+                return;
             }
 
             input_dispatch_raw_event(RawEvent {
@@ -2502,7 +2824,7 @@ unsafe fn input_win_event_handle(
             // A selection is user-caused only when correlated with recent
             // input — uncorrelated events are the application's own doing
             // (timers, async loads, background refresh), and idle background
-            // apps fire them continuously. Same doctrine as the focus gate.
+            // apps fire them continuously.
             if !input_correlated(timestamp, timing::SELECTION_CORRELATION_MS) {
                 return; // No recent user input — programmatic selection.
             }
@@ -2513,23 +2835,8 @@ unsafe fn input_win_event_handle(
             // fires selection events when it opens, whether the dialog was
             // opened by a click on "Open..." or by Ctrl+O).
             let input_window = INPUT_LAST_INPUT_WINDOW.with(|w| w.get());
-            if input_window != 0 && input_window != window_handle {
-                let sel_root = GetAncestor(hwnd, GA_ROOT as u32);
-                let input_hwnd = HWND(input_window as *mut _);
-                let input_root = GetAncestor(input_hwnd, GA_ROOT as u32);
-                let sel_root_h = if sel_root.0.is_null() {
-                    hwnd.0 as i64
-                } else {
-                    sel_root.0 as i64
-                };
-                let input_root_h = if input_root.0.is_null() {
-                    input_window
-                } else {
-                    input_root.0 as i64
-                };
-                if sel_root_h != input_root_h {
-                    return; // Different root window — dialog init noise.
-                }
+            if !in_the_input_root(window_handle, input_window, input_root_of) {
+                return; // Different root window — dialog init noise.
             }
 
             // The input the choice was made by, which the worker writes one
@@ -2684,6 +2991,9 @@ unsafe extern "system" fn input_mouse_ll_proc(
     w_param: WPARAM,
     l_param: LPARAM,
 ) -> LRESULT {
+    if n_code >= 0 {
+        hook_watch::hook_called(GetTickCount());
+    }
     let depth = INPUT_MOUSE_HOOK_DEPTH.with(|d| {
         d.set(d.get() + 1);
         d.get()
@@ -2815,14 +3125,8 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                         // released in.
                         let ((down_modifiers, down_ctrl_alt), down_held) = INPUT_DRAG_START_KEYS
                             .with(|k| k.borrow_mut().at_release(|| input_keys_held()));
-                        // A kept press always notes its place; were it missing,
-                        // the release's own window would stand in, as before.
-                        let (source_window, source_pid, source_at) = match drag_source {
-                            Some(source) => {
-                                (source.window, source.process_id, Some(source.at_press))
-                            }
-                            None => (window_handle, pid, None),
-                        };
+                        let (source_window, source_pid, source_at) =
+                            drag_start_source(drag_source, window_handle, pid);
                         input_dispatch_raw_event(RawEvent {
                             event_type: RawEventType::DragStart { source_coords },
                             sequence_id: 0,
@@ -3074,17 +3378,25 @@ unsafe fn input_keys_held() -> super::held_keys::KeysHeld {
 /// system's own record of the thread's input state: it sends the thread no
 /// message, so it returns at once however busy the program is.
 unsafe fn focused_control_of_thread(thread_id: u32) -> i64 {
+    focus_and_menu_of_thread(thread_id).0
+}
+
+/// [`focused_control_of_thread`], and whether the window system holds the
+/// thread in a menu mode (a menu bar, a pop-up or a window menu open), from
+/// the same one read. `(0, false)` when nothing can be read.
+unsafe fn focus_and_menu_of_thread(thread_id: u32) -> (i64, bool) {
     if thread_id == 0 {
-        return 0;
+        return (0, false);
     }
     let mut info = GUITHREADINFO {
         cbSize: std::mem::size_of::<GUITHREADINFO>() as u32,
         ..Default::default()
     };
     if GetGUIThreadInfo(thread_id, &mut info).as_bool() {
-        info.hwndFocus.0 as i64
+        let menu = (GUI_INMENUMODE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE) as u32;
+        (info.hwndFocus.0 as i64, info.flags & menu != 0)
     } else {
-        0
+        (0, false)
     }
 }
 
@@ -3099,6 +3411,9 @@ unsafe extern "system" fn input_keyboard_ll_proc(
     w_param: WPARAM,
     l_param: LPARAM,
 ) -> LRESULT {
+    if n_code >= 0 {
+        hook_watch::hook_called(GetTickCount());
+    }
     // Which keys are down is kept for every keystroke the hook is handed, in
     // an excluded window and outside an active capture too: a key held down
     // across either boundary is still a held key when its next key-down is
@@ -3190,11 +3505,12 @@ unsafe extern "system" fn input_keyboard_ll_proc(
                 }
 
                 // The control holding the keyboard focus, for the worker to
-                // settle the key on; none for a key with no window, whose
+                // settle the key on, and whether the thread had a menu open
+                // at the key (DCP-13); none for a key with no window, whose
                 // focused control is the excluded window's.
-                let control = match attribution {
-                    KeyAttribution::NoWindow => 0,
-                    _ => focused_control_of_thread(thread_id),
+                let (control, in_menu) = match attribution {
+                    KeyAttribution::NoWindow => (0, false),
+                    _ => focus_and_menu_of_thread(thread_id),
                 };
                 // What the input method of that control says of itself at
                 // this press, before the key takes effect; none for a key
@@ -3256,7 +3572,12 @@ unsafe extern "system" fn input_keyboard_ll_proc(
                             }
                             | super::held_keys::input_method_param(input_method),
                         control,
-                        INPUT_PART_FOCUS.with(|note| note.borrow().of(control)),
+                        INPUT_PART_FOCUS.with(|note| note.borrow().of(control))
+                            | if in_menu {
+                                super::worker_pool::KEY_IN_OPEN_MENU
+                            } else {
+                                0
+                            },
                         i64::from(layout_char)
                             | super::held_keys::dead_as_pressed_param(dead_as_pressed)
                             | if repeat {
@@ -4051,15 +4372,6 @@ pub(crate) fn control_type_name(id: i32) -> &'static str {
     }
 }
 
-/// Identity-scan cap per measured locator candidate: at most this many
-/// `CompareElements` COM calls per `FindAll` result. Past the cap,
-/// `match_count` ships with `match_index` absent (not measured).
-const MAX_MATCH_SCAN: i32 = 50;
-
-/// Cap on the ancestor walk when building the tree path (pre-existing bound,
-/// promoted to a named constant).
-const MAX_TREE_PATH_ANCESTORS: usize = 20;
-
 /// Convert a UIA element to an `ElementDescription` using the element mapping
 /// module, INCLUDING measured locator match statistics (docent#139). This is
 /// the worker path: measurement adds bounded work (up to 3 `FindAll` calls +
@@ -4069,22 +4381,11 @@ pub(crate) unsafe fn uia_element_to_description(
     uia: &IUIAutomation,
     element: &IUIAutomationElement,
 ) -> Option<ElementDescription> {
-    uia_element_to_description_in_window(uia, element).map(|(description, _)| description)
-}
-
-/// [`uia_element_to_description`], together with the top-level window handle
-/// the description resolved for the element (`0` when it resolved none): the
-/// handle a context id is made of.
-pub(crate) unsafe fn uia_element_to_description_in_window(
-    uia: &IUIAutomation,
-    element: &IUIAutomationElement,
-) -> Option<(ElementDescription, i64)> {
-    let (mut props, control_type_id, window_root, window_handle) =
-        gather_native_properties(uia, element);
+    let (mut props, control_type_id, window_root, _) = gather_native_properties(uia, element);
     if let Some(root) = window_root {
         props.measurements = measure_candidates(uia, &root, element, control_type_id, &props);
     }
-    Some((map_element(&props), window_handle))
+    Some(map_element(&props))
 }
 
 /// Convert a UIA element to an `ElementDescription` WITHOUT measuring match
@@ -4205,8 +4506,8 @@ unsafe fn control_view_condition(
 
 /// Measure one candidate: ONE `FindAll(TreeScope_Subtree, …)` over the window
 /// root (window itself included), then a bounded identity scan. Returns
-/// `None` when the query failed or matched nothing (pair absent = not
-/// measured; the schema minimum for `match_count` is 1).
+/// `None` when the query failed (pair absent = not measured); a query that
+/// matched nothing is a measured zero.
 unsafe fn measure_pair(
     uia: &IUIAutomation,
     scope: &IUIAutomationElement,
@@ -4216,32 +4517,12 @@ unsafe fn measure_pair(
     let cond = control_view_condition(uia, condition)?;
     let found = scope.FindAll(TreeScope_Subtree, &cond).ok()?;
     let len = found.Length().ok()?;
-    if len <= 0 {
-        return None;
-    }
-    let scan = len.min(MAX_MATCH_SCAN);
-    for i in 0..scan {
-        if let Ok(el) = found.GetElement(i) {
-            if uia
-                .CompareElements(&el, target)
+    scan_for_target(len, |i| {
+        found.GetElement(i).is_ok_and(|el| {
+            uia.CompareElements(&el, target)
                 .map(|b| b.as_bool())
                 .unwrap_or(false)
-            {
-                return Some(MeasuredPair {
-                    count: len as u32,
-                    index: MeasuredIndex::Found(i as u32),
-                });
-            }
-        }
-    }
-    let index = if len > MAX_MATCH_SCAN {
-        MeasuredIndex::NotMeasured
-    } else {
-        MeasuredIndex::NotMatched
-    };
-    Some(MeasuredPair {
-        count: len as u32,
-        index,
+        })
     })
 }
 
@@ -4428,23 +4709,15 @@ unsafe fn top_level_hwnd(native_hwnd: i32) -> i64 {
     }
 }
 
-/// Build the tree path for a UIA element by walking up the control view,
-/// annotated with the window root (docent#139).
-///
-/// The walk itself is unchanged from the original `build_tree_path` (same
-/// segments, same cap, same selector output). Additionally, the top-level
-/// window handle is resolved from the FIRST hwnd-backed node on the walk up —
-/// the element itself for classic Win32, or the nearest host window for
-/// windowless providers (WPF/XAML children, Chromium content, DirectUI), which
-/// report `NativeWindowHandle` = 0 for themselves while the walk passes
-/// through their hwnd-backed host. The visited node whose handle IS that
-/// top-level handle marks the window-root position in the path, and the
-/// top-level window ELEMENT (via `ElementFromHandle`) becomes the measurement
-/// scope. When no hwnd-backed node is seen within the walk cap, the offset
-/// and scope are `None` — locator measurement is skipped and the `tree_path`
-/// entry is omitted, so the recorded value never contradicts the schema's
-/// "from the window root". The top-level handle itself is returned fourth (`0`
-/// when none was seen), and the declared language last (empty when none).
+/// Build the tree path for a UIA element (docent#139): [`walk_tree_path`]
+/// over the nodes of UI Automation's control view, which holds the cap, the
+/// window-root rule and the language rule. Windowless providers (WPF/XAML
+/// children, Chromium content, DirectUI) report `NativeWindowHandle` = 0 for
+/// themselves, so the top-level window is resolved from their hwnd-backed
+/// host on the walk up. Returns the path, the window root's offset in it, the
+/// top-level window ELEMENT (via `ElementFromHandle`, the measurement scope;
+/// `None` when no node had a handle), the top-level handle (`0` when none)
+/// and the declared language (empty when none).
 unsafe fn build_tree_path_with_root(
     uia: &IUIAutomation,
     element: &IUIAutomationElement,
@@ -4455,100 +4728,65 @@ unsafe fn build_tree_path_with_root(
     i64,
     String,
 ) {
-    let mut path = Vec::new();
-    // Pre-reverse index of the node identified as the top-level window.
-    let mut root_pre_index: Option<usize> = None;
-    // Resolved lazily from the first hwnd-backed node the walk visits.
-    let mut root_hwnd: i64 = 0;
-
-    // Reads a node's native handle, resolves the top-level handle from the
-    // first non-zero one, and reports whether this node IS the top-level
-    // window. Total: any failure reads as handle 0.
-    let mut note_node = |node: &IUIAutomationElement| -> bool {
-        let handle = get_i32_property(node, UIA_NativeWindowHandlePropertyId);
-        if handle == 0 {
-            return false;
-        }
-        if root_hwnd == 0 {
-            root_hwnd = top_level_hwnd(handle);
-        }
-        handle as i64 == root_hwnd
-    };
-
-    let control_type_id = get_i32_property(element, UIA_ControlTypePropertyId);
-    let name = get_string_property(element, UIA_NamePropertyId);
-    let tag = control_type_name(control_type_id);
-
-    let segment = if name.is_empty() {
-        tag.to_string()
-    } else {
-        format!("{tag}:{name}")
-    };
-    path.push(segment);
-    if note_node(element) {
-        root_pre_index = Some(0);
-    }
-    // The language of the nearest node, from the element up to its top-level
-    // window, that reports one. Once the window root is found, nodes above it
-    // are not asked: the desktop is not part of the application. An ancestor's
-    // answer counts only when the walk confirmed the window root, since
-    // without one nothing shows the ancestor was inside the window.
-    let own_language = get_culture_tag(element);
-    let mut inherited_language = String::new();
-
     let walker = uia.ControlViewWalker().ok();
-
-    if let Some(walker) = walker {
-        let mut current = element.clone();
-        for _ in 0..MAX_TREE_PATH_ANCESTORS {
-            match walker.GetParentElement(&current) {
-                Ok(parent) => {
-                    let parent_type_id = get_i32_property(&parent, UIA_ControlTypePropertyId);
-                    let parent_name = get_string_property(&parent, UIA_NamePropertyId);
-                    let parent_tag = control_type_name(parent_type_id);
-
-                    let seg = if parent_name.is_empty() {
-                        parent_tag.to_string()
-                    } else {
-                        format!("{parent_tag}:{parent_name}")
-                    };
-                    path.push(seg);
-                    let within_window = root_pre_index.is_none();
-                    if note_node(&parent) && root_pre_index.is_none() {
-                        root_pre_index = Some(path.len() - 1);
-                    }
-                    if within_window && own_language.is_empty() && inherited_language.is_empty() {
-                        inherited_language = get_culture_tag(&parent);
-                    }
-                    current = parent;
-                }
-                Err(_) => break,
-            }
-        }
-    }
-
-    path.reverse();
-    // Convert the pre-reverse index to the post-reverse offset. The offset
-    // stands on its own: it records that the root node was positively
-    // identified IN the path, independent of scope resolution below.
-    let window_root_offset = root_pre_index.map(|i| path.len() - 1 - i);
-
-    let window_root = if root_hwnd != 0 {
-        uia.ElementFromHandle(UIA_HWND(root_hwnd as isize as *mut _))
+    let walked = walk_tree_path(
+        &UiaPathNode {
+            walker: walker.as_ref(),
+            element: element.clone(),
+        },
+        |handle| top_level_hwnd(handle as i32),
+    );
+    let window_root = if walked.root_handle != 0 {
+        uia.ElementFromHandle(UIA_HWND(walked.root_handle as isize as *mut _))
             .ok()
     } else {
         None
     };
+    (
+        walked.path,
+        walked.window_root_offset,
+        window_root,
+        walked.root_handle,
+        walked.language,
+    )
+}
 
-    let language = if !own_language.is_empty() {
-        own_language
-    } else if root_pre_index.is_some() {
-        inherited_language
-    } else {
-        String::new()
-    };
+/// A UI Automation element as the tree-path walk reads it, its parents read
+/// through the control view.
+struct UiaPathNode<'a> {
+    walker: Option<&'a IUIAutomationTreeWalker>,
+    element: IUIAutomationElement,
+}
 
-    (path, window_root_offset, window_root, root_hwnd, language)
+impl TreePathNode for UiaPathNode<'_> {
+    fn segment(&self) -> String {
+        unsafe {
+            let tag = control_type_name(get_i32_property(&self.element, UIA_ControlTypePropertyId));
+            let name = get_string_property(&self.element, UIA_NamePropertyId);
+            if name.is_empty() {
+                tag.to_string()
+            } else {
+                format!("{tag}:{name}")
+            }
+        }
+    }
+
+    fn native_handle(&self) -> i64 {
+        unsafe { get_i32_property(&self.element, UIA_NativeWindowHandlePropertyId) as i64 }
+    }
+
+    fn language(&self) -> String {
+        unsafe { get_culture_tag(&self.element) }
+    }
+
+    fn parent(&self) -> Option<Self> {
+        let walker = self.walker?;
+        let parent = unsafe { walker.GetParentElement(&self.element) }.ok()?;
+        Some(UiaPathNode {
+            walker: self.walker,
+            element: parent,
+        })
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -4822,8 +5060,15 @@ unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> BOOL 
 // Utility functions
 // ---------------------------------------------------------------------------
 
+/// The units of the buffer a window title or an executable path is read
+/// into: what is read holds at most one unit less, the rest is cut (the
+/// session format's `context_switch` row states the cut).
+const TEXT_READ_UNITS: usize = 512;
+
+/// The title of `hwnd`, cut to fit [`TEXT_READ_UNITS`]; empty when it has
+/// none.
 pub(crate) unsafe fn get_window_title(hwnd: HWND) -> String {
-    let mut buf = [0u16; 512];
+    let mut buf = [0u16; TEXT_READ_UNITS];
     let len = GetWindowTextW(hwnd, PWSTR(buf.as_mut_ptr()), buf.len() as i32);
     if len > 0 {
         String::from_utf16_lossy(&buf[..len as usize])
@@ -4866,21 +5111,32 @@ fn process_exe_name(pid: u32) -> Option<String> {
             false,
             pid,
         ))?;
-        let mut buf = [0u16; 512];
-        let len = GetModuleFileNameExW(Some(h), None, PWSTR(buf.as_mut_ptr()), buf.len() as u32);
+        let name = exe_name_read_by(|buf| {
+            GetModuleFileNameExW(Some(h), None, PWSTR(buf.as_mut_ptr()), buf.len() as u32)
+        });
         let _ = CloseHandle(h);
-        if len == 0 {
-            return None;
-        }
-        let full_path = String::from_utf16_lossy(&buf[..len as usize]);
-        Some(
-            full_path
-                .rsplit('\\')
-                .next()
-                .unwrap_or(&full_path)
-                .to_string(),
-        )
+        name
     }
+}
+
+/// The last segment of the executable path `read` writes into a buffer of
+/// [`TEXT_READ_UNITS`] units, `read` giving the number of units written
+/// (`0` for none). A longer path is cut by the read, so its name is a
+/// fragment of the path.
+fn exe_name_read_by(read: impl FnOnce(&mut [u16]) -> u32) -> Option<String> {
+    let mut buf = [0u16; TEXT_READ_UNITS];
+    let len = read(&mut buf);
+    if len == 0 {
+        return None;
+    }
+    let full_path = String::from_utf16_lossy(&buf[..(len as usize).min(buf.len())]);
+    Some(
+        full_path
+            .rsplit('\\')
+            .next()
+            .unwrap_or(&full_path)
+            .to_string(),
+    )
 }
 
 pub(crate) fn current_timestamp_ms() -> u64 {
@@ -5038,9 +5294,10 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
             // an unresponsive window could hang the worker indefinitely (the
             // root cause behind the capture.stop() hangs). MTA removes the pump
             // obligation; COM marshals calls without requiring the caller to
-            // pump. Each worker owns its own IUIAutomation instance and never
-            // marshals live elements across threads, so the MTA element-affinity
-            // caveat does not apply.
+            // pump. Each worker owns its own IUIAutomation instance. The one
+            // live element handed to another thread is the field the value
+            // listener watches (DCP-18), and only where the element says it
+            // can be used from any thread (`AgileElement`).
             CoInitializeEx(None, COINIT_MULTITHREADED as u32)
                 .ok()
                 .map_err(|e| CaptureError::ComInit(e.to_string()))?;
@@ -5073,12 +5330,6 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
         let uia = self.uia.as_ref()?;
         let focused = unsafe { uia.GetFocusedElement().ok()? };
         unsafe { uia_element_to_description(uia, &focused) }
-    }
-
-    fn focused_element_in_window(&self) -> Option<(ElementDescription, i64)> {
-        let uia = self.uia.as_ref()?;
-        let focused = unsafe { uia.GetFocusedElement().ok()? };
-        unsafe { uia_element_to_description_in_window(uia, &focused) }
     }
 
     fn focused_element_marked(&self) -> Option<ElementDescription> {
@@ -5119,16 +5370,33 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
         FOCUS_EPOCH.load(Ordering::SeqCst)
     }
 
-    fn focus_events_dispatched(&self) -> u64 {
-        FOCUS_EVENTS_DISPATCHED.load(Ordering::SeqCst)
-    }
-
-    fn context_introduced_before(&self, window: i64, sequence_id: u64) -> bool {
-        CONTEXTS_INTRODUCED_AT.introduced_before(window, sequence_id)
-    }
-
     fn keys_dispatched(&self, window: i64) -> u64 {
         KEYS_DISPATCHED.latest(window)
+    }
+
+    fn watch_value(&self, control: i64, window: i64) -> u64 {
+        let target = if control != 0 {
+            WatchTarget::Control(control)
+        } else {
+            let marked = self.marked.borrow();
+            match marked.as_ref().and_then(AgileElement::of) {
+                Some(element) => WatchTarget::Element(element),
+                // Not to be handed to another thread: read as before.
+                None => {
+                    with_value_listener(|listener| listener.unwatch());
+                    return 0;
+                }
+            }
+        };
+        with_value_listener(|listener| listener.watch(target, window)).unwrap_or(0)
+    }
+
+    fn end_value_watch(&self) {
+        with_value_listener(|listener| listener.unwatch());
+    }
+
+    fn carried_value(&self, watch: u64, number: u64) -> Option<CarriedValue> {
+        with_value_listener(|listener| listener.take(watch, number)).flatten()
     }
 
     fn is_foreground_window(&self, window_handle: i64) -> bool {
@@ -5510,6 +5778,7 @@ mod tests {
         is_password_value, is_recognized_by_exe_name, layout_char, windows_should_keep_event,
         GetCurrentThreadId, MapVirtualKeyExW, Variant, BSTR, HKL, VT_EMPTY,
     };
+    use super::{drag_start_source, in_the_input_root, DragSource, WindowAtInput};
     use crate::capture::key_value::{
         answer_of, dead_as_held_of, key_value_name, value_as_pressed, Held, LayoutAnswer,
         LayoutAnswers,
@@ -5560,6 +5829,7 @@ mod tests {
     /// title a switch written after its window closed keeps (docent#801): a
     /// titled window gives its title, and a window that is gone gives none.
     #[test]
+    #[serial_test::serial(real_windows)]
     fn a_window_s_title_is_read_with_its_foreground_event_and_none_once_it_is_gone() {
         use crate::capture::win32_bindings::{CreateWindowExW, DestroyWindow};
         let hwnd = unsafe {
@@ -5590,6 +5860,75 @@ mod tests {
         assert_eq!(super::input_window_title(hwnd), None);
     }
 
+    /// A window title longer than the read's buffer is cut to 511 UTF-16
+    /// units, by the worker's read and by the Input_Thread's alike, as the
+    /// session format's `context_switch` row states for `title`.
+    #[test]
+    #[serial_test::serial(real_windows)]
+    fn a_title_longer_than_511_units_is_cut_to_511_by_both_title_reads() {
+        use crate::capture::win32_bindings::{CreateWindowExW, DestroyWindow};
+        let title: Vec<u16> = "t"
+            .repeat(600)
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let hwnd = unsafe {
+            CreateWindowExW(
+                0,
+                windows_core::w!("STATIC"),
+                windows_core::PCWSTR(title.as_ptr()),
+                0,
+                0,
+                0,
+                100,
+                100,
+                None,
+                None,
+                None,
+                Some(std::ptr::null()),
+            )
+        };
+        assert!(!hwnd.0.is_null(), "failed to create a window");
+        let worker_read = unsafe { super::get_window_title(hwnd) };
+        let input_read = super::input_window_title(hwnd);
+        assert!(
+            unsafe { DestroyWindow(hwnd) }.as_bool(),
+            "failed to destroy the window"
+        );
+        assert_eq!(worker_read, "t".repeat(511));
+        assert_eq!(input_read, Some("t".repeat(511)));
+    }
+
+    /// An executable path longer than the read's buffer leaves a fragment of
+    /// it as the name, as the session format's `context_switch` row states
+    /// for `source`. The read stands in for `GetModuleFileNameExW`, which
+    /// cuts the path to the buffer, keeping one unit for its end mark.
+    #[test]
+    fn an_executable_path_longer_than_511_units_leaves_a_fragment_as_the_name() {
+        let path: Vec<u16> = format!("C:\\{}\\app.exe", "d".repeat(600))
+            .encode_utf16()
+            .collect();
+        let read_like_the_system = |buf: &mut [u16]| {
+            let kept = path.len().min(buf.len() - 1);
+            buf[..kept].copy_from_slice(&path[..kept]);
+            buf[kept] = 0;
+            kept as u32
+        };
+        assert_eq!(
+            super::exe_name_read_by(read_like_the_system),
+            Some("d".repeat(511 - 3))
+        );
+        assert_eq!(
+            super::exe_name_read_by(|buf: &mut [u16]| {
+                let short: Vec<u16> = "C:\\Apps\\app.exe".encode_utf16().collect();
+                buf[..short.len()].copy_from_slice(&short);
+                short.len() as u32
+            }),
+            Some("app.exe".to_string())
+        );
+        assert_eq!(super::exe_name_read_by(|_| 0), None);
+    }
+
     /// What the Input_Thread reads of an event's window at the input
     /// (`input_window_at`): the top-level window and its rectangle while the
     /// window is there, and no rectangle once it is gone. And what the read
@@ -5597,6 +5936,7 @@ mod tests {
     /// 50 microseconds a read on average, measured over 2000 reads (printed
     /// with `--nocapture`).
     #[test]
+    #[serial_test::serial(real_windows)]
     fn the_window_read_at_the_input_is_cheap_and_has_no_rect_once_the_window_is_gone() {
         use crate::capture::win32_bindings::{CreateWindowExW, DestroyWindow};
         let hwnd = unsafe {
@@ -6379,6 +6719,39 @@ mod tests {
         assert!(!is_password_value(Some(&empty)));
     }
 
+    // -- the text a value-change event carried (DCP-18) ---------------------
+
+    /// An event that carried no value (`VT_EMPTY`, as a classic edit field's
+    /// does) leaves nothing, so the field is read; an empty text is the
+    /// empty value, which is a value.
+    #[test]
+    fn an_event_with_no_value_leaves_nothing_and_an_empty_text_is_the_empty_value() {
+        use crate::capture::value_listener::{carried_of, Carried, PasswordAnswer};
+        let kept = |value: &Variant| {
+            carried_of(
+                true,
+                || PasswordAnswer::NoPassword,
+                || unsafe { super::carried_text(value.as_raw()) },
+            )
+        };
+
+        // SAFETY: a zeroed VARIANT is VT_EMPTY and owns nothing to clear.
+        let empty = unsafe { Variant::from_raw(VARIANT::default()) };
+        assert_eq!(empty.vt(), VT_EMPTY);
+        assert_eq!(unsafe { super::carried_text(empty.as_raw()) }, None);
+        assert_eq!(kept(&empty), None);
+
+        let no_text = Variant::from(BSTR::from(""));
+        assert_eq!(
+            unsafe { super::carried_text(no_text.as_raw()) },
+            Some(String::new())
+        );
+        assert_eq!(kept(&no_text), Some(Carried::Value(String::new())));
+
+        let text = Variant::from(BSTR::from("ab"));
+        assert_eq!(kept(&text), Some(Carried::Value("ab".to_string())));
+    }
+
     #[test]
     fn is_password_value_reads_an_answer_of_another_type_as_a_password() {
         assert!(is_password_value(Some(&Variant::from(0i32))));
@@ -6935,6 +7308,68 @@ mod tests {
         );
 
         clear_input_scope_state();
+    }
+
+    // -- the window scoping of a value change or a selection (DCP-8) -------
+
+    /// Two top-level windows: 100 with its child 101, and 200 with its child
+    /// 201. Any other window has no root and stands for itself.
+    fn root_of(window: i64) -> i64 {
+        match window {
+            101 => 100,
+            201 => 200,
+            _ => window,
+        }
+    }
+
+    #[test]
+    fn an_event_in_the_root_that_received_the_input_is_in_scope() {
+        assert!(
+            in_the_input_root(101, 100, root_of),
+            "a child of the input's root"
+        );
+        assert!(
+            in_the_input_root(100, 101, root_of),
+            "the root of the input's child"
+        );
+        assert!(
+            in_the_input_root(101, 101, root_of),
+            "the input's own window"
+        );
+    }
+
+    #[test]
+    fn an_event_in_another_root_than_the_input_is_out_of_scope() {
+        assert!(!in_the_input_root(201, 101, root_of));
+        assert!(!in_the_input_root(200, 100, root_of));
+    }
+
+    #[test]
+    fn with_no_input_window_noted_every_event_is_in_scope() {
+        assert!(in_the_input_root(201, 0, root_of));
+    }
+
+    // -- the drag pair's window ---------------------------------------------
+
+    #[test]
+    fn a_drag_start_is_in_the_window_pressed_in_as_it_stood_at_the_press() {
+        let at_press = WindowAtInput {
+            root: 1000,
+            rect: Some(crate::capture::WindowRect {
+                x: 10,
+                y: 20,
+                width: 300,
+                height: 200,
+            }),
+        };
+        let source = DragSource {
+            window: 1001,
+            process_id: 7,
+            at_press: at_press.clone(),
+        };
+        let (window, pid, at) = drag_start_source(Some(source), 2001, 8);
+        assert_eq!((window, pid), (1001, 7), "the press's window and process");
+        assert_eq!(at, Some(at_press), "the window as it stood at the press");
     }
 
     // -- pointer gesture classification (DCP-10) ---------------------------
@@ -7748,6 +8183,7 @@ mod file_dialog_read_tests {
     /// whether or not the system hides its extension; once the dialog has
     /// closed, a read from the same window returns none.
     #[test]
+    #[serial_test::serial(real_windows)]
     fn a_file_dialog_read_from_its_open_button_names_the_folder_and_the_file() {
         let mut opened = open_test_dialog(DialogKind::Open, "open", &[FILE], FILE);
         let child = opened.child;
@@ -7778,6 +8214,7 @@ mod file_dialog_read_tests {
     /// box are both readable, so the none is the box's and not a dialog
     /// still loading.
     #[test]
+    #[serial_test::serial(real_windows)]
     fn a_file_dialog_with_an_empty_file_name_box_reads_as_none() {
         let opened = open_test_dialog(DialogKind::Open, "empty", &[FILE], "");
         let mut backend = WindowsAccessibilityBackend::new();
@@ -7939,6 +8376,7 @@ mod file_dialog_read_tests {
     /// names the list. Whether the focus is in either is the desktop's, so it
     /// is not asserted.
     #[test]
+    #[serial_test::serial(real_windows)]
     fn a_selection_names_the_combo_box_its_list_belongs_to_and_its_edit_field() {
         let window = ChoiceWindow::open();
         let mut backend = WindowsAccessibilityBackend::new();
@@ -7971,6 +8409,7 @@ mod file_dialog_read_tests {
 
     /// An element is within its control and not within another.
     #[test]
+    #[serial_test::serial(real_windows)]
     fn the_combo_box_s_edit_field_is_within_it_and_not_within_the_list_box() {
         let window = ChoiceWindow::open();
         let mut backend = WindowsAccessibilityBackend::new();
@@ -7998,6 +8437,7 @@ mod file_dialog_read_tests {
     /// the File name text as shown — the file to be written, which need not
     /// exist and is not looked up on disk.
     #[test]
+    #[serial_test::serial(real_windows)]
     fn a_save_as_dialog_read_names_the_folder_and_the_text() {
         let opened = open_test_dialog(DialogKind::SaveAs, "save", &[FILE], "docent-692-new");
         let mut backend = WindowsAccessibilityBackend::new();

@@ -261,11 +261,11 @@ STC-4's hermetic serving:
   candidate (`match_count: 1`, `match_index: 0`) on at least one element —
   the conformance-vector work reuses these pages unchanged:
 
-  | strategy                                                       | covered by      |
-  | -------------------------------------------------------------- | --------------- |
-  | id, test_id, text, title, alt_text, tag_name, css (structural) | ext-click-basic |
-  | name                                                           | ext-file-upload |
-  | placeholder                                                    | ext-type-blur   |
+  | strategy                                                                  | covered by      |
+  | ------------------------------------------------------------------------- | --------------- |
+  | id, test_id, text, title, alt_text, tag_name, role_name, css (structural) | ext-click-basic |
+  | name                                                                      | ext-file-upload |
+  | placeholder, label                                                        | ext-type-blur   |
 
 - Fixed pixel sizes for geometry the session depends on (scroll containers);
   no animation, no time/locale-dependent text, `lang="en"` on the document element — EXCEPT the two pages that pin how the recorded `language` is read: `ext-click-basic` gives one button a `lang` of its own, and the `ext-iframe` frame page declares none — no external
@@ -279,9 +279,7 @@ STC-4's hermetic serving:
 
 **STC-7.** Input drivers use only trusted-input-safe APIs — an API that
 synthesizes untrusted events records nothing (Playwright's `selectOption` is
-the known example; sessions drive dropdowns with real clicks and keys). A
-driver never uses Tab to move focus off a field it just typed into (the blur
-races the input-correlation window); deliberate blurs click a neutral target.
+the known example; sessions drive dropdowns with real clicks and keys).
 File uploads supply buffer-backed files with fixed names and bytes, never
 machine-local paths.
 
@@ -432,9 +430,7 @@ at element granularity (extension rows carry exactly `session`, `vector`,
 every strategy in the test's per-platform emitted lists (kept in step with the
 emitters by hand) to a real committed vector — on the desktop, a
 strategy MAY instead carry a recorded reason on the ledger's gap side, and
-the union equals the emitted set. On the extension, `role_name` and `label`
-are schema-reserved and not emitted, so they are outside the extension's
-vector scope.
+the union equals the emitted set.
 
 ### Determinism
 
@@ -479,7 +475,8 @@ The desktop leg reuses this machinery (the same meta-schema, the locks STC-11 st
   these two (`labeled_by` is not a UIA property-condition; `tree_path` counting
   is O(nodes × depth)). The offline harness has no runtime budget, so it measures
   both by evaluating their stated query over the committed snapshot and records
-  the resulting `match_count` / `match_index` — derived FROM the snapshot, so lock
+  the resulting `match_count` / `match_index` (a query that selects nothing is
+  encoded as [session-format](../technical/session-format.md) states) — derived FROM the snapshot, so lock
   (5) re-derives every eligible one and the assembler's rebuild of the committed
   vector re-derives each whole. This is the only place a vector's `locators` may
   exceed the captured element, and only on those two strategies.
@@ -522,7 +519,7 @@ The desktop leg reuses this machinery (the same meta-schema, the locks STC-11 st
 ## Out of scripted reach (loud exclusions)
 
 - **Autofill fills (docent#233).** Chrome's autofill dropdown is browser chrome: neither Playwright nor CDP can select an entry. No scripted session and no manual scenario (the extension's manual tests are retired). The issue is its home.
-- **`context_open`/`context_switch`/`context_close` as user actions.** Tab/window chrome interactions have no trusted-input driver: a scripted `bringToFront`/`page.close()` is programmatic by definition, and capture rightly filters it. `ext-tab-open` pins the in-page half of the boundary. A user click that opens a tab records the click plus the entries of the new context's establishment (core CP-17): its `context_open`, a known diff (docent#252), and the navigation that loads the link's destination.
+- **`context_open`/`context_switch`/`context_close` as user actions.** Tab/window chrome interactions have no trusted-input driver: a scripted `bringToFront`/`page.close()` is programmatic by definition, and capture rightly filters it. `ext-tab-open` pins the in-page half of the boundary. A user click that opens a tab records the click plus the entries of the new context's establishment (core CP-17): its `context_open` and the navigation that loads the link's destination.
 - **Recorder-presence loss (docent#222/#226).** The corpus deliberately runs under the frame-readiness discipline that controls this failure class away. Adversarial injection timing belongs to those issues, not to deterministic scripting.
 
 ## Known caveats

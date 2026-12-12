@@ -29,17 +29,18 @@ The rest of the crate refers to the implementation only through the `Capture` ty
 The pipeline around the seam is platform-agnostic and reusable, so a per-OS
 backend implements observation, not delivery:
 
-- **The worker pool** (`src/capture/worker_pool.rs`). Routing, sequence numbering, the held-buffer drains, the flush barrier, and the bounded shutdown are generic over a second, finer seam: the `AccessibilityBackend` trait. A platform implements it for its accessibility queries (element-at-point, focused element, window title/rect, dialog reading). The Windows backend runs its capture through this pool; a new platform can do the same and inherit the delivery guarantees wholesale.
+- **The worker pool** (`src/capture/worker_pool.rs`). Routing, sequence numbering, the held-buffer drains, the flush barrier, and the bounded shutdown are generic over a second, finer seam: the `AccessibilityBackend` trait. A platform implements it for its accessibility queries (element-at-point, focused element, window title/rect, dialog reading). The Windows backend runs its capture through this pool; a new platform can do the same and inherit the delivery guarantees wholesale. A backend keeps the pool's record of the fields that took a paste or a drop across a pause, handing it to each new pool (`WorkerPool::with_marked_fields`), since a pool made with `new` starts an empty one.
 - **Shared classification logic.** Free of platform API calls, so it compiles on every target:
   - scroll debounce/coalescing, the process-filter base rule and the executable-name comparison (`src/capture/scroll.rs`);
   - timing constants and predicates (`src/capture/timing.rs`);
-  - action/element mapping and the coordinate fallback (`src/capture/action_mapping.rs`, `src/capture/element_mapping.rs`, `src/capture/coordinate.rs`).
+  - action/element mapping and the coordinate fallback (`src/capture/action_mapping.rs`, `src/capture/element_mapping.rs`, `src/capture/coordinate.rs`);
+  - the value listener's thread, its one watch and what a value-change event leaves, with the platform's side of a watch injected (`src/capture/value_listener.rs`).
 - **The language readers** (`src/capture/language.rs`). The rules that read a platform's answers (a list of language names, a language tag, which locale identifiers name a language) are pure and compile on every target. The module also holds the one read the pipeline makes outside the `AccessibilityBackend` trait: the user's language preference, stamped on every action where it is built, buffered flushes included, which hold no backend. The module picks the platform's reader per target, and a platform with no reader reports none, which a recording states as null.
 - **The command layer and frontend.** Tauri commands and the panel speak only to the trait; nothing above the seam names a platform.
 
 ## What a backend must satisfy
 
-- **The data contract.** `ActionEvent`/`ActionPayload` mirror the desktop schema family. A backend emits only schema-defined action types, and the internal-only fields (the sequence id, the barrier sentinel) never reach a stored or exported recording.
+- **The data contract.** `ActionEvent`/`ActionPayload` mirror the desktop schema family. A backend emits only schema-defined action types, and the internal-only fields (the sequence id, the barrier sentinel, the hook-silence notice of DCP-22) never reach a stored or exported recording.
 - **The capture doctrine.** The [core capture principles](../../system/capture-principles.md) govern every platform. Each OS surface adds its own capture-principles document beside [`windows/`](windows/capture-principles.md), stating its capture surface, proxies, correlation rules, and delivery guarantees (below). The [docs map](../../../README.md#reserved-areas) reserves `architecture/application/desktop/linux/` for the next OS surface's document.
 - **The delivery guarantees.** Ordered delivery, the commit flush barrier, and the no-drop shutdown are part of what "capture" means here. A backend that bypasses the shared pool must still provide them ([Windows capture principles](windows/capture-principles.md), DCP-2 and DCP-12).
 

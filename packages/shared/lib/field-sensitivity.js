@@ -33,6 +33,18 @@
 export const SENSITIVE_MASK = '••••••••';
 
 /**
+ * The naming rules (`name_from`) that give the extension's `role_name`
+ * locator candidate text the element itself shows: its content, the `value`
+ * attribute a button input shows as its face, and a `legend`, `caption` or
+ * SVG `title` inside it. On a sensitive element a name from one of these is
+ * masked in place; a name by any other rule stays, and none of those holds
+ * the element's content. One list for the extension's
+ * redaction chokepoint and for the sufficiency lint; the locator-resolution
+ * document (LR-24) is its home in the docs.
+ */
+export const OWN_TEXT_NAME_RULES = ['content', 'value', 'legend', 'caption', 'svg-title'];
+
+/**
  * `autocomplete` tokens (HTML spec) that designate payment fields we always mask.
  * Matched case-insensitively against the full token value. Exported because
  * the extension's recorder holds its own copy of this set and of the name
@@ -110,8 +122,26 @@ export function isSensitiveField(element) {
 }
 
 /**
+ * Decode a query-parameter name for matching: `+` is a space and `%XX` escapes
+ * are decoded; a malformed escape leaves the name as written.
+ *
+ * @param {string} name
+ * @returns {string}
+ */
+function decodeParamName(name) {
+  const spaced = name.replace(/\+/g, ' ');
+  try {
+    return decodeURIComponent(spaced);
+  } catch {
+    return spaced;
+  }
+}
+
+/**
  * Return `url` with the VALUES of known-sensitive query parameters replaced by
- * {@link SENSITIVE_MASK}, leaving other params intact. A non-string or
+ * {@link SENSITIVE_MASK} (URL-encoded), keeping every other byte of the URL as
+ * given: only the value text of a matching `name=value` pair changes. A
+ * parameter name with no `=` has no value and stays as it is. A non-string or
  * unparseable URL is returned unchanged (best-effort; never throws).
  *
  * @param {string} url
@@ -119,18 +149,25 @@ export function isSensitiveField(element) {
  */
 export function redactUrl(url) {
   if (typeof url !== 'string' || url === '') return url;
-  let parsed;
   try {
-    parsed = new URL(url);
+    new URL(url);
   } catch {
     return url;
   }
+  const start = url.indexOf('?');
+  if (start === -1) return url;
+  const hash = url.indexOf('#');
+  if (hash !== -1 && hash < start) return url;
+  const end = hash === -1 ? url.length : hash;
+  const mask = encodeURIComponent(SENSITIVE_MASK);
+  const pairs = url.slice(start + 1, end).split('&');
   let changed = false;
-  for (const key of [...parsed.searchParams.keys()]) {
-    if (SENSITIVE_PARAMS.has(key.toLowerCase())) {
-      parsed.searchParams.set(key, SENSITIVE_MASK);
-      changed = true;
-    }
-  }
-  return changed ? parsed.toString() : url;
+  const masked = pairs.map((pair) => {
+    const eq = pair.indexOf('=');
+    if (eq === -1) return pair;
+    if (!SENSITIVE_PARAMS.has(decodeParamName(pair.slice(0, eq)).toLowerCase())) return pair;
+    changed = true;
+    return `${pair.slice(0, eq + 1)}${mask}`;
+  });
+  return changed ? `${url.slice(0, start + 1)}${masked.join('&')}${url.slice(end)}` : url;
 }

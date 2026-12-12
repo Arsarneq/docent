@@ -38,23 +38,34 @@
  */
 export function serializeSnapshot(root, isGroundTruth) {
   // The closed set of attributes a snapshot node carries — exactly the
-  // attributes the emitted extension strategy queries and the label relation
-  // (`for`, `aria-labelledby`) consult, in a fixed sorted order.
+  // attributes the emitted extension strategy queries consult, the role, name
+  // and label rules among them, in a fixed sorted order.
   const attrKeys = [
     'alt',
+    'aria-hidden',
+    'aria-label',
     'aria-labelledby',
     'class',
+    'contenteditable',
     'data-cy',
     'data-qa',
     'data-test',
     'data-test-id',
     'data-testid',
     'for',
+    'hidden',
+    'href',
     'id',
+    'list',
+    'multiple',
     'name',
     'placeholder',
+    'role',
+    'scope',
+    'size',
     'title',
     'type',
+    'value',
   ];
   let counter = 0;
   let groundTruthNodeId = null;
@@ -86,6 +97,20 @@ export function serializeSnapshot(root, isGroundTruth) {
     return attrs;
   };
 
+  // The text nodes around the element's children, in order: one entry before
+  // each child and one after the last, each the text nodes there joined.
+  const textsOf = (el) => {
+    const texts = [''];
+    for (const node of Array.from(el.childNodes ?? [])) {
+      if (node.nodeType === 3) texts[texts.length - 1] += node.data ?? '';
+      else if (node.nodeType === 1) texts.push('');
+    }
+    return texts;
+  };
+  const styleOf = (el) => {
+    const style = el.ownerDocument?.defaultView?.getComputedStyle?.(el);
+    return { display: style?.display || 'inline', visibility: style?.visibility || 'visible' };
+  };
   const walk = (el) => {
     const nodeId = `n${counter++}`;
     if (groundTruthNodeId === null && typeof isGroundTruth === 'function' && isGroundTruth(el)) {
@@ -100,6 +125,8 @@ export function serializeSnapshot(root, isGroundTruth) {
       tag: el.tagName,
       attrs: attrsOf(el),
       text: textOf(el),
+      texts: textsOf(el),
+      ...styleOf(el),
       children,
     };
   };

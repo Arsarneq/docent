@@ -30,7 +30,7 @@ pre-capture describers
 4. **Emission.** Sends the actions to the frontend.
 5. **Frontend.** Puts each action in its place in the pending list (DCP-2).
 
-The pre-capture describers describe a clicked element while the mouse hook still holds the click ([pre-capture at a click](#pre-capture-at-a-click)).
+The pre-capture describers describe a clicked element while the mouse hook still holds the click ([pre-capture at a click](#pre-capture-at-a-click)). The value listener is a thread role of [DCP-1](capture-principles.md#architecture).
 
 ## Pre-capture at a click
 
@@ -48,9 +48,15 @@ budget = hook timeout − HOOK_WORK_MARGIN_MS
 
 `HOOK_WORK_MARGIN_MS` is 50 ms, kept for the hook's own work.
 
-**What the budget buys.** Windows passes input on without a low-level hook that does not return within the system's hook timeout. It is understood, though not verified here, that Windows can remove the hook after that, after which nothing the mouse does would be recorded. With the budget the hook is never held past the system's hook timeout, so Windows does not pass the clicks after a slow one on unrecorded, and probably does not remove the hook.
+**What the budget buys.** Microsoft documents what happens to a low-level hook that does not return within the system's hook timeout ([LowLevelKeyboardProc](https://learn.microsoft.com/en-us/windows/win32/winmsg/lowlevelkeyboardproc) and [LowLevelMouseProc](https://learn.microsoft.com/en-us/windows/win32/winmsg/lowlevelmouseproc)): "If the hook procedure times out, the system passes the message to the next hook. However, on Windows 7 and later, the hook is silently removed without being called. There is no way for the application to know whether the hook is removed." After a removal nothing the mouse or keyboard does would be recorded. With the budget the hook is never held past the system's hook timeout, so Windows neither passes the clicks after a slow one on unrecorded nor removes the hook. [Silent hooks](#silent-hooks) covers a removal that happens anyway.
 
 **The cap on describers.** At most `MAX_DESCRIBERS` (5) describer threads are alive in the process at a time. A describer is held while the application it asked has not answered. One still held when a capture session stops counts against the cap of the next session until that application answers, and stop waits on no describer. DCP-13 states what a click gets where no describer could be started.
+
+## Silent hooks
+
+A hook Windows removed, or one that is never handed an input (an application of a higher integrity level, the secure desktop), gives no sign: nothing is recorded and nothing says so. [DCP-22](capture-principles.md#architecture) states when the person is warned and what the warning holds.
+
+The warning says what was seen (Windows had input the hooks were not handed), not why. Input to an application the hooks are not handed gives the same warning as a removed hook. It is not an action: it never enters the pending list or the file. The warning is sent again only after the hooks were handed an input and then fell silent again.
 
 ## The commit flush barrier
 
@@ -58,7 +64,7 @@ DCP-2 holds what the barrier guarantees, its three bounds and what its report st
 
 **Why the commit waits for the marker on the action stream.** The drain command's result and the action events travel different channels with no mutual ordering. Waiting for the command to return would not say that every action had arrived. The marker is on the action stream itself, behind every action of the step.
 
-**Why the barrier does not wait on sequence numbers.** The ids delivered to the frontend are legitimately a subset of those the input thread assigned, because the workers drop or coalesce input. For example, presses of Shift, Ctrl or Alt are dropped, the typing in a field is one action carrying only its last id, and a scroll flushed with no arriving event (the periodic tick or a buffer drain) carries no id at all. So "wait until the highest id assigned has arrived" is unsatisfiable in normal use, and it cannot tell a filtered id from a late one. Only the backend knows when each worker has finished, which is what the barrier, answered by every worker, establishes. The same subset is why the barrier's report counts rescued workers (DCP-2).
+**Why the barrier does not wait on sequence numbers.** The ids delivered to the frontend are legitimately a subset of those the input thread assigned, because the workers drop or coalesce input. For example, presses of Shift, Ctrl or Alt are dropped, and the typing in a field and a scroll are each one action carrying only their last event's id. So "wait until the highest id assigned has arrived" is unsatisfiable in normal use, and it cannot tell a filtered id from a late one. Only the backend knows when each worker has finished, which is what the barrier, answered by every worker, establishes. The same subset is why the barrier's report counts rescued workers (DCP-2).
 
 ## Capture start
 
@@ -70,6 +76,7 @@ What a person who starts a recording gets where a part is slow or fails:
 | The hooks are not in place after 30 s                                                                                                                                              | The recording begins with a warning, and what the person does before the hooks are in place is not recorded |
 | No further worker finishes initializing its accessibility client for 30 s                                                                                                          | The recording begins with a warning, and its first events may be missing                                    |
 | The click pre-capture is not ready, or could not be started                                                                                                                        | The recording begins with a warning. DCP-13 states what a click then gets                                   |
+| The value listener could not be started, or cannot watch a field                                                                                                                   | The recording begins. That field's values are read, as for a field whose event carries no value (DCP-18)    |
 
 ## Where the code is
 

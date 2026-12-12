@@ -12,12 +12,15 @@ export default {
       'packages/extension/tests/unit/frame-trust.test.js',
       'packages/extension/tests/unit/held-keys-relay.test.js',
       'packages/extension/tests/unit/navigation-logic.test.js',
+      'packages/extension/tests/unit/page-opened-tabs.test.js',
       'packages/extension/tests/unit/recorder-logic.test.js',
+      'packages/extension/tests/unit/role-name-label.test.js',
       'packages/extension/tests/unit/recording-mode.test.js',
       'packages/extension/tests/unit/schema-validation.test.js',
       'packages/extension/tests/unit/seam-contract.test.js',
       'packages/extension/tests/unit/service-worker.test.js',
       'packages/extension/tests/unit/service-worker-held-keys.test.js',
+      'packages/extension/tests/unit/service-worker-import.test.js',
       'packages/extension/tests/unit/service-worker-navigation.test.js',
       'packages/extension/tests/unit/service-worker-stored-non-list-projects.test.js',
       'packages/extension/tests/unit/service-worker-stored-null-project.test.js',
@@ -38,5 +41,10 @@ export default {
   thresholds: { break: 75 },
   coverageAnalysis: 'off',
   tempDirName: '.stryker-tmp',
-  timeoutMS: 30000,
+  // A mutant whose kill set never ends is a timeout, and a timeout counts as
+  // caught. Stryker waits 1.5 times the kill set's own run plus this many
+  // milliseconds before it calls one: about 22 seconds here, three times what
+  // one run takes with four running at a time (seven seconds, measured
+  // 2026-12-12), so a run that ends is not cut short.
+  timeoutMS: 15000,
 };

@@ -1,0 +1,19 @@
+# Which license applies to which file, in the REUSE format (https://reuse.software).
+# Docent's code and its other files are GPL-3.0-only. The session format, its
+# specification and its JSON Schemas, is Apache-2.0, so a reader or validator of
+# the format can be built without GPL questions. The license texts are in LICENSES/.
+# Both entries override any SPDX header inside a file, so a file's license is the
+# one this file gives its path. `reuse lint` in CI checks this file and LICENSES/.
+version = 1
+
+[[annotations]]
+path = "**"
+precedence = "override"
+SPDX-FileCopyrightText = "Ivik Niels Riishøj and Docent contributors"
+SPDX-License-Identifier = "GPL-3.0-only"
+
+[[annotations]]
+path = ["schemas/**", "docs/technical/session-format.md"]
+precedence = "override"
+SPDX-FileCopyrightText = "Ivik Niels Riishøj and Docent contributors"
+SPDX-License-Identifier = "Apache-2.0"

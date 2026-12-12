@@ -20,7 +20,7 @@
  * only the version would ship.
  */
 
-import { test as base, expect, chromium } from '@playwright/test';
+import { test as base, expect, chromium } from '../helpers/guarded-test.js';
 import path from 'path';
 import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';

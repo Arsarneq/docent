@@ -160,6 +160,7 @@ jobs:
             # scripts/check-ci-filter.js.
             suiteHeld:
               - '.github/PUBLISHING.md'
+              - '.github/dependabot.yml'
               - '.github/workflows/docs-disposition-audit.yml'
               - '.github/workflows/mutation.yml'
               - '.github/workflows/pin-history.yml'
@@ -719,7 +720,9 @@ jobs:
           needs.changes.outputs.buildScripts == 'true')) ||
       ((github.event_name == 'release' || github.event_name == 'workflow_dispatch') &&
         (inputs.platform == '' || inputs.platform == 'extension'))
-    timeout-minutes: 40
+    # Not a measurement: the job's bound stands above the sum of its step
+    # bounds, which lint:workflow-bounds holds.
+    timeout-minutes: 60
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -800,10 +803,14 @@ jobs:
       # own: inside the job bound alone, a browser that stops responding
       # mid-suite is indistinguishable from a suite that is merely slow. Sized
       # against this step's own observed maximum, whose run-to-run spread the
-      # margin has to leave room above.
+      # margin has to leave room above: on main the step took 20.0 to 23.8
+      # minutes over four push runs (2026-12-12), and a pull request's run
+      # whose 668 tests all passed was cut off at 25.2, so the observed maximum
+      # is above 25.2. Splitting the suite into shards is the planned way to
+      # bring this bound back down.
       - name: Run Playwright tests
         working-directory: packages/extension/tests/e2e
-        timeout-minutes: 25
+        timeout-minutes: 40
         run: xvfb-run npx playwright test
 
       # Superset of truth production: the vectors config also produces the
@@ -1680,12 +1687,14 @@ jobs:
   # releases). Runs the module's own pyramid-layered suites, tests/unit and
   # tests/integration under reference-implementations/control-client, which
   # run nowhere else in CI. The module is its own npm install root with one
-  # runtime dependency (ws) and reads nothing from the repository root, so it
-  # installs its own lockfile and nothing else.
+  # runtime dependency (ws), so it installs its own lockfile and nothing else.
+  # Its test scripts load the runner preload and the test isolation guard from
+  # packages/shared/tests/support, so the job is gated on shared too.
   control-client-tests:
     needs: [lint, changes]
     if: |
       needs.changes.outputs.referenceServer == 'true' ||
+      needs.changes.outputs.shared == 'true' ||
       needs.changes.outputs.ciCore == 'true' ||
       github.event_name == 'release' ||
       github.event_name == 'push' ||
@@ -1716,11 +1725,14 @@ jobs:
   # tests/integration under reference-implementations/mcp-server, which run
   # nowhere else in CI. The server is its own npm install root and builds on
   # the control client beside it, which npm links rather than copies, so both
-  # roots install their own lockfiles.
+  # roots install their own lockfiles. Its test scripts load the runner preload
+  # and the test isolation guard from packages/shared/tests/support, so the job
+  # is gated on shared too.
   mcp-server-tests:
     needs: [lint, changes]
     if: |
       needs.changes.outputs.referenceServer == 'true' ||
+      needs.changes.outputs.shared == 'true' ||
       needs.changes.outputs.ciCore == 'true' ||
       github.event_name == 'release' ||
       github.event_name == 'push' ||
@@ -1934,6 +1946,28 @@ jobs:
           done
           docker run --rm -v "$PWD:/repo" --workdir /repo "$img" -color
 
+  # Checks the licensing data (https://reuse.software): REUSE.toml gives every
+  # tracked file its license (Docent's code GPL-3.0-only, the session format's
+  # spec and schemas Apache-2.0), and this fails on a license named without its
+  # text in LICENSES/, an unused text, or an invalid REUSE.toml. The fsfe/reuse
+  # image is pinned by digest, pre-pulled with retries as in actionlint.
+  reuse:
+    timeout-minutes: 10
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: reuse lint
+        run: |
+          img=fsfe/reuse:6.3.0@sha256:2748d04c2adeb747c9a44831bc99a9cbfd7bf7ff6fc371a4b63204944e3e47b6
+          for i in 1 2 3; do
+            docker pull "$img" && break
+            if [ "$i" = 3 ]; then echo "::error::docker pull failed after 3 attempts"; exit 1; fi
+            echo "docker pull failed (attempt $i), retrying in 5s"; sleep 5
+          done
+          docker run --rm -v "$PWD:/data" "$img" lint
+
   ci-gate:
     timeout-minutes: 10
     runs-on: ubuntu-latest
@@ -1956,10 +1990,11 @@ jobs:
       - coverage-upload
       - zizmor
       - actionlint
+      - reuse
     steps:
       - name: Check job results
         run: |
-          results=("${{ needs.changes.result }}" "${{ needs.lint.result }}" "${{ needs.dependency-audit.result }}" "${{ needs.unit-tests.result }}" "${{ needs.extension-e2e-tests.result }}" "${{ needs.desktop-rust-tests.result }}" "${{ needs.desktop-corpus-diff.result }}" "${{ needs.desktop-vectors-produce.result }}" "${{ needs.desktop-vectors-diff.result }}" "${{ needs.desktop-cross-compile.result }}" "${{ needs.desktop-integration-tests.result }}" "${{ needs.reference-server-tests.result }}" "${{ needs.control-client-tests.result }}" "${{ needs.mcp-server-tests.result }}" "${{ needs.coverage-upload.result }}" "${{ needs.zizmor.result }}" "${{ needs.actionlint.result }}")
+          results=("${{ needs.changes.result }}" "${{ needs.lint.result }}" "${{ needs.dependency-audit.result }}" "${{ needs.unit-tests.result }}" "${{ needs.extension-e2e-tests.result }}" "${{ needs.desktop-rust-tests.result }}" "${{ needs.desktop-corpus-diff.result }}" "${{ needs.desktop-vectors-produce.result }}" "${{ needs.desktop-vectors-diff.result }}" "${{ needs.desktop-cross-compile.result }}" "${{ needs.desktop-integration-tests.result }}" "${{ needs.reference-server-tests.result }}" "${{ needs.control-client-tests.result }}" "${{ needs.mcp-server-tests.result }}" "${{ needs.coverage-upload.result }}" "${{ needs.zizmor.result }}" "${{ needs.actionlint.result }}" "${{ needs.reuse.result }}")
           for result in "${results[@]}"; do
             if [[ "$result" != "success" && "$result" != "skipped" ]]; then
               echo "Job failed with result: $result"

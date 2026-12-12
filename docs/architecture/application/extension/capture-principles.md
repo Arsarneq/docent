@@ -88,9 +88,11 @@ Because the registry is in-memory and the service worker can be suspended, a tab
 - lazily, when an append or a pointer-press report arrives from a tab with no registry entry at all (the missing-entry signature: a suspension is one cause, a clear whose seed does not re-cover that tab another), rather than false-rejecting a legitimate frame whose registration is gone;
 - ahead of a step commit and of a stop, for every tab the seed targets that has no registry entry, so the frames asked to end their typing include the tab typed into.
 
+A frame of a tab that keeps an entry can still be missing from it (another frame of the tab registered again first, after a suspension or a record-start clear). An append or a pointer-press report from such a frame is admitted, and the frame registered, when the browser's frame table names the sender's document as that frame's current, active document. A document the frame has navigated away from is no longer its current document, so its reports stay dropped. The frames asked to end their typing, at a step commit, at a stop and at a pointer press in another frame of the tab, are those of each tab the registry holds, as the registry and the frame table list them, so such a frame's typing ends there too; asking admits nothing.
+
 An entry departs along exactly three routes, the registry's own:
 
-- a subframe is dropped as it navigates away (a main frame is left in place — its registration follows on the load);
+- a subframe is dropped as it navigates away (a main frame is left in place — its registration follows on the load); until the navigation replaces its document, that document is still the frame's current one and is admitted again as stated above;
 - a closed tab's frames go with the tab;
 - the whole registry is cleared at record-start, ahead of the registry seed, and again on every record-stop path — a clear the recording-flag watch repeats when record-start or a record-stop path transitions the flag, and runs alone when a writer outside those paths transitions it.
 
@@ -129,13 +131,14 @@ end-to-end spec enforces the readiness bound.
 - `mousedown` is the press of a pointer button. It ends the typing done so far (ECP-15), and the press of the right button is written as the right-click (ECP-17).
 - `click` is the activation of an element, written as a `click` unless a key caused it (ECP-17).
 - `contextmenu` is the browser's request for a context menu. It is written as the right-click only where neither a press of the right button nor a key asked for the menu (ECP-17).
-- `keydown` is a key press, written as a `key` unless it is text (ECP-13). A press written as a `key` ends the typing done before it (ECP-15).
+- `keydown` is a key press, written as a `key` unless it is text (ECP-13). A press written as a `key` ends the typing done before it (ECP-15). A paste key's press marks the field or editable content it is pressed in as having taken a paste (ECP-15).
 - `keypress` is the character event of a key press, during which the browser enters the key's text. It writes nothing; with `keydown` it tells a key from text (ECP-13).
 - `keyup` is the release of a key. It writes nothing, and the key is no longer held (ECP-18).
 - `change` is a committed value: a `select` choice, an `input` or `textarea` entry (ECP-15), and a file chosen through the OS dialog. A checkbox or radio toggle is recorded by the `click` or the `key` that made it, so its `change` writes nothing.
-- `focusin` is a focus move, recorded only when it follows a Tab key press.
-- `dragstart` is the start of a drag, which names the drag source. No key is known to be down from here on (ECP-18).
-- `drop` is the end of a drag, paired with the source the drag started from. No key is known to be down at it (ECP-18).
+- `focusin` is an element taking the focus. It writes nothing (ECP-12): what a field held as it took the focus is what its entry is compared with (ECP-15).
+- `dragstart` is the start of a drag, which names the drag source: for selected text, the element that holds it. No key is known to be down from here on (ECP-18).
+- `drop` is the end of a drag, paired with the source the drag started from. No key is known to be down at it (ECP-18). A drop on a field or editable content marks it as having taken a drop (ECP-15), also while the recording is paused or off.
+- `paste` is the browser's paste command, sent before the pasted text enters the field: a paste key, Paste chosen in the browser's own menu, or on Linux a middle click, which pastes there. It marks the field or editable content as having taken a paste (ECP-15), also while the recording is paused or off. A paste made with no paste key is written as the `paste` action (ECP-15). The recorder does not read what the event carries.
 - `dragend` is the drag's terminal signal, which releases the source.
 - `dragend` on the drag source is the same signal, which the source still gets where the page removed it during the drag and `document` then hears nothing.
 - `scroll` is a scroll gesture, debounced and coalesced into one action (ECP-12 states the floor).
@@ -169,6 +172,7 @@ An interaction that looks covered by these lists and is not is one of the [excep
 | A shortcut, a key that enters no character, or a character key where no field takes it (a letter on a button)                                                                                                                              | The `key` (the `key` row)                                                                                                                                                                          |
 | Space in a date or time field: an `input` of type `date`, `datetime-local`, `month`, `time` or `week`                                                                                                                                      | The `key`                                                                                                                                                                                          |
 | Character keys in a date or time field, one after the other, up to the next other key, pointer press, action written, the window losing the focus, the page being left, a step commit or a stop                                            | The text where they gave the field a value; each the `key` it was where they gave none (the `key` row; ECP-12 for a field left half filled)                                                        |
+| A character key in a field or editable content ECP-15 marks as having taken a paste or a drop                                                                                                                                              | The `key`, and no `type`; on a sensitive element its masked `type` (ECP-9)                                                                                                                         |
 | A character key in a field typing can change (a `textarea`, an `input` that takes text, or editable content), and text follows: the browser enters it, or the page does (an input mask), there or in the field the page moved the focus to | The text, in the field's `type` (ECP-15), and no `key`                                                                                                                                             |
 | The same key, and no text follows (a read-only field)                                                                                                                                                                                      | The `key`, with the time and the held keys of the press, ahead of the action after it; also where the window loses the focus, the page is left, the step is committed or the recording stops first |
 
@@ -185,7 +189,7 @@ ECP-12 lists the presses that are lost, and ECP-9 states what a character key on
 | A press ECP-13's first row writes nothing for                                    | Nothing for that press: the press after it decides, by the two rows above                                                                  |
 | No key before a pointer press or one of the other ends ECP-13's fourth row names | The dead key as a `key`, ahead of that action                                                                                              |
 
-In editable content the text typed before the dead key is a `type` of its own, ahead of the dead key and the key behind it.
+In editable content the text typed before the dead key is a `type` of its own, ahead of the dead key and the key behind it. Where ECP-15 marks the field or editable content, the dead key and the key after it are each the `key` it was.
 
 The desktop records the same (desktop capture [DCP-17](../desktop/windows/capture-principles.md#dead-keys)).
 
@@ -197,7 +201,11 @@ The desktop records the same (desktop capture [DCP-17](../desktop/windows/captur
 
 | In the field                                                                                                                  | What the file holds                                                                                                         |
 | ----------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| The person types, pastes or composes text, and the typing ends                                                                | One `type` with the text, also where it equals what the field held before (typed again over itself, or again after an undo) |
+| The person types or composes text, and the typing ends                                                                        | One `type` with the text, also where it equals what the field held before (typed again over itself, or again after an undo) |
+| The person pastes with a key (Ctrl+V, Shift+Insert, the Paste key)                                                            | The key's `key`, and no `type` for the text it entered                                                                      |
+| The person chooses Paste in the browser's own menu (its context menu or its Edit menu)                                        | A `paste` action on the field, standing in for the click on Paste (ECP-12), and no `type` for the text it entered           |
+| The person drops text into it                                                                                                 | The `drag_start` and the `drop` (ECP-6), and no `type` for the text it entered                                              |
+| The person types in it after a paste or a drop, while the page stays open                                                     | Each key as its `key` (ECP-13), and no `type`; in a sensitive field its masked `type` (ECP-9)                               |
 | The person presses a character key that enters nothing, or gives a composition up (ECP-16 for one open when the typing ended) | No `type`                                                                                                                   |
 | The page sets the value, with no key pressed in the field                                                                     | No `type`                                                                                                                   |
 
@@ -207,10 +215,15 @@ The typing ends at the first of these, a closed list, and the `type` stands ahea
 - a key press that is written as a `key`, whose time the `type` carries;
 - the field or the host losing the focus, which a host also does when the window does;
 - the browser committing the field's value;
+- a paste in the field or the editable content that the `paste` action records;
 - for editable content, typing beginning in another host;
 - a step commit or a stop, as on the desktop: the text typed into a field that still has the focus is the person's input of that step and of that recording.
 
 A `type` already written is not written again when the field then loses the focus or is committed. ECP-12 lists where the `type` is not written or stands behind the action: a press on a submit control of the field's own form, and typing in a frame that does not answer in time.
+
+**A field that took a paste or a drop.** A paste key pressed in a field or editable content, and a paste or a drop on one, marks that element, whether or not the page lets the text in. A paste or a drop made while the recording is paused or off writes nothing and marks the element all the same. The mark belongs to the element for as long as the page stays open: through focus moves, a pause, step commits, a later recording in that page and whatever the field holds later. A marked field gets no `type`: not at the end of the typing, not when the browser commits it, and not when it loses the focus (core CP-21 states why). In a sensitive field the character keys are the field's masked `type` (ECP-9), and no masked `type` is written behind a key that enters no character (Backspace, for example). An autofill entry not yet written when the field takes a paste or a drop is written ahead of it, holding what the field held before the paste or the drop.
+
+**The `paste` action.** A paste made with a paste key is that key's `key`, and no `paste` is written for it. A paste the browser makes with no paste key (Paste chosen in its own menu, or a middle click on Linux) is written as the `paste` action on the element the browser pastes into, with the time of the browser's report, which comes before the text enters the field. The typing in the field before it ends there: its `type`, holding what the field held before the paste, stands ahead of the `paste`.
 
 ### Compositions
 
@@ -222,6 +235,8 @@ A `type` already written is not written again when the field then loses the focu
 | Is given up, or the person removes its text, with no end of the typing while it was open | Nothing                                                                                                                                                                                             |
 | Has its text removed by the page                                                         | The field's `type`, holding what the field then holds, ahead of the key that ends the typing                                                                                                        |
 | Is open when the typing ends (a pointer press, a step commit or a stop)                  | The text it shows, in the field's `type`. Its end then writes the field's `type` again, holding what the field then holds, unless the text is confirmed as written with nothing composed in between |
+
+In a field that took a paste or a drop (ECP-15) a composition writes nothing: its keys are no `key` actions, and the field takes no `type`. A stated limit (ECP-12).
 
 Only what is composed while the recording is on counts: a composition open when a recording begins gives its text as the field's `type`, and one that ends while the recording is off gives nothing.
 
@@ -246,7 +261,7 @@ The extension knows fewer keys to be down than the desktop does (the `key` row).
 | In another recorded frame of the same tab                                              | Ahead of the action's own keys, until its release or the start of a drag, also where a press in a recorded frame moved the focus since    |
 | In a document the focus then left in any other way than by a press in a recorded frame | No                                                                                                                                        |
 
-The modifiers held at an action are exact wherever they were pressed, save a Ctrl or an Alt held with AltGr (ECP-12): `modifiers` carries them. The cases where a key held in another frame is missing or a released key is named are departures ECP-12 lists.
+The modifiers held at an action are exact wherever they were pressed, save where the browser gives the extension less with AltGr held, as Chrome on Windows does (ECP-12 states what is then written): `modifiers` carries them. The cases where a key held in another frame is missing or a released key is named are departures ECP-12 lists.
 
 ---
 
@@ -288,11 +303,10 @@ The Right-click → Open in new tab row is
 the menu pick's proxy as core CP-17 states it: the `context_open` and the
 navigation that loads the link's destination together record the establishment.
 A click on a link the browser opens in a new tab, and a click whose page opens a
-window, are captured directly, and core CP-17 places the new context's entries
-beside them; the worker's suppression of a tab created in correlation with an
-in-page action (its recent-action test, ECP-8) withholds their `context_open`, a
-capture gap against core CP-17, whose link half
-[docent#252](https://github.com/Arsarneq/docent/issues/252) tracks.
+window, are captured directly, and the worker writes the new context's
+`context_open` beside them, as core CP-17 places it, whether the browser or the
+page's code opened the context; the navigation that loads a link's destination
+is written beside it as for the menu pick.
 
 ---
 
@@ -303,14 +317,15 @@ observable signals:
 
 - `event.isTrusted` rejects programmatic DOM events
 - Chrome's `transitionType` identifies browser chrome navigations vs effects
-- `programmaticTabs` set tracks every tab created within 500 ms after an
-  in-page action (`window.open()` and its like)
+- the page-opened tab set holds every tab created within 500 ms after an
+  in-page action (`window.open()` and its like), so that a close of such a tab
+  soon after an in-page action is taken for the page's `window.close()`
 - Timing windows (ECP-5 states where each lives; see code for values)
 
 The listed signals illustrate how this clause reads the stream;
 core CP-2 decides what the filter excludes: CP-6's effects, save a proxy (CP-7)
 and a context's establishment entries (CP-17); ECP-12 lists the surface's
-exceptions, and ECP-7 the establishment entries the worker withholds. Same-document (SPA) navigations are not
+exceptions. Same-document (SPA) navigations are not
 captured: navigate proxies come from committed navigations only, and no
 history-state or fragment listener exists.
 
@@ -347,7 +362,7 @@ The control exception has two limits:
 - Under a sensitive shadow host it does not apply: a key pressed inside the host is recorded on the host, so a character key on a control inside it is the host's masked `type` too.
 - A list is no such control on either platform: a character pressed on a `select`, or on an element with the option role, picks the entry that starts with it, and is masked.
 
-Locator candidates pass the chokepoint with one exception: the value of a value-derived strategy is masked in place (`masked: true`) on sensitive elements. [Locator-resolution §LR-24](../../../technical/locator-resolution.md) is the home of which strategies are value-derived, declared per strategy by the schema's `x-value-derived` annotation.
+Locator candidates pass the chokepoint with one exception: the text of a value-derived strategy is masked in place (`masked: true`) on sensitive elements. [Locator-resolution §LR-24](../../../technical/locator-resolution.md) is the home of which strategies are value-derived and of what is masked in each, declared per strategy by the schema's `x-value-derived` annotation.
 
 **ECP-10.** Captured URLs are redacted by query-parameter name — the
 **tokened-URL redaction** the [core rules](../../../architecture/system/capture-principles.md)
@@ -405,7 +420,7 @@ machine, including live-capture behaviour at the boundary.
 - A second navigation to the same address within five seconds of the last recorded one in any tab, reloads excepted, is dropped as a repeat, and a re-navigation the user asked for with it. A departure (core CP-18; [docent#850](https://github.com/Arsarneq/docent/issues/850)).
 - A browser-chrome navigation the browser marks as redirected by the server or the page writes no `navigate`, so a typed address the site redirects records none. A departure (core CP-18; [docent#850](https://github.com/Arsarneq/docent/issues/850)).
 - A navigation into an internal scheme (exactly `chrome://`, `chrome-extension://` and `about:`), a typed address among them, is not written: the internal schemes are outside the surface.
-- A tab the user opened (Ctrl+T, Ctrl+N or Ctrl+Shift+T, for example) within 500 ms after an in-page action writes no `context_open`: the tab is taken for a page-opened one. A departure (core CP-18; [docent#851](https://github.com/Arsarneq/docent/issues/851)).
+- A tab a page opens with no user action behind it (from its own interval, where the browser lets it, for example) writes a `context_open`, as a tab the user opened does: the browser's tab events do not tell the two apart, and core CP-17 makes such a tab an effect until a user action is taken in it. A departure (core CP-18; [docent#851](https://github.com/Arsarneq/docent/issues/851)).
 - The close, within 2000 ms after an in-page action, of a tab the user opened within 500 ms after an in-page action is not written: the tab is taken for a page-opened one. A departure (core CP-18; [docent#851](https://github.com/Arsarneq/docent/issues/851)).
 - The user's close (Ctrl+W or the tab's X), within 2000 ms after an in-page action, of a tab a page opened is not written: the close is taken for the page's `window.close()`. A departure (core CP-18; [docent#851](https://github.com/Arsarneq/docent/issues/851)).
 - A click or right-click whose picked element is the body or the document element is not written. A departure (core CP-18; [docent#852](https://github.com/Arsarneq/docent/issues/852)).
@@ -413,20 +428,26 @@ machine, including live-capture behaviour at the boundary.
 - A click on a `label` inside a closed shadow root is written twice, both against the shadow host: the label's click and the click the browser sends on to its control, since the closed root hides the label from the recorder. A departure (core CP-18; [docent#852](https://github.com/Arsarneq/docent/issues/852)).
 - A click that carries no pointer and reaches the page outside a written key's events (an activation an assistive technology sends, for example) is written as a `click` with the coordinates its event carries, though no pointer was at that point. A departure (core CP-18; [docent#852](https://github.com/Arsarneq/docent/issues/852)). Two such clicks are not written: one on a native `select` that carries neither a pointer nor a click count, whoever sent it (its list sends one when it closes from the keyboard; an activation an assistive technology sends is one too), and the next entry's.
 - A click that carries no click count, on whatever element, within 50 ms after the `change` of a `select` is not written: it is taken for an effect of the choice just made, and an activation that carries no click count, made in that time (one an assistive technology sends, for example), is dropped with it. A departure (core CP-18; [docent#852](https://github.com/Arsarneq/docent/issues/852)).
-- A value entered with no key pressed in the field since it took focus (a paste from the context menu, a drop, an autofill) has its `type` written when the browser commits it, which can follow a key pressed after it. A departure (core CP-18; [docent#853](https://github.com/Arsarneq/docent/issues/853)).
+- A value entered with no key pressed in the field since it took focus (an autofill) has its `type` written when the browser commits it, which can follow a key pressed after it. A departure (core CP-18; [docent#853](https://github.com/Arsarneq/docent/issues/853)).
 - A key whose press also scrolls (an arrow key, or Space on a focused element it does not activate, a link for example) is written as the `key` and, where the scroll clears the floor (core CP-16), as a `scroll` too: one press, two actions. A departure (core CP-18), and one from the desktop, whose `scroll` comes from wheel input only (core CP-19; [docent#710](https://github.com/Arsarneq/docent/issues/710)).
 - Text a page inserts in a field between a key the input method took there and the next key press is taken for that key's text, so what the field holds is written as an entry the person made, also where the key itself entered nothing: the browser's events do not tell the two inserts apart. A departure (core CP-18; [docent#847](https://github.com/Arsarneq/docent/issues/847)).
-- The same text pasted over itself with no paste key (from a menu) is written, the browser naming the paste. [DCP-13](../desktop/windows/capture-principles.md#exceptions-within-the-surface) states which repeats the desktop writes, and when a paste chosen from a menu with the mouse gives no `type` there: differences that come from the platform (core CP-19).
-- A value set again, by other means than typing, composing or pasting, to the entry last written for the field since it took the focus or, where none was, to what it held at focus (text dragged onto itself, for example) is not written. A departure (core CP-18; [docent#853](https://github.com/Arsarneq/docent/issues/853)).
+- A paste chosen in the browser's own menu is written as the `paste` action (ECP-15), standing in for the click on Paste, which the browser does not deliver to the extension (core CP-7, CP-21); the right-click that opened a context menu is written as any right-click. An autofill picked in the browser's own interface is written as the field's `type`, standing in for the pick, which the browser does not deliver either. The desktop records the clicks on a menu's Paste themselves, and a value another program fills in gives no `type` there ([DCP-13](../desktop/windows/capture-principles.md#exceptions-within-the-surface)): differences that come from the platform (core CP-19).
+- The extension marks the element a paste key is pressed in and the element the browser reports a paste or a drop on (ECP-15), and a value the page sets marks nothing. The desktop marks other fields, as [DCP-9](../desktop/windows/capture-principles.md#typing) lists. A difference that comes from the platform (core CP-19): the browser reports a paste and a drop on their element, and nothing open to the desktop names a value change's cause or a field the same way across focus moves.
+- The extension marks a field for a paste or a drop while the recording is paused or off (ECP-15), where the desktop marks none. A difference that comes from the platform (core CP-19): the recorder stays in the page and is sent the browser's events while the recording is off, and the desktop takes no input then.
+- A mark lasts while the page stays open (ECP-15), and on the desktop while the app runs (DCP-9). A difference that comes from the platform (core CP-19): the extension keeps the mark with the page's element, which goes when the page closes or loads again, and the desktop keeps it in the app, which outlives the windows it records.
+- A field that holds no mark takes the `type` of its typing, holding what the field holds, also where that holds text a paste or a drop brought in that the extension did not see: one made in the page before the extension's recorder was there (it puts the recorder in a page when a recording starts or resumes, and in a page that loads while one is on); one in a field the page put in the place of a marked one; or one in a field of a page loaded again. The mark belongs to the element the recorder saw take the paste or the drop (ECP-15). A limit (core CP-21).
+- An autofill picked in a field ECP-15 marks is not written: a marked field takes no `type`. A limit (core CP-21).
+- Text composed with an input method where ECP-15 marks the field is in no action, as ECP-16 states (core CP-21). A limit of the format: the file has no action that holds composed text but a `type`.
+- A value set again, by other means than typing, composing, a paste or a drop (an autofill, for example), to the entry last written for the field since it took the focus or, where none was, to what it held at focus is not written. A departure (core CP-18; [docent#853](https://github.com/Arsarneq/docent/issues/853)).
 - A `type` on an input or textarea is not written when a button or input marked `type="submit"` in the same form was pressed, with any mouse button, within 100 ms of the change, or of the field losing the focus where the browser sends no change (a `<button>` with no `type` attribute does not trigger the skip). A departure (core CP-18; [docent#223](https://github.com/Arsarneq/docent/issues/223)), and one from the desktop, which writes the `type` ahead of the click (core CP-19; [docent#710](https://github.com/Arsarneq/docent/issues/710)).
 - The first activation of a tab opened in the background, when no tab was created after it, is not written. A departure (core CP-18; [docent#851](https://github.com/Arsarneq/docent/issues/851)).
 - The activation of a tab with no address is not written. A departure (core CP-18; [docent#851](https://github.com/Arsarneq/docent/issues/851)).
 - The activation of a `chrome://` or `chrome-extension://` tab is not written: these schemes are outside the surface. An `about:` tab's activation is written.
-- A Tab-focus of a password field is not written. A departure (core CP-11; [docent#849](https://github.com/Arsarneq/docent/issues/849)).
-- A Tab focus move onto an element other than an input, a textarea or a contenteditable host (a button, a link or a select, for example) writes no `focus`; the Tab `key` is written against the element it left. A departure (core CP-18), and one from the desktop, which writes the `focus` (core CP-19; [docent#710](https://github.com/Arsarneq/docent/issues/710)).
+- An element taking the focus writes nothing: core CP-21 states the rule for a focus a recorded key or click moved.
+- A key pressed in the browser's own interface that moves the focus into the page (Tab from the address bar, for example) has no `focus` standing in for it (core CP-7). The page is sent the focus and the key's release, and no press; a frame is sent the same for a Tab pressed in its parent, which the file holds as that `key`. So the events do not say that an input the file lacks moved the focus, and a guess does not enter the file (core CP-2). A difference that comes from the platform (core CP-19). Measured in Chrome for Testing 158 on Linux with real keys.
 - A scroll follows [core CP-16](../../../architecture/system/capture-principles.md#capture-surface). The quantity here is the change in the scrolled container's offset in the document's layout pixels, and the floor is 200 (`SCROLL_MIN_DISTANCE_PX` in `lib/capture-timing.js`). The change is measured from the first scroll event to the last, so the first event's own movement is left out. A departure (core CP-18; [docent#251](https://github.com/Arsarneq/docent/issues/251)). A scroll that moves across containers gives the difference of two containers' offsets. A departure (core CP-18; [docent#863](https://github.com/Arsarneq/docent/issues/863)).
 - Actions performed during a [storage-pressure pause](#storage-pressure) are not captured.
-- A middle-button click is not recorded, though the browser reports it to the page; a tab it opens arrives as a `context_open` with no action behind it. The desktop records the click. A departure (core CP-19; [docent#707](https://github.com/Arsarneq/docent/issues/707)).
+- A middle-button click is not recorded, though the browser reports it to the page; a tab it opens arrives as a `context_open` with no action behind it, and a paste it makes on Linux is the `paste` action (ECP-15). The desktop records the click. A departure (core CP-19; [docent#707](https://github.com/Arsarneq/docent/issues/707)).
 - A press of a mouse's back or forward button writes no action of its own, as on the desktop (DCP-13); the back or forward it causes is written as a `navigate` (ECP-7).
 - A pointer drag that is not HTML5 drag-and-drop (a slider, a splitter, a text selection) is recorded as the click its release produces, not as a `drag_start`/`drop` pair, which the desktop records. A departure (core CP-19; [docent#707](https://github.com/Arsarneq/docent/issues/707)).
 - Moving between two browser windows records no `context_switch`, though the browser reports the switch; the desktop records one between its windows. A departure (core CP-19; [docent#707](https://github.com/Arsarneq/docent/issues/707)).
@@ -436,8 +457,8 @@ machine, including live-capture behaviour at the boundary.
 - Input in a page or frame the browser does not let the extension inject (the browser decides which: the Chrome Web Store, a PDF in the built-in viewer, a `file://` page while file access is off and a host an enterprise policy blocks, for example) is not captured; a browser-chrome navigation into it still is.
 - A link followed in a page the extension cannot inject writes neither the click nor the `navigate`: the click reaches no recorder, and the navigation is taken for an in-page effect. A departure (core CP-18; [docent#850](https://github.com/Arsarneq/docent/issues/850)).
 - A value committed in an input, textarea or select inside a shadow root writes no `type` or `select`: `change` does not cross the shadow boundary. The desktop records a field's `type` wherever the field sits. A departure (core CP-19; [docent#710](https://github.com/Arsarneq/docent/issues/710)).
-- Typing in a frame whose page is busy for more than 500 ms is written out of place or lost. At a pointer press in another frame, its `type` is stored after that press's `click`. At a step commit and at a stop, it is no part of the step committed or the recording stopped: it goes into the next step where capture is on again when the page answers (after the panel's commit, or a pause and a resume), and is lost where capture is still off. The desktop writes the `type` in place in each of these cases. A departure (core CP-18, CP-19; [docent#710](https://github.com/Arsarneq/docent/issues/710)).
-- Typing not yet written when capture is turned off by another route than a stop (a project created or opened, a recording opened, the active project or recording deleted) is written late or not at all: the entry of a `contenteditable` host is not written, and the entry of a field is written into the next capture if the field is still being typed into when its typing ends there. A departure (core CP-18; [docent#848](https://github.com/Arsarneq/docent/issues/848)).
-- After the browser suspends the extension's worker, where another frame of the tab loads or has its recorder injected before any action comes from the tab, actions in the tab's other frames are dropped until the frame acted in loads again, has its recorder injected again, or the next record-start (ECP-3). A departure (core CP-18; [docent#854](https://github.com/Arsarneq/docent/issues/854)).
+- A scroll still settling in one frame is not ended by a key pressed in another frame of the tab: it is written when it settles, behind that key. A pointer press in another frame ends it. The desktop, which has no frames, writes it ahead of the key. A departure (core CP-19; [docent#710](https://github.com/Arsarneq/docent/issues/710)).
+- Typing, and a scroll still settling, in a frame whose page is busy for more than 500 ms are written out of place or lost. At a pointer press in another frame, its `type` or `scroll` is stored after that press's `click`. At a step commit and at a stop, it is no part of the step committed or the recording stopped: it goes into the next step where capture is on again when the page answers (after the panel's commit, or a pause and a resume), and is lost where capture is still off. The desktop writes the `type` and the `scroll` in place in each of these cases. A departure (core CP-18, CP-19; [docent#710](https://github.com/Arsarneq/docent/issues/710)).
+- Typing not yet written when capture is turned off by another route than a stop (a project created or opened, a recording opened, the active project or recording deleted) is written late or not at all: the entry of a `contenteditable` host is not written, and the entry of a field is written into the next capture if the field is still being typed into when its typing ends there. A scroll still settling then is not written. A departure (core CP-18; [docent#848](https://github.com/Arsarneq/docent/issues/848)).
 - Editing in a contenteditable host whose attribute is neither `""` nor lower-case `true` (`plaintext-only` or `TRUE`, for example), or in a host inside a shadow root, writes no `type`: it is not taken for a contenteditable host. A departure (core CP-18; [docent#853](https://github.com/Arsarneq/docent/issues/853)).
 - Editing in a contenteditable host whose text exceeds 500 characters is captured with a caveat: the `type` value is cut at 500 characters with no mark of the cut. A departure (core CP-18; [docent#238](https://github.com/Arsarneq/docent/issues/238)).

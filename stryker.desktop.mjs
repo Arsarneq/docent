@@ -5,6 +5,7 @@ export default {
   commandRunner: {
     command: [
       'node --test',
+      'packages/desktop/tests/unit/adapter-hook-silent.test.js',
       'packages/desktop/tests/unit/adapter-tauri.test.js',
       'packages/desktop/tests/unit/persistence-unit.test.js',
       'packages/desktop/tests/unit/persistence.test.js',

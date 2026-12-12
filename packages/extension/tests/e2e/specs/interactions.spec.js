@@ -13,6 +13,8 @@ import {
   clearPendingActions,
   waitForActionsToSettle,
   setTestContent,
+  startRecordingFromAPage,
+  knownDefect,
 } from '../helpers/extension-fixture.js';
 
 test.describe('File Upload', () => {
@@ -561,6 +563,166 @@ test.describe('Contenteditable', () => {
   });
 });
 
+// The editing that ECP-12 lists as written with a caveat, or not written. Each
+// is an open defect, pinned as one: the assertion of what a person entered is
+// held failing in the way the entry states, so a fix turns the case red until
+// the assertion is made plain and the entry leaves the list.
+test.describe('Contenteditable and shadow-root entries ECP-12 lists', () => {
+  /** The values of the written actions of `type`. */
+  const valuesOf = (actions, type) => actions.filter((a) => a.type === type).map((a) => a.value);
+  /** Whether the click on the blur button was written: the recorder heard the page. */
+  const blurClickWritten = (actions) =>
+    actions.some((a) => a.type === 'click' && a.element?.selector?.includes('blur-target'));
+
+  test('editing a contenteditable host holding more than 500 characters writes its first 500, with no mark of the cut', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    const before = 'a'.repeat(300) + 'c'.repeat(300);
+    await setTestContent(
+      testPage,
+      /* html */ `<!DOCTYPE html>
+      <html><body>
+        <div id="editable" contenteditable="true" style="word-break:break-all;">${before}</div>
+        <button id="blur-target">Blur</button>
+      </body></html>`,
+    );
+    await testPage.waitForTimeout(200);
+    await testPage.click('#editable');
+    await testPage.keyboard.press('Control+End');
+    await clearPendingActions(serviceWorker);
+    await testPage.keyboard.type('b');
+    await testPage.click('#blur-target');
+    await waitForActionsToSettle(serviceWorker, testPage);
+
+    expect(await testPage.textContent('#editable')).toBe(before + 'b');
+    const actions = await getPendingActions(serviceWorker);
+    expect(blurClickWritten(actions)).toBe(true);
+    const values = valuesOf(actions, 'type');
+    expect(values.length).toBe(1);
+    await knownDefect('docent#238', `Received: "${'a'.repeat(300) + 'c'.repeat(200)}"`, () =>
+      expect(values[0]).toBe(before + 'b'),
+    );
+  });
+
+  for (const attribute of ['plaintext-only', 'TRUE']) {
+    test(`editing a contenteditable="${attribute}" host writes no type`, async ({
+      testPage,
+      serviceWorker,
+    }) => {
+      await setTestContent(
+        testPage,
+        /* html */ `<!DOCTYPE html>
+        <html><body>
+          <div id="editable" contenteditable="${attribute}" style="min-height:2rem;"></div>
+          <button id="blur-target">Blur</button>
+        </body></html>`,
+      );
+      await testPage.waitForTimeout(200);
+      await testPage.click('#editable');
+      await clearPendingActions(serviceWorker);
+      await testPage.keyboard.type('hello');
+      await testPage.click('#blur-target');
+      await waitForActionsToSettle(serviceWorker, testPage);
+
+      expect(await testPage.textContent('#editable')).toBe('hello');
+      const actions = await getPendingActions(serviceWorker);
+      expect(blurClickWritten(actions)).toBe(true);
+      await knownDefect('docent#853', 'Received array: []', () =>
+        expect(valuesOf(actions, 'type')).toContain('hello'),
+      );
+    });
+  }
+
+  const SHADOW_HTML = (inner) => /* html */ `<!DOCTYPE html>
+  <html><body>
+    <button id="before">Before</button>
+    <div id="host"></div>
+    <button id="blur-target">Blur</button>
+    <script>
+      document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = ${JSON.stringify(inner)};
+    </script>
+  </body></html>`;
+
+  test('editing a contenteditable host inside a shadow root writes no type', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await setTestContent(
+      testPage,
+      SHADOW_HTML('<div id="editable" contenteditable="true" style="min-height:2rem;"></div>'),
+    );
+    await testPage.waitForTimeout(200);
+    const editable = testPage.locator('#host').locator('#editable');
+    await editable.click();
+    await clearPendingActions(serviceWorker);
+    await testPage.keyboard.type('hello');
+    await testPage.click('#blur-target');
+    await waitForActionsToSettle(serviceWorker, testPage);
+
+    expect(await editable.textContent()).toBe('hello');
+    const actions = await getPendingActions(serviceWorker);
+    expect(blurClickWritten(actions)).toBe(true);
+    await knownDefect('docent#853', 'Received array: []', () =>
+      expect(valuesOf(actions, 'type')).toContain('hello'),
+    );
+  });
+
+  for (const [field, html] of [
+    ['an input', '<input id="field" type="text">'],
+    ['a textarea', '<textarea id="field"></textarea>'],
+  ]) {
+    test(`a value committed in ${field} inside a shadow root writes no type`, async ({
+      testPage,
+      serviceWorker,
+    }) => {
+      await setTestContent(testPage, SHADOW_HTML(html));
+      await testPage.waitForTimeout(200);
+      const input = testPage.locator('#host').locator('#field');
+      await input.click();
+      await clearPendingActions(serviceWorker);
+      await testPage.keyboard.type('hello');
+      await testPage.click('#blur-target');
+      await waitForActionsToSettle(serviceWorker, testPage);
+
+      expect(await input.inputValue()).toBe('hello');
+      const actions = await getPendingActions(serviceWorker);
+      expect(blurClickWritten(actions)).toBe(true);
+      await knownDefect('docent#710', 'Received array: []', () =>
+        expect(valuesOf(actions, 'type')).toContain('hello'),
+      );
+    });
+  }
+
+  test('a value committed in a select inside a shadow root writes no select', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await setTestContent(
+      testPage,
+      SHADOW_HTML(
+        '<select id="choice"><option value="a">A</option><option value="b">B</option></select>',
+      ),
+    );
+    await testPage.waitForTimeout(200);
+    await testPage.click('#before');
+    await testPage.keyboard.press('Tab');
+    const choice = testPage.locator('#host').locator('#choice');
+    await expect(choice).toBeFocused();
+    await clearPendingActions(serviceWorker);
+    await testPage.keyboard.press('ArrowDown');
+    await testPage.click('#blur-target');
+    await waitForActionsToSettle(serviceWorker, testPage);
+
+    expect(await choice.inputValue()).toBe('b');
+    const actions = await getPendingActions(serviceWorker);
+    expect(blurClickWritten(actions)).toBe(true);
+    await knownDefect('docent#710', 'Received array: []', () =>
+      expect(valuesOf(actions, 'select')).toContain('b'),
+    );
+  });
+});
+
 // Regression: #654 — a checkbox or radio click was recorded twice: the click,
 // then a `type` whose value was the control's `value` attribute ("on"), not
 // its checked state. The toggle is recorded by what the person did: the click,
@@ -943,5 +1105,189 @@ test.describe('Return to Tab', () => {
     expect(types).toEqual(['context_switch']);
 
     await otherPage.close();
+  });
+});
+
+// Regression: #998 — the text a drop put in a field was written as the
+// field's `type` when the browser committed it, and so was the typing in that
+// field afterwards. The drag is the person's action and the text its effect
+// (core CP-21): the drop marks the field, which is written as its keys for the
+// rest of the recording (ECP-15).
+// https://github.com/Arsarneq/docent/issues/998
+test.describe('A field that took a drop', () => {
+  const PAGE_HTML = /* html */ `<!DOCTYPE html>
+  <html><body>
+    <div id="source" draggable="true" style="width:100px;height:40px;background:#ccc;">Drag</div>
+    <input id="field" type="text" style="width:300px;height:30px;">
+    <input id="secret" type="password" style="width:300px;height:30px;">
+    <div id="rich" contenteditable="true" style="width:300px;height:30px;">hi</div>
+    <p id="para">pick <span id="word">word</span> here</p>
+    <button id="btn">Button</button>
+  </body></html>`;
+
+  // The drag carries text, which the browser enters in the field it is
+  // dropped on.
+  test.beforeEach(async ({ testPage, serviceWorker }) => {
+    await setTestContent(testPage, PAGE_HTML);
+    await testPage.evaluate(() => {
+      document
+        .getElementById('source')
+        .addEventListener('dragstart', (e) => e.dataTransfer.setData('text/plain', 'dropped'));
+    });
+    await clearPendingActions(serviceWorker);
+  });
+
+  const written = async (serviceWorker, testPage) => {
+    await waitForActionsToSettle(serviceWorker, testPage);
+    return (await getPendingActions(serviceWorker)).map((a) => [a.type, a.key ?? a.value]);
+  };
+
+  test('regression_998_a_drop_of_text_into_a_field_writes_no_type', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await testPage.dragAndDrop('#source', '#field');
+    await testPage.click('#btn');
+    expect(await testPage.inputValue('#field')).toBe('dropped');
+    expect(await written(serviceWorker, testPage)).toEqual([
+      ['drag_start', undefined],
+      ['drop', undefined],
+      ['click', undefined],
+    ]);
+  });
+
+  test('regression_998_typing_after_a_drop_is_written_as_keys', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await testPage.dragAndDrop('#source', '#field');
+    await testPage.focus('#field');
+    await testPage.keyboard.press('End');
+    await testPage.keyboard.type('x');
+    await testPage.click('#btn');
+    expect(await testPage.inputValue('#field')).toBe('droppedx');
+    expect(await written(serviceWorker, testPage)).toEqual([
+      ['drag_start', undefined],
+      ['drop', undefined],
+      ['key', 'End'],
+      ['key', 'x'],
+      ['click', undefined],
+    ]);
+  });
+
+  // A drop made while the recording is paused writes nothing and marks the
+  // field: the typing after Resume is its keys (ECP-15). The recorder learns
+  // of Pause and Resume from a storage watch, which the harness has no event
+  // for: the wait is the one the #744 composition case takes.
+  test('regression_998_a_drop_while_the_recording_is_paused_marks_the_field', async ({
+    context,
+    testPage,
+    serviceWorker,
+  }) => {
+    const send = await startRecordingFromAPage(context, serviceWorker, testPage);
+    expect((await send({ type: 'RECORDING_STOP' })).ok).toBe(true);
+    await testPage.waitForTimeout(200);
+    await testPage.dragAndDrop('#source', '#field');
+    expect((await send({ type: 'RECORDING_START' })).ok).toBe(true);
+    await testPage.waitForTimeout(200);
+    await clearPendingActions(serviceWorker);
+    await testPage.focus('#field');
+    await testPage.keyboard.press('End');
+    await testPage.keyboard.type('x');
+    await testPage.click('#btn');
+    expect(await testPage.inputValue('#field')).toBe('droppedx');
+    expect(await written(serviceWorker, testPage)).toEqual([
+      ['key', 'End'],
+      ['key', 'x'],
+      ['click', undefined],
+    ]);
+  });
+
+  // Text dragged in from outside the page (another window): the field keeps
+  // the focus through the drag, so nothing but the drop writes the autofill
+  // ahead of the mark.
+  test('regression_998_an_autofill_not_yet_written_is_written_ahead_of_a_drop', async ({
+    testPage,
+    serviceWorker,
+    context,
+  }) => {
+    await testPage.focus('#field');
+    const session = await context.newCDPSession(testPage);
+    await session.send('Input.insertText', { text: 'filled' });
+    const box = await testPage.locator('#field').boundingBox();
+    const at = { x: box.x + box.width - 5, y: box.y + box.height / 2 };
+    const data = { items: [{ mimeType: 'text/plain', data: 'dropped' }], dragOperationsMask: 1 };
+    for (const type of ['dragEnter', 'dragOver', 'drop']) {
+      await session.send('Input.dispatchDragEvent', { type, ...at, data });
+    }
+    expect(await testPage.evaluate(() => document.activeElement.id)).toBe('field');
+    await testPage.click('#btn');
+    expect(await testPage.inputValue('#field')).toContain('dropped');
+    expect(await written(serviceWorker, testPage)).toEqual([
+      ['type', 'filled'],
+      ['drop', undefined],
+      ['click', undefined],
+    ]);
+  });
+
+  test('regression_998_typing_after_a_drop_into_a_password_field_is_one_masked_type', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await testPage.dragAndDrop('#source', '#secret');
+    await testPage.focus('#secret');
+    await testPage.keyboard.press('End');
+    await testPage.keyboard.type('ab');
+    await testPage.click('#btn');
+    expect(await testPage.inputValue('#secret')).toBe('droppedab');
+    expect(await written(serviceWorker, testPage)).toEqual([
+      ['drag_start', undefined],
+      ['drop', undefined],
+      ['key', 'End'],
+      ['type', '••••••••'],
+      ['click', undefined],
+    ]);
+  });
+
+  test('regression_998_typing_after_a_drop_into_editable_content_is_written_as_keys', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await testPage.dragAndDrop('#source', '#rich');
+    await testPage.focus('#rich');
+    await testPage.keyboard.press('End');
+    await testPage.keyboard.type('x');
+    await testPage.click('#btn');
+    expect(await testPage.textContent('#rich')).toContain('dropped');
+    expect(await written(serviceWorker, testPage)).toEqual([
+      ['drag_start', undefined],
+      ['drop', undefined],
+      ['key', 'End'],
+      ['key', 'x'],
+      ['click', undefined],
+    ]);
+  });
+
+  // Text the person selects in a paragraph and drags onto the field.
+  test('regression_998_selected_text_dragged_into_a_field_writes_no_type', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await testPage.dblclick('#word');
+    expect(await testPage.evaluate(() => window.getSelection().toString())).toBe('word');
+    await clearPendingActions(serviceWorker);
+    await testPage.dragAndDrop('#word', '#field');
+    await testPage.focus('#field');
+    await testPage.keyboard.press('End');
+    await testPage.keyboard.type('x');
+    await testPage.click('#btn');
+    expect(await testPage.inputValue('#field')).toBe('wordx');
+    expect(await written(serviceWorker, testPage)).toEqual([
+      ['drag_start', undefined],
+      ['drop', undefined],
+      ['key', 'End'],
+      ['key', 'x'],
+      ['click', undefined],
+    ]);
   });
 });

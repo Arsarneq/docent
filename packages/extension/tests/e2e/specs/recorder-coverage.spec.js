@@ -6,7 +6,7 @@
  * - Right-click on various element types
  * - Arrow key navigation
  * - Select element changes
- * - Tab + focus correlation
+ * - A key or a click that moves the focus: the key or the click, no focus
  * - Recording state transitions (start/stop via storage), including the
  *   idle-surface negatives: nothing injected while no recording runs, and a
  *   recorder left in a still-open document attempting no append after the stop
@@ -32,6 +32,8 @@ import {
   waitForActionsToSettle,
   setTestContent,
 } from '../helpers/extension-fixture.js';
+import { pressAndAwaitScrollEnd, lastScrollAt } from '../helpers/scroll-settle.js';
+import { focusBrowser, press as pressKey } from '../helpers/x11-input.js';
 import {
   expectNoFrameReady,
   waitForFrameReady,
@@ -249,16 +251,189 @@ test.describe('Select Element Capture', () => {
   });
 });
 
-// ─── Tab + Focus Correlation ──────────────────────────────────────────────────
+// ─── A key that moves the focus ──────────────────────────────────────────────
 
-test.describe('Tab Focus Correlation', () => {
+// Regression: #1003 — the focus a recorded key moved is that key's effect, and
+// no `focus` is written for it.
+// https://github.com/Arsarneq/docent/issues/1003
+test.describe('A key that moves the focus', () => {
   const PAGE_HTML = /* html */ `<!DOCTYPE html>
 <html><body>
   <input id="input1" type="text" placeholder="First">
   <input id="input2" type="text" placeholder="Second">
-  <input id="input3" type="text" placeholder="Third">
+  <input id="pass" type="password">
   <button id="btn">Button</button>
 </body></html>`;
+
+  const summary = (actions) => actions.map((a) => [a.type, a.key ?? a.value, a.element?.selector]);
+
+  test.beforeEach(async ({ testPage, serviceWorker }) => {
+    await setTestContent(testPage, PAGE_HTML);
+    await testPage.waitForTimeout(200);
+    await testPage.click('#input1');
+    await waitForActionsToSettle(serviceWorker, testPage);
+    await clearPendingActions(serviceWorker);
+  });
+
+  test('regression_1003_a_tab_press_between_two_fields_writes_the_key_and_no_focus', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await testPage.keyboard.press('Tab');
+    await waitForActionsToSettle(serviceWorker, testPage);
+
+    expect(await testPage.evaluate(() => document.activeElement.id)).toBe('input2');
+    expect(summary(await getPendingActions(serviceWorker))).toEqual([['key', 'Tab', '#input1']]);
+  });
+
+  test('regression_1003_leaving_a_field_and_coming_back_writes_the_keys_and_the_text', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await testPage.keyboard.type('a');
+    await testPage.keyboard.press('Tab');
+    await testPage.keyboard.type('b');
+    await testPage.keyboard.press('Shift+Tab');
+    await testPage.keyboard.press('End');
+    await testPage.keyboard.type('c');
+    await testPage.keyboard.press('Tab');
+    await waitForActionsToSettle(serviceWorker, testPage);
+
+    expect(summary(await getPendingActions(serviceWorker))).toEqual([
+      ['type', 'a', '#input1'],
+      ['key', 'Tab', '#input1'],
+      ['type', 'b', '#input2'],
+      ['key', 'Tab', '#input2'],
+      ['key', 'End', '#input1'],
+      ['type', 'ac', '#input1'],
+      ['key', 'Tab', '#input1'],
+    ]);
+  });
+
+  test('regression_1003_tab_onto_a_password_field_and_a_button_writes_the_keys_alone', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await testPage.keyboard.press('Tab');
+    await testPage.keyboard.press('Tab');
+    await testPage.keyboard.press('Tab');
+    await waitForActionsToSettle(serviceWorker, testPage);
+
+    expect(await testPage.evaluate(() => document.activeElement.id)).toBe('btn');
+    expect(summary(await getPendingActions(serviceWorker))).toEqual([
+      ['key', 'Tab', '#input1'],
+      ['key', 'Tab', '#input2'],
+      ['key', 'Tab', '#pass'],
+    ]);
+  });
+
+  test('regression_1003_a_focus_event_a_script_sends_after_a_tab_press_writes_nothing', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await testPage.evaluate(() => {
+      document.addEventListener(
+        'keydown',
+        () =>
+          document.querySelector('#input1').dispatchEvent(new Event('focusin', { bubbles: true })),
+        { once: true },
+      );
+    });
+    await testPage.keyboard.press('Tab');
+    await waitForActionsToSettle(serviceWorker, testPage);
+
+    expect(summary(await getPendingActions(serviceWorker))).toEqual([['key', 'Tab', '#input1']]);
+  });
+
+  test('a click into a field writes the click and no focus', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await testPage.click('#input2');
+    await waitForActionsToSettle(serviceWorker, testPage);
+
+    const actions = await getPendingActions(serviceWorker);
+    expect(actions.map((a) => a.type)).toEqual(['click']);
+  });
+});
+
+test.describe("A key in the browser's own interface that moves the focus", () => {
+  // Real keys through the X server: a key pressed outside the page is not
+  // one Playwright can send. Runs where the AltGr cases run (docs/test/e2e.md,
+  // Running the suite).
+  test.skip(
+    !process.env.CI && !process.env.DOCENT_E2E_X11,
+    'sends X input: set DOCENT_E2E_X11=1 under xvfb-run',
+  );
+
+  test('tab_from_the_address_bar_into_a_field_writes_nothing', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await setTestContent(
+      testPage,
+      '<html><body><input id="a" type="text"><input id="b" type="text"></body></html>',
+    );
+    await testPage.waitForTimeout(200);
+    focusBrowser();
+    await clearPendingActions(serviceWorker);
+
+    pressKey('ctrl+l');
+    await testPage.waitForTimeout(500);
+    let active = 'BODY';
+    for (let presses = 0; presses < 12 && active === 'BODY'; presses++) {
+      pressKey('Tab');
+      await testPage.waitForTimeout(250);
+      active = await testPage.evaluate(() => document.activeElement.id || 'BODY');
+    }
+    await waitForActionsToSettle(serviceWorker, testPage);
+
+    expect(active).toBe('a');
+    expect(await getPendingActions(serviceWorker)).toEqual([]);
+  });
+
+  test('tab_in_the_parent_page_into_a_frame_writes_the_key_alone', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await setTestContent(
+      testPage,
+      `<html><body><input id="a" type="text"><iframe srcdoc="<input id='inner' type='text'>"></iframe></body></html>`,
+    );
+    await testPage.waitForTimeout(800);
+    focusBrowser();
+    await testPage.click('#a');
+    await waitForActionsToSettle(serviceWorker, testPage);
+    await clearPendingActions(serviceWorker);
+
+    pressKey('Tab');
+    await testPage.waitForTimeout(300);
+    await waitForActionsToSettle(serviceWorker, testPage);
+
+    const frame = testPage.frames().find((f) => f !== testPage.mainFrame());
+    expect(await frame.evaluate(() => document.activeElement.id)).toBe('inner');
+    const actions = await getPendingActions(serviceWorker);
+    expect(actions.map((a) => [a.type, a.key, a.element?.selector])).toEqual([
+      ['key', 'Tab', '#a'],
+    ]);
+  });
+});
+
+// ─── Deferred actions in the person's order ───────────────────────────────────
+// A scroll is written once it settles. The array order is the person's order
+// (replay-sufficiency.md, Field Taxonomy), so it is not written behind an
+// action the person made after it. The scrolls are made with PageDown on the
+// body: a key's scroll is real input wherever the wheel is not delivered.
+
+test.describe('Deferred actions in the person order', () => {
+  const PAGE_HTML = /* html */ `<!DOCTYPE html>
+<html><body>
+  <button id="btn" style="position:fixed;top:0;left:0">Button</button>
+  <div style="height:6000px"></div>
+</body></html>`;
+
+  /** The recorded actions as [type, key] pairs, in order. */
+  const written = (actions) => actions.map((a) => [a.type, a.key]);
 
   test.beforeEach(async ({ testPage, serviceWorker }) => {
     await setTestContent(testPage, PAGE_HTML);
@@ -266,55 +441,77 @@ test.describe('Tab Focus Correlation', () => {
     await clearPendingActions(serviceWorker);
   });
 
-  test('Tab produces key + focus action pair', async ({ testPage, serviceWorker }) => {
-    await testPage.click('#input1');
-    await clearPendingActions(serviceWorker);
-    await testPage.press('#input1', 'Tab');
-    await testPage.waitForTimeout(200);
-    await waitForActionsToSettle(serviceWorker, testPage);
+  test('a_scroll_still_settling_is_written_ahead_of_the_click_after_it', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await pressAndAwaitScrollEnd(testPage, 'PageDown');
+    await testPage.click('#btn');
+    await waitForActionsToSettle(serviceWorker, testPage, 700);
 
     const actions = await getPendingActions(serviceWorker);
-    const keyActions = actions.filter((a) => a.type === 'key');
-    const focusActions = actions.filter((a) => a.type === 'focus');
-    expect(keyActions.length).toBe(1);
-    expect(keyActions[0].key).toBe('Tab');
-    // Focus should be captured on the next input (Tab correlation)
-    expect(focusActions.length).toBe(1);
-    expect(focusActions[0].element.selector).toContain('input');
+    expect(written(actions)).toEqual([
+      ['key', 'PageDown'],
+      ['scroll', undefined],
+      ['click', undefined],
+    ]);
+    // Its time is no later than that of the click it is written ahead of.
+    expect(actions[1].timestamp).toBeLessThanOrEqual(actions[2].timestamp);
+    // The click came while the scroll was still settling, so the case held
+    // what it is about.
+    expect(
+      actions[2].timestamp - (await lastScrollAt(testPage)),
+      'precondition: the click came within the 300 ms the scroll settles in',
+    ).toBeLessThan(300);
   });
 
-  test('click-caused focus does NOT produce focus action', async ({ testPage, serviceWorker }) => {
-    await testPage.click('#input2');
-    await waitForActionsToSettle(serviceWorker, testPage);
+  test('a_scroll_still_settling_is_written_ahead_of_the_key_after_it', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await pressAndAwaitScrollEnd(testPage, 'PageDown');
+    await testPage.keyboard.press('Escape');
+    await waitForActionsToSettle(serviceWorker, testPage, 700);
 
     const actions = await getPendingActions(serviceWorker);
-    const focusActions = actions.filter((a) => a.type === 'focus');
-    // Click already captures the action — no separate focus
-    expect(focusActions.length).toBe(0);
+    expect(written(actions)).toEqual([
+      ['key', 'PageDown'],
+      ['scroll', undefined],
+      ['key', 'Escape'],
+    ]);
+    expect(
+      actions[2].timestamp - (await lastScrollAt(testPage)),
+      'precondition: the key came within the 300 ms the scroll settles in',
+    ).toBeLessThan(300);
   });
 
-  test('focus on password field is NOT captured', async ({ testPage, serviceWorker }) => {
-    await setTestContent(
-      testPage,
-      /* html */ `<!DOCTYPE html>
-<html><body>
-  <input id="text" type="text">
-  <input id="pass" type="password">
-</body></html>`,
-    );
-    await testPage.waitForTimeout(200);
-    await clearPendingActions(serviceWorker);
-
-    await testPage.click('#text');
-    await clearPendingActions(serviceWorker);
-    await testPage.press('#text', 'Tab');
-    await testPage.waitForTimeout(200);
+  // A stop made by the recording flag alone (no end of typing asked for) is
+  // the pause of the panel with no worker in between: what was still settling
+  // is no part of the next recording, and nothing is written while it is off.
+  test('a_scroll_still_settling_when_the_recording_turns_off_is_not_written_after_it', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    const setRecording = (value) =>
+      serviceWorker.evaluate((recording) => chrome.storage.local.set({ recording }), value);
+    await pressAndAwaitScrollEnd(testPage, 'PageDown');
+    await setRecording(false);
+    expect(
+      written(await getPendingActions(serviceWorker)),
+      'precondition: the recording turned off while the scroll was still settling',
+    ).toEqual([['key', 'PageDown']]);
+    await testPage.waitForTimeout(60);
+    await setRecording(true);
+    // Longer than the 300 ms a scroll takes to settle (SCROLL_DEBOUNCE): a
+    // scroll still waiting would have been written by now.
+    await testPage.waitForTimeout(600);
+    await testPage.click('#btn');
     await waitForActionsToSettle(serviceWorker, testPage);
 
-    const actions = await getPendingActions(serviceWorker);
-    const focusActions = actions.filter((a) => a.type === 'focus');
-    // Password fields should not produce focus actions
-    expect(focusActions.length).toBe(0);
+    expect(written(await getPendingActions(serviceWorker))).toEqual([
+      ['key', 'PageDown'],
+      ['click', undefined],
+    ]);
   });
 });
 
@@ -487,13 +684,12 @@ test.describe('Recording State Transitions', () => {
   });
 
   // ── The active-frame registry's subframe departure route (ECP-3) ───────────
-  // The registry drops a subframe as it navigates away, so a stale frame id
-  // cannot be reused. The observable is the pair the append-attempt probe
-  // makes visible: the departing document's recorder is still live and still
-  // ATTEMPTS the append (so the absence is not a dead recorder), and the
-  // action does not reach the stream (so the registry rejected it). The main
-  // frame keeps the tab's registry entry alive throughout, which is what stops
-  // the worker's lazy reseed from rescuing the departing frame.
+  // The registry drops a subframe as it navigates away. Until the navigation
+  // replaces its document, that document is still the frame's current one and
+  // still on screen, so a click in it is the person's and is written: the
+  // worker admits the frame again by its document. The main frame keeps the
+  // tab's registry entry alive throughout, so the tab-level lazy reseed plays
+  // no part; the drop and the admission are read off the registry itself.
   //
   // The departure is held open with a navigation the test server never
   // answers: onBeforeNavigate has fired, the old document is still loaded and
@@ -524,7 +720,7 @@ test.describe('Recording State Transitions', () => {
   const getDepartures = (serviceWorker) =>
     serviceWorker.evaluate(() => globalThis.__departures ?? []);
 
-  test('a subframe that navigates away loses the registry entry its appends need', async ({
+  test('a subframe still showing its document while it navigates away has its click written', async ({
     testPage,
     serviceWorker,
   }) => {
@@ -605,22 +801,32 @@ test.describe('Recording State Transitions', () => {
       )
       .toBe(true);
 
-    // The old document is still loaded and its recorder still live.
-    await serviceWorker.evaluate(() => {
-      globalThis.__appendAttempts = [];
-    });
+    // The departure dropped the subframe from the registry.
+    const registeredFrames = () =>
+      serviceWorker.evaluate(
+        (t) => new Map(globalThis.__docentCaptureBookkeeping.frameRegistry()).get(t) ?? [],
+        testTabId,
+      );
+    await expect
+      .poll(async () => (await registeredFrames()).filter((f) => f !== 0), {
+        message: 'the departing subframe left the registry',
+      })
+      .toEqual([]);
+
+    // The old document is still loaded and its recorder still live: the
+    // person's click in it is written, and the frame registered again.
     await clearPendingActions(serviceWorker);
     await clickChild();
-    await testPage.waitForTimeout(IDLE_ABSENCE_WINDOW_MS);
-
-    expect(
-      (await getAppendAttempts(serviceWorker)).filter((a) => a.type === 'click').length,
-      'the departing subframe’s recorder still attempts the append — the absence below is the registry, not a dead recorder',
-    ).toBeGreaterThan(0);
-    expect(
-      await getPendingActions(serviceWorker),
-      'and the append is dropped: the departing subframe left the registry',
-    ).toEqual([]);
+    await expect
+      .poll(
+        async () =>
+          (await getPendingActions(serviceWorker)).filter((a) => a.type === 'click').length,
+        {
+          message: 'the click in the document still shown is written',
+        },
+      )
+      .toBe(1);
+    expect((await registeredFrames()).filter((f) => f !== 0)).toHaveLength(1);
 
     if (stalled) await stalled.abort();
     await testPage.unroute(`${origin}/**`);

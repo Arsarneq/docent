@@ -12,6 +12,7 @@ pub mod coordinate;
 pub mod element_mapping;
 pub mod held_keys;
 pub mod hook_diagnostics;
+pub mod hook_watch;
 pub mod key_value;
 pub mod language;
 pub mod layout_file;
@@ -21,6 +22,7 @@ pub mod scroll;
 pub mod selection_input;
 pub mod timing;
 pub mod timing_lines;
+pub mod value_listener;
 pub mod waiting_accents;
 pub mod worker_pool;
 
@@ -241,8 +243,8 @@ pub struct LocatorMatch {
     pub match_count: Option<u32>,
     /// Zero-based position of the acted-on element among the matches.
     /// Outer `None` = not measured (key absent). `Some(None)` = JSON `null`
-    /// (the candidate did not match the acted-on element). `Some(Some(i))` =
-    /// the ordinal.
+    /// (the candidate did not match the acted-on element; with `match_count`
+    /// `None` it matched nothing at all). `Some(Some(i))` = the ordinal.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub match_index: Option<Option<u32>>,
 }
@@ -600,6 +602,13 @@ pub enum ActionPayload {
     /// `sequence_id`, it is internal to Rust↔frontend communication and never
     /// enters the pending list or an export. It has no schema counterpart.
     BarrierComplete { barrier_id: u64 },
+    /// Internal notice that the low-level hooks were handed no input while
+    /// Windows saw the person's (DCP-22; [`hook_watch`]). NOT a user action:
+    /// the frontend consumes it to warn on the recording view, then drops it,
+    /// so it never enters the pending list or an export. It has no schema
+    /// counterpart. `silent_ms` is how much later than the hooks' last call
+    /// the latest input came.
+    HookSilent { silent_ms: u64 },
 }
 
 // ---------------------------------------------------------------------------

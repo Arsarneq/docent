@@ -13,7 +13,7 @@
  * Covers issues #950 and #973.
  */
 
-import { test as base, expect, chromium } from '@playwright/test';
+import { test as base, expect, chromium } from '../helpers/guarded-test.js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
