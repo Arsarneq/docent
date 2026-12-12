@@ -1559,13 +1559,13 @@
       "doc": "docs/api/dispatch.md",
       "clause": "DI-10",
       "tag": "check-exists",
-      "check-ref": "The rule set is pinned by the validateEndpointUrl describes in packages/shared/tests/unit/dispatch-core.test.js (scheme, malformed, embedded credentials, empty-clears, link-local block, the plaintext-HTTP guard, which allows http:// only to a loopback host with or without a key) and the embedded-credential/scheme cases in packages/shared/tests/unit/security.test.js (npm run test:shared); the save-time wiring by the invalid-URL settings cases in packages/desktop/tests/integration/panel-dispatch-sync.spec.js (npm run test:integration) — a dedicated pin for the extension panel's save-time wiring is a named gap (the extension adapter re-validates in saveSettings, exercised by packages/extension/tests/unit/dispatch.test.js)."
+      "check-ref": "The rule set is pinned by the validateEndpointUrl describes in packages/shared/tests/unit/dispatch-core.test.js (scheme, malformed, embedded credentials, empty-clears, link-local block, the plaintext-HTTP guard, which allows http:// only to a loopback host with or without a key, and a refused endpoint failing at once with no retry) and the embedded-credential/scheme cases in packages/shared/tests/unit/security.test.js (npm run test:shared); the save-time wiring by the invalid-URL settings cases in packages/desktop/tests/integration/panel-dispatch-sync.spec.js (npm run test:integration) — a dedicated pin for the extension panel's save-time wiring is a named gap (the extension adapter re-validates in saveSettings, exercised by packages/extension/tests/unit/dispatch.test.js)."
     },
     {
       "doc": "docs/api/dispatch.md",
       "clause": "DI-11",
       "tag": "check-exists",
-      "check-ref": "The native URL policy (https to any host, http only to loopback, link-local rejected on either scheme, non-HTTP schemes and hostless URLs rejected) is pinned by the validate_sync_url unit tests in packages/desktop/src-tauri/src/sync_http.rs (npm run test:desktop:rust); the native command's 30 s timeout constant and the single-chokepoint claim are comment-pinned at the command and review-held. The seam's holding of both platforms to the same policy and the same 30 s bound is pinned by the request-policy and time-limit cases in packages/shared/tests/unit/http-transport.test.js (npm run test:shared)."
+      "check-ref": "The native URL policy (https to any host, http only to loopback, link-local rejected on either scheme, non-HTTP schemes and hostless URLs rejected) is pinned by the validate_sync_url unit tests in packages/desktop/src-tauri/src/sync_http.rs (npm run test:desktop:rust); the native command's 30 s timeout constant and the single-chokepoint claim are comment-pinned at the command and review-held."
     },
     {
       "doc": "docs/api/dispatch.md",

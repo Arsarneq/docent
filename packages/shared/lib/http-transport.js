@@ -43,11 +43,11 @@
  *   }>
  *
  * A bound transport need only honour the fields the shared callers use. The
- * desktop transport ignores `signal` (the native command enforces its own
- * timeout) and `cache` (its native client keeps no HTTP cache, so the no-store
+ * desktop transport ignores `signal` (the native command ends the request at
+ * its own timeout, and {@link httpRequest} ends the wait at its bound either
+ * way) and `cache` (its native client keeps no HTTP cache, so the no-store
  * reads sync SP-15 requires hold by construction; dispatch DI-12 states the
- * condition). Abort is a best-effort optimisation; a transport that has an HTTP
- * cache MUST honour `cache`.
+ * condition). A transport that has an HTTP cache MUST honour `cache`.
  *
  * This file is part of Docent.
  * Licensed under the GNU General Public License v3.0
@@ -113,7 +113,10 @@ export async function httpRequest(url, options = {}) {
   const timer = setTimeout(
     () =>
       controller.abort(
-        new Error(`The request timed out after ${REQUEST_TIMEOUT_MS / 1000} seconds`),
+        new globalThis.DOMException(
+          `The request timed out after ${REQUEST_TIMEOUT_MS / 1000} seconds`,
+          'TimeoutError',
+        ),
       ),
     REQUEST_TIMEOUT_MS,
   );
@@ -247,7 +250,7 @@ export function validateEndpointUrl(url) {
   // Plaintext http:// exposes the payload (and any API key) in transit.
   // Permit http:// only for loopback (local dev); require https:// otherwise.
   if (parsed.protocol === 'http:' && !isLoopbackHost(host)) {
-    return 'Use https:// (http:// is allowed only for localhost)';
+    return 'Use https:// (http:// is allowed only for a loopback address such as localhost)';
   }
 
   return null;

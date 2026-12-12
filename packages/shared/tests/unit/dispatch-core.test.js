@@ -65,6 +65,34 @@ describe('validateEndpointUrl — edge cases', () => {
 // ─── sendPayload — error paths ────────────────────────────────────────────────
 
 describe('sendPayload — error handling', () => {
+  it('regression_noissue_a_refused_endpoint_fails_at_once_with_the_rule_message_and_no_retry', async () => {
+    let calls = 0;
+    globalThis.fetch = async () => {
+      calls++;
+      return { ok: true, status: 200, json: async () => ({}) };
+    };
+    let slept = 0;
+    let thrown = null;
+    try {
+      await sendPayload(
+        'http://192.168.1.5/api',
+        null,
+        { test: true },
+        {
+          sleep: async () => {
+            slept++;
+          },
+        },
+      );
+    } catch (err) {
+      thrown = err;
+    }
+    assert.ok(thrown instanceof DispatchError);
+    assert.equal(thrown.message, validateEndpointUrl('http://192.168.1.5/api'));
+    assert.equal(slept, 0, 'a refused endpoint is not retried');
+    assert.equal(calls, 0, 'nothing is sent');
+  });
+
   it('throws DispatchError with null status for payload > 50MB', async () => {
     // Create a payload that serializes to > 50MB
     const largePayload = { data: 'x'.repeat(51 * 1024 * 1024) };

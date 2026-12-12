@@ -11,7 +11,7 @@
  */
 
 import { stampFromSchema } from './lib/format-stamp.js';
-import { httpRequest } from './lib/http-transport.js';
+import { httpRequest, validateEndpointUrl } from './lib/http-transport.js';
 
 // The endpoint URL policy is the transport's (DI-10, DI-11): the settings
 // forms validate with it, and every request is held to it.
@@ -106,6 +106,11 @@ export async function sendPayload(endpointUrl, apiKey, payload, opts = {}) {
     );
   }
 
+  // A refused endpoint is not a transient failure: fail at once with the
+  // rule's own message (dispatch DI-10), before any attempt.
+  const refusal = validateEndpointUrl(endpointUrl);
+  if (refusal) throw new DispatchError(refusal, null);
+
   let lastError;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     if (attempt > 0) {
@@ -132,7 +137,7 @@ export async function sendPayload(endpointUrl, apiKey, payload, opts = {}) {
       clearTimeout(timeoutId);
       // Network error / timeout — transient, retry.
       lastError =
-        err.name === 'AbortError'
+        err.name === 'AbortError' || err.name === 'TimeoutError'
           ? new DispatchError('Request timed out after 30 seconds', null)
           : new DispatchError(`Network error: ${err.message}`, null);
       continue;

@@ -152,7 +152,7 @@ describe('httpRequest — the time limit (one bound on both platforms)', () => {
       });
     const pending = httpRequest('https://sync.example.com/projects');
     t.mock.timers.tick(REQUEST_TIMEOUT_MS);
-    await assert.rejects(pending, /timed out/);
+    await assert.rejects(pending, { name: 'TimeoutError', message: /timed out/ });
   });
 
   it('the bound is 30 seconds, the same as the desktop native client', () => {

@@ -226,9 +226,9 @@ implementation that also guards the sync server URL settings:
 
 An empty value is valid and clears the endpoint (disabling Send — see
 [Send eligibility](#send-eligibility-and-the-post-send-cooldown)). The same
-rules hold every request (DI-11), so an endpoint saved before they applied
-without an API key, plaintext `http://` to another machine, is refused when it
-is used, with the rule's own message, until it is changed to `https://`.
+rules hold every request ([DI-12](#transport-seam)): a stored endpoint that
+breaks them is refused when it is used, and the failure carries the rule's
+message.
 
 **DI-11.** On the desktop, a single native command
 ([`packages/desktop/src-tauri/src/sync_http.rs`](../../packages/desktop/src-tauri/src/sync_http.rs))
@@ -240,9 +240,7 @@ and sync traffic routes through the native command via the
 policy of its own per request — overlapping with, but enforced independently
 of, the webview CSP's `connect-src`: `https://` to any host, plaintext
 `http://` only to loopback, never a link-local address, with a 30-second
-request timeout of its own. The transport seam (DI-12) holds every request to
-the same policy and the same 30-second bound on both platforms, so the
-extension sends nothing the desktop would refuse.
+request timeout of its own.
 
 ---
 
