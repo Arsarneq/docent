@@ -4,7 +4,6 @@
  * Verifies capture of navigations and tab lifecycle events:
  * - User-initiated navigations (address bar, reload, back/forward) are captured
  * - Programmatic navigations (form.submit(), window.location) are side-effects
- * - Tab lifecycle from programmatic window.open is a side-effect
  * - 302 redirect chains should not produce multiple navigate actions
  */
 

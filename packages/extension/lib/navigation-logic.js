@@ -170,34 +170,25 @@ export function shouldCaptureNavigation(details, context) {
 /**
  * Determine whether a tabs.onCreated event should produce a context_open action.
  *
- * Browser chrome actions (Ctrl+T, Ctrl+N, Ctrl+Shift+T session restore) produce
- * context_open. Programmatic tab opens (window.open, link target=_blank) are
- * suppressed because the content script already captured the triggering action.
+ * While recording, every new tab gets its context_open. A tab opened by a
+ * browser chrome action (Ctrl+T, Ctrl+N, Ctrl+Shift+T) is that action's proxy;
+ * a tab opened in an in-page action's causal chain (a target=_blank link, a
+ * handler's window.open) is that action's establishment entry, whether the
+ * browser or the page's code opened it (core CP-17).
  *
- * Distinguishing signal: if there was a recent in-page user action (within the
- * suppression window), the tab creation is a side-effect. Otherwise it's a
- * deliberate browser chrome action.
+ * A tab created after a recent in-page action is also marked page-opened, so
+ * that its close soon after an in-page action is taken for the page's
+ * window.close() (extension capture principles ECP-8).
  *
  * @param {object} tab — chrome.tabs.onCreated tab object
- * @param {number|null} tab.id — tab ID
- * @param {number|null|undefined} tab.openerTabId — opener tab (set for window.open)
- * @param {string|null|undefined} tab.url — initial URL
  * @param {object} context — timing context
  * @param {boolean} context.isRecording — whether capture is active
  * @param {boolean} context.hadRecentUserAction — whether an in-page action occurred recently
- * @returns {{ action: 'capture'|'skip'|'suppress_programmatic', reason?: string }}
+ * @returns {{ action: 'capture'|'skip', pageOpened?: boolean, reason?: string }}
  */
 export function shouldCaptureTabCreated(tab, context) {
-  // Not recording — skip entirely
   if (!context.isRecording) {
     return { action: 'skip', reason: 'not-recording' };
   }
-
-  // Recent in-page user action → tab is a side-effect (window.open, target=_blank)
-  if (context.hadRecentUserAction) {
-    return { action: 'suppress_programmatic', reason: 'recent-user-action' };
-  }
-
-  // Browser chrome action (Ctrl+T, Ctrl+N, Ctrl+Shift+T) → capture as context_open
-  return { action: 'capture' };
+  return { action: 'capture', pageOpened: !!context.hadRecentUserAction };
 }
