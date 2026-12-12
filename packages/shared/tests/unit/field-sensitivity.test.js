@@ -139,6 +139,11 @@ describe('redactUrl — masks sensitive query params, preserves the rest', () =>
     assert.equal(redactUrl('https://x.test/a?code=a=b&q=1'), `https://x.test/a?code=${M}&q=1`);
   });
 
+  it('reads no query before a fragment that holds the question mark', () => {
+    const url = 'https://x.test/a#frag?token=2';
+    assert.equal(redactUrl(url), url);
+  });
+
   it('leaves a sensitive name with no value as captured', () => {
     assert.equal(redactUrl('https://x.test/a?token&q=1'), 'https://x.test/a?token&q=1');
   });

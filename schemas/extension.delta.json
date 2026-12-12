@@ -43,7 +43,7 @@
         },
         "url": {
           "type": "string",
-          "description": "The destination URL. Values of sensitive query parameters are masked at capture; the masked parameter names (matched case-insensitively) are exactly: token, access_token, id_token, refresh_token, auth, authorization, api_key, apikey, key, secret, client_secret, password, pwd, session, sessionid, sid, otp, code, signature, sig, sso. Everything else in the URL is preserved byte for byte."
+          "description": "The destination URL. Values of sensitive query parameters are masked at capture; the masked parameter names (matched case-insensitively, after their escapes are decoded) are exactly: token, access_token, id_token, refresh_token, auth, authorization, api_key, apikey, key, secret, client_secret, password, pwd, session, sessionid, sid, otp, code, signature, sig, sso. Everything else in the URL is preserved byte for byte."
         },
         "context_id": {
           "$ref": "#/$defs/context_id"
