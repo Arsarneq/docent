@@ -368,14 +368,10 @@ fn stop_capture_bounded(
     rx.try_iter().collect()
 }
 
-/// Force the test window to the foreground and refuse to proceed if that
-/// did not take: a bare SetForegroundWindow is silently denied by the
-/// Windows foreground lock when the test process is not itself in front
-/// (file_dialog_test's force_foreground documents the same). Without
-/// foreground, the WinEvent pipeline's foreground-PID filter silently
-/// drops this test's events (making the negative tests pass vacuously),
-/// and any synthesized input leaks into the user's session.
-fn assert_took_foreground(hwnd: HWND) {
+/// Asks the system to put `hwnd` in front, the way that is not refused when
+/// this process is not itself in front. Whether it took is the caller's to
+/// read.
+fn ask_for_foreground(hwnd: HWND) {
     use docent_desktop_lib::capture::win32_bindings::{AttachThreadInput, GetCurrentThreadId};
     use docent_desktop_lib::capture::win32_bindings::{
         BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, SetForegroundWindow,
@@ -394,6 +390,18 @@ fn assert_took_foreground(hwnd: HWND) {
             let _ = AttachThreadInput(our_thread, fg_thread, false);
         }
     }
+}
+
+/// Force the test window to the foreground and refuse to proceed if that
+/// did not take: a bare SetForegroundWindow is silently denied by the
+/// Windows foreground lock when the test process is not itself in front
+/// (file_dialog_test's force_foreground documents the same). Without
+/// foreground, the WinEvent pipeline's foreground-PID filter silently
+/// drops this test's events (making the negative tests pass vacuously),
+/// and any synthesized input leaks into the user's session.
+fn assert_took_foreground(hwnd: HWND) {
+    use docent_desktop_lib::capture::win32_bindings::GetForegroundWindow;
+    ask_for_foreground(hwnd);
     let start = std::time::Instant::now();
     loop {
         if unsafe { GetForegroundWindow() } == hwnd {
@@ -442,12 +450,28 @@ fn describe_window(hwnd: HWND) -> String {
         Some(false) => "no",
         Some(true) => "yes",
     };
+    let mut rect = docent_desktop_lib::capture::win32_bindings::RECT::default();
+    let (visible, has_rect) = unsafe {
+        (
+            docent_desktop_lib::capture::win32_bindings::IsWindowVisible(hwnd).as_bool(),
+            docent_desktop_lib::capture::win32_bindings::GetWindowRect(hwnd, &mut rect).as_bool(),
+        )
+    };
     format!(
-        "window {:#x}, class {:?}, title {:?}, cloaked {}",
+        "window {:#x}, class {:?}, title {:?}, cloaked {}, visible {}, at {}",
         hwnd.0 as usize,
         String::from_utf16_lossy(&class[..class_len.max(0) as usize]),
         window_title(hwnd),
         cloaked,
+        if visible { "yes" } else { "no" },
+        if has_rect {
+            format!(
+                "{},{} to {},{}",
+                rect.left, rect.top, rect.right, rect.bottom
+            )
+        } else {
+            "unknown".to_string()
+        },
     )
 }
 
@@ -525,6 +549,8 @@ struct DesktopGuard {
     before: std::collections::BTreeSet<isize>,
     /// Where the mouse pointer was.
     pointer: (i32, i32),
+    /// The window that was in front.
+    front: isize,
 }
 
 /// The mouse pointer's place on the screen, read and set without input:
@@ -551,6 +577,9 @@ impl DesktopGuard {
         Self {
             before: windows_on_the_desktop(),
             pointer: pointer_place(),
+            front: unsafe {
+                docent_desktop_lib::capture::win32_bindings::GetForegroundWindow().0 as isize
+            },
         }
     }
 
@@ -604,6 +633,18 @@ impl Drop for DesktopGuard {
         // which tooltips and hover pop-ups the next test starts under. It is
         // put back, not counted as a leak.
         put_pointer_at(self.pointer);
+
+        // The same goes for the window in front: a test that clicked one of
+        // the system's own surfaces leaves it in front, and the next test
+        // would start under it.
+        let front = HWND(self.front as *mut _);
+        unsafe {
+            use docent_desktop_lib::capture::win32_bindings::{GetForegroundWindow, IsWindow};
+            if self.front != 0 && IsWindow(Some(front)).as_bool() && GetForegroundWindow() != front
+            {
+                ask_for_foreground(front);
+            }
+        }
 
         let held = keys_held_down();
         if !held.is_empty() {
