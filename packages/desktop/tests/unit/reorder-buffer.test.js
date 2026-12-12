@@ -160,13 +160,18 @@ describe('Ordered insertion unit tests', () => {
     assert.strictEqual(adapter.getPendingActions()[0]._seq, 1);
   });
 
-  it('events without sequence_id pass through directly', () => {
-    insertOrdered({ type: 'click', timestamp: 100, element: { selector: '#no-seq' } });
+  it('an event without sequence_id is appended at its arrival point, behind the events already pending', () => {
+    insertOrdered({ type: 'click', timestamp: 100, sequence_id: 1, element: { selector: '#a' } });
+    insertOrdered({ type: 'click', timestamp: 200, sequence_id: 2, element: { selector: '#b' } });
+    // An earlier timestamp than the pending ones: the place is the arrival's, not the clock's.
+    insertOrdered({ type: 'click', timestamp: 50, element: { selector: '#no-seq' } });
 
     const delivered = adapter.getPendingActions();
-    assert.strictEqual(delivered.length, 1);
-    assert.strictEqual(delivered[0].timestamp, 100);
-    assert.ok(!('sequence_id' in delivered[0]));
+    assert.deepStrictEqual(
+      delivered.map((a) => a.element.selector),
+      ['#a', '#b', '#no-seq'],
+    );
+    assert.ok(!('sequence_id' in delivered[2]));
   });
 
   it('consecutive in-order events are delivered immediately', () => {
