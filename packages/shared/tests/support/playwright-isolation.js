@@ -21,6 +21,9 @@
  *     be empty again when the test ends. Other runs on the machine write to
  *     the temp folder too; a folder per test keeps their entries out of the
  *     comparison. What a test left is removed with the folder.
+ *     An entry named `playwright-…` is the runner's own (the trace it
+ *     records of a test) and is left alone; the folder goes once the
+ *     runner has removed it.
  *
  * It fails the test with a message that starts with TEST LEAK and names
  * each thing left behind.
@@ -151,6 +154,26 @@ function listeningServers() {
   return found;
 }
 
+/**
+ * Temp entries that are the runner's own: it keeps the trace it records of a
+ * test there and removes it itself, after the test's fixtures are torn down.
+ */
+const THE_RUNNERS_OWN = /^playwright-/;
+
+/** Temp folders of earlier tests that still held an entry of the runner's. */
+const foldersToRemoveOnceEmpty = [];
+
+/** Removes those of them the runner has emptied since. */
+function removeEmptiedFolders() {
+  for (const folder of foldersToRemoveOnceEmpty.splice(0)) {
+    try {
+      fs.rmdirSync(folder);
+    } catch {
+      foldersToRemoveOnceEmpty.push(folder);
+    }
+  }
+}
+
 /** The environment names a process reads its temp folder from. */
 const TEMP_NAMES = ['TMPDIR', 'TMP', 'TEMP'];
 
@@ -202,6 +225,7 @@ export const isolationFixtures = {
         processes: new Set(processesBelowThisOne().keys()),
         servers: listeningServers(),
       };
+      removeEmptiedFolders();
       const temp = ownTempFolder();
 
       const left = [];
@@ -225,10 +249,21 @@ export const isolationFixtures = {
         // Whatever failed above, the next test starts from the shared temp
         // folder again and not from inside this one.
         temp.putBack();
-        for (const entry of fs.readdirSync(temp.folder)) {
-          left.push(`temp entry left behind: ${entry}`);
+        const entries = fs.readdirSync(temp.folder);
+        const theTests = entries.filter((entry) => !THE_RUNNERS_OWN.test(entry));
+        for (const entry of theTests) left.push(`temp entry left behind: ${entry}`);
+        if (theTests.length === entries.length) {
+          fs.rmSync(temp.folder, { recursive: true, force: true, maxRetries: 5 });
+        } else {
+          for (const entry of theTests) {
+            fs.rmSync(path.join(temp.folder, entry), {
+              recursive: true,
+              force: true,
+              maxRetries: 5,
+            });
+          }
+          foldersToRemoveOnceEmpty.push(temp.folder);
         }
-        fs.rmSync(temp.folder, { recursive: true, force: true, maxRetries: 5 });
       }
       if (left.length > 0) {
         throw new Error(

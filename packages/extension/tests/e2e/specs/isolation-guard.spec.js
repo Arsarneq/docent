@@ -85,6 +85,16 @@ test.describe('the isolation guard', () => {
     expect(output).toMatch(/TEST LEAK[\s\S]*process left running: \d+ /);
   });
 
+  test('a temp entry of the runner own is neither a leak nor removed', () => {
+    const { status, output } = run('runner-temp-entry.fixture.js', tmp);
+    expect(output).not.toContain('TEST LEAK');
+    expect(status).toBe(0);
+    const kept = fs
+      .readdirSync(tmp)
+      .filter((name) => fs.existsSync(path.join(tmp, name, 'playwright-tracing-kept')));
+    expect(kept).toHaveLength(1);
+  });
+
   test('a test that fails by itself shows its own failure and the leak', () => {
     const { status, output } = run('fails-and-leaves.fixture.js', tmp);
     expect(status).toBe(1);
