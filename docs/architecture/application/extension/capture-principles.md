@@ -116,7 +116,8 @@ recorder's other timing windows are **causality proxies**. The floor, with its
 doctrine, and the windows the module declares live in
 [`lib/capture-timing.js`](../../../../packages/extension/lib/capture-timing.js);
 the recorder carries its windows inline — copies of the module's values it uses,
-and windows of its own the module does not declare — and the service worker
+which a unit case holds to the module's values, and windows of its own the module
+does not declare — and the service worker
 carries an inline window of its own, the five-second repeat ECP-12 states; an
 end-to-end spec enforces the readiness bound.
 

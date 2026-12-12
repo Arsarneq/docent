@@ -16,8 +16,12 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import {
   SELECT_SYNTHETIC_CLICK_WINDOW,
+  SCROLL_DEBOUNCE,
+  SCROLL_MIN_DISTANCE_PX,
   TAB_CREATED_USER_ACTION_WINDOW,
   TAB_CLOSED_USER_ACTION_WINDOW,
   TAB_CREATED_SWITCH_SUPPRESSION,
@@ -109,5 +113,44 @@ describe('capture-timing — wasRecentUserAction logic', () => {
     const now = 1000;
     const lastAction = 501; // 499ms ago, within 500ms window
     assert.ok(wasRecentUserAction(lastAction, now, TAB_CREATED_USER_ACTION_WINDOW));
+  });
+});
+
+// The recorder is a content script and cannot import this module, so it
+// carries copies of the values it uses (extension capture-principles,
+// §Timing). These cases read the shipped recorder's text and hold each copy to
+// the module's value, so a change on either side alone fails here.
+describe("the recorder's inline copies of the timing values", () => {
+  const recorder = readFileSync(
+    fileURLToPath(new URL('../../content/recorder.js', import.meta.url)),
+    'utf8',
+  );
+  const copy = (pattern, name) => {
+    const match = recorder.match(pattern);
+    assert.ok(match, `the recorder's copy of ${name} was not found`);
+    return Number(match[1]);
+  };
+
+  it('the select synthetic-click window equals the module value', () => {
+    assert.equal(
+      copy(/const SELECT_SYNTHETIC_CLICK_WINDOW = (\d+);/, 'SELECT_SYNTHETIC_CLICK_WINDOW'),
+      SELECT_SYNTHETIC_CLICK_WINDOW,
+    );
+  });
+
+  it('the scroll debounce equals the module value', () => {
+    assert.equal(
+      copy(/writeSettledScroll\(\);\s*\},\s*(\d+)\);/, 'SCROLL_DEBOUNCE'),
+      SCROLL_DEBOUNCE,
+    );
+  });
+
+  it('the scroll distance floor equals the module value on both axes', () => {
+    const match = recorder.match(/deltaY > (\d+) \|\| deltaX > (\d+)/);
+    assert.ok(match, "the recorder's copy of SCROLL_MIN_DISTANCE_PX was not found");
+    assert.deepEqual(
+      [Number(match[1]), Number(match[2])],
+      [SCROLL_MIN_DISTANCE_PX, SCROLL_MIN_DISTANCE_PX],
+    );
   });
 });
