@@ -138,6 +138,18 @@ export function settingsFingerprint(serverUrl, apiKey) {
 }
 
 /**
+ * The settings an automatic cycle rejected for its key leaves behind, on both
+ * hosts (sync protocol SP-23): Auto-Sync off, and the failed authentication
+ * stored in place of the pass. The tested fingerprint is kept, so the failure
+ * belongs to the settings it was taken against and the status line shows it.
+ *
+ * @returns {{ autoSync: false, connectionTest: 'auth' }}
+ */
+export function authDisablePatch() {
+  return { autoSync: false, connectionTest: 'auth' };
+}
+
+/**
  * The Settings status line for the stored connection-test result, as both
  * panels show it: the result counts only while it was taken against the
  * current settings, so a result for other settings, or none, shows no line.

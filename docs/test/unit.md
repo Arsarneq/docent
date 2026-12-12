@@ -110,7 +110,7 @@ machinery under `scripts/`.
 | `classify-deterministic.property.test.js` | Classification is deterministic, settings-independent, and free of user-input or I/O interaction. |
 | `classify-schema-change.test.js` | The mechanical schema-change classifier behind auto-versioning, one case per rule and its escalate-when-ambiguous bias, the identity keys `title`, `$schema` and `$id`, and the pointer and wording helpers the schema-change guard reads. |
 | `conformance-vectors.test.js` | Hygiene locks over the committed conformance vectors: six locks per vector (match counts and committed-field equalities), the snapshot walker and the per-strategy coverage ledger. |
-| `connection-test.test.js` | The connection probe's outcome classification, the settings fingerprint that invalidates a prior pass, the status line shown for the stored outcome of the current settings, and the Auto-Sync hint. |
+| `connection-test.test.js` | The connection probe's outcome classification, the settings fingerprint that invalidates a prior pass, the status line shown for the stored outcome of the current settings, the Auto-Sync hint, and the settings an automatic cycle rejected for its key leaves. |
 | `contract.test.js` | Built payloads and export data validate against the platform schemas, which are the source of truth for the shapes. |
 | `corpus-compare.test.js` | The corpus comparator: normalization classes, action alignment, relaxations, baseline mechanics, the session walk over an already-parsed catalogue, and its exit-code contract. |
 | `decline-review.property.test.js` | Declining a Review keeps local, dismisses exactly that incoming version (for a project, its own name and metadata), pushes nothing, and advances no baseline. |

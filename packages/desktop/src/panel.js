@@ -46,6 +46,7 @@ import {
   settingsFingerprint,
   connectionStatusLine,
   autoSyncHint,
+  authDisablePatch,
 } from '../shared/connection-test.js';
 import { createAutoSyncHost } from './auto-sync-host.js';
 import {
@@ -419,7 +420,7 @@ const liveState = {
     removedWhileOpen = syncRemovedNotice('project', activeProject.name);
     activeProject = null;
     renderProjectsList();
-    closeWorkflow();
+    forgetOpenWorkflow();
   },
 };
 
@@ -572,10 +573,11 @@ function stopAutoSyncHost() {
  * Persist `autoSync: false` and tear the host down. Used by the auth-disable
  * path, by a settings change, and by an explicit user toggle-off.
  *
- * The optional `invalidateTest` also clears the prior Connection_Test so Settings
- * demands a fresh pass before re-enabling. It distinguishes WHY
- * the pass no longer applies, which the UI surfaces differently:
- *   - `'auth'`     — a genuine 401/403 occurred; Settings shows an auth error.
+ * The optional `invalidateTest` says why the prior pass no longer applies, so
+ * Settings demands a fresh pass before re-enabling:
+ *   - `'auth'`     — a genuine 401/403 occurred; the failure replaces the pass
+ *                    for the same settings (`authDisablePatch`), and Settings
+ *                    shows the auth error.
  *   - `'untested'` — the endpoint/key changed, so the prior pass simply no longer
  *                    applies. This is NOT a failure, so it must NOT be labelled
  *                    `'auth'` (doing so wrongly shows "Authentication failed" after
@@ -589,12 +591,10 @@ function stopAutoSyncHost() {
  */
 async function disableAutoSync({ invalidateTest = false } = {}) {
   const state = (await loadSyncState(panelSyncStore)) ?? {};
-  const patch = { autoSync: false };
   // An authentication failure is stored in place of the pass, for the settings
   // it was taken against (SP-23); a settings change leaves the result untested.
-  if (invalidateTest === 'auth') {
-    patch.connectionTest = 'auth';
-  } else if (invalidateTest) {
+  const patch = invalidateTest === 'auth' ? authDisablePatch() : { autoSync: false };
+  if (invalidateTest === 'untested') {
     patch.connectionTest = null;
     patch.testedSettingsFingerprint = null;
   }
@@ -1858,12 +1858,9 @@ btnSettingsSyncSave.addEventListener('click', async () => {
       // A changed endpoint or API key invalidates the prior Connection_Test and
       // turns Auto-Sync off until a fresh test passes (SP-23). This is a
       // settings change, not an auth failure: invalidate to the untested state
-      // so Settings prompts a re-test. Clear the status line the old settings'
-      // test left; updateAutoSyncControls re-derives the prompt.
+      // so Settings prompts a re-test; updateAutoSyncControls derives the
+      // status line and the prompt from the stored result.
       await disableAutoSync({ invalidateTest: 'untested' });
-      settingsConnectionStatus.textContent = '';
-      settingsConnectionStatus.classList.add('hidden');
-      settingsConnectionStatus.classList.remove('is-ok', 'is-error');
     }
     updateSyncButton();
     updateAutoSyncControls();
@@ -1904,11 +1901,7 @@ function loadAndPopulateReconciliationSettings() {
   const settings = getSettings(getSyncState() ?? {});
   toggleAutoAcceptUpdates.checked = settings.autoAcceptUpdates === true;
   toggleAutoAcceptDeletions.checked = settings.autoAcceptDeletions === true;
-  // Clear any transient Connection_Test result line from a previous visit; the
-  // needs-retest case is re-derived by updateAutoSyncControls below.
-  settingsConnectionStatus.textContent = '';
-  settingsConnectionStatus.classList.add('hidden');
-  settingsConnectionStatus.classList.remove('is-ok', 'is-error');
+  // The status line and hint are derived from the stored result below.
   updateAutoSyncControls();
 }
 
@@ -2242,7 +2235,7 @@ function attachProjectRowBadges(li, badges) {
 }
 
 /** Forget the open resolution item; the view in front stays. */
-function closeWorkflow() {
+function forgetOpenWorkflow() {
   openWorkflowUnitRef = null;
 }
 
@@ -2252,7 +2245,7 @@ function closeWorkflow() {
  * read the current sync state.
  */
 function leaveWorkflow() {
-  closeWorkflow();
+  forgetOpenWorkflow();
   if (activeProject) {
     renderProjectDetail();
     showView('project');
@@ -2265,15 +2258,14 @@ $('btn-sync-workflow-back').addEventListener('click', leaveWorkflow);
 
 /**
  * Redraw the open resolution item from the current sync state, or, where the
- * state holds nothing to resolve for it any more, close it and say so.
+ * state holds nothing to resolve for it any more, close it and say so. While
+ * another view covers it, it is left for `returnFromSettings` to redraw.
  */
 function refreshOpenWorkflow() {
   const unitRef = openWorkflowUnitRef;
   if (!unitRef) return;
-  if (views.syncWorkflow.classList.contains('hidden')) {
-    closeWorkflow();
-    return;
-  }
+  // Covered by Settings: redrawn when the person goes back to it.
+  if (views.syncWorkflow.classList.contains('hidden')) return;
   if (renderWorkflow(getSyncState(), unitRef).kind === null) {
     leaveWorkflow();
     alert(syncSettledNotice(unitRef, sessionState.projects));
@@ -2405,12 +2397,11 @@ async function handleResolveConflict(unitRef, side) {
 
 btnSettings.addEventListener('click', () => {
   if (!views.settings.classList.contains('hidden')) {
-    showView(settingsReturnView);
-    if (settingsReturnView === 'project') updateDispatchButton();
+    returnFromSettings();
     return;
   }
   const current = Object.entries(views).find(
-    ([key, el]) => key !== 'settings' && !el.classList.contains('hidden'),
+    ([key, el]) => key !== 'settings' && el && !el.classList.contains('hidden'),
   );
   settingsReturnView = current ? current[0] : 'projects';
   loadAndPopulateDispatchSettings();
@@ -2419,10 +2410,18 @@ btnSettings.addEventListener('click', () => {
   showView('settings');
 });
 
-btnSettingsBack.addEventListener('click', () => {
+/**
+ * Show the view Settings was opened from again. A resolution item is redrawn
+ * from the current sync state, since a sync may have ended while Settings
+ * covered it.
+ */
+function returnFromSettings() {
   showView(settingsReturnView);
   if (settingsReturnView === 'project') updateDispatchButton();
-});
+  if (settingsReturnView === 'syncWorkflow') refreshOpenWorkflow();
+}
+
+btnSettingsBack.addEventListener('click', returnFromSettings);
 
 // ─── Target application selection (desktop-specific) ──────────────────────────
 

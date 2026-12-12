@@ -546,6 +546,61 @@ test.describe('Desktop Panel — A sync that ends looks up again what the view s
     await expect(page.locator('#view-sync-workflow')).toContainText('Renamed twice');
   });
 
+  // Settings is reached from the resolution view; a sync that ends while
+  // Settings covers the item is shown when the person goes back to it.
+  test('regression_noissue_a_resolution_item_covered_by_settings_shows_the_sync_that_ended', async ({
+    page,
+  }) => {
+    const syncServer = await syncedProject(page, []);
+    const rename = (stored, name) => {
+      for (const p of stored.values()) p.recordings[0].name = name;
+    };
+    await syncServer.edit(rename, 'Renamed once');
+    await syncServer.sync();
+    await syncServer.edit(rename, 'Renamed twice');
+    await syncServer.syncWhile(async () => {
+      await openFromList(page, 'P');
+      await page.locator('#recording-list [data-action="open-workflow"]').first().click();
+      await expect(page.locator('#view-sync-workflow')).toContainText('Renamed once');
+      await page.click('#btn-settings');
+      await page.waitForSelector('#view-settings:not(.hidden)', { timeout: 5000 });
+    });
+
+    await page.click('#btn-settings-back');
+    await expect(page.locator('#view-sync-workflow')).toBeVisible();
+    await expect(page.locator('#view-sync-workflow')).toContainText('Renamed twice');
+  });
+
+  test('regression_noissue_a_resolution_item_settled_while_settings_covers_it_is_left_with_a_notice', async ({
+    page,
+  }) => {
+    const syncServer = await syncedProject(page, []);
+    const rename = (stored, name) => {
+      for (const p of stored.values()) p.recordings[0].name = name;
+    };
+    await syncServer.edit(rename, 'Renamed once');
+    await syncServer.sync();
+    // The other client takes its rename back, so nothing is left to review.
+    await syncServer.edit(rename, 'R');
+    await syncServer.syncWhile(async () => {
+      await openFromList(page, 'P');
+      await page.locator('#recording-list [data-action="open-workflow"]').first().click();
+      await expect(page.locator('#view-sync-workflow')).toContainText('Renamed once');
+      await page.click('#btn-settings');
+      await page.waitForSelector('#view-settings:not(.hidden)', { timeout: 5000 });
+    });
+
+    const notices = [];
+    page.on('dialog', (dialog) => {
+      notices.push(dialog.message());
+      dialog.accept();
+    });
+    await page.click('#btn-settings-back');
+    await expect(page.locator('#view-project')).toBeVisible();
+    await expect.poll(() => notices.length).toBe(1);
+    await expect(page.locator('#recording-list [data-action="open-workflow"]')).toHaveCount(0);
+  });
+
   // The desktop hosts a resolution item in the shared resolution view, as the
   // extension does (sync-resolution-ui.md): Back leaves it unresolved for the
   // view it was opened from, and a decision returns there too.
