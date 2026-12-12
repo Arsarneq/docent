@@ -28,6 +28,18 @@ fn with_temp_appdata(test_name: &str) -> tempfile::TempDir {
     tmp
 }
 
+/// A test leaves `APPDATA` as it found it.
+#[test]
+#[serial]
+fn the_temp_appdata_is_put_back_when_its_test_ends() {
+    let before = env::var_os("APPDATA");
+    {
+        let _tmp = with_temp_appdata("put-back");
+        assert_ne!(env::var_os("APPDATA"), before);
+    }
+    assert_eq!(env::var_os("APPDATA"), before);
+}
+
 // We call the commands module functions directly.
 // Since they use APPDATA internally, we override it per test.
 //
