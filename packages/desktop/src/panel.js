@@ -725,6 +725,8 @@ function settleFocus(viewKey) {
 function showView(viewKey) {
   Object.values(views).forEach((v) => v && v.classList.add('hidden'));
   views[viewKey].classList.remove('hidden');
+  // A resolution item is kept only while it is shown or Settings covers it.
+  if (viewKey !== 'syncWorkflow' && viewKey !== 'settings') forgetOpenWorkflow();
   if (['projects', 'newProject', 'project', 'newRecording'].includes(viewKey)) {
     activeRecording = null;
     // A re-record belongs to the recording it was started in: leaving that
@@ -2173,7 +2175,7 @@ function showSyncSummary(result) {
 // extension (sync-resolution-ui.md).
 
 const workflowBody = $('sync-workflow-body');
-/** The Unit whose resolution item the view shows, or null while it is not shown. */
+/** The Unit whose resolution item the view shows or Settings covers, else null. */
 let openWorkflowUnitRef = null;
 
 /**

@@ -597,7 +597,7 @@ test.describe('Desktop Panel — A sync that ends looks up again what the view s
     });
     await page.click('#btn-settings-back');
     await expect(page.locator('#view-project')).toBeVisible();
-    await expect.poll(() => notices.length).toBe(1);
+    await expect.poll(() => notices).toEqual(['The sync left nothing to resolve for "R".']);
     await expect(page.locator('#recording-list [data-action="open-workflow"]')).toHaveCount(0);
   });
 

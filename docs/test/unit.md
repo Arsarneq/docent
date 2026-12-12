@@ -110,7 +110,7 @@ machinery under `scripts/`.
 | `classify-deterministic.property.test.js` | Classification is deterministic, settings-independent, and free of user-input or I/O interaction. |
 | `classify-schema-change.test.js` | The mechanical schema-change classifier behind auto-versioning, one case per rule and its escalate-when-ambiguous bias, the identity keys `title`, `$schema` and `$id`, and the pointer and wording helpers the schema-change guard reads. |
 | `conformance-vectors.test.js` | Hygiene locks over the committed conformance vectors: six locks per vector (match counts and committed-field equalities), the snapshot walker and the per-strategy coverage ledger. |
-| `connection-test.test.js` | The connection probe's outcome classification, the settings fingerprint that invalidates a prior pass, the status line shown for the stored outcome of the current settings, the Auto-Sync hint, and the settings an automatic cycle rejected for its key leaves. |
+| `connection-test.test.js` | The connection probe's outcome classification, the settings fingerprint that invalidates a prior pass, the status line shown for the stored outcome of the current settings, and the Auto-Sync hint. |
 | `contract.test.js` | Built payloads and export data validate against the platform schemas, which are the source of truth for the shapes. |
 | `corpus-compare.test.js` | The corpus comparator: normalization classes, action alignment, relaxations, baseline mechanics, the session walk over an already-parsed catalogue, and its exit-code contract. |
 | `decline-review.property.test.js` | Declining a Review keeps local, dismisses exactly that incoming version (for a project, its own name and metadata), pushes nothing, and advances no baseline. |
@@ -191,7 +191,7 @@ machinery under `scripts/`.
 | `sync-large-payload.test.js` | Large projects round-trip through push and pull without truncation, corruption, or shape loss. |
 | `sync-scheduler.property.test.js` | The cooldown-debounced scheduler's invariants over arbitrary interleavings of triggers, settles, and restarts. |
 | `sync-scheduler.test.js` | Focused example checks of the scheduler's coalescing state machine and the trigger that drives it. |
-| `sync-settings-state-machine.test.js` | The policy toggles and the background-sync enable state machine, driven against the real shared settings layer. |
+| `sync-settings-state-machine.test.js` | The policy toggles and the background-sync enable state machine, driven against the real shared settings layer, with the settings an automatic cycle rejected for its key leaves on both hosts. |
 | `sync-store-roundtrip.property.test.js` | A sync state survives a save and load round trip through the store adapter. |
 | `sync-store.test.js` | The deferred-item record helpers: idempotence, mutual exclusion, the none state, and the client-local settings. |
 | `test-isolation-guard.test.js` | The guard the runner preload loads: a test that leaves a global added, changed or removed, a timer running (a short one beside an immediate too) or an immediate that queues itself again (also where the test mocked `setImmediate`), the environment or the working directory changed fails with `TEST LEAK` naming it, a test whose one immediate runs before the next test starts passes, a test that puts back what it changed, in its body or in the file's `afterEach`, passes, what a `beforeEach` sets up is compared, and a timer released with `unref` is not seen. |

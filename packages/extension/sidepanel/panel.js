@@ -2203,7 +2203,7 @@ btnSettings.addEventListener('click', () => {
   }
   // Find the currently visible non-settings view to return to
   const current = Object.entries(views).find(
-    ([key, el]) => key !== 'settings' && !el.classList.contains('hidden'),
+    ([key, el]) => key !== 'settings' && el && !el.classList.contains('hidden'),
   );
   settingsReturnView = current ? current[0] : 'projects';
   loadAndPopulateDispatchSettings();
