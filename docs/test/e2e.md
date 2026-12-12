@@ -79,7 +79,7 @@ Not all captures are synchronous with the input. Contenteditable typing commits 
 
 ### Fixtures and coverage collection
 
-`helpers/extension-fixture.js` is the default entry point. Its `test` export provides `context` / `serviceWorker` / `testPage` fixtures (a `testPage` arrives on a served URL with recording started and `FRAME_READY` observed), plus `setTestContent`, `getPendingActions`, `clearPendingActions` and `waitForActionsToSettle`.
+`helpers/extension-fixture.js` is the default entry point. Its `test` export provides `context` / `serviceWorker` / `testPage` fixtures (a `testPage` arrives on a served URL with recording started and `FRAME_READY` observed), plus `setTestContent`, `getPendingActions`, `clearPendingActions` and `waitForActionsToSettle`. Its `knownDefect` holds the one assertion an open issue breaks: the case is green while that assertion fails with the stated message, and red when it passes (the fix makes it a plain assertion) or fails another way.
 
 Specs that need a different server shape define local fixtures in-file: two origins for cross-origin frames, per-path route tables. The sync specs spawn a reference sync server through `helpers/reference-server.js`. The ones that drive page frames install the same `FRAME_READY` probe before navigating. The panel-only sync specs skip it: the recorder never loads on `chrome-extension://` pages, so a readiness wait there can never be satisfied.
 

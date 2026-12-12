@@ -14,6 +14,7 @@ import {
   waitForActionsToSettle,
   setTestContent,
   startRecordingFromAPage,
+  knownDefect,
 } from '../helpers/extension-fixture.js';
 
 test.describe('File Upload', () => {
@@ -562,19 +563,27 @@ test.describe('Contenteditable', () => {
   });
 });
 
-// The editing that ECP-12 lists as written with a caveat, or not written:
-// each case holds its entry, so a change to what the recorder does turns it
-// red until the list says what it now does.
+// The editing that ECP-12 lists as written with a caveat, or not written. Each
+// is an open defect, pinned as one: the assertion of what a person entered is
+// held failing in the way the entry states, so a fix turns the case red until
+// the assertion is made plain and the entry leaves the list.
 test.describe('Contenteditable and shadow-root entries ECP-12 lists', () => {
+  /** The values of the written actions of `type`. */
+  const valuesOf = (actions, type) => actions.filter((a) => a.type === type).map((a) => a.value);
+  /** Whether the click on the blur button was written: the recorder heard the page. */
+  const blurClickWritten = (actions) =>
+    actions.some((a) => a.type === 'click' && a.element?.selector?.includes('blur-target'));
+
   test('editing a contenteditable host holding more than 500 characters writes its first 500, with no mark of the cut', async ({
     testPage,
     serviceWorker,
   }) => {
+    const before = 'a'.repeat(300) + 'c'.repeat(300);
     await setTestContent(
       testPage,
       /* html */ `<!DOCTYPE html>
       <html><body>
-        <div id="editable" contenteditable="true" style="word-break:break-all;">${'a'.repeat(600)}</div>
+        <div id="editable" contenteditable="true" style="word-break:break-all;">${before}</div>
         <button id="blur-target">Blur</button>
       </body></html>`,
     );
@@ -586,9 +595,12 @@ test.describe('Contenteditable and shadow-root entries ECP-12 lists', () => {
     await testPage.click('#blur-target');
     await waitForActionsToSettle(serviceWorker, testPage);
 
-    const typeActions = (await getPendingActions(serviceWorker)).filter((a) => a.type === 'type');
-    expect(typeActions.length).toBe(1);
-    expect(typeActions[0].value).toBe('a'.repeat(500));
+    expect(await testPage.textContent('#editable')).toBe(before + 'b');
+    const values = valuesOf(await getPendingActions(serviceWorker), 'type');
+    expect(values.length).toBe(1);
+    await knownDefect('docent#238', `Received: "${'a'.repeat(300) + 'c'.repeat(200)}"`, () =>
+      expect(values[0]).toBe(before + 'b'),
+    );
   });
 
   for (const attribute of ['plaintext-only', 'TRUE']) {
@@ -611,15 +623,18 @@ test.describe('Contenteditable and shadow-root entries ECP-12 lists', () => {
       await testPage.click('#blur-target');
       await waitForActionsToSettle(serviceWorker, testPage);
 
-      // The host takes the text: the editing happened, and wrote no type.
       expect(await testPage.textContent('#editable')).toBe('hello');
       const actions = await getPendingActions(serviceWorker);
-      expect(actions.filter((a) => a.type === 'type')).toEqual([]);
+      expect(blurClickWritten(actions)).toBe(true);
+      await knownDefect('docent#853', 'Received array: []', () =>
+        expect(valuesOf(actions, 'type')).toContain('hello'),
+      );
     });
   }
 
   const SHADOW_HTML = (inner) => /* html */ `<!DOCTYPE html>
   <html><body>
+    <button id="before">Before</button>
     <div id="host"></div>
     <button id="blur-target">Blur</button>
     <script>
@@ -645,26 +660,37 @@ test.describe('Contenteditable and shadow-root entries ECP-12 lists', () => {
 
     expect(await editable.textContent()).toBe('hello');
     const actions = await getPendingActions(serviceWorker);
-    expect(actions.filter((a) => a.type === 'type')).toEqual([]);
+    expect(blurClickWritten(actions)).toBe(true);
+    await knownDefect('docent#853', 'Received array: []', () =>
+      expect(valuesOf(actions, 'type')).toContain('hello'),
+    );
   });
 
-  test('a value committed in an input inside a shadow root writes no type', async ({
-    testPage,
-    serviceWorker,
-  }) => {
-    await setTestContent(testPage, SHADOW_HTML('<input id="field" type="text">'));
-    await testPage.waitForTimeout(200);
-    const field = testPage.locator('#host').locator('#field');
-    await field.click();
-    await clearPendingActions(serviceWorker);
-    await testPage.keyboard.type('hello');
-    await testPage.click('#blur-target');
-    await waitForActionsToSettle(serviceWorker, testPage);
+  for (const [field, html] of [
+    ['an input', '<input id="field" type="text">'],
+    ['a textarea', '<textarea id="field"></textarea>'],
+  ]) {
+    test(`a value committed in ${field} inside a shadow root writes no type`, async ({
+      testPage,
+      serviceWorker,
+    }) => {
+      await setTestContent(testPage, SHADOW_HTML(html));
+      await testPage.waitForTimeout(200);
+      const input = testPage.locator('#host').locator('#field');
+      await input.click();
+      await clearPendingActions(serviceWorker);
+      await testPage.keyboard.type('hello');
+      await testPage.click('#blur-target');
+      await waitForActionsToSettle(serviceWorker, testPage);
 
-    expect(await field.inputValue()).toBe('hello');
-    const actions = await getPendingActions(serviceWorker);
-    expect(actions.filter((a) => a.type === 'type')).toEqual([]);
-  });
+      expect(await input.inputValue()).toBe('hello');
+      const actions = await getPendingActions(serviceWorker);
+      expect(blurClickWritten(actions)).toBe(true);
+      await knownDefect('docent#710', 'Received array: []', () =>
+        expect(valuesOf(actions, 'type')).toContain('hello'),
+      );
+    });
+  }
 
   test('a value committed in a select inside a shadow root writes no select', async ({
     testPage,
@@ -677,8 +703,10 @@ test.describe('Contenteditable and shadow-root entries ECP-12 lists', () => {
       ),
     );
     await testPage.waitForTimeout(200);
+    await testPage.click('#before');
+    await testPage.keyboard.press('Tab');
     const choice = testPage.locator('#host').locator('#choice');
-    await choice.focus();
+    await expect(choice).toBeFocused();
     await clearPendingActions(serviceWorker);
     await testPage.keyboard.press('ArrowDown');
     await testPage.click('#blur-target');
@@ -686,7 +714,10 @@ test.describe('Contenteditable and shadow-root entries ECP-12 lists', () => {
 
     expect(await choice.inputValue()).toBe('b');
     const actions = await getPendingActions(serviceWorker);
-    expect(actions.filter((a) => a.type === 'select')).toEqual([]);
+    expect(blurClickWritten(actions)).toBe(true);
+    await knownDefect('docent#710', 'Received array: []', () =>
+      expect(valuesOf(actions, 'select')).toContain('b'),
+    );
   });
 });
 

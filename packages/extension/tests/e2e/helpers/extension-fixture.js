@@ -192,6 +192,29 @@ export const test = base.extend({
 });
 
 export { expect } from '@playwright/test';
+import { expect as expectFor } from '@playwright/test';
+
+/**
+ * A pinned known defect: green while `assertion` fails with a message holding
+ * `expectedFailure`, red when it passes (the defect is fixed: make it a plain
+ * assertion in the fix) or fails otherwise. Playwright's `test.fail()` pins no
+ * assertion, so the suite does not use it.
+ *
+ * @param {string} issue — the open issue, e.g. `docent#238`
+ * @param {string} expectedFailure — text the assertion's failure message holds
+ * @param {() => unknown | Promise<unknown>} assertion
+ */
+export async function knownDefect(issue, expectedFailure, assertion) {
+  let err;
+  try {
+    await assertion();
+  } catch (e) {
+    err = e;
+  }
+  expectFor(err, `${issue} no longer reproduces: make this a plain assertion`).toBeDefined();
+  // eslint-disable-next-line no-control-regex
+  expectFor(err.message.replace(/\u001b\[[0-9;]*m/g, '')).toContain(expectedFailure);
+}
 
 /**
  * Set page content via navigation to the local server with the HTML as response.
