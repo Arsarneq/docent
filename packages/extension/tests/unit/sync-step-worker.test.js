@@ -355,7 +355,12 @@ beforeEach(async () => {
   await startWorker();
 });
 
-afterEach(() => mock.timers.reset());
+afterEach(() => {
+  mock.timers.reset();
+  // Each start of the worker installs its test handle on the global object;
+  // the test that started it takes it away again.
+  delete globalThis.__docentCaptureBookkeeping;
+});
 
 // ─── Cases ─────────────────────────────────────────────────────────────────────
 

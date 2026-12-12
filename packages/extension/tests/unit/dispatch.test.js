@@ -53,7 +53,7 @@ function fireStorageChange(changes, area = 'local') {
 }
 
 // ── Imports ────────────────────────────────────────────────────────────────
-import { test, describe, beforeEach } from 'node:test';
+import { test, describe, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fc from 'fast-check';
 
@@ -65,6 +65,13 @@ import {
 } from '../../sidepanel/dispatch.js';
 
 import chromeAdapter from '../../sidepanel/adapter-chrome.js';
+
+// The cases below put their own `fetch` in place; each one gets the real one
+// back when it ends.
+const realFetch = globalThis.fetch;
+afterEach(() => {
+  globalThis.fetch = realFetch;
+});
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
