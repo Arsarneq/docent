@@ -399,9 +399,7 @@ test.describe('Desktop Panel — Self-Capture Toggle', () => {
     // The toggle sits in the shell's static target-app controls — a block
     // rendered unconditionally, outside the sections the view switcher
     // toggles — so it is visible whichever view the panel is showing. It
-    // starts checked: the shell markup ships it checked, and the panel's
-    // startup assignment re-applies the module-default state (also on),
-    // running before the persisted state is loaded.
+    // starts checked: a fresh session stores no choice, and none means on.
     const toggle = page.locator('#self-capture-toggle');
     await expect(toggle).toBeVisible();
     await expect(toggle).toBeChecked();
@@ -412,6 +410,27 @@ test.describe('Desktop Panel — Self-Capture Toggle', () => {
     const [exclusionCall] = await invokesOf(page, 'set_self_capture_exclusion');
     expect(exclusionCall).toBeTruthy();
     expect(exclusionCall.args.enabled).toBe(false);
+  });
+
+  // The checkbox shows the stored choice after a restart, so the first click
+  // turns exclusion back on instead of writing the value already stored.
+  test('regression_noissue_the_exclusion_checkbox_shows_the_stored_choice_after_a_restart', async ({
+    page,
+  }) => {
+    await openPanel(page, server);
+    const toggle = page.locator('#self-capture-toggle');
+    await toggle.uncheck();
+    await expect
+      .poll(() => page.evaluate(() => JSON.parse(window.__TAURI__._getSavedState()).settings))
+      .toMatchObject({ selfCaptureExclusion: false });
+
+    await openPanel(page, server);
+    await expect(toggle).not.toBeChecked();
+
+    await toggle.check();
+    await expect
+      .poll(() => page.evaluate(() => JSON.parse(window.__TAURI__._getSavedState()).settings))
+      .toMatchObject({ selfCaptureExclusion: true });
   });
 });
 
