@@ -44,11 +44,15 @@ pub const MAX_MATCH_SCAN: i32 = 50;
 
 /// The bounded identity scan over a match list of `len` elements:
 /// `is_target(i)` compares the element at position `i` with the acted-on
-/// one, and is asked for at most [`MAX_MATCH_SCAN`] positions. `None` for an
-/// empty list (the schema minimum for `match_count` is 1).
+/// one, and is asked for at most [`MAX_MATCH_SCAN`] positions. An empty list
+/// is a measured zero (`count` 0, `NotMatched`), which [`MeasuredPair::to_stats`]
+/// writes as `match_index: null` with no `match_count`.
 pub fn scan_for_target(len: i32, mut is_target: impl FnMut(i32) -> bool) -> Option<MeasuredPair> {
     if len <= 0 {
-        return None;
+        return Some(MeasuredPair {
+            count: 0,
+            index: MeasuredIndex::NotMatched,
+        });
     }
     for i in 0..len.min(MAX_MATCH_SCAN) {
         if is_target(i) {
@@ -180,8 +184,15 @@ pub struct LocatorMeasurements {
 
 impl MeasuredPair {
     /// Convert to the schema-shaped stats (see [`LocatorMatch`]'s field docs
-    /// for the absent / null / index encoding).
+    /// for the absent / null / index encoding). A measured zero (`count` 0)
+    /// is `match_index: null` with no `match_count`, the format's encoding.
     fn to_stats(self) -> LocatorMatch {
+        if self.count == 0 {
+            return LocatorMatch {
+                match_count: None,
+                match_index: Some(None),
+            };
+        }
         LocatorMatch {
             match_count: Some(self.count),
             match_index: match self.index {
@@ -647,8 +658,17 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_match_list_is_not_measured_at_all() {
-        assert_eq!(scan(0, None), (None, 0));
+    fn an_empty_match_list_is_a_measured_zero() {
+        assert_eq!(
+            scan(0, None),
+            (
+                Some(MeasuredPair {
+                    count: 0,
+                    index: MeasuredIndex::NotMatched
+                }),
+                0
+            )
+        );
     }
 
     // -- walk_tree_path: the bounded ancestor walk ---------------------------
@@ -1355,6 +1375,21 @@ mod tests {
             "unmeasured pair is absent"
         );
         assert!(locators[1].get("match_index").is_none());
+    }
+
+    #[test]
+    fn a_measured_zero_is_written_as_match_index_null_with_no_match_count() {
+        let mut props = full_props();
+        props.measurements.automation_id = scan_for_target(0, |_| false);
+        let el = map_element(&props);
+        let json = serde_json::to_value(&el).unwrap();
+        let first = &json.get("locators").unwrap().as_array().unwrap()[0];
+        assert!(
+            first.get("match_count").is_none(),
+            "a zero carries no count"
+        );
+        assert!(first["match_index"].is_null());
+        assert!(first.get("match_index").is_some(), "null must be PRESENT");
     }
 
     #[test]
