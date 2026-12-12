@@ -719,7 +719,7 @@ jobs:
           needs.changes.outputs.buildScripts == 'true')) ||
       ((github.event_name == 'release' || github.event_name == 'workflow_dispatch') &&
         (inputs.platform == '' || inputs.platform == 'extension'))
-    timeout-minutes: 40
+    timeout-minutes: 60
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -800,10 +800,12 @@ jobs:
       # own: inside the job bound alone, a browser that stops responding
       # mid-suite is indistinguishable from a suite that is merely slow. Sized
       # against this step's own observed maximum, whose run-to-run spread the
-      # margin has to leave room above.
+      # margin has to leave room above: on main the step took 20 to 24.5
+      # minutes (2026-12-12), and a run whose tests all passed ran past a
+      # 25-minute bound.
       - name: Run Playwright tests
         working-directory: packages/extension/tests/e2e
-        timeout-minutes: 25
+        timeout-minutes: 40
         run: xvfb-run npx playwright test
 
       # Superset of truth production: the vectors config also produces the
