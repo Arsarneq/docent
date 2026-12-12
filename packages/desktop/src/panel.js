@@ -2479,7 +2479,7 @@ function renderMetadataList(container, metadata) {
       <input class="metadata-key" type="text" value="${escapeHtml(key)}" placeholder="key" />
       <span class="metadata-eq">=</span>
       <input class="metadata-value" type="text" value="${escapeHtml(displayValue)}" placeholder="value (comma = list)" />
-      <button class="btn btn--ghost btn--sm metadata-remove" title="Remove">&times;</button>
+      <button class="btn btn--ghost btn--sm metadata-remove" title="Remove" aria-label="Remove">&times;</button>
     `;
     container.appendChild(row);
   }
@@ -2511,7 +2511,7 @@ function addMetadataRow(container) {
     <input class="metadata-key" type="text" value="" placeholder="key" />
     <span class="metadata-eq">=</span>
     <input class="metadata-value" type="text" value="" placeholder="value (comma = list)" />
-    <button class="btn btn--ghost btn--sm metadata-remove" title="Remove">&times;</button>
+    <button class="btn btn--ghost btn--sm metadata-remove" title="Remove" aria-label="Remove">&times;</button>
   `;
   container.appendChild(row);
 }

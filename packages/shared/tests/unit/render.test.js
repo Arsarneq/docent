@@ -438,3 +438,19 @@ describe('the desktop shell refresh button carries an accessible name', () => {
     assert.equal(tag.match(/aria-label="([^"]*)"/)?.[1], title, tag);
   });
 });
+
+describe('the metadata row remove buttons carry an accessible name', () => {
+  // The button's content is the glyph ×, which a screen reader reads as "times".
+  for (const panel of ['extension/sidepanel/panel.js', 'desktop/src/panel.js']) {
+    it(`${panel}: every metadata-remove button has an aria-label equal to its title`, () => {
+      const src = readFileSync(new URL(`../../../${panel}`, import.meta.url), 'utf8');
+      const tags = [...src.matchAll(/<button\b[^>]*metadata-remove[^>]*>/g)].map((m) => m[0]);
+      assert.ok(tags.length >= 2, `${panel}: found ${tags.length} metadata-remove buttons`);
+      for (const tag of tags) {
+        const title = tag.match(/title="([^"]*)"/)?.[1];
+        assert.ok(title, tag);
+        assert.equal(tag.match(/aria-label="([^"]*)"/)?.[1], title, tag);
+      }
+    });
+  }
+});
