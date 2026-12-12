@@ -82,6 +82,7 @@ import {
   renderStepList as renderStepListHtml,
   renderStepDetail as renderStepDetailHtml,
 } from '../shared/views/render.js';
+import { metadataRowsFor, collectMetadata } from '../shared/views/metadata-editor.js';
 import {
   createProject,
   createRecording,
@@ -1826,34 +1827,32 @@ btnSettingsSyncSave.addEventListener('click', async () => {
   settingsSyncError.classList.add('hidden');
 
   try {
+    // The values this save stores: an empty sync server URL clears the key with
+    // it, whatever the key field still holds (the seam's member contract in the
+    // PlatformAdapter typedef, shared/views/adapter.js).
+    const nextUrl = url || null;
+    const nextKey = nextUrl ? apiKey || null : null;
+    const changed =
+      settingsFingerprint(nextUrl, nextKey) !==
+      settingsFingerprint(syncSettings.serverUrl, syncSettings.apiKey);
     await adapter.saveSyncSettings(url, apiKey);
     // Mirror the seam's write back into sessionState before anything saves it
-    // again: disableAutoSync below reaches saveState(), which serializes this
-    // whole in-memory blob over the file the adapter just wrote. A cleared sync
-    // server URL makes the adapter's write omit both keys; clearing both fields
-    // is what has the mirror-back here write them null, and that null is what
-    // deletes the key's credential entry (application-shell DSH-2). The rule
-    // this follows — and what it prevents — is the desktop caller model in the
-    // PlatformAdapter typedef's header (shared/views/adapter.js).
-    sessionState.settings.syncUrl = url || null;
-    sessionState.settings.syncApiKey = apiKey || null;
-    syncSettings = {
-      serverUrl: url || null,
-      apiKey: apiKey || null,
-    };
-    // changing the endpoint or API key invalidates the prior
-    // Connection_Test and disables Auto-Sync until a fresh test passes. Tear the
-    // background host down here; the user re-tests + re-enables from Settings.
-    // This is a settings change, not an auth failure — invalidate to the untested
-    // state so Settings prompts a re-test rather than reporting "Authentication
-    // failed".
-    await disableAutoSync({ invalidateTest: 'untested' });
-    // Clear any transient Connection_Test result from the previous settings; it
-    // was taken against a now-stale endpoint/key. updateAutoSyncControls re-derives
-    // the correct prompt ("Test the connection to enable Auto-sync.").
-    settingsConnectionStatus.textContent = '';
-    settingsConnectionStatus.classList.add('hidden');
-    settingsConnectionStatus.classList.remove('is-ok', 'is-error');
+    // again; why, and what the null does, is the paragraph above DSH-2 in
+    // docs/architecture/application/desktop/windows/application-shell.md.
+    sessionState.settings.syncUrl = nextUrl;
+    sessionState.settings.syncApiKey = nextKey;
+    syncSettings = { serverUrl: nextUrl, apiKey: nextKey };
+    if (changed) {
+      // A changed endpoint or API key invalidates the prior Connection_Test and
+      // turns Auto-Sync off until a fresh test passes (SP-23). This is a
+      // settings change, not an auth failure: invalidate to the untested state
+      // so Settings prompts a re-test. Clear the status line the old settings'
+      // test left; updateAutoSyncControls re-derives the prompt.
+      await disableAutoSync({ invalidateTest: 'untested' });
+      settingsConnectionStatus.textContent = '';
+      settingsConnectionStatus.classList.add('hidden');
+      settingsConnectionStatus.classList.remove('is-ok', 'is-error');
+    }
     updateSyncButton();
     updateAutoSyncControls();
   } catch (err) {
@@ -2453,8 +2452,8 @@ if (targetAppSelect) {
 
 // ─── Self-capture exclusion toggle ────────────────────────────────────────────
 
+// The checkbox takes the stored choice at Init, once the state is loaded.
 if (selfCaptureToggle) {
-  selfCaptureToggle.checked = sessionState.settings.selfCaptureExclusion ?? true;
   selfCaptureToggle.addEventListener('change', async () => {
     sessionState.settings.selfCaptureExclusion = selfCaptureToggle.checked;
     await saveState();
@@ -2470,38 +2469,30 @@ if (selfCaptureToggle) {
 
 function renderMetadataList(container, metadata) {
   container.innerHTML = '';
-  if (!metadata || Object.keys(metadata).length === 0) return;
-  for (const [key, value] of Object.entries(metadata)) {
+  for (const { key, text, stored } of metadataRowsFor(metadata)) {
     const row = document.createElement('div');
     row.className = 'metadata-row';
-    const displayValue = Array.isArray(value) ? value.join(', ') : value;
     row.innerHTML = `
       <input class="metadata-key" type="text" value="${escapeHtml(key)}" placeholder="key" />
       <span class="metadata-eq">=</span>
-      <input class="metadata-value" type="text" value="${escapeHtml(displayValue)}" placeholder="value (comma = list)" />
+      <input class="metadata-value" type="text" value="${escapeHtml(text)}" placeholder="value (comma = list)" />
       <button class="btn btn--ghost btn--sm metadata-remove" title="Remove">&times;</button>
     `;
+    // The stored entry the row was drawn from: the shared editor writes an
+    // untouched row back with it (shared/views/metadata-editor.js).
+    row.storedMetadata = stored;
     container.appendChild(row);
   }
 }
 
-function collectMetadata(container) {
-  const rows = container.querySelectorAll('.metadata-row');
-  const metadata = {};
-  for (const row of rows) {
-    const key = row.querySelector('.metadata-key').value.trim();
-    const value = row.querySelector('.metadata-value').value.trim();
-    if (key) {
-      // If value contains commas, store as array
-      metadata[key] = value.includes(',')
-        ? value
-            .split(',')
-            .map((v) => v.trim())
-            .filter(Boolean)
-        : value;
-    }
-  }
-  return Object.keys(metadata).length > 0 ? metadata : undefined;
+/** The map a save writes for what the list holds now, over the map it was drawn from. */
+function readMetadataList(container, stored) {
+  const rows = [...container.querySelectorAll('.metadata-row')].map((row) => ({
+    key: row.querySelector('.metadata-key').value,
+    text: row.querySelector('.metadata-value').value,
+    stored: row.storedMetadata,
+  }));
+  return collectMetadata(rows, stored);
 }
 
 function addMetadataRow(container) {
@@ -2524,7 +2515,7 @@ btnAddProjectMetadata.addEventListener('click', () => {
 projectMetadataList.addEventListener('click', async (e) => {
   if (e.target.classList.contains('metadata-remove')) {
     e.target.closest('.metadata-row').remove();
-    const metadata = collectMetadata(projectMetadataList);
+    const metadata = readMetadataList(projectMetadataList, activeProject.metadata);
     if (metadata) activeProject.metadata = metadata;
     else delete activeProject.metadata;
     await saveState();
@@ -2532,7 +2523,7 @@ projectMetadataList.addEventListener('click', async (e) => {
 });
 
 projectMetadataList.addEventListener('change', async () => {
-  const metadata = collectMetadata(projectMetadataList);
+  const metadata = readMetadataList(projectMetadataList, activeProject.metadata);
   if (metadata) activeProject.metadata = metadata;
   else delete activeProject.metadata;
   await saveState();
@@ -2546,7 +2537,7 @@ btnAddRecordingMetadata.addEventListener('click', () => {
 recordingMetadataList.addEventListener('click', async (e) => {
   if (e.target.classList.contains('metadata-remove')) {
     e.target.closest('.metadata-row').remove();
-    const metadata = collectMetadata(recordingMetadataList);
+    const metadata = readMetadataList(recordingMetadataList, activeRecording.metadata);
     if (metadata) activeRecording.metadata = metadata;
     else delete activeRecording.metadata;
     await saveState();
@@ -2554,7 +2545,7 @@ recordingMetadataList.addEventListener('click', async (e) => {
 });
 
 recordingMetadataList.addEventListener('change', async () => {
-  const metadata = collectMetadata(recordingMetadataList);
+  const metadata = readMetadataList(recordingMetadataList, activeRecording.metadata);
   if (metadata) activeRecording.metadata = metadata;
   else delete activeRecording.metadata;
   await saveState();
@@ -2568,7 +2559,10 @@ loadRecordingMode();
 await loadWindowList();
 updateSyncButton();
 
-// Set initial self-capture exclusion based on persisted setting
+// Set initial self-capture exclusion based on persisted setting, and show it
+if (selfCaptureToggle) {
+  selfCaptureToggle.checked = sessionState.settings.selfCaptureExclusion ?? true;
+}
 try {
   await invoke('set_self_capture_exclusion', {
     enabled: sessionState.settings.selfCaptureExclusion ?? true,

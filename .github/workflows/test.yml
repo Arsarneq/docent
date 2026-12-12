@@ -160,6 +160,7 @@ jobs:
             # scripts/check-ci-filter.js.
             suiteHeld:
               - '.github/PUBLISHING.md'
+              - '.github/dependabot.yml'
               - '.github/workflows/docs-disposition-audit.yml'
               - '.github/workflows/mutation.yml'
               - '.github/workflows/pin-history.yml'
