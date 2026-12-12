@@ -1,9 +1,9 @@
 /**
- * panel.test.js — Unit and property-based tests for dispatch UI behaviour
+ * send-gate.test.js — Unit and property-based tests for both panels' send gate
  *
  * The send gate's decisions — button state, the recording selection and the
- * confirmation values — run against the shipped send-gate module the panel
- * imports (sidepanel/send-gate.js). The cancel, send and export flows below
+ * confirmation values — run against the shipped send-gate module both panels
+ * import (shared/lib/send-gate.js). The cancel, send and export flows below
  * simulate the panel's DOM-bound handlers around those functions.
  *
  * Uses Node's built-in test runner (node:test) and fast-check.
@@ -21,7 +21,7 @@ import {
   getRecordingsWithActiveSteps,
   resolveRecordingActiveSteps,
   shouldDispatchButtonBeEnabled,
-} from '../../sidepanel/send-gate.js';
+} from '../../lib/send-gate.js';
 
 // ─── Oracle ───────────────────────────────────────────────────────────────────
 

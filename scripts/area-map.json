@@ -36,7 +36,7 @@
     "extension/sidepanel": {
       "code": [
         "packages/extension/sidepanel/**",
-        "packages/extension/tests/unit/{auto-sync-host,dispatch,adapter-chrome,panel,secret-crypto}.test.js",
+        "packages/extension/tests/unit/{auto-sync-host,dispatch,adapter-chrome,secret-crypto}.test.js",
         "packages/extension/tests/e2e/specs/{sync-samples,panel-core-flows}.spec.js"
       ],
       "docs": [
@@ -96,7 +96,7 @@
         "packages/desktop/src-tauri/{capabilities,icons,.cargo,tools}/**",
         "packages/desktop/src-tauri/tests/commands_test.rs",
         "packages/desktop/tests/unit/{persistence,persistence-unit,auto-sync-host,export}.test.js",
-        "packages/desktop/tests/integration/panel-dispatch-sync.spec.js"
+        "packages/desktop/tests/integration/{panel-dispatch-sync,panel-send-eligibility}.spec.js"
       ],
       "docs": [
         "docs/architecture/application/desktop/windows/application-shell.md",
@@ -132,7 +132,7 @@
     "sync": {
       "code": [
         "packages/shared/{sync-*,dispatch-*,conflict-*,connection-test}.js",
-        "packages/shared/lib/http-transport.js",
+        "packages/shared/lib/{http-transport,send-gate}.js",
         "packages/shared/tests/**",
         "reference-implementations/sync-server/**"
       ],
@@ -519,8 +519,8 @@
       ]
     },
     {
-      "path": "packages/extension/sidepanel/send-gate.js",
-      "reason": "The panel's send gate as a pure module — whether Send is enabled, which recordings the dispatch flow offers, and the confirmation values — imported by the panel and its unit suite. The dispatch protocol defines send eligibility (DI-13); the session format defines the active-steps resolution it runs through the shared resolver (SF-8); the shared-core document decides where behaviour-defining logic lives (SC-1), so a change landing such logic here primes that question.",
+      "path": "packages/shared/lib/send-gate.js",
+      "reason": "Both panels' send gate as one pure module — whether Send is enabled, which recordings the dispatch flow offers, and the confirmation values — imported by the extension's side panel, the desktop panel and the unit suite. The dispatch protocol defines send eligibility (DI-13); the session format defines the active-steps resolution it runs through the shared resolver (SF-8); the shared-core document decides where behaviour-defining logic lives (SC-1), so a change landing such logic here primes that question.",
       "governed-by": [
         "docs/api/dispatch.md",
         "docs/technical/session-format.md",
@@ -1208,8 +1208,13 @@
       ]
     },
     {
-      "path": "packages/extension/tests/unit/{dispatch,panel}.test.js",
-      "reason": "The dispatch payload and dispatch-UI suites: the wrapper's fields and their fidelity, the authorization header's presence and omission, endpoint-URL validation, and the panel's send gate — button state, recording selection, the confirmation summary, and the cancel path. The dispatch protocol defines all of it, and its rows name the payload suite as a guard (DI-2, DI-3, DI-4, DI-10); the unit-suite orientation lists them.",
+      "path": "packages/extension/tests/unit/dispatch.test.js",
+      "reason": "The dispatch payload suite: the wrapper's fields and their fidelity, the authorization header's presence and omission, and endpoint-URL validation. The dispatch protocol defines all of it, and its rows name the payload suite as a guard (DI-2, DI-3, DI-4, DI-10); the unit-suite orientation lists it.",
+      "governed-by": ["docs/api/dispatch.md", "docs/test/unit.md"]
+    },
+    {
+      "path": "packages/shared/tests/unit/send-gate.test.js",
+      "reason": "Both panels' send gate, run against the shared module: button state, recording selection, the confirmation summary, and the cancel path. The dispatch protocol defines send eligibility and names this suite as its pin (DI-13); the unit-suite orientation lists it.",
       "governed-by": ["docs/api/dispatch.md", "docs/test/unit.md"]
     },
     {

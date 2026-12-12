@@ -5,8 +5,7 @@
  *
  * Both platform panels (extension `sidepanel/panel.js`, desktop `src/panel.js`)
  * use top-level `await` and DOM globals, so they cannot be imported under
- * `node --test`. Following the established `packages/extension/tests/unit/panel.test.js`
- * convention, the panel's settings state-machine logic is RESHAPED here as small
+ * `node --test`. The panel's settings state-machine logic is therefore RESHAPED here as small
  * pure functions and driven against the REAL shared layer that owns the state —
  * the `sync-store` settings helpers (`getSettings`/`setSettings`), the
  * `connection-test` helpers (`testConnection`/`settingsFingerprint`), and the

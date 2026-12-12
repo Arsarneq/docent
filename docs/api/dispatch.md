@@ -219,16 +219,16 @@ implementation that also guards the sync server URL settings:
 3. It carries no embedded credentials (userinfo).
 4. The host is not a link-local IPv4 address (`169.254.0.0/16`, which includes
    the cloud-metadata endpoint) — rejected on either scheme.
-5. When an API key is configured alongside it: the scheme is `https://`, or the
-   host is loopback (exactly `localhost`, `127.0.0.0/8` and `::1`) over
-   `http://` — a Bearer token (and a payload that may contain PII) MUST NOT
-   travel plaintext past the local machine.
+5. The scheme is `https://`, or the host is loopback (exactly `localhost`,
+   `127.0.0.0/8` and `::1`) over `http://`, with or without an API key: a
+   payload that may contain PII, and any Bearer token, MUST NOT travel
+   plaintext past the local machine.
 
 An empty value is valid and clears the endpoint (disabling Send — see
-[Send eligibility](#send-eligibility-and-the-post-send-cooldown)). Without an
-API key, plaintext `http://` to a non-link-local host is accepted at save
-time; on the desktop, the transport policy below still applies at request
-time.
+[Send eligibility](#send-eligibility-and-the-post-send-cooldown)). The same
+rules hold every request ([DI-12](#transport-seam)): a stored endpoint that
+breaks them is refused when it is used, and the failure carries the rule's
+message.
 
 **DI-11.** On the desktop, a single native command
 ([`packages/desktop/src-tauri/src/sync_http.rs`](../../packages/desktop/src-tauri/src/sync_http.rs))
@@ -239,9 +239,8 @@ and sync traffic routes through the native command via the
 [transport seam](#transport-seam) (DI-12). The command re-enforces a transport
 policy of its own per request — overlapping with, but enforced independently
 of, the webview CSP's `connect-src`: `https://` to any host, plaintext
-`http://` only to loopback (regardless of whether an API key is configured —
-deliberately stricter than DI-10's save-time rule), never a link-local
-address, with a 30-second request timeout of its own.
+`http://` only to loopback, never a link-local address, with a 30-second
+request timeout of its own.
 
 ---
 
@@ -259,13 +258,21 @@ sync client's `no-store` (SP-15), which a native transport without a browser
 cache ignores, as the desktop's ignores `signal`. A request that cannot be sent
 rejects with an `Error` whose message gives the reason, as `fetch` does.
 
+The seam itself, bound or not, checks each request's URL against DI-10's rules
+before anything is sent, and refuses one that breaks them with the rule's
+message. It also bounds each request at 30 seconds, from sending it until its
+body is read, whether or not the bound transport listens to the seam's
+`signal`; a caller's `signal` still aborts it sooner. A request past the bound
+rejects with a message that says it timed out.
+
 - **Extension** — leaves the seam unbound: requests go through the webview's
   `fetch`, and the extension's `<all_urls>` host permissions bypass the
   browser's CORS at the network layer.
 - **Desktop** — binds a native transport: each request crosses into Rust via
   the single native command (DI-11), removing CORS from the path entirely.
-  The seam's `signal` is not forwarded to the native command — the per-attempt
-  abort is enforced by the native 30-second timeout instead.
+  The seam's `signal` is not forwarded to the native command; the seam's own
+  bound still ends the wait, and the native 30-second timeout ends the
+  request on that side.
 
 ---
 
@@ -276,12 +283,14 @@ These are client behaviors, not endpoint obligations.
 **DI-13.** Send is available only when an endpoint URL is configured and the
 open project has at least one recording whose resolved active view (the
 [step-resolution rule](../technical/session-format.md#steps)) contains at
-least one step. The send flow offers only recordings with at least one active
-step — individually or all together — and shows a confirmation of exactly the
+least one step; a recording with no steps at all has none. The send flow
+offers only recordings with at least one active step — individually or all together — and shows a confirmation of exactly the
 endpoint, the selected recording names, and the active-step count before
 anything is sent. Active steps gate eligibility and drive the displayed
 counts; the payload itself carries each selected recording's full step
-history (DI-4).
+history (DI-4). Both panels decide eligibility, the offered recordings and the
+confirmation values with one shared module
+([`packages/shared/lib/send-gate.js`](../../packages/shared/lib/send-gate.js)).
 
 **DI-14.** After a successful send, the Send control is held disabled for a
 5-second cooldown with a countdown hint — a rapid-resend guard against
