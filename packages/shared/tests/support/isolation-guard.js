@@ -1,6 +1,7 @@
 /**
- * isolation-guard.js — a unit test leaves its process as it found it, or
- * fails (see docs/test/unit.md).
+ * isolation-guard.js — a test run by Node's test runner (the packages' unit
+ * suites, the reference implementations' unit and integration suites) leaves
+ * its process as it found it, or fails (see docs/test/unit.md).
  *
  * The tests of one file share one process: its globals, its timers, its
  * environment and its working directory. What one test leaves behind is what
@@ -13,8 +14,9 @@
  *   `globalThis`, compared by identity;
  * - `still running` — a timer or an interval the test started and did not
  *   clear, where it keeps the process running (one released with `unref` is
- *   not seen), or an immediate still queued after one turn of the event
- *   loop (one that queues itself again);
+ *   not seen), or an immediate still queued after the one turn of the event
+ *   loop the guard waits so that it has run before the next test (one that
+ *   queues itself again);
  * - `environment changed` — a name in `process.env` added, changed or removed;
  * - `working directory changed`.
  *
@@ -37,6 +39,9 @@ import { beforeEach } from 'node:test';
  */
 const runtimeOwned = (key) =>
   typeof key === 'symbol' && (key.description ?? '').startsWith('undici.globalDispatcher.');
+
+/** The runtime's own `setImmediate`, taken before a test can replace it. */
+const queueImmediate = setImmediate;
 
 /** The kinds of pending work a test can leave running. */
 const WATCHED_RESOURCES = new Set(['Timeout', 'Immediate']);
@@ -99,13 +104,17 @@ function differences(before, after) {
 beforeEach((t) => {
   const before = stateNow();
   t.after(async () => {
-    // An immediate runs on the loop's next turn, before the next test
-    // starts: one turn is waited for it, and only one that is queued again
-    // counts as still running.
-    if ((resourcesNow().Immediate ?? 0) > (before.resources.Immediate ?? 0)) {
-      await new Promise((resolve) => setImmediate(resolve));
+    // Read as the test ends: a timer the test left is counted now, whatever
+    // ends while the guard waits below.
+    const after = stateNow();
+    // An immediate is given one turn of the loop to run, so that it has run
+    // before the next test starts; only one still queued after that turn
+    // (one that queues itself again) counts as still running.
+    if ((after.resources.Immediate ?? 0) > (before.resources.Immediate ?? 0)) {
+      await new Promise((resolve) => queueImmediate(resolve));
+      after.resources.Immediate = resourcesNow().Immediate ?? 0;
     }
-    const found = differences(before, stateNow());
+    const found = differences(before, after);
     if (found.length > 0) {
       throw new Error(
         `TEST LEAK: the test did not leave its process as it found it; put each item back in the test or in an afterEach (packages/shared/tests/support/isolation-guard.js):\n  ${found.join('\n  ')}`,

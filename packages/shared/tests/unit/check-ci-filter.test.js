@@ -117,6 +117,8 @@ function makeWorkflow(overrides = {}) {
     'desktop-cross-compile': ['desktop', 'shared', 'ciCore'],
     'desktop-integration-tests': ['desktop', 'shared', 'schema', 'referenceServer', 'ciCore', 'buildScripts'], // prettier-ignore
     'reference-server-tests': ['referenceServer', 'schema', 'shared', 'ciCore', 'buildScripts', 'releasePipeline'], // prettier-ignore
+    'control-client-tests': ['referenceServer', 'shared', 'ciCore'],
+    'mcp-server-tests': ['referenceServer', 'shared', 'ciCore'],
   };
   const filters = { ...defaultFilters(), ...(overrides.filters || {}) };
   const jobs = {
@@ -285,6 +287,17 @@ describe('evaluateContract — invariant 3 (required per-job flags)', () => {
       'job `reference-server-tests` must gate on the `buildScripts` flag',
     ]);
   });
+
+  for (const job of ['control-client-tests', 'mcp-server-tests']) {
+    it(`fires when ${job} does not gate on shared`, () => {
+      // Its test scripts load the runner preload and the test isolation guard
+      // from packages/shared/tests/support through a sub-package `npm test`,
+      // which the command model reads as no invocation: this entry is what
+      // holds the gate.
+      const base = withJobFlags(makeWorkflow(), job, ['referenceServer', 'ciCore']);
+      assert.deepEqual(evaluateContract(base), [`job \`${job}\` must gate on the \`shared\` flag`]);
+    });
+  }
 
   it('fires when unit-tests does not gate on releasePipeline', () => {
     // The disposition suite unit-tests runs reads committed files rather than

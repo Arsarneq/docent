@@ -33,7 +33,7 @@ function runFixture(lines) {
     const run = spawnSync(
       process.execPath,
       ['--test', '--test-reporter=tap', '--import', pathToFileURL(PRELOAD).href, fixture],
-      { cwd: ROOT, encoding: 'utf8', env },
+      { cwd: ROOT, encoding: 'utf8', env, timeout: 30_000 },
     );
     return { status: run.status, output: run.stdout + run.stderr };
   } finally {
@@ -89,6 +89,27 @@ describe('the test isolation guard', () => {
       "test('the next test finds it has run', () => { if (!ran) throw new Error('not run yet'); });",
     ]);
     assert.equal(run.status, 0, run.output);
+  });
+
+  it('fails the test that leaves a short timer beside an immediate, every time', () => {
+    // The wait for the immediate is long enough for the timer to end.
+    const run = runFixture([
+      "test('queues both', () => { setImmediate(() => { const until = Date.now() + 20; while (Date.now() < until); }); setTimeout(() => {}, 1); });",
+    ]);
+    assert.notEqual(run.status, 0, run.output);
+    assert.match(run.output, /still running: Timeout/);
+  });
+
+  it('reports a queued immediate where the test replaced setImmediate with a mock', () => {
+    const run = runFixture([
+      'const real = setImmediate;',
+      "test('mocks and queues', (t) => {",
+      "  t.mock.timers.enable({ apis: ['setImmediate'] });",
+      '  let left = 50; const loop = () => { if (left-- > 0) real(loop); }; loop();',
+      '});',
+    ]);
+    assert.notEqual(run.status, 0, run.output);
+    assert.match(run.output, /still running: Immediate/);
   });
 
   it('does not see a timer released with unref', () => {

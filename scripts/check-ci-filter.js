@@ -207,10 +207,15 @@ const CI_CORE_GLOBS = [
 //     resolution-procedure tokens no shipped file may carry — a holding the
 //     heavy jobs that flag reaches do not carry, so an edit there must run
 //     this job too.
+//   control-client-tests, mcp-server-tests — `shared`: their test scripts load
+//     the runner preload and the test isolation guard from
+//     packages/shared/tests/support, so an edit there must run them.
 const REQUIRED_JOB_FLAGS = {
   'desktop-rust-tests': ['schema'],
   'desktop-corpus-diff': ['schema'],
   'reference-server-tests': ['releasePipeline', BUILD_SCRIPTS_FLAG],
+  'control-client-tests': ['shared'],
+  'mcp-server-tests': ['shared'],
   'unit-tests': [
     'releasePipeline',
     'referenceServer',
