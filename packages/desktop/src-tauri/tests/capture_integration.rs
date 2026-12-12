@@ -519,16 +519,38 @@ fn keys_held_down() -> Vec<&'static str> {
 /// windows are as they were.
 ///
 /// Either way, failed or not, it first puts back what it can, so the next
-/// test does not pay: it releases the held keys and destroys the windows the
-/// window thread owns.
+/// test does not pay: it moves the mouse pointer back to where it was,
+/// releases the held keys and destroys the windows the window thread owns.
 struct DesktopGuard {
     before: std::collections::BTreeSet<isize>,
+    /// Where the mouse pointer was.
+    pointer: (i32, i32),
+}
+
+/// The mouse pointer's place on the screen, read and set without input:
+/// the application itself binds neither call, so the tests declare them.
+fn pointer_place() -> (i32, i32) {
+    use docent_desktop_lib::capture::win32_bindings::POINT;
+    windows_core::link!("user32.dll" "system" fn GetCursorPos(point : *mut POINT) -> windows_core::BOOL);
+    let mut point = POINT { x: 0, y: 0 };
+    unsafe {
+        let _ = GetCursorPos(&mut point);
+    }
+    (point.x, point.y)
+}
+
+fn put_pointer_at(place: (i32, i32)) {
+    windows_core::link!("user32.dll" "system" fn SetCursorPos(x : i32, y : i32) -> windows_core::BOOL);
+    unsafe {
+        let _ = SetCursorPos(place.0, place.1);
+    }
 }
 
 impl DesktopGuard {
     fn new() -> Self {
         Self {
             before: windows_on_the_desktop(),
+            pointer: pointer_place(),
         }
     }
 
@@ -577,6 +599,11 @@ impl DesktopGuard {
 impl Drop for DesktopGuard {
     fn drop(&mut self) {
         let mut leaks: Vec<String> = Vec::new();
+
+        // Nearly every test moves the pointer, and where it rests decides
+        // which tooltips and hover pop-ups the next test starts under. It is
+        // put back, not counted as a leak.
+        put_pointer_at(self.pointer);
 
         let held = keys_held_down();
         if !held.is_empty() {
@@ -4620,8 +4647,7 @@ mod os_chrome {
 mod taskbar_chrome {
     use super::*;
     use docent_desktop_lib::capture::win32_bindings::{
-        FindWindowW, GetForegroundWindow, GetWindowRect, SetForegroundWindow, WS_OVERLAPPEDWINDOW,
-        WS_VISIBLE,
+        FindWindowW, GetWindowRect, SetForegroundWindow, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
     use docent_desktop_lib::capture::win32_bindings::{HWND, RECT};
     use std::ptr;
@@ -4697,32 +4723,16 @@ mod taskbar_chrome {
         enigo.button(enigo::Button::Left, Direction::Click).unwrap();
         thread::sleep(Duration::from_millis(800));
 
-        // TEMPORARY: what the click opened, for one run on the runner.
-        let opened = {
-            let (_, others, gone) = _desktop.difference();
-            format!(
-                "front: {}; new: {:?}; gone: {:?}",
-                describe_window(unsafe { GetForegroundWindow() }),
-                others
-                    .iter()
-                    .map(|&w| describe_window(w))
-                    .collect::<Vec<_>>(),
-                gone.iter().map(|&w| describe_window(w)).collect::<Vec<_>>(),
-            )
-        };
-
         unsafe {
             let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
-        // The click may open what the taskbar button under it opens; it is
-        // closed again before the next test (docent#1012).
+        // The click opens what the taskbar button under it opens; on the CI
+        // runner that is Task View, which fills the screen and takes the
+        // taskbar away. It is closed again before the next test
+        // (docent#1012).
         _desktop.close_what_the_system_opened(&mut enigo);
         let events: Vec<_> = rx.try_iter().collect();
-        assert!(
-            opened.is_empty(),
-            "TEMPORARY: the taskbar click opened: {opened}"
-        );
 
         // Should have at least a click event on the taskbar.
         let click_events = clicks(&events);
