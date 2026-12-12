@@ -218,9 +218,9 @@ describe('matchStats', () => {
     assert.deepEqual(matchStats(doc, 'button', el), { match_count: 1, match_index: null });
   });
 
-  it('returns null (not measured) for zero-count results', () => {
+  it('measures a zero-count result as a zero pair, never as not measured', () => {
     const el = createElement('button');
-    assert.equal(matchStats(makeDoc({}), 'button', el), null);
+    assert.deepEqual(matchStats(makeDoc({}), 'button', el), { match_count: 0, match_index: null });
   });
 
   it('returns null for an invalid selector instead of throwing', () => {
@@ -427,7 +427,8 @@ describe('buildLocators (#132)', () => {
     );
     // This double holds no child nodes and its document answers only the
     // selectors mapped above, so the name here is the `title` attribute and
-    // the pair is not measured: role-name-label.test.js holds the rules.
+    // the role query finds nothing: a measured zero (match_index null, no
+    // match_count). role-name-label.test.js holds the rules.
     assert.deepEqual(
       locators.find((l) => l.strategy === 'role_name'),
       {
@@ -436,6 +437,7 @@ describe('buildLocators (#132)', () => {
         role_source: 'implicit',
         name: 'Save the form',
         name_from: 'title',
+        match_index: null,
       },
     );
     for (const entry of locators.filter((l) => l.strategy !== 'role_name')) {
@@ -446,14 +448,34 @@ describe('buildLocators (#132)', () => {
     assert.equal(locators.find((l) => l.strategy === 'css').value, '#save');
   });
 
-  it('test-attribute family precedence: data-testid beats data-cy; lone data-qa records itself', () => {
+  it('writes one test_id entry per test attribute present, in precedence order', () => {
     const both = createElement('button', {
       attrs: { 'data-testid': 'a', 'data-cy': 'b' },
     });
     const loneQa = createElement('button', { attrs: { 'data-qa': 'q' } });
-    const tidBoth = buildLocators(both, 'button').find((l) => l.strategy === 'test_id');
-    assert.equal(tidBoth.attribute, 'data-testid');
-    assert.equal(tidBoth.value, 'a');
+    const tidBoth = buildLocators(both, 'button').filter((l) => l.strategy === 'test_id');
+    assert.deepEqual(
+      tidBoth.map((l) => [l.attribute, l.value]),
+      [
+        ['data-testid', 'a'],
+        ['data-cy', 'b'],
+      ],
+    );
+    const all = createElement('button', {
+      attrs: {
+        'data-cy': '5',
+        'data-qa': '4',
+        'data-test-id': '3',
+        'data-test': '2',
+        'data-testid': '1',
+      },
+    });
+    assert.deepEqual(
+      buildLocators(all, 'button')
+        .filter((l) => l.strategy === 'test_id')
+        .map((l) => l.attribute),
+      ['data-testid', 'data-test', 'data-test-id', 'data-qa', 'data-cy'],
+    );
     const tidQa = buildLocators(loneQa, 'button').find((l) => l.strategy === 'test_id');
     assert.equal(tidQa.attribute, 'data-qa');
     assert.equal(tidQa.value, 'q');
@@ -477,13 +499,20 @@ describe('buildLocators (#132)', () => {
     assert.equal(tid.match_index, null);
   });
 
-  it('ships the pair ABSENT for zero-count results (shadow-tree target)', () => {
-    const el = createElement('button', { id: 'in-shadow' });
+  it('writes a measured zero as match_index null with no match_count (shadow-tree target)', () => {
+    const el = createElement('button', {
+      id: 'in-shadow',
+      text: 'Go',
+      attrs: { 'data-testid': 't' },
+    });
     // Document-rooted matching cannot see the element: every list is empty.
     withDoc(el, makeDoc({}));
-    for (const entry of buildLocators(el, '#in-shadow')) {
-      assert.equal('match_count' in entry, false, `${entry.strategy} must not carry a pair`);
-      assert.equal('match_index' in entry, false);
+    const entries = buildLocators(el, '#in-shadow');
+    const measured = entries.filter((e) => e.strategy !== 'role_name' && e.strategy !== 'label');
+    assert.ok(measured.length >= 4, 'id, test_id, tag_name, text and css are measured');
+    for (const entry of measured) {
+      assert.equal('match_count' in entry, false, `${entry.strategy} must not carry a count`);
+      assert.equal(entry.match_index, null, `${entry.strategy} writes the measured zero`);
     }
   });
 
