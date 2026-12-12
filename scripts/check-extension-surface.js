@@ -336,7 +336,7 @@ export const HANDLE_REACHES_COLUMN = 'Reaches';
  * The worker module-scope names the handle's members reach — a structure the
  * clause places the handle over, a function it runs to reach one, or a query of
  * its own that touches no placed structure: the frame registry and the
- * programmatic-tab set, the production registration a plant goes through, and
+ * page-opened tab set, the production registration a plant goes through, and
  * the record-start seed's own tab query the target-set read answers from. A
  * member reaching a module-scope name outside this set reaches a binding the
  * clause neither places the handle over nor runs it through, which is the
@@ -344,7 +344,7 @@ export const HANDLE_REACHES_COLUMN = 'Reaches';
  */
 export const HANDLE_REACH_SET = [
   'activeFrames',
-  'programmaticTabs',
+  'pageOpenedTabs',
   'registerFrame',
   'queryCaptureTargetTabs',
 ];
