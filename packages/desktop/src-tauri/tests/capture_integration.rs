@@ -34,6 +34,12 @@ use serial_test::serial;
 use docent_desktop_lib::capture::win32_bindings::HWND;
 use docent_desktop_lib::capture::windows::WindowsCapture;
 
+#[path = "support/desktop_guard.rs"]
+mod desktop_guard;
+use desktop_guard::{
+    ask_for_foreground, describe_window, put_the_desktop_in_front, window_title, DesktopGuard,
+};
+
 /// STATIC's default window procedure answers `WM_NCHITTEST` with
 /// `HTTRANSPARENT`, making a bare STATIC test window **click-through**:
 /// synthetic input aimed at it lands in whatever the user has underneath
@@ -55,16 +61,17 @@ const SS_NOTIFY_STYLE: u32 = 0x0000_0100;
 /// thread. The pump exits when a `WM_QUIT` is posted to the thread (on `Drop`),
 /// and the window is destroyed on its owning thread (a Win32 requirement).
 ///
-/// Caveat (why integration tests can't assert capture *counts*): the worker's
+/// Caveat (when a test here may assert a capture *count*): the worker's
 /// `GetFocusedElement()` queries whatever holds *system keyboard focus*, not
-/// this window specifically. On a headless CI runner, `SetForegroundWindow`
-/// from a non-interactive process is denied and a bare `STATIC` cannot take
-/// keyboard focus, so focus resolves elsewhere — often to a window that does
-/// not pump. That makes "a key was captured" environment-dependent. The
-/// responsive/unresponsive capture contracts are therefore pinned
-/// deterministically at the worker layer (see `worker_pool.rs`); real-input
-/// tests here assert only the environment-independent contract that capture
-/// never *hangs*.
+/// this window specifically. On a headless CI runner, a bare
+/// `SetForegroundWindow` from a process that is not in front is denied, so
+/// the focus may resolve elsewhere, to a window this suite does not own and
+/// that may not answer. A test asserts how many keys or selects are written
+/// only after it has checked that its own window is in front
+/// ([`assert_took_foreground`]); every other real-input test asserts the
+/// contract that holds wherever the focus is: capture never *hangs*. The
+/// responsive/unresponsive capture contracts are pinned deterministically at
+/// the worker layer (see `worker_pool.rs`).
 struct ResponsiveWindow {
     /// Owning thread id — target of the `WM_QUIT` that stops the pump.
     thread_id: u32,
@@ -168,16 +175,189 @@ impl Drop for ResponsiveWindow {
     }
 }
 
+/// The window thread's own message window, as a number: a handle is not
+/// `Send`.
+static WINDOW_THREAD: std::sync::OnceLock<isize> = std::sync::OnceLock::new();
+
+/// The message that carries a job to the window thread: `WM_APP`.
+const JOB_MESSAGE: u32 = docent_desktop_lib::capture::win32_bindings::WM_APP as u32;
+
+/// Run `job` on the **window thread** and give back its answer.
+///
+/// The window thread owns every test window that is not a
+/// [`ResponsiveWindow`] and runs a continuous message pump for them, so each
+/// answers the capture workers' queries as a program's window does
+/// ([`create_window`], docent#1010). What only a window's own thread can do
+/// (create it, destroy it, move the keyboard focus to it) is done here. The
+/// job is sent, not posted, so it also runs while a window of the thread is
+/// in a loop of its own (an open menu, a move by the title bar).
+///
+/// `job` must not panic: it runs inside a window procedure. A job not run
+/// within 10 seconds ends the test process, since the job borrows from the
+/// caller.
+fn on_window_thread<R>(job: impl FnOnce() -> R) -> R {
+    use docent_desktop_lib::capture::win32_bindings::SendMessageTimeoutW;
+    use docent_desktop_lib::capture::win32_bindings::{LPARAM, WPARAM};
+
+    let helper = *WINDOW_THREAD.get_or_init(start_window_thread);
+    let mut job = Some(job);
+    let mut answer = None;
+    {
+        let mut run = || {
+            if let Some(job) = job.take() {
+                answer = Some(job());
+            }
+        };
+        let mut run: &mut dyn FnMut() = &mut run;
+        let sent = unsafe {
+            SendMessageTimeoutW(
+                HWND(helper as *mut _),
+                JOB_MESSAGE,
+                WPARAM(0),
+                LPARAM(&mut run as *mut &mut dyn FnMut() as isize),
+                0,
+                10_000,
+                None,
+            )
+        };
+        if sent.0 == 0 {
+            eprintln!(
+                "SETUP FAILURE (environment, not capture): the window thread did not run a job \
+                 within 10 seconds"
+            );
+            std::process::abort();
+        }
+    }
+    answer.expect("the window thread ran the job")
+}
+
+/// The window procedure of the window thread's message window: runs a job
+/// ([`on_window_thread`]).
+unsafe extern "system" fn window_thread_proc(
+    hwnd: HWND,
+    message: u32,
+    wparam: docent_desktop_lib::capture::win32_bindings::WPARAM,
+    lparam: docent_desktop_lib::capture::win32_bindings::LPARAM,
+) -> docent_desktop_lib::capture::win32_bindings::LRESULT {
+    use docent_desktop_lib::capture::win32_bindings::{DefWindowProcW, LRESULT};
+    if message == JOB_MESSAGE {
+        let job = &mut *(lparam.0 as *mut &mut dyn FnMut());
+        job();
+        return LRESULT(1);
+    }
+    DefWindowProcW(hwnd, message, wparam, lparam)
+}
+
+/// Start the window thread and give back its message window's handle.
+fn start_window_thread() -> isize {
+    use docent_desktop_lib::capture::win32_bindings::{
+        CreateWindowExW, DispatchMessageW, GetMessageW, RegisterClassW, TranslateMessage, MSG,
+        WM_SYSKEYDOWN, WNDCLASSW,
+    };
+    /// The virtual-key code of F4.
+    const VK_F4_KEY: usize = 0x73;
+    /// The parent of a message-only window: `HWND_MESSAGE`.
+    const MESSAGE_ONLY: isize = -3;
+
+    let (tx, rx) = mpsc::channel::<isize>();
+    thread::spawn(move || unsafe {
+        let class = windows_core::w!("DocentTestWindowThread");
+        let registered = RegisterClassW(&WNDCLASSW {
+            lpfnWndProc: Some(window_thread_proc),
+            lpszClassName: class,
+            ..Default::default()
+        });
+        assert!(
+            registered.0 != 0,
+            "Failed to register the window thread's class"
+        );
+        let helper = crate::expect_hwnd(
+            CreateWindowExW(
+                0,
+                class,
+                windows_core::w!(""),
+                0,
+                0,
+                0,
+                0,
+                0,
+                Some(HWND(MESSAGE_ONLY as *mut _)),
+                None,
+                None,
+                None,
+            ),
+            "Failed to create the window thread's message window",
+        );
+        tx.send(helper.0 as isize)
+            .expect("failed to hand back the message window");
+
+        // The pump of every window the thread owns; it runs until the test
+        // process ends.
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            // Alt+F4 is not handed to a window, as in `ResponsiveWindow`
+            // (docent#764).
+            if msg.message == WM_SYSKEYDOWN as u32 && msg.wParam.0 == VK_F4_KEY {
+                continue;
+            }
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    });
+    rx.recv().expect("window thread failed to start")
+}
+
+/// `CreateWindowExW`, on the window thread ([`on_window_thread`]). When a
+/// test with such a window may assert how many keys or selects are written
+/// is stated at [`ResponsiveWindow`]: only after [`assert_took_foreground`].
+///
+/// Regression: #1010 — a window created by the test's own thread answers
+/// nothing while the test sleeps, so a capture worker asking about it waited
+/// until the test destroyed it and then described whatever held the focus
+/// next; and a UI Automation call cut off by that destroy was seen to hold up
+/// the workers of every test after it for a minute.
+/// https://github.com/Arsarneq/docent/issues/1010
+#[allow(clippy::too_many_arguments)]
+unsafe fn create_window(
+    ex_style: u32,
+    class: windows_core::PCWSTR,
+    name: windows_core::PCWSTR,
+    style: u32,
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    parent: Option<HWND>,
+    menu: Option<docent_desktop_lib::capture::win32_bindings::HMENU>,
+    instance: Option<docent_desktop_lib::capture::win32_bindings::HINSTANCE>,
+    param: Option<*const core::ffi::c_void>,
+) -> HWND {
+    use docent_desktop_lib::capture::win32_bindings::CreateWindowExW;
+    on_window_thread(|| unsafe {
+        CreateWindowExW(
+            ex_style, class, name, style, x, y, width, height, parent, menu, instance, param,
+        )
+    })
+}
+
+/// `DestroyWindow`, on the window thread, which owns the window
+/// ([`create_window`]).
+unsafe fn destroy_window(hwnd: HWND) -> windows_core::BOOL {
+    use docent_desktop_lib::capture::win32_bindings::DestroyWindow;
+    on_window_thread(|| unsafe { DestroyWindow(hwnd) })
+}
+
 /// Stop capture and assert it returns within the bounded-shutdown ceiling
 /// (never hangs), returning the collected events.
 ///
 /// This is the **environment-independent contract** every real-input keyboard
 /// test can rely on. The worker's synchronous `focused_element()` query targets
 /// whatever holds *system keyboard focus*, which on a headless CI runner may be
-/// an unresponsive window (`SetForegroundWindow` is denied for non-interactive
-/// processes and a bare STATIC can't take focus). In that case Docent correctly
-/// captures **nothing** for the in-flight event — a "cut line" — so the *count*
-/// of captured keys is environment-dependent and must not be asserted here.
+/// an unresponsive window (`SetForegroundWindow` is denied for a process that
+/// is not in front). In that case Docent correctly captures **nothing** for
+/// the in-flight event — a "cut line" — so a test that has not checked that
+/// its own window is in front ([`assert_took_foreground`]) must not assert
+/// the *count* of captured keys.
 /// What must ALWAYS hold is that capture never hangs. Capture counts /
 /// coalescing are pinned deterministically at the worker layer (worker_pool.rs).
 fn stop_capture_bounded(
@@ -192,6 +372,185 @@ fn stop_capture_bounded(
         start.elapsed()
     );
     rx.try_iter().collect()
+}
+
+/// Force the test window to the foreground and refuse to proceed if that
+/// did not take: a bare SetForegroundWindow is silently denied by the
+/// Windows foreground lock when the test process is not itself in front
+/// (file_dialog_test's force_foreground documents the same). Without
+/// foreground, the WinEvent pipeline's foreground-PID filter silently
+/// drops this test's events (making the negative tests pass vacuously),
+/// and any synthesized input leaks into the user's session.
+fn assert_took_foreground(hwnd: HWND) {
+    use docent_desktop_lib::capture::win32_bindings::GetForegroundWindow;
+    ask_for_foreground(hwnd);
+    let start = std::time::Instant::now();
+    loop {
+        if unsafe { GetForegroundWindow() } == hwnd {
+            return;
+        }
+        if start.elapsed() > Duration::from_millis(2000) {
+            panic!(
+                "SETUP FAILURE (environment, not capture): the test window never \
+                 became the foreground window — refusing to run against a \
+                 pipeline that would filter this test's events"
+            );
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// A shown window of this process that nothing closes, as a test that
+/// forgets its teardown leaves one.
+fn leave_a_window(title: windows_core::PCWSTR) -> HWND {
+    unsafe {
+        expect_hwnd(
+            create_window(
+                0,
+                windows_core::w!("STATIC"),
+                title,
+                (docent_desktop_lib::capture::win32_bindings::WS_OVERLAPPEDWINDOW
+                    | docent_desktop_lib::capture::win32_bindings::WS_VISIBLE)
+                    as u32,
+                200,
+                200,
+                300,
+                200,
+                None,
+                None,
+                None,
+                Some(std::ptr::null()),
+            ),
+            "Failed to create the window to leave behind",
+        )
+    }
+}
+
+/// The guard fails a test that leaves a window of its own behind.
+#[test]
+#[serial]
+#[should_panic(expected = "TEST LEAK")]
+fn desktop_guard_fails_a_test_that_leaves_a_window() {
+    let _desktop = DesktopGuard::new();
+    leave_a_window(windows_core::w!("Left Behind"));
+}
+
+/// The guard takes the window a test left away, so the next test does not
+/// start under it. The window belongs to another thread than the one the
+/// guard ends on, as every window of these tests does.
+#[test]
+#[serial]
+fn desktop_guard_closes_the_window_a_test_left() {
+    use docent_desktop_lib::capture::win32_bindings::IsWindow;
+    let _desktop = DesktopGuard::new();
+
+    let mut left = None;
+    let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _leaking_test = DesktopGuard::new();
+        left = Some(leave_a_window(windows_core::w!("Left Behind And Closed")));
+    }));
+    let left = left.expect("the window was made");
+    let still_there = unsafe { IsWindow(Some(left)).as_bool() };
+    if still_there {
+        // This test leaves none itself, whatever the guard did.
+        unsafe {
+            let _ = destroy_window(left);
+        }
+    }
+
+    let failure = ended.expect_err("the guard failed the test that left a window");
+    let message = failure
+        .downcast_ref::<String>()
+        .cloned()
+        .unwrap_or_default();
+    assert!(message.contains("TEST LEAK"), "{message}");
+    assert!(!still_there, "the guard left the window in place");
+}
+
+/// The guard fails a test that leaves a key held down, and releases it.
+#[test]
+#[serial]
+#[should_panic(expected = "held down: Shift")]
+fn desktop_guard_fails_a_test_that_leaves_a_key_held() {
+    let _desktop = DesktopGuard::new();
+    let mut enigo = Enigo::new(&Settings::default()).unwrap();
+    enigo.key(enigo::Key::Shift, Direction::Press).unwrap();
+    thread::sleep(Duration::from_millis(100));
+    // The input library releases what it holds when it is dropped; a test
+    // that sends its input another way has no such net, so this one takes
+    // the net away.
+    std::mem::forget(enigo);
+}
+
+/// The guard lets a test through that puts back what it took.
+#[test]
+#[serial]
+fn desktop_guard_passes_a_test_that_cleans_up() {
+    let _desktop = DesktopGuard::new();
+    let window = ResponsiveWindow::new("Put Back");
+    let mut enigo = Enigo::new(&Settings::default()).unwrap();
+    enigo.key(enigo::Key::Shift, Direction::Press).unwrap();
+    enigo.key(enigo::Key::Shift, Direction::Release).unwrap();
+    drop(window);
+}
+
+/// The top-level window under `point`.
+fn top_level_at(point: (i32, i32)) -> HWND {
+    use docent_desktop_lib::capture::win32_bindings::{
+        GetAncestor, WindowFromPoint, GA_ROOT, POINT,
+    };
+    unsafe {
+        GetAncestor(
+            WindowFromPoint(POINT {
+                x: point.0,
+                y: point.1,
+            }),
+            GA_ROOT as u32,
+        )
+    }
+}
+
+/// Assert that the file holds two Tab presses and that each names an edit
+/// field of the window titled `title`. Which of its fields is left open: the
+/// program moves the focus right behind the key, and the key names what
+/// answers when it is described.
+fn assert_tab_keys_name_their_fields(events: &[ActionEvent], title: &str) {
+    let tabs: Vec<_> = events
+        .iter()
+        .filter_map(|e| match &e.payload {
+            ActionPayload::Key { key, element, .. } if key == "Tab" => Some(element),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tabs.len(), 2, "two Tab presses; written: {events:#?}");
+    for element in tabs {
+        assert!(
+            element.tag == "Edit" && element.selector.contains(title),
+            "a Tab press names an edit field of the window; written: {events:#?}"
+        );
+    }
+}
+
+/// Assert that the file holds a `select` and that every one names the window
+/// titled `title`.
+fn assert_select_names_window(events: &[ActionEvent], title: &str) {
+    let selected: Vec<_> = events
+        .iter()
+        .filter_map(|e| match &e.payload {
+            ActionPayload::Select { element, .. } => Some(element),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        !selected.is_empty(),
+        "a selection made by a key is written as a select; written: {events:#?}"
+    );
+    for element in selected {
+        assert!(
+            element.selector.contains(title),
+            "the select names the window the selection was made in; written: {events:#?}"
+        );
+    }
 }
 
 /// Assert that every captured `Key` event is well-formed — a non-empty key name
@@ -447,6 +806,7 @@ mod user_actions {
     #[test]
     #[serial]
     fn click_is_captured() {
+        let _desktop = DesktopGuard::new();
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
         capture.set_excluded_pid(None);
@@ -477,6 +837,7 @@ mod user_actions {
     #[test]
     #[serial]
     fn right_click_is_captured() {
+        let _desktop = DesktopGuard::new();
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
         capture.set_excluded_pid(None);
@@ -509,6 +870,7 @@ mod user_actions {
     #[test]
     #[serial]
     fn key_press_is_captured() {
+        let _desktop = DesktopGuard::new();
         // Real-input keyboard test: asserts the environment-independent
         // contract (capture never hangs; captured keys are well-formed), not a
         // capture count — see stop_capture_bounded. Count coverage is at the
@@ -534,6 +896,7 @@ mod user_actions {
     #[test]
     #[serial]
     fn scroll_is_captured() {
+        let _desktop = DesktopGuard::new();
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
         capture.set_excluded_pid(None);
@@ -564,6 +927,7 @@ mod user_actions {
     #[test]
     #[serial]
     fn typing_is_captured() {
+        let _desktop = DesktopGuard::new();
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
         capture.set_excluded_pid(None);
@@ -592,6 +956,7 @@ mod user_actions {
     #[test]
     #[serial]
     fn double_click_is_captured() {
+        let _desktop = DesktopGuard::new();
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
         capture.set_excluded_pid(None);
@@ -624,6 +989,7 @@ mod user_actions {
     #[test]
     #[serial]
     fn drag_is_captured() {
+        let _desktop = DesktopGuard::new();
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
         capture.set_excluded_pid(None);
@@ -678,15 +1044,9 @@ mod user_actions {
     /// The left, top, width and height of the window under `point`'s
     /// top-level window, as the system holds it now.
     fn top_level_rect_at(point: (i32, i32)) -> (i64, docent_desktop_lib::capture::WindowRect) {
-        use docent_desktop_lib::capture::win32_bindings::{
-            GetAncestor, GetWindowRect, WindowFromPoint, GA_ROOT, POINT, RECT,
-        };
+        use docent_desktop_lib::capture::win32_bindings::{GetWindowRect, RECT};
         unsafe {
-            let hwnd = WindowFromPoint(POINT {
-                x: point.0,
-                y: point.1,
-            });
-            let root = GetAncestor(hwnd, GA_ROOT as u32);
+            let root = crate::top_level_at(point);
             let mut rect = RECT::default();
             GetWindowRect(root, &mut rect).unwrap();
             (
@@ -699,6 +1059,21 @@ mod user_actions {
                 },
             )
         }
+    }
+
+    /// Refuse to go on unless the top-level window under `point` is the
+    /// test's own window titled `title`. A press or a release at a point
+    /// another window covers goes to that window, and the test would then
+    /// fail on what the capture wrote for it (docent#1012). The message names
+    /// the window found there.
+    fn assert_on_top_at(point: (i32, i32), title: &str) {
+        let root = crate::top_level_at(point);
+        assert!(
+            crate::window_title(root) == title,
+            "SETUP FAILURE (environment, not capture): the window at {point:?} is not the \
+             test's {title:?} window; found there: {}",
+            crate::describe_window(root)
+        );
     }
 
     /// Drags with the left button from `from` to `to`, in steps.
@@ -724,6 +1099,7 @@ mod user_actions {
     #[test]
     #[serial]
     fn regression_noissue_a_drag_between_two_windows_starts_in_the_window_pressed_in() {
+        let _desktop = DesktopGuard::new();
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
         capture.set_excluded_pid(None);
@@ -733,6 +1109,8 @@ mod user_actions {
         let from_window = ResponsiveWindow::at("Drag From", (100, 200, 400, 300));
         let to_window = ResponsiveWindow::at("Drag To", (600, 200, 400, 300));
         thread::sleep(Duration::from_millis(200));
+        assert_on_top_at(from_window.center(), "Drag From");
+        assert_on_top_at(to_window.center(), "Drag To");
         let (from_root, from_rect) = top_level_rect_at(from_window.center());
         let (to_root, to_rect) = top_level_rect_at(to_window.center());
         assert_ne!(from_root, to_root, "two windows side by side");
@@ -781,6 +1159,8 @@ mod user_actions {
     /// [`regression_noissue_a_drag_from_outside_the_scope_writes_its_drop_alone`],
     /// which starts this test binary again with `DOCENT_OTHER_PROCESS_WINDOW`
     /// set. Without it, this does nothing.
+    /// It holds no desktop guard: the window it shows is the other test's
+    /// to end, with this process (`real_window_tests_test.rs` names it).
     #[test]
     #[ignore = "run by another test, in its own process"]
     fn a_window_in_its_own_process() {
@@ -799,6 +1179,7 @@ mod user_actions {
     #[serial]
     fn regression_noissue_a_drag_from_outside_the_scope_writes_its_drop_alone() {
         use docent_desktop_lib::capture::win32_bindings::FindWindowW;
+        let _desktop = DesktopGuard::new();
 
         /// Ends the other process however the test ends, so its window,
         /// which stays on top, is not left over the tests that follow.
@@ -848,6 +1229,8 @@ mod user_actions {
 
         let target = ResponsiveWindow::at("Drop Target", (600, 200, 400, 300));
         thread::sleep(Duration::from_millis(200));
+        assert_on_top_at((300, 350), OTHER_PROCESS_TITLE);
+        assert_on_top_at(target.center(), "Drop Target");
 
         let mut enigo = Enigo::new(&Settings::default()).unwrap();
         drag(&mut enigo, (300, 350), target.center());
@@ -887,6 +1270,7 @@ mod user_actions {
     #[test]
     #[serial]
     fn modifier_key_combo_is_captured() {
+        let _desktop = DesktopGuard::new();
         // Environment-independent contract (no-hang + well-formed keys); see
         // stop_capture_bounded. Modifier-combo semantics are pinned at the
         // worker layer.
@@ -926,8 +1310,7 @@ mod side_effects {
     use super::*;
     use docent_desktop_lib::capture::win32_bindings::HWND;
     use docent_desktop_lib::capture::win32_bindings::{
-        CreateWindowExW, DestroyWindow, SetForegroundWindow, SetWindowTextW, WS_OVERLAPPEDWINDOW,
-        WS_VISIBLE,
+        SetForegroundWindow, SetWindowTextW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
     use std::ptr;
     use windows_core::w;
@@ -938,7 +1321,7 @@ mod side_effects {
         let class = w!("STATIC"); // Use built-in STATIC class
 
         crate::expect_hwnd(
-            CreateWindowExW(
+            create_window(
                 0,
                 class,
                 windows_core::PCWSTR(title_wide.as_ptr()),
@@ -959,6 +1342,7 @@ mod side_effects {
     #[test]
     #[serial]
     fn programmatic_window_create_should_not_be_captured() {
+        let _desktop = DesktopGuard::new();
         // A window created programmatically (not by user action) should not
         // produce a context_open event.
         let (tx, rx) = mpsc::channel::<ActionEvent>();
@@ -973,7 +1357,7 @@ mod side_effects {
 
         // Clean up.
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         thread::sleep(Duration::from_millis(300));
 
@@ -1001,6 +1385,7 @@ mod side_effects {
     #[test]
     #[serial]
     fn programmatic_focus_should_not_be_captured() {
+        let _desktop = DesktopGuard::new();
         // When an application programmatically calls SetFocus/SetForegroundWindow,
         // it should not produce a focus or context_switch event.
         let (tx, rx) = mpsc::channel::<ActionEvent>();
@@ -1019,7 +1404,7 @@ mod side_effects {
 
         // Clean up.
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         thread::sleep(Duration::from_millis(300));
 
@@ -1046,6 +1431,7 @@ mod side_effects {
     #[test]
     #[serial]
     fn programmatic_value_change_should_not_be_captured() {
+        let _desktop = DesktopGuard::new();
         // When an application programmatically sets a control's text,
         // it should not produce a type event.
         let (tx, rx) = mpsc::channel::<ActionEvent>();
@@ -1067,7 +1453,7 @@ mod side_effects {
 
         // Clean up.
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         thread::sleep(Duration::from_millis(300));
 
@@ -1087,6 +1473,7 @@ mod side_effects {
     #[test]
     #[serial]
     fn timer_value_updates_should_not_be_captured() {
+        let _desktop = DesktopGuard::new();
         // When a timer updates a control's value repeatedly,
         // none of those updates should be captured.
         let (tx, rx) = mpsc::channel::<ActionEvent>();
@@ -1109,7 +1496,7 @@ mod side_effects {
         thread::sleep(Duration::from_millis(600));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         thread::sleep(Duration::from_millis(300));
 
@@ -1134,8 +1521,8 @@ mod side_effects_additional {
     use super::*;
     use docent_desktop_lib::capture::win32_bindings::HWND;
     use docent_desktop_lib::capture::win32_bindings::{
-        CreateWindowExW, DestroyWindow, MoveWindow, SetForegroundWindow, ShowWindow, SW_MINIMIZE,
-        SW_RESTORE, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+        MoveWindow, SetForegroundWindow, ShowWindow, SW_MINIMIZE, SW_RESTORE, WS_OVERLAPPEDWINDOW,
+        WS_VISIBLE,
     };
     use std::ptr;
     use windows_core::w;
@@ -1144,7 +1531,7 @@ mod side_effects_additional {
         let title_wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
         let class = w!("STATIC");
         crate::expect_hwnd(
-            CreateWindowExW(
+            create_window(
                 0,
                 class,
                 windows_core::PCWSTR(title_wide.as_ptr()),
@@ -1165,6 +1552,7 @@ mod side_effects_additional {
     #[test]
     #[serial]
     fn programmatic_window_move_should_not_be_captured() {
+        let _desktop = DesktopGuard::new();
         // Moving a window programmatically is not a user action.
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
@@ -1182,7 +1570,7 @@ mod side_effects_additional {
         thread::sleep(Duration::from_millis(300));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         thread::sleep(Duration::from_millis(300));
 
@@ -1212,6 +1600,7 @@ mod side_effects_additional {
     #[test]
     #[serial]
     fn programmatic_minimize_restore_should_not_be_captured() {
+        let _desktop = DesktopGuard::new();
         // Minimizing and restoring a window programmatically is not a user action.
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
@@ -1231,7 +1620,7 @@ mod side_effects_additional {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         thread::sleep(Duration::from_millis(300));
 
@@ -1258,6 +1647,7 @@ mod side_effects_additional {
     #[test]
     #[serial]
     fn rapid_programmatic_focus_moves_should_not_be_captured() {
+        let _desktop = DesktopGuard::new();
         // Simulates form validation: rapidly moving focus across controls.
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
@@ -1281,9 +1671,9 @@ mod side_effects_additional {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd1);
-            let _ = DestroyWindow(hwnd2);
-            let _ = DestroyWindow(hwnd3);
+            let _ = destroy_window(hwnd1);
+            let _ = destroy_window(hwnd2);
+            let _ = destroy_window(hwnd3);
         }
         thread::sleep(Duration::from_millis(300));
 
@@ -1310,6 +1700,7 @@ mod side_effects_additional {
     #[test]
     #[serial]
     fn programmatic_child_window_should_not_be_captured() {
+        let _desktop = DesktopGuard::new();
         // When an application spawns a child/dialog window programmatically,
         // it should not produce context_open.
         let (tx, rx) = mpsc::channel::<ActionEvent>();
@@ -1325,8 +1716,8 @@ mod side_effects_additional {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(child);
-            let _ = DestroyWindow(parent);
+            let _ = destroy_window(child);
+            let _ = destroy_window(parent);
         }
         thread::sleep(Duration::from_millis(300));
 
@@ -1353,6 +1744,7 @@ mod user_actions_advanced {
     #[test]
     #[serial]
     fn user_click_switches_window_produces_context_switch() {
+        let _desktop = DesktopGuard::new();
         // User clicking a different window should produce a context_switch.
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
@@ -1414,6 +1806,7 @@ mod user_actions_advanced {
     #[test]
     #[serial]
     fn escape_key_is_captured() {
+        let _desktop = DesktopGuard::new();
         // Environment-independent contract (no-hang + well-formed keys).
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
@@ -1436,6 +1829,7 @@ mod user_actions_advanced {
     #[test]
     #[serial]
     fn tab_key_is_captured() {
+        let _desktop = DesktopGuard::new();
         // Environment-independent contract (no-hang + well-formed keys).
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
@@ -1458,6 +1852,7 @@ mod user_actions_advanced {
     #[test]
     #[serial]
     fn arrow_keys_are_captured() {
+        let _desktop = DesktopGuard::new();
         // Environment-independent contract (no-hang + well-formed keys).
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
@@ -1489,8 +1884,7 @@ mod side_effects_more {
     use docent_desktop_lib::capture::win32_bindings::HWND;
     use docent_desktop_lib::capture::win32_bindings::WS_EX_TOPMOST;
     use docent_desktop_lib::capture::win32_bindings::{
-        CreateWindowExW, DestroyWindow, SetWindowTextW, ShowWindow, SW_HIDE, SW_SHOW,
-        WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
+        SetWindowTextW, ShowWindow, SW_HIDE, SW_SHOW, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
     };
     use std::ptr;
     use windows_core::w;
@@ -1498,7 +1892,7 @@ mod side_effects_more {
     unsafe fn create_test_window(title: &str) -> HWND {
         let title_wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
         crate::expect_hwnd(
-            CreateWindowExW(
+            create_window(
                 docent_desktop_lib::capture::win32_bindings::WS_EX_TOPMOST as u32,
                 w!("STATIC"),
                 windows_core::PCWSTR(title_wide.as_ptr()),
@@ -1519,6 +1913,7 @@ mod side_effects_more {
     #[test]
     #[serial]
     fn programmatic_title_change_should_not_be_captured() {
+        let _desktop = DesktopGuard::new();
         // Changing a window's title bar text is not a user action.
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
@@ -1540,7 +1935,7 @@ mod side_effects_more {
         thread::sleep(Duration::from_millis(600));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         thread::sleep(Duration::from_millis(300));
 
@@ -1559,6 +1954,7 @@ mod side_effects_more {
     #[test]
     #[serial]
     fn notification_popup_should_not_be_captured() {
+        let _desktop = DesktopGuard::new();
         // A transient notification-style window appearing and disappearing
         // should not produce context_open/close/switch events.
         let (tx, rx) = mpsc::channel::<ActionEvent>();
@@ -1571,7 +1967,7 @@ mod side_effects_more {
         let hwnd = unsafe {
             let title = w!("Notification");
             crate::expect_hwnd(
-                CreateWindowExW(
+                create_window(
                     WS_EX_TOPMOST as u32,
                     w!("STATIC"),
                     title,
@@ -1592,7 +1988,7 @@ mod side_effects_more {
 
         // Dismiss it.
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         thread::sleep(Duration::from_millis(300));
 
@@ -1626,6 +2022,7 @@ mod side_effects_more {
     #[test]
     #[serial]
     fn programmatic_show_hide_should_not_be_captured() {
+        let _desktop = DesktopGuard::new();
         // Showing and hiding a window programmatically is not a user action.
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
@@ -1644,7 +2041,7 @@ mod side_effects_more {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         thread::sleep(Duration::from_millis(300));
 
@@ -1677,8 +2074,7 @@ mod capture_behaviour {
     use docent_desktop_lib::capture::win32_bindings::HWND;
     use docent_desktop_lib::capture::win32_bindings::RECT;
     use docent_desktop_lib::capture::win32_bindings::{
-        CreateWindowExW, DestroyWindow, GetWindowRect, SetForegroundWindow, WS_OVERLAPPEDWINDOW,
-        WS_VISIBLE,
+        GetWindowRect, SetForegroundWindow, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
     use std::ptr;
     use windows_core::w;
@@ -1686,7 +2082,7 @@ mod capture_behaviour {
     unsafe fn create_target_window(title: &str) -> (HWND, i32, i32) {
         let title_wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
         let hwnd = crate::expect_hwnd(
-            CreateWindowExW(
+            create_window(
                 docent_desktop_lib::capture::win32_bindings::WS_EX_TOPMOST as u32,
                 w!("STATIC"),
                 windows_core::PCWSTR(title_wide.as_ptr()),
@@ -1716,6 +2112,7 @@ mod capture_behaviour {
     #[test]
     #[serial]
     fn printable_keys_are_captured_when_no_type_event_arrives() {
+        let _desktop = DesktopGuard::new();
         // Typing into a non-editable control (no EVENT_OBJECT_VALUECHANGE):
         // printable keys are buffered and flushed as individual key events when
         // KEY_TEXT_WAIT_MS passes without a value change.
@@ -1787,6 +2184,7 @@ mod capture_behaviour {
     #[test]
     #[serial]
     fn typing_produces_coalesced_type_event() {
+        let _desktop = DesktopGuard::new();
         // Rapid typing should produce a single coalesced type event (not one per keystroke).
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
@@ -1803,7 +2201,7 @@ mod capture_behaviour {
         thread::sleep(Duration::from_millis(1500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -1839,46 +2237,105 @@ mod capture_behaviour {
         }
     }
 
+    /// Moves the keyboard focus to a window of this thread, as a program
+    /// does behind a Tab press. The application itself binds no such call
+    /// (core CP-20), so the test declares it.
+    unsafe fn set_focus(hwnd: HWND) {
+        windows_core::link!("user32.dll" "system" fn SetFocus(hwnd : HWND) -> HWND);
+        // Only the thread that owns a window can give it the focus.
+        crate::on_window_thread(|| {
+            let _ = SetFocus(hwnd);
+        });
+    }
+
+    unsafe fn create_edit(parent: HWND, y: i32) -> HWND {
+        use docent_desktop_lib::capture::win32_bindings::{WS_BORDER, WS_CHILD};
+        crate::expect_hwnd(
+            create_window(
+                0,
+                w!("EDIT"),
+                w!(""),
+                (WS_CHILD | WS_VISIBLE | WS_BORDER) as u32,
+                10,
+                y,
+                200,
+                30,
+                Some(parent),
+                None,
+                None,
+                Some(ptr::null()),
+            ),
+            "Failed to create edit control",
+        )
+    }
+
     #[test]
     #[serial]
-    fn focus_deduplication_works() {
-        // Consecutive focus events on the same element should be deduplicated.
+    fn regression_1003_a_tab_press_that_moves_the_focus_writes_no_focus() {
+        let _desktop = DesktopGuard::new();
+        // The person presses Tab in one field and the program moves the
+        // focus to the next field: the file holds the key, and where the
+        // focus went is the program's doing (core CP-21).
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
         capture.set_excluded_pid(None);
         capture.start(tx).expect("Failed to start capture");
         thread::sleep(Duration::from_millis(200));
 
-        let (hwnd, cx, cy) = unsafe { create_target_window("Focus Dedup Test") };
+        let (parent, _, _) = unsafe { create_target_window("Tab Focus Test") };
+        let first = unsafe { create_edit(parent, 10) };
+        let second = unsafe { create_edit(parent, 50) };
+        assert_took_foreground(parent);
         thread::sleep(Duration::from_millis(200));
 
-        // Click the same spot multiple times — should not produce multiple focus events.
         let mut enigo = Enigo::new(&Settings::default()).unwrap();
-        for _ in 0..3 {
-            enigo.move_mouse(cx, cy, Coordinate::Abs).unwrap();
-            enigo.button(enigo::Button::Left, Direction::Click).unwrap();
-            thread::sleep(Duration::from_millis(100));
-        }
-        thread::sleep(Duration::from_millis(500));
-
+        let mut rect = RECT::default();
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            GetWindowRect(first, &mut rect).unwrap();
         }
+        enigo
+            .move_mouse(
+                (rect.left + rect.right) / 2,
+                (rect.top + rect.bottom) / 2,
+                Coordinate::Abs,
+            )
+            .unwrap();
+        enigo.button(enigo::Button::Left, Direction::Click).unwrap();
+        thread::sleep(Duration::from_millis(300));
+
+        // Tab, and the focus moves to the next field right behind it, then
+        // back to the first behind a second Tab.
+        for target in [second, first] {
+            enigo.key(enigo::Key::Tab, Direction::Click).unwrap();
+            unsafe { set_focus(target) };
+            thread::sleep(Duration::from_millis(400));
+        }
+
+        // The capture is stopped while the window still answers for its
+        // fields (docent#1010).
         capture.stop().unwrap();
+        unsafe {
+            let _ = destroy_window(first);
+            let _ = destroy_window(second);
+            let _ = destroy_window(parent);
+        }
         let events: Vec<_> = rx.try_iter().collect();
 
-        // Should have 3 clicks but at most 1 focus event (deduplicated).
+        assert_captured_keys_well_formed(&events);
+        // Both keys are in the file and name a field of this window, so the
+        // empty list below is not the emptiness of a file that holds nothing.
+        assert_tab_keys_name_their_fields(&events, "Tab Focus Test");
         let focus_events = focuses(&events);
         assert!(
-            focus_events.len() <= 1,
-            "Expected at most 1 focus event (deduplicated), got {}",
-            focus_events.len()
+            focus_events.is_empty(),
+            "A focus change behind a key writes no focus; written: {events:#?}"
         );
     }
 
     #[test]
     #[serial]
     fn password_field_value_is_masked() {
+        let _desktop = DesktopGuard::new();
         // When typing in a password field, the captured value should be masked.
         // NOTE: This test requires a window with a password edit control.
         // Using the built-in EDIT class with ES_PASSWORD style.
@@ -1897,7 +2354,7 @@ mod capture_behaviour {
         // Create a password edit control inside it.
         let edit = unsafe {
             crate::expect_hwnd(
-                CreateWindowExW(
+                create_window(
                     0,
                     w!("EDIT"),
                     w!(""),
@@ -1938,8 +2395,8 @@ mod capture_behaviour {
         thread::sleep(Duration::from_millis(800));
 
         unsafe {
-            let _ = DestroyWindow(edit);
-            let _ = DestroyWindow(parent);
+            let _ = destroy_window(edit);
+            let _ = destroy_window(parent);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -1966,6 +2423,7 @@ mod capture_behaviour {
     #[test]
     #[serial]
     fn alt_tab_produces_context_switch() {
+        let _desktop = DesktopGuard::new();
         // Alt+Tab is a user action for switching windows.
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
@@ -1986,8 +2444,8 @@ mod capture_behaviour {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd1);
-            let _ = DestroyWindow(hwnd2);
+            let _ = destroy_window(hwnd1);
+            let _ = destroy_window(hwnd2);
         }
         let events = stop_capture_bounded(capture, &rx);
         // The capture *count* is environment-dependent: synthesised Alt+Tab only
@@ -2010,8 +2468,7 @@ mod capture_behaviour {
 mod user_actions_extended {
     use super::*;
     use docent_desktop_lib::capture::win32_bindings::{
-        CreateWindowExW, DestroyWindow, GetWindowRect, SetForegroundWindow, WS_OVERLAPPEDWINDOW,
-        WS_VISIBLE,
+        GetWindowRect, SetForegroundWindow, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
     use docent_desktop_lib::capture::win32_bindings::{HWND, RECT};
     use std::ptr;
@@ -2020,7 +2477,7 @@ mod user_actions_extended {
     unsafe fn create_target_window(title: &str) -> (HWND, i32, i32) {
         let title_wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
         let hwnd = crate::expect_hwnd(
-            CreateWindowExW(
+            create_window(
                 docent_desktop_lib::capture::win32_bindings::WS_EX_TOPMOST as u32,
                 w!("STATIC"),
                 windows_core::PCWSTR(title_wide.as_ptr()),
@@ -2048,6 +2505,7 @@ mod user_actions_extended {
     #[test]
     #[serial]
     fn middle_click_is_captured() {
+        let _desktop = DesktopGuard::new();
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
         capture.set_excluded_pid(None);
@@ -2066,7 +2524,7 @@ mod user_actions_extended {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -2080,9 +2538,75 @@ mod user_actions_extended {
         );
     }
 
+    /// An extra mouse button press (back or forward) writes no action, as
+    /// DCP-13 lists. The mouse hook is seen called at least twice while each
+    /// press and release is sent (its count holds every mouse message, so this
+    /// shows the hook ran, not which message it took), and a left click right
+    /// after them, the control, is written.
+    #[test]
+    #[serial]
+    fn an_extra_mouse_button_press_writes_no_action() {
+        let _desktop = DesktopGuard::new();
+        let (tx, rx) = mpsc::channel::<ActionEvent>();
+        let mut capture = WindowsCapture::new();
+        capture.set_excluded_pid(None);
+        capture.start(tx).unwrap();
+        thread::sleep(Duration::from_millis(200));
+
+        let (hwnd, cx, cy) = unsafe { create_target_window("Extra Button") };
+        thread::sleep(Duration::from_millis(200));
+
+        let mut enigo = Enigo::new(&Settings::default()).unwrap();
+        enigo.move_mouse(cx, cy, Coordinate::Abs).unwrap();
+        thread::sleep(Duration::from_millis(100));
+        let mut after_extra = Vec::new();
+        for button in [enigo::Button::Back, enigo::Button::Forward] {
+            let calls_before =
+                docent_desktop_lib::capture::hook_diagnostics::snapshot().mouse_calls;
+            enigo.button(button, Direction::Click).unwrap();
+            thread::sleep(Duration::from_millis(500));
+            assert!(
+                docent_desktop_lib::capture::hook_diagnostics::snapshot().mouse_calls
+                    >= calls_before + 2,
+                "the mouse hook was not called while {button:?} was pressed and released"
+            );
+            after_extra.extend(rx.try_iter().map(|e| (button, e)));
+        }
+        enigo.button(enigo::Button::Left, Direction::Click).unwrap();
+        thread::sleep(Duration::from_millis(500));
+
+        unsafe {
+            let _ = destroy_window(hwnd);
+        }
+        capture.stop().unwrap();
+        let after_left: Vec<_> = rx.try_iter().collect();
+
+        // The window was put in front before the presses; a switch or an open
+        // the system reports for it is no action of a press.
+        let written: Vec<_> = after_extra
+            .iter()
+            .filter(|(_, e)| {
+                !matches!(
+                    &e.payload,
+                    ActionPayload::ContextSwitch { .. } | ActionPayload::ContextOpen { .. }
+                )
+            })
+            .collect();
+        assert!(
+            written.is_empty(),
+            "Expected the extra buttons to write no action, got {written:?}"
+        );
+        assert_eq!(
+            clicks(&after_left).len(),
+            1,
+            "Expected the left click after them to be written"
+        );
+    }
+
     #[test]
     #[serial]
     fn horizontal_scroll_is_captured() {
+        let _desktop = DesktopGuard::new();
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
         capture.set_excluded_pid(None);
@@ -2099,7 +2623,7 @@ mod user_actions_extended {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -2116,6 +2640,7 @@ mod user_actions_extended {
     #[test]
     #[serial]
     fn f_keys_are_captured() {
+        let _desktop = DesktopGuard::new();
         // Environment-independent contract (no-hang + well-formed keys).
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
@@ -2138,6 +2663,7 @@ mod user_actions_extended {
     #[test]
     #[serial]
     fn regression_696_a_held_key_marks_the_presses_key_repeat_generated() {
+        let _desktop = DesktopGuard::new();
         // A key-down for a key that is already down is a press key repeat
         // generated: the hook's own record of which keys are down marks it,
         // and the release clears the record. Three key-downs with no key-up
@@ -2189,6 +2715,7 @@ mod user_actions_extended {
     #[test]
     #[serial]
     fn navigation_keys_are_captured() {
+        let _desktop = DesktopGuard::new();
         // Home, End, PageUp, PageDown, Delete, Backspace — control keys, which
         // `handle_keyboard` resolves via a *synchronous* `focused_element()`
         // query and emits immediately (six such queries — the most query-heavy
@@ -2265,6 +2792,7 @@ mod user_actions_extended {
     #[test]
     #[serial]
     fn text_selection_by_shift_click_is_captured() {
+        let _desktop = DesktopGuard::new();
         // Shift+click for range selection — both the key modifier and click should be captured.
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
@@ -2288,7 +2816,7 @@ mod user_actions_extended {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -2304,6 +2832,7 @@ mod user_actions_extended {
     #[test]
     #[serial]
     fn alt_f4_is_captured() {
+        let _desktop = DesktopGuard::new();
         // Alt+F4 is a user action (close window). NOTE: we don't actually close
         // our test window (`ResponsiveWindow` keeps the key from it), we just
         // verify the key path. Asserts the environment-independent contract
@@ -2336,8 +2865,7 @@ mod user_actions_extended {
 mod scroll_behaviour {
     use super::*;
     use docent_desktop_lib::capture::win32_bindings::{
-        CreateWindowExW, DestroyWindow, GetWindowRect, SetForegroundWindow, WS_OVERLAPPEDWINDOW,
-        WS_VISIBLE,
+        GetWindowRect, SetForegroundWindow, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
     use docent_desktop_lib::capture::win32_bindings::{HWND, RECT};
     use std::ptr;
@@ -2345,7 +2873,7 @@ mod scroll_behaviour {
 
     unsafe fn create_target_window() -> (HWND, i32, i32) {
         let hwnd = crate::expect_hwnd(
-            CreateWindowExW(
+            create_window(
                 docent_desktop_lib::capture::win32_bindings::WS_EX_TOPMOST as u32,
                 w!("STATIC"),
                 w!("Scroll Test"),
@@ -2373,6 +2901,7 @@ mod scroll_behaviour {
     #[test]
     #[serial]
     fn small_scroll_is_filtered() {
+        let _desktop = DesktopGuard::new();
         // A single small scroll tick should be filtered (below threshold).
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
@@ -2391,7 +2920,7 @@ mod scroll_behaviour {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -2409,6 +2938,7 @@ mod scroll_behaviour {
     #[test]
     #[serial]
     fn rapid_scrolls_are_coalesced() {
+        let _desktop = DesktopGuard::new();
         // Multiple rapid scroll events should be coalesced into one.
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
@@ -2430,7 +2960,7 @@ mod scroll_behaviour {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -2452,8 +2982,7 @@ mod scroll_behaviour {
 mod user_actions_missing {
     use super::*;
     use docent_desktop_lib::capture::win32_bindings::{
-        CreateWindowExW, DestroyWindow, GetWindowRect, SetForegroundWindow, WS_OVERLAPPEDWINDOW,
-        WS_VISIBLE,
+        GetWindowRect, SetForegroundWindow, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
     use docent_desktop_lib::capture::win32_bindings::{HWND, RECT};
     use std::ptr;
@@ -2462,7 +2991,7 @@ mod user_actions_missing {
     unsafe fn create_target_window(title: &str) -> (HWND, i32, i32) {
         let title_wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
         let hwnd = crate::expect_hwnd(
-            CreateWindowExW(
+            create_window(
                 docent_desktop_lib::capture::win32_bindings::WS_EX_TOPMOST as u32,
                 w!("STATIC"),
                 windows_core::PCWSTR(title_wide.as_ptr()),
@@ -2490,6 +3019,7 @@ mod user_actions_missing {
     #[test]
     #[serial]
     fn ctrl_click_is_captured() {
+        let _desktop = DesktopGuard::new();
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
         capture.set_excluded_pid(None);
@@ -2508,7 +3038,7 @@ mod user_actions_missing {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -2530,16 +3060,14 @@ mod side_effects_missing {
     use super::*;
     use docent_desktop_lib::capture::win32_bindings::ScrollWindow;
     use docent_desktop_lib::capture::win32_bindings::HWND;
-    use docent_desktop_lib::capture::win32_bindings::{
-        CreateWindowExW, DestroyWindow, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
-    };
+    use docent_desktop_lib::capture::win32_bindings::{WS_OVERLAPPEDWINDOW, WS_VISIBLE};
     use std::ptr;
     use windows_core::w;
 
     unsafe fn create_test_window(title: &str) -> HWND {
         let title_wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
         crate::expect_hwnd(
-            CreateWindowExW(
+            create_window(
                 docent_desktop_lib::capture::win32_bindings::WS_EX_TOPMOST as u32,
                 w!("STATIC"),
                 windows_core::PCWSTR(title_wide.as_ptr()),
@@ -2560,6 +3088,7 @@ mod side_effects_missing {
     #[test]
     #[serial]
     fn programmatic_scroll_should_not_be_captured() {
+        let _desktop = DesktopGuard::new();
         // ScrollWindow called by application code is not a user action.
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
@@ -2572,12 +3101,14 @@ mod side_effects_missing {
 
         // Programmatically scroll the window content.
         unsafe {
-            let _ = ScrollWindow(hwnd, 0, -100, None, None);
+            crate::on_window_thread(|| {
+                let _ = ScrollWindow(hwnd, 0, -100, None, None);
+            });
         }
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         thread::sleep(Duration::from_millis(300));
 
@@ -2601,8 +3132,7 @@ mod side_effects_missing {
 mod capture_behaviour_missing {
     use super::*;
     use docent_desktop_lib::capture::win32_bindings::{
-        CreateWindowExW, DestroyWindow, GetWindowRect, SetForegroundWindow, WS_OVERLAPPEDWINDOW,
-        WS_VISIBLE,
+        GetWindowRect, SetForegroundWindow, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
     use docent_desktop_lib::capture::win32_bindings::{HWND, RECT};
     use std::ptr;
@@ -2611,7 +3141,7 @@ mod capture_behaviour_missing {
     unsafe fn create_target_window(title: &str) -> (HWND, i32, i32) {
         let title_wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
         let hwnd = crate::expect_hwnd(
-            CreateWindowExW(
+            create_window(
                 docent_desktop_lib::capture::win32_bindings::WS_EX_TOPMOST as u32,
                 w!("STATIC"),
                 windows_core::PCWSTR(title_wide.as_ptr()),
@@ -2639,6 +3169,7 @@ mod capture_behaviour_missing {
     #[test]
     #[serial]
     fn context_id_is_consistent_for_same_window() {
+        let _desktop = DesktopGuard::new();
         // Multiple actions on the same window should have the same context_id.
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
@@ -2661,7 +3192,7 @@ mod capture_behaviour_missing {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -2696,6 +3227,7 @@ mod capture_behaviour_missing {
     #[test]
     #[serial]
     fn window_rect_is_present_on_actions() {
+        let _desktop = DesktopGuard::new();
         // Each action should include the window's position and size.
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
@@ -2712,7 +3244,7 @@ mod capture_behaviour_missing {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -2741,8 +3273,7 @@ mod capture_behaviour_missing {
 mod completeness {
     use super::*;
     use docent_desktop_lib::capture::win32_bindings::{
-        CreateWindowExW, DestroyWindow, GetWindowRect, SetForegroundWindow, SetWindowTextW,
-        WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+        GetWindowRect, SetForegroundWindow, SetWindowTextW, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
     use docent_desktop_lib::capture::win32_bindings::{HWND, RECT};
     use std::ptr;
@@ -2751,7 +3282,7 @@ mod completeness {
     unsafe fn create_target_window(title: &str) -> (HWND, i32, i32) {
         let title_wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
         let hwnd = crate::expect_hwnd(
-            CreateWindowExW(
+            create_window(
                 docent_desktop_lib::capture::win32_bindings::WS_EX_TOPMOST as u32,
                 w!("STATIC"),
                 windows_core::PCWSTR(title_wide.as_ptr()),
@@ -2791,58 +3322,18 @@ mod completeness {
         );
     }
 
-    /// Force the test window to the foreground and refuse to proceed if that
-    /// did not take: a bare SetForegroundWindow is silently denied by the
-    /// Windows foreground lock when the test process is not itself in front
-    /// (file_dialog_test's force_foreground documents the same). Without
-    /// foreground, the WinEvent pipeline's foreground-PID filter silently
-    /// drops this test's events (making the negative tests pass vacuously),
-    /// and any synthesized input leaks into the user's session.
-    fn assert_took_foreground(hwnd: HWND) {
-        use docent_desktop_lib::capture::win32_bindings::{AttachThreadInput, GetCurrentThreadId};
-        use docent_desktop_lib::capture::win32_bindings::{
-            BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId,
-        };
-        unsafe {
-            let our_thread = GetCurrentThreadId();
-            let fg = GetForegroundWindow();
-            let fg_thread = GetWindowThreadProcessId(fg, None);
-            let attached = fg_thread != 0 && fg_thread != our_thread;
-            if attached {
-                let _ = AttachThreadInput(our_thread, fg_thread, true);
-            }
-            let _ = BringWindowToTop(hwnd);
-            let _ = SetForegroundWindow(hwnd);
-            if attached {
-                let _ = AttachThreadInput(our_thread, fg_thread, false);
-            }
-        }
-        let start = std::time::Instant::now();
-        loop {
-            if unsafe { GetForegroundWindow() } == hwnd {
-                return;
-            }
-            if start.elapsed() > Duration::from_millis(2000) {
-                panic!(
-                    "SETUP FAILURE (environment, not capture): the test window never \
-                     became the foreground window — refusing to run against a \
-                     pipeline that would filter this test's events"
-                );
-            }
-            thread::sleep(Duration::from_millis(50));
-        }
-    }
-
     /// EVENT_OBJECT_SELECTION with no correlated user input is the
     /// application's own doing (timers, async loads, background refresh) and
     /// must not be recorded — idle background apps fire these continuously,
     /// which used to leak phantom `select` actions into recordings.
     /// (Non-vacuity of this test's zero-assert is proven by
-    /// `input_correlated_selection_event_is_captured`, which shows the same
+    /// `regression_1010_a_key_made_selection_is_written_and_names_its_window`,
+    /// which shows the same
     /// delivery path producing a select when input correlates.)
     #[test]
     #[serial]
     fn uncorrelated_selection_event_is_not_captured() {
+        let _desktop = DesktopGuard::new();
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
         capture.set_excluded_pid(None);
@@ -2857,10 +3348,10 @@ mod completeness {
         unsafe { fire_selection(hwnd) };
         thread::sleep(Duration::from_millis(500));
 
-        unsafe {
-            let _ = DestroyWindow(hwnd);
-        }
         capture.stop().unwrap();
+        unsafe {
+            let _ = destroy_window(hwnd);
+        }
         let events: Vec<_> = rx.try_iter().collect();
 
         let selected = selects(&events);
@@ -2872,17 +3363,27 @@ mod completeness {
 
     /// The same selection event correlated with recent real input IS captured
     /// — keyboard-driven selection is the legitimate source of `select`
-    /// actions, and the correlation gate must not swallow it.
+    /// actions, and the correlation gate must not swallow it — and the
+    /// select names the window the selection was made in.
+    ///
+    /// Regression: #1010 — the select was written, or lost, by what lay
+    /// behind the test's window: the window was owned by the test's own
+    /// thread, which answered nothing for it, so the worker waited on it
+    /// until the test destroyed it and then described whatever held the
+    /// focus next.
+    /// https://github.com/Arsarneq/docent/issues/1010
     #[test]
     #[serial]
-    fn input_correlated_selection_event_is_captured() {
+    fn regression_1010_a_key_made_selection_is_written_and_names_its_window() {
+        let _desktop = DesktopGuard::new();
+        const TITLE: &str = "Selection Gate Test 2";
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
         capture.set_excluded_pid(None);
         capture.start(tx).unwrap();
         thread::sleep(Duration::from_millis(200));
 
-        let (hwnd, _cx, _cy) = unsafe { create_target_window("Selection Gate Test 2") };
+        let (hwnd, _cx, _cy) = unsafe { create_target_window(TITLE) };
         assert_took_foreground(hwnd);
         thread::sleep(Duration::from_millis(300));
 
@@ -2894,16 +3395,14 @@ mod completeness {
         unsafe { fire_selection(hwnd) };
         thread::sleep(Duration::from_millis(500));
 
-        unsafe {
-            let _ = DestroyWindow(hwnd);
-        }
+        // The capture is stopped while the window still answers.
         capture.stop().unwrap();
+        unsafe {
+            let _ = destroy_window(hwnd);
+        }
         let events: Vec<_> = rx.try_iter().collect();
 
-        assert!(
-            !selects(&events).is_empty(),
-            "an input-correlated selection event must be captured as a select action"
-        );
+        assert_select_names_window(&events, TITLE);
     }
 
     /// A selection firing in a DIFFERENT root window than the one that
@@ -2915,6 +3414,7 @@ mod completeness {
     #[serial]
     fn selection_from_a_different_root_than_the_input_is_not_captured() {
         use docent_desktop_lib::capture::win32_bindings::WS_EX_NOACTIVATE;
+        let _desktop = DesktopGuard::new();
 
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
@@ -2928,7 +3428,7 @@ mod completeness {
         // input (WS_EX_NOACTIVATE: created without stealing focus).
         let hwnd_b = unsafe {
             crate::expect_hwnd(
-                CreateWindowExW(
+                create_window(
                     WS_EX_NOACTIVATE as u32,
                     w!("STATIC"),
                     w!("Selection Root B"),
@@ -2956,11 +3456,11 @@ mod completeness {
         unsafe { fire_selection(hwnd_a) };
         thread::sleep(Duration::from_millis(500));
 
-        unsafe {
-            let _ = DestroyWindow(hwnd_b);
-            let _ = DestroyWindow(hwnd_a);
-        }
         capture.stop().unwrap();
+        unsafe {
+            let _ = destroy_window(hwnd_b);
+            let _ = destroy_window(hwnd_a);
+        }
         let events: Vec<_> = rx.try_iter().collect();
 
         // Both fires are deterministic synthetic events, so the count is
@@ -2978,6 +3478,7 @@ mod completeness {
     #[test]
     #[serial]
     fn wheel_correlated_selection_event_is_captured() {
+        let _desktop = DesktopGuard::new();
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
         capture.set_excluded_pid(None);
@@ -2996,10 +3497,10 @@ mod completeness {
         unsafe { fire_selection(hwnd) };
         thread::sleep(Duration::from_millis(500));
 
-        unsafe {
-            let _ = DestroyWindow(hwnd);
-        }
         capture.stop().unwrap();
+        unsafe {
+            let _ = destroy_window(hwnd);
+        }
         let events: Vec<_> = rx.try_iter().collect();
 
         assert!(
@@ -3011,6 +3512,7 @@ mod completeness {
     #[test]
     #[serial]
     fn mouse_move_alone_produces_nothing() {
+        let _desktop = DesktopGuard::new();
         // Moving the mouse without clicking should not produce any events.
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
@@ -3031,7 +3533,7 @@ mod completeness {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
         // stop() runs the commit flush barrier as it stops, emitting an internal
@@ -3058,6 +3560,7 @@ mod completeness {
     #[test]
     #[serial]
     fn click_coordinates_are_correct() {
+        let _desktop = DesktopGuard::new();
         // Clicks at different positions should have different x,y values.
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
@@ -3081,7 +3584,7 @@ mod completeness {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -3116,6 +3619,7 @@ mod completeness {
     #[test]
     #[serial]
     fn rapid_clicks_are_not_dropped() {
+        let _desktop = DesktopGuard::new();
         // Multiple rapid clicks should all be captured (no events lost).
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
@@ -3138,7 +3642,7 @@ mod completeness {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -3156,6 +3660,7 @@ mod completeness {
     #[test]
     #[serial]
     fn long_text_coalescing_produces_final_value() {
+        let _desktop = DesktopGuard::new();
         // Typing a long string should produce a single coalesced type event
         // with the final value (not intermediate states).
         let (tx, rx) = mpsc::channel::<ActionEvent>();
@@ -3173,7 +3678,7 @@ mod completeness {
         thread::sleep(Duration::from_millis(800));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -3190,6 +3695,7 @@ mod completeness {
     #[test]
     #[serial]
     fn value_change_dedup_same_value_not_reemitted() {
+        let _desktop = DesktopGuard::new();
         // If the same value is reported twice, only the first should be captured.
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
@@ -3200,7 +3706,7 @@ mod completeness {
         let hwnd = unsafe {
             let title_wide: Vec<u16> = "Dedup Test\0".encode_utf16().collect();
             crate::expect_hwnd(
-                CreateWindowExW(
+                create_window(
                     0,
                     w!("EDIT"),
                     windows_core::PCWSTR(title_wide.as_ptr()),
@@ -3231,7 +3737,7 @@ mod completeness {
         thread::sleep(Duration::from_millis(800));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         thread::sleep(Duration::from_millis(300));
 
@@ -3250,6 +3756,7 @@ mod completeness {
     #[test]
     #[serial]
     fn multi_modifier_combo_is_captured() {
+        let _desktop = DesktopGuard::new();
         // Ctrl+Shift+Alt+key. Asserts the environment-independent contract
         // (no-hang + well-formed keys); see stop_capture_bounded. Modifier
         // semantics are pinned at the worker layer.
@@ -3282,6 +3789,7 @@ mod completeness {
     #[test]
     #[serial]
     fn coordinate_fallback_for_generic_window() {
+        let _desktop = DesktopGuard::new();
         // Clicking on a plain STATIC window (no specific child controls)
         // should produce a click with capture_mode = Coordinate (since
         // ElementFromPoint resolves to the Window/Pane itself).
@@ -3303,7 +3811,7 @@ mod completeness {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -3332,8 +3840,8 @@ mod completeness {
 mod selection {
     use super::*;
     use docent_desktop_lib::capture::win32_bindings::{
-        CreateWindowExW, DestroyWindow, GetWindowRect, SendMessageW, SetForegroundWindow,
-        LBS_NOTIFY, WS_BORDER, WS_CHILD, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+        GetWindowRect, SendMessageW, SetForegroundWindow, LBS_NOTIFY, WS_BORDER, WS_CHILD,
+        WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
     use docent_desktop_lib::capture::win32_bindings::{LPARAM, RECT, WPARAM};
     use std::ptr;
@@ -3344,6 +3852,7 @@ mod selection {
     #[test]
     #[serial]
     fn user_click_on_listbox_item_produces_select() {
+        let _desktop = DesktopGuard::new();
         // Clicking an item in a LISTBOX should produce a select action.
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
@@ -3354,7 +3863,7 @@ mod selection {
         // Create parent window.
         let parent = unsafe {
             crate::expect_hwnd(
-                CreateWindowExW(
+                create_window(
                     docent_desktop_lib::capture::win32_bindings::WS_EX_TOPMOST as u32,
                     w!("STATIC"),
                     w!("Selection Test"),
@@ -3379,7 +3888,7 @@ mod selection {
         // Create a LISTBOX with items.
         let listbox = unsafe {
             crate::expect_hwnd(
-                CreateWindowExW(
+                create_window(
                     0,
                     w!("LISTBOX"),
                     w!(""),
@@ -3426,8 +3935,8 @@ mod selection {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(listbox);
-            let _ = DestroyWindow(parent);
+            let _ = destroy_window(listbox);
+            let _ = destroy_window(parent);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -3453,8 +3962,7 @@ mod selection {
 mod deduplication {
     use super::*;
     use docent_desktop_lib::capture::win32_bindings::{
-        CreateWindowExW, DestroyWindow, GetWindowRect, SetForegroundWindow, WS_OVERLAPPEDWINDOW,
-        WS_VISIBLE,
+        GetWindowRect, SetForegroundWindow, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
     use docent_desktop_lib::capture::win32_bindings::{HWND, RECT};
     use std::ptr;
@@ -3463,7 +3971,7 @@ mod deduplication {
     unsafe fn create_target_window(title: &str) -> (HWND, i32, i32) {
         let title_wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
         let hwnd = crate::expect_hwnd(
-            CreateWindowExW(
+            create_window(
                 docent_desktop_lib::capture::win32_bindings::WS_EX_TOPMOST as u32,
                 w!("STATIC"),
                 windows_core::PCWSTR(title_wide.as_ptr()),
@@ -3491,6 +3999,7 @@ mod deduplication {
     #[test]
     #[serial]
     fn select_suppressed_after_click() {
+        let _desktop = DesktopGuard::new();
         // Clicking an element should NOT produce a separate select event.
         // The click already captures the interaction.
         let (tx, rx) = mpsc::channel::<ActionEvent>();
@@ -3509,7 +4018,7 @@ mod deduplication {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -3526,6 +4035,7 @@ mod deduplication {
     #[test]
     #[serial]
     fn focus_suppressed_after_click() {
+        let _desktop = DesktopGuard::new();
         // Clicking an element should NOT produce a separate focus event.
         // The click already captures the interaction.
         let (tx, rx) = mpsc::channel::<ActionEvent>();
@@ -3544,7 +4054,7 @@ mod deduplication {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -3561,6 +4071,7 @@ mod deduplication {
     #[test]
     #[serial]
     fn double_click_not_misclassified_as_drag() {
+        let _desktop = DesktopGuard::new();
         // Two rapid clicks (double-click) should produce 2 click events,
         // not a drag_start + drop.
         let (tx, rx) = mpsc::channel::<ActionEvent>();
@@ -3582,7 +4093,7 @@ mod deduplication {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -3609,6 +4120,7 @@ mod deduplication {
     #[test]
     #[serial]
     fn context_close_only_for_opened_windows() {
+        let _desktop = DesktopGuard::new();
         // A window that was never captured as context_open should not
         // produce context_close when destroyed.
         let (tx, rx) = mpsc::channel::<ActionEvent>();
@@ -3621,7 +4133,7 @@ mod deduplication {
         // the creation, so it won't be captured as context_open.
         let hwnd = unsafe {
             crate::expect_hwnd(
-                CreateWindowExW(
+                create_window(
                     docent_desktop_lib::capture::win32_bindings::WS_EX_TOPMOST as u32,
                     w!("STATIC"),
                     w!("Ephemeral Window"),
@@ -3653,7 +4165,7 @@ mod deduplication {
         thread::sleep(Duration::from_millis(100));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         thread::sleep(Duration::from_millis(300));
 
@@ -3673,6 +4185,7 @@ mod deduplication {
     #[test]
     #[serial]
     fn value_change_from_different_window_suppressed() {
+        let _desktop = DesktopGuard::new();
         // A value change in a different root window than the keyboard input
         // should be suppressed (e.g. Ctrl+S in Notepad → Save As dialog initializes).
         use docent_desktop_lib::capture::win32_bindings::SetWindowTextW;
@@ -3706,8 +4219,8 @@ mod deduplication {
         thread::sleep(Duration::from_millis(1500)); // Let the value changes arrive
 
         unsafe {
-            let _ = DestroyWindow(hwnd1);
-            let _ = DestroyWindow(hwnd2);
+            let _ = destroy_window(hwnd1);
+            let _ = destroy_window(hwnd2);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -3734,8 +4247,7 @@ mod deduplication {
 mod os_chrome {
     use super::*;
     use docent_desktop_lib::capture::win32_bindings::{
-        CreateWindowExW, DestroyWindow, GetWindowRect, SetForegroundWindow, WS_EX_TOPMOST,
-        WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+        GetWindowRect, SetForegroundWindow, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
     use docent_desktop_lib::capture::win32_bindings::{HWND, RECT};
     use std::ptr;
@@ -3746,7 +4258,7 @@ mod os_chrome {
         // SS_NOTIFY_STYLE + TOPMOST: see the file-level constant's doc — a bare
         // STATIC window is click-through and loses the stacking race.
         let hwnd = crate::expect_hwnd(
-            CreateWindowExW(
+            create_window(
                 WS_EX_TOPMOST as u32,
                 w!("STATIC"),
                 windows_core::PCWSTR(wide_title.as_ptr()),
@@ -3779,6 +4291,7 @@ mod os_chrome {
     #[test]
     #[serial]
     fn title_bar_close_button_click() {
+        let _desktop = DesktopGuard::new();
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
         capture.set_excluded_pid(None);
@@ -3804,7 +4317,7 @@ mod os_chrome {
 
         // Window should be destroyed by the click, but just in case:
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -3821,6 +4334,7 @@ mod os_chrome {
     #[test]
     #[serial]
     fn right_click_produces_context_switch_for_menu() {
+        let _desktop = DesktopGuard::new();
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
         capture.set_excluded_pid(None);
@@ -3844,7 +4358,7 @@ mod os_chrome {
         thread::sleep(Duration::from_millis(300));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -3869,6 +4383,7 @@ mod os_chrome {
     #[serial]
     fn coordinate_fallback_for_plain_window() {
         use docent_desktop_lib::capture::CaptureMode;
+        let _desktop = DesktopGuard::new();
 
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
@@ -3898,33 +4413,12 @@ mod os_chrome {
                     break;
                 }
                 if start.elapsed() >= Duration::from_millis(2000) {
-                    let (class, title) = unsafe {
-                        use docent_desktop_lib::capture::win32_bindings::{
-                            GetClassNameW, GetWindowTextW,
-                        };
-                        let mut class_buf = [0u16; 256];
-                        let n = GetClassNameW(
-                            root,
-                            windows_core::PWSTR(class_buf.as_mut_ptr()),
-                            class_buf.len() as i32,
-                        );
-                        let mut title_buf = [0u16; 256];
-                        let m = GetWindowTextW(
-                            root,
-                            windows_core::PWSTR(title_buf.as_mut_ptr()),
-                            title_buf.len() as i32,
-                        );
-                        (
-                            String::from_utf16_lossy(&class_buf[..n.max(0) as usize]),
-                            String::from_utf16_lossy(&title_buf[..m.max(0) as usize]),
-                        )
-                    };
                     panic!(
                         "SETUP FAILURE (environment, not capture): the test window \
                          never owned its own centre point ({cx},{cy}) — something \
                          overlaps it; clicking would leak into the session. \
-                         [covering window: class={class:?} title={title:?} \
-                         hwnd={hwnd:?} under={under:?} root={root:?}]"
+                         [covering: {} hwnd={hwnd:?} under={under:?} root={root:?}]",
+                        crate::describe_window(root)
                     );
                 }
                 thread::sleep(Duration::from_millis(100));
@@ -3938,7 +4432,7 @@ mod os_chrome {
         thread::sleep(Duration::from_millis(500));
 
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
         let events: Vec<_> = rx.try_iter().collect();
@@ -3995,8 +4489,7 @@ mod os_chrome {
 mod taskbar_chrome {
     use super::*;
     use docent_desktop_lib::capture::win32_bindings::{
-        CreateWindowExW, DestroyWindow, FindWindowW, GetWindowRect, SetForegroundWindow,
-        WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+        FindWindowW, GetWindowRect, SetForegroundWindow, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
     use docent_desktop_lib::capture::win32_bindings::{HWND, RECT};
     use std::ptr;
@@ -4005,7 +4498,7 @@ mod taskbar_chrome {
     unsafe fn create_target_window(title: &str) -> (HWND, i32, i32) {
         let wide_title: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
         let hwnd = crate::expect_hwnd(
-            CreateWindowExW(
+            create_window(
                 docent_desktop_lib::capture::win32_bindings::WS_EX_TOPMOST as u32,
                 w!("STATIC"),
                 windows_core::PCWSTR(wide_title.as_ptr()),
@@ -4033,11 +4526,13 @@ mod taskbar_chrome {
         (hwnd, cx, cy)
     }
 
-    /// Manual test 11: Click the taskbar to switch apps.
-    /// Computes taskbar position from the difference between screen size and work area.
+    /// Manual test 11: a click on the taskbar is captured. The click lands on
+    /// an empty part of the taskbar, so it switches to no other program; a
+    /// switch through a taskbar button is not exercised here.
     #[test]
     #[serial]
-    fn taskbar_click_produces_context_switch() {
+    fn taskbar_click_is_captured() {
+        let _desktop = DesktopGuard::new();
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
         capture.set_excluded_pid(None);
@@ -4045,7 +4540,7 @@ mod taskbar_chrome {
         thread::sleep(Duration::from_millis(200));
 
         // Create a window so there's something on the taskbar.
-        let (hwnd, _, _) = unsafe { create_target_window("Taskbar Test Window") };
+        let (hwnd, window_cx, window_cy) = unsafe { create_target_window("Taskbar Test Window") };
         thread::sleep(Duration::from_millis(300));
 
         // Find the taskbar window to get its exact position.
@@ -4059,8 +4554,11 @@ mod taskbar_chrome {
             GetWindowRect(taskbar_hwnd, &mut taskbar_rect).unwrap();
         }
 
-        // Click in the middle of the taskbar (should hit a taskbar button).
-        let taskbar_cx = (taskbar_rect.left + taskbar_rect.right) / 2;
+        // Click an empty part of the taskbar: a quarter of the way along,
+        // left of the buttons a centered taskbar holds. The middle held the
+        // Task View button on the CI runner, and Task View stayed open over
+        // the tests that followed (docent#1012).
+        let taskbar_cx = taskbar_rect.left + (taskbar_rect.right - taskbar_rect.left) / 4;
         let taskbar_cy = (taskbar_rect.top + taskbar_rect.bottom) / 2;
 
         let mut enigo = Enigo::new(&Settings::default()).unwrap();
@@ -4071,17 +4569,35 @@ mod taskbar_chrome {
         enigo.button(enigo::Button::Left, Direction::Click).unwrap();
         thread::sleep(Duration::from_millis(800));
 
+        // The person goes back to their window. A clicked taskbar keeps the
+        // front against a request from another program, so the test leaves
+        // it the way a person does, with a click, and only then hands the
+        // front back to the desktop.
+        enigo
+            .move_mouse(window_cx, window_cy, Coordinate::Abs)
+            .unwrap();
+        thread::sleep(Duration::from_millis(50));
+        enigo.button(enigo::Button::Left, Direction::Click).unwrap();
+        thread::sleep(Duration::from_millis(300));
+        put_the_desktop_in_front();
+
         unsafe {
-            let _ = DestroyWindow(hwnd);
+            let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
+        // Where the taskbar is laid out differently and the click lands on
+        // a button, what that button opened is closed before the next test.
+        _desktop.close_what_the_system_opened(&mut enigo);
         let events: Vec<_> = rx.try_iter().collect();
 
-        // Should have at least a click event on the taskbar.
+        // Two clicks were made while the capture ran: the one on the
+        // taskbar and the one back in the window. Both are written, so the
+        // click back cannot stand in for a taskbar click that was lost.
         let click_events = clicks(&events);
         assert!(
-            !click_events.is_empty(),
-            "Expected click on taskbar, got 0 clicks (total events: {})",
+            click_events.len() >= 2,
+            "Expected the taskbar click and the click back in the window, got {} click(s) (total events: {})",
+            click_events.len(),
             events.len()
         );
     }
@@ -4090,6 +4606,7 @@ mod taskbar_chrome {
     #[test]
     #[serial]
     fn win_key_opens_start_and_typing_captured() {
+        let _desktop = DesktopGuard::new();
         // Drives the real Start menu (no test window of our own). On a headless
         // runner the Start menu / its search box may not take focus, so capture
         // counts are environment-dependent — assert the environment-independent
@@ -4121,11 +4638,17 @@ mod taskbar_chrome {
             .unwrap();
         thread::sleep(Duration::from_millis(500));
 
-        // Close Start menu with Escape.
+        // A first Escape, inside the capture.
         enigo.key(enigo::Key::Escape, Direction::Click).unwrap();
         thread::sleep(Duration::from_millis(300));
 
         let events = stop_capture_bounded(capture, &rx);
+
+        // The Start menu is closed before the next test runs: left open, it
+        // may lie over the windows of the tests that follow (docent#1012). One
+        // Escape may only empty the search field.
+        _desktop.close_what_the_system_opened(&mut enigo);
+
         assert_captured_keys_well_formed(&events);
         assert_captured_element_locators_well_formed(&events);
     }
@@ -4134,6 +4657,7 @@ mod taskbar_chrome {
     #[test]
     #[serial]
     fn system_tray_click_is_captured() {
+        let _desktop = DesktopGuard::new();
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
         capture.set_excluded_pid(None);
@@ -4167,6 +4691,7 @@ mod taskbar_chrome {
         thread::sleep(Duration::from_millis(300));
 
         capture.stop().unwrap();
+        _desktop.close_what_the_system_opened(&mut enigo);
         let events: Vec<_> = rx.try_iter().collect();
 
         // Should have at least a click event.
@@ -4465,6 +4990,7 @@ mod alt_graph {
     #[test]
     #[serial]
     fn regression_825_altgr_is_alt_graph_and_a_held_ctrl_or_alt_is_its_own() {
+        let _desktop = DesktopGuard::new();
         assert_each_press(
             DANISH.0,
             DANISH.1,
@@ -4506,6 +5032,7 @@ mod alt_graph {
     #[test]
     #[serial]
     fn regression_825_a_ctrl_held_across_altgr_is_ctrl_before_and_after() {
+        let _desktop = DesktopGuard::new();
         assert_each_press(
             DANISH.0,
             DANISH.1,
@@ -4524,6 +5051,7 @@ mod alt_graph {
     #[test]
     #[serial]
     fn regression_825_a_ctrl_pressed_and_released_within_altgr_is_ctrl_while_held() {
+        let _desktop = DesktopGuard::new();
         assert_each_press(
             DANISH.0,
             DANISH.1,
@@ -4541,6 +5069,7 @@ mod alt_graph {
     #[test]
     #[serial]
     fn regression_825_a_click_with_altgr_held_states_alt_graph() {
+        let _desktop = DesktopGuard::new();
         assert_each_press(
             DANISH.0,
             DANISH.1,
@@ -4567,6 +5096,7 @@ mod alt_graph {
     #[test]
     #[serial]
     fn regression_825_the_right_alt_on_a_layout_with_no_altgr_is_alt() {
+        let _desktop = DesktopGuard::new();
         assert_each_press(
             US.0,
             US.1,
@@ -4595,6 +5125,7 @@ mod alt_graph {
     #[test]
     #[serial]
     fn regression_825_altgr_released_with_a_ctrl_still_held_is_the_keyboard_s_state() {
+        let _desktop = DesktopGuard::new();
         let mut reads = Vec::new();
         let events =
             capture_with_layout(DANISH.0, DANISH.1, "AltGr Up Ctrl Held", |enigo, window| {
@@ -4803,6 +5334,7 @@ mod generic_modifier_codes {
     #[test]
     #[serial]
     fn a_generic_shift_ctrl_or_alt_code_is_no_key_and_the_letter_states_it() {
+        let _desktop = DesktopGuard::new();
         let cases: [(&str, u16, [u32; 3], serde_json::Value); 3] = [
             ("Shift", 0x10, [0x10, 0xA0, 0xA1], only(false, true, false)),
             ("Ctrl", 0x11, [0x11, 0xA2, 0xA3], only(true, false, false)),

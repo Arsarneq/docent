@@ -40,6 +40,15 @@
     {
       "match_count": 1,
       "match_index": 0,
+      "name": "Docent logo",
+      "name_from": "alt",
+      "role": "img",
+      "role_source": "implicit",
+      "strategy": "role_name"
+    },
+    {
+      "match_count": 1,
+      "match_index": 0,
       "strategy": "alt_text",
       "value": "Docent logo"
     },
@@ -55,18 +64,27 @@
     "tag": "HTML",
     "attrs": {},
     "text": "Save  Plain",
+    "texts": ["", "\n  ", ""],
+    "display": "block",
+    "visibility": "visible",
     "children": [
       {
         "node_id": "n1",
         "tag": "HEAD",
         "attrs": {},
         "text": "corpus: ext-click-basic",
+        "texts": ["\n    ", "\n    ", "\n  "],
+        "display": "none",
+        "visibility": "visible",
         "children": [
           {
             "node_id": "n2",
             "tag": "META",
             "attrs": {},
             "text": null,
+            "texts": [""],
+            "display": "none",
+            "visibility": "visible",
             "children": []
           },
           {
@@ -74,6 +92,9 @@
             "tag": "TITLE",
             "attrs": {},
             "text": "corpus: ext-click-basic",
+            "texts": ["corpus: ext-click-basic"],
+            "display": "none",
+            "visibility": "visible",
             "children": []
           }
         ]
@@ -83,6 +104,9 @@
         "tag": "BODY",
         "attrs": {},
         "text": "Save  Plain",
+        "texts": ["\n    ", "\n    ", "\n    \n    \n    ", "\n  \n\n"],
+        "display": "block",
+        "visibility": "visible",
         "children": [
           {
             "node_id": "n5",
@@ -93,6 +117,9 @@
               "title": "Save the form"
             },
             "text": "Save",
+            "texts": ["Save"],
+            "display": "inline-block",
+            "visibility": "visible",
             "children": []
           },
           {
@@ -104,6 +131,9 @@
               "id": "logo"
             },
             "text": null,
+            "texts": [""],
+            "display": "inline",
+            "visibility": "visible",
             "children": []
           },
           {
@@ -111,6 +141,9 @@
             "tag": "BUTTON",
             "attrs": {},
             "text": "Plain",
+            "texts": ["Plain"],
+            "display": "inline-block",
+            "visibility": "visible",
             "children": []
           }
         ]
@@ -120,6 +153,6 @@
   "ground_truth": {
     "node_id": "n6"
   },
-  "matched_node_ids": [["n6"], ["n6"], ["n6"], ["n6"], ["n6"]],
+  "matched_node_ids": [["n6"], ["n6"], ["n6"], ["n6"], ["n6"], ["n6"]],
   "expected_outcome": "resolved"
 }

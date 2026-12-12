@@ -162,4 +162,21 @@ describe('SERVICE WORKER: the write path of the pending buffer', () => {
     assert.deepEqual(after, { ok: true });
     assert.deepEqual(names(storage.pendingActions), ['next']);
   });
+
+  it('the one-way capture-path messages get no response', async () => {
+    for (const message of [
+      { type: 'FRAME_READY' },
+      { type: 'POINTER_PRESSED' },
+      { type: 'HELD_KEY', event: 'down', code: 'Escape', key: 'Escape' },
+      { type: 'HELD_KEY', event: 'up', code: 'Escape', key: 'Escape' },
+    ]) {
+      let responses = 0;
+      const keepsPortOpen = listeners.message(message, from(TOP), () => {
+        responses += 1;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      assert.ok(!keepsPortOpen, `${message.type} leaves the port closed`);
+      assert.equal(responses, 0, `${message.type} is not answered`);
+    }
+  });
 });

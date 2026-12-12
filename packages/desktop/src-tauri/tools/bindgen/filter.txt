@@ -37,6 +37,9 @@ Windows.Win32.FindNextFileW
 Windows.Win32.FindWindowW
 Windows.Win32.GA_ROOT
 Windows.Win32.GA_ROOTOWNER
+Windows.Win32.GUI_INMENUMODE
+Windows.Win32.GUI_POPUPMENUMODE
+Windows.Win32.GUI_SYSTEMMENUMODE
 Windows.Win32.GWL_STYLE
 Windows.Win32.GW_OWNER
 Windows.Win32.GetAncestor
@@ -50,6 +53,7 @@ Windows.Win32.GetGUIThreadInfo
 Windows.Win32.GetKeyState
 Windows.Win32.GetKeyboardLayout
 Windows.Win32.GetKeyboardLayoutList
+Windows.Win32.GetLastInputInfo
 Windows.Win32.GetMessageW
 Windows.Win32.GetModuleFileNameExW
 Windows.Win32.GetOpenFileNameW
@@ -57,6 +61,7 @@ Windows.Win32.GetParent
 Windows.Win32.GetSaveFileNameW
 Windows.Win32.GetSystemDirectoryW
 Windows.Win32.GetSystemMetrics
+Windows.Win32.GetTickCount
 Windows.Win32.GetUserPreferredUILanguages
 Windows.Win32.GetWindow
 Windows.Win32.GetWindowLongW
@@ -70,6 +75,7 @@ Windows.Win32.HKL
 Windows.Win32.HMENU
 Windows.Win32.HWINEVENTHOOK
 Windows.Win32.HWND
+Windows.Win32.IAgileObject
 Windows.Win32.INPUT
 Windows.Win32.INPUT_KEYBOARD
 Windows.Win32.INVALID_HANDLE_VALUE
@@ -78,9 +84,11 @@ Windows.Win32.IRawElementProviderFragmentRoot
 Windows.Win32.IRawElementProviderHwndOverride
 Windows.Win32.IRawElementProviderSimple
 Windows.Win32.IUIAutomation
+Windows.Win32.IUIAutomationCacheRequest
 Windows.Win32.IUIAutomationCondition
 Windows.Win32.IUIAutomationElement
 Windows.Win32.IUIAutomationElementArray
+Windows.Win32.IUIAutomationPropertyChangedEventHandler
 Windows.Win32.IUIAutomationSelectionPattern
 Windows.Win32.IUIAutomationTreeWalker
 Windows.Win32.ImmGetDefaultIMEWnd
@@ -92,6 +100,7 @@ Windows.Win32.KEYBDINPUT
 Windows.Win32.KEYEVENTF_KEYUP
 Windows.Win32.KEY_READ
 Windows.Win32.KLF_NOTELLSHELL
+Windows.Win32.LASTINPUTINFO
 Windows.Win32.LBS_NOTIFY
 Windows.Win32.LCIDToLocaleName
 Windows.Win32.LLKHF_EXTENDED
@@ -171,6 +180,7 @@ Windows.Win32.TH32CS_SNAPPROCESS
 Windows.Win32.ToUnicodeEx
 Windows.Win32.TranslateMessage
 Windows.Win32.TreeScope_Descendants
+Windows.Win32.TreeScope_Element
 Windows.Win32.TreeScope_Subtree
 Windows.Win32.UiaRect
 Windows.Win32.UnhookWinEvent

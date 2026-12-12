@@ -441,7 +441,7 @@ describe('an agreed unit after the user decided it', () => {
     assert.equal(state.sentVersions[PROJECT_ID], undefined, 'every unit of the project');
   });
 
-  it('a project-level accepted review drops the kept versions of its recordings', async () => {
+  it("an accepted review of the project's own name keeps the kept versions of its recordings", async () => {
     const { store, projects } = await agreed();
     const first = await cycle(recordingRenamed(projects, 'First edit'), store);
     const sentFirst = structuredClone(kept.get(PROJECT_ID));
@@ -464,13 +464,14 @@ describe('an agreed unit after the user decided it', () => {
     const state = store.getState();
     const accepted = acceptReview(state, offered.projects, PROJECT_ID);
     assert.equal(accepted.ok, true);
-    assert.equal(state.sentVersions[PROJECT_ID], undefined, 'every unit of the project');
+    assert.equal(state.sentVersions[PROJECT_ID]?.project, undefined, "the project's own dropped");
+    assert.ok(state.sentVersions[PROJECT_ID]?.[RECORDING_ID], "the recording's own still kept");
     await store.save(state);
 
     kept.set(PROJECT_ID, sentFirst);
     const after = await cycle(recordingRenamed(accepted.projects, 'Third edit'), store);
-    assert.ok(after.result.conflicts.includes(RECORDING_REF), 'another device moved it');
-    assert.equal(recordingOnServer(), 'First edit', 'the server keeps its version');
+    assert.ok(!after.result.conflicts.includes(RECORDING_REF), 'the server is at a version sent');
+    assert.equal(recordingOnServer(), 'Third edit', 'the edit is sent');
   });
 
   it("a recording-level decision keeps the project's own kept versions", async () => {

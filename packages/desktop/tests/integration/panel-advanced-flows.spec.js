@@ -489,11 +489,11 @@ test.describe('Desktop Panel — A sync that ends looks up again what the view s
     const messages = await syncServer.syncWhile(async () => {
       await openFromList(page, 'P');
       await page.locator('#recording-list [data-action="open-workflow"]').first().click();
-      await expect(page.locator('#sync-workflow-overlay')).toBeVisible();
+      await expect(page.locator('#view-sync-workflow')).toBeVisible();
     });
 
     await expect(page.locator('#view-projects')).toBeVisible();
-    await expect(page.locator('#sync-workflow-overlay')).toBeHidden();
+    await expect(page.locator('#view-sync-workflow')).toBeHidden();
     // One notice of its own, naming what is gone, beside the summary.
     expect(messages.filter((m) => /removed by the sync|nothing to resolve/.test(m))).toEqual([
       'Project "P" was removed by the sync.',
@@ -539,11 +539,95 @@ test.describe('Desktop Panel — A sync that ends looks up again what the view s
     await syncServer.syncWhile(async () => {
       await openFromList(page, 'P');
       await page.locator('#recording-list [data-action="open-workflow"]').first().click();
-      await expect(page.locator('#sync-workflow-overlay')).toContainText('Renamed once');
+      await expect(page.locator('#view-sync-workflow')).toContainText('Renamed once');
     });
 
-    await expect(page.locator('#sync-workflow-overlay')).toBeVisible();
-    await expect(page.locator('#sync-workflow-overlay')).toContainText('Renamed twice');
+    await expect(page.locator('#view-sync-workflow')).toBeVisible();
+    await expect(page.locator('#view-sync-workflow')).toContainText('Renamed twice');
+  });
+
+  // Settings is reached from the resolution view; a sync that ends while
+  // Settings covers the item is shown when the person goes back to it.
+  test('regression_noissue_a_resolution_item_covered_by_settings_shows_the_sync_that_ended', async ({
+    page,
+  }) => {
+    const syncServer = await syncedProject(page, []);
+    const rename = (stored, name) => {
+      for (const p of stored.values()) p.recordings[0].name = name;
+    };
+    await syncServer.edit(rename, 'Renamed once');
+    await syncServer.sync();
+    await syncServer.edit(rename, 'Renamed twice');
+    await syncServer.syncWhile(async () => {
+      await openFromList(page, 'P');
+      await page.locator('#recording-list [data-action="open-workflow"]').first().click();
+      await expect(page.locator('#view-sync-workflow')).toContainText('Renamed once');
+      await page.click('#btn-settings');
+      await page.waitForSelector('#view-settings:not(.hidden)', { timeout: 5000 });
+    });
+
+    await page.click('#btn-settings-back');
+    await expect(page.locator('#view-sync-workflow')).toBeVisible();
+    await expect(page.locator('#view-sync-workflow')).toContainText('Renamed twice');
+  });
+
+  test('regression_noissue_a_resolution_item_settled_while_settings_covers_it_is_left_with_a_notice', async ({
+    page,
+  }) => {
+    const syncServer = await syncedProject(page, []);
+    const rename = (stored, name) => {
+      for (const p of stored.values()) p.recordings[0].name = name;
+    };
+    await syncServer.edit(rename, 'Renamed once');
+    await syncServer.sync();
+    // The other client takes its rename back, so nothing is left to review.
+    await syncServer.edit(rename, 'R');
+    await syncServer.syncWhile(async () => {
+      await openFromList(page, 'P');
+      await page.locator('#recording-list [data-action="open-workflow"]').first().click();
+      await expect(page.locator('#view-sync-workflow')).toContainText('Renamed once');
+      await page.click('#btn-settings');
+      await page.waitForSelector('#view-settings:not(.hidden)', { timeout: 5000 });
+    });
+
+    const notices = [];
+    page.on('dialog', (dialog) => {
+      notices.push(dialog.message());
+      dialog.accept();
+    });
+    await page.click('#btn-settings-back');
+    await expect(page.locator('#view-project')).toBeVisible();
+    await expect.poll(() => notices).toEqual(['The sync left nothing to resolve for "R".']);
+    await expect(page.locator('#recording-list [data-action="open-workflow"]')).toHaveCount(0);
+  });
+
+  // The desktop hosts a resolution item in the shared resolution view, as the
+  // extension does (sync-resolution-ui.md): Back leaves it unresolved for the
+  // view it was opened from, and a decision returns there too.
+  test('regression_noissue_a_resolution_item_opens_in_the_shared_view_and_back_returns_to_the_project', async ({
+    page,
+  }) => {
+    const syncServer = await syncedProject(page, []);
+    await syncServer.edit((stored) => {
+      for (const p of stored.values()) p.recordings[0].name = 'Renamed';
+    });
+    await syncServer.sync();
+    await openFromList(page, 'P');
+
+    const badge = page.locator('#recording-list [data-action="open-workflow"]').first();
+    await badge.click();
+    await expect(page.locator('#view-sync-workflow')).toBeVisible();
+    await expect(page.locator('#view-sync-workflow')).toContainText('Renamed');
+    await expect(page.locator('[role="dialog"]')).toHaveCount(0);
+
+    await page.click('#btn-sync-workflow-back');
+    await expect(page.locator('#view-project')).toBeVisible();
+    await expect(badge).toBeVisible();
+
+    await badge.click();
+    await page.locator('#view-sync-workflow button', { hasText: 'Accept' }).click();
+    await expect(page.locator('#view-project')).toBeVisible();
+    await expect(page.locator('#recording-list [data-action="open-workflow"]')).toHaveCount(0);
   });
 
   // Another client appended a step to R: a fast-forward the merge adopts.
@@ -797,8 +881,8 @@ test.describe('Desktop Panel — Work done while a sync runs is kept', () => {
         .click();
       await page.waitForSelector('#view-project:not(.hidden)', { timeout: 5000 });
       await page.locator('#recording-list [data-action="open-workflow"]').first().click();
-      await expect(page.locator('#sync-workflow-overlay')).toBeVisible();
-      await page.locator('#sync-workflow-overlay button', { hasText: 'Accept' }).click();
+      await expect(page.locator('#view-sync-workflow')).toBeVisible();
+      await page.locator('#view-sync-workflow button', { hasText: 'Accept' }).click();
       await expect.poll(() => savedNarrations(page, 'P', 'R')).toEqual(['a1', 'from the server']);
     }, 'push');
 
@@ -1051,10 +1135,10 @@ test.describe('Desktop Panel — A project the server deleted, held by its open 
       .locator('#project-list li')
       .filter({ has: page.getByText('P', { exact: true }) });
     await row.locator('[data-action="open-workflow"]').click();
-    await expect(page.locator('#sync-workflow-overlay')).toBeVisible();
-    await page.locator('#sync-workflow-overlay button', { hasText: 'Accept' }).click();
+    await expect(page.locator('#view-sync-workflow')).toBeVisible();
+    await page.locator('#view-sync-workflow button', { hasText: 'Accept' }).click();
 
-    await expect(page.locator('#sync-workflow-overlay')).toBeHidden();
+    await expect(page.locator('#view-sync-workflow')).toBeHidden();
     await expect(row).toHaveCount(0);
     expect(await projectNames(page)).toEqual(['Q']);
     const after = await syncServer.sync();
@@ -1532,5 +1616,30 @@ test.describe('Desktop Panel — Cancel New Project/Recording', () => {
     await page.waitForSelector('#view-new-recording:not(.hidden)', { timeout: 5000 });
     await page.click('#btn-new-recording-cancel');
     await page.waitForSelector('#view-project:not(.hidden)', { timeout: 5000 });
+  });
+});
+
+// Regression: #977 — a review of a project's name and metadata, for a project
+// held here, says that accepting it leaves the recordings as they are.
+test.describe('Desktop Panel — A review of a project held here', () => {
+  test('regression_977_the_review_of_a_project_rename_says_the_recordings_are_not_changed', async ({
+    page,
+  }) => {
+    const syncServer = await syncedProject(page, []);
+    await syncServer.edit((stored) => {
+      for (const payload of stored.values()) payload.project.name = 'P renamed';
+    });
+    await syncServer.sync();
+
+    await page
+      .locator('#project-list li', { hasText: 'P' })
+      .locator('[data-action="open-workflow"]')
+      .click();
+
+    const overlay = page.locator('#view-sync-workflow');
+    await expect(overlay).toContainText('P renamed');
+    await expect(overlay).toContainText(
+      "Accepting changes the project's name and metadata. Your recordings are not changed; each keeps its own badge.",
+    );
   });
 });

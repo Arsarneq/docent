@@ -58,6 +58,15 @@
                   {
                     "match_count": 1,
                     "match_index": 0,
+                    "name": "Save",
+                    "name_from": "content",
+                    "role": "button",
+                    "role_source": "implicit",
+                    "strategy": "role_name"
+                  },
+                  {
+                    "match_count": 1,
+                    "match_index": 0,
                     "strategy": "text",
                     "value": "Save"
                   },
@@ -126,6 +135,15 @@
                   {
                     "match_count": 1,
                     "match_index": 0,
+                    "name": "Docent logo",
+                    "name_from": "alt",
+                    "role": "img",
+                    "role_source": "implicit",
+                    "strategy": "role_name"
+                  },
+                  {
+                    "match_count": 1,
+                    "match_index": 0,
                     "strategy": "alt_text",
                     "value": "Docent logo"
                   },
@@ -171,6 +189,15 @@
                     "match_index": 1,
                     "strategy": "tag_name",
                     "value": "button"
+                  },
+                  {
+                    "match_count": 1,
+                    "match_index": 0,
+                    "name": "Plain",
+                    "name_from": "content",
+                    "role": "button",
+                    "role_source": "implicit",
+                    "strategy": "role_name"
                   },
                   {
                     "match_count": 1,

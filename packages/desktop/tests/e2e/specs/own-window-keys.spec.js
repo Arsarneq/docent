@@ -12,8 +12,7 @@
  * driven over the DevTools protocol, so its clicks are not input.
  */
 
-import { copyFileSync, existsSync, mkdtempSync, readFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { copyFileSync, existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import {
   test,
@@ -59,7 +58,7 @@ test("a key pressed in Docent's own window is recorded when the window is", asyn
   await expect(panel.locator('#btn-commit-step')).toBeDisabled();
   await panel.click('#bc-project');
   await expect(panel.locator('#view-project')).toBeVisible();
-  const file = join(mkdtempSync(join(tmpdir(), 'docent-e2e-')), 'own-window.docent.json');
+  const file = join(app.scratch, 'own-window.docent.json');
   const doc = await exportProject(app, file);
   copyFileSync(file, testInfo.outputPath('export.docent.json'));
 

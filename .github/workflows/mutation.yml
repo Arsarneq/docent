@@ -63,7 +63,11 @@ jobs:
           retention-days: 30
 
   stryker-extension:
-    timeout-minutes: 60
+    # Measured 2026-12-12: 57 minutes for 2,264 mutants (1,482 on 2026-12-07,
+    # 42 minutes), and once cut off at 60. Each mutant runs the whole kill set,
+    # whose own length is set by tests that wait out the service worker's real
+    # bounds, so the run grows with every mutant.
+    timeout-minutes: 75
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

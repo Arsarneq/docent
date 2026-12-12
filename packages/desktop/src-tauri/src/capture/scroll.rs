@@ -154,6 +154,16 @@ impl ScrollAccumulator {
         Self { buffer: Vec::new() }
     }
 
+    /// The input time of the last scroll event waiting in the accumulator.
+    pub fn last_timestamp(&self) -> Option<u64> {
+        self.buffer.last().map(|e| e.timestamp)
+    }
+
+    /// Whether no scroll event waits in the accumulator.
+    pub fn is_empty(&self) -> bool {
+        self.buffer.is_empty()
+    }
+
     /// Push a new scroll event into the accumulator.
     pub fn push(&mut self, event: RawScrollEvent) {
         self.buffer.push(event);

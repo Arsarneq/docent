@@ -2,7 +2,7 @@
 /**
  * check-licenses-npm.js — the npm half of Docent's dependency license gate.
  *
- * GPL-3.0-or-later project → DEFAULT-DENY: every third-party npm dependency whose
+ * GPL-3.0-only project → DEFAULT-DENY: every third-party npm dependency whose
  * license is not on the global ALLOW list (or covered by a scoped, documented
  * EXCEPTION) FAILS the build, so a future dep with a novel incompatible license is
  * caught automatically. This is the conceptual mirror of the Rust half
@@ -15,7 +15,7 @@
  *
  * This is NOT an npm-workspaces repo, so each install root is scanned separately.
  * First-party packages are `"private": true` and excluded (excludePrivatePackages);
- * we rely on each first-party package.json declaring "license": "GPL-3.0-or-later".
+ * we rely on each first-party package.json declaring "license": "GPL-3.0-only".
  *
  * Usage: node scripts/check-licenses-npm.js
  */

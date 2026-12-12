@@ -4,18 +4,15 @@
  */
 
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
-let built = null;
 
-/** Builds the program once per run and returns its path. */
-function build() {
-  if (built && existsSync(built)) return built;
-  const out = join(mkdtempSync(join(tmpdir(), 'docent-e2e-value-window-')), 'value-window.exe');
+/** Builds the program into the folder `dir` and returns its path. */
+function build(dir) {
+  const out = join(dir, 'value-window.exe');
   const r = spawnSync(
     'powershell',
     [
@@ -31,17 +28,17 @@ function build() {
   );
   if (r.status !== 0 || !existsSync(out))
     throw new Error(`value-window.ps1: rc ${r.status}: ${r.stdout}${r.stderr}`);
-  built = out;
   return out;
 }
 
 /**
- * Starts the value window with the box's value set `delayMs` after F6, and
- * returns its process. The `valueWindow` fixture (helpers/desktop.js) calls
- * it and ends the process.
+ * Builds the value window into the folder `dir`, starts it with the box's
+ * value set `delayMs` after F6, and returns its process. The `valueWindow`
+ * fixture (helpers/desktop.js) calls it with the test's `scratch` folder and
+ * ends the process.
  */
-export function startValueWindow(delayMs) {
-  return spawn(build(), [String(delayMs)], { stdio: 'ignore' });
+export function startValueWindow(dir, delayMs) {
+  return spawn(build(dir), [String(delayMs)], { stdio: 'ignore' });
 }
 
 /** The program's process name, without `.exe`, as front.ps1 takes it; a driver guard adds `.exe`. */

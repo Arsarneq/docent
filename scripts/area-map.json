@@ -36,7 +36,7 @@
     "extension/sidepanel": {
       "code": [
         "packages/extension/sidepanel/**",
-        "packages/extension/tests/unit/{auto-sync-host,dispatch,adapter-chrome,panel,secret-crypto}.test.js",
+        "packages/extension/tests/unit/{auto-sync-host,dispatch,adapter-chrome,secret-crypto}.test.js",
         "packages/extension/tests/e2e/specs/{sync-samples,panel-core-flows}.spec.js"
       ],
       "docs": [
@@ -96,7 +96,7 @@
         "packages/desktop/src-tauri/{capabilities,icons,.cargo,tools}/**",
         "packages/desktop/src-tauri/tests/commands_test.rs",
         "packages/desktop/tests/unit/{persistence,persistence-unit,auto-sync-host,export}.test.js",
-        "packages/desktop/tests/integration/panel-dispatch-sync.spec.js"
+        "packages/desktop/tests/integration/{panel-dispatch-sync,panel-send-eligibility}.spec.js"
       ],
       "docs": [
         "docs/architecture/application/desktop/windows/application-shell.md",
@@ -132,7 +132,7 @@
     "sync": {
       "code": [
         "packages/shared/{sync-*,dispatch-*,conflict-*,connection-test}.js",
-        "packages/shared/lib/http-transport.js",
+        "packages/shared/lib/{http-transport,send-gate}.js",
         "packages/shared/tests/**",
         "reference-implementations/sync-server/**"
       ],
@@ -276,6 +276,14 @@
     {
       "path": "LICENSE",
       "reason": "License text — not project documentation and owned by no area."
+    },
+    {
+      "path": "LICENSES/**",
+      "reason": "License texts named in REUSE.toml — not project documentation and owned by no area."
+    },
+    {
+      "path": "REUSE.toml",
+      "reason": "Which license applies to which file — licensing data, owned by no area; the reuse CI job holds it."
     },
     {
       "path": ".github/CLA.md",
@@ -469,6 +477,22 @@
       "governed-by": ["area:panel-ui", "docs/technical/session-format.md", "docs/test/unit.md"]
     },
     {
+      "path": "packages/extension/sidepanel/index.shell.html",
+      "reason": "The extension shell page — the accessibility requirements document states the ARIA facts of this shell's own markup, so an edit here owes that document a line beside the sidepanel area's doctrine.",
+      "governed-by": [
+        "area:extension/sidepanel",
+        "docs/requirements/non-functional/accessibility.md"
+      ]
+    },
+    {
+      "path": "packages/desktop/src/index.shell.html",
+      "reason": "The desktop shell page — the accessibility requirements document states the ARIA facts of this shell's own markup, so an edit here owes that document a line beside the shell area's doctrine.",
+      "governed-by": [
+        "area:desktop-windows/shell",
+        "docs/requirements/non-functional/accessibility.md"
+      ]
+    },
+    {
       "path": "packages/shared/{conflict-resolution,sync-digest,sync-client}.js",
       "reason": "Sync chokepoints implementing the format's step-history and field-shape rules — its committed format pointer would, after the schema-contract split, drag that area's locator and taxonomy docs onto a module that emits no locators; this declaration states its true governors: its areas' docs plus the format doc the pointer names.",
       "governed-by": ["area:sync", "docs/technical/session-format.md"]
@@ -511,8 +535,8 @@
       ]
     },
     {
-      "path": "packages/extension/sidepanel/send-gate.js",
-      "reason": "The panel's send gate as a pure module — whether Send is enabled, which recordings the dispatch flow offers, and the confirmation values — imported by the panel and its unit suite. The dispatch protocol defines send eligibility (DI-13); the session format defines the active-steps resolution it runs through the shared resolver (SF-8); the shared-core document decides where behaviour-defining logic lives (SC-1), so a change landing such logic here primes that question.",
+      "path": "packages/shared/lib/send-gate.js",
+      "reason": "Both panels' send gate as one pure module — whether Send is enabled, which recordings the dispatch flow offers, and the confirmation values — imported by the extension's side panel, the desktop panel and the unit suite. The dispatch protocol defines send eligibility (DI-13); the session format defines the active-steps resolution it runs through the shared resolver (SF-8); the shared-core document decides where behaviour-defining logic lives (SC-1), so a change landing such logic here primes that question.",
       "governed-by": [
         "docs/api/dispatch.md",
         "docs/technical/session-format.md",
@@ -796,7 +820,7 @@
       "governed-by": ["docs/architecture/system/shared-core.md"]
     },
     {
-      "path": "packages/shared/tests/unit/{agreed-unit-edit-push,connection-test,declined-review-push,dispatch-cooldown,dispatch-core,dispatch-payload,failed-pull-not-a-deletion,held-recording-absent-here-push,http-transport,local-recording-deletion-push,locked-project-deletion,new-project-edit-push,new-recording-edit-push,placement-contract,project-deletion-decision,reconcile-step-live-work,resolve-conflict-fixtures,revision-r1-scenarios,server-recording-deletion-push,sync-baseline,sync-capture-toggle,sync-interruption,sync-large-payload,sync-scheduler,sync-settings-state-machine,sync-store}.test.js",
+      "path": "packages/shared/tests/unit/{agreed-unit-edit-push,connection-test,declined-review-push,dispatch-cooldown,dispatch-core,dispatch-payload,failed-pull-not-a-deletion,held-recording-absent-here-push,http-transport,local-recording-deletion-push,locked-project-deletion,new-project-edit-push,new-recording-edit-push,placement-contract,project-deletion-decision,project-review-decision,reconcile-step-live-work,resolve-conflict-fixtures,revision-r1-scenarios,server-recording-deletion-push,sync-baseline,sync-capture-toggle,sync-interruption,sync-large-payload,sync-scheduler,sync-settings-state-machine,sync-store}.test.js",
       "reason": "Sync-subject example and contract suites — they drive the sync client and its transport, scheduler, store, baseline, and resolution fixtures against a stubbed server; their contract is the sync area's doctrine as a unit — the protocol and dispatch specifications and the user-facing sync guides — and the unit-suite orientation lists them.",
       "governed-by": ["area:sync", "docs/test/unit.md"]
     },
@@ -895,7 +919,52 @@
     },
     {
       "path": "packages/shared/tests/support/git-env-preload.js",
-      "reason": "The runner-level preload a `node --test` line takes through `--import` — it drops git's environment before a test file loads, calling the child-environment home beside it. Which runner lines carry it, and its contract, are what the unit-suite document states about the runner and the locks that hold it.",
+      "reason": "The runner-level preload a `node --test` line takes through `--import` — it drops git's environment before a test file loads, calling the child-environment home beside it, and loads the test isolation guard beside it. Which runner lines carry it, and its contract, are what the unit-suite document states about the runner and the locks that hold it.",
+      "governed-by": ["docs/test/unit.md"]
+    },
+    {
+      "path": "packages/shared/tests/support/isolation-guard.js",
+      "reason": "The guard the runner-level preload loads beside the git-environment drop: it fails a test that leaves a global, a running timer, the environment or the working directory changed for the next test of its file. Its contract is what the unit-suite document states about the runner.",
+      "governed-by": ["docs/test/unit.md"]
+    },
+    {
+      "path": "packages/extension/tests/e2e/helpers/guarded-test.js",
+      "reason": "The test every spec of the extension's end-to-end suite starts from: the runner's own with the isolation guard. The suite doc states the guard's contract and the rule that specs import from here.",
+      "governed-by": ["docs/test/e2e.md"]
+    },
+    {
+      "path": "packages/extension/tests/e2e/isolation-fixtures/playwright.config.js",
+      "reason": "The configuration of the runs the isolation guard's spec starts, one fixture file each. The suite doc's row for that spec states what those runs show.",
+      "governed-by": ["docs/test/e2e.md"]
+    },
+    {
+      "path": "packages/desktop/tests/e2e/isolation-fixtures/playwright.config.js",
+      "reason": "The configuration of the runs the desktop end-to-end suite's isolation guard spec starts, one fixture file each. The suite doc's row for that spec states what those runs show.",
+      "governed-by": ["docs/test/e2e/desktop.md"]
+    },
+    {
+      "path": "packages/shared/tests/support/guarded-suite.js",
+      "reason": "Reads a Playwright suite's scripts for the ones that take test from the runner's own package; the unit tests that hold each suite to its guarded test call it. The extension's end-to-end suite doc states the rule it serves.",
+      "governed-by": ["docs/test/e2e.md"]
+    },
+    {
+      "path": "packages/shared/tests/support/guard-case-run.js",
+      "reason": "Runs one case of a suite's isolation-guard spec in a runner of its own; both end-to-end suites' guard specs call it. The extension's end-to-end suite doc states the guard's contract and how its cases run.",
+      "governed-by": ["docs/test/e2e.md"]
+    },
+    {
+      "path": "packages/shared/tests/unit/playwright-isolation.test.js",
+      "reason": "Holds which processes the Playwright isolation guard counts as a test's own. The extension's end-to-end suite doc states the guard's contract and the unit-suite doc lists this file.",
+      "governed-by": ["docs/test/e2e.md", "docs/test/unit.md"]
+    },
+    {
+      "path": "packages/shared/tests/support/playwright-isolation.js",
+      "reason": "The guard a Playwright suite's test carries: it fails a test that leaves a process running, a listening server open or an entry in its own temp folder. The extension's end-to-end suite doc states its contract and which specs carry it.",
+      "governed-by": ["docs/test/e2e.md"]
+    },
+    {
+      "path": "packages/shared/tests/unit/test-isolation-guard.test.js",
+      "reason": "Holds the test isolation guard: fixtures run under the runner preload fail for each kind of state left behind and pass when it is put back. Its contract is what the unit-suite document states about the runner.",
       "governed-by": ["docs/test/unit.md"]
     },
     {
@@ -915,6 +984,11 @@
         "docs/test/manual/windows.md",
         "docs/test/desktop-rust.md"
       ]
+    },
+    {
+      "path": "packages/desktop/src-tauri/tests/support/desktop_guard.rs",
+      "reason": "The desktop guard the test files that share one desktop hold: a test leaves the windows and the held keys as it found them, or fails, and the guard puts the pointer back. The Rust test guide states its contract and which files hold it.",
+      "governed-by": ["docs/test/desktop-rust.md"]
     },
     {
       "path": "packages/desktop/src-tauri/tests/capture_lifecycle_test.rs",
@@ -963,6 +1037,19 @@
       "path": "packages/desktop/src-tauri/tests/passive_observer_test.rs",
       "reason": "The guard that the desktop observes a program from outside: it reads the application's own source and fails on a call into another process, a hook that runs in one, or a call that sends input or changes a window. The cross-platform capture doctrine states the rule and its row names this binary (CP-20), and the suite orientation lists it.",
       "governed-by": ["docs/architecture/system/capture-principles.md", "docs/test/desktop-rust.md"]
+    },
+    {
+      "path": "packages/desktop/src-tauri/tests/real_window_tests_test.rs",
+      "reason": "The guard that a unit test opening a real window or dialog runs one at a time, and that an integration test sharing the desktop holds the desktop guard: it reads the crate's source and its test files and fails where such a test lacks the serial mark or the guard. It states no capture rule; the suite orientation lists the binary.",
+      "governed-by": ["docs/test/desktop-rust.md"]
+    },
+    {
+      "path": "packages/desktop/src-tauri/tests/focus_not_written_test.rs",
+      "reason": "The guard that the desktop writes no focus action: it reads the capture sources and fails where one outside the mapping of the format's type builds one. The Windows capture doctrine states the rule (DCP-13) and the suite orientation lists the binary.",
+      "governed-by": [
+        "docs/architecture/application/desktop/windows/capture-principles.md",
+        "docs/test/desktop-rust.md"
+      ]
     },
     {
       "path": "packages/desktop/src-tauri/tests/control_look_test.rs",
@@ -1019,6 +1106,11 @@
       "path": "packages/extension/tests/e2e/helpers/real-side-panel.js",
       "reason": "The opener of the extension's real side panel: it opens the side panel through a user gesture and lists the panel documents Chrome holds, which the end-to-end suite doc states; the extension runtime document's panel protocol states the reconcile step's wait for every open panel's report that the specs using it assert.",
       "governed-by": ["docs/test/e2e.md", "docs/architecture/application/extension/runtime.md"]
+    },
+    {
+      "path": "packages/extension/tests/e2e/helpers/scroll-settle.js",
+      "reason": "The scroll-settle wait: it presses a key that scrolls the page and waits for the scroll to end, so a spec can act while the recorder's scroll is still settling, which the end-to-end suite doc states and core CP-16 governs.",
+      "governed-by": ["docs/test/e2e.md", "docs/architecture/system/capture-principles.md"]
     },
     {
       "path": "packages/extension/tests/e2e/helpers/frame-ready.js",
@@ -1097,7 +1189,7 @@
     },
     {
       "path": "packages/extension/tests/e2e/specs/registry-departures.spec.js",
-      "reason": "The registry departure-route spec: the departure routes and the arrival-side lazy reseed pinned through the worker-state introspection handle, with suspension loss simulated and labeled. The extension capture doctrine owns the departure routes and its row names this spec (ECP-3); the extension runtime states the handle's surface, and its persisted-state judgment cites this spec's simulated-loss probes of the rebuildable-state class and the programmatic-tab correlation marker (ERT-1); the extension capture doctrine's exceptions judgment names this spec in its justification (ECP-12); the end-to-end suite document lists it and states the harness contract.",
+      "reason": "The registry departure-route spec: the departure routes and the arrival-side lazy reseed pinned through the worker-state introspection handle, with the registry's suspension loss simulated and labeled and the page-opened tab set held across a real worker stop. The extension capture doctrine owns the departure routes and its row names this spec (ECP-3); the extension runtime states the handle's surface, and its persisted-state judgment cites this spec's simulated-loss probe of the rebuildable-state class and its worker-stop case for the page-opened tab set (ERT-1); the extension capture doctrine's exceptions judgment names this spec in its justification (ECP-12); the end-to-end suite document lists it and states the harness contract.",
       "governed-by": [
         "docs/architecture/application/extension/capture-principles.md",
         "docs/architecture/application/extension/runtime.md",
@@ -1157,9 +1249,19 @@
       ]
     },
     {
-      "path": "packages/extension/tests/unit/{dispatch,panel}.test.js",
-      "reason": "The dispatch payload and dispatch-UI suites: the wrapper's fields and their fidelity, the authorization header's presence and omission, endpoint-URL validation, and the panel's send gate — button state, recording selection, the confirmation summary, and the cancel path. The dispatch protocol defines all of it, and its rows name the payload suite as a guard (DI-2, DI-3, DI-4, DI-10); the unit-suite orientation lists them.",
+      "path": "packages/extension/tests/unit/dispatch.test.js",
+      "reason": "The dispatch payload suite: the wrapper's fields and their fidelity, the authorization header's presence and omission, and endpoint-URL validation. The dispatch protocol defines all of it, and its rows name the payload suite as a guard (DI-2, DI-3, DI-4, DI-10); the unit-suite orientation lists it.",
       "governed-by": ["docs/api/dispatch.md", "docs/test/unit.md"]
+    },
+    {
+      "path": "packages/shared/tests/unit/send-gate.test.js",
+      "reason": "Both panels' send gate, run against the shared module: button state, recording selection, the confirmation summary, and the cancel path. The dispatch protocol defines send eligibility and names this suite as its pin (DI-13); the unit-suite orientation lists it.",
+      "governed-by": ["docs/api/dispatch.md", "docs/test/unit.md"]
+    },
+    {
+      "path": "packages/shared/tests/unit/metadata-editor.test.js",
+      "reason": "Both panels' metadata editor, run against the shared module: the rows a stored map is drawn as and the map a save writes. The sync protocol holds an absent map and an empty one apart (SP-9), the extension guide states how the editor saves rows, and the unit-suite orientation lists the suite.",
+      "governed-by": ["docs/api/sync-protocol.md", "docs/user/extension.md", "docs/test/unit.md"]
     },
     {
       "path": "packages/extension/tests/unit/{frame-trust,service-worker-static-import}.test.js",
@@ -1209,6 +1311,15 @@
       "governed-by": [
         "docs/api/dispatch.md",
         "docs/api/sync-protocol.md",
+        "docs/test/integration/desktop.md"
+      ]
+    },
+    {
+      "path": "packages/desktop/tests/integration/panel-import-path.spec.js",
+      "reason": "The desktop panel's import path through the shared reader and builder: a file with a leading byte-order mark, a file that is not JSON, a file with no project, and a file with no recordings list or no project id while the validator is unavailable. The session format defines import acceptance and the byte-order mark, with a row naming this spec (SF-13); the user guide states the import texts; the integration-suite document owns the harness and lists it.",
+      "governed-by": [
+        "docs/technical/session-format.md",
+        "docs/user/extension.md",
         "docs/test/integration/desktop.md"
       ]
     },

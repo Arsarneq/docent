@@ -28,7 +28,7 @@
  * (recorder.js) execution in the page's isolated world.
  */
 
-import { test as base, chromium } from '@playwright/test';
+import { test as base, chromium, expect } from './guarded-test.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import http from 'http';
@@ -192,6 +192,29 @@ export const test = base.extend({
 });
 
 export { expect } from '@playwright/test';
+import { expect as expectFor } from '@playwright/test';
+
+/**
+ * A pinned known defect: green while `assertion` fails with a message holding
+ * `expectedFailure`, red when it passes (the defect is fixed: make it a plain
+ * assertion in the fix) or fails otherwise. Playwright's whole-test fail mark pins no
+ * assertion, so the suite does not use it.
+ *
+ * @param {string} issue — the open issue, e.g. `docent#238`
+ * @param {string} expectedFailure — text the assertion's failure message holds
+ * @param {() => unknown | Promise<unknown>} assertion
+ */
+export async function knownDefect(issue, expectedFailure, assertion) {
+  let err;
+  try {
+    await assertion();
+  } catch (e) {
+    err = e;
+  }
+  expectFor(err, `${issue} no longer reproduces: make this a plain assertion`).toBeDefined();
+  // eslint-disable-next-line no-control-regex
+  expectFor(err.message.replace(/\u001b\[[0-9;]*m/g, '')).toContain(expectedFailure);
+}
 
 /**
  * Set page content via navigation to the local server with the HTML as response.
@@ -215,6 +238,30 @@ export async function setTestContent(page, html) {
   // guaranteed live before the test acts. The SW is stashed by the serviceWorker
   // fixture since this free function has no fixture access.
   await waitForFrameReady(currentServiceWorker, url);
+}
+
+/**
+ * Open an extension page in the background, start a recording from it, and
+ * bring the test page back to the front. Returns a sender of worker messages
+ * that name the active recording.
+ */
+export async function startRecordingFromAPage(context, serviceWorker, testPage) {
+  const extensionId = new URL(serviceWorker.url()).host;
+  const extensionPage = await context.newPage();
+  await extensionPage.goto(`chrome-extension://${extensionId}/sidepanel/index.html`);
+  const send = (message) =>
+    extensionPage.evaluate(async (m) => {
+      const ids = await chrome.storage.local.get(['activeProjectId', 'activeRecordingId']);
+      return chrome.runtime.sendMessage({
+        project_id: ids.activeProjectId ?? null,
+        recording_id: ids.activeRecordingId ?? null,
+        ...m,
+      });
+    }, message);
+  expect((await send({ type: 'PROJECT_CREATE', name: 'P' })).ok).toBe(true);
+  expect((await send({ type: 'RECORDING_CREATE', name: 'R' })).ok).toBe(true);
+  await testPage.bringToFront();
+  return send;
 }
 
 /**

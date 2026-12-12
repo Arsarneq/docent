@@ -42,7 +42,7 @@ ignore = []
 
 [licenses]
 version = 2
-# GPL-3.0-or-later project → DEFAULT-DENY: any license not on this allowlist FAILS,
+# GPL-3.0-only project → DEFAULT-DENY: any license not on this allowlist FAILS,
 # so a future dependency with a novel incompatible license is caught automatically.
 # Authority for compatibility is the FSF license-compatibility list. Do NOT widen
 # this list to make one specific crate pass — add a scoped exception below instead.
@@ -65,7 +65,7 @@ allow = [
   "Unicode-3.0",
   "CC0-1.0",
   "Unlicense",
-  # GNU copyleft. GPL-3.0-or-later is our OWN first-party crate (docent-desktop);
+  # GNU copyleft. GPL-3.0-only is our OWN first-party crate (docent-desktop);
   # the LGPL entries are kept for lockstep intent with the npm allowlist.
   "GPL-3.0-only",
   "GPL-3.0-or-later",

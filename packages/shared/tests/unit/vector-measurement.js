@@ -7,7 +7,10 @@
  * strategy table) over the inert snapshot and return the node_ids it selects,
  * in document order. It is measurement only — the same match-counting Docent's
  * capture already performs (recorder-logic.js matchStats: querySelectorAll +
- * count), run over committed JSON instead of a live DOM. There is deliberately
+ * count), run over committed JSON instead of a live DOM. The `role_name` and
+ * `label` queries are the recorder's own role, name and label rules
+ * (recorder-logic.js roleOf / nameOf / labelsOf), run over the snapshot
+ * rebuilt as a tree those rules can read. There is deliberately
  * NO function here that takes a whole vector and returns an outcome, and none
  * that composes candidates into one.
  *
@@ -23,7 +26,15 @@
  * id/attribute forms compare against the exact strings capture emits.
  */
 
-import { normalizeText, cssEscape, cssString } from '../../../extension/content/recorder-logic.js';
+import {
+  normalizeText,
+  cssEscape,
+  cssString,
+  roleOf,
+  nameOf,
+  labelsOf,
+} from '../../../extension/content/recorder-logic.js';
+import { h, documentOf } from './vector-measurement-dom.js';
 
 /**
  * Pre-order list of snapshot nodes plus a node → parent map, so segment queries
@@ -93,9 +104,50 @@ function cssPredicate(selector, parentOf) {
   };
 }
 
+/**
+ * The snapshot rebuilt as a tree the recorder's role, name and label rules can
+ * read (vector-measurement-dom.js), with each snapshot node's element: the
+ * node's attributes, its text nodes and children in their order, and its
+ * computed display and visibility.
+ *
+ * @param {object} root — the tree_snapshot root node
+ * @returns {Map<object, object>} snapshot node → element
+ */
+function elementsOf(root) {
+  const elementOf = new Map();
+  const build = (node) => {
+    const kids = [];
+    node.children.forEach((child, i) => kids.push(node.texts[i], build(child)));
+    kids.push(node.texts[node.children.length]);
+    const el = h(
+      node.tag,
+      { ...node.attrs, $display: node.display, $visibility: node.visibility, $raw: true },
+      ...kids.filter((kid) => kid !== ''),
+    );
+    elementOf.set(node, el);
+    return el;
+  };
+  documentOf(build(root));
+  return elementOf;
+}
+
 /** The node predicate for one recorded locator candidate. */
-function predicateFor(locator, parentOf) {
+function predicateFor(locator, parentOf, root) {
   switch (locator.strategy) {
+    case 'role_name': {
+      const elementOf = elementsOf(root);
+      return (n) => {
+        const el = elementOf.get(n);
+        return roleOf(el)?.role === locator.role && nameOf(el, locator.role)?.name === locator.name;
+      };
+    }
+    case 'label': {
+      const elementOf = elementsOf(root);
+      return (n) =>
+        labelsOf(elementOf.get(n)).some(
+          (label) => label.mechanism === locator.mechanism && label.value === locator.value,
+        );
+    }
     case 'id':
       return (n) => n.attrs.id === locator.value;
     case 'test_id':
@@ -131,6 +183,6 @@ function predicateFor(locator, parentOf) {
  */
 export function measureStrategyMatches(snapshot, locator) {
   const { order, parentOf } = indexNodes(snapshot);
-  const pred = predicateFor(locator, parentOf);
+  const pred = predicateFor(locator, parentOf, snapshot);
   return order.filter(pred).map((n) => n.node_id);
 }

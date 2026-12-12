@@ -15,7 +15,7 @@
       "page": "form.html",
       "script": "script.js",
       "knownDiffIssues": [],
-      "notes": "type then blur by clicking a neutral button (never Tab — correlation race); name + placeholder coverage"
+      "notes": "type then blur by clicking a neutral button; name + placeholder coverage"
     },
     {
       "id": "ext-select",
@@ -46,8 +46,8 @@
       "platform": "extension",
       "page": "a.html",
       "script": "script.js",
-      "knownDiffIssues": ["#252"],
-      "notes": "user click on a target=_blank link: the click is the action; the new context's establishment entries (core CP-17), its context_open and the navigate to the link's destination, stand beside it. The context_open is a known diff (#252); context_switch/close have no trusted-input driver — loudly excluded in docs/verification/scripted-truth-corpus.md"
+      "knownDiffIssues": [],
+      "notes": "user click on a target=_blank link: the click is the action; the new context's establishment entries (core CP-17), its context_open and the navigate to the link's destination, stand beside it. context_switch/close have no trusted-input driver — loudly excluded in docs/verification/scripted-truth-corpus.md"
     },
     {
       "id": "ext-iframe",
