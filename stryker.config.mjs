@@ -7,9 +7,15 @@ export default {
     'packages/shared/sync-client.js',
   ],
   testRunner: 'command',
+  // Each mutant runs the whole kill set below, four runs at a time. The kill
+  // set's files run in one process, one at a time (`--test-isolation=none`,
+  // `--test-concurrency=1`): a process per file, each spreading over every
+  // core, made four parallel runs fight for the runner's four cores, and the
+  // 2026-12-07 run passed its job's bound. Measured on four cores, eight runs
+  // four at a time: 12.5 s with a process per file, 5.2 s in one process.
   commandRunner: {
     command: [
-      'node --test',
+      'node --test-concurrency=1 --test-isolation=none --test',
       'packages/shared/tests/unit/agreed-unit-edit-push.test.js',
       'packages/shared/tests/unit/connection-test.test.js',
       'packages/shared/tests/unit/contract.test.js',
