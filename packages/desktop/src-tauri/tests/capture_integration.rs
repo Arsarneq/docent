@@ -410,6 +410,60 @@ fn assert_took_foreground(hwnd: HWND) {
     }
 }
 
+/// The title of `hwnd`, as far as 255 characters.
+fn window_title(hwnd: HWND) -> String {
+    use docent_desktop_lib::capture::win32_bindings::GetWindowTextW;
+    let mut title = [0u16; 256];
+    let len = unsafe { GetWindowTextW(hwnd, windows_core::PWSTR(title.as_mut_ptr()), 256) };
+    String::from_utf16_lossy(&title[..len.max(0) as usize])
+}
+
+/// A window by its handle, class and title, and whether the system holds it
+/// hidden though it counts as shown ("cloaked", as a closed Start menu is),
+/// for a failure message that has to say which window was in the way.
+fn describe_window(hwnd: HWND) -> String {
+    use docent_desktop_lib::capture::win32_bindings::GetClassNameW;
+    windows_core::link!("dwmapi.dll" "system" fn DwmGetWindowAttribute(hwnd : HWND, attribute : u32, value : *mut core::ffi::c_void, size : u32) -> i32);
+    /// `DWMWA_CLOAKED`.
+    const CLOAKED: u32 = 14;
+    let mut class = [0u16; 256];
+    let mut cloaked = 0u32;
+    let (read, class_len) = unsafe {
+        (
+            DwmGetWindowAttribute(hwnd, CLOAKED, (&mut cloaked as *mut u32).cast(), 4),
+            GetClassNameW(hwnd, windows_core::PWSTR(class.as_mut_ptr()), 256),
+        )
+    };
+    let cloaked = match (read, cloaked) {
+        (r, _) if r < 0 => "unknown",
+        (_, 0) => "no",
+        _ => "yes",
+    };
+    format!(
+        "window {:#x}, class {:?}, title {:?}, cloaked {}",
+        hwnd.0 as usize,
+        String::from_utf16_lossy(&class[..class_len.max(0) as usize]),
+        window_title(hwnd),
+        cloaked,
+    )
+}
+
+/// The top-level window under `point`.
+fn top_level_at(point: (i32, i32)) -> HWND {
+    use docent_desktop_lib::capture::win32_bindings::{
+        GetAncestor, WindowFromPoint, GA_ROOT, POINT,
+    };
+    unsafe {
+        GetAncestor(
+            WindowFromPoint(POINT {
+                x: point.0,
+                y: point.1,
+            }),
+            GA_ROOT as u32,
+        )
+    }
+}
+
 /// Assert that the file holds two Tab presses and that each names an edit
 /// field of the window titled `title`. Which of its fields is left open: the
 /// program moves the focus right behind the key, and the key names what
@@ -937,15 +991,9 @@ mod user_actions {
     /// The left, top, width and height of the window under `point`'s
     /// top-level window, as the system holds it now.
     fn top_level_rect_at(point: (i32, i32)) -> (i64, docent_desktop_lib::capture::WindowRect) {
-        use docent_desktop_lib::capture::win32_bindings::{
-            GetAncestor, GetWindowRect, WindowFromPoint, GA_ROOT, POINT, RECT,
-        };
+        use docent_desktop_lib::capture::win32_bindings::{GetWindowRect, RECT};
         unsafe {
-            let hwnd = WindowFromPoint(POINT {
-                x: point.0,
-                y: point.1,
-            });
-            let root = GetAncestor(hwnd, GA_ROOT as u32);
+            let root = crate::top_level_at(point);
             let mut rect = RECT::default();
             GetWindowRect(root, &mut rect).unwrap();
             (
@@ -958,6 +1006,21 @@ mod user_actions {
                 },
             )
         }
+    }
+
+    /// Refuse to go on unless the top-level window under `point` is the
+    /// test's own window titled `title`. A press or a release at a point
+    /// another window covers goes to that window, and the test would then
+    /// fail on what the capture wrote for it (docent#1012). The message names
+    /// the window found there.
+    fn assert_on_top_at(point: (i32, i32), title: &str) {
+        let root = crate::top_level_at(point);
+        assert!(
+            crate::window_title(root) == title,
+            "SETUP FAILURE (environment, not capture): the window at {point:?} is not the \
+             test's {title:?} window; found there: {}",
+            crate::describe_window(root)
+        );
     }
 
     /// Drags with the left button from `from` to `to`, in steps.
@@ -992,6 +1055,8 @@ mod user_actions {
         let from_window = ResponsiveWindow::at("Drag From", (100, 200, 400, 300));
         let to_window = ResponsiveWindow::at("Drag To", (600, 200, 400, 300));
         thread::sleep(Duration::from_millis(200));
+        assert_on_top_at(from_window.center(), "Drag From");
+        assert_on_top_at(to_window.center(), "Drag To");
         let (from_root, from_rect) = top_level_rect_at(from_window.center());
         let (to_root, to_rect) = top_level_rect_at(to_window.center());
         assert_ne!(from_root, to_root, "two windows side by side");
@@ -1107,6 +1172,8 @@ mod user_actions {
 
         let target = ResponsiveWindow::at("Drop Target", (600, 200, 400, 300));
         thread::sleep(Duration::from_millis(200));
+        assert_on_top_at((300, 350), OTHER_PROCESS_TITLE);
+        assert_on_top_at(target.center(), "Drop Target");
 
         let mut enigo = Enigo::new(&Settings::default()).unwrap();
         drag(&mut enigo, (300, 350), target.center());
@@ -4170,33 +4237,12 @@ mod os_chrome {
                     break;
                 }
                 if start.elapsed() >= Duration::from_millis(2000) {
-                    let (class, title) = unsafe {
-                        use docent_desktop_lib::capture::win32_bindings::{
-                            GetClassNameW, GetWindowTextW,
-                        };
-                        let mut class_buf = [0u16; 256];
-                        let n = GetClassNameW(
-                            root,
-                            windows_core::PWSTR(class_buf.as_mut_ptr()),
-                            class_buf.len() as i32,
-                        );
-                        let mut title_buf = [0u16; 256];
-                        let m = GetWindowTextW(
-                            root,
-                            windows_core::PWSTR(title_buf.as_mut_ptr()),
-                            title_buf.len() as i32,
-                        );
-                        (
-                            String::from_utf16_lossy(&class_buf[..n.max(0) as usize]),
-                            String::from_utf16_lossy(&title_buf[..m.max(0) as usize]),
-                        )
-                    };
                     panic!(
                         "SETUP FAILURE (environment, not capture): the test window \
                          never owned its own centre point ({cx},{cy}) — something \
                          overlaps it; clicking would leak into the session. \
-                         [covering window: class={class:?} title={title:?} \
-                         hwnd={hwnd:?} under={under:?} root={root:?}]"
+                         [covering: {} hwnd={hwnd:?} under={under:?} root={root:?}]",
+                        crate::describe_window(root)
                     );
                 }
                 thread::sleep(Duration::from_millis(100));
@@ -4267,7 +4313,8 @@ mod os_chrome {
 mod taskbar_chrome {
     use super::*;
     use docent_desktop_lib::capture::win32_bindings::{
-        FindWindowW, GetWindowRect, SetForegroundWindow, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+        FindWindowW, GetForegroundWindow, GetWindowRect, SetForegroundWindow, WS_OVERLAPPEDWINDOW,
+        WS_VISIBLE,
     };
     use docent_desktop_lib::capture::win32_bindings::{HWND, RECT};
     use std::ptr;
@@ -4372,10 +4419,12 @@ mod taskbar_chrome {
         thread::sleep(Duration::from_millis(200));
 
         let mut enigo = Enigo::new(&Settings::default()).unwrap();
+        let foreground_before = unsafe { GetForegroundWindow() };
 
         // Press Win key to open Start menu.
         enigo.key(enigo::Key::Meta, Direction::Click).unwrap();
         thread::sleep(Duration::from_millis(800));
+        let front_after_win_key = unsafe { GetForegroundWindow() };
 
         // Type a search query.
         enigo
@@ -4391,12 +4440,41 @@ mod taskbar_chrome {
             .key(enigo::Key::Unicode('t'), Direction::Click)
             .unwrap();
         thread::sleep(Duration::from_millis(500));
+        // Typing may hand the front to a search window of its own.
+        let front_after_typing = unsafe { GetForegroundWindow() };
 
-        // Close Start menu with Escape.
+        // A first Escape, inside the capture.
         enigo.key(enigo::Key::Escape, Direction::Click).unwrap();
         thread::sleep(Duration::from_millis(300));
 
         let events = stop_capture_bounded(capture, &rx);
+
+        // The Start menu is closed before the next test runs: left open, it
+        // may lie over the windows of the tests that follow (suspected in
+        // docent#1012). One Escape may only empty the search field, so the
+        // key is pressed again, after the capture has stopped, for as long as
+        // a window that came to the front after the Win key is still in
+        // front. Where the Start menu never took the front, nothing is
+        // pressed.
+        let waited = Instant::now();
+        loop {
+            let front = unsafe { GetForegroundWindow() };
+            let opened_here = front != foreground_before
+                && !front.0.is_null()
+                && (front == front_after_win_key || front == front_after_typing);
+            if !opened_here {
+                break;
+            }
+            assert!(
+                waited.elapsed() < Duration::from_secs(5),
+                "SETUP FAILURE (environment, not capture): the Start menu stayed open \
+                 after Escape: {}",
+                crate::describe_window(front)
+            );
+            enigo.key(enigo::Key::Escape, Direction::Click).unwrap();
+            thread::sleep(Duration::from_millis(500));
+        }
+
         assert_captured_keys_well_formed(&events);
         assert_captured_element_locators_well_formed(&events);
     }
