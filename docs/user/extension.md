@@ -53,10 +53,13 @@ To record into this panel's recording again, open it again from its project.
 
 The extension keeps projects and captured actions in the browser's storage, which has a quota of 10 MiB. A banner on every view warns before it runs out:
 
-- The banner "Storage is almost full — capture paused. Export or delete a project to free space." appears at 8 MiB in use. Capture stops, and an action you perform while it is paused is not captured. **Keep recording** resumes capture anyway, and the banner then reads "Storage is almost full — still recording. Export or delete a project to free space."
-- The banner "Storage is full — capture stopped. Export or delete a project to free space." appears when the browser refuses a write because the storage is full. **Keep recording** is not offered.
+| Banner                                                                                | Appears                                                  | Capture                                                                                 |
+| ------------------------------------------------------------------------------------- | -------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| "Storage is almost full — capture paused. Export or delete a project to free space."  | At 8 MiB in use                                          | Paused: an action you perform meanwhile is not captured. **Keep recording** resumes it. |
+| "Storage is almost full — still recording. Export or delete a project to free space." | After you choose **Keep recording**                      | Running.                                                                                |
+| "Storage is full — capture stopped. Export or delete a project to free space."        | When the browser refuses a write because storage is full | Stopped. **Keep recording** is not offered.                                             |
 
-Docent never deletes anything to make room, so only your own actions free space: export the projects you want to keep, then delete projects or recordings you no longer need, or clear pending actions. The banner clears and capture resumes once usage is below 7.5 MiB. The [persistence document](../architecture/system/persistence.md#storage-pressure) has the bands. The desktop app has no storage quota: its session file is limited by the disk.
+Docent never deletes anything to make room, so only your own actions free space: export the projects you want to keep, then delete projects or recordings you no longer need, or clear pending actions. The two almost-full banners clear, and capture resumes, once usage is below 7.5 MiB. The [persistence document](../architecture/system/persistence.md#storage-pressure) has the bands.
 
 ## Edit steps
 
