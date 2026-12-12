@@ -549,8 +549,28 @@ struct DesktopGuard {
     before: std::collections::BTreeSet<isize>,
     /// Where the mouse pointer was.
     pointer: (i32, i32),
-    /// The window that was in front.
+    /// The window that was in front before the guard put the desktop there.
     front: isize,
+}
+
+/// Puts the desktop itself in front, as a click on it does, and waits up to
+/// a second for that. A test starts and ends here, so none starts under a
+/// taskbar, a Start menu or a tray pop-up that an earlier test left in front
+/// (the taskbar in front stays above every window and shows its pop-ups).
+fn put_the_desktop_in_front() {
+    use docent_desktop_lib::capture::win32_bindings::GetForegroundWindow;
+    windows_core::link!("user32.dll" "system" fn GetShellWindow() -> HWND);
+    unsafe {
+        let desktop = GetShellWindow();
+        if desktop.0.is_null() || GetForegroundWindow() == desktop {
+            return;
+        }
+        ask_for_foreground(desktop);
+        let asked = Instant::now();
+        while GetForegroundWindow() != desktop && asked.elapsed() < Duration::from_secs(1) {
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
 }
 
 /// The mouse pointer's place on the screen, read and set without input:
@@ -574,12 +594,14 @@ fn put_pointer_at(place: (i32, i32)) {
 
 impl DesktopGuard {
     fn new() -> Self {
+        let front = unsafe {
+            docent_desktop_lib::capture::win32_bindings::GetForegroundWindow().0 as isize
+        };
+        put_the_desktop_in_front();
         Self {
             before: windows_on_the_desktop(),
             pointer: pointer_place(),
-            front: unsafe {
-                docent_desktop_lib::capture::win32_bindings::GetForegroundWindow().0 as isize
-            },
+            front,
         }
     }
 
@@ -634,35 +656,8 @@ impl Drop for DesktopGuard {
         // put back, not counted as a leak.
         put_pointer_at(self.pointer);
 
-        // The same goes for the window in front: a test that clicked one of
-        // the system's own surfaces leaves it in front (the taskbar then
-        // stays above every window and shows its pop-ups), and the next test
-        // would start under it. Where no window was in front, or that window
-        // is gone or hidden (a closed system pop-up stays in front, hidden),
-        // the desktop itself is put in front, as a click on it does.
-        windows_core::link!("user32.dll" "system" fn GetShellWindow() -> HWND);
-        unsafe {
-            use docent_desktop_lib::capture::win32_bindings::{
-                GetForegroundWindow, IsWindow, IsWindowVisible,
-            };
-            let was = HWND(self.front as *mut _);
-            let target = if self.front != 0
-                && IsWindow(Some(was)).as_bool()
-                && IsWindowVisible(was).as_bool()
-                && is_cloaked(was) != Some(true)
-            {
-                was
-            } else {
-                GetShellWindow()
-            };
-            if GetForegroundWindow() != target && !target.0.is_null() {
-                ask_for_foreground(target);
-                let asked = Instant::now();
-                while GetForegroundWindow() != target && asked.elapsed() < Duration::from_secs(1) {
-                    thread::sleep(Duration::from_millis(50));
-                }
-            }
-        }
+        // The same goes for the window in front.
+        put_the_desktop_in_front();
 
         let held = keys_held_down();
         if !held.is_empty() {
@@ -717,7 +712,7 @@ impl Drop for DesktopGuard {
                 unsafe { docent_desktop_lib::capture::win32_bindings::GetForegroundWindow() };
             leaks.push(format!("in front now: {}", describe_window(front)));
             leaks.push(format!(
-                "in front at the start: {}",
+                "in front before the test: {}",
                 describe_window(HWND(self.front as *mut _))
             ));
             panic!(
