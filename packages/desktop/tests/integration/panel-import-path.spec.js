@@ -6,7 +6,7 @@
  * SF-13), a file that is not JSON gets the user guide's "Could not read file"
  * text, a file without a project is answered by the shared import check, and
  * with the import validator unavailable the shared builder still refuses a file
- * with no recordings list instead of importing it empty.
+ * with no recordings list or with no project id instead of storing it.
  */
 
 import { test, expect } from './coverage-fixture.js';
