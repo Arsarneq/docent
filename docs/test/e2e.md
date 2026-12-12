@@ -63,11 +63,11 @@ Every wait for capture readiness goes through these helpers, after **every** nav
 
 Every spec takes `test` from `helpers/guarded-test.js`, directly or through the shared fixture built on it, the runner's own `test` with the guard of `packages/shared/tests/support/playwright-isolation.js`. The guard is set up before a test's other fixtures and torn down after them. A fixture that lives as long as the worker is the exception: it starts inside the first test that needs it and stays, so a suite names such fixtures to the guard (`startedOncePerWorker`), which waits for them before it notes anything. This suite has none. A test fails with `TEST LEAK`, naming what it left, when it ends with any of these:
 
-- a process it started, or one of its fixtures started, still running below the worker after a three-second wait. The guard stops it. On Windows this comparison is not made. The two cases of `isolation-guard.spec.js` on a process left running are skipped there.
+- a process it started, or one of its fixtures started, still running below the worker after a three-second wait. The guard stops it. What a process from before the test starts is that process's own. On Windows a parent id can name a process that has ended and whose id another took, so a process counts there only when it was created no earlier than the one its parent id names.
 - a listening server opened in the worker process and not closed.
 - an entry in its temp folder. Each test gets an empty temp folder of its own, named by `TMPDIR`, `TMP` and `TEMP` while it runs, so other runs on the machine stay out of the comparison. The folder is removed when the test ends.
 
-The guard does not see a process whose parent has already exited, a server released with `unref`, a temp path worked out before the test began, or state of other kinds. A test that leaks on one attempt and not on a retry is reported as flaky, so a flaky test may be a leak; its failed attempt says `TEST LEAK`. [`e2e-guarded-test.test.js`](unit.md#chrome-extension) fails where a file of the suite takes `test` from the runner itself.
+The guard does not see a process whose parent has already exited, a server released with `unref`, a temp path worked out before the test began, or state of other kinds. A test that leaks on one attempt and not on a retry is reported as flaky, so a flaky test may be a leak; its failed attempt says `TEST LEAK`. [`e2e-guarded-test.test.js`](unit.md#chrome-extension) fails where a file of the suite takes `test` from the runner itself. The desktop application's two Playwright suites carry the same guard, held by [`playwright-guarded-test.test.js`](unit.md#desktop-application).
 
 ### Retries and timeouts
 

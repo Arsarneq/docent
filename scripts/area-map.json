@@ -922,6 +922,21 @@
       "governed-by": ["docs/test/e2e.md"]
     },
     {
+      "path": "packages/desktop/tests/e2e/isolation-fixtures/playwright.config.js",
+      "reason": "The configuration of the runs the desktop end-to-end suite's isolation guard spec starts, one fixture file each. The suite doc's row for that spec states what those runs show.",
+      "governed-by": ["docs/test/e2e/desktop.md"]
+    },
+    {
+      "path": "packages/shared/tests/support/guarded-suite.js",
+      "reason": "Reads a Playwright suite's scripts for the ones that take test from the runner's own package; the unit tests that hold each suite to its guarded test call it. The extension's end-to-end suite doc states the rule it serves.",
+      "governed-by": ["docs/test/e2e.md"]
+    },
+    {
+      "path": "packages/shared/tests/unit/playwright-isolation.test.js",
+      "reason": "Holds which processes the Playwright isolation guard counts as a test's own. The extension's end-to-end suite doc states the guard's contract and the unit-suite doc lists this file.",
+      "governed-by": ["docs/test/e2e.md", "docs/test/unit.md"]
+    },
+    {
       "path": "packages/shared/tests/support/playwright-isolation.js",
       "reason": "The guard a Playwright suite's test carries: it fails a test that leaves a process running, a listening server open or an entry in its own temp folder. The extension's end-to-end suite doc states its contract and which specs carry it.",
       "governed-by": ["docs/test/e2e.md"]

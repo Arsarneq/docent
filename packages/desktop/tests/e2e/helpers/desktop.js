@@ -18,6 +18,7 @@
  */
 
 import { test as base, chromium, expect } from '@playwright/test';
+import { isolationFixtures } from '../../../../shared/tests/support/playwright-isolation.js';
 import { spawn, spawnSync } from 'node:child_process';
 import {
   closeSync,
@@ -379,6 +380,7 @@ function reportScreenOnFailure(testInfo) {
  * recording is paused before the app ends.
  */
 export const test = base.extend({
+  ...isolationFixtures,
   // eslint-disable-next-line no-empty-pattern
   notepad: async ({}, use, testInfo) => {
     const child = spawn('notepad.exe', [], { stdio: 'ignore' });
