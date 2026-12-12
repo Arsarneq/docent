@@ -1523,6 +1523,30 @@ describe('claimsPin — the lexical floor of a pin claim in a check-ref cell', (
       assert.equal(claimsPin(text), false, text);
   });
 
+  it('reads a negating word that does not govern the pin as no denial', () => {
+    for (const text of [
+      'The never-overlap guarantee is pinned by a.test.js.',
+      'The no-CORS posture is pinned by a.test.js.',
+      'The append-only-and-nothing-else predicate is pinned by a.test.js.',
+      'Not the UI but the store is pinned by a.test.js.',
+      'Both halves, not just one, are pinned.',
+      'Pinning the floor by a.test.js.',
+      'No case drives X, but Y is pinned by a.test.js.',
+    ])
+      assert.equal(claimsPin(text), true, text);
+  });
+
+  it('reads a denial that follows or wraps the pin as no claim', () => {
+    for (const text of [
+      'The throw cannot be pinned.',
+      'The suite pins nothing here.',
+      'It is not yet pinned.',
+      'No unit case pins the second half.',
+      'The word pin-pointed is no claim.',
+    ])
+      assert.equal(claimsPin(text), false, text);
+  });
+
   it('reads a cell that claims one pin and denies another as a claim', () => {
     assert.equal(claimsPin('The first half is pinned by a.test.js; the second is unpinned.'), true);
   });
@@ -1560,7 +1584,7 @@ describe('auditClauseRegistry — a pin claim names its cases', () => {
       'check-ref': `The rule is pinned by ${SUITE_PATH} (npm run test:shared).`,
     });
     assert.deepEqual(r.rowErrors, [
-      `clause "T-1" claims a pin in its check-ref and states no ${TEST_CASES_FIELD}; a pin is a case a cited file declares, so name the cases, or say what the cell holds without the claim`,
+      `clause "T-1" claims a pin in its check-ref ("The rule is pinned by (npm run") and states no ${TEST_CASES_FIELD}; a pin is a case a cited file declares, so name the cases, or say what the cell holds without the claim`,
     ]);
   });
 

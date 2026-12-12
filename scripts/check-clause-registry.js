@@ -50,9 +50,15 @@
  *     literal states, or a longer identifier contains is not a case, and
  *     neither is a title a MEMBER call states — `it.skip`, `it.only`, and
  *     another object's own `it` alike break the bare-call shape a declaration
- *     is read as, and a skipped or focused case pins nothing. The field is opt-in, and that
- *     is its admission test: what a row states here is held, and identifiers a
- *     row's prose merely mentions stay prose;
+ *     is read as, and a skipped or focused case pins nothing. A row that claims a pin
+ *     must state it; any other row may, and what a row states here is held, and
+ *     identifiers a row's prose merely mentions stay prose;
+ *   - a row whose check-ref CLAIMS a pin ({@link claimsPin}: the words pin,
+ *     pins, pinned or pinning, unless the cell denies the pin) states
+ *     {@link TEST_CASES_FIELD}: a pin is a case a cited file declares. The
+ *     words are the whole read — a claim in other words is not seen, and
+ *     whether the named cases assert what the cell says stays review's
+ *     judgment;
  *   - the hygiene-lock surfaces state one numbering, checked on every run
  *     whether or not a row cites an ordinal: the active entries of the
  *     {@link LOCK_ORDINAL_CLAUSE} list and the {@link LOCK_SUITE_PATH} suite's
@@ -258,7 +264,7 @@ const TEXT_FIELDS = ['check-ref', 'justification'];
  * The optional row field carrying test-case identifiers: the cases that pin the
  * clause, each one a case DECLARED by an anchor-bearing file the same row's
  * check-ref cites by path.
- * A row opts in by stating it, which is what keeps the leg exact — every
+ * A row states it where its check-ref claims a pin and may where it does not; every
  * identifier it lists is held against those files' declarators, and nothing
  * else in the tree is scanned for case-shaped text.
  */
@@ -276,11 +282,31 @@ export const TEST_CASES_FIELD = 'test-cases';
  * @returns {boolean}
  */
 export function claimsPin(text) {
-  if (typeof text !== 'string') return false;
-  const denied = /\b(?:not|never|no|nothing|neither|nor|none)\b[^.;]{0,60}?\bpin(?:s|ned)?\b/gi;
+  return pinClaimPhrase(text) !== null;
+}
+
+/**
+ * The stretch of a check-ref cell that claims a pin: the words around the first
+ * pin word that no denial covers, or null where the cell claims none. The red
+ * names it, so a false match is seen at once.
+ *
+ * @param {string} text — a check-ref cell
+ * @returns {string | null}
+ */
+export function pinClaimPhrase(text) {
+  if (typeof text !== 'string') return null;
+  // A denial governs the pin it stands directly before: a negating word and the
+  // pin word with at most three plain words between, no punctuation or hyphen
+  // (`never-overlap` and `no-CORS` are compound words, not denials), or the pin
+  // word followed by `nothing`. `cannot be pinned` is a denial too.
+  const denied =
+    /\b(?:not|never|no|nothing|neither|nor|none|cannot|can't)\s+(?:\w+\s+){0,3}?pin(?:s|ned|ning)?\b|\bpins?\s+nothing\b/gi;
   // A path or file name is no prose: `pin-history.yml` names a file.
-  const prose = text.replace(/\S*\/\S*|\S+\.(?:m?js|rs|md|json|ya?ml|toml)\b\S*/g, ' ');
-  return /\bpin(?:s|ned)?\b/i.test(prose.replace(denied, ' '));
+  const prose = text
+    .replace(/\S*\/\S*|\S+\.(?:m?js|cjs|ts|rs|md|json|ya?ml|toml|html|css|sh|txt)\b\S*/g, ' ')
+    .replace(denied, ' ');
+  const m = /(?:\S+\s+){0,3}\bpin(?:s|ned|ning)?\b(?!-)(?:\s+\S+){0,3}/i.exec(prose);
+  return m ? m[0].replace(/\s+/g, ' ').trim() : null;
 }
 
 /**
@@ -967,9 +993,10 @@ export function auditClauseRegistry({ registry, files, readFile, packageScripts 
     } else if (typeof row['check-ref'] !== 'string' || !row['check-ref'].trim()) {
       r.rowErrors.push(`clause "${id}" is ${row.tag} but states no check-ref`);
     }
-    if (row.tag !== 'judgment-only' && claimsPin(row['check-ref']) && !(TEST_CASES_FIELD in row)) {
+    const pinPhrase = row.tag === 'judgment-only' ? null : pinClaimPhrase(row['check-ref']);
+    if (pinPhrase !== null && !(TEST_CASES_FIELD in row)) {
       r.rowErrors.push(
-        `clause "${id}" claims a pin in its check-ref and states no ${TEST_CASES_FIELD}; a pin is a case a cited file declares, so name the cases, or say what the cell holds without the claim`,
+        `clause "${id}" claims a pin in its check-ref ("${pinPhrase}") and states no ${TEST_CASES_FIELD}; a pin is a case a cited file declares, so name the cases, or say what the cell holds without the claim`,
       );
     }
 
@@ -1493,7 +1520,8 @@ export function fixBlock() {
     `  its clause on the reference server's suite — a path or pattern of the runnable form under\n` +
     `  ${REFERENCE_SERVER_ROOT}, or ${REFERENCE_SERVER_ROOT}tests/ or a directory\n` +
     `  under it — names the ${REFERENCE_SERVER_PHRASE}.\n` +
-    `  A row states "${TEST_CASES_FIELD}" to have its named test cases held: each identifier\n` +
+    `  A row whose check-ref claims a pin (the words pin, pins, pinned or pinning, unless the cell\n` +
+    `  denies the pin) states "${TEST_CASES_FIELD}", and any other row may; either way its named test cases are held: each identifier\n` +
     `  listed there is a test DECLARED by one of the anchor-bearing files that row's check-ref\n` +
     `  cites by path — a title a BARE it/test call states in a .js or .mjs file (a member\n` +
     `  call's title, it.skip or it.only or another object's own it, declares none), a fn name\n` +
