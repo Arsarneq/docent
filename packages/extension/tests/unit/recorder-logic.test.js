@@ -15,7 +15,11 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { SCROLL_DEBOUNCE, SCROLL_MIN_DISTANCE_PX } from '../../lib/capture-timing.js';
+import {
+  SCROLL_DEBOUNCE,
+  SCROLL_MIN_DISTANCE_PX,
+  SELECT_SYNTHETIC_CLICK_WINDOW,
+} from '../../lib/capture-timing.js';
 import {
   selectorFor,
   describeElement,
@@ -818,6 +822,16 @@ describe('shouldCaptureScroll', () => {
     const settle = `}, ${SCROLL_DEBOUNCE});`;
     assert.equal(occurrences(floor), 1, `recorder.js applies the floor once as: ${floor}`);
     assert.equal(occurrences(settle), 1, `recorder.js applies the settle once as: ${settle}`);
+  });
+
+  it('the content script declares the select synthetic-click window as the timing module does', () => {
+    const source = readFileSync(new URL('../../content/recorder.js', import.meta.url), 'utf8');
+    const declared = `const SELECT_SYNTHETIC_CLICK_WINDOW = ${SELECT_SYNTHETIC_CLICK_WINDOW};`;
+    assert.equal(
+      source.split(declared).length - 1,
+      1,
+      `recorder.js declares the window once as: ${declared}`,
+    );
   });
 
   it('captures scroll up (negative delta)', () => {
