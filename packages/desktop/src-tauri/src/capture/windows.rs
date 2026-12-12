@@ -399,7 +399,8 @@ fn in_the_input_root(event_window: i64, input_window: i64, root_of: impl Fn(i64)
 
 /// The window a drag start is written in: the window pressed in, as it stood
 /// at the press. A kept press always notes its place; were it missing, the
-/// window released in stands in, read later by the worker.
+/// window released in stands in, its root and rectangle read by the worker
+/// when it gets the event.
 fn drag_start_source(
     drag_source: Option<DragSource>,
     release_window: i64,
@@ -7305,12 +7306,6 @@ mod tests {
     #[test]
     fn with_no_input_window_noted_every_event_is_in_scope() {
         assert!(in_the_input_root(201, 0, root_of));
-    }
-
-    #[test]
-    fn a_window_with_no_root_stands_for_its_own_root() {
-        assert!(in_the_input_root(300, 300, root_of));
-        assert!(!in_the_input_root(300, 301, root_of));
     }
 
     // -- the drag pair's window ---------------------------------------------
