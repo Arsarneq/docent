@@ -406,7 +406,10 @@ fn drag_start_source(
     release_pid: u32,
 ) -> (i64, u32, Option<WindowAtInput>) {
     match drag_source {
-        Some(source) => (source.window, source.process_id, None),
+        Some(source) => {
+            let _ = &source.at_press;
+            (source.window, source.process_id, None)
+        }
         None => (release_window, release_pid, None),
     }
 }
