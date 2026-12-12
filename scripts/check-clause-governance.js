@@ -167,8 +167,7 @@ export const CITED_PATH_RE = /(?:[A-Za-z0-9_\-.*{},]+\/)*[A-Za-z0-9_\-.*{},]+\.[
  *      reason names the check that holds the coupling the citation records.
  *   5. A suite a row names as the case that holds a pin. The row's
  *      `test-cases` hold the case by name, so renaming it reds the registry
- *      check; each entry's reason states which doc governs the suite and
- *      where the clause's own doc states what the case holds.
+ *      check; each entry's reason names the doc that states what the case holds.
  */
 export const ALLOWLIST = new Map([
   // Class 5 — suites a row names as the case that holds a pin.
