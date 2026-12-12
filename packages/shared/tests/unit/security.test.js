@@ -9,7 +9,7 @@
  * 5. Storage keys don't collide with browser internals
  */
 
-import { describe, it } from 'node:test';
+import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -659,7 +659,11 @@ describe('Security: endpoint URL validation (enhanced)', () => {
   it('accepts valid URLs', () => {
     assert.equal(validateEndpointUrl('http://localhost:3000'), null);
     assert.equal(validateEndpointUrl('https://api.example.com/dispatch'), null);
-    assert.equal(validateEndpointUrl('http://192.168.1.1:8080/v1'), null);
+    assert.equal(validateEndpointUrl('https://192.168.1.1:8443/v1'), null);
+  });
+
+  it('rejects plaintext http:// to a LAN host (only loopback may use http://)', () => {
+    assert.ok(validateEndpointUrl('http://192.168.1.1:8080/v1') !== null);
   });
 
   it('accepts empty string (clears endpoint)', () => {
@@ -668,6 +672,12 @@ describe('Security: endpoint URL validation (enhanced)', () => {
 });
 
 describe('Security: adversarial dispatch responses', () => {
+  // Each case puts its own `fetch` in place and gets the real one back.
+  const realFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+
   it('handles malformed JSON response gracefully', async () => {
     globalThis.fetch = async () => ({
       ok: true,

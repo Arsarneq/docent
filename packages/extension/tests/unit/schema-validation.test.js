@@ -106,6 +106,30 @@ describe('Schema validation: extension export', () => {
     assert.ok(valid, `Extension schema validation failed:\n${formatErrors(validateExtension)}`);
   });
 
+  // Regression: #998 — a paste the browser makes with no paste key is
+  // written as a `paste` action: its element and the common fields, no text.
+  // https://github.com/Arsarneq/docent/issues/998
+  it('regression_998_a_paste_action_validates_against_the_extension_schema', () => {
+    const paste = {
+      type: 'paste',
+      timestamp: Date.now(),
+      capture_mode: 'dom',
+      context_id: 12345,
+      frame_src: null,
+      element: {
+        tag: 'INPUT',
+        id: 'q',
+        name: null,
+        role: null,
+        type: 'text',
+        text: null,
+        selector: '#q',
+      },
+    };
+    const valid = validateExtension(buildExtensionExport([paste]));
+    assert.ok(valid, `Extension schema validation failed:\n${formatErrors(validateExtension)}`);
+  });
+
   it('navigate action validates against extension schema', () => {
     const data = buildExtensionExport([
       {
@@ -280,7 +304,13 @@ describe('Schema validation: extension locators[]', () => {
         match_count: 3,
         match_index: 1,
       },
-      { strategy: 'role_name', role: 'button', name: 'Add to cart' },
+      {
+        strategy: 'role_name',
+        role: 'button',
+        role_source: 'implicit',
+        name: 'Add to cart',
+        name_from: 'content',
+      },
       {
         strategy: 'label',
         mechanism: 'for',
@@ -365,7 +395,32 @@ describe('Schema validation: extension locators[]', () => {
     ['label without its mechanism', { strategy: 'label', value: 'Email' }],
     [
       'role_name with a stray value field',
-      { strategy: 'role_name', role: 'button', name: 'OK', value: 'OK' },
+      {
+        strategy: 'role_name',
+        role: 'button',
+        role_source: 'implicit',
+        name: 'OK',
+        name_from: 'content',
+        value: 'OK',
+      },
+    ],
+    [
+      'role_name without its name_from',
+      { strategy: 'role_name', role: 'button', role_source: 'implicit', name: 'OK' },
+    ],
+    [
+      'role_name without its role_source',
+      { strategy: 'role_name', role: 'button', name: 'OK', name_from: 'content' },
+    ],
+    [
+      'role_name with a name_from outside the rules',
+      {
+        strategy: 'role_name',
+        role: 'button',
+        role_source: 'implicit',
+        name: 'OK',
+        name_from: 'figcaption',
+      },
     ],
   ];
   for (const [what, entry] of rejects) {
@@ -487,7 +542,9 @@ describe('Schema validation: extension property-based (random valid payloads)', 
       fc.record({
         strategy: fc.constant('role_name'),
         role: fc.constantFrom('button', 'textbox', 'link'),
+        role_source: fc.constantFrom('explicit', 'implicit'),
         name: fc.string({ minLength: 1 }),
+        name_from: fc.constantFrom('aria-label', 'label', 'content', 'title'),
       }),
       fc.record({
         strategy: fc.constant('label'),

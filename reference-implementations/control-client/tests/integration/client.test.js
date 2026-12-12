@@ -14,7 +14,7 @@ import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import os from 'node:os';
-import { setTimeout } from 'node:timers';
+import { setTimeout, clearTimeout } from 'node:timers';
 
 import {
   createControlClient,
@@ -30,18 +30,44 @@ import {
   STORE_EXTENSION_ID,
   STORE_ORIGIN,
   accepts,
-  dial,
+  dial as dialPanel,
   freePort,
   pairAsPanel,
   proof,
   serveAsPanel,
 } from './fake-panel.js';
 
-// Every client a test makes is closed after it, whatever the test left open.
+// Every client a test makes is closed after it, whatever the test left open,
+// and every connection it dialed has ended before the next test starts.
 const clients = [];
+const peers = [];
 afterEach(async () => {
   for (const client of clients.splice(0)) await client.close();
+  for (const peer of peers.splice(0)) {
+    if (peer.socket.readyState !== peer.socket.CLOSED) peer.socket.terminate();
+    await peer.closed;
+  }
 });
+
+/** Dials as the panel does (fake-panel.js) and notes the connection for the hook above. */
+async function dial(...args) {
+  const peer = await dialPanel(...args);
+  if (!('refused' in peer)) peers.push(peer);
+  return peer;
+}
+
+/** `'closed'` once `closed` settles, or `'still open'` after a second. */
+async function closedWithinASecond(closed) {
+  let timer;
+  const late = new Promise((resolve) => {
+    timer = setTimeout(() => resolve('still open'), 1000);
+  });
+  try {
+    return await Promise.race([closed.then(() => 'closed'), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /** A client on a free port, drawing the specification's local nonce. */
 async function makeClient(options = {}) {
@@ -261,10 +287,7 @@ describe('pairing', () => {
     const pairing = client.pair(EXAMPLE.shown);
     const stray = await dial(port);
     stray.socket.send('x'.repeat(20000), { fin: false });
-    const outcome = await Promise.race([
-      stray.closed.then(() => 'closed'),
-      new Promise((resolve) => setTimeout(() => resolve('still open'), 1000)),
-    ]);
+    const outcome = await closedWithinASecond(stray.closed);
     assert.equal(outcome, 'closed');
     const peer = await dial(port);
     await pairAsPanel(peer);
@@ -366,10 +389,7 @@ describe('pairing', () => {
     await new Promise((resolve) => raw.once('connect', resolve));
     assertFailure(await pairing, 'pairing-timeout');
     await client.close();
-    const outcome = await Promise.race([
-      rawClosed.then(() => 'closed'),
-      new Promise((resolve) => setTimeout(() => resolve('still open'), 1000)),
-    ]);
+    const outcome = await closedWithinASecond(rawClosed);
     raw.destroy();
     assert.equal(outcome, 'closed');
   });

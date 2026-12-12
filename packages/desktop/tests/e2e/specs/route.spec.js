@@ -14,8 +14,6 @@
  * machine does not give.
  */
 
-import { mkdtempSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   test,
@@ -26,16 +24,16 @@ import {
   exportProject,
 } from '../helpers/desktop.js';
 
-/** A fresh folder for the files the dialogs write. */
-const freshDir = () => mkdtempSync(join(tmpdir(), 'docent-e2e-'));
-
 test('the built app starts and its panel shows the projects view', async ({ app }) => {
   await expect(app.panel.locator('#view-projects')).toBeVisible();
 });
 
-test('keys typed into Notepad land in the file its save dialog writes', async ({ notepad }) => {
+test('keys typed into Notepad land in the file its save dialog writes', async ({
+  notepad,
+  scratch,
+}) => {
   expect(notepad.pid).toBeTruthy();
-  const file = join(freshDir(), 'typed.txt');
+  const file = join(scratch, 'typed.txt');
   bringToFront('notepad');
   sendInput([{ window: { process: 'notepad.exe' } }, { chars: 'keep aa' }, { key: 'ctrl+s' }]);
   bringToFront('notepad', { dialog: true });
@@ -45,7 +43,7 @@ test('keys typed into Notepad land in the file its save dialog writes', async ({
 
 test("the panel's Export writes the project through the app's save dialog", async ({ app }) => {
   const { panel } = app;
-  const file = join(freshDir(), 'probe.docent.json');
+  const file = join(app.scratch, 'probe.docent.json');
 
   await panel.click('#btn-new-project');
   await panel.fill('#new-project-name', 'Route probe');

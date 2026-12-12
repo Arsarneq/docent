@@ -994,6 +994,20 @@ describe('isContentFastForward: appends steps and changes nothing else', () => {
     assert.equal(isContentFastForward(rec('rec', ['b-1']), rec('rec', ['b-1'])), true);
   });
 
+  it("another device's edit and deletion of an existing step, each an appended version, IS a content fast-forward", () => {
+    const base = rec('rec', ['b-1']);
+    const edited = {
+      ...base,
+      steps: [...base.steps, { uuid: 'x-1', logical_id: 'a', step_number: 0, deleted: false }],
+    };
+    const deleted = {
+      ...base,
+      steps: [...edited.steps, { uuid: 'x-2', logical_id: 'a', step_number: 0, deleted: true }],
+    };
+    assert.equal(isContentFastForward(base, edited), true);
+    assert.equal(isContentFastForward(base, deleted), true);
+  });
+
   it('a pure RENAME (identical steps) is NOT a content fast-forward', () => {
     assert.equal(isContentFastForward(rec('rec', ['b-1']), rec('rec [SERVER]', ['b-1'])), false);
   });

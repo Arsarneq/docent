@@ -8,8 +8,13 @@
  * `dropGitEnv` of ./child-env.js, where the per-case helpers stay; which
  * runner lines carry this file, and the harness locks that hold them, are
  * stated in docs/test/unit.md.
+ *
+ * The same lines get the test isolation guard through this file: it loads
+ * ./isolation-guard.js, which fails a test that leaves its process changed
+ * for the next one.
  */
 
 import { dropGitEnv } from './child-env.js';
+import './isolation-guard.js';
 
 dropGitEnv();

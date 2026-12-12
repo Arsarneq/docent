@@ -84,10 +84,10 @@
             },
             {
               "timestamp": 1783361044173,
-              "context_id": null,
+              "context_id": 329806,
               "capture_mode": "accessibility",
               "frame_src": null,
-              "window_rect": null,
+              "window_rect": { "x": 200, "y": 200, "width": 600, "height": 400 },
               "preferred_languages": ["en-US"],
               "type": "scroll",
               "element": {

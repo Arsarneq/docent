@@ -22,11 +22,17 @@ import {
   getRecordingsWithActiveSteps,
   countActiveSteps,
   buildConfirmationValues,
-} from './send-gate.js';
+} from '../shared/lib/send-gate.js';
 import { createDispatchCooldown } from '../shared/dispatch-cooldown.js';
 import { checkImportFile, importFailureMessage } from '../shared/lib/validate-import.js';
+import { parseImportText } from '../shared/lib/import-project.js';
 import { loadSyncState, getSettings } from '../shared/sync-store.js';
-import { testConnection, settingsFingerprint } from '../shared/connection-test.js';
+import {
+  testConnection,
+  settingsFingerprint,
+  connectionStatusLine,
+  autoSyncHint,
+} from '../shared/connection-test.js';
 import {
   deriveIndicators,
   getProjectRowIndicators,
@@ -57,6 +63,7 @@ import {
   renderStepList as renderStepListHtml,
   renderStepDetail as renderStepDetailHtml,
 } from '../shared/views/render.js';
+import { metadataRowsFor, collectMetadata } from '../shared/views/metadata-editor.js';
 
 // ─── Elements ─────────────────────────────────────────────────────────────────
 
@@ -237,6 +244,9 @@ let isSyncing = false;
 let syncState = null;
 // The unitRef whose resolution workflow is currently open, or null when none.
 let workflowUnitRef = null;
+// Counts each opening of the workflow view and each Back from it, so an opening
+// that waited on the worker draws only if no later opening or Back started.
+let workflowOpenings = 0;
 
 // The SyncStore seam, read only here: the service worker is the one writer of
 // the sync state (extension runtime), and the panel asks it by message to run a
@@ -563,7 +573,7 @@ importFileInput.addEventListener('change', async () => {
 
   let exportData;
   try {
-    exportData = JSON.parse(await file.text());
+    exportData = parseImportText(await file.text());
   } catch {
     alert('Could not read file — make sure it is a valid .docent.json');
     return;
@@ -808,7 +818,7 @@ btnExportProject.addEventListener('click', async () => {
 btnDispatchProject.addEventListener('click', () => openDispatchFlow());
 
 function openDispatchFlow() {
-  // The recordings with active steps, each annotated with them (send-gate.js).
+  // The recordings with active steps, each annotated with them (shared send-gate.js).
   const recordingsWithSteps = getRecordingsWithActiveSteps(activeProject);
 
   if (recordingsWithSteps.length === 0) return;
@@ -1489,7 +1499,7 @@ async function loadAndPopulateDispatchSettings() {
 btnSettingsDispatchSave.addEventListener('click', async () => {
   const url = settingsEndpointUrl.value.trim();
   const apiKey = settingsApiKey.value.trim();
-  const error = validateEndpointUrl(url, { hasApiKey: !!apiKey });
+  const error = validateEndpointUrl(url);
   if (error) {
     settingsEndpointError.textContent = error;
     settingsEndpointError.classList.remove('hidden');
@@ -1566,7 +1576,7 @@ btnSettingsSyncSave.addEventListener('click', async () => {
 
   // Validate URL if non-empty
   if (url) {
-    const error = validateEndpointUrl(url, { hasApiKey: !!apiKey });
+    const error = validateEndpointUrl(url);
     if (error) {
       settingsSyncError.textContent = error;
       settingsSyncError.classList.remove('hidden');
@@ -1733,34 +1743,11 @@ toggleAutoSync.addEventListener('change', async () => {
 function renderConnectionStatus(settings) {
   const el = settingsConnectionStatus;
   if (connectionTestInFlight) return; // leave the "Testing…" text in place
+  const line = connectionStatusLine(settings, syncSettings.serverUrl, syncSettings.apiKey);
   el.classList.remove('is-ok', 'is-error');
-  const currentFingerprint = syncSettings.serverUrl
-    ? settingsFingerprint(syncSettings.serverUrl, syncSettings.apiKey)
-    : null;
-  const forCurrentSettings =
-    settings.testedSettingsFingerprint != null &&
-    settings.testedSettingsFingerprint === currentFingerprint;
-  if (!forCurrentSettings || !settings.connectionTest) {
-    el.classList.add('hidden');
-    el.textContent = '';
-    return;
-  }
-  el.classList.remove('hidden');
-  switch (settings.connectionTest) {
-    case 'pass':
-      el.textContent = 'Connection OK.';
-      el.classList.add('is-ok');
-      break;
-    case 'auth':
-      el.textContent = 'Authentication failed — check your API key, then test again.';
-      el.classList.add('is-error');
-      break;
-    case 'unreachable':
-    default:
-      el.textContent = 'Server unreachable — check the address, then test again.';
-      el.classList.add('is-error');
-      break;
-  }
+  el.classList.toggle('hidden', !line);
+  el.textContent = line?.text ?? '';
+  if (line) el.classList.add(line.tone === 'ok' ? 'is-ok' : 'is-error');
 }
 
 /**
@@ -1776,24 +1763,10 @@ function renderConnectionStatus(settings) {
  */
 function renderAutoSyncHint(settings, active, enableable) {
   const el = settingsAutoSyncHint;
-  el.classList.remove('is-error');
-  if (active || enableable) {
-    el.classList.add('hidden');
-    el.textContent = '';
-    return;
-  }
-  let message;
-  if (!syncSettings.serverUrl) {
-    message = 'Configure a sync server above to enable auto-sync.';
-  } else if (settings.connectionTest === 'auth') {
-    // Reflect the SW's 401/403 auto-disable + needs-retest flag.
-    message = 'Auto-sync was turned off after an authentication failure. Test again to re-enable.';
-    el.classList.add('is-error');
-  } else {
-    message = 'Test the connection to enable auto-sync.';
-  }
-  el.textContent = message;
-  el.classList.remove('hidden');
+  const hint = autoSyncHint(settings, { hasServer: !!syncSettings.serverUrl, active, enableable });
+  el.classList.toggle('is-error', !!hint?.isError);
+  el.classList.toggle('hidden', !hint);
+  el.textContent = hint?.text ?? '';
 }
 
 /**
@@ -2033,9 +2006,14 @@ function attachProjectRowBadges(li, badges) {
  *
  * @param {string} unitRef
  * @param {('review'|'conflict')} [requestedKind]
+ * @returns {Promise<void>}
  */
-function openWorkflow(unitRef, requestedKind) {
-  const { kind, html } = renderWorkflow(syncState, unitRef, requestedKind);
+async function openWorkflow(unitRef, requestedKind) {
+  const opening = ++workflowOpenings;
+  const projects = await heldProjects();
+  // A later opening, or Back, started while this one waited: it decides the view.
+  if (opening !== workflowOpenings) return;
+  const { kind, html } = renderWorkflow(syncState, unitRef, requestedKind, projects);
   if (kind === null) {
     // Nothing to resolve (already resolved elsewhere) — just refresh the lists.
     refreshSyncViews();
@@ -2045,6 +2023,24 @@ function openWorkflow(unitRef, requestedKind) {
   syncWorkflowBody.innerHTML = html;
   wireWorkflowActions();
   showView('syncWorkflow');
+}
+
+/**
+ * The projects held here, which the review view of a project's own unit reads
+ * to say what accepting it changes. They are asked of the worker each time,
+ * not read from the rows this panel drew: another panel can delete a project
+ * after the rows were drawn, and this panel's list is not redrawn for it.
+ * Without them, as when the worker does not answer, the view summarizes the
+ * incoming project as it does for a project not held here.
+ *
+ * @returns {Promise<object[]>}
+ */
+async function heldProjects() {
+  try {
+    return accepted(await send({ type: 'PROJECTS_GET_ALL' })).projects;
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -2097,7 +2093,7 @@ async function runResolution(decision) {
     const response = accepted(await send({ type: 'SYNC_DECIDE', ...decision }));
     syncState = await loadSyncState(adapterSyncStore);
     if (!response.applied) {
-      openWorkflow(response.unitRef ?? workflowUnitRef, response.kind ?? undefined);
+      await openWorkflow(response.unitRef ?? workflowUnitRef, response.kind ?? undefined);
       return;
     }
     workflowUnitRef = null;
@@ -2187,12 +2183,13 @@ async function refreshViewAfterSync() {
       await refreshSyncViews();
       alert(syncSettledNotice(unitRef, projects));
     } else {
-      openWorkflow(unitRef);
+      await openWorkflow(unitRef);
     }
   }
 }
 
 btnSyncWorkflowBack.addEventListener('click', () => {
+  workflowOpenings++;
   workflowUnitRef = null;
   refreshSyncViews();
 });
@@ -2206,7 +2203,7 @@ btnSettings.addEventListener('click', () => {
   }
   // Find the currently visible non-settings view to return to
   const current = Object.entries(views).find(
-    ([key, el]) => key !== 'settings' && !el.classList.contains('hidden'),
+    ([key, el]) => key !== 'settings' && el && !el.classList.contains('hidden'),
   );
   settingsReturnView = current ? current[0] : 'projects';
   loadAndPopulateDispatchSettings();
@@ -2223,38 +2220,30 @@ btnSettingsBack.addEventListener('click', () => {
 
 function renderMetadataList(container, metadata) {
   container.innerHTML = '';
-  if (!metadata || Object.keys(metadata).length === 0) return;
-  for (const [key, value] of Object.entries(metadata)) {
+  for (const { key, text, stored } of metadataRowsFor(metadata)) {
     const row = document.createElement('div');
     row.className = 'metadata-row';
-    const displayValue = Array.isArray(value) ? value.join(', ') : value;
     row.innerHTML = `
       <input class="metadata-key" type="text" value="${escapeHtml(key)}" placeholder="key" />
       <span class="metadata-eq">=</span>
-      <input class="metadata-value" type="text" value="${escapeHtml(displayValue)}" placeholder="value (comma = list)" />
+      <input class="metadata-value" type="text" value="${escapeHtml(text)}" placeholder="value (comma = list)" />
       <button class="btn btn--ghost btn--sm metadata-remove" title="Remove">&times;</button>
     `;
+    // The stored entry the row was drawn from: the shared editor writes an
+    // untouched row back with it (shared/views/metadata-editor.js).
+    row.storedMetadata = stored;
     container.appendChild(row);
   }
 }
 
-function collectMetadata(container) {
-  const rows = container.querySelectorAll('.metadata-row');
-  const metadata = {};
-  for (const row of rows) {
-    const key = row.querySelector('.metadata-key').value.trim();
-    const value = row.querySelector('.metadata-value').value.trim();
-    if (key) {
-      // If value contains commas, store as array
-      metadata[key] = value.includes(',')
-        ? value
-            .split(',')
-            .map((v) => v.trim())
-            .filter(Boolean)
-        : value;
-    }
-  }
-  return Object.keys(metadata).length > 0 ? metadata : undefined;
+/** The map a save writes for what the list holds now, over the map it was drawn from. */
+function readMetadataList(container, stored) {
+  const rows = [...container.querySelectorAll('.metadata-row')].map((row) => ({
+    key: row.querySelector('.metadata-key').value,
+    text: row.querySelector('.metadata-value').value,
+    stored: row.storedMetadata,
+  }));
+  return collectMetadata(rows, stored);
 }
 
 function addMetadataRow(container) {
@@ -2292,15 +2281,21 @@ btnAddProjectMetadata.addEventListener('click', () => {
 projectMetadataList.addEventListener('click', async (e) => {
   if (e.target.classList.contains('metadata-remove')) {
     e.target.closest('.metadata-row').remove();
-    await saveMetadata(activeProject, collectMetadata(projectMetadataList), (metadata) =>
-      send({ type: 'PROJECT_SET_METADATA', project_id: activeProject.project_id, metadata }),
+    await saveMetadata(
+      activeProject,
+      readMetadataList(projectMetadataList, activeProject.metadata),
+      (metadata) =>
+        send({ type: 'PROJECT_SET_METADATA', project_id: activeProject.project_id, metadata }),
     );
   }
 });
 
 projectMetadataList.addEventListener('change', async () => {
-  await saveMetadata(activeProject, collectMetadata(projectMetadataList), (metadata) =>
-    send({ type: 'PROJECT_SET_METADATA', project_id: activeProject.project_id, metadata }),
+  await saveMetadata(
+    activeProject,
+    readMetadataList(projectMetadataList, activeProject.metadata),
+    (metadata) =>
+      send({ type: 'PROJECT_SET_METADATA', project_id: activeProject.project_id, metadata }),
   );
 });
 
@@ -2312,15 +2307,19 @@ btnAddRecordingMetadata.addEventListener('click', () => {
 recordingMetadataList.addEventListener('click', async (e) => {
   if (e.target.classList.contains('metadata-remove')) {
     e.target.closest('.metadata-row').remove();
-    await saveMetadata(activeRecording, collectMetadata(recordingMetadataList), (metadata) =>
-      send({ type: 'RECORDING_SET_METADATA', ...shownIds(), metadata }),
+    await saveMetadata(
+      activeRecording,
+      readMetadataList(recordingMetadataList, activeRecording.metadata),
+      (metadata) => send({ type: 'RECORDING_SET_METADATA', ...shownIds(), metadata }),
     );
   }
 });
 
 recordingMetadataList.addEventListener('change', async () => {
-  await saveMetadata(activeRecording, collectMetadata(recordingMetadataList), (metadata) =>
-    send({ type: 'RECORDING_SET_METADATA', ...shownIds(), metadata }),
+  await saveMetadata(
+    activeRecording,
+    readMetadataList(recordingMetadataList, activeRecording.metadata),
+    (metadata) => send({ type: 'RECORDING_SET_METADATA', ...shownIds(), metadata }),
   );
 });
 

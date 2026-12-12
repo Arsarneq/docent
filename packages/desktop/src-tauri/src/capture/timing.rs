@@ -21,9 +21,6 @@ pub const FOREGROUND_CORRELATION_MS: u64 = 100;
 /// create/destroy can involve application processing time.
 pub const WINDOW_LIFECYCLE_CORRELATION_MS: u64 = 200;
 
-/// Focus correlation window. Click/Tab → focus change is nearly instant.
-pub const FOCUS_CORRELATION_MS: u64 = 100;
-
 /// Value-change correlation window. Keystroke → value change involves:
 /// OS processes key → app receives WM_CHAR → app updates text → accessibility
 /// fires EVENT_OBJECT_VALUECHANGE. This chain can take 200-400ms on typical
@@ -42,17 +39,16 @@ pub const SELECTION_CORRELATION_MS: u64 = VALUE_CHANGE_CORRELATION_MS;
 
 // ─── Click Redundancy ───────────────────────────────────────────────────────
 
-/// Click-redundancy window. A focus or selection WinEvent arriving within this
-/// many ms of the most recent left click (stamped at left button-down and
-/// again when the release classifies as a click) is the click's own effect.
-/// The Input_Thread suppresses such a focus event as redundant, the click
-/// action recording the interaction. A selection in it, with no key pressed
-/// since, is the click's, written beside it only in a list or a combo box
+/// Click-redundancy window. A selection WinEvent arriving within this many ms
+/// of the most recent left click (stamped at left button-down and again when
+/// the release classifies as a click) is the click's own effect. With no key
+/// pressed since, it is the click's, written beside it only in a list or a
+/// combo box
 /// (DCP-7, [`super::selection_input`]). The boundary is inclusive; the gate is
 /// [`is_click_redundant`].
 pub const CLICK_REDUNDANCY_MS: u64 = 200;
 
-/// Whether a focus or selection WinEvent at `event_ms` is redundant with the
+/// Whether a selection WinEvent at `event_ms` is redundant with the
 /// left click stamped at `last_click_ms`: `true` when a click has been stamped
 /// and the event arrives within [`CLICK_REDUNDANCY_MS`] of it, the boundary
 /// inclusive (through [`is_correlated`]). A `last_click_ms` of 0 means no click
@@ -122,8 +118,8 @@ pub const WORKER_RECV_TIMEOUT: Duration = Duration::from_millis(WORKER_RECV_TIME
 /// `event_ms - last_input_ms <= window_ms`. What a caller does with the answer
 /// is its own: the correlation gates admit a correlated event to the arm's
 /// remaining filters and suppress an uncorrelated one as programmatic (DCP-7);
-/// the click-redundancy gate suppresses a correlated focus or selection event
-/// as redundant (`CLICK_REDUNDANCY_MS`).
+/// the click-redundancy gate takes a correlated selection event as the
+/// click's (`CLICK_REDUNDANCY_MS`).
 ///
 /// Saturating subtraction means an `event_ms` before `last_input_ms` (clock
 /// skew / out-of-order) yields a gap of 0 — i.e. correlated. Callers gate on a
@@ -148,8 +144,8 @@ pub fn debounce_elapsed(now_ms: u64, last_ms: u64, window_ms: u64) -> bool {
 // The low-level mouse hook waits for the click pre-capture's answer (DCP-1)
 // for at most a budget set at start from the system's low-level hook
 // timeout: the time Windows gives a low-level hook to return before it passes
-// the input on without it (and, it is understood though not verified, can
-// remove the hook). The budget is that timeout less a margin for the hook's
+// the input on without it (and, on Windows 7 and later, silently removes the
+// hook: Microsoft's LowLevelKeyboardProc and LowLevelMouseProc pages). The budget is that timeout less a margin for the hook's
 // own work, so the hook returns before the timeout whatever the clicked
 // application does, and Windows does not pass the clicks after a slow one on
 // unrecorded. A click whose description takes longer than the budget takes
@@ -180,7 +176,7 @@ pub const HOOK_TIMEOUT_CAP_MS: u64 = 1000;
 /// Chosen, not read from Microsoft's documentation, which could not be
 /// checked when it was set; unverified. Too high a value lets a hook call run
 /// past the system's real timeout, where the clicks after it are passed on
-/// unrecorded and, it is understood, the hook can be removed; too low a value
+/// unrecorded and the hook can be removed; too low a value
 /// sends a click whose description would have come in time down the late
 /// path. Losing the hook costs every click after it, the late path one
 /// click's element, so the value errs low.
@@ -343,7 +339,7 @@ mod tests {
     #[test]
     fn correlated_out_of_order_event_is_zero_gap() {
         // event before input (clock skew) saturates to gap 0 → correlated.
-        assert!(is_correlated(50, 100, FOCUS_CORRELATION_MS));
+        assert!(is_correlated(50, 100, FOREGROUND_CORRELATION_MS));
     }
 
     // ─── click redundancy: suppressed iff a click is stamped and gap <= CLICK_REDUNDANCY_MS ───

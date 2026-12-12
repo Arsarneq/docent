@@ -53,7 +53,7 @@ function fireStorageChange(changes, area = 'local') {
 }
 
 // ── Imports ────────────────────────────────────────────────────────────────
-import { test, describe, beforeEach } from 'node:test';
+import { test, describe, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import fc from 'fast-check';
 
@@ -66,11 +66,18 @@ import {
 
 import chromeAdapter from '../../sidepanel/adapter-chrome.js';
 
+// The cases below put their own `fetch` in place; each one gets the real one
+// back when it ends.
+const realFetch = globalThis.fetch;
+afterEach(() => {
+  globalThis.fetch = realFetch;
+});
+
 // ── Helpers ────────────────────────────────────────────────────────────────
 
 /**
- * Arbitrary URL that is valid to persist *with an API key* under the plaintext-HTTP rule
- * (https required when a key is set; http allowed only for loopback). The
+ * Arbitrary URL that is valid to persist under the plaintext-HTTP rule (https to
+ * any host; http only for loopback, with or without a key). The
  * round-trip property pairs these with an arbitrary key, so every generated
  * combination must be acceptable to `saveSettings`.
  */

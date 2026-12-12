@@ -52,7 +52,7 @@ import {
   isDismissedIncoming,
 } from '../../sync-store.js';
 import { advanceBaseline, getBaseline } from '../../sync-baseline.js';
-import { digestProject, digestRecording } from '../../sync-digest.js';
+import { digestProjectMetadata, digestRecording } from '../../sync-digest.js';
 
 // ─── Generators (mirroring sync-store-roundtrip.property.test.js) ────────────
 
@@ -193,14 +193,14 @@ describe('Declining a Review item keeps local, dismisses the incoming version, a
         // computed at the item's own granularity exactly as `declineReview` does.
         const dismissedDigest = isRecordingLevel
           ? digestRecording(incoming)
-          : digestProject(incoming);
+          : digestProjectMetadata(incoming);
         // A guaranteed-DIFFERENT incoming version: changing the name changes the
         // content digest, so this stands in for "a later pull brought a different
         // incoming version".
         const differentIncoming = { ...incoming, name: `${incoming.name}\u0001changed` };
         const differentDigest = isRecordingLevel
           ? digestRecording(differentIncoming)
-          : digestProject(differentIncoming);
+          : digestProjectMetadata(differentIncoming);
 
         // Capture pre-decline references and prototype-agnostic content snapshots.
         // `declineReview` never clones or replaces the snapshot/item/baseline
@@ -418,11 +418,16 @@ describe('Declining a Review item keeps local, dismisses the incoming version, a
     // No project snapshot ⇒ fall back to the item's recoverable incoming copy.
     assert.deepStrictEqual(result.retained, itemIncomingBefore);
     assert.equal(state.snapshots['proj-9'], undefined);
-    // The exact incoming project version is dismissed (project granularity).
-    assert.equal(isDismissedIncoming(state, 'proj-9', digestProject(incoming)), true);
-    // A different incoming version is not suppressed.
+    // The declined name and metadata are dismissed, whatever the recordings hold.
+    assert.equal(isDismissedIncoming(state, 'proj-9', digestProjectMetadata(incoming)), true);
+    const recordingAdded = {
+      ...incoming,
+      recordings: [{ recording_id: 'r', name: 'r', created_at: incoming.created_at, steps: [] }],
+    };
+    assert.equal(isDismissedIncoming(state, 'proj-9', digestProjectMetadata(recordingAdded)), true);
+    // A different name is not suppressed.
     assert.equal(
-      isDismissedIncoming(state, 'proj-9', digestProject({ ...incoming, name: 'changed' })),
+      isDismissedIncoming(state, 'proj-9', digestProjectMetadata({ ...incoming, name: 'changed' })),
       false,
     );
     // No baseline fabricated.

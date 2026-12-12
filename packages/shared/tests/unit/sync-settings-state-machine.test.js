@@ -5,8 +5,7 @@
  *
  * Both platform panels (extension `sidepanel/panel.js`, desktop `src/panel.js`)
  * use top-level `await` and DOM globals, so they cannot be imported under
- * `node --test`. Following the established `packages/extension/tests/unit/panel.test.js`
- * convention, the panel's settings state-machine logic is RESHAPED here as small
+ * `node --test`. The panel's settings state-machine logic is therefore RESHAPED here as small
  * pure functions and driven against the REAL shared layer that owns the state —
  * the `sync-store` settings helpers (`getSettings`/`setSettings`), the
  * `connection-test` helpers (`testConnection`/`settingsFingerprint`), and the
@@ -43,7 +42,12 @@ import assert from 'node:assert/strict';
 import fc from 'fast-check';
 
 import { createEmptySyncState, getSettings, setSettings } from '../../sync-store.js';
-import { testConnection, settingsFingerprint } from '../../connection-test.js';
+import {
+  testConnection,
+  settingsFingerprint,
+  authDisablePatch,
+  connectionStatusLine,
+} from '../../connection-test.js';
 import { createSyncScheduler } from '../../sync-scheduler.js';
 
 // ─── Reshaped panel logic (the panel's behaviour, not its text) ───────────────
@@ -172,21 +176,15 @@ function recordConnectionTest(syncState, syncSettings, reason) {
 }
 
 /**
- * The 401/403 auto-disable + needs-retest transition. Reshaped from the
- * desktop `disableAutoSync({ needsRetest: true })` and the extension service
- * worker's background auto-disable: persist `autoSync:false`, flag the prior
- * test as an auth failure, and clear the tested fingerprint so the enable rule
- * demands a fresh pass.
+ * The 401/403 auto-disable both hosts apply: the shared patch, as the desktop
+ * panel's `disableAutoSync({ invalidateTest: 'auth' })` and the extension
+ * service worker's background auto-disable write it.
  *
  * @param {import('../../sync-types.js').SyncState} syncState
  * @returns {void}
  */
 function applyAuthAutoDisable(syncState) {
-  setSettings(syncState, {
-    autoSync: false,
-    connectionTest: 'auth',
-    testedSettingsFingerprint: null,
-  });
+  setSettings(syncState, authDisablePatch());
 }
 
 // ─── Mocked fetch (mirrors connection-test.test.js conventions) ───────────────
@@ -482,7 +480,15 @@ describe('401/403 auto-disable forces OFF + needs-retest', () => {
     const settings = getSettings(state);
     assert.equal(settings.autoSync, false, 'auto-disabled');
     assert.equal(settings.connectionTest, 'auth', 'flagged for re-test');
-    assert.equal(settings.testedSettingsFingerprint, null, 'prior fingerprint cleared');
+    assert.equal(
+      settings.testedSettingsFingerprint,
+      settingsFingerprint(SERVER, KEY),
+      'the failure belongs to the settings it was taken against',
+    );
+    assert.equal(
+      connectionStatusLine(settings, SERVER, KEY)?.text,
+      'Authentication failed — check your API key, then test again.',
+    );
     assert.equal(
       canEnableAutoSync(syncSettings, state),
       false,

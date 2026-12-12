@@ -15,7 +15,9 @@ How to record and send workflows with the Docent Chrome extension. It needs Chro
 3. Click **Done this step** (labeled **Commit** in simple mode).
 4. Repeat for each step.
 
-Captured actions collect in the **Captured actions** list until you commit the step ([Pending actions](#pending-actions) gives the rules). For the full capture rules (what is recorded, and the actions the extension leaves out), see [Extension capture](../architecture/application/extension/capture-principles.md).
+Captured actions collect in the **Captured actions** list until you commit the step ([Pending actions](#pending-actions) gives the rules). For the full capture rules (what is recorded, and the actions the extension leaves out), see [Extension capture](../architecture/application/extension/capture-principles.md). If an action you took is missing from the recording, the [troubleshooting index](troubleshooting.md#capture) lists the usual causes.
+
+A paste is recorded as the key you pasted with (Ctrl+V, for example), or as a **paste into** line naming the field when you choose Paste in the browser's own menu; a drop is recorded as the drag. The text they put in the field is not recorded. Typing in a field that took a paste or a drop is then recorded key by key, one line per key, while the page stays open, and not as the field's text; in a password field it is still one masked entry. That holds also for a paste or a drop made while the recording is paused, which is itself not recorded. A paste made before the extension started recording in that page, or in a page you have since reloaded, is not seen, and typing in that field is recorded as its text, pasted part included. [Capture Principles CP-21](../architecture/system/capture-principles.md#distinguishing-action-from-effect) says why.
 
 ## Pending actions
 
@@ -47,6 +49,18 @@ Each browser window has its own side panel. Each panel works on the project and 
 
 To record into this panel's recording again, open it again from its project.
 
+## Storage warning
+
+The extension keeps projects and captured actions in the browser's storage, which has a quota of 10 MiB. A banner on every view warns before it runs out:
+
+| Banner                                                                                | Appears                                                  | Capture                                                                                 |
+| ------------------------------------------------------------------------------------- | -------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| "Storage is almost full — capture paused. Export or delete a project to free space."  | At 8 MiB in use                                          | Paused: an action you perform meanwhile is not captured. **Keep recording** resumes it. |
+| "Storage is almost full — still recording. Export or delete a project to free space." | After you choose **Keep recording**                      | Running.                                                                                |
+| "Storage is full — capture stopped. Export or delete a project to free space."        | When the browser refuses a write because storage is full | Stopped. **Keep recording** is not offered.                                             |
+
+Docent never deletes anything to make room, so only your own actions free space: export the projects you want to keep, then delete projects or recordings you no longer need, or clear pending actions. The two almost-full banners clear, and capture resumes, once usage is below 7.5 MiB. The [persistence document](../architecture/system/persistence.md#storage-pressure) has the bands.
+
 ## Edit steps
 
 | Control         | Action                                              |
@@ -58,6 +72,8 @@ To record into this panel's recording again, open it again from its project.
 | Drag            | Reorder steps                                       |
 
 With the keyboard: press Tab to a step's text and Enter to view its recorded actions, and Alt+Up or Alt+Down to move the step one place up or down. To rename a project or a recording, click its title, or press Tab to it and Enter; a box asks for the new name.
+
+A project and a recording each have a **Metadata** list of key and value rows. A value with a comma is saved as a list of its parts, and rows that share a key are saved as one list of all their values. A row you have not edited keeps the value it was saved with.
 
 ## Export
 
@@ -74,7 +90,7 @@ Click **Import** on the projects list and choose a previously exported `.docent.
 
 A file failing the bounds, the stamp or the schema check is rejected with "Import failed: file does not match the Docent format." and the reason under it: the stamp rule's, the size or depth bound the file exceeds, or the first few validation errors. Nothing is imported. If the packaged validator itself cannot load, the stamp check still runs, the import goes ahead without the bounds and schema checks, and the console logs it.
 
-Importing a project that already exists creates a fresh copy. The copy gets a new identity, and its name gets the suffix " (copy)". The existing project is never overwritten or merged.
+Importing a project that already exists creates a fresh copy. The copy gets a new project id and new recording ids, and its name gets the suffix " (copy)". The existing project is never overwritten or merged.
 
 ## Send
 
@@ -83,7 +99,7 @@ Dispatch recordings directly from the extension, with no terminal or Node.js.
 ### Configure the endpoint
 
 1. Click the gear icon to open Settings.
-2. Enter the **Dispatch endpoint** URL (`http://` or `https://`). Once an API key is set, `https://` is required except for a loopback address. The full policy is in [Dispatch — endpoint URL policy](../api/dispatch.md#endpoint-url-policy).
+2. Enter the **Dispatch endpoint** URL (`https://`; `http://` only for a loopback address such as `localhost`). The full policy is in [Dispatch — endpoint URL policy](../api/dispatch.md#endpoint-url-policy).
 3. Optionally enter an **API key**, sent as `Authorization: Bearer <key>`.
 4. Click **Save**.
 
@@ -104,11 +120,11 @@ Sync keeps projects in step with a sync server, so recordings made on one machin
 ### Configure the sync server
 
 1. Click the gear icon to open Settings.
-2. Enter the **Sync server** URL (`http://` or `https://`). Once an API key is set, `https://` is required except for a loopback address.
+2. Enter the **Sync server** URL (`https://`; `http://` only for a loopback address such as `localhost`).
 3. Optionally enter an **API key**, sent as `Authorization: Bearer <key>`.
 4. Click **Save**.
 
-Saving a changed URL or API key invalidates the previous connection test and turns Auto-sync off until a fresh test passes. Saving unchanged settings leaves the previous test valid.
+Saving a changed URL or API key invalidates the previous connection test and turns Auto-sync off until a fresh test passes. Saving unchanged settings leaves the previous test valid. Saving with an empty URL removes the sync server and its API key.
 
 ### Test the connection
 
@@ -131,7 +147,7 @@ Auto-sync runs in the background, with the side panel closed and across browser 
 A sync follows the main recording events, with bursts of events folded together:
 
 - committing a step;
-- closing a recording (leaving its view; in the extension, pausing capture also requests one);
+- closing a recording (leaving its view; closing the side panel is not leaving it, and the backstop sync below carries what follows);
 - creating or deleting a project or recording.
 
 A backstop sync runs about once a minute. It also carries every other kind of edit and brings in other machines' changes. While you are recording, automatic syncs stay quiet. An authentication failure during any sync turns Auto-sync off. Test the connection again to re-enable it.
@@ -140,7 +156,7 @@ A backstop sync runs about once a minute. It also carries every other kind of ed
 
 Two Settings toggles, both off by default, let a sync apply safe incoming changes without holding them for review:
 
-- **Auto-accept updates** applies an incoming change to a recording you have not changed, when the change only extends that recording (same name and metadata).
+- **Auto-accept updates** applies an incoming change to a recording you have not changed, when the change only extends that recording (same name and metadata). That includes another device's edits and deletions of existing steps: Docent records each as a new version. An edited step's earlier versions stay in its History view; a deleted step leaves the list, and its versions stay in the recording's history, which an export or a send carries.
 - **Auto-accept deletions** applies a server-side deletion of a recording or project you have not changed. A project whose name and metadata this client and the server have not yet agreed on counts as changed.
 
 Neither toggle ever resolves a conflict. A change to a recording you have open in a recording view of any side panel, or a deletion of the project that holds it, waits until you leave the recording; opening Settings, a step, its history or a review over the recording does not leave it. A recording that uncommitted actions wait for is kept the same way while they wait (see [What a sync does](#what-a-sync-does)). A toggle change takes effect from the next sync. It also covers items already waiting for your review: turn a toggle on and the next sync applies the matching undecided items. The exact rules are in the [Sync Protocol's reconcile phase](../api/sync-protocol.md#reconcile-phase).
@@ -183,7 +199,7 @@ A badge also goes away at a sync that finds this device and the server holding t
 
 ### Resolve a review
 
-The review view shows the incoming version. **Accept** applies it to your data and clears the badge. **Decline** keeps your version here, and the server keeps its own: your version does not reach the server or your other devices. If you later edit that item, the two versions become a conflict and you choose between them. The same incoming version is not offered again, but a newer one is.
+The review view shows the incoming version. **Accept** applies it to your data and clears the badge; for a project you still have, it applies the project's name and metadata, and each recording keeps its own badge. A project that was deleted on the server is removed when you accept. **Decline** keeps your version here, and the server keeps its own: your version does not reach the server or your other devices. If you later edit that item, the two versions become a conflict and you choose between them. The same incoming version is not offered again, but a newer one is.
 
 ### Resolve a conflict
 
