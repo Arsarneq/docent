@@ -1535,14 +1535,14 @@ test.describe('SW Lifecycle: tab create/close/switch', () => {
     }, newTabId);
   });
 
-  test('tab created during recent user action is suppressed (programmatic)', async ({
+  test('tab created during recent user action writes its context_open and is marked page-opened', async ({
     serviceWorker,
   }) => {
     await resetState(serviceWorker);
     await enableRecording(serviceWorker);
 
-    // Simulate a recent in-page user action so the next tab create is treated
-    // as a side-effect (window.open / target=_blank) and suppressed.
+    // A recent in-page user action: the next tab is taken for one the page
+    // opened (window.open / target=_blank), introduced all the same (core CP-17).
     await serviceWorker.evaluate(async () => {
       await chrome.storage.local.set({ lastUserActionTimestamp: Date.now() });
     });
@@ -1553,10 +1553,12 @@ test.describe('SW Lifecycle: tab create/close/switch', () => {
     });
     await new Promise((r) => setTimeout(r, 500));
 
-    // The onCreated handler ran but should have suppressed the context_open.
     const actions = await readPending(serviceWorker);
     const opens = actions.filter((a) => a.type === 'context_open');
-    expect(opens.length).toBe(0);
+    expect(opens.map((a) => a.context_id)).toEqual([tabId]);
+    expect(
+      await serviceWorker.evaluate(() => globalThis.__docentCaptureBookkeeping.pageOpenedTabs()),
+    ).toEqual([tabId]);
 
     await serviceWorker.evaluate(async (id) => {
       await chrome.tabs.remove(id);

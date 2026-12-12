@@ -2,8 +2,9 @@
  * Worker capture bookkeeping — observed through the worker's introspection
  * handle.
  *
- * The active-frame registry (extension capture-principles ECP-3) and the
- * programmatic-tab set are worker-internal. What this spec pins of the
+ * The active-frame registry (extension capture-principles ECP-3) is
+ * worker-internal, and the page-opened tab set (ECP-8) is the worker's own
+ * session-storage state. What this spec pins of the
  * registry's departures, no append can report — so the handle is the only
  * observer of it: a closed tab's frames can no longer send, while stopped
  * every append is refused whatever the registry holds, and each clear case
@@ -15,7 +16,7 @@
  * on. Each case that observes those structures reaches them through the
  * introspection handle the worker exposes on its own globalThis (extension
  * runtime ERT-5), and the group such a case belongs to is the handle verb its
- * observation rests on — reading, planting, or wiping. The handle's
+ * observation rests on — reading, planting, wiping, or stopping. The handle's
  * reachability is stated with the surface it belongs to (extension runtime
  * ERT-5); here it means Playwright's serviceWorker.evaluate, so these
  * observations leak nothing to page-adjacent contexts.
@@ -40,7 +41,7 @@
  * additionally in the route-state where the flag does not transition — the
  * leading clear on the `RECORDING_START` and `RECORDING_CREATE` handlers, and
  * the stop chokepoint — so the watch never runs and that call-site clear is
- * the only one. A planted programmatic-tab entry serves the same purpose on
+ * the only one. A planted page-opened entry serves the same purpose on
  * the set, where the close suppression (extension capture-principles ECP-12)
  * is varied one conjunct at a time: inside the recent-action window, planted
  * membership suppresses the close proxy for a tab closed after a user action
@@ -48,21 +49,15 @@
  * membership-varied control; past that window, the same planted membership
  * leaves the proxy appended.
  *
- * WIPING simulates the in-memory loss an MV3 idle suspension causes, which
- * Playwright cannot force — a distinct limitation from the reload-reconnect
- * constraint the suspension-survival spec's header records. The wipe
- * members empty each structure outside any production trigger, and what is
- * pinned is the loss signature: the lazy reseed restoring the appending
- * tab's entry after a wiped registry, and a wiped programmatic-tab set
- * letting a scripted close append a context_close the user never performed,
- * the degradation the correlation-marker class already admits (extension
- * runtime ERT-1). The set's loss case runs one flow twice, and the first run
- * is its control, on organic membership: a real click opens a popup tab by
- * script, so the worker classifies the tab into the set at its creation with
- * nothing planted, and with the set intact that membership suppresses the
- * tab's scripted close (extension capture-principles ECP-12). The second run
- * wipes the set between the open and the close, so the wipe is the one
- * difference between the suppressed close and the appended one.
+ * WIPING simulates the in-memory loss an MV3 idle suspension causes for the
+ * registry: the wipe member empties it outside any production trigger, and
+ * what is pinned is the loss signature, the lazy reseed restoring the
+ * appending tab's entry (extension runtime ERT-1).
+ *
+ * STOPPING the worker is the real suspension, through the browser's own
+ * debugging protocol: the set is held in storage, so a popup tab a real click
+ * opened keeps its membership across the stop, and its scripted close after
+ * it is still not written (extension capture-principles ECP-8, ECP-12).
  *
  * One case belongs to none of those groups, because it reaches neither
  * structure the handle observes: the platform premise the same-value routes
@@ -93,7 +88,7 @@ import {
 // scripted close must land INSIDE the recent-action window (a quarter of it,
 // capped at 300 ms — at today's window the cap is what holds); the
 // creation-window lapse must EXCEED the creation window, so a tab opened after
-// it cannot be classified programmatic; and the closed-window lapse must
+// it cannot be marked page-opened; and the closed-window lapse must
 // EXCEED the close window, so a close landing after it falls outside the close
 // suppression's timing conjunct. Each of these stays a duration because it is
 // a window under test; every other wait keys on an observable signal.
@@ -137,7 +132,7 @@ const test = baseTest.extend({
   // Readiness is the projects view rendering, not a clock bet.
   panelPage: async ({ context, extensionId }, use) => {
     const page = await context.newPage();
-    await page.goto(`chrome-extension://${extensionId}/sidepanel/index.html`);
+    await page.goto(`chrome-extension://${extensionId}/manifest.json`);
     await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 10000 });
     await use(page);
     await page.close();
@@ -201,8 +196,8 @@ const readRegistry = async (serviceWorker) => {
   return new Map(pairs);
 };
 
-const readProgrammaticTabs = (serviceWorker) =>
-  serviceWorker.evaluate(() => globalThis.__docentCaptureBookkeeping.programmaticTabs());
+const readPageOpenedTabs = (serviceWorker) =>
+  serviceWorker.evaluate(() => globalThis.__docentCaptureBookkeeping.pageOpenedTabs());
 
 const plantFrame = (serviceWorker, tabId, frameId) =>
   serviceWorker.evaluate(
@@ -210,17 +205,11 @@ const plantFrame = (serviceWorker, tabId, frameId) =>
     [tabId, frameId],
   );
 
-const plantProgrammaticTab = (serviceWorker, tabId) =>
-  serviceWorker.evaluate(
-    (t) => globalThis.__docentCaptureBookkeeping.plantProgrammaticTab(t),
-    tabId,
-  );
+const plantPageOpenedTab = (serviceWorker, tabId) =>
+  serviceWorker.evaluate((t) => globalThis.__docentCaptureBookkeeping.plantPageOpenedTab(t), tabId);
 
 const wipeFrameRegistry = (serviceWorker) =>
   serviceWorker.evaluate(() => globalThis.__docentCaptureBookkeeping.wipeFrameRegistry());
-
-const wipeProgrammaticTabs = (serviceWorker) =>
-  serviceWorker.evaluate(() => globalThis.__docentCaptureBookkeeping.wipeProgrammaticTabs());
 
 /** Write the recording flag directly in extension storage (no message route). */
 const writeRecordingFlag = (serviceWorker, value) =>
@@ -366,13 +355,8 @@ const waitForRegistry = (serviceWorker, predicate, opts) =>
     ...opts,
   });
 
-const waitForProgrammaticTabs = (serviceWorker, predicate, opts) =>
-  waitForState(
-    () => readProgrammaticTabs(serviceWorker),
-    predicate,
-    'programmatic-tab state',
-    opts,
-  );
+const waitForPageOpenedTabs = (serviceWorker, predicate, opts) =>
+  waitForState(() => readPageOpenedTabs(serviceWorker), predicate, 'page-opened tab state', opts);
 
 const waitForActions = (serviceWorker, predicate, opts) =>
   waitForState(() => getPendingActions(serviceWorker), predicate, 'actions', {
@@ -427,7 +411,7 @@ async function clickAwaitingRecentAction(serviceWorker, page, selector) {
 /**
  * Open a tab no recent user action precedes and wait for it to register, then
  * hand back the page and its tab id. A tab created with no recent user action
- * is not tracked as programmatic (extension capture-principles ECP-12), and the
+ * is not marked page-opened (extension capture-principles ECP-8), and the
  * whole set is asserted empty here — each caller opens with nothing planted —
  * rather than at each caller. `baseTabs` is the registry's key set before the
  * tab opens, so the new tab is the one key it lacks. The planted-membership
@@ -440,8 +424,8 @@ async function openUntrackedTab(serviceWorker, context, baseTabs, html) {
   const registered = await waitForRegistry(serviceWorker, (r) => r.size === baseTabs.size + 1);
   const tabId = [...registered.keys()].find((k) => !baseTabs.has(k));
   expect(
-    await readProgrammaticTabs(serviceWorker),
-    `the programmatic-tab set must be empty once untracked tab ${tabId} registers`,
+    await readPageOpenedTabs(serviceWorker),
+    `the page-opened tab set must be empty once untracked tab ${tabId} registers`,
   ).toEqual([]);
   return { page, tabId };
 }
@@ -782,7 +766,7 @@ test.describe('worker capture bookkeeping through the introspection handle', () 
     await expectRegistryEmptied(serviceWorker, seedCoveredIds);
   });
 
-  test('a planted programmatic-tab entry suppresses the close proxy for a tab closed after a user action', async ({
+  test('a planted page-opened entry suppresses the close proxy for a tab closed after a user action', async ({
     testPage,
     serviceWorker,
     context,
@@ -800,8 +784,8 @@ test.describe('worker capture bookkeeping through the introspection handle', () 
 
     // Plant it, then close it right after a real user action: the planted
     // entry is consumed at the close and the proxy is suppressed.
-    await plantProgrammaticTab(serviceWorker, page2Id);
-    expect(await readProgrammaticTabs(serviceWorker)).toEqual([page2Id]);
+    await plantPageOpenedTab(serviceWorker, page2Id);
+    expect(await readPageOpenedTabs(serviceWorker)).toEqual([page2Id]);
     // The close must follow a recent user action.
     await clickAwaitingRecentAction(serviceWorker, testPage, '#btn');
     await page2.close();
@@ -816,7 +800,7 @@ test.describe('worker capture bookkeeping through the introspection handle', () 
 
     // Control: the same close without a planted entry appends the proxy. Let
     // the recent-action window from the click above lapse first, so this tab's
-    // creation is not itself classified programmatic.
+    // creation is not itself marked page-opened.
     await testPage.waitForTimeout(CREATION_WINDOW_LAPSE);
     const { page: page3, tabId: page3Id } = await openUntrackedTab(
       serviceWorker,
@@ -834,7 +818,7 @@ test.describe('worker capture bookkeeping through the introspection handle', () 
     );
   });
 
-  test('a programmatic tab closed after the recent-action window lapses still appends the close proxy', async ({
+  test('a page-opened tab closed after the recent-action window lapses still appends the close proxy', async ({
     testPage,
     serviceWorker,
     context,
@@ -856,8 +840,8 @@ test.describe('worker capture bookkeeping through the introspection handle', () 
 
     // Plant the membership this case holds, and read it back: the conjunct
     // this case does not vary is present from here on.
-    await plantProgrammaticTab(serviceWorker, page2Id);
-    expect(await readProgrammaticTabs(serviceWorker)).toEqual([page2Id]);
+    await plantPageOpenedTab(serviceWorker, page2Id);
+    expect(await readPageOpenedTabs(serviceWorker)).toEqual([page2Id]);
 
     // Stamp the marker on the click's own signal, then let the close window
     // lapse.
@@ -872,7 +856,7 @@ test.describe('worker capture bookkeeping through the introspection handle', () 
     // which is what makes the lapse an asserted precondition rather than a
     // clock bet. The age only grows between this read and the close, so what
     // is asserted here holds there too.
-    expect(await readProgrammaticTabs(serviceWorker)).toEqual([page2Id]);
+    expect(await readPageOpenedTabs(serviceWorker)).toEqual([page2Id]);
     expect(
       await readRecentActionAge(serviceWorker),
       'the close must land outside the recent-action window this case varies',
@@ -920,9 +904,10 @@ test.describe('worker capture bookkeeping through the introspection handle', () 
     expect([...healed.keys()]).toContain(appendingTabId);
   });
 
-  test('a simulated suspension loss of the programmatic-tab set turns a scripted close into a recorded context_close', async ({
+  test('the page-opened tab set outlives a real worker stop, so a scripted close after it is still not written', async ({
     testPage,
     serviceWorker,
+    context,
   }) => {
     // Real user clicks drive both the open and the close: #opener calls
     // window.open directly in its handler; #closer closes the popup on a short
@@ -935,7 +920,7 @@ test.describe('worker capture bookkeeping through the introspection handle', () 
       let w = null;
       // A bare _blank open lands in a TAB of the same window: the later close
       // must arrive as a tab close, not a whole-window close (which the close
-      // proxy suppresses as cascading regardless of the tracking set).
+      // proxy suppresses as cascading regardless of the set).
       document.getElementById('opener').addEventListener('click', () => {
         w = window.open('about:blank', '_blank');
       });
@@ -944,35 +929,52 @@ test.describe('worker capture bookkeeping through the introspection handle', () 
       });
     }, CLOSE_AFTER_ACTION_DELAY);
 
-    // Control: an organically tracked programmatic tab's scripted close is
-    // suppressed — no context_close enters the stream.
-    await testPage.click('#opener');
-    const withPopup1 = await waitForProgrammaticTabs(serviceWorker, (tabs) => tabs.length === 1);
-    const popup1Id = withPopup1[0];
-    await testPage.click('#closer');
-    await waitForProgrammaticTabs(serviceWorker, (tabs) => tabs.length === 0);
-    // The set-delete is observed before the close handler finishes deciding, so
-    // let the stream settle before the negative read.
-    await waitForActionsToSettle(serviceWorker, testPage);
-    const afterControl = await getPendingActions(serviceWorker);
-    expect(
-      afterControl.filter((a) => a.type === 'context_close' && a.context_id === popup1Id),
-    ).toHaveLength(0);
+    const extensionPage = await context.newPage();
+    const extensionId = new URL(serviceWorker.url()).host;
+    await extensionPage.goto(`chrome-extension://${extensionId}/manifest.json`);
+    await testPage.bringToFront();
 
-    // SIMULATED suspension loss: wipe the set the way a worker suspension
-    // would lose it, then run the identical flow. The close proxy now appends
-    // a context_close the user never performed — the loss signature of the
-    // degradation the correlation-marker class already admits.
     await testPage.click('#opener');
-    const withPopup2 = await waitForProgrammaticTabs(serviceWorker, (tabs) => tabs.length === 1);
-    const popup2Id = withPopup2[0];
-    await wipeProgrammaticTabs(serviceWorker);
-    expect(await readProgrammaticTabs(serviceWorker)).toEqual([]);
+    const withPopup = await waitForPageOpenedTabs(serviceWorker, (tabs) => tabs.length === 1);
+    const popupId = withPopup[0];
+
+    // A REAL suspension: the browser stops the worker, as it does when the
+    // worker is idle, and starts it again for the next event, so everything the
+    // worker held in memory is gone. The debugging protocol stops the workers
+    // of the page it is attached to, so it is attached to a page of the
+    // extension's own (its manifest, which opens no port to the worker). A
+    // marker left in the worker's memory before the stop, and missing after
+    // it, shows the worker that decides the close is a new one.
+    await serviceWorker.evaluate(() => {
+      globalThis.__beforeStop = true;
+    });
+    const cdp = await context.newCDPSession(extensionPage);
+    const versions = [];
+    cdp.on('ServiceWorker.workerVersionUpdated', ({ versions: v }) => versions.push(...v));
+    await cdp.send('ServiceWorker.enable');
+    const [running] = await waitForState(
+      async () => versions.filter((v) => v.runningStatus === 'running'),
+      (r) => r.length > 0,
+      'a running worker version',
+    );
+    versions.length = 0;
+    await cdp.send('ServiceWorker.stopWorker', { versionId: running.versionId });
+    await waitForState(
+      async () => versions.filter((v) => v.runningStatus === 'stopped'),
+      (r) => r.length > 0,
+      'the worker stopped',
+    );
+
     await testPage.click('#closer');
-    await waitForActions(
-      serviceWorker,
-      (actions) =>
-        actions.filter((a) => a.type === 'context_close' && a.context_id === popup2Id).length === 1,
+    const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
+    expect(await worker.evaluate(() => globalThis.__beforeStop ?? null)).toBeNull();
+    // The popup's removal is the set's last event: once the entry is gone the
+    // close handler has decided, so the stream is read after it settles.
+    await waitForPageOpenedTabs(worker, (tabs) => tabs.length === 0);
+    await waitForActionsToSettle(worker, testPage);
+    const actions = await getPendingActions(worker);
+    expect(actions.filter((a) => a.type === 'context_close' && a.context_id === popupId)).toEqual(
+      [],
     );
   });
 });

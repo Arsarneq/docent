@@ -3014,14 +3014,15 @@ test.describe('Keyboard activation', () => {
     expect(summary(actions)).toEqual([['key', 'Space', false, '#inner']]);
   });
 
-  test('regression_695_tab_opened_at_the_release_of_a_held_space_is_the_page_s', async ({
+  test('regression_695_tab_opened_at_the_release_of_a_held_space_is_introduced_beside_the_key', async ({
     testPage,
     serviceWorker,
     context,
   }) => {
     // The button's own code opens the tab when the press is released, long
     // after the keydown: the release is the moment the worker correlates on,
-    // so the tab is taken for a page-opened one, as after a pointer click.
+    // so the tab is the key's establishment entry, its context_open written
+    // beside the key with the page's tab as its opener (core CP-17).
     await testPage.focus('#opener');
     await testPage.keyboard.down('Space');
     await testPage.waitForTimeout(900);
@@ -3031,7 +3032,9 @@ test.describe('Keyboard activation', () => {
     await waitForActionsToSettle(serviceWorker, testPage);
 
     const actions = await getPendingActions(serviceWorker);
-    expect(actions.map((a) => a.type)).toEqual(['key']);
+    expect(actions.map((a) => a.type)).toEqual(['key', 'context_open']);
+    expect(actions[1].opener_context_id).toBe(actions[0].context_id);
+    expect(actions[1].context_id).not.toBe(actions[0].context_id);
   });
 
   for (const key of ['Enter', 'Space']) {

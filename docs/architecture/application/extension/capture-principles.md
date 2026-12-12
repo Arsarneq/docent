@@ -301,11 +301,10 @@ The Right-click → Open in new tab row is
 the menu pick's proxy as core CP-17 states it: the `context_open` and the
 navigation that loads the link's destination together record the establishment.
 A click on a link the browser opens in a new tab, and a click whose page opens a
-window, are captured directly, and core CP-17 places the new context's entries
-beside them; the worker's suppression of a tab created in correlation with an
-in-page action (its recent-action test, ECP-8) withholds their `context_open`, a
-capture gap against core CP-17, whose link half
-[docent#252](https://github.com/Arsarneq/docent/issues/252) tracks.
+window, are captured directly, and the worker writes the new context's
+`context_open` beside them, as core CP-17 places it, whether the browser or the
+page's code opened the context; the navigation that loads a link's destination
+is written beside it as for the menu pick.
 
 ---
 
@@ -316,14 +315,16 @@ observable signals:
 
 - `event.isTrusted` rejects programmatic DOM events
 - Chrome's `transitionType` identifies browser chrome navigations vs effects
-- `programmaticTabs` set tracks every tab created within 500 ms after an
-  in-page action (`window.open()` and its like)
+- the page-opened tab set holds every tab created within 500 ms after an
+  in-page action (`window.open()` and its like), so that a close of such a tab
+  soon after an in-page action is taken for the page's `window.close()`; it is
+  held in `chrome.storage.session`, so a worker suspension keeps it
 - Timing windows (ECP-5 states where each lives; see code for values)
 
 The listed signals illustrate how this clause reads the stream;
 core CP-2 decides what the filter excludes: CP-6's effects, save a proxy (CP-7)
 and a context's establishment entries (CP-17); ECP-12 lists the surface's
-exceptions, and ECP-7 the establishment entries the worker withholds. Same-document (SPA) navigations are not
+exceptions. Same-document (SPA) navigations are not
 captured: navigate proxies come from committed navigations only, and no
 history-state or fragment listener exists.
 
@@ -418,7 +419,7 @@ machine, including live-capture behaviour at the boundary.
 - A second navigation to the same address within five seconds of the last recorded one in any tab, reloads excepted, is dropped as a repeat, and a re-navigation the user asked for with it. A departure (core CP-18; [docent#850](https://github.com/Arsarneq/docent/issues/850)).
 - A browser-chrome navigation the browser marks as redirected by the server or the page writes no `navigate`, so a typed address the site redirects records none. A departure (core CP-18; [docent#850](https://github.com/Arsarneq/docent/issues/850)).
 - A navigation into an internal scheme (exactly `chrome://`, `chrome-extension://` and `about:`), a typed address among them, is not written: the internal schemes are outside the surface.
-- A tab the user opened (Ctrl+T, Ctrl+N or Ctrl+Shift+T, for example) within 500 ms after an in-page action writes no `context_open`: the tab is taken for a page-opened one. A departure (core CP-18; [docent#851](https://github.com/Arsarneq/docent/issues/851)).
+- A tab a page opens with no user action behind it (from its own interval, where the browser lets it, for example) writes a `context_open`, as a tab the user opened does: the browser's tab events do not tell the two apart, and core CP-17 makes such a tab an effect until a user action is taken in it. A departure (core CP-18; [docent#851](https://github.com/Arsarneq/docent/issues/851)).
 - The close, within 2000 ms after an in-page action, of a tab the user opened within 500 ms after an in-page action is not written: the tab is taken for a page-opened one. A departure (core CP-18; [docent#851](https://github.com/Arsarneq/docent/issues/851)).
 - The user's close (Ctrl+W or the tab's X), within 2000 ms after an in-page action, of a tab a page opened is not written: the close is taken for the page's `window.close()`. A departure (core CP-18; [docent#851](https://github.com/Arsarneq/docent/issues/851)).
 - A click or right-click whose picked element is the body or the document element is not written. A departure (core CP-18; [docent#852](https://github.com/Arsarneq/docent/issues/852)).

@@ -59,6 +59,7 @@ import {
 import { STORAGE_QUOTA_KEY, classifyStoragePressure } from '../lib/storage-quota.js';
 import { isTrustedActionSender } from '../lib/frame-trust.js';
 import { createHeldKeysRelay } from '../lib/held-keys-relay.js';
+import { createPageOpenedTabs } from '../lib/page-opened-tabs.js';
 import { NOT_ACTIVE_RECORDING, namesActiveRecording } from '../lib/active-recording.js';
 import {
   classifyNavigation,
@@ -439,8 +440,8 @@ function holdAppendsBehind(sender, work) {
 
 /**
  * Introspection handle over the worker's in-memory capture bookkeeping — the
- * active-frame registry above and the programmatic-tab set declared with its
- * consumers below — and over the tab set a record-start would target, which is
+ * active-frame registry above and the page-opened tab set declared with its
+ * consumers below (held in session storage) — and over the tab set a record-start would target, which is
  * no worker structure at all: it is answered by running the seed's own query
  * above, so an observer of what a clear spared never restates that set. The
  * member surface — what each member reaches and what it does — and why the
@@ -455,18 +456,16 @@ function holdAppendsBehind(sender, work) {
 globalThis.__docentCaptureBookkeeping = Object.freeze({
   /** Snapshot of the active-frame registry as [tabId, frameId[]] pairs. */
   frameRegistry: () => [...activeFrames].map(([tabId, frames]) => [tabId, [...frames]]),
-  /** Snapshot of the programmatic-tab set as tabId[]. */
-  programmaticTabs: () => [...programmaticTabs],
+  /** Snapshot of the page-opened tab set as tabId[]. */
+  pageOpenedTabs: () => pageOpenedTabs.ids(),
   /** The ids a record-start would target, read through the seed's own query. */
   captureTargetTabIds: async () => (await queryCaptureTargetTabs()).map((t) => t.id),
   /** Register a (tabId, frameId) entry the way a production registration does. */
   plantFrame: (tabId, frameId) => registerFrame(tabId, frameId),
-  /** Plant a programmatic-tab entry. */
-  plantProgrammaticTab: (tabId) => programmaticTabs.add(tabId),
+  /** Add a tab to the page-opened tab set the way the tab-created decision does. */
+  plantPageOpenedTab: (tabId) => pageOpenedTabs.add(tabId),
   /** Simulate suspension loss of the registry (raw wipe, not a clear path). */
   wipeFrameRegistry: () => activeFrames.clear(),
-  /** Simulate suspension loss of the programmatic-tab set. */
-  wipeProgrammaticTabs: () => programmaticTabs.clear(),
 });
 
 // ─── Boot ─────────────────────────────────────────────────────────────────────
@@ -902,9 +901,11 @@ let lastTabRemovedTimestamp = 0;
 let lastTabCreatedTimestamp = 0;
 let lastTabCreatedId = null;
 
-// Track tabs opened programmatically (window.open, link target=_blank).
-// Their close events should be suppressed (they were never captured as context_open).
-const programmaticTabs = new Set();
+// The tabs created just after an in-page action (window.open, link target=_blank):
+// a close of one soon after an in-page action is taken for the page's
+// window.close() and not recorded (extension capture principles ECP-8). Held in
+// session storage, so a worker suspension keeps it (extension runtime ERT-1).
+const pageOpenedTabs = createPageOpenedTabs(chrome.storage.session);
 
 // Another window or another program has the focus (or the browser has it
 // back): the release of a key held in a recorded tab can have gone there
@@ -947,18 +948,18 @@ chrome.tabs.onActivated.addListener(async ({ tabId, windowId: _windowId }) => {
   });
 });
 
-// New context opened — capture as proxy for browser chrome actions (Ctrl+T, Ctrl+N,
-// Ctrl+Shift+T). A tab opened as a side-effect of an in-page action (window.open,
-// link target=_blank) follows a recent in-page user action and is suppressed. The
+// New context opened — the proxy for a browser chrome action (Ctrl+T, Ctrl+N,
+// Ctrl+Shift+T), or the establishment entry of a tab an in-page action opened
+// (window.open, link target=_blank), written beside that action (core CP-17).
+// A tab created just after an in-page action is also marked page-opened. The
 // decision lives in lib/navigation-logic.js; this listener supplies the recording
-// state and the recent-action read, and owns the append. Track the timestamp so
-// onActivated can suppress the subsequent activation.
+// state and the recent-action read, and owns the mark and the append. Track the
+// timestamp so onActivated can suppress the subsequent activation.
 chrome.tabs.onCreated.addListener(async (tab) => {
   lastTabCreatedTimestamp = Date.now();
   lastTabCreatedId = tab.id;
   const recording = await isRecording();
-  // A recent in-page user action makes this tab a side-effect (window.open, link
-  // target=_blank, etc.); read only while recording.
+  // A recent in-page user action marks this tab page-opened; read only while recording.
   const decision = shouldCaptureTabCreated(tab, {
     isRecording: recording,
     hadRecentUserAction: recording
@@ -966,11 +967,7 @@ chrome.tabs.onCreated.addListener(async (tab) => {
       : false,
   });
   if (decision.action === 'skip') return;
-  if (decision.action === 'suppress_programmatic') {
-    programmaticTabs.add(tab.id);
-    return;
-  }
-  // Otherwise it's a browser chrome action (Ctrl+T, Ctrl+N, Ctrl+Shift+T) — capture as proxy.
+  if (decision.pageOpened) await pageOpenedTabs.add(tab.id);
   await appendSwAction({
     type: 'context_open',
     timestamp: Date.now(),
@@ -990,17 +987,17 @@ chrome.tabs.onRemoved.addListener(async (tabId, removeInfo) => {
   lastTabRemovedTimestamp = Date.now();
   // Clean up tracking regardless of recording state.
   heldKeysRelay.forgetTab(tabId);
-  const wasProgrammatic = programmaticTabs.delete(tabId);
   // The tab is gone — drop all of its frames from the active-frame registry.
   activeFrames.delete(tabId);
+  const wasPageOpened = await pageOpenedTabs.take(tabId);
   if (!(await isRecording())) return;
   // Cascading close (entire window closing) — not a distinct user action.
   if (removeInfo.isWindowClosing) return;
-  // If the tab was opened programmatically AND there's a recent in-page action,
+  // If the tab is page-opened AND there's a recent in-page action,
   // this is window.close() called from JavaScript — a side-effect.
   // Use a longer window (2000ms) because window.close() can be delayed.
   // If there's NO recent action, the user closed it manually (Ctrl+W, X button).
-  if (wasProgrammatic && (await wasRecentUserAction(TAB_CLOSED_USER_ACTION_WINDOW))) return;
+  if (wasPageOpened && (await wasRecentUserAction(TAB_CLOSED_USER_ACTION_WINDOW))) return;
   // Otherwise it's a browser chrome action (Ctrl+W, click X) — capture as proxy.
   await appendSwAction({
     type: 'context_close',

@@ -141,10 +141,13 @@ test.describe('Side-Effect Capture', () => {
     expect(types).toEqual(['click']);
   });
 
-  test('programmatic window.open lifecycle should not be captured', async ({
+  test("a window a click's handler opens is introduced beside the click, and its scripted close is not written", async ({
     testPage,
     serviceWorker,
   }) => {
+    // core CP-17: the window the page's code opens in the click's causal chain
+    // is the click's establishment entry; its window.close() is the page's
+    // effect, not written (extension ECP-8).
     await testPage.evaluate(() => {
       document.getElementById('btn').addEventListener('click', () => {
         setTimeout(() => {
@@ -159,7 +162,8 @@ test.describe('Side-Effect Capture', () => {
 
     const actions = await getPendingActions(serviceWorker);
     const types = actions.map((a) => a.type);
-    expect(types).toEqual(['click']);
+    expect(types).toEqual(['click', 'context_open']);
+    expect(actions[1].opener_context_id).toBe(actions[0].context_id);
   });
 
   test('timer-based value updates should not be captured', async ({ testPage, serviceWorker }) => {

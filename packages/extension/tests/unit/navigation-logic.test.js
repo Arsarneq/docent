@@ -245,29 +245,28 @@ describe('shouldCaptureTabCreated — basic decisions', () => {
     assert.equal(result.reason, 'not-recording');
   });
 
-  it('suppresses programmatic tab (recent user action = window.open)', () => {
+  it("captures a tab a click's handler opens (window.open) and marks it page-opened (core CP-17)", () => {
     const result = shouldCaptureTabCreated(
       { id: 2, openerTabId: 1, url: 'https://popup.example.com' },
       { isRecording: true, hadRecentUserAction: true },
     );
-    assert.equal(result.action, 'suppress_programmatic');
-    assert.equal(result.reason, 'recent-user-action');
+    assert.deepEqual(result, { action: 'capture', pageOpened: true });
   });
 
-  it('captures Ctrl+T (no recent user action, no opener)', () => {
+  it('captures Ctrl+T (no recent user action, no opener), not page-opened', () => {
     const result = shouldCaptureTabCreated(
       { id: 3, openerTabId: null, url: 'chrome://newtab/' },
       { isRecording: true, hadRecentUserAction: false },
     );
-    assert.equal(result.action, 'capture');
+    assert.deepEqual(result, { action: 'capture', pageOpened: false });
   });
 
-  it('captures Ctrl+N (new window, no recent user action)', () => {
+  it('captures Ctrl+N (new window, no recent user action), not page-opened', () => {
     const result = shouldCaptureTabCreated(
       { id: 4, openerTabId: null, url: null },
       { isRecording: true, hadRecentUserAction: false },
     );
-    assert.equal(result.action, 'capture');
+    assert.deepEqual(result, { action: 'capture', pageOpened: false });
   });
 });
 
@@ -279,37 +278,27 @@ describe('shouldCaptureTabCreated — session restore (Ctrl+Shift+T, manual test
       { id: 5, openerTabId: undefined, url: 'https://previously-closed.example.com' },
       { isRecording: true, hadRecentUserAction: false },
     );
-    assert.equal(result.action, 'capture');
+    assert.deepEqual(result, { action: 'capture', pageOpened: false });
   });
 
-  it('captures session restore even when tab has a URL', () => {
-    // Restored tabs immediately have their previous URL
-    const result = shouldCaptureTabCreated(
-      { id: 6, openerTabId: undefined, url: 'https://docs.example.com/page' },
-      { isRecording: true, hadRecentUserAction: false },
-    );
-    assert.equal(result.action, 'capture');
-  });
-
-  it('suppresses if user action happened just before restore (edge case)', () => {
-    // If user clicked something and then immediately Ctrl+Shift+T,
-    // the timing window might still be active — this is the known trade-off
+  it('captures a restore just after an in-page action too, taken for page-opened (ECP-12 close entry)', () => {
+    // Within the window the tab is taken for a page-opened one: its context_open
+    // is written all the same; only its close soon after an action is affected.
     const result = shouldCaptureTabCreated(
       { id: 7, openerTabId: undefined, url: 'https://restored.example.com' },
       { isRecording: true, hadRecentUserAction: true },
     );
-    assert.equal(result.action, 'suppress_programmatic');
-    assert.equal(result.reason, 'recent-user-action');
+    assert.deepEqual(result, { action: 'capture', pageOpened: true });
   });
 });
 
-describe('shouldCaptureTabCreated — link target=_blank suppression', () => {
-  it('suppresses target=_blank link (recent user action + openerTabId)', () => {
+describe('shouldCaptureTabCreated — link target=_blank (docent#252)', () => {
+  it('captures a target=_blank tab beside the click (recent user action + openerTabId)', () => {
     const result = shouldCaptureTabCreated(
       { id: 8, openerTabId: 1, url: 'https://external.example.com' },
       { isRecording: true, hadRecentUserAction: true },
     );
-    assert.equal(result.action, 'suppress_programmatic');
+    assert.deepEqual(result, { action: 'capture', pageOpened: true });
   });
 
   it('captures if opener present but no recent user action (manual open-in-new-tab)', () => {
@@ -318,7 +307,7 @@ describe('shouldCaptureTabCreated — link target=_blank suppression', () => {
       { id: 9, openerTabId: 1, url: 'https://example.com/page' },
       { isRecording: true, hadRecentUserAction: false },
     );
-    assert.equal(result.action, 'capture');
+    assert.deepEqual(result, { action: 'capture', pageOpened: false });
   });
 });
 

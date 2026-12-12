@@ -130,7 +130,7 @@ const LIB_PATH = 'packages/extension/lib/frame-trust.js';
  * do — the anchored shape every handle case is a variation on.
  */
 const handleSource = (body, head = `globalThis.${HANDLE_NAME} = Object.freeze({`) =>
-  ['const activeFrames = new Map();', 'const programmaticTabs = new Set();', head, body, '});'].join('\n'); // prettier-ignore
+  ['const activeFrames = new Map();', 'const pageOpenedTabs = new Set();', head, body, '});'].join('\n'); // prettier-ignore
 
 /**
  * The tracked background JavaScript the shipped closure runs over — the
@@ -721,15 +721,15 @@ describe('evaluateExtensionSurface — the clause states the closure the weld en
     // has stopped stating. Proven on the cross-wiring that reds both ways.
     const problems = evaluateExtensionSurface(
       makeSurface({
-        handleMembers: ['frameRegistry', 'programmaticTabs'],
-        docHandleMembers: ['frameRegistry', 'programmaticTabs'],
+        handleMembers: ['frameRegistry', 'pageOpenedTabs'],
+        docHandleMembers: ['frameRegistry', 'pageOpenedTabs'],
         handleReaches: [
-          { member: 'frameRegistry', name: 'programmaticTabs' },
-          { member: 'programmaticTabs', name: 'activeFrames' },
+          { member: 'frameRegistry', name: 'pageOpenedTabs' },
+          { member: 'pageOpenedTabs', name: 'activeFrames' },
         ],
         docHandleReaches: [
           { member: 'frameRegistry', names: ['activeFrames'] },
-          { member: 'programmaticTabs', names: ['programmaticTabs'] },
+          { member: 'pageOpenedTabs', names: ['pageOpenedTabs'] },
         ],
       }),
     );
@@ -1833,7 +1833,7 @@ describe('collectModuleBindings — the population the reach test runs against',
   it('collects every module-scope declaration form, declarator lists included', () => {
     const read = bindingsOf(
       [
-        'const activeFrames = new Map(), programmaticTabs = new Set();',
+        'const activeFrames = new Map(), pageOpenedTabs = new Set();',
         'let liveRecording = false;',
         'var legacy = 1;',
         'function registerFrame(tabId, frameId) { const local = tabId; return local; }',
@@ -1847,7 +1847,7 @@ describe('collectModuleBindings — the population the reach test runs against',
       'activeFrames',
       'legacy',
       'liveRecording',
-      'programmaticTabs',
+      'pageOpenedTabs',
       'registerFrame',
       'seedActiveFrames',
       'ticks',
@@ -2021,7 +2021,7 @@ describe('extractHandleSurface — one anchor, read whole', () => {
 
   it('never reads a commented-out member — the tokenizer keeps comments out', () => {
     const read = extractHandleSurface(
-      handleSource(['  // wipeProgrammaticTabs: () => programmaticTabs.clear(),', compliant].join('\n')), // prettier-ignore
+      handleSource(['  // wipePageOpenedTabs: () => pageOpenedTabs.clear(),', compliant].join('\n')), // prettier-ignore
     );
     assert.deepEqual(read.members, ['frameRegistry', 'wipeFrameRegistry']);
   });
@@ -2283,24 +2283,24 @@ describe('evaluateExtensionSurface — the handle legs', () => {
     // weld reds four times: two rows unmet, two reaches unstated.
     const problems = evaluateExtensionSurface(
       makeSurface({
-        handleMembers: ['frameRegistry', 'programmaticTabs'],
-        docHandleMembers: ['frameRegistry', 'programmaticTabs'],
+        handleMembers: ['frameRegistry', 'pageOpenedTabs'],
+        docHandleMembers: ['frameRegistry', 'pageOpenedTabs'],
         handleReaches: [
-          { member: 'frameRegistry', name: 'programmaticTabs' },
-          { member: 'programmaticTabs', name: 'activeFrames' },
+          { member: 'frameRegistry', name: 'pageOpenedTabs' },
+          { member: 'pageOpenedTabs', name: 'activeFrames' },
         ],
         docHandleReaches: [
           { member: 'frameRegistry', names: ['activeFrames'] },
-          { member: 'programmaticTabs', names: ['programmaticTabs'] },
+          { member: 'pageOpenedTabs', names: ['pageOpenedTabs'] },
         ],
       }),
     );
     assert.ok(
-      problems.some((x) => x.includes('`frameRegistry` reaches `programmaticTabs`') && x.includes('the row states `activeFrames`')), // prettier-ignore
+      problems.some((x) => x.includes('`frameRegistry` reaches `pageOpenedTabs`') && x.includes('the row states `activeFrames`')), // prettier-ignore
       problems.join('\n') || 'no cross-wiring diagnostic',
     );
     assert.ok(
-      problems.some((x) => x.includes('row for `programmaticTabs` states it reaches `programmaticTabs`') && x.includes('does not name')), // prettier-ignore
+      problems.some((x) => x.includes('row for `pageOpenedTabs` states it reaches `pageOpenedTabs`') && x.includes('does not name')), // prettier-ignore
       problems.join('\n') || 'no unmet-row diagnostic',
     );
     // The union leg stays silent on it, which is the whole point of the weld:
@@ -3122,7 +3122,7 @@ describe('real-tree lock', () => {
     // members cannot red a lock that is not about their order.
     assert.deepEqual(
       outside,
-      ['add', 'async', 'await', 'clear', 'frameId', 'frames', 'id', 'map', 't', 'tabId'].sort(), // prettier-ignore
+      ['add', 'async', 'await', 'clear', 'frameId', 'frames', 'id', 'ids', 'map', 't', 'tabId'].sort(), // prettier-ignore
     );
   });
 
