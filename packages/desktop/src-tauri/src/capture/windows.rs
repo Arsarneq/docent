@@ -81,8 +81,8 @@ use super::win32_bindings::{RtlGetVersion, ToUnicodeEx, OSVERSIONINFOW};
 use windows_core::{implement, Error, Interface, BOOL, BSTR, PWSTR};
 
 use super::element_mapping::{
-    map_element, scan_for_target, truncate_text, LocatorMeasurements, MeasuredPair,
-    NativeElementProperties,
+    map_element, scan_for_target, truncate_text, walk_tree_path, LocatorMeasurements, MeasuredPair,
+    NativeElementProperties, TreePathNode,
 };
 use super::hook_diagnostics;
 use super::hook_watch::{self, HookWatch};
@@ -2089,10 +2089,11 @@ fn input_dispatch_raw_event(mut event: RawEvent) {
 /// The title of `hwnd` as the system holds it, read on the Input_Thread with
 /// a foreground event, while the window is there (docent#801). It sends the
 /// window no message, so a window whose thread does not answer cannot hold
-/// the hooks. Read into the 512-unit buffer [`get_window_title`] uses;
+/// the hooks. Read into the buffer [`get_window_title`] uses
+/// ([`TEXT_READ_UNITS`]);
 /// `None` when the window has no title or is gone.
 fn input_window_title(hwnd: HWND) -> Option<String> {
-    let mut buf = [0u16; 512];
+    let mut buf = [0u16; TEXT_READ_UNITS];
     let len = unsafe { InternalGetWindowText(hwnd, PWSTR(buf.as_mut_ptr()), buf.len() as i32) };
     (len > 0).then(|| String::from_utf16_lossy(&buf[..len as usize]))
 }
@@ -4371,10 +4372,6 @@ pub(crate) fn control_type_name(id: i32) -> &'static str {
     }
 }
 
-/// Cap on the ancestor walk when building the tree path (pre-existing bound,
-/// promoted to a named constant).
-const MAX_TREE_PATH_ANCESTORS: usize = 20;
-
 /// Convert a UIA element to an `ElementDescription` using the element mapping
 /// module, INCLUDING measured locator match statistics (docent#139). This is
 /// the worker path: measurement adds bounded work (up to 3 `FindAll` calls +
@@ -4715,8 +4712,8 @@ unsafe fn top_level_hwnd(native_hwnd: i32) -> i64 {
 /// Build the tree path for a UIA element by walking up the control view,
 /// annotated with the window root (docent#139).
 ///
-/// The walk itself is unchanged from the original `build_tree_path` (same
-/// segments, same cap, same selector output). Additionally, the top-level
+/// The walk is [`walk_tree_path`], with its cap; this reads the nodes through
+/// UI Automation's control view. The top-level
 /// window handle is resolved from the FIRST hwnd-backed node on the walk up —
 /// the element itself for classic Win32, or the nearest host window for
 /// windowless providers (WPF/XAML children, Chromium content, DirectUI), which
@@ -4739,100 +4736,65 @@ unsafe fn build_tree_path_with_root(
     i64,
     String,
 ) {
-    let mut path = Vec::new();
-    // Pre-reverse index of the node identified as the top-level window.
-    let mut root_pre_index: Option<usize> = None;
-    // Resolved lazily from the first hwnd-backed node the walk visits.
-    let mut root_hwnd: i64 = 0;
-
-    // Reads a node's native handle, resolves the top-level handle from the
-    // first non-zero one, and reports whether this node IS the top-level
-    // window. Total: any failure reads as handle 0.
-    let mut note_node = |node: &IUIAutomationElement| -> bool {
-        let handle = get_i32_property(node, UIA_NativeWindowHandlePropertyId);
-        if handle == 0 {
-            return false;
-        }
-        if root_hwnd == 0 {
-            root_hwnd = top_level_hwnd(handle);
-        }
-        handle as i64 == root_hwnd
-    };
-
-    let control_type_id = get_i32_property(element, UIA_ControlTypePropertyId);
-    let name = get_string_property(element, UIA_NamePropertyId);
-    let tag = control_type_name(control_type_id);
-
-    let segment = if name.is_empty() {
-        tag.to_string()
-    } else {
-        format!("{tag}:{name}")
-    };
-    path.push(segment);
-    if note_node(element) {
-        root_pre_index = Some(0);
-    }
-    // The language of the nearest node, from the element up to its top-level
-    // window, that reports one. Once the window root is found, nodes above it
-    // are not asked: the desktop is not part of the application. An ancestor's
-    // answer counts only when the walk confirmed the window root, since
-    // without one nothing shows the ancestor was inside the window.
-    let own_language = get_culture_tag(element);
-    let mut inherited_language = String::new();
-
     let walker = uia.ControlViewWalker().ok();
-
-    if let Some(walker) = walker {
-        let mut current = element.clone();
-        for _ in 0..MAX_TREE_PATH_ANCESTORS {
-            match walker.GetParentElement(&current) {
-                Ok(parent) => {
-                    let parent_type_id = get_i32_property(&parent, UIA_ControlTypePropertyId);
-                    let parent_name = get_string_property(&parent, UIA_NamePropertyId);
-                    let parent_tag = control_type_name(parent_type_id);
-
-                    let seg = if parent_name.is_empty() {
-                        parent_tag.to_string()
-                    } else {
-                        format!("{parent_tag}:{parent_name}")
-                    };
-                    path.push(seg);
-                    let within_window = root_pre_index.is_none();
-                    if note_node(&parent) && root_pre_index.is_none() {
-                        root_pre_index = Some(path.len() - 1);
-                    }
-                    if within_window && own_language.is_empty() && inherited_language.is_empty() {
-                        inherited_language = get_culture_tag(&parent);
-                    }
-                    current = parent;
-                }
-                Err(_) => break,
-            }
-        }
-    }
-
-    path.reverse();
-    // Convert the pre-reverse index to the post-reverse offset. The offset
-    // stands on its own: it records that the root node was positively
-    // identified IN the path, independent of scope resolution below.
-    let window_root_offset = root_pre_index.map(|i| path.len() - 1 - i);
-
-    let window_root = if root_hwnd != 0 {
-        uia.ElementFromHandle(UIA_HWND(root_hwnd as isize as *mut _))
+    let walked = walk_tree_path(
+        &UiaPathNode {
+            walker: walker.as_ref(),
+            element: element.clone(),
+        },
+        |handle| top_level_hwnd(handle as i32),
+    );
+    let window_root = if walked.root_handle != 0 {
+        uia.ElementFromHandle(UIA_HWND(walked.root_handle as isize as *mut _))
             .ok()
     } else {
         None
     };
+    (
+        walked.path,
+        walked.window_root_offset,
+        window_root,
+        walked.root_handle,
+        walked.language,
+    )
+}
 
-    let language = if !own_language.is_empty() {
-        own_language
-    } else if root_pre_index.is_some() {
-        inherited_language
-    } else {
-        String::new()
-    };
+/// A UI Automation element as the tree-path walk reads it, its parents read
+/// through the control view.
+struct UiaPathNode<'a> {
+    walker: Option<&'a IUIAutomationTreeWalker>,
+    element: IUIAutomationElement,
+}
 
-    (path, window_root_offset, window_root, root_hwnd, language)
+impl TreePathNode for UiaPathNode<'_> {
+    fn segment(&self) -> String {
+        unsafe {
+            let tag = control_type_name(get_i32_property(&self.element, UIA_ControlTypePropertyId));
+            let name = get_string_property(&self.element, UIA_NamePropertyId);
+            if name.is_empty() {
+                tag.to_string()
+            } else {
+                format!("{tag}:{name}")
+            }
+        }
+    }
+
+    fn native_handle(&self) -> i64 {
+        unsafe { get_i32_property(&self.element, UIA_NativeWindowHandlePropertyId) as i64 }
+    }
+
+    fn language(&self) -> String {
+        unsafe { get_culture_tag(&self.element) }
+    }
+
+    fn parent(&self) -> Option<Self> {
+        let walker = self.walker?;
+        let parent = unsafe { walker.GetParentElement(&self.element) }.ok()?;
+        Some(UiaPathNode {
+            walker: self.walker,
+            element: parent,
+        })
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -5106,8 +5068,15 @@ unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> BOOL 
 // Utility functions
 // ---------------------------------------------------------------------------
 
+/// The units of the buffer a window title or an executable path is read
+/// into: what is read holds at most one unit less, the rest is cut (the
+/// session format's `context_switch` row states the cut).
+const TEXT_READ_UNITS: usize = 512;
+
+/// The title of `hwnd`, cut to fit [`TEXT_READ_UNITS`]; empty when it has
+/// none.
 pub(crate) unsafe fn get_window_title(hwnd: HWND) -> String {
-    let mut buf = [0u16; 512];
+    let mut buf = [0u16; TEXT_READ_UNITS];
     let len = GetWindowTextW(hwnd, PWSTR(buf.as_mut_ptr()), buf.len() as i32);
     if len > 0 {
         String::from_utf16_lossy(&buf[..len as usize])
@@ -5150,21 +5119,32 @@ fn process_exe_name(pid: u32) -> Option<String> {
             false,
             pid,
         ))?;
-        let mut buf = [0u16; 512];
-        let len = GetModuleFileNameExW(Some(h), None, PWSTR(buf.as_mut_ptr()), buf.len() as u32);
+        let name = exe_name_read_by(|buf| {
+            GetModuleFileNameExW(Some(h), None, PWSTR(buf.as_mut_ptr()), buf.len() as u32)
+        });
         let _ = CloseHandle(h);
-        if len == 0 {
-            return None;
-        }
-        let full_path = String::from_utf16_lossy(&buf[..len as usize]);
-        Some(
-            full_path
-                .rsplit('\\')
-                .next()
-                .unwrap_or(&full_path)
-                .to_string(),
-        )
+        name
     }
+}
+
+/// The last segment of the executable path `read` writes into a buffer of
+/// [`TEXT_READ_UNITS`] units, `read` giving the number of units written
+/// (`0` for none). A longer path is cut by the read, so its name is a
+/// fragment of the path.
+fn exe_name_read_by(read: impl FnOnce(&mut [u16]) -> u32) -> Option<String> {
+    let mut buf = [0u16; TEXT_READ_UNITS];
+    let len = read(&mut buf);
+    if len == 0 {
+        return None;
+    }
+    let full_path = String::from_utf16_lossy(&buf[..(len as usize).min(buf.len())]);
+    Some(
+        full_path
+            .rsplit('\\')
+            .next()
+            .unwrap_or(&full_path)
+            .to_string(),
+    )
 }
 
 pub(crate) fn current_timestamp_ms() -> u64 {
@@ -5886,6 +5866,75 @@ mod tests {
             "failed to destroy the window"
         );
         assert_eq!(super::input_window_title(hwnd), None);
+    }
+
+    /// A window title longer than the read's buffer is cut to 511 UTF-16
+    /// units, by the worker's read and by the Input_Thread's alike, as the
+    /// session format's `context_switch` row states for `title`.
+    #[test]
+    #[serial_test::serial(real_windows)]
+    fn a_title_longer_than_511_units_is_cut_to_511_by_both_title_reads() {
+        use crate::capture::win32_bindings::{CreateWindowExW, DestroyWindow};
+        let title: Vec<u16> = "t"
+            .repeat(600)
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let hwnd = unsafe {
+            CreateWindowExW(
+                0,
+                windows_core::w!("STATIC"),
+                windows_core::PCWSTR(title.as_ptr()),
+                0,
+                0,
+                0,
+                100,
+                100,
+                None,
+                None,
+                None,
+                Some(std::ptr::null()),
+            )
+        };
+        assert!(!hwnd.0.is_null(), "failed to create a window");
+        let worker_read = unsafe { super::get_window_title(hwnd) };
+        let input_read = super::input_window_title(hwnd);
+        assert!(
+            unsafe { DestroyWindow(hwnd) }.as_bool(),
+            "failed to destroy the window"
+        );
+        assert_eq!(worker_read, "t".repeat(511));
+        assert_eq!(input_read, Some("t".repeat(511)));
+    }
+
+    /// An executable path longer than the read's buffer leaves a fragment of
+    /// it as the name, as the session format's `context_switch` row states
+    /// for `source`. The read stands in for `GetModuleFileNameExW`, which
+    /// cuts the path to the buffer, keeping one unit for its end mark.
+    #[test]
+    fn an_executable_path_longer_than_511_units_leaves_a_fragment_as_the_name() {
+        let path: Vec<u16> = format!("C:\\{}\\app.exe", "d".repeat(600))
+            .encode_utf16()
+            .collect();
+        let read_like_the_system = |buf: &mut [u16]| {
+            let kept = path.len().min(buf.len() - 1);
+            buf[..kept].copy_from_slice(&path[..kept]);
+            buf[kept] = 0;
+            kept as u32
+        };
+        assert_eq!(
+            super::exe_name_read_by(read_like_the_system),
+            Some("d".repeat(511 - 3))
+        );
+        assert_eq!(
+            super::exe_name_read_by(|buf: &mut [u16]| {
+                let short: Vec<u16> = "C:\\Apps\\app.exe".encode_utf16().collect();
+                buf[..short.len()].copy_from_slice(&short);
+                short.len() as u32
+            }),
+            Some("app.exe".to_string())
+        );
+        assert_eq!(super::exe_name_read_by(|_| 0), None);
     }
 
     /// What the Input_Thread reads of an event's window at the input

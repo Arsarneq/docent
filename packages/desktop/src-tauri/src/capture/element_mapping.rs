@@ -69,6 +69,104 @@ pub fn scan_for_target(len: i32, mut is_target: impl FnMut(i32) -> bool) -> Opti
     })
 }
 
+/// Cap on the ancestor walk that builds the tree path: at most this many
+/// ancestors are read above the element. A window root farther up is not
+/// found, and the `tree_path` entry is then omitted.
+pub const MAX_TREE_PATH_ANCESTORS: usize = 20;
+
+/// One node of the accessibility tree, as the tree-path walk reads it. Each
+/// read is total: a failure reads as empty (or handle 0, or no parent).
+pub trait TreePathNode: Sized {
+    /// The node's path segment: `Tag:Name`, or `Tag` when the name is empty.
+    fn segment(&self) -> String;
+    /// The node's native window handle, `0` when it has none.
+    fn native_handle(&self) -> i64;
+    /// The language the node declares, empty when none.
+    fn language(&self) -> String;
+    /// The node's parent, `None` at the top or when it cannot be read.
+    fn parent(&self) -> Option<Self>;
+}
+
+/// What the tree-path walk read above an element.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreePathWalk {
+    /// The segments from the topmost node read down to the element.
+    pub path: Vec<String>,
+    /// Index into `path` of the top-level window's node, when the walk
+    /// reached it.
+    pub window_root_offset: Option<usize>,
+    /// The top-level window's handle, resolved from the first node with a
+    /// handle; `0` when no node had one.
+    pub root_handle: i64,
+    /// The nearest declared language from the element up to its window root:
+    /// the element's own, else an ancestor's when the walk confirmed the root;
+    /// empty otherwise.
+    pub language: String,
+}
+
+/// Walks from `element` up through at most [`MAX_TREE_PATH_ANCESTORS`]
+/// ancestors. `top_level_of(handle)` gives the top-level window of a native
+/// handle; the first node whose handle is that window is the window root.
+/// Once the root is found, nodes above it are not asked for a language: the
+/// desktop is not part of the application.
+pub fn walk_tree_path<N: TreePathNode>(
+    element: &N,
+    mut top_level_of: impl FnMut(i64) -> i64,
+) -> TreePathWalk {
+    let mut path = vec![element.segment()];
+    let mut root_pre_index: Option<usize> = None;
+    let mut root_handle: i64 = 0;
+    let mut is_root = |node: &N| -> bool {
+        let handle = node.native_handle();
+        if handle == 0 {
+            return false;
+        }
+        if root_handle == 0 {
+            root_handle = top_level_of(handle);
+        }
+        handle == root_handle
+    };
+    if is_root(element) {
+        root_pre_index = Some(0);
+    }
+    let own_language = element.language();
+    let mut inherited_language = String::new();
+
+    let mut current: Option<N> = None;
+    for _ in 0..MAX_TREE_PATH_ANCESTORS {
+        let parent = match &current {
+            None => element.parent(),
+            Some(node) => node.parent(),
+        };
+        let Some(node) = parent else { break };
+        path.push(node.segment());
+        let within_window = root_pre_index.is_none();
+        if is_root(&node) && root_pre_index.is_none() {
+            root_pre_index = Some(path.len() - 1);
+        }
+        if within_window && own_language.is_empty() && inherited_language.is_empty() {
+            inherited_language = node.language();
+        }
+        current = Some(node);
+    }
+
+    path.reverse();
+    let window_root_offset = root_pre_index.map(|i| path.len() - 1 - i);
+    let language = if !own_language.is_empty() {
+        own_language
+    } else if root_pre_index.is_some() {
+        inherited_language
+    } else {
+        String::new()
+    };
+    TreePathWalk {
+        path,
+        window_root_offset,
+        root_handle,
+        language,
+    }
+}
+
 /// Per-candidate measurement results gathered by the platform layer.
 /// `None` = the candidate was not measured at all (query failed, zero-length
 /// result, or the describing path deliberately skips measurement — e.g. the
@@ -551,6 +649,123 @@ mod tests {
     #[test]
     fn an_empty_match_list_is_not_measured_at_all() {
         assert_eq!(scan(0, None), (None, 0));
+    }
+
+    // -- walk_tree_path: the bounded ancestor walk ---------------------------
+
+    /// A stand-in tree: a chain of nodes, the element at index 0 and each
+    /// node's parent the next one. Counts the parent reads.
+    struct Chain {
+        /// Per node: its native handle and the language it declares.
+        nodes: Vec<(i64, &'static str)>,
+        parent_reads: std::rc::Rc<std::cell::Cell<usize>>,
+    }
+
+    struct ChainNode<'a> {
+        chain: &'a Chain,
+        at: usize,
+    }
+
+    impl TreePathNode for ChainNode<'_> {
+        fn segment(&self) -> String {
+            format!("Pane:n{}", self.at)
+        }
+        fn native_handle(&self) -> i64 {
+            self.chain.nodes[self.at].0
+        }
+        fn language(&self) -> String {
+            self.chain.nodes[self.at].1.to_string()
+        }
+        fn parent(&self) -> Option<Self> {
+            self.chain
+                .parent_reads
+                .set(self.chain.parent_reads.get() + 1);
+            (self.at + 1 < self.chain.nodes.len()).then(|| ChainNode {
+                chain: self.chain,
+                at: self.at + 1,
+            })
+        }
+    }
+
+    /// The top-level window's handle in every chain here.
+    const ROOT: i64 = 7;
+
+    /// A chain of `len` nodes whose window root (handle [`ROOT`]) is the node
+    /// at `root_at`, the nodes below it carrying a child handle and the one
+    /// right above the element declaring `"da"`. Returns the walk and the
+    /// number of parent reads it made.
+    fn walk(len: usize, root_at: usize) -> (TreePathWalk, usize) {
+        let nodes = (0..len)
+            .map(|i| {
+                let handle = if i == root_at {
+                    ROOT
+                } else if i < root_at {
+                    100 + i as i64
+                } else {
+                    0
+                };
+                (handle, if i == 1 { "da" } else { "" })
+            })
+            .collect();
+        let chain = Chain {
+            nodes,
+            parent_reads: Default::default(),
+        };
+        let walked = walk_tree_path(
+            &ChainNode {
+                chain: &chain,
+                at: 0,
+            },
+            |_| ROOT,
+        );
+        (walked, chain.parent_reads.get())
+    }
+
+    #[test]
+    fn a_window_root_twenty_ancestors_up_is_found_and_the_walk_stops_there() {
+        let (walked, parent_reads) = walk(30, 20);
+        assert_eq!(walked.path.len(), 21);
+        assert_eq!(walked.path.first().map(String::as_str), Some("Pane:n20"));
+        assert_eq!(walked.path.last().map(String::as_str), Some("Pane:n0"));
+        assert_eq!(walked.window_root_offset, Some(0));
+        assert_eq!(walked.root_handle, ROOT);
+        assert_eq!(walked.language, "da");
+        assert_eq!(parent_reads, 20, "no ancestor past the twentieth is read");
+    }
+
+    #[test]
+    fn a_window_root_twenty_one_ancestors_up_is_not_found() {
+        let (walked, parent_reads) = walk(30, 21);
+        assert_eq!(walked.path.len(), 21);
+        assert_eq!(walked.path.first().map(String::as_str), Some("Pane:n20"));
+        assert_eq!(walked.window_root_offset, None);
+        assert_eq!(
+            walked.language, "",
+            "an ancestor's language counts only below a window root the walk found"
+        );
+        assert_eq!(parent_reads, 20);
+    }
+
+    #[test]
+    fn a_walk_that_reaches_the_top_below_the_cap_keeps_every_node() {
+        let (walked, _) = walk(5, 3);
+        assert_eq!(walked.path.len(), 5);
+        assert_eq!(walked.window_root_offset, Some(1));
+    }
+
+    #[test]
+    fn an_ancestors_language_counts_only_once_the_walk_found_the_window_root() {
+        let (below_root, _) = walk(5, 3);
+        assert_eq!(below_root.language, "da");
+        let (no_root_found, _) = walk(5, 99);
+        assert_eq!(no_root_found.window_root_offset, None);
+        assert_eq!(no_root_found.language, "");
+        let (element_is_the_root, _) = walk(5, 0);
+        assert_eq!(element_is_the_root.window_root_offset, Some(4));
+        assert_eq!(
+            element_is_the_root.language, "",
+            "no node above the window root is asked for a language"
+        );
     }
 
     // -- typed_file_path and chosen_file_on_disk ---------------------------

@@ -2839,6 +2839,58 @@ mod user_actions_extended {
         );
     }
 
+    /// An extra mouse button press (the back button) writes no action, as
+    /// DCP-13 lists; a left click right after it, the control, is written.
+    #[test]
+    #[serial]
+    fn an_extra_mouse_button_press_writes_no_action() {
+        let _desktop = DesktopGuard::new();
+        let (tx, rx) = mpsc::channel::<ActionEvent>();
+        let mut capture = WindowsCapture::new();
+        capture.set_excluded_pid(None);
+        capture.start(tx).unwrap();
+        thread::sleep(Duration::from_millis(200));
+
+        let (hwnd, cx, cy) = unsafe { create_target_window("Extra Button") };
+        thread::sleep(Duration::from_millis(200));
+
+        let mut enigo = Enigo::new(&Settings::default()).unwrap();
+        enigo.move_mouse(cx, cy, Coordinate::Abs).unwrap();
+        thread::sleep(Duration::from_millis(50));
+        enigo.button(enigo::Button::Back, Direction::Click).unwrap();
+        thread::sleep(Duration::from_millis(500));
+        let after_extra: Vec<_> = rx.try_iter().collect();
+        enigo.button(enigo::Button::Left, Direction::Click).unwrap();
+        thread::sleep(Duration::from_millis(500));
+
+        unsafe {
+            let _ = destroy_window(hwnd);
+        }
+        capture.stop().unwrap();
+        let after_left: Vec<_> = rx.try_iter().collect();
+
+        // The window was put in front before the press; a switch or an open
+        // the system reports for it is no action of the press.
+        let written: Vec<&ActionEvent> = after_extra
+            .iter()
+            .filter(|e| {
+                !matches!(
+                    &e.payload,
+                    ActionPayload::ContextSwitch { .. } | ActionPayload::ContextOpen { .. }
+                )
+            })
+            .collect();
+        assert!(
+            written.is_empty(),
+            "Expected the back button to write no action, got {written:?}"
+        );
+        assert_eq!(
+            clicks(&after_left).len(),
+            1,
+            "Expected the left click after it to be written"
+        );
+    }
+
     #[test]
     #[serial]
     fn horizontal_scroll_is_captured() {
