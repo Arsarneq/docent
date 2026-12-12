@@ -539,8 +539,11 @@ describe('createControlExecutor — project export', () => {
         error: 'The project was not exported',
       });
     } finally {
-      globalThis.alert = saved.alert;
-      globalThis.confirm = saved.confirm;
+      // Node has neither, so putting back means taking away.
+      for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) delete globalThis[name];
+        else globalThis[name] = value;
+      }
     }
     assert.deepEqual(dialogs, []);
   });

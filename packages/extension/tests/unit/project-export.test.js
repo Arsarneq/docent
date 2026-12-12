@@ -138,9 +138,11 @@ describe('buildOpenProjectExport — no dialog', () => {
         assert.equal(typeof result.error, 'string');
       }
     } finally {
-      globalThis.alert = saved.alert;
-      globalThis.confirm = saved.confirm;
-      globalThis.prompt = saved.prompt;
+      // Node has none of the three, so putting back means taking away.
+      for (const [name, value] of Object.entries(saved)) {
+        if (value === undefined) delete globalThis[name];
+        else globalThis[name] = value;
+      }
     }
     assert.deepEqual(opened, []);
   });

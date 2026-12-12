@@ -9,7 +9,7 @@
  * 5. Storage keys don't collide with browser internals
  */
 
-import { describe, it } from 'node:test';
+import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -668,6 +668,12 @@ describe('Security: endpoint URL validation (enhanced)', () => {
 });
 
 describe('Security: adversarial dispatch responses', () => {
+  // Each case puts its own `fetch` in place and gets the real one back.
+  const realFetch = globalThis.fetch;
+  afterEach(() => {
+    globalThis.fetch = realFetch;
+  });
+
   it('handles malformed JSON response gracefully', async () => {
     globalThis.fetch = async () => ({
       ok: true,
