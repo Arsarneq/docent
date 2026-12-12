@@ -72,10 +72,23 @@ describe('the test isolation guard', () => {
     assert.match(run.output, /still running: Timeout/);
   });
 
-  it('fails the test that leaves an immediate pending', () => {
-    const run = runFixture(["test('queues an immediate', () => { setImmediate(() => {}); });"]);
+  it('fails the test that leaves an immediate queuing itself again', () => {
+    const run = runFixture([
+      // Fifty turns of the loop: long enough to outlast the test, and it ends.
+      "test('queues a loop', () => { let left = 50; const again = () => { if (left-- > 0) setImmediate(again); }; again(); });",
+    ]);
     assert.notEqual(run.status, 0, run.output);
     assert.match(run.output, /still running: Immediate/);
+  });
+
+  it('passes a test whose one immediate runs before the next test starts', () => {
+    // The runtime's own client queues one as a response ends.
+    const run = runFixture([
+      'let ran = false;',
+      "test('queues an immediate', () => { setImmediate(() => { ran = true; }); });",
+      "test('the next test finds it has run', () => { if (!ran) throw new Error('not run yet'); });",
+    ]);
+    assert.equal(run.status, 0, run.output);
   });
 
   it('does not see a timer released with unref', () => {

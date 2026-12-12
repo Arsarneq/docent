@@ -350,6 +350,18 @@ describe('the harness locks — the shared environment helpers, held for every s
     }
   });
 
+  it("every runner script in a reference implementation's manifest carries it", () => {
+    // Each reference implementation runs its tests from its own directory,
+    // two levels below the root.
+    for (const name of ['sync-server', 'control-client', 'mcp-server']) {
+      const runners = runnerScripts(`reference-implementations/${name}/package.json`);
+      assert.ok(runners.length > 0, `${name}: no script states a runner invocation`);
+      for (const [script, cmd] of runners) {
+        assert.ok(wired(cmd, `../../${PRELOAD}`), `${name} ${script}: ${cmd}`);
+      }
+    }
+  });
+
   it('every direct runner step in the test workflow carries it', () => {
     // A runner invocation spelled outside a manifest: a workflow step's `run:`
     // line. Read as text, line by line, the way the step states it.

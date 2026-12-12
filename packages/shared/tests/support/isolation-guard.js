@@ -11,9 +11,10 @@
  *
  * - `global added`, `global changed`, `global removed` — a property of
  *   `globalThis`, compared by identity;
- * - `still running` — a timer, an interval or an immediate the test started
- *   and did not clear, where it keeps the process running (one released with
- *   `unref` is not seen);
+ * - `still running` — a timer or an interval the test started and did not
+ *   clear, where it keeps the process running (one released with `unref` is
+ *   not seen), or an immediate still queued after one turn of the event
+ *   loop (one that queues itself again);
  * - `environment changed` — a name in `process.env` added, changed or removed;
  * - `working directory changed`.
  *
@@ -97,7 +98,13 @@ function differences(before, after) {
 // so it runs after the file's own `afterEach` hooks and fails that test.
 beforeEach((t) => {
   const before = stateNow();
-  t.after(() => {
+  t.after(async () => {
+    // An immediate runs on the loop's next turn, before the next test
+    // starts: one turn is waited for it, and only one that is queued again
+    // counts as still running.
+    if ((resourcesNow().Immediate ?? 0) > (before.resources.Immediate ?? 0)) {
+      await new Promise((resolve) => setImmediate(resolve));
+    }
     const found = differences(before, stateNow());
     if (found.length > 0) {
       throw new Error(
