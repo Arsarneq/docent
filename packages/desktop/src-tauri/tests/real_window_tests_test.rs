@@ -74,12 +74,14 @@ impl Function {
     }
 
     /// The first statement of the body: the first line after the signature
-    /// that is not empty, not a comment and not part of a `use`.
+    /// that is not empty, not a comment and not part of a `use` (which may
+    /// end in a comment).
     fn first_statement(&self) -> Option<&str> {
         let mut inside_use = false;
         self.body.lines().skip(1).map(str::trim).find(|line| {
             if inside_use || line.starts_with("use ") {
-                inside_use = !line.ends_with(';');
+                let code = line.split("//").next().unwrap_or(line).trim_end();
+                inside_use = !code.ends_with(';');
                 return false;
             }
             !line.is_empty() && !line.starts_with("//")
@@ -464,10 +466,18 @@ fn every_test_that_shares_the_desktop_holds_the_desktop_guard() {
             let text =
                 fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
             let found = functions(file, &text);
-            // The reading can hit: each file has tests.
-            assert!(
-                found.iter().any(Function::is_test),
-                "no test was read in {file}"
+            // The reading misses none: every line that marks a test, in
+            // whichever form, stands above a function read as one.
+            let marked = text
+                .lines()
+                .map(str::trim)
+                .filter(|line| line.starts_with("#[test]") || line.contains(", test)]"))
+                .count();
+            let read = found.iter().filter(|f| f.is_test()).count();
+            assert!(read > 0, "no test was read in {file}");
+            assert_eq!(
+                read, marked,
+                "{file} marks {marked} tests and {read} were read: write each as `#[test]` alone on its line, right above the function or its other attributes"
             );
             found
         })
@@ -514,6 +524,19 @@ mod cases {
     }
 
     #[test]
+    fn holds_it_below_a_use_with_a_comment() {
+        use std::thread; // for the wait
+        let _desktop = DesktopGuard::new();
+    }
+
+    #[test]
+    fn holds_it_below_a_use_and_a_call() {
+        use std::thread; // for the wait
+        click();
+        let _desktop = DesktopGuard::new();
+    }
+
+    #[test]
     fn holds_none() {
         click();
     }
@@ -555,6 +578,7 @@ fn a_test_holds_the_guard_only_as_its_first_statement() {
     assert_eq!(
         found,
         [
+            "holds_it_below_a_use_and_a_call",
             "holds_none",
             "holds_it_too_late",
             "holds_it_in_a_comment_only",
