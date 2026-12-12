@@ -25,6 +25,7 @@ import {
 } from '../shared/lib/send-gate.js';
 import { createDispatchCooldown } from '../shared/dispatch-cooldown.js';
 import { checkImportFile, importFailureMessage } from '../shared/lib/validate-import.js';
+import { parseImportText } from '../shared/lib/import-project.js';
 import { loadSyncState, getSettings } from '../shared/sync-store.js';
 import { testConnection, settingsFingerprint } from '../shared/connection-test.js';
 import {
@@ -566,7 +567,7 @@ importFileInput.addEventListener('change', async () => {
 
   let exportData;
   try {
-    exportData = JSON.parse(await file.text());
+    exportData = parseImportText(await file.text());
   } catch {
     alert('Could not read file — make sure it is a valid .docent.json');
     return;

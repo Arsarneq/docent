@@ -69,7 +69,7 @@ import {
   DELETE_RESOLUTION,
 } from '../shared/conflict-resolution.js';
 import { buildExport } from '../shared/lib/export-project.js';
-import { buildImportedProject } from '../shared/lib/import-project.js';
+import { buildImportedProject, parseImportText } from '../shared/lib/import-project.js';
 import adapter, { commitWithCompleteness, stopWithCompleteness } from './adapter-tauri.js';
 import {
   deleteProjectQuestionText,
@@ -865,18 +865,23 @@ newProjectName.addEventListener('keydown', (e) => {
 });
 
 // Import project
+const READ_FAILED = 'Could not read file — make sure it is a valid .docent.json';
+
 btnImportProject.addEventListener('click', async () => {
-  if (adapter.hasNativeFileDialog) {
-    try {
-      const json = await invoke('import_file');
-      if (!json) return; // user cancelled
-      handleImportData(JSON.parse(json));
-    } catch (err) {
-      alert(`Import failed: ${err.message || err}`);
-    }
-  } else {
+  if (!adapter.hasNativeFileDialog) {
     importFileInput.click();
+    return;
   }
+  let exportData;
+  try {
+    const json = await invoke('import_file');
+    if (!json) return; // user cancelled
+    exportData = parseImportText(json);
+  } catch {
+    alert(READ_FAILED);
+    return;
+  }
+  await handleImportData(exportData);
 });
 
 if (importFileInput) {
@@ -884,21 +889,18 @@ if (importFileInput) {
     const file = importFileInput.files[0];
     if (!file) return;
     importFileInput.value = '';
+    let exportData;
     try {
-      const exportData = JSON.parse(await file.text());
-      handleImportData(exportData);
+      exportData = parseImportText(await file.text());
     } catch {
-      alert('Could not read file — make sure it is a valid .docent.json');
+      alert(READ_FAILED);
+      return;
     }
+    await handleImportData(exportData);
   });
 }
 
 async function handleImportData(exportData) {
-  if (!exportData?.project?.project_id) {
-    alert('Invalid file: missing project data.');
-    return;
-  }
-
   // Import acceptance (session-format SF-13) before persisting. Reject-but-log.
   const [validator, schema] = await Promise.all([adapter.loadValidator(), adapter.loadSchema()]);
   const { accepted, reasons, warnings } = checkImportFile(exportData, { validator, schema });
@@ -909,7 +911,13 @@ async function handleImportData(exportData) {
     return;
   }
 
-  const newProject = buildImportedProject(sessionState.projects, exportData);
+  let newProject;
+  try {
+    newProject = buildImportedProject(sessionState.projects, exportData);
+  } catch (err) {
+    alert(`Import failed: ${err.message}`);
+    return;
+  }
 
   sessionState.projects.push(newProject);
   await saveState();
