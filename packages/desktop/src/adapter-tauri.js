@@ -14,10 +14,9 @@
  * is the sync-settings save (`saveSyncSettings`), whose values it mirrors back
  * into that model afterwards. That mirror-back is load-bearing: the panel's
  * next whole-blob save replaces an unmirrored seam write with the copy it was
- * already holding. A cleared sync server URL makes the adapter's write omit both
- * keys; clearing both fields is what has the panel's mirror-back write them
- * null, and that null is the write that deletes the key's credential entry
- * (application-shell DSH-2). The requirement itself — that a desktop caller
+ * already holding. What the mirror-back writes when the sync server URL is
+ * cleared, and why, is the paragraph above application-shell DSH-2. The
+ * requirement itself — that a desktop caller
  * taking the seam route mirrors what it saved — belongs to the typedef's header
  * (shared/views/adapter.js), where the seam declares it.
  *
@@ -501,8 +500,8 @@ function _waitForBarrierSentinel(barrierId, timeoutMs = _barrierWaitTimeoutMs) {
 
 // Wait for a barrier `report`'s delivery sentinel (if the barrier engaged), then
 // strip the internal _seq fields from the collected actions. Shared by the
-// stop-path flush and the stopped-capture commit. A falsy or zero `barrier_id` means
-// nothing was flushed — no active capture, or an unsupported platform — so we
+// stop-path flush and the panel's step commit when capture is already stopped.
+// A falsy or zero `barrier_id` means nothing was flushed — no active capture, or an unsupported platform — so we
 // just normalise what is already pending.
 async function _completeBarrier(report) {
   if (!report || !report.barrier_id) {

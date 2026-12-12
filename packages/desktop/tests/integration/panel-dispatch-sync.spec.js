@@ -228,6 +228,81 @@ test.describe('Desktop Panel — Sync Settings', () => {
     await expect(page.locator('#settings-sync-api-key')).toHaveValue('');
   });
 
+  // An empty sync server URL clears both settings (the seam's member contract,
+  // shared/views/adapter.js), whatever the key field still holds.
+  test('regression_noissue_clearing_the_sync_server_clears_the_key_left_in_its_field', async ({
+    page,
+  }) => {
+    await openPanel(page, server);
+
+    await page.click('#btn-settings');
+    await page.waitForSelector('#view-settings:not(.hidden)', { timeout: 5000 });
+    await page.fill('#settings-sync-url', HTTPS_SYNC_URL);
+    await page.fill('#settings-sync-api-key', 'still-set');
+    await page.click('#btn-settings-sync-save');
+    await waitForSavedSettings(page, { syncUrl: HTTPS_SYNC_URL, syncApiKey: 'still-set' });
+
+    await page.fill('#settings-sync-url', '');
+    await page.click('#btn-settings-sync-save');
+    await waitForSavedSettings(page, { syncUrl: null, syncApiKey: null });
+  });
+
+  // A file that already holds a key beside no server, as the defect above left
+  // it, loses the key at the next Save, though the fields are unchanged.
+  test('regression_noissue_an_unchanged_save_clears_a_key_stored_beside_no_server', async ({
+    page,
+  }) => {
+    await openPanel(page, server);
+    await page.evaluate(() =>
+      window.sessionStorage.setItem(
+        '__docent_mock_saved_state',
+        JSON.stringify({ projects: [], settings: { syncUrl: null, syncApiKey: 'left-over' } }),
+      ),
+    );
+    await openPanel(page, server);
+
+    await page.click('#btn-settings');
+    await page.waitForSelector('#view-settings:not(.hidden)', { timeout: 5000 });
+    await page.click('#btn-settings-sync-save');
+    await waitForSavedSettings(page, { syncUrl: null, syncApiKey: null });
+  });
+
+  // Saving settings the user did not change leaves the passing test valid and
+  // Auto-sync on (SP-23: changing the server settings is what invalidates; the
+  // extension guide's Configure the sync server, which the desktop guide adopts).
+  test('regression_noissue_saving_unchanged_sync_settings_keeps_the_test_and_auto_sync', async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      const realFetch = window.fetch.bind(window);
+      window.fetch = (url, opts) =>
+        String(url).includes('/projects')
+          ? Promise.resolve(new Response('[]', { status: 200 }))
+          : realFetch(url, opts);
+    });
+    await openPanel(page, server);
+
+    await page.click('#btn-settings');
+    await page.waitForSelector('#view-settings:not(.hidden)', { timeout: 5000 });
+    await page.fill('#settings-sync-url', 'https://sync.example.com');
+    await page.fill('#settings-sync-api-key', 'sync-key');
+    await page.click('#btn-settings-sync-save');
+    await page.click('#btn-test-connection');
+    await expect(page.locator('#settings-connection-status')).toContainText('Connection OK');
+    const toggle = page.locator('#toggle-auto-sync');
+    await toggle.check();
+    await expect(page.locator('#settings-auto-sync-status')).toBeVisible();
+
+    await page.click('#btn-settings-sync-save');
+
+    await expect(toggle).toBeChecked();
+    await expect(page.locator('#settings-auto-sync-status')).toBeVisible();
+    const syncState = await page.evaluate(
+      () => JSON.parse(window.__TAURI__._getSavedState()).syncState?.settings ?? null,
+    );
+    expect(syncState).toMatchObject({ autoSync: true, connectionTest: 'pass' });
+  });
+
   test('saving a valid sync URL does not report an authentication failure', async ({ page }) => {
     // Regression: saving a new endpoint is a settings change, NOT an auth failure.
     // It must invalidate the Connection_Test to the untested state and prompt a
