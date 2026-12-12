@@ -48,7 +48,7 @@ const modifiersArb = fc.record({
   alt_graph: fc.boolean(),
 });
 
-/** Generates a content-script action (click, right_click, type, select, key, focus, drag_start, drop, scroll, file_upload, navigate). */
+/** Generates a content-script action (click, right_click, type, select, key, focus, drag_start, drop, scroll, file_upload). */
 const contentScriptActionArb = fc.oneof(
   // click
   fc.record({
@@ -171,16 +171,6 @@ const contentScriptActionArb = fc.oneof(
     capture_mode: fc.constant('dom'),
     frame_src: frameSrcArb,
   }),
-  // navigate (SPA, from content script)
-  fc.record({
-    type: fc.constant('navigate'),
-    nav_type: fc.constant('spa'),
-    timestamp: timestampArb,
-    url: fc.webUrl(),
-    context_id: contextIdArb,
-    capture_mode: fc.constant('dom'),
-    frame_src: frameSrcArb,
-  }),
 );
 
 /** Generates a service-worker action (navigate, context_switch, context_open, context_close). */
@@ -193,7 +183,6 @@ const serviceWorkerActionArb = fc.oneof(
       'typed',
       'reload',
       'back_forward',
-      'form_submit',
       'generated',
       'start_page',
       'auto_bookmark',

@@ -7,7 +7,8 @@
  * Ctrl+Shift+T). A static-source guard reads the service worker and holds that
  * its listeners decide through this module and state no transition type or
  * qualifier name as a literal of their own, so a rule lives in one place, where
- * these cases test it.
+ * these cases test it. The schema's `nav_type` set is held equal to the values
+ * classifyNavigation can write.
  *
  * Covers issue #32.
  */
@@ -17,6 +18,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { composePlatform } from '../../../../scripts/build-schemas.js';
 import {
   classifyNavigation,
   isDuplicateNavigation,
@@ -484,5 +486,28 @@ describe('service worker — navigation decisions come from lib/navigation-logic
       }
     });
     assert.deepEqual(hits, [], 'transition rules live in lib/navigation-logic.js');
+  });
+});
+
+describe('classifyNavigation — the nav_type values the schema admits', () => {
+  // Every transition type and qualifier name the browser reports
+  // (chrome.webNavigation TransitionType and TransitionQualifier, the one list
+  // above), each type with no qualifier and with each qualifier, in a tab just
+  // created and in one that was not.
+  it('the schema admits exactly the values a navigation can be written with', () => {
+    const written = new Set();
+    for (const transitionType of TRANSITION_NAMES) {
+      for (const transitionQualifiers of [[], ...TRANSITION_NAMES.map((name) => [name])]) {
+        for (const lastTabCreatedTimestamp of [0, DEFAULT_CONTEXT.now]) {
+          const decision = classifyNavigation(
+            makeDetails({ transitionType, transitionQualifiers }),
+            { ...DEFAULT_CONTEXT, lastTabCreatedTimestamp },
+          );
+          if (decision.action === 'capture') written.add(decision.navType);
+        }
+      }
+    }
+    const admitted = composePlatform('extension').$defs.action_navigate.properties.nav_type.enum;
+    assert.deepEqual([...written].sort(), [...admitted].sort());
   });
 });
