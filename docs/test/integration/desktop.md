@@ -99,4 +99,9 @@ npm run test:integration
 
 `playwright.config.js` keeps the suite deterministic: 15 s per-test timeout, 1 retry, a single worker, headless. Its `globalTeardown` converts the raw V8 coverage that `coverage-fixture.js` collects per page into one lcov report, uploaded under the `integration,javascript` coverage flag. `coverage-lcov.js` maps V8's offsets against the served `dist/` text and reports each file under its `src/` path. That holds while the dist build keeps every line (its import rewrite stays within a line), which the desktop unit suite's `coverage-lcov.test.js` checks. The files it reports on are a closed, hard-coded list; [coverage reporting](../strategy/coverage.md#closed-world-tracked-file-lists-e2e-and-desktop-integration) has the mechanism and the maintenance rule. The run-scoped dump naming and tolerant sweep behind that report live in the shared contract module `packages/shared/tests/support/coverage-run.js`, shared with [the extension e2e suite](../e2e.md).
 
-A new spec imports `test`/`expect` from `./coverage-fixture.js` (not `@playwright/test` directly) so its pages contribute coverage and its tests run under the [isolation guard](../e2e.md#isolation-guard), to which the fixture names the runner's browser as started once per worker, and calls `installTauriMockServer()` from `./tauri-mock-fixture.js` for the mocked backend. The mock fixture registers its hooks on that same `test`, so the two compose without a spec choosing between coverage and the mock.
+A new spec:
+
+- imports `test`/`expect` from `./coverage-fixture.js`, not from `@playwright/test`: its pages then contribute coverage, and its tests run under the [isolation guard](../e2e.md#isolation-guard);
+- calls `installTauriMockServer()` from `./tauri-mock-fixture.js` for the mocked backend. The mock fixture registers its hooks on that same `test`, so the two compose.
+
+A fixture added to `coverage-fixture.js` that lives as long as the worker is named to the guard there, as the runner's browser is.

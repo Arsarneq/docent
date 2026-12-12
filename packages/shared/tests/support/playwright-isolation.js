@@ -21,9 +21,9 @@
  *     be empty again when the test ends. Other runs on the machine write to
  *     the temp folder too; a folder per test keeps their entries out of the
  *     comparison. What a test left is removed with the folder.
- *     An entry named `playwright-…` is the runner's own (the trace it
- *     records of a test) and is left alone; the folder goes once the
- *     runner has removed it.
+ *     A folder named `playwright-tracing-…` is made for a traced attempt
+ *     and is read after the test's fixtures have ended: it is no leak, and
+ *     it is removed with the test's folder when the worker ends.
  *
  * It fails the test with a message that starts with TEST LEAK and names
  * each thing left behind.
@@ -155,24 +155,14 @@ function listeningServers() {
 }
 
 /**
- * Temp entries that are the runner's own: it keeps the trace it records of a
- * test there and removes it itself, after the test's fixtures are torn down.
+ * Temp entries made for a traced attempt. The trace is put together from
+ * them after the test's fixtures have ended, so the guard may not remove
+ * them as a test ends.
  */
-const THE_RUNNERS_OWN = /^playwright-/;
+const TRACE_FOLDER = /^playwright-tracing-/;
 
-/** Temp folders of earlier tests that still held an entry of the runner's. */
-const foldersToRemoveOnceEmpty = [];
-
-/** Removes those of them the runner has emptied since. */
-function removeEmptiedFolders() {
-  for (const folder of foldersToRemoveOnceEmpty.splice(0)) {
-    try {
-      fs.rmdirSync(folder);
-    } catch {
-      foldersToRemoveOnceEmpty.push(folder);
-    }
-  }
-}
+/** Temp folders of this worker's tests that still held a trace folder. */
+const foldersKeptForTheTrace = [];
 
 /** The environment names a process reads its temp folder from. */
 const TEMP_NAMES = ['TMPDIR', 'TMP', 'TEMP'];
@@ -218,14 +208,29 @@ export const isolationFixtures = {
   // eslint-disable-next-line no-empty-pattern
   startedOncePerWorker: [async ({}, use) => use(), { scope: 'worker' }],
 
+  // Removes, as the worker ends, the temp folders kept for their trace folders.
+  tempFoldersKeptForTheTrace: [
+    // eslint-disable-next-line no-empty-pattern
+    async ({}, use) => {
+      try {
+        await use();
+      } finally {
+        for (const folder of foldersKeptForTheTrace.splice(0)) {
+          fs.rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
+        }
+      }
+    },
+    { scope: 'worker' },
+  ],
+
   isolationGuard: [
-    async ({ startedOncePerWorker }, use) => {
+    async ({ startedOncePerWorker, tempFoldersKeptForTheTrace }, use) => {
       void startedOncePerWorker;
+      void tempFoldersKeptForTheTrace;
       const before = {
         processes: new Set(processesBelowThisOne().keys()),
         servers: listeningServers(),
       };
-      removeEmptiedFolders();
       const temp = ownTempFolder();
 
       const left = [];
@@ -250,7 +255,7 @@ export const isolationFixtures = {
         // folder again and not from inside this one.
         temp.putBack();
         const entries = fs.readdirSync(temp.folder);
-        const theTests = entries.filter((entry) => !THE_RUNNERS_OWN.test(entry));
+        const theTests = entries.filter((entry) => !TRACE_FOLDER.test(entry));
         for (const entry of theTests) left.push(`temp entry left behind: ${entry}`);
         if (theTests.length === entries.length) {
           fs.rmSync(temp.folder, { recursive: true, force: true, maxRetries: 5 });
@@ -262,7 +267,7 @@ export const isolationFixtures = {
               maxRetries: 5,
             });
           }
-          foldersToRemoveOnceEmpty.push(temp.folder);
+          foldersKeptForTheTrace.push(temp.folder);
         }
       }
       if (left.length > 0) {

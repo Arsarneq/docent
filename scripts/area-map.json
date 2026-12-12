@@ -932,6 +932,11 @@
       "governed-by": ["docs/test/e2e.md"]
     },
     {
+      "path": "packages/shared/tests/support/guard-case-run.js",
+      "reason": "Runs one case of a suite's isolation-guard spec in a runner of its own; both end-to-end suites' guard specs call it. The extension's end-to-end suite doc states the guard's contract and how its cases run.",
+      "governed-by": ["docs/test/e2e.md"]
+    },
+    {
       "path": "packages/shared/tests/unit/playwright-isolation.test.js",
       "reason": "Holds which processes the Playwright isolation guard counts as a test's own. The extension's end-to-end suite doc states the guard's contract and the unit-suite doc lists this file.",
       "governed-by": ["docs/test/e2e.md", "docs/test/unit.md"]

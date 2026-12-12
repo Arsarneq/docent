@@ -8,37 +8,15 @@
  * Windows process list, which no other job runs.
  */
 
-import { spawnSync } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { runGuardCase } from '../../../../shared/tests/support/guard-case-run.js';
 import { test, expect } from '../helpers/desktop.js';
 
 const e2eDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const cli = path.join(e2eDir, 'node_modules', '@playwright', 'test', 'cli.js');
-
-function run(fixture, tmp) {
-  const result = spawnSync(
-    process.execPath,
-    [
-      cli,
-      'test',
-      '--config',
-      'isolation-fixtures/playwright.config.js',
-      // Its own results folder: the default is this suite's, which a run clears.
-      '--output',
-      path.join(tmp, 'results'),
-      fixture,
-    ],
-    {
-      cwd: e2eDir,
-      encoding: 'utf8',
-      env: { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp },
-    },
-  );
-  return { status: result.status, output: result.stdout + result.stderr };
-}
+const run = (fixture, tmp) => runGuardCase(e2eDir, fixture, tmp);
 
 test.describe('the isolation guard', () => {
   let tmp;
