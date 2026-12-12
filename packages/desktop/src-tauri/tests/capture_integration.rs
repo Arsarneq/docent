@@ -635,14 +635,25 @@ impl Drop for DesktopGuard {
         put_pointer_at(self.pointer);
 
         // The same goes for the window in front: a test that clicked one of
-        // the system's own surfaces leaves it in front, and the next test
-        // would start under it.
-        let front = HWND(self.front as *mut _);
+        // the system's own surfaces leaves it in front (the taskbar then
+        // stays above every window and shows its pop-ups), and the next test
+        // would start under it. Where no window was in front, or that window
+        // is gone, the desktop itself is put in front, as a click on it does.
+        windows_core::link!("user32.dll" "system" fn GetShellWindow() -> HWND);
         unsafe {
             use docent_desktop_lib::capture::win32_bindings::{GetForegroundWindow, IsWindow};
-            if self.front != 0 && IsWindow(Some(front)).as_bool() && GetForegroundWindow() != front
-            {
-                ask_for_foreground(front);
+            let was = HWND(self.front as *mut _);
+            let target = if self.front != 0 && IsWindow(Some(was)).as_bool() {
+                was
+            } else {
+                GetShellWindow()
+            };
+            if GetForegroundWindow() != target && !target.0.is_null() {
+                ask_for_foreground(target);
+                let asked = Instant::now();
+                while GetForegroundWindow() != target && asked.elapsed() < Duration::from_secs(1) {
+                    thread::sleep(Duration::from_millis(50));
+                }
             }
         }
 
@@ -698,6 +709,10 @@ impl Drop for DesktopGuard {
             let front =
                 unsafe { docent_desktop_lib::capture::win32_bindings::GetForegroundWindow() };
             leaks.push(format!("in front now: {}", describe_window(front)));
+            leaks.push(format!(
+                "in front at the start: {}",
+                describe_window(HWND(self.front as *mut _))
+            ));
             panic!(
                 "TEST LEAK: the test did not leave the desktop as it found it:\n  {}",
                 leaks.join("\n  ")
