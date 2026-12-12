@@ -596,7 +596,9 @@ test.describe('Contenteditable and shadow-root entries ECP-12 lists', () => {
     await waitForActionsToSettle(serviceWorker, testPage);
 
     expect(await testPage.textContent('#editable')).toBe(before + 'b');
-    const values = valuesOf(await getPendingActions(serviceWorker), 'type');
+    const actions = await getPendingActions(serviceWorker);
+    expect(blurClickWritten(actions)).toBe(true);
+    const values = valuesOf(actions, 'type');
     expect(values.length).toBe(1);
     await knownDefect('docent#238', `Received: "${'a'.repeat(300) + 'c'.repeat(200)}"`, () =>
       expect(values[0]).toBe(before + 'b'),

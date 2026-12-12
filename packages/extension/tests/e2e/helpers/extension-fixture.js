@@ -197,7 +197,7 @@ import { expect as expectFor } from '@playwright/test';
 /**
  * A pinned known defect: green while `assertion` fails with a message holding
  * `expectedFailure`, red when it passes (the defect is fixed: make it a plain
- * assertion in the fix) or fails otherwise. Playwright's `test.fail()` pins no
+ * assertion in the fix) or fails otherwise. Playwright's whole-test fail mark pins no
  * assertion, so the suite does not use it.
  *
  * @param {string} issue — the open issue, e.g. `docent#238`
