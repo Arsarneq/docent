@@ -2176,15 +2176,23 @@ async function refreshViewAfterSync() {
   } else if (activeProject && !views.project.classList.contains('hidden')) {
     renderProjectDetail();
   } else if (workflowUnitRef && !views.syncWorkflow.classList.contains('hidden')) {
-    const unitRef = workflowUnitRef;
-    if (renderWorkflow(syncState, unitRef).kind === null) {
-      const { projects } = accepted(await send({ type: 'PROJECTS_GET_ALL' }));
-      workflowUnitRef = null;
-      await refreshSyncViews();
-      alert(syncSettledNotice(unitRef, projects));
-    } else {
-      await openWorkflow(unitRef);
-    }
+    await redrawOpenWorkflow();
+  }
+}
+
+/**
+ * Redraw the open resolution item from the current sync state, or, where the
+ * state holds nothing to resolve for it any more, close it and say so.
+ */
+async function redrawOpenWorkflow() {
+  const unitRef = workflowUnitRef;
+  if (renderWorkflow(syncState, unitRef).kind === null) {
+    const { projects } = accepted(await send({ type: 'PROJECTS_GET_ALL' }));
+    workflowUnitRef = null;
+    await refreshSyncViews();
+    alert(syncSettledNotice(unitRef, projects));
+  } else {
+    await openWorkflow(unitRef);
   }
 }
 
@@ -2197,8 +2205,7 @@ btnSyncWorkflowBack.addEventListener('click', () => {
 btnSettings.addEventListener('click', () => {
   // If already in settings, treat as Back
   if (!views.settings.classList.contains('hidden')) {
-    showView(settingsReturnView);
-    if (settingsReturnView === 'project') updateDispatchButton();
+    returnFromSettings();
     return;
   }
   // Find the currently visible non-settings view to return to
@@ -2211,10 +2218,18 @@ btnSettings.addEventListener('click', () => {
   showView('settings');
 });
 
-btnSettingsBack.addEventListener('click', () => {
+/**
+ * Show the view Settings was opened from again. A resolution item is redrawn
+ * from the current sync state, since a sync may have ended while Settings
+ * covered it.
+ */
+function returnFromSettings() {
   showView(settingsReturnView);
   if (settingsReturnView === 'project') updateDispatchButton();
-});
+  if (settingsReturnView === 'syncWorkflow' && workflowUnitRef) redrawOpenWorkflow();
+}
+
+btnSettingsBack.addEventListener('click', returnFromSettings);
 
 // ─── Metadata editor ──────────────────────────────────────────────────────────
 
