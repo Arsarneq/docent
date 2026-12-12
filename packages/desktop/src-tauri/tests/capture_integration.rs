@@ -654,6 +654,9 @@ impl Drop for DesktopGuard {
         }
 
         if !leaks.is_empty() && !thread::panicking() {
+            let front =
+                unsafe { docent_desktop_lib::capture::win32_bindings::GetForegroundWindow() };
+            leaks.push(format!("in front now: {}", describe_window(front)));
             panic!(
                 "TEST LEAK: the test did not leave the desktop as it found it:\n  {}",
                 leaks.join("\n  ")
@@ -4711,8 +4714,11 @@ mod taskbar_chrome {
             GetWindowRect(taskbar_hwnd, &mut taskbar_rect).unwrap();
         }
 
-        // Click in the middle of the taskbar (should hit a taskbar button).
-        let taskbar_cx = (taskbar_rect.left + taskbar_rect.right) / 2;
+        // Click an empty part of the taskbar: a quarter of the way along,
+        // left of the buttons a centered taskbar holds. The middle held the
+        // Task View button on the CI runner, and Task View stayed open over
+        // the tests that followed (docent#1012).
+        let taskbar_cx = taskbar_rect.left + (taskbar_rect.right - taskbar_rect.left) / 4;
         let taskbar_cy = (taskbar_rect.top + taskbar_rect.bottom) / 2;
 
         let mut enigo = Enigo::new(&Settings::default()).unwrap();
@@ -4727,10 +4733,8 @@ mod taskbar_chrome {
             let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
-        // The click opens what the taskbar button under it opens; on the CI
-        // runner that is Task View, which fills the screen and takes the
-        // taskbar away. It is closed again before the next test
-        // (docent#1012).
+        // Where the taskbar is laid out differently and the click lands on
+        // a button, what that button opened is closed before the next test.
         _desktop.close_what_the_system_opened(&mut enigo);
         let events: Vec<_> = rx.try_iter().collect();
 
