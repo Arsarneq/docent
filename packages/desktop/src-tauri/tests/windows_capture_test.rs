@@ -1,94 +1,13 @@
 // Unit tests for Windows capture components.
 //
-// These tests cover state transitions, the scroll accumulator and batch
-// scroll, PID filtering, and the file-dialog helper. They test pure functions
-// and state machines that do not require Windows API calls.
+// These tests cover the scroll accumulator and batch scroll, and PID
+// filtering. They test pure functions that do not require Windows API calls.
 //
 
 use docent_desktop_lib::capture::scroll::{
     process_scroll_events, should_keep_event, RawScrollEvent, ScrollAccumulator,
 };
 use docent_desktop_lib::capture::timing::SCROLL_DEBOUNCE_MS;
-
-// ---------------------------------------------------------------------------
-// Recording state transitions
-// ---------------------------------------------------------------------------
-// The WindowsCapture struct uses an Arc<AtomicBool> for active state.
-// We test the state machine logic here using the atomic directly.
-
-mod state_transitions {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::Arc;
-
-    #[test]
-    fn initial_state_is_inactive() {
-        let active = Arc::new(AtomicBool::new(false));
-        assert!(!active.load(Ordering::SeqCst));
-    }
-
-    #[test]
-    fn start_sets_active() {
-        let active = Arc::new(AtomicBool::new(false));
-        active.store(true, Ordering::SeqCst);
-        assert!(active.load(Ordering::SeqCst));
-    }
-
-    #[test]
-    fn stop_clears_active() {
-        let active = Arc::new(AtomicBool::new(true));
-        active.store(false, Ordering::SeqCst);
-        assert!(!active.load(Ordering::SeqCst));
-    }
-
-    #[test]
-    fn idle_to_recording_to_paused_to_recording_to_idle() {
-        let active = Arc::new(AtomicBool::new(false));
-
-        // Idle → Recording
-        active.store(true, Ordering::SeqCst);
-        assert!(active.load(Ordering::SeqCst));
-
-        // Recording → Paused (stop capture)
-        active.store(false, Ordering::SeqCst);
-        assert!(!active.load(Ordering::SeqCst));
-
-        // Paused → Recording (resume)
-        active.store(true, Ordering::SeqCst);
-        assert!(active.load(Ordering::SeqCst));
-
-        // Recording → Idle (stop)
-        active.store(false, Ordering::SeqCst);
-        assert!(!active.load(Ordering::SeqCst));
-    }
-
-    #[test]
-    fn shared_active_flag_across_threads() {
-        let active = Arc::new(AtomicBool::new(false));
-        let active_clone = active.clone();
-
-        // Simulate capture thread checking the flag.
-        let handle = std::thread::spawn(move || {
-            // Wait for active to become true.
-            while !active_clone.load(Ordering::SeqCst) {
-                std::thread::yield_now();
-            }
-            assert!(active_clone.load(Ordering::SeqCst));
-
-            // Wait for active to become false.
-            while active_clone.load(Ordering::SeqCst) {
-                std::thread::yield_now();
-            }
-            assert!(!active_clone.load(Ordering::SeqCst));
-        });
-
-        // Main thread: start → stop.
-        active.store(true, Ordering::SeqCst);
-        std::thread::sleep(std::time::Duration::from_millis(10));
-        active.store(false, Ordering::SeqCst);
-
-        handle.join().unwrap();
-    }
-}
 
 // ---------------------------------------------------------------------------
 // Scroll accumulator tests
@@ -357,29 +276,5 @@ mod pid_filtering {
     #[test]
     fn max_pid_can_be_excluded() {
         assert!(!should_keep_event(u32::MAX, Some(u32::MAX)));
-    }
-}
-
-// ---------------------------------------------------------------------------
-// File dialog cancelled — no action emitted
-// ---------------------------------------------------------------------------
-// File dialog detection is based on window class name "#32770" and title
-// matching. When cancelled, no file_dialog action should be emitted.
-// This is tested via the pure logic: if the file path is empty, no action
-// is emitted.
-
-mod file_dialog {
-    #[test]
-    fn empty_file_path_means_cancelled() {
-        // The check_file_dialog function in windows.rs only emits when
-        // file_path is non-empty. We verify the contract here.
-        let file_path = String::new();
-        assert!(file_path.is_empty(), "empty path = cancelled dialog");
-    }
-
-    #[test]
-    fn non_empty_file_path_means_confirmed() {
-        let file_path = String::from("C:\\Users\\test\\document.txt");
-        assert!(!file_path.is_empty(), "non-empty path = confirmed dialog");
     }
 }
