@@ -172,7 +172,7 @@ machinery under `scripts/`.
 | `sync-settings-state-machine.test.js` | The policy toggles and the background-sync enable state machine, driven against the real shared settings layer. |
 | `sync-store-roundtrip.property.test.js` | A sync state survives a save and load round trip through the store adapter. |
 | `sync-store.test.js` | The deferred-item record helpers: idempotence, mutual exclusion, the none state, and the client-local settings. |
-| `test-isolation-guard.test.js` | The guard the runner preload loads: a test that leaves a global added, changed or removed, a timer running, the environment or the working directory changed fails with `TEST LEAK` naming it, and a test that puts back what it changed, in its body or in the file's `afterEach`, passes. |
+| `test-isolation-guard.test.js` | The guard the runner preload loads: a test that leaves a global added, changed or removed, a timer or immediate running, the environment or the working directory changed fails with `TEST LEAK` naming it, a test that puts back what it changed, in its body or in the file's `afterEach`, passes, what a `beforeEach` sets up is compared, and a timer released with `unref` is not seen. |
 | `uuid-v7.test.js` | UUID v7 generation: format, monotonic ordering, uniqueness, and the comparison helpers around it. |
 | `validate-import.test.js` | The shared ingestion validator wrapper and import check: its bounds checks, its delegation to an injected schema validator with the client's own version, and the import check's two degraded paths. |
 | `vector-meta-schema.test.js` | The conformance-vector meta-schema module, whose committed-vector walk (`committedVectorFiles`, each vector parsed) the suite reads the committed vectors through. |

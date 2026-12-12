@@ -1,9 +1,9 @@
 /**
  * test-isolation-guard.test.js — holds the guard the runner preload loads
  * (packages/shared/tests/support/isolation-guard.js): a test that leaves a
- * global, a running timer, the environment or the working directory changed
- * for the next test fails, and a test that cleans up passes (see
- * docs/test/unit.md).
+ * global, a running timer or immediate, the environment or the working
+ * directory changed for the next test fails, a test that cleans up passes,
+ * and the stated limits hold (see docs/test/unit.md).
  */
 
 import { describe, it } from 'node:test';
@@ -70,6 +70,29 @@ describe('the test isolation guard', () => {
     const run = runFixture(["test('starts a timer', () => { setTimeout(() => {}, 200); });"]);
     assert.notEqual(run.status, 0, run.output);
     assert.match(run.output, /still running: Timeout/);
+  });
+
+  it('fails the test that leaves an immediate pending', () => {
+    const run = runFixture(["test('queues an immediate', () => { setImmediate(() => {}); });"]);
+    assert.notEqual(run.status, 0, run.output);
+    assert.match(run.output, /still running: Immediate/);
+  });
+
+  it('does not see a timer released with unref', () => {
+    const run = runFixture([
+      "test('starts a released timer', () => { setTimeout(() => {}, 200).unref(); });",
+    ]);
+    assert.equal(run.status, 0, run.output);
+  });
+
+  it("compares what the file's beforeEach sets up, so an afterEach has to put it back", () => {
+    const run = runFixture([
+      "import { beforeEach } from 'node:test';",
+      'beforeEach(() => { globalThis.setUpEachTime = 1; });',
+      "test('finds what beforeEach set up', () => {});",
+    ]);
+    assert.notEqual(run.status, 0, run.output);
+    assert.match(run.output, /global added: setUpEachTime/);
   });
 
   it('fails the test that leaves the environment changed', () => {
