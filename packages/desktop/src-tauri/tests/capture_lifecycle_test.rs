@@ -2,7 +2,8 @@
 //!
 //! These verify the **state-machine contract** of the `CaptureLayer` lifecycle
 //! — idempotent start, no-op stop, correct `is_active()` transitions, bounded
-//! restart, and the commit flush barrier's end-to-end sentinel delivery —
+//! restart, and the commit flush barrier's end-to-end sentinel delivery, at a
+//! commit and at a stop —
 //! WITHOUT driving any real input or depending on window focus. They exercise
 //! `start()`/`stop()`/`is_active()`/`commit_barrier()` and read the action
 //! stream only for the barrier sentinel, so they are deterministic and CI-safe
@@ -133,6 +134,37 @@ fn commit_barrier_runs_the_flush_and_emits_a_sentinel() {
     );
 
     capture.stop().expect("stop should succeed");
+}
+
+/// A stop runs the commit flush barrier itself before it tears the capture
+/// down: its report names a real barrier, and that barrier's sentinel reaches
+/// the action stream. The stop is the real one, so taking the barrier out of
+/// `stop()` turns this red.
+#[test]
+#[serial]
+fn stop_runs_the_flush_barrier_and_its_sentinel_reaches_the_stream() {
+    let (tx, rx) = channel();
+    let mut capture = WindowsCapture::new();
+    capture.start(tx).expect("start should succeed");
+
+    let report = capture.stop().expect("stop should succeed");
+    assert!(
+        report.barrier_id > 0,
+        "a stop of an active capture runs a barrier with a real id"
+    );
+
+    // The stop has returned and the capture is torn down, so what it sent is
+    // in the channel now.
+    let reached = rx.try_iter().any(|ev| {
+        matches!(
+            ev.payload,
+            ActionPayload::BarrierComplete { barrier_id } if barrier_id == report.barrier_id
+        )
+    });
+    assert!(
+        reached,
+        "the stop's barrier sentinel reaches the action stream"
+    );
 }
 
 /// Double-stop is a no-op: calling `stop()` on an already-stopped capture
