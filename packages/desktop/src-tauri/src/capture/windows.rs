@@ -81,7 +81,7 @@ use super::win32_bindings::{RtlGetVersion, ToUnicodeEx, OSVERSIONINFOW};
 use windows_core::{implement, Error, Interface, BOOL, BSTR, PWSTR};
 
 use super::element_mapping::{
-    map_element, truncate_text, LocatorMeasurements, MeasuredIndex, MeasuredPair,
+    map_element, scan_for_target, truncate_text, LocatorMeasurements, MeasuredPair,
     NativeElementProperties,
 };
 use super::hook_diagnostics;
@@ -385,6 +385,30 @@ struct DragSource {
     window: i64,
     process_id: u32,
     at_press: WindowAtInput,
+}
+
+/// Whether an event in `event_window` fires in the root window that received
+/// the input, `input_window` (DCP-8). With no input window noted, or the
+/// event in the input's own window, it does; otherwise the two windows' roots
+/// decide, `root_of` giving a window with no root as itself.
+fn in_the_input_root(event_window: i64, input_window: i64, root_of: impl Fn(i64) -> i64) -> bool {
+    input_window == 0
+        || input_window == event_window
+        || root_of(event_window) == root_of(input_window)
+}
+
+/// The window a drag start is written in: the window pressed in, as it stood
+/// at the press. A kept press always notes its place; were it missing, the
+/// window released in stands in, read later by the worker.
+fn drag_start_source(
+    drag_source: Option<DragSource>,
+    release_window: i64,
+    release_pid: u32,
+) -> (i64, u32, Option<WindowAtInput>) {
+    match drag_source {
+        Some(source) => (source.window, source.process_id, Some(source.at_press)),
+        None => (release_window, release_pid, None),
+    }
 }
 
 /// The rectangle of the top-level window `root`; `None` where it could not
@@ -2761,28 +2785,12 @@ unsafe fn input_win_event_handle(
             }
             // Check that the keyboard input targeted the same root window.
             let last_kb_window = INPUT_LAST_KEYBOARD_WINDOW.with(|w| w.get());
-            if last_kb_window != 0 && last_kb_window != window_handle {
-                // Keyboard was in a different window — this value change is
-                // from a newly opened dialog, not from user typing.
-                let vc_root = GetAncestor(hwnd, GA_ROOT as u32);
-                let kb_root = HWND(last_kb_window as *mut _);
-                let kb_root_resolved = GetAncestor(kb_root, GA_ROOT as u32);
-                let vc_root_h = if vc_root.0.is_null() {
-                    hwnd.0 as i64
-                } else {
-                    vc_root.0 as i64
-                };
-                let kb_root_h = if kb_root_resolved.0.is_null() {
-                    last_kb_window
-                } else {
-                    kb_root_resolved.0 as i64
-                };
-                if vc_root_h != kb_root_h {
-                    // Different root window: nothing to write, but it can
-                    // mark the field that has the focus (DCP-9).
-                    input_dispatch_marking_value_change(hwnd, window_handle, process_id, timestamp);
-                    return;
-                }
+            if !in_the_input_root(window_handle, last_kb_window, input_root_of) {
+                // Keyboard was in a different root window: this value change
+                // is from a newly opened dialog, not from user typing. Nothing
+                // to write, but it can mark the field that has the focus (DCP-9).
+                input_dispatch_marking_value_change(hwnd, window_handle, process_id, timestamp);
+                return;
             }
 
             input_dispatch_raw_event(RawEvent {
@@ -2825,23 +2833,8 @@ unsafe fn input_win_event_handle(
             // fires selection events when it opens, whether the dialog was
             // opened by a click on "Open..." or by Ctrl+O).
             let input_window = INPUT_LAST_INPUT_WINDOW.with(|w| w.get());
-            if input_window != 0 && input_window != window_handle {
-                let sel_root = GetAncestor(hwnd, GA_ROOT as u32);
-                let input_hwnd = HWND(input_window as *mut _);
-                let input_root = GetAncestor(input_hwnd, GA_ROOT as u32);
-                let sel_root_h = if sel_root.0.is_null() {
-                    hwnd.0 as i64
-                } else {
-                    sel_root.0 as i64
-                };
-                let input_root_h = if input_root.0.is_null() {
-                    input_window
-                } else {
-                    input_root.0 as i64
-                };
-                if sel_root_h != input_root_h {
-                    return; // Different root window — dialog init noise.
-                }
+            if !in_the_input_root(window_handle, input_window, input_root_of) {
+                return; // Different root window — dialog init noise.
             }
 
             // The input the choice was made by, which the worker writes one
@@ -3130,14 +3123,8 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                         // released in.
                         let ((down_modifiers, down_ctrl_alt), down_held) = INPUT_DRAG_START_KEYS
                             .with(|k| k.borrow_mut().at_release(|| input_keys_held()));
-                        // A kept press always notes its place; were it missing,
-                        // the release's own window would stand in, as before.
-                        let (source_window, source_pid, source_at) = match drag_source {
-                            Some(source) => {
-                                (source.window, source.process_id, Some(source.at_press))
-                            }
-                            None => (window_handle, pid, None),
-                        };
+                        let (source_window, source_pid, source_at) =
+                            drag_start_source(drag_source, window_handle, pid);
                         input_dispatch_raw_event(RawEvent {
                             event_type: RawEventType::DragStart { source_coords },
                             sequence_id: 0,
@@ -4383,11 +4370,6 @@ pub(crate) fn control_type_name(id: i32) -> &'static str {
     }
 }
 
-/// Identity-scan cap per measured locator candidate: at most this many
-/// `CompareElements` COM calls per `FindAll` result. Past the cap,
-/// `match_count` ships with `match_index` absent (not measured).
-const MAX_MATCH_SCAN: i32 = 50;
-
 /// Cap on the ancestor walk when building the tree path (pre-existing bound,
 /// promoted to a named constant).
 const MAX_TREE_PATH_ANCESTORS: usize = 20;
@@ -4537,32 +4519,12 @@ unsafe fn measure_pair(
     let cond = control_view_condition(uia, condition)?;
     let found = scope.FindAll(TreeScope_Subtree, &cond).ok()?;
     let len = found.Length().ok()?;
-    if len <= 0 {
-        return None;
-    }
-    let scan = len.min(MAX_MATCH_SCAN);
-    for i in 0..scan {
-        if let Ok(el) = found.GetElement(i) {
-            if uia
-                .CompareElements(&el, target)
+    scan_for_target(len, |i| {
+        found.GetElement(i).is_ok_and(|el| {
+            uia.CompareElements(&el, target)
                 .map(|b| b.as_bool())
                 .unwrap_or(false)
-            {
-                return Some(MeasuredPair {
-                    count: len as u32,
-                    index: MeasuredIndex::Found(i as u32),
-                });
-            }
-        }
-    }
-    let index = if len > MAX_MATCH_SCAN {
-        MeasuredIndex::NotMeasured
-    } else {
-        MeasuredIndex::NotMatched
-    };
-    Some(MeasuredPair {
-        count: len as u32,
-        index,
+        })
     })
 }
 
@@ -5843,6 +5805,7 @@ mod tests {
         is_password_value, is_recognized_by_exe_name, layout_char, windows_should_keep_event,
         GetCurrentThreadId, MapVirtualKeyExW, Variant, BSTR, HKL, VT_EMPTY,
     };
+    use super::{drag_start_source, in_the_input_root, DragSource, WindowAtInput};
     use crate::capture::key_value::{
         answer_of, dead_as_held_of, key_value_name, value_as_pressed, Held, LayoutAnswer,
         LayoutAnswers,
@@ -7303,6 +7266,79 @@ mod tests {
         );
 
         clear_input_scope_state();
+    }
+
+    // -- the window scoping of a value change or a selection (DCP-8) -------
+
+    /// Two top-level windows: 100 with its child 101, and 200 with its child
+    /// 201. Any other window has no root and stands for itself.
+    fn root_of(window: i64) -> i64 {
+        match window {
+            101 => 100,
+            201 => 200,
+            _ => window,
+        }
+    }
+
+    #[test]
+    fn an_event_in_the_root_that_received_the_input_is_in_scope() {
+        assert!(
+            in_the_input_root(101, 100, root_of),
+            "a child of the input's root"
+        );
+        assert!(
+            in_the_input_root(100, 101, root_of),
+            "the root of the input's child"
+        );
+        assert!(
+            in_the_input_root(101, 101, root_of),
+            "the input's own window"
+        );
+    }
+
+    #[test]
+    fn an_event_in_another_root_than_the_input_is_out_of_scope() {
+        assert!(!in_the_input_root(201, 101, root_of));
+        assert!(!in_the_input_root(200, 100, root_of));
+    }
+
+    #[test]
+    fn with_no_input_window_noted_every_event_is_in_scope() {
+        assert!(in_the_input_root(201, 0, root_of));
+    }
+
+    #[test]
+    fn a_window_with_no_root_stands_for_its_own_root() {
+        assert!(in_the_input_root(300, 300, root_of));
+        assert!(!in_the_input_root(300, 301, root_of));
+    }
+
+    // -- the drag pair's window ---------------------------------------------
+
+    #[test]
+    fn a_drag_start_is_in_the_window_pressed_in_as_it_stood_at_the_press() {
+        let at_press = WindowAtInput {
+            root: 1000,
+            rect: Some(crate::capture::WindowRect {
+                x: 10,
+                y: 20,
+                width: 300,
+                height: 200,
+            }),
+        };
+        let source = DragSource {
+            window: 1001,
+            process_id: 7,
+            at_press: at_press.clone(),
+        };
+        let (window, pid, at) = drag_start_source(Some(source), 2001, 8);
+        assert_eq!((window, pid), (1001, 7), "the press's window and process");
+        assert_eq!(at, Some(at_press), "the window as it stood at the press");
+    }
+
+    #[test]
+    fn a_drag_start_with_no_noted_press_is_in_the_window_released_in() {
+        assert_eq!(drag_start_source(None, 2001, 8), (2001, 8, None));
     }
 
     // -- pointer gesture classification (DCP-10) ---------------------------

@@ -37,6 +37,38 @@ pub struct MeasuredPair {
     pub index: MeasuredIndex,
 }
 
+/// Identity-scan cap per measured locator candidate: at most this many
+/// identity comparisons per match list. Past the cap, `match_count` ships
+/// with `match_index` absent (not measured).
+pub const MAX_MATCH_SCAN: i32 = 50;
+
+/// The bounded identity scan over a match list of `len` elements:
+/// `is_target(i)` compares the element at position `i` with the acted-on
+/// one, and is asked for at most [`MAX_MATCH_SCAN`] positions. `None` for an
+/// empty list (the schema minimum for `match_count` is 1).
+pub fn scan_for_target(len: i32, mut is_target: impl FnMut(i32) -> bool) -> Option<MeasuredPair> {
+    if len <= 0 {
+        return None;
+    }
+    for i in 0..len.min(MAX_MATCH_SCAN) {
+        if is_target(i) {
+            return Some(MeasuredPair {
+                count: len as u32,
+                index: MeasuredIndex::Found(i as u32),
+            });
+        }
+    }
+    let index = if len > MAX_MATCH_SCAN {
+        MeasuredIndex::NotMeasured
+    } else {
+        MeasuredIndex::NotMatched
+    };
+    Some(MeasuredPair {
+        count: len as u32,
+        index,
+    })
+}
+
 /// Per-candidate measurement results gathered by the platform layer.
 /// `None` = the candidate was not measured at all (query failed, zero-length
 /// result, or the describing path deliberately skips measurement — e.g. the
@@ -452,6 +484,74 @@ pub fn chosen_file_on_disk(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // -- scan_for_target: the bounded identity scan ------------------------
+
+    /// Runs the scan over a list of `len` matches whose target sits at
+    /// `target_at` (or nowhere), and counts the comparisons it made.
+    fn scan(len: i32, target_at: Option<i32>) -> (Option<MeasuredPair>, i32) {
+        let mut compared = 0;
+        let pair = scan_for_target(len, |i| {
+            compared += 1;
+            Some(i) == target_at
+        });
+        (pair, compared)
+    }
+
+    #[test]
+    fn a_target_inside_the_scan_cap_is_found_at_its_position() {
+        let (pair, _) = scan(60, Some(49));
+        assert_eq!(
+            pair,
+            Some(MeasuredPair {
+                count: 60,
+                index: MeasuredIndex::Found(49)
+            })
+        );
+    }
+
+    #[test]
+    fn a_target_past_the_scan_cap_is_not_measured_and_the_scan_stops_at_the_cap() {
+        let (pair, compared) = scan(60, Some(50));
+        assert_eq!(
+            pair,
+            Some(MeasuredPair {
+                count: 60,
+                index: MeasuredIndex::NotMeasured
+            })
+        );
+        assert_eq!(compared, 50);
+    }
+
+    #[test]
+    fn a_list_no_longer_than_the_cap_without_the_target_is_not_matched() {
+        let (pair, compared) = scan(50, None);
+        assert_eq!(
+            pair,
+            Some(MeasuredPair {
+                count: 50,
+                index: MeasuredIndex::NotMatched
+            })
+        );
+        assert_eq!(compared, 50);
+    }
+
+    #[test]
+    fn a_list_one_past_the_cap_without_the_target_is_not_measured() {
+        let (pair, _) = scan(51, None);
+        assert_eq!(
+            pair,
+            Some(MeasuredPair {
+                count: 51,
+                index: MeasuredIndex::NotMeasured
+            })
+        );
+    }
+
+    #[test]
+    fn an_empty_match_list_is_not_measured_at_all() {
+        assert_eq!(scan(0, None), (None, 0));
+    }
 
     // -- typed_file_path and chosen_file_on_disk ---------------------------
 

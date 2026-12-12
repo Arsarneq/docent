@@ -135,6 +135,40 @@ fn commit_barrier_runs_the_flush_and_emits_a_sentinel() {
     capture.stop().expect("stop should succeed");
 }
 
+/// A stop runs the commit flush barrier itself before it tears the capture
+/// down: its report names a real barrier, and that barrier's sentinel reaches
+/// the action stream after everything the capture sent before it. The stop
+/// is the real one, so taking the barrier out of `stop()` turns this red.
+#[test]
+#[serial]
+fn stop_runs_the_flush_barrier_and_its_sentinel_comes_last() {
+    let (tx, rx) = channel();
+    let mut capture = WindowsCapture::new();
+    capture.start(tx).expect("start should succeed");
+
+    let report = capture.stop().expect("stop should succeed");
+    assert!(
+        report.barrier_id > 0,
+        "a stop of an active capture runs a barrier with a real id"
+    );
+
+    // The stop has returned and the capture is torn down, so what it sent is
+    // in the channel now; nothing it sent may come after the sentinel.
+    let events: Vec<ActionEvent> = rx.try_iter().collect();
+    let sentinel = events.iter().position(|ev| {
+        matches!(
+            ev.payload,
+            ActionPayload::BarrierComplete { barrier_id } if barrier_id == report.barrier_id
+        )
+    });
+    let sentinel = sentinel.expect("the stop's barrier sentinel reaches the action stream");
+    assert_eq!(
+        sentinel,
+        events.len() - 1,
+        "the sentinel is the last thing the capture sent"
+    );
+}
+
 /// Double-stop is a no-op: calling `stop()` on an already-stopped capture
 /// returns `Ok` without error or panic. (Original #95 criterion, confirmed
 /// against the implementation's early-return-when-inactive guard.)
