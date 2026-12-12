@@ -524,8 +524,9 @@ fn keys_held_down() -> Vec<&'static str> {
     .collect()
 }
 
-/// Every test of this file holds one from its first line: the test leaves
-/// the desktop as it found it, or fails.
+/// Every test of this file holds one as its first statement (the helper
+/// that another test runs in a process of its own is the one exception):
+/// the test leaves the desktop as it found it, or fails.
 ///
 /// The tests run one at a time in one process and share one desktop, so what
 /// one leaves behind is what the next starts on: a window over the next
