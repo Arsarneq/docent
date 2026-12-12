@@ -1852,11 +1852,6 @@ btnSettingsSyncSave.addEventListener('click', async () => {
       settingsConnectionStatus.textContent = '';
       settingsConnectionStatus.classList.add('hidden');
       settingsConnectionStatus.classList.remove('is-ok', 'is-error');
-    } else {
-      // Unchanged settings keep the prior test and Auto-Sync; the panel's own
-      // save still writes the mirrored values, so a key stored beside no server
-      // goes now.
-      await saveState();
     }
     updateSyncButton();
     updateAutoSyncControls();

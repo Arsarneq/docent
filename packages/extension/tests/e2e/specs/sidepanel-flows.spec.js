@@ -783,6 +783,54 @@ test.describe('Side Panel — Metadata', () => {
 
     await expect.poll(storedMetadata).toEqual({ ...stored, extra: 'x' });
   });
+
+  // An empty map is a unit apart from an absent one (sync protocol SP-9): a
+  // save with no row kept writes a stored empty map back empty.
+  test('regression_noissue_a_no_change_save_keeps_a_stored_empty_metadata_map', async ({
+    panelPage,
+    serviceWorker,
+  }) => {
+    await panelPage.click('#btn-new-project');
+    await panelPage.waitForSelector('#view-new-project', { timeout: 5000 });
+    await panelPage.fill('#new-project-name', 'Empty map');
+    await panelPage.click('#btn-new-project-create');
+    await panelPage.waitForSelector('#view-project', { timeout: 5000 });
+
+    const project = async () =>
+      (await serviceWorker.evaluate(() => chrome.storage.local.get('projects'))).projects[0];
+    await panelPage.evaluate(async () => {
+      const { projects } = await chrome.storage.local.get('projects');
+      await chrome.runtime.sendMessage({
+        type: 'PROJECT_SET_METADATA',
+        project_id: projects[0].project_id,
+        metadata: {},
+      });
+    });
+    await expect.poll(async () => (await project()).metadata).toEqual({});
+
+    await panelPage.click('#bc-projects');
+    await panelPage.waitForSelector('#view-projects:not(.hidden)', { timeout: 5000 });
+    await panelPage.click('#project-list [data-action="open"]');
+    await panelPage.waitForSelector('#view-project:not(.hidden)', { timeout: 5000 });
+    await panelPage.click('#project-metadata-section summary');
+
+    // Count the panel's metadata saves, so the read below follows the one the
+    // removal sends.
+    await panelPage.evaluate(() => {
+      const send = chrome.runtime.sendMessage.bind(chrome.runtime);
+      window.metadataSaves = 0;
+      chrome.runtime.sendMessage = async (message, ...rest) => {
+        const answer = await send(message, ...rest);
+        if (message?.type === 'PROJECT_SET_METADATA') window.metadataSaves += 1;
+        return answer;
+      };
+    });
+    await panelPage.click('#btn-add-project-metadata');
+    await panelPage.click('#project-metadata-list .metadata-remove');
+    await expect.poll(() => panelPage.evaluate(() => window.metadataSaves)).toBe(1);
+
+    expect(await project()).toHaveProperty('metadata', {});
+  });
 });
 
 test.describe('Side Panel — Re-record', () => {
