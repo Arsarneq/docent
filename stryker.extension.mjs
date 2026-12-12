@@ -39,5 +39,10 @@ export default {
   thresholds: { break: 75 },
   coverageAnalysis: 'off',
   tempDirName: '.stryker-tmp',
-  timeoutMS: 30000,
+  // A mutant whose kill set never ends is a timeout, and a timeout counts as
+  // caught. Stryker waits 1.5 times the kill set's own run plus this many
+  // milliseconds before it calls one: about 22 seconds here, three times what
+  // one run takes with four running at a time (seven seconds, measured
+  // 2026-12-12), so a run that ends is not cut short.
+  timeoutMS: 15000,
 };
