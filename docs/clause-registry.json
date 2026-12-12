@@ -510,7 +510,7 @@
       "doc": "docs/architecture/application/extension/capture-principles.md",
       "clause": "ECP-8",
       "tag": "check-exists",
-      "check-ref": "The corpus drives real trusted input only and its diff reddens if synthetic events enter a scripted session (scripts/corpus-compare.js via npm run corpus:check); the end-to-end side-effect specs (packages/extension/tests/e2e/specs/side-effect-capture.spec.js; npm run test:e2e) and the ext-side-effects corpus session exercise the isTrusted rejection; no unit case drives the recorder's isTrusted gates (intended, not built)."
+      "check-ref": "The corpus drives real trusted input only and its diff reddens if synthetic events enter a scripted session (scripts/corpus-compare.js via npm run corpus:check); the end-to-end side-effect specs (packages/extension/tests/e2e/specs/side-effect-capture.spec.js and packages/extension/tests/e2e/specs/script-events.spec.js; npm run test:e2e) and the ext-side-effects corpus session exercise the isTrusted rejection; no unit case drives the recorder's isTrusted gates (intended, not built)."
     },
     {
       "doc": "docs/architecture/application/extension/capture-principles.md",

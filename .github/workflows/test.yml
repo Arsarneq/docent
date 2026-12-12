@@ -720,7 +720,9 @@ jobs:
           needs.changes.outputs.buildScripts == 'true')) ||
       ((github.event_name == 'release' || github.event_name == 'workflow_dispatch') &&
         (inputs.platform == '' || inputs.platform == 'extension'))
-    timeout-minutes: 40
+    # Not a measurement: the job's bound stands above the sum of its step
+    # bounds, which lint:workflow-bounds holds.
+    timeout-minutes: 60
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -801,10 +803,14 @@ jobs:
       # own: inside the job bound alone, a browser that stops responding
       # mid-suite is indistinguishable from a suite that is merely slow. Sized
       # against this step's own observed maximum, whose run-to-run spread the
-      # margin has to leave room above.
+      # margin has to leave room above: on main the step took 20.0 to 23.8
+      # minutes over four push runs (2026-12-12), and a pull request's run
+      # whose 668 tests all passed was cut off at 25.2, so the observed maximum
+      # is above 25.2. Splitting the suite into shards is the planned way to
+      # bring this bound back down.
       - name: Run Playwright tests
         working-directory: packages/extension/tests/e2e
-        timeout-minutes: 25
+        timeout-minutes: 40
         run: xvfb-run npx playwright test
 
       # Superset of truth production: the vectors config also produces the

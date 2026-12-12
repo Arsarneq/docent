@@ -1773,15 +1773,15 @@ describe('the CLI’s verdicts, over copies of the committed workflows', () => {
     const { status, stderr } = run(
       tree((files) => {
         const path = '.github/workflows/test.yml';
-        files.set(path, raiseBound(files.get(path), 'extension-e2e-tests', 25, 30));
+        files.set(path, raiseBound(files.get(path), 'extension-e2e-tests', 40, 50));
       }),
     );
     assert.equal(status, 1);
     assert.match(
       stderr,
-      /job `extension-e2e-tests` bounds its steps at 10 \+ 4 \+ 30 = 44 minute\(s\)/,
+      /job `extension-e2e-tests` bounds its steps at 10 \+ 4 \+ 50 = 64 minute\(s\)/,
     );
-    assert.match(stderr, /own bound of 40 does not stand above/);
+    assert.match(stderr, /own bound of 60 does not stand above/);
   });
 
   it('exit 2 with the machinery verdict when a workflow will not parse', () => {
