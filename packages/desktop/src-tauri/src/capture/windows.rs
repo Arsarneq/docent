@@ -4709,23 +4709,15 @@ unsafe fn top_level_hwnd(native_hwnd: i32) -> i64 {
     }
 }
 
-/// Build the tree path for a UIA element by walking up the control view,
-/// annotated with the window root (docent#139).
-///
-/// The walk is [`walk_tree_path`], with its cap; this reads the nodes through
-/// UI Automation's control view. The top-level
-/// window handle is resolved from the FIRST hwnd-backed node on the walk up —
-/// the element itself for classic Win32, or the nearest host window for
-/// windowless providers (WPF/XAML children, Chromium content, DirectUI), which
-/// report `NativeWindowHandle` = 0 for themselves while the walk passes
-/// through their hwnd-backed host. The visited node whose handle IS that
-/// top-level handle marks the window-root position in the path, and the
-/// top-level window ELEMENT (via `ElementFromHandle`) becomes the measurement
-/// scope. When no hwnd-backed node is seen within the walk cap, the offset
-/// and scope are `None` — locator measurement is skipped and the `tree_path`
-/// entry is omitted, so the recorded value never contradicts the schema's
-/// "from the window root". The top-level handle itself is returned fourth (`0`
-/// when none was seen), and the declared language last (empty when none).
+/// Build the tree path for a UIA element (docent#139): [`walk_tree_path`]
+/// over the nodes of UI Automation's control view, which holds the cap, the
+/// window-root rule and the language rule. Windowless providers (WPF/XAML
+/// children, Chromium content, DirectUI) report `NativeWindowHandle` = 0 for
+/// themselves, so the top-level window is resolved from their hwnd-backed
+/// host on the walk up. Returns the path, the window root's offset in it, the
+/// top-level window ELEMENT (via `ElementFromHandle`, the measurement scope;
+/// `None` when no node had a handle), the top-level handle (`0` when none)
+/// and the declared language (empty when none).
 unsafe fn build_tree_path_with_root(
     uia: &IUIAutomation,
     element: &IUIAutomationElement,
@@ -5071,7 +5063,7 @@ unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> BOOL 
 /// The units of the buffer a window title or an executable path is read
 /// into: what is read holds at most one unit less, the rest is cut (the
 /// session format's `context_switch` row states the cut).
-const TEXT_READ_UNITS: usize = 1024;
+const TEXT_READ_UNITS: usize = 512;
 
 /// The title of `hwnd`, cut to fit [`TEXT_READ_UNITS`]; empty when it has
 /// none.

@@ -722,7 +722,7 @@ mod tests {
     }
 
     #[test]
-    fn a_window_root_twenty_ancestors_up_is_found_and_the_walk_stops_there() {
+    fn a_window_root_twenty_ancestors_up_is_found_as_the_last_node_read() {
         let (walked, parent_reads) = walk(30, 20);
         assert_eq!(walked.path.len(), 21);
         assert_eq!(walked.path.first().map(String::as_str), Some("Pane:n20"));

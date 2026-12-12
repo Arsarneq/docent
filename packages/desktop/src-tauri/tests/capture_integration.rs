@@ -2839,8 +2839,9 @@ mod user_actions_extended {
         );
     }
 
-    /// An extra mouse button press (the back button) writes no action, as
-    /// DCP-13 lists; a left click right after it, the control, is written.
+    /// An extra mouse button press (back or forward) writes no action, as
+    /// DCP-13 lists; the hook is seen to take each press, and a left click
+    /// right after them, the control, is written.
     #[test]
     #[serial]
     fn an_extra_mouse_button_press_writes_no_action() {
@@ -2856,10 +2857,20 @@ mod user_actions_extended {
 
         let mut enigo = Enigo::new(&Settings::default()).unwrap();
         enigo.move_mouse(cx, cy, Coordinate::Abs).unwrap();
-        thread::sleep(Duration::from_millis(50));
-        enigo.button(enigo::Button::Back, Direction::Click).unwrap();
-        thread::sleep(Duration::from_millis(500));
-        let after_extra: Vec<_> = rx.try_iter().collect();
+        thread::sleep(Duration::from_millis(100));
+        let mut after_extra = Vec::new();
+        for button in [enigo::Button::Back, enigo::Button::Forward] {
+            let calls_before =
+                docent_desktop_lib::capture::hook_diagnostics::snapshot().mouse_calls;
+            enigo.button(button, Direction::Click).unwrap();
+            thread::sleep(Duration::from_millis(500));
+            assert!(
+                docent_desktop_lib::capture::hook_diagnostics::snapshot().mouse_calls
+                    >= calls_before + 2,
+                "the mouse hook took no press and release of {button:?}"
+            );
+            after_extra.extend(rx.try_iter().map(|e| (button, e)));
+        }
         enigo.button(enigo::Button::Left, Direction::Click).unwrap();
         thread::sleep(Duration::from_millis(500));
 
@@ -2869,11 +2880,11 @@ mod user_actions_extended {
         capture.stop().unwrap();
         let after_left: Vec<_> = rx.try_iter().collect();
 
-        // The window was put in front before the press; a switch or an open
-        // the system reports for it is no action of the press.
-        let written: Vec<&ActionEvent> = after_extra
+        // The window was put in front before the presses; a switch or an open
+        // the system reports for it is no action of a press.
+        let written: Vec<_> = after_extra
             .iter()
-            .filter(|e| {
+            .filter(|(_, e)| {
                 !matches!(
                     &e.payload,
                     ActionPayload::ContextSwitch { .. } | ActionPayload::ContextOpen { .. }
@@ -2882,12 +2893,12 @@ mod user_actions_extended {
             .collect();
         assert!(
             written.is_empty(),
-            "Expected the back button to write no action, got {written:?}"
+            "Expected the extra buttons to write no action, got {written:?}"
         );
         assert_eq!(
             clicks(&after_left).len(),
             1,
-            "Expected the left click after it to be written"
+            "Expected the left click after them to be written"
         );
     }
 
