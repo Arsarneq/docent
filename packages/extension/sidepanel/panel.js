@@ -2221,12 +2221,38 @@ btnSettings.addEventListener('click', () => {
 /**
  * Show the view Settings was opened from again. A resolution item is redrawn
  * from the current sync state, since a sync may have ended while Settings
- * covered it.
+ * covered it (returnToOpenWorkflow).
  */
 function returnFromSettings() {
+  if (settingsReturnView === 'syncWorkflow') {
+    returnToOpenWorkflow().catch(() => refreshSyncViews());
+    return;
+  }
   showView(settingsReturnView);
   if (settingsReturnView === 'project') updateDispatchButton();
-  if (settingsReturnView === 'syncWorkflow' && workflowUnitRef) redrawOpenWorkflow();
+}
+
+/**
+ * Back from Settings to the resolution item it covered: the item is drawn
+ * from the current sync state before it is shown, so its old content is never
+ * shown or acted on; where nothing is left to resolve, the view it was opened
+ * from is shown with the settled notice. The item is let go while this runs,
+ * so a sync that ends meanwhile does not draw it or say so a second time.
+ */
+async function returnToOpenWorkflow() {
+  const unitRef = workflowUnitRef;
+  workflowUnitRef = null;
+  if (!unitRef) {
+    await refreshSyncViews();
+    return;
+  }
+  if (renderWorkflow(syncState, unitRef).kind === null) {
+    const projects = await heldProjects();
+    await refreshSyncViews();
+    alert(syncSettledNotice(unitRef, projects));
+    return;
+  }
+  await openWorkflow(unitRef);
 }
 
 btnSettingsBack.addEventListener('click', returnFromSettings);

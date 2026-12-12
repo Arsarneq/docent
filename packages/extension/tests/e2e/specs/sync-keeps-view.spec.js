@@ -624,6 +624,21 @@ test.describe('regression_879: what the panel shows when a manual sync ends', ()
     await expect(workflow).not.toContainText('Edited second');
   });
 
+  test('regression_noissue_a_review_settled_while_settings_covers_it_is_left_with_a_notice', async ({
+    panelPage,
+    serviceWorker,
+  }) => {
+    const { workflow, after } = await openReviewDuringHeldSync(panelPage, serviceWorker, {
+      autoAcceptUpdates: true,
+      coveredBySettings: true,
+    });
+    // The Settings toggle goes back too.
+    await panelPage.click('#btn-settings');
+    await expect(panelPage.locator('#view-project')).toBeVisible();
+    await expect(workflow).toBeHidden();
+    await expect.poll(() => after().filter((m) => /nothing to resolve/.test(m))).toHaveLength(1);
+  });
+
   test('regression_879_sync_settling_the_open_review_closes_it_and_says_so', async ({
     panelPage,
     serviceWorker,
