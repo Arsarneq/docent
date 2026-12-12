@@ -13,16 +13,9 @@
 import { test, expect } from './coverage-fixture.js';
 import { installTauriMockServer, openPanel } from './tauri-mock-fixture.js';
 
-const STEP = {
-  uuid: '01900000-0000-7000-8000-0000000000a1',
-  logical_id: '01900000-0000-7000-8000-0000000000a2',
-  step_number: 1,
-  narration: 'Click submit',
-  actions: [],
-  created_at: '2026-01-01T00:00:00.000Z',
-};
-
-const STATE = {
+// The stored session, written out as the source text of the mock's
+// `load_state`, which returns it as the JSON string the backend would read.
+const LOAD_STATE_SOURCE = `async () => JSON.stringify({
   projects: [
     {
       project_id: '01900000-0000-7000-8000-000000000001',
@@ -38,19 +31,24 @@ const STATE = {
           recording_id: '01900000-0000-7000-8000-000000000003',
           name: 'With a step',
           created_at: '2026-01-01T00:00:00.000Z',
-          steps: [STEP],
+          steps: [
+            {
+              uuid: '01900000-0000-7000-8000-0000000000a1',
+              logical_id: '01900000-0000-7000-8000-0000000000a2',
+              step_number: 1,
+              narration: 'Click submit',
+              actions: [],
+              created_at: '2026-01-01T00:00:00.000Z',
+            },
+          ],
         },
       ],
     },
   ],
   settings: { endpointUrl: 'https://api.example.com/dispatch' },
-};
+})`;
 
-const server = installTauriMockServer({
-  overrides: {
-    load_state: `async () => ${JSON.stringify(JSON.stringify(STATE))}`,
-  },
-});
+const server = installTauriMockServer({ overrides: { load_state: LOAD_STATE_SOURCE } });
 
 test.describe('Desktop Panel — send eligibility', () => {
   test('regression_noissue_a_stepless_recording_beside_one_with_a_step_leaves_send_on_and_offers_the_one_with_a_step', async ({
