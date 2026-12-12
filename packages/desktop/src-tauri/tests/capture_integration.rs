@@ -4758,7 +4758,7 @@ mod taskbar_chrome {
         thread::sleep(Duration::from_millis(200));
 
         // Create a window so there's something on the taskbar.
-        let (hwnd, _, _) = unsafe { create_target_window("Taskbar Test Window") };
+        let (hwnd, window_cx, window_cy) = unsafe { create_target_window("Taskbar Test Window") };
         thread::sleep(Duration::from_millis(300));
 
         // Find the taskbar window to get its exact position.
@@ -4786,6 +4786,18 @@ mod taskbar_chrome {
         thread::sleep(Duration::from_millis(50));
         enigo.button(enigo::Button::Left, Direction::Click).unwrap();
         thread::sleep(Duration::from_millis(800));
+
+        // The person goes back to their window. A clicked taskbar keeps the
+        // front against a request from another program, so the test leaves
+        // it the way a person does, with a click, and only then hands the
+        // front back to the desktop.
+        enigo
+            .move_mouse(window_cx, window_cy, Coordinate::Abs)
+            .unwrap();
+        thread::sleep(Duration::from_millis(50));
+        enigo.button(enigo::Button::Left, Direction::Click).unwrap();
+        thread::sleep(Duration::from_millis(300));
+        put_the_desktop_in_front();
 
         unsafe {
             let _ = destroy_window(hwnd);
