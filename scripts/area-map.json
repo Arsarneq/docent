@@ -912,6 +912,21 @@
       "governed-by": ["docs/test/unit.md"]
     },
     {
+      "path": "packages/extension/tests/e2e/helpers/guarded-test.js",
+      "reason": "The test every spec of the extension's end-to-end suite starts from: the runner's own with the isolation guard. The suite doc states the guard's contract and the rule that specs import from here.",
+      "governed-by": ["docs/test/e2e.md"]
+    },
+    {
+      "path": "packages/extension/tests/e2e/isolation-fixtures/playwright.config.js",
+      "reason": "The configuration of the runs the isolation guard's spec starts, one fixture file each. The suite doc's row for that spec states what those runs show.",
+      "governed-by": ["docs/test/e2e.md"]
+    },
+    {
+      "path": "packages/shared/tests/support/playwright-isolation.js",
+      "reason": "The guard a Playwright suite's test carries: it fails a test that leaves a process running, a listening server open or an entry in its own temp folder. The extension's end-to-end suite doc states its contract and which specs carry it.",
+      "governed-by": ["docs/test/e2e.md"]
+    },
+    {
       "path": "packages/shared/tests/unit/test-isolation-guard.test.js",
       "reason": "Holds the test isolation guard: fixtures run under the runner preload fail for each kind of state left behind and pass when it is put back. Its contract is what the unit-suite document states about the runner.",
       "governed-by": ["docs/test/unit.md"]

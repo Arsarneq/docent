@@ -11,7 +11,7 @@
  * Covers issue #61.
  */
 
-import { test as base, expect, chromium } from '@playwright/test';
+import { test as base, expect, chromium } from '../helpers/guarded-test.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
