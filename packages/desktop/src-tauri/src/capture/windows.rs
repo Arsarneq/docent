@@ -392,8 +392,9 @@ struct DragSource {
 /// event in the input's own window, it does; otherwise the two windows' roots
 /// decide, `root_of` giving a window with no root as itself.
 fn in_the_input_root(event_window: i64, input_window: i64, root_of: impl Fn(i64) -> i64) -> bool {
-    let _ = (event_window, input_window, root_of);
-    true
+    input_window == 0
+        || input_window == event_window
+        || root_of(event_window) == root_of(input_window)
 }
 
 /// The window a drag start is written in: the window pressed in, as it stood
@@ -406,10 +407,7 @@ fn drag_start_source(
     release_pid: u32,
 ) -> (i64, u32, Option<WindowAtInput>) {
     match drag_source {
-        Some(source) => {
-            let _ = &source.at_press;
-            (source.window, source.process_id, None)
-        }
+        Some(source) => (source.window, source.process_id, Some(source.at_press)),
         None => (release_window, release_pid, None),
     }
 }
