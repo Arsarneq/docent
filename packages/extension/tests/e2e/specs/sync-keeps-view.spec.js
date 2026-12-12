@@ -43,7 +43,7 @@
 // Regression: #879 — a sync ending while the person worked elsewhere in the
 // panel jumped to the projects list, with capture left running behind it.
 
-import { test as base, expect, chromium } from '@playwright/test';
+import { test as base, expect, chromium } from '../helpers/guarded-test.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { startReferenceServer } from '../helpers/reference-server.js';

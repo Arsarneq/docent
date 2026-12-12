@@ -18,7 +18,7 @@
 // internal error after the step bound, as the side panel's report of its view
 // was never matched to its document.
 
-import { test as base, expect, chromium } from '@playwright/test';
+import { test as base, expect, chromium } from '../helpers/guarded-test.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { startReferenceServer } from '../helpers/reference-server.js';
