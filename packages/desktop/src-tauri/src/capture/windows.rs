@@ -5893,6 +5893,7 @@ mod tests {
     /// title a switch written after its window closed keeps (docent#801): a
     /// titled window gives its title, and a window that is gone gives none.
     #[test]
+    #[serial_test::serial(real_windows)]
     fn a_window_s_title_is_read_with_its_foreground_event_and_none_once_it_is_gone() {
         use crate::capture::win32_bindings::{CreateWindowExW, DestroyWindow};
         let hwnd = unsafe {
@@ -5930,6 +5931,7 @@ mod tests {
     /// 50 microseconds a read on average, measured over 2000 reads (printed
     /// with `--nocapture`).
     #[test]
+    #[serial_test::serial(real_windows)]
     fn the_window_read_at_the_input_is_cheap_and_has_no_rect_once_the_window_is_gone() {
         use crate::capture::win32_bindings::{CreateWindowExW, DestroyWindow};
         let hwnd = unsafe {
@@ -8114,6 +8116,7 @@ mod file_dialog_read_tests {
     /// whether or not the system hides its extension; once the dialog has
     /// closed, a read from the same window returns none.
     #[test]
+    #[serial_test::serial(real_windows)]
     fn a_file_dialog_read_from_its_open_button_names_the_folder_and_the_file() {
         let mut opened = open_test_dialog(DialogKind::Open, "open", &[FILE], FILE);
         let child = opened.child;
@@ -8144,6 +8147,7 @@ mod file_dialog_read_tests {
     /// box are both readable, so the none is the box's and not a dialog
     /// still loading.
     #[test]
+    #[serial_test::serial(real_windows)]
     fn a_file_dialog_with_an_empty_file_name_box_reads_as_none() {
         let opened = open_test_dialog(DialogKind::Open, "empty", &[FILE], "");
         let mut backend = WindowsAccessibilityBackend::new();
@@ -8305,6 +8309,7 @@ mod file_dialog_read_tests {
     /// names the list. Whether the focus is in either is the desktop's, so it
     /// is not asserted.
     #[test]
+    #[serial_test::serial(real_windows)]
     fn a_selection_names_the_combo_box_its_list_belongs_to_and_its_edit_field() {
         let window = ChoiceWindow::open();
         let mut backend = WindowsAccessibilityBackend::new();
@@ -8337,6 +8342,7 @@ mod file_dialog_read_tests {
 
     /// An element is within its control and not within another.
     #[test]
+    #[serial_test::serial(real_windows)]
     fn the_combo_box_s_edit_field_is_within_it_and_not_within_the_list_box() {
         let window = ChoiceWindow::open();
         let mut backend = WindowsAccessibilityBackend::new();
@@ -8364,6 +8370,7 @@ mod file_dialog_read_tests {
     /// the File name text as shown — the file to be written, which need not
     /// exist and is not looked up on disk.
     #[test]
+    #[serial_test::serial(real_windows)]
     fn a_save_as_dialog_read_names_the_folder_and_the_text() {
         let opened = open_test_dialog(DialogKind::SaveAs, "save", &[FILE], "docent-692-new");
         let mut backend = WindowsAccessibilityBackend::new();
