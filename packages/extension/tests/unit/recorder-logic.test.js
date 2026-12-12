@@ -3,7 +3,7 @@
  *
  * Tests selector derivation, locator measurement, element description, the
  * scroll decision, and the
- * content script's inline scroll literals against their declared constants
+ * content script's inline copies of the timing values against the timing module
  * with mock DOM elements. No browser required: the measurement root is a
  * fake `ownerDocument` whose querySelectorAll is backed by a Map from
  * selector string → element array (or the 'throw' sentinel).
