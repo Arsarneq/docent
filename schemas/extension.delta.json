@@ -33,11 +33,9 @@
             "typed",
             "reload",
             "back_forward",
-            "spa",
             "auto_bookmark",
             "generated",
             "start_page",
-            "form_submit",
             "keyword"
           ]
         },
