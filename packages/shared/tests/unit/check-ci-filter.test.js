@@ -1266,12 +1266,19 @@ describe('real-tree lock', () => {
       ...REAL,
       filters: {
         ...REAL.filters,
-        suiteHeld: [...REAL.filters.suiteHeld, '.github/dependabot.yml'],
+        suiteHeld: [...REAL.filters.suiteHeld, '.github/zizmor.yml'],
       },
     });
     assert.deepEqual(problems, [
-      'the `suiteHeld` filter lists `.github/dependabot.yml`, which SUITE_HELD_HOLDINGS states no holding for',
+      'the `suiteHeld` filter lists `.github/zizmor.yml`, which SUITE_HELD_HOLDINGS states no holding for',
     ]);
+  });
+
+  it('the committed filter and holdings carry the Dependabot config the npm-advisories suite reads', () => {
+    // packages/shared/tests/unit/check-npm-advisories.test.js holds the file's
+    // npm directories to the install roots, so an edit to it must run that suite.
+    assert.ok(REAL.filters.suiteHeld.includes('.github/dependabot.yml'), REAL.filters.suiteHeld.join(', ')); // prettier-ignore
+    assert.match(SUITE_HELD_HOLDINGS['.github/dependabot.yml'] ?? '', /npm-advisories suite/);
   });
 
   it('reds when the committed filter drops a file a holding is stated for', () => {
