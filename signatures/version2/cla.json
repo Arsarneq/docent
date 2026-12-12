@@ -1,3 +1,12 @@
 {
-   "signedContributors": []
+  "signedContributors": [
+    {
+      "name": "Arsarneq",
+      "id": 12575375,
+      "comment_id": 7644466140,
+      "created_at": "2026-12-12T04:32:15Z",
+      "repoId": 1214563995,
+      "pullRequestNo": 1015
+    }
+  ]
 }
