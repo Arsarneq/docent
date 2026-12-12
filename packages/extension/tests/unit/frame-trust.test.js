@@ -145,6 +145,10 @@ describe('isCurrentDocumentOf', () => {
     }
   });
 
+  it('refuses a frame whose lifecycle the frame table does not state', () => {
+    assert.equal(isCurrentDocumentOf(sender, { documentId: 'DOC-A' }), false);
+  });
+
   it('refuses when the frame is gone from the frame table, or the sender names no document', () => {
     assert.equal(isCurrentDocumentOf(sender, null), false);
     assert.equal(

@@ -70,6 +70,6 @@ export function isTrustedActionSender({ sender, runtimeId, liveRecording, active
 export function isCurrentDocumentOf(sender, frame) {
   if (!sender?.documentId || !frame) return false;
   if (typeof sender.url === 'string' && sender.url.startsWith('chrome-extension:')) return false;
-  if ((frame.documentLifecycle ?? 'active') !== 'active') return false;
+  if (frame.documentLifecycle !== 'active') return false;
   return frame.documentId === sender.documentId;
 }
