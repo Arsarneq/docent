@@ -20,20 +20,34 @@ const E2E = resolve(__dirname, '../e2e');
 /** The one file that extends the runner's own `test`. */
 const THE_GUARDED_TEST = 'helpers/guarded-test.js';
 
-/** Whether `source` imports the binding `test` from the runner's package. */
+/** The names the runner's package is imported by. */
+const THE_RUNNER = ['@playwright/test', 'playwright/test'];
+
+/** Folders of the suite that hold no source of its own. */
+const NOT_SOURCE = ['node_modules', 'test-results', 'playwright-report', 'coverage'];
+
+/**
+ * Whether `source` takes `test` from the runner's package: by name, as the
+ * default (the package's default is `test`), as a whole namespace, or by
+ * passing everything on. A named import or export without `test` does not.
+ */
 function takesTestFromTheRunner(source) {
-  const imports = source.matchAll(/import\s*\{([^}]*)\}\s*from\s*['"]@playwright\/test['"]/g);
-  return [...imports].some(([, names]) =>
-    names.split(',').some((name) => name.trim().split(/\s+/)[0] === 'test'),
-  );
+  const statements = source.matchAll(/\b(?:import|export)\s+([^;'"]*?)\s+from\s*['"]([^'"]+)['"]/g);
+  return [...statements].some(([, clause, from]) => {
+    if (!THE_RUNNER.includes(from)) return false;
+    const named = clause.trim().match(/^(?:type\s+)?\{([^}]*)\}$/);
+    if (!named) return true;
+    return named[1].split(',').some((name) => name.trim().split(/\s+/)[0] === 'test');
+  });
 }
 
-function sources() {
-  return ['specs', 'corpus', 'helpers', 'isolation-fixtures'].flatMap((folder) =>
-    readdirSync(resolve(E2E, folder))
-      .filter((name) => name.endsWith('.js'))
-      .map((name) => `${folder}/${name}`),
-  );
+/** Every script of the suite, at any depth. */
+function sources(folder = '') {
+  return readdirSync(resolve(E2E, folder), { withFileTypes: true }).flatMap((entry) => {
+    const path = folder ? `${folder}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) return NOT_SOURCE.includes(entry.name) ? [] : sources(path);
+    return /\.(js|mjs|cjs|ts)$/.test(entry.name) ? [path] : [];
+  });
 }
 
 describe('the extension end-to-end suite', () => {
@@ -43,7 +57,12 @@ describe('the extension end-to-end suite', () => {
       takesTestFromTheRunner("import {\n  chromium,\n  test as base,\n} from '@playwright/test';"),
       true,
     );
+    assert.equal(takesTestFromTheRunner("import test, { expect } from '@playwright/test';"), true);
+    assert.equal(takesTestFromTheRunner("import * as runner from '@playwright/test';"), true);
+    assert.equal(takesTestFromTheRunner("import { test } from 'playwright/test';"), true);
+    assert.equal(takesTestFromTheRunner("export * from '@playwright/test';"), true);
     assert.equal(takesTestFromTheRunner("import { chromium } from '@playwright/test';"), false);
+    assert.equal(takesTestFromTheRunner("export { expect } from '@playwright/test';"), false);
     assert.equal(
       takesTestFromTheRunner("import { test, expect } from '../helpers/guarded-test.js';"),
       false,

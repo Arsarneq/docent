@@ -16,7 +16,16 @@ const cli = path.join(e2eDir, 'node_modules', '@playwright', 'test', 'cli.js');
 function run(fixture, tmp) {
   const result = spawnSync(
     process.execPath,
-    [cli, 'test', '--config', 'isolation-fixtures/playwright.config.js', fixture],
+    [
+      cli,
+      'test',
+      '--config',
+      'isolation-fixtures/playwright.config.js',
+      // Its own results folder: the default is this suite's, which a run clears.
+      '--output',
+      path.join(tmp, 'results'),
+      fixture,
+    ],
     {
       cwd: e2eDir,
       encoding: 'utf8',
@@ -62,6 +71,18 @@ test.describe('the isolation guard', () => {
     const { status, output } = run('cleans-up.fixture.js', tmp);
     expect(output).not.toContain('TEST LEAK');
     expect(status).toBe(0);
+  });
+
+  test('what the worker starts once, named to the guard, is not a leak', () => {
+    const { status, output } = run('worker-fixture-named.fixture.js', tmp);
+    expect(output).not.toContain('TEST LEAK');
+    expect(status).toBe(0);
+  });
+
+  test('what the worker starts once, not named to the guard, fails the test that needed it first', () => {
+    const { status, output } = run('worker-fixture-unnamed.fixture.js', tmp);
+    expect(status).toBe(1);
+    expect(output).toMatch(/TEST LEAK[\s\S]*process left running: \d+ /);
   });
 
   test('a test that fails by itself shows its own failure and the leak', () => {

@@ -3,13 +3,14 @@
  * a test that leaves the machine changed for the next one fails.
  *
  * Spread `isolationFixtures` into a suite's base `test` (`base.extend`). The
- * guard is an automatic fixture: it is set up before the test's other
- * fixtures and torn down after them, so it sees what the test and its
- * fixtures left together. It compares, before and after:
+ * guard is an automatic fixture of each test: it is set up before the test's
+ * other fixtures of that kind and torn down after them, so it sees what the
+ * test and its fixtures left together. It compares, before and after:
  *
  *   - the processes below this worker process (a browser, a server, a tool
  *     the test started). One still running after a short wait is stopped,
- *     and the test fails;
+ *     and the test fails. On Windows this comparison is not made: a parent
+ *     id there can name a process that has ended and whose id another took.
  *   - the listening servers this worker process holds;
  *   - the temp folder. Each test gets an empty temp folder of its own (the
  *     environment's TMPDIR, TMP and TEMP name it while the test runs, so
@@ -21,10 +22,22 @@
  * It fails the test with a message that starts with TEST LEAK and names
  * each thing left behind.
  *
+ * A fixture that lives as long as the worker (the runner's own `browser`, a
+ * suite's shared server) starts inside the first test that needs it and
+ * stays, which the guard would read as left behind. A suite that has such
+ * fixtures names them in `startedOncePerWorker`, which the guard waits for
+ * before its first note:
+ *
+ *     base.extend({
+ *       ...isolationFixtures,
+ *       startedOncePerWorker: [async ({ browser }, use) => use(), { scope: 'worker' }],
+ *     })
+ *
  * Not seen: a process whose parent has already exited (it no longer stands
- * below the worker), a server released with `unref`, a change inside an
- * temp path worked out before the test began (a constant a module holds),
- * and anything outside these three.
+ * below the worker), a server released with `unref`, a temp path worked out
+ * before the test began (a constant a module holds), and anything outside
+ * these three. With retries, a test that leaks on one attempt and not on the
+ * next is reported as flaky.
  *
  * This module imports nothing from Playwright, so each suite extends its own
  * copy of the runner with it.
@@ -41,18 +54,7 @@ const PROCESS_EXIT_WAIT_MS = 3000;
 
 /** Every process on the machine: pid, parent pid and command line. */
 function listProcesses() {
-  const listing =
-    process.platform === 'win32'
-      ? spawnSync(
-          'powershell.exe',
-          [
-            '-NoProfile',
-            '-Command',
-            'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.ParentProcessId) $($_.CommandLine)" }',
-          ],
-          { encoding: 'utf8' },
-        )
-      : spawnSync('ps', ['-A', '-o', 'pid=,ppid=,args='], { encoding: 'utf8' });
+  const listing = spawnSync('ps', ['-A', '-o', 'pid=,ppid=,args='], { encoding: 'utf8' });
   if (listing.status !== 0) {
     throw new Error(`isolation guard: the process list could not be read: ${listing.stderr}`);
   }
@@ -68,8 +70,9 @@ function listProcesses() {
   return found;
 }
 
-/** The processes below this one, by pid. */
+/** The processes below this one, by pid; none is read on Windows. */
 function processesBelowThisOne() {
+  if (process.platform === 'win32') return new Map();
   const all = listProcesses();
   const below = new Map();
   let frontier = [process.pid];
@@ -137,37 +140,46 @@ async function processesLeftRunning(before) {
 }
 
 export const isolationFixtures = {
+  // What a suite starts once for the whole worker; see the header.
+  // The runner reads a fixture's needs from the pattern, so an empty one stays.
+  // eslint-disable-next-line no-empty-pattern
+  startedOncePerWorker: [async ({}, use) => use(), { scope: 'worker' }],
+
   isolationGuard: [
-    // The runner reads a fixture's needs from this pattern, so it stays.
-    // eslint-disable-next-line no-empty-pattern
-    async ({}, use) => {
+    async ({ startedOncePerWorker }, use) => {
+      void startedOncePerWorker;
       const before = {
         processes: processesBelowThisOne(),
         servers: listeningServers(),
       };
       const temp = ownTempFolder();
 
-      await use();
-
       const left = [];
-      for (const [pid, command] of await processesLeftRunning(before.processes)) {
-        left.push(`process left running: ${pid} ${command}`);
-        if (isRunning(pid)) {
-          try {
-            process.kill(pid, 'SIGKILL');
-          } catch {
-            // It ended between the check and the signal.
+      try {
+        await use();
+
+        for (const [pid, command] of await processesLeftRunning(before.processes)) {
+          left.push(`process left running: ${pid} ${command}`);
+          if (isRunning(pid)) {
+            try {
+              process.kill(pid, 'SIGKILL');
+            } catch {
+              // It ended between the check and the signal.
+            }
           }
         }
+        for (const server of listeningServers()) {
+          if (!before.servers.has(server)) left.push(`listening server left open: ${server}`);
+        }
+      } finally {
+        // Whatever failed above, the next test starts from the shared temp
+        // folder again and not from inside this one.
+        temp.putBack();
+        for (const entry of fs.readdirSync(temp.folder)) {
+          left.push(`temp entry left behind: ${entry}`);
+        }
+        fs.rmSync(temp.folder, { recursive: true, force: true, maxRetries: 5 });
       }
-      for (const server of listeningServers()) {
-        if (!before.servers.has(server)) left.push(`listening server left open: ${server}`);
-      }
-      temp.putBack();
-      for (const entry of fs.readdirSync(temp.folder)) {
-        left.push(`temp entry left behind: ${entry}`);
-      }
-      fs.rmSync(temp.folder, { recursive: true, force: true, maxRetries: 5 });
       if (left.length > 0) {
         throw new Error(
           `TEST LEAK: this test left the machine changed for the next one:\n  ${left.join('\n  ')}`,
