@@ -190,11 +190,11 @@ export function autoSyncHint(settings, { hasServer, active, enableable }) {
   if (!hasServer) {
     return { text: 'Configure a sync server above to enable Auto-sync.', isError: false };
   }
+  // A rejected key reads the same whether a manual test or an automatic cycle
+  // met it: the status line says what failed, and Auto-sync may never have
+  // been on.
   if (settings.connectionTest === 'auth') {
-    return {
-      text: 'Auto-sync was turned off after an authentication failure. Test again to re-enable.',
-      isError: true,
-    };
+    return { text: 'Test the connection again to enable Auto-sync.', isError: true };
   }
   return { text: 'Test the connection to enable Auto-sync.', isError: false };
 }
