@@ -12,13 +12,19 @@
  * - `global added`, `global changed`, `global removed` — a property of
  *   `globalThis`, compared by identity;
  * - `still running` — a timer, an interval or an immediate the test started
- *   and did not clear;
+ *   and did not clear, where it keeps the process running (one released with
+ *   `unref` is not seen);
  * - `environment changed` — a name in `process.env` added, changed or removed;
  * - `working directory changed`.
  *
  * A test that needs one of these changed puts it back itself, in its body or
  * in an `afterEach`. What a file sets up once, at load or in a `before`
  * hook, is part of what each of its tests finds, and is not compared.
+ *
+ * Not seen: a change inside an object a global already holds (a property set
+ * on `globalThis.chrome`, a method mocked on `Math`) and a listener added to
+ * `process`. The tests of a file are taken to run one at a time; under a
+ * `describe` with `concurrency` the comparison would name the wrong test.
  */
 
 import { beforeEach } from 'node:test';
@@ -93,7 +99,7 @@ beforeEach((t) => {
     const found = differences(before, stateNow());
     if (found.length > 0) {
       throw new Error(
-        `TEST LEAK: the test did not leave its process as it found it:\n  ${found.join('\n  ')}`,
+        `TEST LEAK: the test did not leave its process as it found it; put each item back in the test or in an afterEach (packages/shared/tests/support/isolation-guard.js):\n  ${found.join('\n  ')}`,
       );
     }
   });

@@ -489,7 +489,7 @@ function _waitForBarrierSentinel(barrierId, timeoutMs = _barrierWaitTimeoutMs) {
     const done = (outcome) => {
       if (settled) return;
       settled = true;
-      // The bound is no longer needed once the sentinel has arrived.
+      // The bound is no longer needed once the wait has ended.
       clearTimeout(bound);
       _barrierResolvers.delete(barrierId);
       resolve(outcome);
