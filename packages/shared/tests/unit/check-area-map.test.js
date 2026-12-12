@@ -1998,3 +1998,25 @@ describe('run() — the command line', () => {
     assert.doesNotMatch(r.stdout, /area map covers the tree/);
   });
 });
+
+describe('the committed map governs the two shell files with the accessibility document', () => {
+  // docs/requirements/non-functional/accessibility.md states ARIA facts about
+  // both shell files, so an edit to either one owes it a disposition line. A
+  // declaration replaces the covering areas' doc set, so each entry names the
+  // area it stood on beside the document.
+  const ACCESSIBILITY = 'docs/requirements/non-functional/accessibility.md';
+  const committed = compileMap(JSON.parse(readFileSync(path.resolve(ROOT, MAP_PATH), 'utf8')));
+  const SHELLS = [
+    ['packages/extension/sidepanel/index.shell.html', 'extension/sidepanel'],
+    ['packages/desktop/src/index.shell.html', 'desktop-windows/shell'],
+  ];
+  for (const [file, area] of SHELLS) {
+    it(`${file} keeps its area's documents and gains the accessibility document`, () => {
+      const r = resolveFile(file, committed);
+      assert.equal(r.declaredGovernance, true, 'a declared-governance entry names the file');
+      assert.ok(r.docs.includes(ACCESSIBILITY), r.docs.join(', '));
+      for (const doc of committed.map.areas[area].docs)
+        assert.ok(r.docs.includes(doc), `${doc} dropped from ${file}`);
+    });
+  }
+});
