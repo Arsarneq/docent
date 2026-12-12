@@ -144,6 +144,15 @@ describe('redactUrl — masks sensitive query params, preserves the rest', () =>
     assert.equal(redactUrl(url), url);
   });
 
+  it('keeps a name with a malformed escape and still masks the pairs beside it', () => {
+    assert.equal(redactUrl('https://x.test/a?%zz=1&token=2'), `https://x.test/a?%zz=1&token=${M}`);
+  });
+
+  it('leaves a URL with no query as captured', () => {
+    const url = 'https://x.test/a/token=1';
+    assert.equal(redactUrl(url), url);
+  });
+
   it('leaves a sensitive name with no value as captured', () => {
     assert.equal(redactUrl('https://x.test/a?token&q=1'), 'https://x.test/a?token&q=1');
   });
