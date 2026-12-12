@@ -163,10 +163,10 @@ describe('httpRequest — the time limit (one bound on both platforms)', () => {
     const controller = new AbortController();
     globalThis.fetch = (_url, options) =>
       new Promise((_resolve, reject) => {
-        options.signal.addEventListener('abort', () => reject(new Error('aborted by caller')));
+        options.signal.addEventListener('abort', () => reject(options.signal.reason));
       });
     const pending = httpRequest('https://sync.example.com/projects', { signal: controller.signal });
-    controller.abort();
+    controller.abort(new Error('aborted by caller'));
     await assert.rejects(pending, /aborted by caller/);
   });
 
@@ -180,6 +180,23 @@ describe('httpRequest — the time limit (one bound on both platforms)', () => {
           options.signal.addEventListener('abort', () => reject(options.signal.reason));
         }),
     });
+    const res = await httpRequest('https://sync.example.com/projects');
+    const body = res.json();
+    t.mock.timers.tick(REQUEST_TIMEOUT_MS);
+    await assert.rejects(body, /timed out/);
+  });
+
+  it('regression_noissue_a_transport_that_ignores_the_signal_still_fails_at_the_bound', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    setHttpTransport(() => new Promise(() => {}));
+    const pending = httpRequest('https://sync.example.com/projects');
+    t.mock.timers.tick(REQUEST_TIMEOUT_MS);
+    await assert.rejects(pending, /timed out/);
+  });
+
+  it('a body read that ignores the signal still fails at the bound', async (t) => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    setHttpTransport(async () => ({ ok: true, status: 200, json: () => new Promise(() => {}) }));
     const res = await httpRequest('https://sync.example.com/projects');
     const body = res.json();
     t.mock.timers.tick(REQUEST_TIMEOUT_MS);

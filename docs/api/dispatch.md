@@ -263,17 +263,18 @@ rejects with an `Error` whose message gives the reason, as `fetch` does.
 The seam itself, bound or not, checks each request's URL against DI-10's rules
 before anything is sent, and refuses one that breaks them with the rule's
 message. It also bounds each request at 30 seconds, from sending it until its
-body is read, by its own abort signal; a caller's `signal` still aborts it
-sooner. A request past the bound rejects with a message that says it timed
-out.
+body is read, whether or not the bound transport listens to the seam's
+`signal`; a caller's `signal` still aborts it sooner. A request past the bound
+rejects with a message that says it timed out.
 
 - **Extension** — leaves the seam unbound: requests go through the webview's
   `fetch`, and the extension's `<all_urls>` host permissions bypass the
   browser's CORS at the network layer.
 - **Desktop** — binds a native transport: each request crosses into Rust via
   the single native command (DI-11), removing CORS from the path entirely.
-  The seam's `signal` is not forwarded to the native command — the native
-  30-second timeout enforces the same bound on that side.
+  The seam's `signal` is not forwarded to the native command; the seam's own
+  bound still ends the wait, and the native 30-second timeout ends the
+  request on that side.
 
 ---
 

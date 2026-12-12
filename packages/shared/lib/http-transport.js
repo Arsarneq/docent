@@ -131,12 +131,41 @@ export async function httpRequest(url, options = {}) {
   const send = boundTransport ?? globalThis.fetch;
   let response;
   try {
-    response = await send(url, { ...options, signal: controller.signal });
+    response = await withinBound(
+      send(url, { ...options, signal: controller.signal }),
+      controller.signal,
+    );
   } catch (err) {
     clearTimeout(timer);
     throw err;
   }
-  return withBodyBound(response, timer);
+  return withBodyBound(response, timer, controller.signal);
+}
+
+/**
+ * The pending work, rejected once the request's signal aborts, whether or not
+ * the transport itself listens to the signal (the desktop's native one does not).
+ *
+ * @param {Promise<any>} work
+ * @param {AbortSignal} signal - the request's own signal
+ * @returns {Promise<any>}
+ */
+function withinBound(work, signal) {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+    Promise.resolve(work).then(
+      (value) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(value);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
+  });
 }
 
 /**
@@ -144,16 +173,17 @@ export async function httpRequest(url, options = {}) {
  *
  * @param {object} response - a `fetch`-shaped response
  * @param {ReturnType<typeof setTimeout>} timer - the request's time limit
+ * @param {AbortSignal} signal - the request's own signal
  * @returns {object} the same response shape
  */
-function withBodyBound(response, timer) {
+function withBodyBound(response, timer, signal) {
   if (response == null || typeof response !== 'object') {
     clearTimeout(timer);
     return response;
   }
   const boundRead = (read) => async () => {
     try {
-      return await response[read]();
+      return await withinBound(response[read](), signal);
     } finally {
       clearTimeout(timer);
     }
