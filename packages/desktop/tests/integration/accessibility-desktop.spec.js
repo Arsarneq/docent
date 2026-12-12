@@ -24,7 +24,22 @@ const server = installTauriMockServer();
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
+// The stylesheet fades colors (a theme change, a hover after a click); axe
+// reads the colors on screen, so each scan first waits for the fades to end
+// and judges the final colors, not a blend of the old and new ones.
+async function settleFades(page) {
+  await page.evaluate(async () => {
+    // Reading a computed style makes the browser apply pending style changes
+    // now, so a fade they start is listed below. Without it a fade can begin
+    // after the list is taken and the scan reads it mid-way.
+    window.getComputedStyle(document.documentElement).color;
+    const fades = document.getAnimations().filter((a) => a instanceof window.CSSTransition);
+    await Promise.all(fades.map((a) => a.finished));
+  });
+}
+
 async function runAxe(page) {
+  await settleFades(page);
   const results = await new AxeBuilder({ page })
     .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
     .analyze();
@@ -44,17 +59,13 @@ function formatViolations(violations) {
 // stylesheet reads it, so setting it is what choosing a theme in Settings does.
 const THEMES = ['light', 'dark'];
 
+async function setTheme(page, theme) {
+  await page.evaluate((t) => document.documentElement.setAttribute('data-theme', t), theme);
+}
+
 async function openThemedPanel(page, theme) {
   await openPanel(page, server);
-  await page.evaluate(async (t) => {
-    document.documentElement.setAttribute('data-theme', t);
-    // A theme change fades colors through the stylesheet's transitions; axe
-    // reads the colors on screen, so the scan waits for those to settle and
-    // judges the theme, not a blend of the old and new ones.
-    window.getComputedStyle(document.documentElement).color;
-    const fades = document.getAnimations().filter((a) => a instanceof window.CSSTransition);
-    await Promise.all(fades.map((a) => a.finished));
-  }, theme);
+  await setTheme(page, theme);
 }
 
 async function configureEndpoint(page) {
@@ -246,3 +257,19 @@ for (const theme of THEMES)
       expect(resultViolations, formatViolations(resultViolations)).toHaveLength(0);
     });
   });
+
+// Regression: #1038 — the scan read a button's colors mid-fade after a theme
+// switch and reported a contrast that neither theme has.
+// https://github.com/Arsarneq/docent/issues/1038
+test('regression_1038_scan_reads_the_theme_after_its_fade', async ({ page }) => {
+  await openPanel(page, server);
+  // A slow runner is what made the fade overlap the scan; a 3 s fade makes
+  // that overlap certain.
+  await page.evaluate(() => {
+    const sheet = document.styleSheets[0];
+    sheet.insertRule('.btn { transition-duration: 3s !important; }', sheet.cssRules.length);
+  });
+  await setTheme(page, 'dark');
+  const violations = await runAxe(page);
+  expect(violations, formatViolations(violations)).toHaveLength(0);
+});
