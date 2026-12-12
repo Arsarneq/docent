@@ -61,6 +61,8 @@ To record into this panel's recording again, open it again from its project.
 
 With the keyboard: press Tab to a step's text and Enter to view its recorded actions, and Alt+Up or Alt+Down to move the step one place up or down. To rename a project or a recording, click its title, or press Tab to it and Enter; a box asks for the new name.
 
+A project and a recording each have a **Metadata** list of key and value rows. A value with a comma is saved as a list of its parts, and rows that share a key are saved as one list of all their values. A row you have not edited keeps the value it was saved with.
+
 ## Export
 
 Click **Export** on the project view to download a `.docent.json` file.
@@ -110,7 +112,7 @@ Sync keeps projects in step with a sync server, so recordings made on one machin
 3. Optionally enter an **API key**, sent as `Authorization: Bearer <key>`.
 4. Click **Save**.
 
-Saving a changed URL or API key invalidates the previous connection test and turns Auto-sync off until a fresh test passes. Saving unchanged settings leaves the previous test valid.
+Saving a changed URL or API key invalidates the previous connection test and turns Auto-sync off until a fresh test passes. Saving unchanged settings leaves the previous test valid. Saving with an empty URL removes the sync server and its API key.
 
 ### Test the connection
 

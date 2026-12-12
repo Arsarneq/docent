@@ -58,6 +58,7 @@ import {
   renderStepList as renderStepListHtml,
   renderStepDetail as renderStepDetailHtml,
 } from '../shared/views/render.js';
+import { metadataRowsFor, collectMetadata } from '../shared/views/metadata-editor.js';
 
 // ─── Elements ─────────────────────────────────────────────────────────────────
 
@@ -2251,38 +2252,30 @@ btnSettingsBack.addEventListener('click', () => {
 
 function renderMetadataList(container, metadata) {
   container.innerHTML = '';
-  if (!metadata || Object.keys(metadata).length === 0) return;
-  for (const [key, value] of Object.entries(metadata)) {
+  for (const { key, text, stored } of metadataRowsFor(metadata)) {
     const row = document.createElement('div');
     row.className = 'metadata-row';
-    const displayValue = Array.isArray(value) ? value.join(', ') : value;
     row.innerHTML = `
       <input class="metadata-key" type="text" value="${escapeHtml(key)}" placeholder="key" />
       <span class="metadata-eq">=</span>
-      <input class="metadata-value" type="text" value="${escapeHtml(displayValue)}" placeholder="value (comma = list)" />
+      <input class="metadata-value" type="text" value="${escapeHtml(text)}" placeholder="value (comma = list)" />
       <button class="btn btn--ghost btn--sm metadata-remove" title="Remove">&times;</button>
     `;
+    // The stored entry the row was drawn from: the shared editor writes an
+    // untouched row back with it (shared/views/metadata-editor.js).
+    row.storedMetadata = stored;
     container.appendChild(row);
   }
 }
 
-function collectMetadata(container) {
-  const rows = container.querySelectorAll('.metadata-row');
-  const metadata = {};
-  for (const row of rows) {
-    const key = row.querySelector('.metadata-key').value.trim();
-    const value = row.querySelector('.metadata-value').value.trim();
-    if (key) {
-      // If value contains commas, store as array
-      metadata[key] = value.includes(',')
-        ? value
-            .split(',')
-            .map((v) => v.trim())
-            .filter(Boolean)
-        : value;
-    }
-  }
-  return Object.keys(metadata).length > 0 ? metadata : undefined;
+/** The map a save writes for what the list holds now, over the map it was drawn from. */
+function readMetadataList(container, stored) {
+  const rows = [...container.querySelectorAll('.metadata-row')].map((row) => ({
+    key: row.querySelector('.metadata-key').value,
+    text: row.querySelector('.metadata-value').value,
+    stored: row.storedMetadata,
+  }));
+  return collectMetadata(rows, stored);
 }
 
 function addMetadataRow(container) {
@@ -2320,15 +2313,21 @@ btnAddProjectMetadata.addEventListener('click', () => {
 projectMetadataList.addEventListener('click', async (e) => {
   if (e.target.classList.contains('metadata-remove')) {
     e.target.closest('.metadata-row').remove();
-    await saveMetadata(activeProject, collectMetadata(projectMetadataList), (metadata) =>
-      send({ type: 'PROJECT_SET_METADATA', project_id: activeProject.project_id, metadata }),
+    await saveMetadata(
+      activeProject,
+      readMetadataList(projectMetadataList, activeProject.metadata),
+      (metadata) =>
+        send({ type: 'PROJECT_SET_METADATA', project_id: activeProject.project_id, metadata }),
     );
   }
 });
 
 projectMetadataList.addEventListener('change', async () => {
-  await saveMetadata(activeProject, collectMetadata(projectMetadataList), (metadata) =>
-    send({ type: 'PROJECT_SET_METADATA', project_id: activeProject.project_id, metadata }),
+  await saveMetadata(
+    activeProject,
+    readMetadataList(projectMetadataList, activeProject.metadata),
+    (metadata) =>
+      send({ type: 'PROJECT_SET_METADATA', project_id: activeProject.project_id, metadata }),
   );
 });
 
@@ -2340,15 +2339,19 @@ btnAddRecordingMetadata.addEventListener('click', () => {
 recordingMetadataList.addEventListener('click', async (e) => {
   if (e.target.classList.contains('metadata-remove')) {
     e.target.closest('.metadata-row').remove();
-    await saveMetadata(activeRecording, collectMetadata(recordingMetadataList), (metadata) =>
-      send({ type: 'RECORDING_SET_METADATA', ...shownIds(), metadata }),
+    await saveMetadata(
+      activeRecording,
+      readMetadataList(recordingMetadataList, activeRecording.metadata),
+      (metadata) => send({ type: 'RECORDING_SET_METADATA', ...shownIds(), metadata }),
     );
   }
 });
 
 recordingMetadataList.addEventListener('change', async () => {
-  await saveMetadata(activeRecording, collectMetadata(recordingMetadataList), (metadata) =>
-    send({ type: 'RECORDING_SET_METADATA', ...shownIds(), metadata }),
+  await saveMetadata(
+    activeRecording,
+    readMetadataList(recordingMetadataList, activeRecording.metadata),
+    (metadata) => send({ type: 'RECORDING_SET_METADATA', ...shownIds(), metadata }),
   );
 });
 
