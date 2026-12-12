@@ -971,7 +971,7 @@
     },
     {
       "path": "packages/desktop/src-tauri/tests/support/desktop_guard.rs",
-      "reason": "The desktop guard the test files that share one desktop hold: a test leaves the windows, the held keys and the pointer as it found them, or fails. The Rust test guide states its contract and which files hold it.",
+      "reason": "The desktop guard the test files that share one desktop hold: a test leaves the windows and the held keys as it found them, or fails, and the guard puts the pointer back. The Rust test guide states its contract and which files hold it.",
       "governed-by": ["docs/test/desktop-rust.md"]
     },
     {
@@ -1024,7 +1024,7 @@
     },
     {
       "path": "packages/desktop/src-tauri/tests/real_window_tests_test.rs",
-      "reason": "The guard that a unit test opening a real window or dialog runs one at a time: it reads the crate's source and fails where such a test lacks the serial mark. It states no capture rule; the suite orientation lists the binary.",
+      "reason": "The guard that a unit test opening a real window or dialog runs one at a time, and that an integration test sharing the desktop holds the desktop guard: it reads the crate's source and its test files and fails where such a test lacks the serial mark or the guard. It states no capture rule; the suite orientation lists the binary.",
       "governed-by": ["docs/test/desktop-rust.md"]
     },
     {

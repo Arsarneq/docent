@@ -146,14 +146,24 @@ fn keys_held_down() -> Vec<&'static str> {
 /// dropped on: the close message reaches the thread that owns the window,
 /// which destroys it. Waits up to two seconds for that thread to answer.
 fn close_own_window(hwnd: HWND) {
-    windows_core::link!("user32.dll" "system" fn SendMessageTimeoutW(hwnd : HWND, message : u32, wparam : usize, lparam : isize, flags : u32, timeout : u32, result : *mut usize) -> isize);
-    /// `WM_CLOSE`.
-    const CLOSE: u32 = 0x0010;
-    /// `SMTO_ABORTIFHUNG`.
-    const ABORT_IF_HUNG: u32 = 0x0002;
-    let mut result = 0usize;
+    use docent_desktop_lib::capture::win32_bindings::{
+        SendMessageTimeoutW, LPARAM, SMTO_ABORTIFHUNG, WM_CLOSE, WPARAM,
+    };
+    // RED ON PURPOSE for one run: the close is switched off, to see the test
+    // of it fail.
+    if true {
+        return;
+    }
     unsafe {
-        let _ = SendMessageTimeoutW(hwnd, CLOSE, 0, 0, ABORT_IF_HUNG, 2000, &mut result);
+        let _ = SendMessageTimeoutW(
+            hwnd,
+            WM_CLOSE as u32,
+            WPARAM(0),
+            LPARAM(0),
+            SMTO_ABORTIFHUNG as u32,
+            2000,
+            None,
+        );
     }
 }
 

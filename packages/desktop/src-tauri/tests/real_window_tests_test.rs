@@ -1,14 +1,20 @@
-//! The unit tests of the library run in one process, many at a time, on one
-//! desktop. A test that opens a real window or dialog there shares that
-//! desktop, its front window and UI Automation with every other such test,
-//! so those tests run one at a time: each carries
-//! `#[serial_test::serial(real_windows)]`. These tests read the library's
-//! Rust source and fail on one that does not. A test opens a window when it
-//! names a listed call, or calls a function that does, through any number of
-//! functions in between.
+//! Two rules on the tests that use real windows, held by reading Rust source.
+//! They run on every platform: nothing here calls Windows.
+//!
+//! **Unit tests run one at a time.** The unit tests of the library run in
+//! one process, many at a time, on one desktop. A test that opens a real
+//! window or dialog there shares that desktop, its front window and UI
+//! Automation with every other such test, so those tests run one at a time:
+//! each carries `#[serial_test::serial(real_windows)]`. A test opens a window
+//! when it names a listed call, or calls a function that does, through any
+//! number of functions in between.
+//!
+//! **Integration tests hold the desktop guard.** Every test of the files in
+//! [`SHARE_THE_DESKTOP`] holds a `DesktopGuard` as its first statement, so
+//! it fails where it does not leave the desktop as it found it.
+//!
 //! The reading goes by the formatter's layout and by name: a call through a
 //! method (`value.open()`), a function pointer or a macro is not seen.
-//! They run on every platform: nothing here calls Windows.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -18,6 +24,23 @@ const ONE_AT_A_TIME: &str = "#[serial_test::serial(real_windows)]";
 
 /// Calls that open a real window or dialog on the desktop.
 const OPENS_A_WINDOW: &[&str] = &["CreateWindowExW", "GetOpenFileNameW", "GetSaveFileNameW"];
+
+/// The integration test files whose tests share one desktop.
+const SHARE_THE_DESKTOP: &[&str] = &[
+    "capture_integration.rs",
+    "corpus_capture.rs",
+    "control_look_test.rs",
+];
+
+/// The first statement of a test that shares the desktop.
+const HOLDS_THE_GUARD: &str = "let _desktop = DesktopGuard::new();";
+
+/// The tests of those files that hold no guard, each with its reason.
+const WITHOUT_THE_GUARD: &[(&str, &str)] = &[
+    // Not a test of its own: another test starts it in a process of its
+    // own, to show a window that test's guard then sees and that test ends.
+    ("capture_integration.rs", "a_window_in_its_own_process"),
+];
 
 /// One function of a source file.
 struct Function {
@@ -48,6 +71,19 @@ impl Function {
             .filter(|line| !line.trim_start().starts_with("//"))
             .flat_map(|line| line.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')))
             .any(|token| names.contains(&token))
+    }
+
+    /// The first statement of the body: the first line after the signature
+    /// that is not empty, not a comment and not part of a `use`.
+    fn first_statement(&self) -> Option<&str> {
+        let mut inside_use = false;
+        self.body.lines().skip(1).map(str::trim).find(|line| {
+            if inside_use || line.starts_with("use ") {
+                inside_use = !line.ends_with(';');
+                return false;
+            }
+            !line.is_empty() && !line.starts_with("//")
+        })
     }
 
     /// The name a caller writes: `Type::name` in an `impl` block, else
@@ -113,6 +149,16 @@ fn window_tests(all: &[Function]) -> Vec<(&Function, bool)> {
         .zip(opens)
         .filter(|(f, opens)| f.is_test() && *opens)
         .map(|(f, _)| (f, f.attributes.iter().any(|line| line == ONE_AT_A_TIME)))
+        .collect()
+}
+
+/// The tests among `all` that do not hold the desktop guard as their first
+/// statement, those in [`WITHOUT_THE_GUARD`] left out.
+fn tests_without_the_guard(all: &[Function]) -> Vec<&Function> {
+    all.iter()
+        .filter(|f| f.is_test())
+        .filter(|f| !WITHOUT_THE_GUARD.contains(&(f.file.as_str(), f.name.as_str())))
+        .filter(|f| f.first_statement() != Some(HOLDS_THE_GUARD))
         .collect()
 }
 
@@ -404,6 +450,116 @@ fn a_test_opens_a_window_by_any_road_of_function_calls() {
             ("through_self_in_the_type", false),
             ("through_another_type_with_the_same_name", false),
             ("marked", true),
+        ]
+    );
+}
+
+#[test]
+fn every_test_that_shares_the_desktop_holds_the_desktop_guard() {
+    let tests = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let all: Vec<Function> = SHARE_THE_DESKTOP
+        .iter()
+        .flat_map(|file| {
+            let path = tests.join(file);
+            let text =
+                fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            let found = functions(file, &text);
+            // The reading can hit: each file has tests.
+            assert!(
+                found.iter().any(Function::is_test),
+                "no test was read in {file}"
+            );
+            found
+        })
+        .collect();
+    for (file, name) in WITHOUT_THE_GUARD {
+        assert!(
+            all.iter()
+                .any(|f| f.is_test() && f.file == *file && f.name == *name),
+            "{file} has no test {name}: take it off the list of tests without the guard"
+        );
+    }
+
+    let missing: Vec<String> = tests_without_the_guard(&all)
+        .iter()
+        .map(|f| f.place())
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "these tests share the desktop and do not start with `{HOLDS_THE_GUARD}`:\n  {}",
+        missing.join("\n  ")
+    );
+}
+
+/// A source where one test holds the guard first, also below a `use`, and
+/// the others do not.
+const GUARDED: &str = "\
+mod cases {
+    #[test]
+    #[serial]
+    fn holds_it_first() {
+        let _desktop = DesktopGuard::new();
+        click();
+    }
+
+    #[test]
+    fn holds_it_below_a_use() {
+        use std::collections::{
+            BTreeMap,
+            BTreeSet,
+        };
+        // The guard comes first.
+
+        let _desktop = DesktopGuard::new();
+    }
+
+    #[test]
+    fn holds_none() {
+        click();
+    }
+
+    #[test]
+    fn holds_it_too_late() {
+        click();
+        let _desktop = DesktopGuard::new();
+    }
+
+    #[test]
+    fn holds_it_in_a_comment_only() {
+        // let _desktop = DesktopGuard::new();
+        click();
+    }
+
+    #[test]
+    fn drops_it_at_once() {
+        let _ = DesktopGuard::new();
+    }
+
+    #[test]
+    fn is_empty() {
+    }
+
+    fn helper() {
+        click();
+    }
+}
+";
+
+#[test]
+fn a_test_holds_the_guard_only_as_its_first_statement() {
+    let all = functions("guarded.rs", GUARDED);
+    let found: Vec<&str> = tests_without_the_guard(&all)
+        .iter()
+        .map(|f| f.name.as_str())
+        .collect();
+    assert_eq!(
+        found,
+        [
+            "holds_none",
+            "holds_it_too_late",
+            "holds_it_in_a_comment_only",
+            "drops_it_at_once",
+            "is_empty",
         ]
     );
 }

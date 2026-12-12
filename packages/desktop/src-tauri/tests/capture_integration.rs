@@ -400,19 +400,15 @@ fn assert_took_foreground(hwnd: HWND) {
     }
 }
 
-/// The guard fails a test that leaves a window of its own behind, and takes
-/// the window away.
-#[test]
-#[serial]
-#[should_panic(expected = "TEST LEAK")]
-fn desktop_guard_fails_a_test_that_leaves_a_window() {
-    let _desktop = DesktopGuard::new();
+/// A shown window of this process that nothing closes, as a test that
+/// forgets its teardown leaves one.
+fn leave_a_window(title: windows_core::PCWSTR) -> HWND {
     unsafe {
         expect_hwnd(
             create_window(
                 0,
                 windows_core::w!("STATIC"),
-                windows_core::w!("Left Behind"),
+                title,
                 (docent_desktop_lib::capture::win32_bindings::WS_OVERLAPPEDWINDOW
                     | docent_desktop_lib::capture::win32_bindings::WS_VISIBLE)
                     as u32,
@@ -426,8 +422,49 @@ fn desktop_guard_fails_a_test_that_leaves_a_window() {
                 Some(std::ptr::null()),
             ),
             "Failed to create the window to leave behind",
-        );
+        )
     }
+}
+
+/// The guard fails a test that leaves a window of its own behind.
+#[test]
+#[serial]
+#[should_panic(expected = "TEST LEAK")]
+fn desktop_guard_fails_a_test_that_leaves_a_window() {
+    let _desktop = DesktopGuard::new();
+    leave_a_window(windows_core::w!("Left Behind"));
+}
+
+/// The guard takes the window a test left away, so the next test does not
+/// start under it. The window belongs to another thread than the one the
+/// guard ends on, as every window of these tests does.
+#[test]
+#[serial]
+fn desktop_guard_closes_the_window_a_test_left() {
+    use docent_desktop_lib::capture::win32_bindings::IsWindow;
+    let _desktop = DesktopGuard::new();
+
+    let mut left = None;
+    let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _leaking_test = DesktopGuard::new();
+        left = Some(leave_a_window(windows_core::w!("Left Behind And Closed")));
+    }));
+    let left = left.expect("the window was made");
+    let still_there = unsafe { IsWindow(Some(left)).as_bool() };
+    if still_there {
+        // This test leaves none itself, whatever the guard did.
+        unsafe {
+            let _ = destroy_window(left);
+        }
+    }
+
+    let failure = ended.expect_err("the guard failed the test that left a window");
+    let message = failure
+        .downcast_ref::<String>()
+        .cloned()
+        .unwrap_or_default();
+    assert!(message.contains("TEST LEAK"), "{message}");
+    assert!(!still_there, "the guard left the window in place");
 }
 
 /// The guard fails a test that leaves a key held down, and releases it.
@@ -1122,6 +1159,8 @@ mod user_actions {
     /// [`regression_noissue_a_drag_from_outside_the_scope_writes_its_drop_alone`],
     /// which starts this test binary again with `DOCENT_OTHER_PROCESS_WINDOW`
     /// set. Without it, this does nothing.
+    /// It holds no desktop guard: the window it shows is the other test's
+    /// to end, with this process (`real_window_tests_test.rs` names it).
     #[test]
     #[ignore = "run by another test, in its own process"]
     fn a_window_in_its_own_process() {
