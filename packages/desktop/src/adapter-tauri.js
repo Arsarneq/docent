@@ -485,14 +485,17 @@ function _waitForBarrierSentinel(barrierId, timeoutMs = _barrierWaitTimeoutMs) {
       return;
     }
     let settled = false;
+    let bound = null;
     const done = (outcome) => {
       if (settled) return;
       settled = true;
+      // The bound is no longer needed once the sentinel has arrived.
+      clearTimeout(bound);
       _barrierResolvers.delete(barrierId);
       resolve(outcome);
     };
     _barrierResolvers.set(barrierId, () => done('sentinel'));
-    setTimeout(() => done('timeout'), timeoutMs);
+    bound = setTimeout(() => done('timeout'), timeoutMs);
   });
 }
 

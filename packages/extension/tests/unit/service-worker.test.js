@@ -2083,6 +2083,7 @@ describe('SERVICE WORKER: messages from a panel that is not the last to open a p
       // has read the stored recording flag back.
       it('a press that wakes the worker is held to the stored recording flag', async () => {
         const live = workerOnMessage;
+        const liveHandle = globalThis.__docentCaptureBookkeeping;
         const get = globalThis.chrome.storage.local.get;
         globalThis.chrome.storage.local.get = async (keys) => {
           await tick();
@@ -2102,6 +2103,9 @@ describe('SERVICE WORKER: messages from a panel that is not the last to open a p
           assert.deepEqual(asked, [[11, 4, 'END_TYPING']]);
         } finally {
           workerOnMessage = live;
+          // The second instance installed its own test handle over the
+          // first one's.
+          globalThis.__docentCaptureBookkeeping = liveHandle;
           globalThis.chrome.storage.local.get = get;
         }
       });
