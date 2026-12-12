@@ -76,8 +76,8 @@ afterEach(() => {
 // ── Helpers ────────────────────────────────────────────────────────────────
 
 /**
- * Arbitrary URL that is valid to persist *with an API key* under the plaintext-HTTP rule
- * (https required when a key is set; http allowed only for loopback). The
+ * Arbitrary URL that is valid to persist under the plaintext-HTTP rule (https to
+ * any host; http only for loopback, with or without a key). The
  * round-trip property pairs these with an arbitrary key, so every generated
  * combination must be acceptable to `saveSettings`.
  */

@@ -1,11 +1,12 @@
 /**
- * send-gate.js — Pure send-eligibility logic for the side panel.
+ * send-gate.js — Pure send-eligibility logic, one module for both panels.
  *
- * Decides whether the panel's Send button is enabled, which recordings the
+ * Decides whether a panel's Send button is enabled, which recordings the
  * dispatch flow offers, and the values the confirmation view shows. Plain data
- * in and out, no DOM and no chrome.* calls: the panel imports it and writes the
- * results to the page, and the unit suite imports the same functions, so the
- * cases exercise the code the panel runs. Active steps are resolved by the
+ * in and out, no DOM and no platform calls: the extension's side panel and the
+ * desktop panel import it and write the results to the page, and the unit
+ * suite imports the same functions, so the cases exercise the code both panels
+ * run. Active steps are resolved by the
  * shared resolver (session-format SF-8); what eligibility means is the dispatch
  * protocol's (dispatch DI-13).
  *
@@ -15,7 +16,7 @@
  */
 // Governance declared in scripts/area-map.json (see its declared-governance entry): send eligibility over a project's recordings, resolved through the shared active-steps resolver.
 
-import { resolveActiveSteps } from '../shared/lib/session.js';
+import { resolveActiveSteps } from './session.js';
 
 /**
  * A recording's active steps through the shared resolver; a recording with no

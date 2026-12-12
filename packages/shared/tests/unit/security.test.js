@@ -659,7 +659,11 @@ describe('Security: endpoint URL validation (enhanced)', () => {
   it('accepts valid URLs', () => {
     assert.equal(validateEndpointUrl('http://localhost:3000'), null);
     assert.equal(validateEndpointUrl('https://api.example.com/dispatch'), null);
-    assert.equal(validateEndpointUrl('http://192.168.1.1:8080/v1'), null);
+    assert.equal(validateEndpointUrl('https://192.168.1.1:8443/v1'), null);
+  });
+
+  it('rejects plaintext http:// to a LAN host (only loopback may use http://)', () => {
+    assert.ok(validateEndpointUrl('http://192.168.1.1:8080/v1') !== null);
   });
 
   it('accepts empty string (clears endpoint)', () => {

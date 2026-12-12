@@ -22,7 +22,7 @@ import {
   getRecordingsWithActiveSteps,
   countActiveSteps,
   buildConfirmationValues,
-} from './send-gate.js';
+} from '../shared/lib/send-gate.js';
 import { createDispatchCooldown } from '../shared/dispatch-cooldown.js';
 import { checkImportFile, importFailureMessage } from '../shared/lib/validate-import.js';
 import { loadSyncState, getSettings } from '../shared/sync-store.js';
@@ -811,7 +811,7 @@ btnExportProject.addEventListener('click', async () => {
 btnDispatchProject.addEventListener('click', () => openDispatchFlow());
 
 function openDispatchFlow() {
-  // The recordings with active steps, each annotated with them (send-gate.js).
+  // The recordings with active steps, each annotated with them (shared send-gate.js).
   const recordingsWithSteps = getRecordingsWithActiveSteps(activeProject);
 
   if (recordingsWithSteps.length === 0) return;
@@ -1492,7 +1492,7 @@ async function loadAndPopulateDispatchSettings() {
 btnSettingsDispatchSave.addEventListener('click', async () => {
   const url = settingsEndpointUrl.value.trim();
   const apiKey = settingsApiKey.value.trim();
-  const error = validateEndpointUrl(url, { hasApiKey: !!apiKey });
+  const error = validateEndpointUrl(url);
   if (error) {
     settingsEndpointError.textContent = error;
     settingsEndpointError.classList.remove('hidden');
@@ -1569,7 +1569,7 @@ btnSettingsSyncSave.addEventListener('click', async () => {
 
   // Validate URL if non-empty
   if (url) {
-    const error = validateEndpointUrl(url, { hasApiKey: !!apiKey });
+    const error = validateEndpointUrl(url);
     if (error) {
       settingsSyncError.textContent = error;
       settingsSyncError.classList.remove('hidden');

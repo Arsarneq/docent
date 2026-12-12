@@ -656,7 +656,7 @@ const tauriAdapter = {
   },
 
   async saveSettings(endpointUrl, apiKey) {
-    const urlError = _validateEndpointUrl(endpointUrl, { hasApiKey: !!apiKey });
+    const urlError = _validateEndpointUrl(endpointUrl);
     if (endpointUrl !== '' && urlError !== null) {
       throw new Error(urlError);
     }
@@ -689,7 +689,7 @@ const tauriAdapter = {
   },
 
   async saveSyncSettings(serverUrl, apiKey) {
-    const urlError = _validateEndpointUrl(serverUrl, { hasApiKey: !!apiKey });
+    const urlError = _validateEndpointUrl(serverUrl);
     if (serverUrl !== '' && urlError !== null) {
       throw new Error(urlError);
     }
