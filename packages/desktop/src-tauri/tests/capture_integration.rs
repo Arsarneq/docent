@@ -553,6 +553,25 @@ impl DesktopGuard {
             .collect();
         (own, others, gone)
     }
+
+    /// Teardown for a test that opened one of the system's own surfaces (the
+    /// Start menu, a taskbar or tray pop-up): presses Escape, for up to five
+    /// seconds, until the windows of other processes are as they were when
+    /// the guard was made. Called after the capture has stopped, so the keys
+    /// are not part of what the test reads. What is still different after
+    /// that, the guard reports when it is dropped.
+    fn close_what_the_system_opened(&self, enigo: &mut Enigo) {
+        let waited = Instant::now();
+        loop {
+            let (_, others, gone) = self.difference();
+            if (others.is_empty() && gone.is_empty()) || waited.elapsed() >= Duration::from_secs(5)
+            {
+                return;
+            }
+            let _ = enigo.key(enigo::Key::Escape, Direction::Click);
+            thread::sleep(Duration::from_millis(500));
+        }
+    }
 }
 
 impl Drop for DesktopGuard {
@@ -4678,11 +4697,32 @@ mod taskbar_chrome {
         enigo.button(enigo::Button::Left, Direction::Click).unwrap();
         thread::sleep(Duration::from_millis(800));
 
+        // TEMPORARY: what the click opened, for one run on the runner.
+        let opened = {
+            let (_, others, gone) = _desktop.difference();
+            format!(
+                "front: {}; new: {:?}; gone: {:?}",
+                describe_window(unsafe { GetForegroundWindow() }),
+                others
+                    .iter()
+                    .map(|&w| describe_window(w))
+                    .collect::<Vec<_>>(),
+                gone.iter().map(|&w| describe_window(w)).collect::<Vec<_>>(),
+            )
+        };
+
         unsafe {
             let _ = destroy_window(hwnd);
         }
         capture.stop().unwrap();
+        // The click may open what the taskbar button under it opens; it is
+        // closed again before the next test (docent#1012).
+        _desktop.close_what_the_system_opened(&mut enigo);
         let events: Vec<_> = rx.try_iter().collect();
+        assert!(
+            opened.is_empty(),
+            "TEMPORARY: the taskbar click opened: {opened}"
+        );
 
         // Should have at least a click event on the taskbar.
         let click_events = clicks(&events);
@@ -4709,12 +4749,10 @@ mod taskbar_chrome {
         thread::sleep(Duration::from_millis(200));
 
         let mut enigo = Enigo::new(&Settings::default()).unwrap();
-        let foreground_before = unsafe { GetForegroundWindow() };
 
         // Press Win key to open Start menu.
         enigo.key(enigo::Key::Meta, Direction::Click).unwrap();
         thread::sleep(Duration::from_millis(800));
-        let front_after_win_key = unsafe { GetForegroundWindow() };
 
         // Type a search query.
         enigo
@@ -4730,8 +4768,6 @@ mod taskbar_chrome {
             .key(enigo::Key::Unicode('t'), Direction::Click)
             .unwrap();
         thread::sleep(Duration::from_millis(500));
-        // Typing may hand the front to a search window of its own.
-        let front_after_typing = unsafe { GetForegroundWindow() };
 
         // A first Escape, inside the capture.
         enigo.key(enigo::Key::Escape, Direction::Click).unwrap();
@@ -4740,30 +4776,9 @@ mod taskbar_chrome {
         let events = stop_capture_bounded(capture, &rx);
 
         // The Start menu is closed before the next test runs: left open, it
-        // may lie over the windows of the tests that follow (suspected in
-        // docent#1012). One Escape may only empty the search field, so the
-        // key is pressed again, after the capture has stopped, for as long as
-        // a window that came to the front after the Win key is still in
-        // front. Where the Start menu never took the front, nothing is
-        // pressed.
-        let waited = Instant::now();
-        loop {
-            let front = unsafe { GetForegroundWindow() };
-            let opened_here = front != foreground_before
-                && !front.0.is_null()
-                && (front == front_after_win_key || front == front_after_typing);
-            if !opened_here {
-                break;
-            }
-            assert!(
-                waited.elapsed() < Duration::from_secs(5),
-                "SETUP FAILURE (environment, not capture): the Start menu stayed open \
-                 after Escape: {}",
-                crate::describe_window(front)
-            );
-            enigo.key(enigo::Key::Escape, Direction::Click).unwrap();
-            thread::sleep(Duration::from_millis(500));
-        }
+        // may lie over the windows of the tests that follow (docent#1012). One
+        // Escape may only empty the search field.
+        _desktop.close_what_the_system_opened(&mut enigo);
 
         assert_captured_keys_well_formed(&events);
         assert_captured_element_locators_well_formed(&events);
@@ -4807,6 +4822,7 @@ mod taskbar_chrome {
         thread::sleep(Duration::from_millis(300));
 
         capture.stop().unwrap();
+        _desktop.close_what_the_system_opened(&mut enigo);
         let events: Vec<_> = rx.try_iter().collect();
 
         // Should have at least a click event.
