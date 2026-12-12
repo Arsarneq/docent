@@ -752,7 +752,8 @@ function labelStats(doc, el, mechanism, value) {
  * Build the element's locator candidates (docent#132): observed facts about
  * how the element could be addressed, each with the measured
  * match_count/match_index pair where cheap to measure (absent = not
- * measured). Entries follow the schema's declaration order; empty-valued
+ * measured; a candidate that matched nothing is match_index null with no
+ * match_count). Entries follow the schema's declaration order; empty-valued
  * candidates are omitted.
  *
  * The `text` value is the element's rendered text only (never a form
