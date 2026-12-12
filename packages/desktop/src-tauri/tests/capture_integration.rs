@@ -2538,6 +2538,71 @@ mod user_actions_extended {
         );
     }
 
+    /// An extra mouse button press (back or forward) writes no action, as
+    /// DCP-13 lists. The mouse hook is seen called at least twice while each
+    /// press and release is sent (its count holds every mouse message, so this
+    /// shows the hook ran, not which message it took), and a left click right
+    /// after them, the control, is written.
+    #[test]
+    #[serial]
+    fn an_extra_mouse_button_press_writes_no_action() {
+        let _desktop = DesktopGuard::new();
+        let (tx, rx) = mpsc::channel::<ActionEvent>();
+        let mut capture = WindowsCapture::new();
+        capture.set_excluded_pid(None);
+        capture.start(tx).unwrap();
+        thread::sleep(Duration::from_millis(200));
+
+        let (hwnd, cx, cy) = unsafe { create_target_window("Extra Button") };
+        thread::sleep(Duration::from_millis(200));
+
+        let mut enigo = Enigo::new(&Settings::default()).unwrap();
+        enigo.move_mouse(cx, cy, Coordinate::Abs).unwrap();
+        thread::sleep(Duration::from_millis(100));
+        let mut after_extra = Vec::new();
+        for button in [enigo::Button::Back, enigo::Button::Forward] {
+            let calls_before =
+                docent_desktop_lib::capture::hook_diagnostics::snapshot().mouse_calls;
+            enigo.button(button, Direction::Click).unwrap();
+            thread::sleep(Duration::from_millis(500));
+            assert!(
+                docent_desktop_lib::capture::hook_diagnostics::snapshot().mouse_calls
+                    >= calls_before + 2,
+                "the mouse hook was not called while {button:?} was pressed and released"
+            );
+            after_extra.extend(rx.try_iter().map(|e| (button, e)));
+        }
+        enigo.button(enigo::Button::Left, Direction::Click).unwrap();
+        thread::sleep(Duration::from_millis(500));
+
+        unsafe {
+            let _ = destroy_window(hwnd);
+        }
+        capture.stop().unwrap();
+        let after_left: Vec<_> = rx.try_iter().collect();
+
+        // The window was put in front before the presses; a switch or an open
+        // the system reports for it is no action of a press.
+        let written: Vec<_> = after_extra
+            .iter()
+            .filter(|(_, e)| {
+                !matches!(
+                    &e.payload,
+                    ActionPayload::ContextSwitch { .. } | ActionPayload::ContextOpen { .. }
+                )
+            })
+            .collect();
+        assert!(
+            written.is_empty(),
+            "Expected the extra buttons to write no action, got {written:?}"
+        );
+        assert_eq!(
+            clicks(&after_left).len(),
+            1,
+            "Expected the left click after them to be written"
+        );
+    }
+
     #[test]
     #[serial]
     fn horizontal_scroll_is_captured() {
