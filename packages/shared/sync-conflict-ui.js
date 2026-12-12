@@ -521,7 +521,7 @@ export function renderConflictWorkflow(item, redirected = false) {
     renderRedirectNotice(redirected, 'conflict') +
     `<h3 class="sync-workflow-title">Resolve conflict</h3>` +
     `<p class="sync-workflow-desc">Both your copy and the incoming copy changed. ` +
-    `Choose which version to keep — the other stays recoverable.</p>` +
+    `Choose which version to keep.</p>` +
     `<div class="sync-conflict-sides">` +
     `<div class="sync-conflict-side sync-conflict-side--local">` +
     `<h4 class="sync-conflict-side-title">Your version</h4>` +

@@ -219,6 +219,19 @@ describe('Conflict workflow rendering', () => {
     assert.ok(!result.html.includes(`data-action="${UI_ACTIONS.DECLINE_REVIEW}"`));
   });
 
+  // A kept deleted side removes the other version, and a kept version replaces
+  // the other's project name and metadata: the view claims no recovery the
+  // panel does not offer (the guide's Resolve a conflict says what is kept).
+  it('regression_noissue_the_conflict_view_claims_no_recovery_of_the_version_not_kept', () => {
+    const state = seedState();
+    const item = state.conflicts[CONFLICT_REF];
+    for (const conflict of [item, { ...item, local: null }, { ...item, incoming: null }]) {
+      const html = renderConflictWorkflow(conflict);
+      assert.ok(!/recoverable/i.test(html), html);
+      assert.ok(html.includes('Choose which version to keep.'));
+    }
+  });
+
   it('renderConflictWorkflow ties both choices to the item unitRef', () => {
     const state = seedState();
     const html = renderConflictWorkflow(state.conflicts[CONFLICT_REF]);
