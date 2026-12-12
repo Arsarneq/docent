@@ -719,6 +719,8 @@ jobs:
           needs.changes.outputs.buildScripts == 'true')) ||
       ((github.event_name == 'release' || github.event_name == 'workflow_dispatch') &&
         (inputs.platform == '' || inputs.platform == 'extension'))
+    # Not a measurement: the job's bound stands above the sum of its step
+    # bounds (10 + 4 + 40), which lint:workflow-bounds holds.
     timeout-minutes: 60
     runs-on: ubuntu-latest
     steps:
@@ -800,9 +802,9 @@ jobs:
       # own: inside the job bound alone, a browser that stops responding
       # mid-suite is indistinguishable from a suite that is merely slow. Sized
       # against this step's own observed maximum, whose run-to-run spread the
-      # margin has to leave room above: on main the step took 20 to 24.5
-      # minutes (2026-12-12), and a run whose tests all passed ran past a
-      # 25-minute bound.
+      # margin has to leave room above: on main the step took 20.0 to 23.8
+      # minutes over four push runs (2026-12-12), a pull request's run took
+      # 24.5, and one whose tests all passed ran past a 25-minute bound.
       - name: Run Playwright tests
         working-directory: packages/extension/tests/e2e
         timeout-minutes: 40
