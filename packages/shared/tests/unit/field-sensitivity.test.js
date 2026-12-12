@@ -109,6 +109,40 @@ describe('redactUrl — masks sensitive query params, preserves the rest', () =>
     assert.equal(redactUrl(url), url);
   });
 
+  const M = encodeURIComponent(SENSITIVE_MASK);
+
+  it('keeps every other byte of the URL as captured when a parameter is masked', () => {
+    const cases = [
+      ['https://x.test/a?q=a%20b&token=1&x=%7E', `https://x.test/a?q=a%20b&token=${M}&x=%7E`],
+      [
+        'https://x.test/a?e=a%2Bb&sid=z&u=%E2%82%AC',
+        `https://x.test/a?e=a%2Bb&sid=${M}&u=%E2%82%AC`,
+      ],
+      ['https://x.test/a?q=a+b&key=1#frag?token=2', `https://x.test/a?q=a+b&key=${M}#frag?token=2`],
+      ['https://x.test/a?flag&token=1&empty=', `https://x.test/a?flag&token=${M}&empty=`],
+    ];
+    for (const [input, expected] of cases) assert.equal(redactUrl(input), expected, input);
+  });
+
+  it('masks every repeated sensitive pair, never collapsing them', () => {
+    assert.equal(
+      redactUrl('https://x.test/a?token=1&q=2&token=3'),
+      `https://x.test/a?token=${M}&q=2&token=${M}`,
+    );
+  });
+
+  it('matches a parameter name after its escapes are decoded', () => {
+    assert.equal(redactUrl('https://x.test/a?to%6Ben=abc'), `https://x.test/a?to%6Ben=${M}`);
+  });
+
+  it('keeps a value that holds an equals sign whole in the mask', () => {
+    assert.equal(redactUrl('https://x.test/a?code=a=b&q=1'), `https://x.test/a?code=${M}&q=1`);
+  });
+
+  it('leaves a sensitive name with no value as captured', () => {
+    assert.equal(redactUrl('https://x.test/a?token&q=1'), 'https://x.test/a?token&q=1');
+  });
+
   it('returns non-URL / empty input unchanged', () => {
     assert.equal(redactUrl('not a url'), 'not a url');
     assert.equal(redactUrl(''), '');
