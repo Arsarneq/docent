@@ -13,7 +13,7 @@
  * This script turns each dump into a committed-shape conformance vector
  * (corpus/vector.schema.json): it splits `element` into element_facts (the
  * non-locator fact fields) + locators (the candidate set), AUGMENTS
- * labeled_by/tree_path with a harness-measured match_count/match_index pair
+ * labeled_by/tree_path with a harness-measured match_count/match_index pair (or a measured zero)
  * measured over the serialized snapshot (production skips those two at capture —
  * labeled_by is not a UIA property-condition, tree_path counting is O(nodes x
  * depth) — so the offline harness measures them here), and records

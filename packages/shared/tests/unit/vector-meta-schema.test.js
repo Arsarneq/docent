@@ -306,6 +306,7 @@ describe('vector emitters: the shipped outcome, reproduced from committed inputs
     assert.equal('match_count' in built.locators[at], false);
     assert.equal(built.locators[at].match_index, null);
     assert.equal(built.matched_node_ids[at], null);
+    assert.deepEqual(metaSchemaErrors(built), []);
   });
 
   it('the extension emitter rebuilds every committed extension vector exactly', () => {
