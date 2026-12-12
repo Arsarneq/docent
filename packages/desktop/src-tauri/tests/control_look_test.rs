@@ -21,6 +21,10 @@ use docent_desktop_lib::capture::win32_bindings::{
 use docent_desktop_lib::capture::windows::WindowsAccessibilityBackend;
 use docent_desktop_lib::capture::worker_pool::{AccessibilityBackend, ControlLook, ControlNature};
 use serial_test::serial;
+
+#[path = "support/desktop_guard.rs"]
+mod desktop_guard;
+use desktop_guard::DesktopGuard;
 use windows_core::w;
 
 /// A window with two fields of its own, kept alive and answering on its own
@@ -137,6 +141,7 @@ impl Drop for Backend {
 #[test]
 #[serial]
 fn a_field_is_a_control_of_its_own_and_is_described() {
+    let _desktop = DesktopGuard::new();
     let dialog = Dialog::open();
     let backend = Backend::new();
 
@@ -155,6 +160,7 @@ fn a_field_is_a_control_of_its_own_and_is_described() {
 #[test]
 #[serial]
 fn a_password_field_is_seen_as_one() {
+    let _desktop = DesktopGuard::new();
     let dialog = Dialog::open();
     let backend = Backend::new();
 
@@ -171,6 +177,7 @@ fn a_password_field_is_seen_as_one() {
 #[test]
 #[serial]
 fn a_window_that_holds_fields_is_not_a_control_of_its_own() {
+    let _desktop = DesktopGuard::new();
     let dialog = Dialog::open();
     let backend = Backend::new();
 
@@ -187,6 +194,7 @@ fn a_window_that_holds_fields_is_not_a_control_of_its_own() {
 #[test]
 #[serial]
 fn the_value_is_read_from_the_control_as_it_is_now() {
+    let _desktop = DesktopGuard::new();
     let dialog = Dialog::open();
     let backend = Backend::new();
 
@@ -208,6 +216,7 @@ fn the_value_is_read_from_the_control_as_it_is_now() {
 #[test]
 #[serial]
 fn a_control_without_a_value_gives_none_and_an_emptied_field_an_empty_one() {
+    let _desktop = DesktopGuard::new();
     let dialog = Dialog::open();
     let backend = Backend::new();
 
@@ -221,6 +230,7 @@ fn a_control_without_a_value_gives_none_and_an_emptied_field_an_empty_one() {
 #[test]
 #[serial]
 fn a_handle_of_no_window_is_gone() {
+    let _desktop = DesktopGuard::new();
     let mut dialog = Dialog::open();
     let backend = Backend::new();
     assert_ne!(backend.0.control_nature(dialog.field), ControlNature::Gone);
@@ -242,6 +252,7 @@ fn a_handle_of_no_window_is_gone() {
 #[test]
 #[serial]
 fn the_focused_control_is_read_without_asking_a_program() {
+    let _desktop = DesktopGuard::new();
     let _dialog = Dialog::open();
     let backend = Backend::new();
 

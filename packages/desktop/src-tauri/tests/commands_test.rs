@@ -18,14 +18,43 @@ fn session_file_path() -> PathBuf {
         .join("session.json")
 }
 
+/// A temp directory that `APPDATA` names while this value lives. When it is
+/// dropped, `APPDATA` is put back to what it was and the directory removed.
+struct TempAppData {
+    before: Option<std::ffi::OsString>,
+    _dir: tempfile::TempDir,
+}
+
+impl Drop for TempAppData {
+    fn drop(&mut self) {
+        match &self.before {
+            Some(value) => env::set_var("APPDATA", value),
+            None => env::remove_var("APPDATA"),
+        }
+    }
+}
+
 /// Helper: set APPDATA to a temp directory for test isolation
-fn with_temp_appdata(test_name: &str) -> tempfile::TempDir {
-    let tmp = tempfile::Builder::new()
+fn with_temp_appdata(test_name: &str) -> TempAppData {
+    let before = env::var_os("APPDATA");
+    let dir = tempfile::Builder::new()
         .prefix(&format!("docent-test-{test_name}-"))
         .tempdir()
         .expect("Failed to create temp dir");
-    env::set_var("APPDATA", tmp.path());
-    tmp
+    env::set_var("APPDATA", dir.path());
+    TempAppData { before, _dir: dir }
+}
+
+/// A test leaves `APPDATA` as it found it.
+#[test]
+#[serial]
+fn the_temp_appdata_is_put_back_when_its_test_ends() {
+    let before = env::var_os("APPDATA");
+    {
+        let _tmp = with_temp_appdata("put-back");
+        assert_ne!(env::var_os("APPDATA"), before);
+    }
+    assert_eq!(env::var_os("APPDATA"), before);
 }
 
 // We call the commands module functions directly.
