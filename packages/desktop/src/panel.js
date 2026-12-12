@@ -114,6 +114,7 @@ const views = {
   recordingSelector: $('view-recording-selector'),
   dispatchConfirm: $('view-dispatch-confirm'),
   dispatchResult: $('view-dispatch-result'),
+  syncWorkflow: $('view-sync-workflow'),
 };
 
 const breadcrumb = $('breadcrumb');
@@ -2168,12 +2169,11 @@ function showSyncSummary(result) {
 // render the SAME shared indicators (renderIndicatorBadge) and the SAME workflow
 // (renderWorkflow) from sync-conflict-ui.js, and wire the UI_ACTIONS hooks to the
 // shared resolution functions (acceptReview / declineReview / resolveConflict).
-// Desktop has no static workflow <section> in the shared views.html, so the
-// workflow is hosted in a lazily-created overlay rather than the showView() flow.
+// The workflow is hosted in the shared views' resolution view, as on the
+// extension (sync-resolution-ui.md).
 
-let workflowOverlay = null;
-let workflowBody = null;
-/** The Unit whose resolution item the overlay shows, or null while it is closed. */
+const workflowBody = $('sync-workflow-body');
+/** The Unit whose resolution item the view shows, or null while it is not shown. */
 let openWorkflowUnitRef = null;
 
 /**
@@ -2234,30 +2234,27 @@ function attachProjectRowBadges(li, badges) {
   }
 }
 
-/** Lazily create the overlay that hosts the resolution workflow HTML. */
-function ensureWorkflowOverlay() {
-  if (workflowOverlay) return;
-  workflowOverlay = document.createElement('div');
-  workflowOverlay.id = 'sync-workflow-overlay';
-  workflowOverlay.className = 'sync-workflow-overlay hidden';
-  workflowOverlay.innerHTML =
-    '<div class="sync-workflow-dialog" role="dialog" aria-modal="true" aria-label="Resolve sync item">' +
-    '<button type="button" class="btn btn--ghost btn--sm sync-workflow-close" aria-label="Close">Close</button>' +
-    '<div class="sync-workflow-host"></div>' +
-    '</div>';
-  document.body.appendChild(workflowOverlay);
-  workflowBody = workflowOverlay.querySelector('.sync-workflow-host');
-  // Close on the explicit button or by clicking the backdrop.
-  workflowOverlay.querySelector('.sync-workflow-close').addEventListener('click', closeWorkflow);
-  workflowOverlay.addEventListener('click', (e) => {
-    if (e.target === workflowOverlay) closeWorkflow();
-  });
-}
-
+/** Forget the open resolution item; the view in front stays. */
 function closeWorkflow() {
-  if (workflowOverlay) workflowOverlay.classList.add('hidden');
   openWorkflowUnitRef = null;
 }
+
+/**
+ * Leave the resolution view for the view it was opened from: the open project,
+ * or the projects list when no project is open, each redrawn so its badges
+ * read the current sync state.
+ */
+function leaveWorkflow() {
+  closeWorkflow();
+  if (activeProject) {
+    renderProjectDetail();
+    showView('project');
+  } else {
+    renderProjectsList();
+  }
+}
+
+$('btn-sync-workflow-back').addEventListener('click', leaveWorkflow);
 
 /**
  * Redraw the open resolution item from the current sync state, or, where the
@@ -2266,8 +2263,12 @@ function closeWorkflow() {
 function refreshOpenWorkflow() {
   const unitRef = openWorkflowUnitRef;
   if (!unitRef) return;
-  if (renderWorkflow(getSyncState(), unitRef).kind === null) {
+  if (views.syncWorkflow.classList.contains('hidden')) {
     closeWorkflow();
+    return;
+  }
+  if (renderWorkflow(getSyncState(), unitRef).kind === null) {
+    leaveWorkflow();
     alert(syncSettledNotice(unitRef, sessionState.projects));
     return;
   }
@@ -2288,11 +2289,20 @@ function refreshOpenWorkflow() {
  * @returns {void}
  */
 function openConflictWorkflow(unitRef, requestedKind = null) {
-  ensureWorkflowOverlay();
-  const { html } = renderWorkflow(getSyncState(), unitRef, requestedKind, sessionState.projects);
+  const { kind, html } = renderWorkflow(
+    getSyncState(),
+    unitRef,
+    requestedKind,
+    sessionState.projects,
+  );
+  if (kind === null) {
+    // Nothing to resolve (already resolved): back to the views it was opened from.
+    leaveWorkflow();
+    return;
+  }
   workflowBody.innerHTML = html;
-  workflowOverlay.classList.remove('hidden');
   openWorkflowUnitRef = unitRef;
+  showView('syncWorkflow');
 
   // Wire the shared action hooks to the shared resolution functions. Each
   // handler persists the mutated SyncState through the SyncStore and re-renders.
@@ -2322,36 +2332,31 @@ async function persistResolution(result) {
   // local projects are persisted together in one write.
   sessionState.projects = result.projects;
   await saveSyncState(panelSyncStore, getSyncState() ?? {});
-  // Refresh whichever list is in view so the now-cleared indicator disappears.
   if (activeProject) {
     activeProject =
       sessionState.projects.find((p) => p.project_id === activeProject.project_id) ?? null;
-  }
-  if (activeProject && !views.project.classList.contains('hidden')) {
-    renderProjectDetail();
-  } else {
-    renderProjectsList();
   }
 }
 
 async function handleAcceptReview(unitRef) {
   const result = acceptReview(getSyncState(), sessionState.projects, unitRef);
   if (!result.ok) {
-    alert('Could not apply this change. It may already have been resolved.');
+    // Not applied (the item is gone or needs the other interface): redraw it.
+    openConflictWorkflow(unitRef);
     return;
   }
   await persistResolution(result);
-  closeWorkflow();
+  leaveWorkflow();
 }
 
 async function handleDeclineReview(unitRef) {
   const result = declineReview(getSyncState(), sessionState.projects, unitRef);
   if (!result.ok) {
-    alert('Could not decline this change. It may already have been resolved.');
+    openConflictWorkflow(unitRef);
     return;
   }
   await persistResolution(result);
-  closeWorkflow();
+  leaveWorkflow();
 }
 
 /**
@@ -2370,7 +2375,7 @@ async function handleResolveConflict(unitRef, side) {
   const state = getSyncState();
   const item = state && state.conflicts ? state.conflicts[unitRef] : null;
   if (!item) {
-    alert('Could not resolve this item. It may already have been resolved.');
+    leaveWorkflow();
     return;
   }
 
@@ -2384,11 +2389,11 @@ async function handleResolveConflict(unitRef, side) {
 
   const result = resolveConflict(state, sessionState.projects, unitRef, resolvedState);
   if (!result.ok) {
-    alert('Could not resolve this conflict. Please try again.');
+    openConflictWorkflow(unitRef);
     return;
   }
   await persistResolution(result);
-  closeWorkflow();
+  leaveWorkflow();
 }
 
 btnSettings.addEventListener('click', () => {
