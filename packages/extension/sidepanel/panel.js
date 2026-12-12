@@ -27,7 +27,12 @@ import { createDispatchCooldown } from '../shared/dispatch-cooldown.js';
 import { checkImportFile, importFailureMessage } from '../shared/lib/validate-import.js';
 import { parseImportText } from '../shared/lib/import-project.js';
 import { loadSyncState, getSettings } from '../shared/sync-store.js';
-import { testConnection, settingsFingerprint } from '../shared/connection-test.js';
+import {
+  testConnection,
+  settingsFingerprint,
+  connectionStatusLine,
+  autoSyncHint,
+} from '../shared/connection-test.js';
 import {
   deriveIndicators,
   getProjectRowIndicators,
@@ -1738,34 +1743,11 @@ toggleAutoSync.addEventListener('change', async () => {
 function renderConnectionStatus(settings) {
   const el = settingsConnectionStatus;
   if (connectionTestInFlight) return; // leave the "Testing…" text in place
+  const line = connectionStatusLine(settings, syncSettings.serverUrl, syncSettings.apiKey);
   el.classList.remove('is-ok', 'is-error');
-  const currentFingerprint = syncSettings.serverUrl
-    ? settingsFingerprint(syncSettings.serverUrl, syncSettings.apiKey)
-    : null;
-  const forCurrentSettings =
-    settings.testedSettingsFingerprint != null &&
-    settings.testedSettingsFingerprint === currentFingerprint;
-  if (!forCurrentSettings || !settings.connectionTest) {
-    el.classList.add('hidden');
-    el.textContent = '';
-    return;
-  }
-  el.classList.remove('hidden');
-  switch (settings.connectionTest) {
-    case 'pass':
-      el.textContent = 'Connection OK.';
-      el.classList.add('is-ok');
-      break;
-    case 'auth':
-      el.textContent = 'Authentication failed — check your API key, then test again.';
-      el.classList.add('is-error');
-      break;
-    case 'unreachable':
-    default:
-      el.textContent = 'Server unreachable — check the address, then test again.';
-      el.classList.add('is-error');
-      break;
-  }
+  el.classList.toggle('hidden', !line);
+  el.textContent = line?.text ?? '';
+  if (line) el.classList.add(line.tone === 'ok' ? 'is-ok' : 'is-error');
 }
 
 /**
@@ -1781,24 +1763,10 @@ function renderConnectionStatus(settings) {
  */
 function renderAutoSyncHint(settings, active, enableable) {
   const el = settingsAutoSyncHint;
-  el.classList.remove('is-error');
-  if (active || enableable) {
-    el.classList.add('hidden');
-    el.textContent = '';
-    return;
-  }
-  let message;
-  if (!syncSettings.serverUrl) {
-    message = 'Configure a sync server above to enable auto-sync.';
-  } else if (settings.connectionTest === 'auth') {
-    // Reflect the SW's 401/403 auto-disable + needs-retest flag.
-    message = 'Auto-sync was turned off after an authentication failure. Test again to re-enable.';
-    el.classList.add('is-error');
-  } else {
-    message = 'Test the connection to enable auto-sync.';
-  }
-  el.textContent = message;
-  el.classList.remove('hidden');
+  const hint = autoSyncHint(settings, { hasServer: !!syncSettings.serverUrl, active, enableable });
+  el.classList.toggle('is-error', !!hint?.isError);
+  el.classList.toggle('hidden', !hint);
+  el.textContent = hint?.text ?? '';
 }
 
 /**

@@ -375,6 +375,80 @@ test.describe('Desktop Panel — Sync Settings', () => {
   });
 });
 
+// The connection-test status line and the Auto-sync hint read as the extension
+// guide states them (Test the connection; Auto-sync), which the desktop guide
+// adopts: the line belongs to the stored result for the current settings, so it
+// stays across a re-open, and the button needs a sync server.
+test.describe('Desktop Panel — Connection test texts', () => {
+  /** Answer the connection test's `GET /projects` with `status`. */
+  const answerProjects = (page, status) =>
+    page.addInitScript((code) => {
+      const realFetch = window.fetch.bind(window);
+      window.fetch = (url, opts) =>
+        String(url).includes('/projects')
+          ? Promise.resolve(new Response('[]', { status: code }))
+          : realFetch(url, opts);
+    }, status);
+
+  const configure = async (page) => {
+    await page.click('#btn-settings');
+    await page.waitForSelector('#view-settings:not(.hidden)', { timeout: 5000 });
+    await page.fill('#settings-sync-url', 'https://sync.example.com');
+    await page.fill('#settings-sync-api-key', 'sync-key');
+    await page.click('#btn-settings-sync-save');
+  };
+
+  const reopenSettings = async (page) => {
+    await openPanel(page, server);
+    await page.click('#btn-settings');
+    await page.waitForSelector('#view-settings:not(.hidden)', { timeout: 5000 });
+  };
+
+  test('regression_noissue_the_test_button_needs_a_sync_server', async ({ page }) => {
+    await openPanel(page, server);
+    await page.click('#btn-settings');
+    await page.waitForSelector('#view-settings:not(.hidden)', { timeout: 5000 });
+    await expect(page.locator('#btn-test-connection')).toBeDisabled();
+  });
+
+  test('regression_noissue_a_passing_test_reads_connection_ok_and_stays_after_a_reopen', async ({
+    page,
+  }) => {
+    await answerProjects(page, 200);
+    await openPanel(page, server);
+    await configure(page);
+    await page.click('#btn-test-connection');
+    await expect(page.locator('#settings-connection-status')).toHaveText('Connection OK.');
+
+    await reopenSettings(page);
+    await expect(page.locator('#settings-connection-status')).toHaveText('Connection OK.');
+  });
+
+  test('regression_noissue_a_rejected_key_reads_as_the_guide_states_and_stays_after_a_reopen', async ({
+    page,
+  }) => {
+    await answerProjects(page, 401);
+    await openPanel(page, server);
+    await configure(page);
+    await page.click('#btn-test-connection');
+    const line = 'Authentication failed — check your API key, then test again.';
+    await expect(page.locator('#settings-connection-status')).toHaveText(line);
+
+    await reopenSettings(page);
+    await expect(page.locator('#settings-connection-status')).toHaveText(line);
+  });
+
+  test('regression_noissue_an_unreachable_server_reads_as_the_guide_states', async ({ page }) => {
+    await answerProjects(page, 500);
+    await openPanel(page, server);
+    await configure(page);
+    await page.click('#btn-test-connection');
+    await expect(page.locator('#settings-connection-status')).toHaveText(
+      'Server unreachable — check the address, then test again.',
+    );
+  });
+});
+
 test.describe('Desktop Panel — Sync Button', () => {
   test('sync button is visible and disabled without config', async ({ page }) => {
     await openPanel(page, server);

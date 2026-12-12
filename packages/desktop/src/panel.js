@@ -41,7 +41,12 @@ import { createDispatchCooldown } from '../shared/dispatch-cooldown.js';
 import { checkImportFile, importFailureMessage } from '../shared/lib/validate-import.js';
 import { sync } from '../shared/sync-client.js';
 import { saveSyncState, loadSyncState, getSettings, setSettings } from '../shared/sync-store.js';
-import { testConnection, settingsFingerprint } from '../shared/connection-test.js';
+import {
+  testConnection,
+  settingsFingerprint,
+  connectionStatusLine,
+  autoSyncHint,
+} from '../shared/connection-test.js';
 import { createAutoSyncHost } from './auto-sync-host.js';
 import {
   loadSessionState,
@@ -270,6 +275,8 @@ let dispatchSelection = null;
 const dispatchCooldown = createDispatchCooldown();
 let cooldownTimer = null; // setInterval handle while the cooldown counts down
 let syncSettings = { serverUrl: null, apiKey: null };
+/** Whether a Connection_Test is running; the button stays disabled meanwhile. */
+let connectionTestInFlight = false;
 let isSyncing = false;
 // The notice for a project the reconcile step took away while it was open,
 // shown when the cycle ends (refreshViewAfterSync).
@@ -583,8 +590,12 @@ function stopAutoSyncHost() {
 async function disableAutoSync({ invalidateTest = false } = {}) {
   const state = (await loadSyncState(panelSyncStore)) ?? {};
   const patch = { autoSync: false };
-  if (invalidateTest) {
-    patch.connectionTest = invalidateTest === 'auth' ? 'auth' : null;
+  // An authentication failure is stored in place of the pass, for the settings
+  // it was taken against (SP-23); a settings change leaves the result untested.
+  if (invalidateTest === 'auth') {
+    patch.connectionTest = 'auth';
+  } else if (invalidateTest) {
+    patch.connectionTest = null;
     patch.testedSettingsFingerprint = null;
   }
   setSettings(state, patch);
@@ -1969,23 +1980,23 @@ function updateAutoSyncControls() {
   // Active indicator: only while the background host is running.
   settingsAutoSyncStatus.classList.toggle('hidden', !active);
 
-  // Enable prompt: when Auto-Sync is off and cannot yet be enabled, explain why
-  // (no endpoint, or no fresh passing test). Hidden once it is enableable/on.
-  if (!enabled && !canEnable) {
-    settingsAutoSyncHint.textContent = !syncSettings.serverUrl
-      ? 'Configure a sync server above to enable Auto-sync.'
-      : 'Test the connection to enable Auto-sync.';
-    settingsAutoSyncHint.classList.remove('hidden');
-  } else {
-    settingsAutoSyncHint.classList.add('hidden');
+  // The hint says what is missing while Auto-Sync cannot be turned on, and the
+  // status line reads the stored result for the current settings; both texts
+  // are the shared ones the extension shows.
+  const hint = autoSyncHint(settings, {
+    hasServer: !!syncSettings.serverUrl,
+    active: enabled,
+    enableable: canEnable,
+  });
+  settingsAutoSyncHint.classList.toggle('is-error', !!hint?.isError);
+  settingsAutoSyncHint.classList.toggle('hidden', !hint);
+  settingsAutoSyncHint.textContent = hint?.text ?? '';
+  if (!connectionTestInFlight) {
+    const line = connectionStatusLine(settings, syncSettings.serverUrl, syncSettings.apiKey);
+    if (line) showConnectionStatus(line.text, line.tone === 'ok' ? 'is-ok' : 'is-error');
+    else hideConnectionStatus();
   }
-
-  // a prior 401/403 auto-disable stored connectionTest='auth' and cleared
-  // the tested fingerprint. Surface that as a needs-retest prompt so the user
-  // knows to re-test rather than wondering why Auto-sync turned itself off.
-  if (!enabled && settings.connectionTest === 'auth' && syncSettings.serverUrl) {
-    showConnectionStatus('Authentication failed — re-test your connection.', 'is-error');
-  }
+  btnTestConnection.disabled = !syncSettings.serverUrl || connectionTestInFlight;
 }
 
 /**
@@ -2001,43 +2012,39 @@ function showConnectionStatus(message, flavor = '') {
   if (flavor) settingsConnectionStatus.classList.add(flavor);
 }
 
-btnTestConnection.addEventListener('click', async () => {
-  // the enable rule verifies an endpoint is present BEFORE invoking the
-  // Connection_Test; never call testConnection with an empty/absent endpoint.
-  if (!syncSettings.serverUrl) {
-    showConnectionStatus('Configure a sync server above first.', 'is-error');
-    return;
-  }
+/** Hide the Connection_Test result line. */
+function hideConnectionStatus() {
+  settingsConnectionStatus.textContent = '';
+  settingsConnectionStatus.classList.add('hidden');
+  settingsConnectionStatus.classList.remove('is-ok', 'is-error');
+}
 
+btnTestConnection.addEventListener('click', async () => {
+  // The button is disabled without a sync server and while a test runs; guard
+  // anyway, so testConnection is never called without an endpoint.
+  if (connectionTestInFlight || !syncSettings.serverUrl) return;
+
+  connectionTestInFlight = true;
   btnTestConnection.disabled = true;
   showConnectionStatus('Testing…');
+  // The result is stored with the fingerprint of the settings it was taken
+  // against, a failure too, so the status line shows it for those settings and
+  // the enable rule counts only a pass for the current ones (SP-23).
+  const fingerprint = settingsFingerprint(syncSettings.serverUrl, syncSettings.apiKey);
+  let reason;
   try {
-    const { ok, reason } = await testConnection(syncSettings.serverUrl, syncSettings.apiKey);
-    const state = (await loadSyncState(panelSyncStore)) ?? {};
-    if (ok) {
-      // Record the pass against the CURRENT plaintext fingerprint so a later
-      // endpoint/key change invalidates it.
-      setSettings(state, {
-        connectionTest: 'pass',
-        testedSettingsFingerprint: settingsFingerprint(syncSettings.serverUrl, syncSettings.apiKey),
-      });
-      await saveSyncState(panelSyncStore, state);
-      showConnectionStatus('Connection OK — Auto-sync can be enabled.', 'is-ok');
-    } else {
-      // A failing test clears any prior pass so Auto-Sync stays not-enableable.
-      setSettings(state, { connectionTest: reason, testedSettingsFingerprint: null });
-      await saveSyncState(panelSyncStore, state);
-      showConnectionStatus(
-        reason === 'auth'
-          ? 'Authentication failed — check your API key.'
-          : 'Could not reach the server — check the endpoint.',
-        'is-error',
-      );
-    }
+    ({ reason } = await testConnection(syncSettings.serverUrl, syncSettings.apiKey));
   } catch {
-    showConnectionStatus('Could not reach the server — check the endpoint.', 'is-error');
+    // testConnection classifies network failures itself and never throws; a
+    // last-resort guard so the line never stays at "Testing…".
+    reason = 'unreachable';
+  }
+  try {
+    const state = (await loadSyncState(panelSyncStore)) ?? {};
+    setSettings(state, { connectionTest: reason, testedSettingsFingerprint: fingerprint });
+    await saveSyncState(panelSyncStore, state);
   } finally {
-    btnTestConnection.disabled = false;
+    connectionTestInFlight = false;
     updateAutoSyncControls();
   }
 });
