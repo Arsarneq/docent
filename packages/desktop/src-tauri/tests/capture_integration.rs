@@ -2840,8 +2840,10 @@ mod user_actions_extended {
     }
 
     /// An extra mouse button press (back or forward) writes no action, as
-    /// DCP-13 lists; the hook is seen to take each press, and a left click
-    /// right after them, the control, is written.
+    /// DCP-13 lists. The mouse hook is seen called at least twice while each
+    /// press and release is sent (its count holds every mouse message, so this
+    /// shows the hook ran, not which message it took), and a left click right
+    /// after them, the control, is written.
     #[test]
     #[serial]
     fn an_extra_mouse_button_press_writes_no_action() {
@@ -2867,7 +2869,7 @@ mod user_actions_extended {
             assert!(
                 docent_desktop_lib::capture::hook_diagnostics::snapshot().mouse_calls
                     >= calls_before + 2,
-                "the mouse hook took no press and release of {button:?}"
+                "the mouse hook was not called while {button:?} was pressed and released"
             );
             after_extra.extend(rx.try_iter().map(|e| (button, e)));
         }
