@@ -28,7 +28,7 @@
  * (recorder.js) execution in the page's isolated world.
  */
 
-import { test as base, chromium, expect } from '@playwright/test';
+import { test as base, chromium, expect } from './guarded-test.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import http from 'http';

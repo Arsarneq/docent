@@ -10,7 +10,7 @@
  * Closes #107
  */
 
-import { test as base, expect } from '@playwright/test';
+import { test as base, expect } from '../helpers/guarded-test.js';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';

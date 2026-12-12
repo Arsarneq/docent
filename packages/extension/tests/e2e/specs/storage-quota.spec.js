@@ -19,7 +19,7 @@
  * quota (slow + environment-sensitive). The patch is always restored.
  */
 
-import { test as base, expect, chromium } from '@playwright/test';
+import { test as base, expect, chromium } from '../helpers/guarded-test.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
 

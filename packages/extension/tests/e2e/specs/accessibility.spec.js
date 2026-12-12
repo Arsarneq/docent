@@ -10,7 +10,7 @@
  * Covers issue #29.
  */
 
-import { test as base, expect, chromium } from '@playwright/test';
+import { test as base, expect, chromium } from '../helpers/guarded-test.js';
 import AxeBuilder from '@axe-core/playwright';
 import path from 'path';
 import { fileURLToPath } from 'url';

@@ -17,7 +17,7 @@
  * lives in iframe-capture.spec.js, which exercises the real content-script path.
  */
 
-import { test as base, expect, chromium } from '@playwright/test';
+import { test as base, expect, chromium } from '../helpers/guarded-test.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import http from 'http';

@@ -8,7 +8,7 @@
  * - Drag reorder: move step → verify step_number changes persist
  */
 
-import { test as base, expect, chromium } from '@playwright/test';
+import { test as base, expect, chromium } from '../helpers/guarded-test.js';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
