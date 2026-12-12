@@ -1051,7 +1051,8 @@ a minute.
   close (leaving the recording view), a project creation, a project deletion, a
   recording creation, and a recording deletion. No other local event requests a
   cycle; a capture stop that leaves the recording view open is not a recording
-  close.
+  close, and neither is closing the panel or window that shows it: the
+  periodic backstop carries what follows.
 - **A periodic backstop** (~60 s) — so a locally idle client still pulls other
   clients' changes, and a follow-up deferred by the cooldown (SP-22) is
   guaranteed a trigger that dispatches it.

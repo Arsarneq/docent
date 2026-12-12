@@ -444,6 +444,20 @@ describe('extension background Auto-Sync host (service worker)', () => {
     }
   });
 
+  it('regression_noissue_closing_a_panel_that_shows_a_recording_requests_no_cycle', async () => {
+    storageData[SYNC_URL_KEY] = 'https://sync.test';
+    await setAutoSync(true);
+    const panel = connectPanel('closing-panel');
+    try {
+      panel.show('shown-recording');
+      panel.close();
+      for (let i = 0; i < 20; i++) await tick();
+      assert.equal(fetchedManifestFrom('https://sync.test'), false);
+    } finally {
+      await setAutoSync(false);
+    }
+  });
+
   it('regression_noissue_a_panel_that_reports_the_same_recording_again_requests_no_cycle', async () => {
     storageData[SYNC_URL_KEY] = 'https://sync.test';
     await setAutoSync(true);
