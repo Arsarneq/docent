@@ -78,10 +78,13 @@ The detail for each:
     ([`scripts/check-clause-registry.js`](../../scripts/check-clause-registry.js)
     is that register's one home), so a stale entry reds there rather than in a
     row.
-  - **The row's test cases.** A row may also name the test cases that pin its
-    clause, in an opt-in field whose every entry must name a case DECLARED by
-    one of the anchor-bearing files that row's `check-ref` cites, held by the
-    same lint. Renaming or removing a test case a row names therefore means
+  - **The row's test cases.** A row whose `check-ref` claims a pin (the words
+    pin, pins, pinned or pinning, unless the cell denies the pin) names the
+    test cases that pin its clause, and any other row may. Every entry of the
+    field must name a case DECLARED by one of the anchor-bearing files that
+    row's `check-ref` cites, held by the same lint. The lint reads the
+    words, not whether the named cases assert what the cell says; that stays
+    review's judgment. Renaming or removing a test case a row names therefore means
     editing that row's entry in the same change. What declares a case:
 
     | File            | A case is                                                                                                                            |

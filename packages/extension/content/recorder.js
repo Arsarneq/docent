@@ -56,7 +56,9 @@
   // Source of truth: lib/capture-timing.js
   // Content scripts can't use ES imports, so values are duplicated here.
   // The scroll handler below additionally duplicates SCROLL_DEBOUNCE (300) and
-  // SCROLL_MIN_DISTANCE_PX (200) inline at its setTimeout/threshold sites.
+  // SCROLL_MIN_DISTANCE_PX (200) inline at its setTimeout/threshold sites, and
+  // SCROLL_DEBOUNCE again where it tells the person's scroll input
+  // (personIsScrolling).
   const SELECT_SYNTHETIC_CLICK_WINDOW = 50;
 
   let active = false;
@@ -2064,8 +2066,9 @@
   document.addEventListener(
     'mousedown',
     (e) => {
-      if (!active) return;
       if (!e.isTrusted) return;
+      notePressForScroll(e);
+      if (!active) return;
       // A scroll still settling was made before this press of the left, the
       // middle or the right button (the buttons the desktop records too).
       if (e.button <= 2) writeSettledScroll();
@@ -2283,6 +2286,7 @@
     'keydown',
     (e) => {
       if (!e.isTrusted) return;
+      noteScrollInput(e);
       // A paste key marks its field also while the recording is off (ECP-15).
       if (!active) {
         if (isPasteKey(e)) markTakenPasteOrDrop(textTaker(focusPath().at(-1)));
@@ -2540,6 +2544,8 @@
       keysDown.clear();
       downUnderMeta.clear();
       repeatedFromElsewhere.clear();
+      // A press held for a scroll is released elsewhere.
+      scrollPressHeld = false;
       reportHeldKey('blur');
     },
     { capture: true, passive: true },
@@ -2826,6 +2832,15 @@
   // press ends it ahead of its own action, so the scroll stands where the
   // person made it, ahead of what they did next. It is written only where the
   // distance is past the floor (>200px), to leave out minor adjustments.
+  //
+  // A scroll is the person's only where it begins while their own scroll input
+  // is in progress (core CP-6, extension ECP-12): a scrollbar or a middle button
+  // held down, a touch held, or a wheel turn, a key press or a lifted touch no
+  // longer ago than SCROLL_DEBOUNCE. A scroll that begins with none of them is
+  // the page's own and is not followed.
+
+  let scrollPressHeld = false;
+  let scrollInputAt = -Infinity;
 
   let scrollTimer = null;
   let scrollTarget = null;
@@ -2865,6 +2880,69 @@
     scrollStartX = null;
   }
 
+  /** Whether the person's own scroll input is in progress. */
+  function personIsScrolling() {
+    return scrollPressHeld || Date.now() - scrollInputAt <= 300;
+  }
+
+  /** Whether a pointer press lands on a scrollbar of the element it hits. */
+  function pressIsOnScrollbar(e) {
+    const el = e.target;
+    if (!el || el.nodeType !== 1) return false;
+    if (el === document.documentElement) {
+      return e.clientX >= el.clientWidth || e.clientY >= el.clientHeight;
+    }
+    if (el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth) return false;
+    const box = el.getBoundingClientRect();
+    const left = box.left + el.clientLeft;
+    const top = box.top + el.clientTop;
+    return (
+      e.clientX < left ||
+      e.clientX >= left + el.clientWidth ||
+      e.clientY < top ||
+      e.clientY >= top + el.clientHeight
+    );
+  }
+
+  /** The person's wheel turn, key press or lifted touch is scroll input. */
+  function noteScrollInput(e) {
+    if (e.isTrusted) scrollInputAt = Date.now();
+  }
+
+  /** A lifted touch ends the touch held; its scroll may still run on. */
+  function noteTouchLifted(e) {
+    if (!e.isTrusted) return;
+    scrollPressHeld = false;
+    scrollInputAt = Date.now();
+  }
+
+  /** A press of the middle button, or on a scrollbar, holds scroll input. */
+  function notePressForScroll(e) {
+    scrollPressHeld = e.button === 1 || (e.button === 0 && pressIsOnScrollbar(e));
+  }
+
+  document.addEventListener('wheel', noteScrollInput, { capture: true, passive: true });
+
+  document.addEventListener(
+    'touchstart',
+    (e) => {
+      if (e.isTrusted) scrollPressHeld = true;
+    },
+    { capture: true, passive: true },
+  );
+
+  document.addEventListener('touchend', noteTouchLifted, { capture: true, passive: true });
+
+  document.addEventListener('touchcancel', noteTouchLifted, { capture: true, passive: true });
+
+  document.addEventListener(
+    'mouseup',
+    (e) => {
+      if (e.isTrusted) scrollPressHeld = false;
+    },
+    { capture: true, passive: true },
+  );
+
   document.addEventListener(
     'scroll',
     (e) => {
@@ -2873,6 +2951,8 @@
         forgetScroll();
         return;
       }
+      // A scroll that begins with no input of the person's is the page's own.
+      if (scrollTarget === null && !personIsScrolling()) return;
       const el = e.target === document ? document.documentElement : e.target;
 
       if (scrollStartY === null) {

@@ -219,6 +219,28 @@ describe('Conflict workflow rendering', () => {
     assert.ok(!result.html.includes(`data-action="${UI_ACTIONS.DECLINE_REVIEW}"`));
   });
 
+  // The view says what a choice does, as the guide's Resolve a conflict does:
+  // the version kept becomes the active one, and keeping a deleted side
+  // removes the unit.
+  it('regression_noissue_the_conflict_view_says_what_keeping_each_side_does', () => {
+    const state = seedState();
+    const item = state.conflicts[CONFLICT_REF];
+    const desc = (conflict) =>
+      /<p class="sync-workflow-desc">(.*?)<\/p>/.exec(renderConflictWorkflow(conflict))[1];
+    const asked = 'Both your copy and the incoming copy changed. Choose which version to keep.';
+    assert.equal(desc(item), asked);
+    for (const conflict of [
+      { ...item, local: null },
+      { ...item, incoming: null },
+    ]) {
+      assert.equal(desc(conflict), `${asked} Keeping the deleted side removes the recording.`);
+    }
+    assert.equal(
+      desc({ ...item, unitRef: CONFLICT_PROJECT, incoming: null }),
+      `${asked} Keeping the deleted side removes the project.`,
+    );
+  });
+
   it('renderConflictWorkflow ties both choices to the item unitRef', () => {
     const state = seedState();
     const html = renderConflictWorkflow(state.conflicts[CONFLICT_REF]);
