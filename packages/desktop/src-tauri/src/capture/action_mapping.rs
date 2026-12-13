@@ -429,7 +429,7 @@ mod tests {
         }
     }
 
-    // docent#238: a value over the cap is cut, and the file says so.
+    // docent#238: a value is written whole, however long.
     fn type_payload_json(value: &str, is_password: bool) -> serde_json::Value {
         let event = NativeEvent::TextInput {
             element: test_element(),

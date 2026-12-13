@@ -149,6 +149,15 @@ describe('Schema validation: extension export', () => {
       );
     });
     it('rejects a mark that is not true, a length below 1 and a mark without its length', () => {
+      const cut = { text: 'a'.repeat(100) };
+      assert.equal(
+        accepts(typeAction({}, { ...cut, text_truncated: false, text_original_length: 150 })),
+        false,
+      );
+      assert.equal(
+        accepts(typeAction({}, { ...cut, text_truncated: true, text_original_length: 0 })),
+        false,
+      );
       assert.equal(accepts(typeAction({}, { text_truncated: true })), false);
       assert.equal(accepts(typeAction({}, { text_original_length: 150 })), false);
     });

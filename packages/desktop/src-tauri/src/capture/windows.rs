@@ -5526,7 +5526,7 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
             let element = uia
                 .ElementFromHandle(UIA_HWND(control as isize as *mut _))
                 .ok()?;
-            // Whole: the cut is made where a `type` is written.
+            // Whole: an entered value is never cut.
             value_held(&element)
         }
     }

@@ -284,8 +284,8 @@ pub struct NativeElementProperties {
 // Text truncation
 // ---------------------------------------------------------------------------
 
-/// Maximum length for the `text` field in an element description, and for the
-/// `value` of a `type` action.
+/// Maximum length for the `text` field in an element description. An entered
+/// value is never cut.
 pub(crate) const MAX_TEXT_LENGTH: usize = 100;
 
 /// Cut `s` to at most [`MAX_TEXT_LENGTH`] characters.
@@ -360,8 +360,7 @@ pub fn map_element(props: &NativeElementProperties) -> ElementDescription {
         }
     };
 
-    // The value itself, whole: the cut is made where a `type` is written, with
-    // its mark. An empty one is kept, since a field that holds nothing is not
+    // The value itself, whole, however long. An empty one is kept, since a field that holds nothing is not
     // an element with no value.
     let value = props
         .value
@@ -1086,8 +1085,7 @@ mod tests {
         assert_eq!(el.value, None);
     }
 
-    // docent#238: the internal value is whole; the cut is made where a `type`
-    // is written, with its mark.
+    // docent#238: the internal value is whole; only the text is cut.
     #[test]
     fn a_long_value_is_kept_whole_and_the_text_is_cut_and_marked() {
         let el = map_element(&NativeElementProperties {
