@@ -130,6 +130,19 @@ mod file_dialog_navigation {
     fn spawn_notepad_with_dialog(enigo: &mut Enigo) -> u32 {
         use std::process::Command;
 
+        // Refuse to run beside a Notepad that is already open: the window
+        // lookup below could take that one, and the test ends by killing the
+        // process that owns the window it took, which would lose unsaved text.
+        assert!(
+            unsafe { FindWindowW(w!("Notepad"), None) }.0.is_null()
+                && unsafe { FindWindowW(None, w!("Untitled - Notepad")) }
+                    .0
+                    .is_null(),
+            "SETUP FAILURE (environment, not capture): a Notepad window is \
+             already open. Close every Notepad window and re-run; the test \
+             kills the Notepad it drives."
+        );
+
         // Launch notepad. The spawned child's id is not used: the dialog
         // lookup and the kill below take the id of the process that owns the
         // Notepad window, which is the process that shows the dialog.
@@ -432,7 +445,8 @@ mod file_dialog_navigation {
     /// Find an on-screen element of `control_type` whose name `matches`,
     /// scrolling down over a visible element of the same type (the
     /// navigation pane for tree items, the file list for list items) while
-    /// it is not on screen yet. Gives up after ten scrolls of three lines.
+    /// it is not on screen yet. Scrolls down only, three wheel notches at a
+    /// time, and gives up after ten scrolls.
     fn scroll_to(
         uia: &DialogUia,
         enigo: &mut Enigo,
@@ -465,9 +479,8 @@ mod file_dialog_navigation {
     /// would silently claim coverage that didn't happen.
     ///
     /// The route goes through "This PC" because the C: drive is not always in
-    /// the navigation pane: with "This PC" collapsed, its drives are not in
-    /// the pane at all, and with a long Quick access list "This PC" itself
-    /// sits below the visible part of the pane.
+    /// the navigation pane: on a hosted Windows runner the pane held no C:
+    /// item at all, and "This PC" sat below the pane's visible part.
     fn navigate_c_then_program_files(uia: &DialogUia, enigo: &mut Enigo) -> bool {
         // 1. Click "This PC" in the navigation pane.
         let this_pc = scroll_to(uia, enigo, UIA_TREE_ITEM_CONTROL_TYPE_ID, |n| {

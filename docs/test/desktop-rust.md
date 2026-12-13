@@ -58,7 +58,7 @@ cargo test
 cargo test --test worker_pool_test   # one binary
 ```
 
-The crate's build expects `packages/desktop/dist/` to exist (the Tauri build script reads it). `npm run build:desktop-dist` produces it; CI creates it empty for test runs. A full local `cargo test` includes the real-input suites (hands off the machine while they run) and `file_dialog_test`, which launches Notepad and a real file dialog. On Windows, the `windows` module's in-module tests also open common Open and Save As dialogs of their own. They open them on a thread of the test process with no input synthesized, and close them themselves. They run in CI.
+The crate's build expects `packages/desktop/dist/` to exist (the Tauri build script reads it). `npm run build:desktop-dist` produces it; CI creates it empty for test runs. A full local `cargo test` includes the real-input suites (hands off the machine while they run) and `file_dialog_test`, which launches Notepad and a real file dialog and refuses to start while another Notepad window is open. On Windows, the `windows` module's in-module tests also open common Open and Save As dialogs of their own. They open them on a thread of the test process with no input synthesized, and close them themselves. They run in CI.
 
 ## Classification and CI
 
