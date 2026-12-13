@@ -358,6 +358,26 @@ const waitForRegistry = (serviceWorker, predicate, opts) =>
 const waitForPageOpenedTabs = (serviceWorker, predicate, opts) =>
   waitForState(() => readPageOpenedTabs(serviceWorker), predicate, 'page-opened tab state', opts);
 
+/**
+ * A page with a field in a srcdoc iframe, and a button in the main frame that
+ * keeps the focus where it is, as an editor's toolbar does: the press, not a
+ * blur, is what ends the typing in the subframe.
+ */
+const TYPING_FRAME_HTML =
+  '<button id="outer" onmousedown="event.preventDefault()">out</button><iframe id="f" srcdoc="<input id=\'inner\' type=\'text\'><button id=\'innerButton\' style=\'width:200px;height:60px\'>in</button>"></iframe>';
+
+/**
+ * Wait until the page's tab has its main frame and one subframe registered,
+ * and name them.
+ */
+async function registeredSubframe(serviceWorker) {
+  const both = await waitForRegistry(serviceWorker, (r) =>
+    [...r.values()].some((frames) => frames.length >= 2),
+  );
+  const [tabId, frames] = [...both].find(([, f]) => f.length >= 2);
+  return { tabId, subframeId: frames.find((f) => f !== 0) };
+}
+
 const waitForActions = (serviceWorker, predicate, opts) =>
   waitForState(() => getPendingActions(serviceWorker), predicate, 'actions', {
     interval: 100,
@@ -902,6 +922,88 @@ test.describe('worker capture bookkeeping through the introspection handle', () 
     const appendingTabId = settled.filter((a) => a.type === 'click').at(-1).context_id;
     const healed = await readRegistry(serviceWorker);
     expect([...healed.keys()]).toContain(appendingTabId);
+  });
+
+  test('a frame missing from a tab that keeps an entry is admitted by its document (docent#854)', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    // A tab with two frames, each registered. The simulated suspension loss
+    // empties the registry, and the main frame is registered again the way a
+    // production registration does, as a load or a readiness beacon of that
+    // frame would after a real suspension: the tab keeps an entry, so no lazy
+    // reseed runs for it, and the subframe's registration is gone.
+    await setTestContent(testPage, TYPING_FRAME_HTML);
+    const { tabId, subframeId } = await registeredSubframe(serviceWorker);
+    await wipeFrameRegistry(serviceWorker);
+    await plantFrame(serviceWorker, tabId, 0);
+    expect(await readRegistry(serviceWorker)).toEqual(new Map([[tabId, [0]]]));
+
+    // The person's click in the subframe is written, and the subframe is
+    // registered again: its document is the frame's current one.
+    const before = (await getPendingActions(serviceWorker)).length;
+    await testPage.frameLocator('#f').locator('#innerButton').click();
+    const actions = await waitForActions(serviceWorker, (all) =>
+      all.slice(before).some((a) => a.type === 'click'),
+    );
+    const click = actions.slice(before).find((a) => a.type === 'click');
+    expect([click.element.selector, click.frame_src != null]).toEqual(['#innerButton', true]);
+    expect((await readRegistry(serviceWorker)).get(tabId)).toEqual([0, subframeId]);
+  });
+
+  // The end of typing reaches the same missing frame: the worker asks the
+  // frames the browser's frame table lists, beside the registry's, so typing
+  // left in the subframe is ended by a stop and by a press in another frame.
+  // The loss is made after the typing, so no report of the typing reaches the
+  // worker first and admits the frame on its own.
+  test('typing in a frame missing from a tab that keeps an entry is ended at a stop (docent#854)', async ({
+    testPage,
+    serviceWorker,
+    panelPage,
+  }) => {
+    await testPage.bringToFront();
+    await setTestContent(testPage, TYPING_FRAME_HTML);
+    const { tabId } = await registeredSubframe(serviceWorker);
+    await testPage.frameLocator('#f').locator('#inner').focus();
+    await testPage.keyboard.type('keep');
+    await wipeFrameRegistry(serviceWorker);
+    await plantFrame(serviceWorker, tabId, 0);
+
+    expect(
+      (
+        await sendSWMessage(panelPage, {
+          ...(await activeIds(serviceWorker)),
+          type: 'RECORDING_STOP',
+        })
+      ).ok,
+    ).toBe(true);
+
+    const typed = (await getPendingActions(serviceWorker)).filter((a) => a.type === 'type');
+    expect(typed.map((a) => a.value)).toEqual(['keep']);
+  });
+
+  test('typing in a frame missing from a tab that keeps an entry is ended ahead of a press in the main frame (docent#854)', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await setTestContent(testPage, TYPING_FRAME_HTML);
+    const { tabId, subframeId } = await registeredSubframe(serviceWorker);
+    await testPage.frameLocator('#f').locator('#inner').focus();
+    await testPage.keyboard.type('keep');
+    await wipeFrameRegistry(serviceWorker);
+    await plantFrame(serviceWorker, tabId, 0);
+    const before = (await getPendingActions(serviceWorker)).length;
+
+    await testPage.locator('#outer').click();
+
+    const actions = await waitForActions(serviceWorker, (all) =>
+      ['type', 'click'].every((t) => all.slice(before).some((a) => a.type === t)),
+    );
+    expect(actions.slice(before).map((a) => [a.type, a.value ?? null])).toEqual([
+      ['type', 'keep'],
+      ['click', null],
+    ]);
+    expect((await readRegistry(serviceWorker)).get(tabId)).toContain(subframeId);
   });
 
   test('the page-opened tab set outlives a real worker stop, so a scripted close after it is still not written', async ({

@@ -57,7 +57,7 @@ import {
   HELD_KEYS_ASK_BOUND,
 } from '../lib/capture-timing.js';
 import { STORAGE_QUOTA_KEY, classifyStoragePressure } from '../lib/storage-quota.js';
-import { isTrustedActionSender } from '../lib/frame-trust.js';
+import { isTrustedActionSender, isCurrentDocumentOf } from '../lib/frame-trust.js';
 import { createHeldKeysRelay } from '../lib/held-keys-relay.js';
 import { createPageOpenedTabs } from '../lib/page-opened-tabs.js';
 import { NOT_ACTIVE_RECORDING, namesActiveRecording } from '../lib/active-recording.js';
@@ -323,11 +323,22 @@ async function seedTabsMissingFromRegistry() {
  */
 async function endTypingInEveryFrame() {
   await seedTabsMissingFromRegistry();
-  const frames = [];
-  for (const [tabId, frameIds] of activeFrames) {
-    for (const frameId of frameIds) frames.push([tabId, frameId]);
-  }
+  const tabIds = [...activeFrames.keys()];
+  const perTab = await Promise.all(tabIds.map((tabId) => framesToAskOfTab(tabId)));
+  const frames = tabIds.flatMap((tabId, i) => [...perTab[i]].map((frameId) => [tabId, frameId]));
   await endTypingIn(frames);
+}
+
+/**
+ * The frames of a tab asked to end their typing: the registry's, and the ones
+ * the browser's frame table lists. A frame whose registration is gone while
+ * the tab keeps an entry (another frame of the tab registered again first)
+ * still holds its typing; asking it admits nothing, since its answer is
+ * tested as any report is, and a frame with no recorder answers nothing.
+ */
+async function framesToAskOfTab(tabId) {
+  const listed = await chrome.webNavigation.getAllFrames({ tabId }).catch(() => null);
+  return new Set([...(activeFrames.get(tabId) ?? []), ...(listed ?? []).map((f) => f.frameId)]);
 }
 
 /**
@@ -343,7 +354,7 @@ async function endTypingInOtherFrames(sender) {
     return;
   }
   const tabId = sender.tab.id;
-  const others = [...(activeFrames.get(tabId) ?? [])].filter((id) => id !== sender.frameId);
+  const others = [...(await framesToAskOfTab(tabId))].filter((id) => id !== sender.frameId);
   const until = performance.now() + END_TYPING_BOUND;
   const answers = await endTypingIn(others.map((frameId) => [tabId, frameId]));
   // The press's own actions name the keys held in those frames as their
@@ -595,9 +606,11 @@ chrome.webNavigation.onCompleted.addListener(async (details) => {
 });
 
 // A subframe navigating away unloads its recorder; drop it from the
-// active-frame registry so a stale frameId can't be reused. (A main
-// frame's registration follows on the next onCompleted, so main frames
-// are left alone here.)
+// active-frame registry. Until the navigation commits, the document leaving
+// is still the frame's current one and its next report registers the frame
+// again; what refuses a document the frame has left is the document test
+// (isCurrentDocumentOf). (A main frame's registration follows on the next
+// onCompleted, so main frames are left alone here.)
 chrome.webNavigation.onBeforeNavigate.addListener((details) => {
   // The release of a key held in a document that is leaving is not sure to
   // be reported: a main frame takes its tab's frames with it.
@@ -749,19 +762,29 @@ async function appendSwAction(action) {
 }
 
 /**
- * Bring back the two things a suspended worker comes back without, ahead of a
+ * Bring back what a suspended worker or a clear can leave missing, ahead of a
  * sender test (extension capture-principles ECP-3): the stored recording flag,
- * and the sender's tab in the registry. If a recording is live but the tab has
- * no entry, its registration is missing — a suspension lost the registry, or a
- * clear took a key the following seed does not re-cover — so the tab's frames
- * are rebuilt from webNavigation BEFORE the test, rather than false-rejecting
- * a legitimate frame.
+ * the sender's tab in the registry, and the sender's frame. If a recording is
+ * live but the tab has no entry, its registration is missing — a suspension
+ * lost the registry, or a clear took a key the following seed does not
+ * re-cover — so the tab's frames are rebuilt from webNavigation BEFORE the
+ * test, rather than false-rejecting a legitimate frame. If the tab keeps an
+ * entry without the sender's frame, the frame is registered when the browser's
+ * frame table names the sender's document as its current, active one.
  */
 async function restoreWhatSuspensionLost(sender) {
   await stateRestored.catch(() => undefined);
   const tabId = sender?.tab?.id;
   if (liveRecording && tabId != null && !activeFrames.has(tabId)) {
     await seedFramesForTab(tabId);
+  }
+  // A frame of a tab that keeps an entry can still be missing from it (another
+  // frame registered again first): admit it by its document (docent#854).
+  if (liveRecording && tabId != null && !activeFrames.get(tabId)?.has(sender.frameId)) {
+    const frame = await chrome.webNavigation
+      .getFrame({ tabId, frameId: sender.frameId })
+      .catch(() => null);
+    if (isCurrentDocumentOf(sender, frame)) registerFrame(tabId, sender.frameId);
   }
 }
 
@@ -1175,26 +1198,17 @@ let autoSyncNotify = null;
 // Tracks whether the trigger is currently started, so start/stop are idempotent.
 let autoSyncActive = false;
 
-// Local data events that should fire an Auto-Sync trigger: a step
-// commit, a recording close, and project/recording create or delete (sync
-// SP-21). RECORDING_STOP stands in for the recording close and is sent more
-// widely than the clause's leaving-the-recording-view moment — the departure
-// SP-21 records. Fired centrally from the message dispatcher on a successful
-// response, and on every RECORDING_STOP.
+// Local data events that fire an Auto-Sync trigger on a successful response: a
+// step commit and project/recording create or delete (sync SP-21). The sixth,
+// the recording close, is a panel's view leaving its recording, which the
+// panels' ports report (`watchPanelViews`).
 const AUTO_SYNC_DATA_EVENTS = new Set([
   'STEP_COMMIT',
-  'RECORDING_STOP',
   'PROJECT_CREATE',
   'PROJECT_DELETE',
   'RECORDING_CREATE',
   'RECORDING_DELETE',
 ]);
-
-// The data events that fire the trigger whatever they are answered: a
-// RECORDING_STOP requests a cycle wherever the panel sends it, refused or not.
-// A refused stop changed nothing, and capture is running then, so the
-// scheduler drops the trigger.
-const AUTO_SYNC_ON_EVERY_RESPONSE = new Set(['RECORDING_STOP']);
 
 function fireAutoSyncTrigger() {
   // No-op when Auto-Sync is off (notify is null); the scheduler also drops the
@@ -1277,7 +1291,7 @@ async function reconcileAutoSync() {
 // The recordings the open panels' views show, with the ones they lock (sync
 // protocol SP-7). Each panel reports its view on a port and the view goes
 // when the panel closes (extension runtime, the panel-worker surface).
-const panelViews = chromeAdapter.watchPanelViews();
+const panelViews = chromeAdapter.watchPanelViews({ onRecordingLeft: fireAutoSyncTrigger });
 
 // The reconcile step's hold on the panel messages (sync protocol SP-6). A
 // panel message is handled in turns of the worker's model that await storage;
@@ -1631,13 +1645,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       () => STATE_NOT_READ,
     )
     .then((response) => {
-      // Fire an Auto-Sync trigger on a local data event: a step commit, a
-      // recording close, or a project/recording create/delete, when the
-      // worker accepted it — and on every RECORDING_STOP, accepted or not.
-      // The scheduler coalesces bursts and drops triggers while capture is
+      // Fire an Auto-Sync trigger on a local data event the worker accepted:
+      // a step commit or a project/recording create/delete (the recording
+      // close comes from the panels' ports, watchPanelViews). The scheduler coalesces bursts and drops triggers while capture is
       // active; this is a no-op when Auto-Sync is off.
-      const requests = response?.ok || AUTO_SYNC_ON_EVERY_RESPONSE.has(message.type);
-      if (requests && AUTO_SYNC_DATA_EVENTS.has(message.type)) {
+      if (response?.ok && AUTO_SYNC_DATA_EVENTS.has(message.type)) {
         fireAutoSyncTrigger();
       }
       sendResponse(response);
