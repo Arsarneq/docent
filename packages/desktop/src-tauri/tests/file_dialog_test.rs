@@ -1,15 +1,11 @@
 //! Integration test for file dialog navigation capture.
 //!
-//! ci-skip: launches Notepad via the shell, which isn't reliably available on
-//! CI runners — this test is meant to run locally only. The CI Rust coverage
-//! discovery step skips any test file whose source contains the `ci-skip`
-//! marker, so there's no filename list to maintain in the workflow.
-//!
-//! NOT a CI coverage gap: the behaviours this relies on — `context_close`
-//! suppression on list-view refresh, select-after-click suppression, and no
-//! `focus` written (`focus_suppressed_after_click`) — are pinned
-//! deterministically on CI by the tests of `capture_integration.rs`. This local-only test is
-//! the real-file-dialog integration exercise of that already-covered logic.
+//! Runs on CI with the other real-input tests (it imports `enigo`, so the
+//! coverage discovery step puts it in the integration layer). It is the
+//! real-file-dialog exercise of logic the tests of `capture_integration.rs`
+//! already pin deterministically: `context_close` suppression on list-view
+//! refresh, select-after-click suppression, and no `focus` written
+//! (`focus_suppressed_after_click`).
 //!
 //! Verifies that opening a file dialog and *actually navigating the folder
 //! tree* (clicking the C: drive in the navigation pane, then opening the
@@ -18,8 +14,9 @@
 //!
 //! This retires desktop manual test #5 (File Dialog Navigation).
 //!
-//! Navigation is deterministic: target elements (the "(C:)" tree item and the
-//! "Program Files" list item) are located by name via UI Automation and clicked
+//! Navigation is deterministic: target elements (the tree item whose name
+//! contains "(C:)" and the "Program Files" list item) are located by name via
+//! UI Automation and clicked
 //! at their real bounding-rect centres — no hard-coded pixel guessing. This
 //! guarantees the genuine folder-load/list-refresh actually occurs, so the
 //! "no spurious context_close" assertion is meaningful rather than vacuous.
@@ -170,8 +167,8 @@ mod file_dialog_navigation {
              foreground window, so its file dialog cannot be driven and \
              synthetic input would leak into the active session. This is the \
              Windows foreground-lock denial that hits when the test process is \
-             not itself in front — run this ci-skip test with its window \
-             focused, or in isolation."
+             not itself in front — run this test with its window focused, or \
+             in isolation."
         );
         thread::sleep(Duration::from_millis(300));
 
@@ -261,6 +258,73 @@ mod file_dialog_navigation {
             }
         }
 
+        /// Find a descendant element whose Name property contains `needle`,
+        /// for labels that differ between machines around a fixed part (the
+        /// C: drive is "Local Disk (C:)" on one machine and carries another
+        /// label on others). Walks the descendants and compares names here, so no
+        /// substring flag is needed from the generated bindings. Returns the
+        /// centre of the first match with a non-empty bounding rectangle.
+        fn find_center_by_name_containing(
+            &self,
+            needle: &str,
+            timeout_ms: u64,
+        ) -> Option<(i32, i32)> {
+            let start = std::time::Instant::now();
+            loop {
+                let found = self
+                    .descendant_names_and_rects()
+                    .into_iter()
+                    .find(|(name, _)| name.contains(needle))
+                    .map(|(_, centre)| centre);
+                if found.is_some() {
+                    return found;
+                }
+                if start.elapsed() > Duration::from_millis(timeout_ms) {
+                    return None;
+                }
+                thread::sleep(Duration::from_millis(100));
+            }
+        }
+
+        /// The names of the dialog's descendants that have a clickable
+        /// (non-empty) bounding rectangle, each with its centre. Also what a
+        /// failed lookup prints, so a red run names what the dialog offered.
+        fn descendant_names_and_rects(&self) -> Vec<(String, (i32, i32))> {
+            let mut out = Vec::new();
+            unsafe {
+                let Ok(all) = self.uia.CreateTrueCondition() else {
+                    return out;
+                };
+                let Ok(elements) = self.root.FindAll(TreeScope_Descendants, &all) else {
+                    return out;
+                };
+                let count = elements.Length().unwrap_or(0);
+                for index in 0..count {
+                    let Ok(element) = elements.GetElement(index) else {
+                        continue;
+                    };
+                    let Ok(name) = element.CurrentName() else {
+                        continue;
+                    };
+                    let name = name.display().to_string();
+                    if name.is_empty() {
+                        continue;
+                    }
+                    let Ok(rect) = element.CurrentBoundingRectangle() else {
+                        continue;
+                    };
+                    if rect.right <= rect.left || rect.bottom <= rect.top {
+                        continue;
+                    }
+                    out.push((
+                        name,
+                        ((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2),
+                    ));
+                }
+            }
+            out
+        }
+
         fn try_find_center_by_name(&self, name: &str) -> Option<(i32, i32)> {
             unsafe {
                 let condition = self
@@ -344,16 +408,20 @@ mod file_dialog_navigation {
     /// open the "Program Files" folder in the file list. Returns `true` if both
     /// targets were found and acted on. A `false` return means the environment
     /// didn't present the expected tree (e.g. unusual drive labelling) — the
-    /// caller FAILS loudly on it: this test is local-only, and a red result
+    /// caller FAILS loudly on it: a red result
     /// saying "environment mismatch, nothing verified" is honest where a green
     /// skip would silently claim coverage that didn't happen.
     fn navigate_c_then_program_files(uia: &DialogUia, enigo: &mut Enigo) -> bool {
         // 1. Click the local C: drive tree item. Drive labels vary
-        //    ("Local Disk (C:)", "OS (C:)", …) so match the universal "(C:)".
-        let Some((cx, cy)) = uia.find_center_by_name("(C:)", 3000).or_else(|| {
-            // Some shells expose the full label; try a couple of common ones.
-            uia.find_center_by_name("Local Disk (C:)", 500)
-        }) else {
+        //    ("Local Disk (C:)", "OS (C:)", …), so match any
+        //    name that contains the fixed part "(C:)".
+        let Some((cx, cy)) = uia.find_center_by_name_containing("(C:)", 3000) else {
+            let names: Vec<String> = uia
+                .descendant_names_and_rects()
+                .into_iter()
+                .map(|(name, _)| name)
+                .collect();
+            eprintln!("no element whose name contains \"(C:)\"; the dialog offered: {names:?}");
             return false;
         };
         click_at(enigo, cx, cy);
@@ -395,11 +463,11 @@ mod file_dialog_navigation {
         capture.stop().unwrap();
 
         // A quiet green-on-skip made this test untrustworthy: it could pass
-        // without exercising anything. Local-only test → fail loudly instead.
+        // without exercising anything, so fail loudly instead.
         assert!(
             navigated,
-            "ENVIRONMENT MISMATCH (not a capture bug): could not locate the \
-             \"(C:)\" tree item and/or \"Program Files\" in the file dialog, so \
+            "ENVIRONMENT MISMATCH (not a capture bug): could not locate a \
+             tree item whose name contains \"(C:)\" and/or \"Program Files\" in the file dialog, so \
              NOTHING was verified. Check drive labelling / navigation-pane \
              visibility and re-run."
         );

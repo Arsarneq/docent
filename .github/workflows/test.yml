@@ -1051,8 +1051,8 @@ jobs:
       # lists in this workflow:
       #
       #   ci-skip     — a test file containing the `ci-skip` marker in its source
-      #                 is excluded from CI entirely (e.g. file_dialog_test, which
-      #                 launches Notepad — not reliable on CI runners).
+      #                 is excluded from CI entirely (for a test that needs
+      #                 something the runners do not provide).
       #   integration — synthesises real OS input, identified by importing the
       #                 `enigo` crate (drives real windows).
       #   unit        — every other test file at the top of tests/ (deterministic
