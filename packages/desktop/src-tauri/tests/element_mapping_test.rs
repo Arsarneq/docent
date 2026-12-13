@@ -162,20 +162,20 @@ proptest! {
                 let text = el.text.as_ref().unwrap();
                 let char_count = text.chars().count();
                 prop_assert!(
-                    char_count <= 101,
-                    "text length ({} chars) must be ≤ 101 (100 + ellipsis)",
+                    char_count <= 100,
+                    "text length ({} chars) must be at most 100",
                     char_count
                 );
-                // If the source text is longer than 100 chars, it must end with '…'
+                // A source longer than 100 chars is cut, nothing is added, and
+                // the cut is marked with the length the source had.
                 let source = if !value.is_empty() { value } else { &props.name };
                 if source.chars().count() > 100 {
-                    prop_assert!(
-                        text.ends_with('…'),
-                        "truncated text must end with '…'"
-                    );
+                    prop_assert_eq!(char_count, 100, "a cut text is exactly 100 chars");
+                    prop_assert!(el.text_truncated, "a cut text is marked");
                     prop_assert_eq!(
-                        char_count, 101,
-                        "truncated text must be exactly 101 chars (100 + ellipsis)"
+                        el.text_original_length,
+                        Some(source.chars().count()),
+                        "the mark carries the length before the cut"
                     );
                 } else {
                     prop_assert_eq!(

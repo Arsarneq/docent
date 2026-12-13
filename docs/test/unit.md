@@ -80,7 +80,7 @@ machinery under `scripts/`.
 | `check-clause-governance.test.js` | The clause-governance check: a file a clause cites owes the clause's document under the area map, with recorded exceptions keyed by the citation. |
 | `check-clause-form.test.js` | The clause-form check: one home per rule and grown clause units, over an injected registry, documents and baseline. |
 | `check-clause-preamble.test.js` | The clause-preamble admission test: the canonical paragraph, its computed per-document variables, and the lowercase-keyword allowlist. |
-| `check-clause-registry.test.js` | The clause-registry parity check: clause markers and `docs/clause-registry.json` rows agree, and each row's grammar, citations and test cases resolve. |
+| `check-clause-registry.test.js` | The clause-registry parity check: clause markers and `docs/clause-registry.json` rows agree, and each row's grammar, citations and test cases resolve, and a row whose check-ref claims a pin names its cases. |
 | `check-cli-smoke.test.js` | End-to-end smoke tests that a check-script wrapper runs green over the committed tree, and the harness locks over the `child-env.js` helpers and the git-environment preload. |
 | `check-clippy-invocation.test.js` | The clippy-invocation admission test: the workflow's Clippy run line, the CI guide's gates row and the spans the guides state agree (CI-1). |
 | `check-command-surface.test.js` | The desktop command-surface admission test: commands, the event channel and the capability grants held to the application-shell clause (DSH-1). |
@@ -187,7 +187,7 @@ machinery under `scripts/`.
 | `sync-baseline.test.js` | The baseline read and advance helpers, including the recoverable deep copy each advance records. |
 | `sync-capture-toggle.test.js` | Capture beginning while a cycle is in progress: the work in flight completes and no new work starts. |
 | `sync-client.test.js` | The shared sync client: its push, pull, and cycle functions against a stubbed `fetch`, and the payload builders and pull projection called directly — held to the composed schemas and to each other. |
-| `sync-conflict-ui.test.js` | The shared resolution-workflow renderer: each item's controls, the wrong-interface redirect, the indicators that open it, the notices a sync that ends gives for what it removed or settled, the message for each halt reason, with one naming no cause for a reason it does not name, and a review of a project's own unit shown by its name and that its recordings are not changed for a project held here, and by its name and recording count otherwise. |
+| `sync-conflict-ui.test.js` | The shared resolution-workflow renderer: each item's controls, the conflict view's description of what keeping each side does, the wrong-interface redirect, the indicators that open it, the notices a sync that ends gives for what it removed or settled, the message for each halt reason, with one naming no cause for a reason it does not name, and a review of a project's own unit shown by its name and that its recordings are not changed for a project held here, and by its name and recording count otherwise. |
 | `sync-interruption.test.js` | Interruption and concurrency edges: partial failures reported accurately, and no duplicated projects. |
 | `sync-large-payload.test.js` | Large projects round-trip through push and pull without truncation, corruption, or shape loss. |
 | `sync-scheduler.property.test.js` | The cooldown-debounced scheduler's invariants over arbitrary interleavings of triggers, settles, and restarts. |

@@ -1290,6 +1290,68 @@ fn worker_shutdown_flushes_pending_type_event() {
     }
 }
 
+/// Regression: #238 — a value over the cap is written cut, marked, with its
+/// length.
+/// https://github.com/Arsarneq/docent/issues/238
+#[test]
+fn regression_238_a_typed_value_over_the_cap_is_written_cut_and_marked() {
+    let values = vec!["h".to_string(), "x".repeat(150)];
+    let backend = MockBackend::with_focused_values(values);
+    let harness = WorkerTestHarness::new(backend);
+
+    // Send the value-change events of one field's typing.
+    for i in 0..2 {
+        let raw = RawEvent {
+            event_type: RawEventType::ValueChange,
+            sequence_id: (i + 1) as u64,
+            timestamp: 10000 + (i as u64 * 10),
+            screen_x: 0,
+            screen_y: 0,
+            window_handle: 100,
+            process_id: 1,
+            key_code: 0,
+            modifiers: (false, false, false, false),
+            ctrl_alt_read: None,
+            scroll_delta: 0.0,
+            callback_params: [0; 4],
+            key_value: 0,
+            keyboard_layout: 0,
+            keyboard_thread: 0,
+            caps_lock: false,
+            pre_captured_element: None,
+            focus_epoch: 0,
+            held: Vec::new(),
+            window_title: None,
+            window_at_input: None,
+        };
+        harness.send_event(raw);
+    }
+
+    // Small delay to ensure the events are processed.
+    thread::sleep(Duration::from_millis(100));
+
+    // The typing has not ended: the stop writes its type.
+    let events = harness.shutdown();
+
+    // There should be exactly one Type event with the final value.
+    let type_events: Vec<&ActionEvent> = events
+        .iter()
+        .filter(|e| matches!(e.payload, ActionPayload::Type { .. }))
+        .collect();
+
+    assert_eq!(
+        type_events.len(),
+        1,
+        "shutdown should flush exactly 1 pending type event, got {}",
+        type_events.len()
+    );
+
+    let json = serde_json::to_value(&type_events[0].payload).unwrap();
+    assert_eq!(json["value"], "x".repeat(100));
+    assert_eq!(json["truncated"], true);
+    assert_eq!(json["original_length"], 150);
+}
+
 /// Regression: #298 — a commit flush drains buffered actions mid-capture, and
 /// the worker keeps running afterwards (contrast Shutdown, which drains + exits).
 /// https://github.com/Arsarneq/docent/issues/298
@@ -1669,6 +1731,8 @@ fn locator_rich_element() -> ElementDescription {
         role: Some("edit".to_string()),
         element_type: None,
         text: Some("100".to_string()),
+        text_truncated: false,
+        text_original_length: None,
         selector: "Window:App > Edit:Amount".to_string(),
         position_in_set: Some(2),
         size_of_set: Some(5),
@@ -5077,7 +5141,7 @@ fn typed_actions_of(events: &[ActionEvent]) -> Vec<String> {
             ActionPayload::Key { key, element, .. } => {
                 Some(format!("key {key} on {}", element.selector))
             }
-            ActionPayload::Type { value, element } => {
+            ActionPayload::Type { value, element, .. } => {
                 Some(format!("type {value} on {}", element.selector))
             }
             _ => None,
@@ -10515,7 +10579,9 @@ fn a_carried_value_on_its_control_keeps_the_entered_value_out_of_the_element_tex
     let types: Vec<(String, Option<String>)> = events
         .iter()
         .filter_map(|e| match &e.payload {
-            ActionPayload::Type { value, element } => Some((value.clone(), element.text.clone())),
+            ActionPayload::Type { value, element, .. } => {
+                Some((value.clone(), element.text.clone()))
+            }
             _ => None,
         })
         .collect();
@@ -11380,7 +11446,7 @@ fn a_carried_value_by_focus_states_when_its_key_described_the_field() {
     let typed: Vec<(String, Option<u64>)> = events
         .iter()
         .filter_map(|e| match &e.payload {
-            ActionPayload::Type { value, element } => {
+            ActionPayload::Type { value, element, .. } => {
                 Some((value.clone(), element.described_after_ms))
             }
             _ => None,
@@ -13614,4 +13680,107 @@ fn a_scroll_that_settles_is_numbered_as_its_last_wheel_event() {
         .find(|e| matches!(e.payload, ActionPayload::Scroll { .. }))
         .expect("the scroll settles and is written");
     assert_eq!(scroll.sequence_id, Some(3));
+}
+
+// ---------------------------------------------------------------------------
+// A click described after its window left the point (docent#682)
+// ---------------------------------------------------------------------------
+
+/// The window that held a click's point at the input has gone by the time
+/// the worker describes the point: another window's element shows there now.
+struct WindowGoneBackend(MockBackend);
+
+/// The window under the point when the worker asks: not the clicked one.
+const WINDOW_NOW_AT_POINT: i64 = 77001;
+
+impl AccessibilityBackend for WindowGoneBackend {
+    fn init(&mut self) -> Result<(), CaptureError> {
+        Ok(())
+    }
+    fn cleanup(&mut self) {}
+    fn element_at_point(&self, _x: i32, _y: i32) -> Option<ElementDescription> {
+        Some(ElementDescription {
+            tag: "Edit".to_string(),
+            name: Some("Size".to_string()),
+            text: Some("1 KB".to_string()),
+            selector: "Window:Files > ListItem:notes.txt > Edit:Size".to_string(),
+            ..Default::default()
+        })
+    }
+    fn root_window_at_point(&self, _x: i32, _y: i32) -> i64 {
+        WINDOW_NOW_AT_POINT
+    }
+    fn focused_element(&self) -> Option<ElementDescription> {
+        self.0.focused_element()
+    }
+    fn window_title(&self, _window_handle: i64) -> String {
+        String::new()
+    }
+    fn process_name(&self, _window_handle: i64) -> String {
+        "pid:0".to_string()
+    }
+    fn read_file_dialog_path(&self, _window_handle: i64) -> Option<(String, String)> {
+        None
+    }
+    fn root_window_handle(&self, window_handle: i64) -> i64 {
+        window_handle
+    }
+    fn window_rect(&self, _window_handle: i64) -> Option<docent_desktop_lib::capture::WindowRect> {
+        None
+    }
+    fn selected_item_name(&self, _window_handle: i64) -> Option<(ElementDescription, String)> {
+        None
+    }
+}
+
+// Regression: #682 — a click whose window closed before the worker described
+// it was written on the element of the window that showed at its point then,
+// under the clicked window's context
+// https://github.com/Arsarneq/docent/issues/682
+#[test]
+fn regression_682_a_click_whose_window_left_the_point_names_no_other_windows_element() {
+    use docent_desktop_lib::capture::worker_pool::WindowAtInput;
+    let harness = WorkerTestHarness::new(WindowGoneBackend(MockBackend::new()));
+    let mut click = make_raw_event(RawEventType::Click, 66168);
+    click.sequence_id = 1;
+    click.window_title = Some("Game".to_string());
+    let rect = docent_desktop_lib::capture::WindowRect {
+        x: 0,
+        y: 0,
+        width: 1920,
+        height: 1080,
+    };
+    click.window_at_input = Some(WindowAtInput {
+        root: 66168,
+        rect: Some(rect.clone()),
+    });
+    harness.send_event(click);
+
+    thread::sleep(Duration::from_millis(200));
+    let events = harness.shutdown();
+
+    let written = events
+        .iter()
+        .find(|e| matches!(e.payload, ActionPayload::Click { .. }))
+        .expect("the click is written");
+    let ActionPayload::Click { element, .. } = &written.payload else {
+        unreachable!()
+    };
+    assert_eq!(written.context_id, Some(66168), "in the window clicked");
+    assert_eq!(
+        written.window_rect,
+        Some(rect),
+        "with its rectangle at the click"
+    );
+    assert_eq!(
+        written.capture_mode,
+        CaptureMode::Coordinate,
+        "nothing of the window clicked could be described: a coordinate click"
+    );
+    assert_eq!(element.selector, "coord:100,200", "at the click's point");
+    assert_eq!(
+        element.name.as_deref(),
+        Some("Game"),
+        "named by the clicked window's title, read at the click"
+    );
 }

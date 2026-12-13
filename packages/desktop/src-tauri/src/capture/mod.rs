@@ -317,6 +317,14 @@ pub struct ElementDescription {
     #[serde(rename = "type")]
     pub element_type: Option<String>,
     pub text: Option<String>,
+    /// True when `text` is a cut of the text observed; written beside
+    /// `text_original_length` (docent#238).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub text_truncated: bool,
+    /// The length (in characters) the text had before the cut; `Some` exactly
+    /// when `text_truncated`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_original_length: Option<usize>,
     pub selector: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub position_in_set: Option<i32>,
@@ -524,6 +532,13 @@ pub enum ActionPayload {
     Type {
         element: ElementDescription,
         value: String,
+        /// True when `value` is a cut of the entered value (docent#238).
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        truncated: bool,
+        /// The length (in characters) the entered value had before the cut;
+        /// `Some` exactly when `truncated`. Never set on a masked value.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        original_length: Option<usize>,
     },
     /// Selection change in a list, combo box, or tree view.
     Select {
