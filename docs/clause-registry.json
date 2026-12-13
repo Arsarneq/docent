@@ -1676,7 +1676,7 @@
       "doc": "docs/api/sync-protocol.md",
       "clause": "SP-16",
       "tag": "check-exists",
-      "check-ref": "Retain-every-record and tombstones-stay-tombstoned are pinned by packages/shared/tests/unit/resolution-append-only-tombstone.property.test.js; the no-default rejection of an absent choice by packages/shared/tests/unit/resolution-clear-vs-retain.property.test.js (with the explicit DELETE_RESOLUTION path driven by packages/shared/tests/unit/resolve-conflict-fixtures.test.js); post-resolution recoverability by packages/shared/tests/unit/resolution-recoverability.property.test.js (npm run test:shared). Named gap: those suites drive resolveConflict with hand-built resolved states — no check holds the shipped construction paths themselves to chosen-side-active-view-wins; a builder-level case covering both platforms' construction is the intended closure.",
+      "check-ref": "Retain-every-record and tombstones-stay-tombstoned are pinned by packages/shared/tests/unit/resolution-append-only-tombstone.property.test.js; the no-default rejection of an absent choice by packages/shared/tests/unit/resolution-clear-vs-retain.property.test.js (with the explicit DELETE_RESOLUTION path driven by packages/shared/tests/unit/resolve-conflict-fixtures.test.js); both sides' step records after a resolution by packages/shared/tests/unit/resolution-recoverability.property.test.js; a kept recording's name and metadata, the kept side's alone, by the buildKeepResolution case of packages/shared/tests/unit/resolve-conflict-fixtures.test.js (npm run test:shared). Named gap: those suites drive resolveConflict with hand-built resolved states — no check pins the shipped construction paths themselves to chosen-side-active-view-wins; no check pins a kept project's own name and metadata; a builder-level pin covering both platforms' construction is the intended closure.",
       "test-cases": [
         "resolving to an append-only superset keeps every record, yields ≤1 active step per logical_id, and keeps tombstones tombstoned",
         "keeps a step tombstoned in the chosen state out of the Active View (regression example)",
@@ -1684,7 +1684,8 @@
         "abandoning a Conflict with no choice retains it and changes nothing (no-resolution → retained)",
         "a successful keep/merge resolution retains every step record of BOTH the local and incoming versions, and preserves the retained snapshot",
         "resolving a recording-level conflict with a union superset keeps both histories recoverable (regression example)",
-        "resolving a project-level conflict retains step records from both sides across recordings (regression example)"
+        "resolving a project-level conflict retains step records from both sides across recordings (regression example)",
+        "regression_noissue_keeps_both_sides_steps_and_only_the_kept_sides_name_and_metadata"
       ]
     },
     {

@@ -170,8 +170,8 @@ machinery under `scripts/`.
 | `resolution-append-only-tombstone.property.test.js` | Resolution preserves the append-only history and never resurrects a tombstoned step. |
 | `resolution-clear-vs-retain.property.test.js` | A completed resolution clears its record; one that fails or is abandoned retains it and changes nothing. |
 | `resolution-propagates-next-cycle.property.test.js` | A resolution issues no push, and the resolved state propagates on the next cycle per the resolved-against baseline. |
-| `resolution-recoverability.property.test.js` | Both versions stay recoverable through a successful resolution, and the retained snapshot is never cleared. |
-| `resolve-conflict-fixtures.test.js` | Hand-built fixtures for step histories that are easy to get wrong: interleaved re-records, tombstones, and delete-versus-change. |
+| `resolution-recoverability.property.test.js` | Both sides' step records stay in the history through a successful resolution, and the retained snapshot is never cleared. |
+| `resolve-conflict-fixtures.test.js` | Hand-built fixtures for step histories that are easy to get wrong: interleaved re-records, tombstones, and delete-versus-change; and the name and metadata a kept version keeps. |
 | `resolve-explicit-logical-id.property.test.js` | A per-step divergence requires explicit input, and histories are never combined unless the user supplies the combination. |
 | `revision-r1-scenarios.test.js` | Hand-built multi-cycle storylines pinning the round-trips the pull-first order enables. |
 | `safeguard-composition.property.test.js` | Stamp compatibility, schema validation, and per-project error isolation compose without any of them becoming a Conflict. |

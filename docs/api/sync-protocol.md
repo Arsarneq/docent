@@ -789,9 +789,10 @@ changes. The chosen outcome is one of two:
   winning**: per logical step, a fresh version record makes the chosen side's
   latest version — or its tombstone — the active one, so at most one version
   per step is active and a step deleted in the chosen version stays deleted.
-  Nothing is dropped; both versions remain recoverable from the resolved
-  history itself. "Keep the changed version" of a delete-vs-change conflict is
-  this same path with the surviving version as the chosen state.
+  The chosen side's name and metadata become the active ones; the other
+  side's are not kept in the adopted state. "Keep the changed version" of a
+  delete-vs-change conflict is this same path with the surviving version as
+  the chosen state.
 - **Accept the deletion.** The delete side of a delete-vs-change conflict is
   adopted only through an explicit delete choice: the unit is removed locally.
   Where this side deleted it, a recording's deletion propagates on a later
