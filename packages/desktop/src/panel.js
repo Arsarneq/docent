@@ -63,17 +63,12 @@ import {
   renderIndicatorBadge,
   renderProjectRowBadge,
   renderWorkflow,
+  buildResolvedState,
   syncRemovedNotice,
   syncSettledNotice,
   syncHaltMessage,
 } from '../shared/sync-conflict-ui.js';
-import {
-  acceptReview,
-  declineReview,
-  resolveConflict,
-  buildKeepResolution,
-  DELETE_RESOLUTION,
-} from '../shared/conflict-resolution.js';
+import { acceptReview, declineReview, resolveConflict } from '../shared/conflict-resolution.js';
 import { buildExport } from '../shared/lib/export-project.js';
 import { buildImportedProject, parseImportText } from '../shared/lib/import-project.js';
 import adapter, { commitWithCompleteness, stopWithCompleteness } from './adapter-tauri.js';
@@ -2361,12 +2356,8 @@ async function handleDeclineReview(unitRef) {
 }
 
 /**
- * Resolve a Conflict by adopting one side. The shared `resolveConflict` requires
- * an explicit append-only resolved state: keeping a side means
- * adopting that side's full version while RETAINING every step record from both
- * histories, so the chosen recording/project copy is augmented with any step
- * records unique to the other side. A delete-vs-change Conflict where the chosen
- * side is absent is resolved via the DELETE_RESOLUTION sentinel.
+ * Resolve a Conflict by the user's keep-local / keep-incoming choice, through
+ * the shared builder the extension uses too (sync-protocol SP-16).
  *
  * @param {string} unitRef
  * @param {('local'|'incoming')} side - which version the user chose to keep
@@ -2380,13 +2371,9 @@ async function handleResolveConflict(unitRef, side) {
     return;
   }
 
-  const chosen = side === 'local' ? item.local : item.incoming;
-  const other = side === 'local' ? item.incoming : item.local;
-  // A delete-vs-change Conflict: the chosen side is absent → accept the deletion.
-  // Otherwise build the explicit append-only resolved state that adopts
-  // the chosen side's Active View while retaining both histories,
-  // using the shared builder so the extension and desktop resolve identically.
-  const resolvedState = chosen == null ? DELETE_RESOLUTION : buildKeepResolution(chosen, other);
+  // The shared builder both panels use: the chosen side's active steps win, and
+  // a chosen side that is absent is accepting the deletion.
+  const resolvedState = buildResolvedState(item, side);
 
   const result = resolveConflict(state, sessionState.projects, unitRef, resolvedState);
   if (!result.ok) {

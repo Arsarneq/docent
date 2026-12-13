@@ -758,8 +758,9 @@ export function syncSettledNotice(unitRef, projects) {
  *     superset (the absent side contributes no records) → returns it verbatim.
  *   - For a genuinely diverged Unit (both sides present), returns an append-only
  *     superset whose Active View equals the chosen side's, at the Unit's
- *     granularity (a recording copy, or a project copy with each recording
- *     resolved the same way over the union of recording ids).
+ *     granularity (a recording copy, or a project copy with the chosen side's
+ *     name and metadata, each recording the chosen side holds resolved the same
+ *     way, and each recording only the other side holds kept as it is there).
  *
  * @param {import('./sync-types.js').ConflictItem} item - the Conflict being resolved
  * @param {'local'|'incoming'} side - the version the user chose to keep
@@ -801,11 +802,10 @@ export function buildResolvedState(item, side, options = {}) {
     const localRec = byId(localRecs, id);
     const incomingRec = byId(incomingRecs, id);
     const chosenRec = byId(chosenRecs, id);
-    const steps = buildResolvedSteps(localRec, incomingRec, chosenRec, newUuid);
-    // Adopt the chosen side's recording identity when it has this recording,
-    // else fall back to whichever side carries it (its records are retained).
-    const shellSource = chosenRec ?? incomingRec ?? localRec;
-    return recordingShell(shellSource, steps);
+    // A recording only the other side holds is a unit of its own: it stays as
+    // that side holds it (sync-protocol SP-16).
+    if (chosenRec == null) return localRec ?? incomingRec;
+    return recordingShell(chosenRec, buildResolvedSteps(localRec, incomingRec, chosenRec, newUuid));
   });
 
   return {

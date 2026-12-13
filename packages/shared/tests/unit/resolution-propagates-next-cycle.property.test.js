@@ -75,12 +75,8 @@ import assert from 'node:assert/strict';
 import fc from 'fast-check';
 
 import { sync } from '../../sync-client.js';
-import {
-  acceptReview,
-  declineReview,
-  resolveConflict,
-  buildKeepResolution,
-} from '../../conflict-resolution.js';
+import { acceptReview, declineReview, resolveConflict } from '../../conflict-resolution.js';
+import { buildResolvedState } from '../../sync-conflict-ui.js';
 import {
   createEmptySyncState,
   setSettings,
@@ -409,7 +405,7 @@ describe('Resolution pushes nothing; the resolved state propagates next cycle pe
           // every record from BOTH sides; its name marker ('local') makes its
           // digest differ from the server's version, so it reads as a one-sided
           // local change next cycle.
-          const resolvedState = buildKeepResolution(item.local, item.incoming, { newId: nextUuid });
+          const resolvedState = buildResolvedState(item, 'local', { newUuid: nextUuid });
           resolution = resolveConflict(state, projectsAfterCycle1, ref, resolvedState, {
             now: FIXED_NOW,
           });
@@ -555,7 +551,7 @@ describe('Resolution pushes nothing; the resolved state propagates next cycle pe
           return makeResponse(200, null);
         };
         const item = state.conflicts[ref];
-        const resolvedState = buildKeepResolution(item.local, item.incoming, { newId: nextUuid });
+        const resolvedState = buildResolvedState(item, 'local', { newUuid: nextUuid });
         const resolution = resolveConflict(state, cycle1.projects, ref, resolvedState, {
           now: FIXED_NOW,
         });
@@ -669,8 +665,8 @@ describe('Resolution pushes nothing; the resolved state propagates next cycle pe
     };
     const item = state.conflicts[ref];
     // The resolved-against incoming side is a deletion (item.incoming == null), so
-    // buildKeepResolution returns the survivor unchanged.
-    const resolvedState = buildKeepResolution(item.local, item.incoming, { newId: () => 'unused' });
+    // buildResolvedState returns the survivor unchanged.
+    const resolvedState = buildResolvedState(item, 'local', { newUuid: () => 'unused' });
     const resolution = resolveConflict(state, cycle1.projects, ref, resolvedState, {
       now: FIXED_NOW,
     });

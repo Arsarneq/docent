@@ -790,7 +790,10 @@ changes. The chosen outcome is one of two:
   latest version — or its tombstone — the active one, so at most one version
   per step is active and a step deleted in the chosen version stays deleted.
   The chosen side's name and metadata become the active ones; the other
-  side's are not kept in the adopted state. "Keep the changed version" of a
+  side's are not kept in the adopted state. Keeping a version of a project
+  leaves a recording that only the other side holds as that side holds it,
+  with every step active that is active there: that recording is a unit of
+  its own (SP-9). "Keep the changed version" of a
   delete-vs-change conflict is this same path with the surviving version as
   the chosen state.
 - **Accept the deletion.** The delete side of a delete-vs-change conflict is
