@@ -1018,23 +1018,67 @@ export function isShortcut(modifiers, altEntersCharacters) {
 }
 
 /**
+ * Nothing known of the keys held beyond what an event reports: the browser's
+ * report is written as it is.
+ */
+const KEYS_NOT_KNOWN = { windows: false, down: new Set(), leftCtrlLetGoWithinAltGr: false };
+
+/**
  * The modifiers held at a trusted key, mouse or drag event (#239), each as the
- * event reports it; `alt_graph` is the browser's AltGraph state (#825).
- * Whether a key is a shortcut is read from Ctrl, Alt and Meta alone
- * (`isShortcut`).
+ * event reports it; `alt_graph` is the browser's AltGraph state (#825). Save
+ * on Windows with AltGr held (#862): Windows holds a left Ctrl for AltGr
+ * itself, and the browser reports a Ctrl and an Alt held with it as the
+ * system holds them (at a key press neither, at a pointer action that left
+ * Ctrl). There a right Ctrl and a left Alt are written held where this
+ * document saw them go down (`keys.down`, by `code`), and a left Ctrl is not:
+ * the person's and Windows' own give the page the same key-down. Once a left
+ * Ctrl went up within AltGr, Windows gives programs the right Alt as an Alt,
+ * and so it is written. Whether a key is a shortcut is read from what the
+ * event reports (`isShortcut`).
  *
  * @param {{ctrlKey: boolean, shiftKey: boolean, altKey: boolean, metaKey: boolean,
  *   getModifierState(key: string): boolean}} e — the event
+ * @param {{windows: boolean, down: {has(code: string): boolean},
+ *   leftCtrlLetGoWithinAltGr: boolean}} [keys] — what this document knows of
+ *   the keys held: whether it runs on Windows, the keys it saw go down and not
+ *   up, and `leftCtrlLetGoWithinAltGr`
  * @returns {{ctrl: boolean, shift: boolean, alt: boolean, meta: boolean, alt_graph: boolean}}
  */
-export function modifiersOf(e) {
-  return {
+export function modifiersOf(e, keys = KEYS_NOT_KNOWN) {
+  const reported = {
     ctrl: e.ctrlKey,
     shift: e.shiftKey,
     alt: e.altKey,
     meta: e.metaKey,
     alt_graph: e.getModifierState('AltGraph'),
   };
+  if (!keys.windows || !reported.alt_graph) return reported;
+  const asAlt = keys.leftCtrlLetGoWithinAltGr;
+  return {
+    ...reported,
+    ctrl: keys.down.has('ControlRight'),
+    alt: asAlt || keys.down.has('AltLeft'),
+    alt_graph: !asAlt,
+  };
+}
+
+/**
+ * Whether a left Ctrl went up within AltGr, after key event `e`, where `was`
+ * is the answer before it and `down` the keys this document saw go down, by
+ * `code`. A left Ctrl's key-up with the right Alt seen down notes it; the
+ * right Alt let go or pressed anew ends it (#862).
+ *
+ * @param {boolean} was
+ * @param {{type: string, code: string, repeat: boolean}} e — a keydown or keyup
+ * @param {{has(code: string): boolean}} down
+ * @returns {boolean}
+ */
+export function leftCtrlLetGoWithinAltGr(was, e, down) {
+  if (e.code === 'AltRight' && (e.type === 'keyup' || !e.repeat)) return false;
+  if (e.type === 'keyup' && e.code === 'ControlLeft') {
+    return was || down.has('AltRight');
+  }
+  return was;
 }
 
 /**
