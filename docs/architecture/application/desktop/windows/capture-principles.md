@@ -335,10 +335,11 @@ Nothing else ends the typing. Six things that might seem to:
 
 DCP-17 states what the file holds for a buffered dead key and for a key held behind one.
 
-Two examples of a value change that comes after the action that ended the typing:
+Three examples of a value change that comes after the action that ended the typing:
 
 - a program is slow to take the last key;
 - the click itself caused a value change within a second of the last key (a button that clears the field, a suggestion that fills it). The extension does not write this one, a value the page set being no entry; a departure from the extension (core CP-19; [docent#710](https://github.com/Arsarneq/docent/issues/710)).
+- a key that enters no text, behind which the program set the field's value (Tab or Enter accepting a suggestion the program offered, a function key whose command fills the field). The value is the field's next `type` behind the key (the table above), holding the program's text, where by core CP-21 the file holds the key alone, as the extension does for a value the page set: a departure (core CP-19; [docent#1055](https://github.com/Arsarneq/docent/issues/1055)). Taken as no `type`, such a value would lose a key that only it holds (DCP-18's first open case).
 
 **A wheel or a drop over an inactive window.** The switch DCP-20 writes ahead of it ends nothing, the window not having come to the front. A person who types "ab", turns the wheel over a second recorded window and types "c" in the same field leaves the `context_switch`, the `scroll` and the one `type` "abc", as the extension does. A DCP-20 switch into the window in front does end the typing. A recorded window that comes to the front with no input that correlates writes no `context_switch` and ends nothing.
 
@@ -449,10 +450,10 @@ Not measured, for either table: an Electron program itself, a WebView2 host, a t
 
 **Open cases.** Exactly two cases stay open. Each is a held fact left unwritten, and nothing in the recording says it is not known: a departure (core CP-18, CP-19, CP-20), which the same issue tracks.
 
-| The case                                                                                                                                                                                                                          | What the file lacks                                                                                                                     |
-| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| A value taken lacks what the last key before its value change did. The program raised that change for an earlier key and had not applied the last key when it answered the read or raised the event                               | That key is in neither the `type` nor a `key`. Nothing the worker holds tells such a value from one that holds the key                  |
-| A value change whose text no buffered key carries (an accepted suggestion, a composed character), whose event carried no value the desktop received before a later key was dispatched, is read only after that key was dispatched | The value is not taken, and its text is in no action. The value read then could hold what later keys did, which the person did not have |
+| The case                                                                                                                                                                                                                          | What the file lacks                                                                                                                                                                                                  |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A value taken lacks what the last key before its value change did. The program raised that change for an earlier key and had not applied the last key when it answered the read or raised the event                               | That key is in neither the `type` nor a `key`, and only a value taken behind the key that ended the typing can hold it (DCP-9, docent#1055). Nothing the worker holds tells such a value from one that holds the key |
+| A value change whose text no buffered key carries (an accepted suggestion, a composed character), whose event carried no value the desktop received before a later key was dispatched, is read only after that key was dispatched | The value is not taken, and its text is in no action. The value read then could hold what later keys did, which the person did not have                                                                              |
 
 ---
 
