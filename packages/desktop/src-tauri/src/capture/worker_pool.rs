@@ -5811,10 +5811,7 @@ fn flush_pending_type(
             window_rect: pt.window_rect,
             preferred_languages: preferred_languages(),
             sequence_id: Some(pt.sequence_id),
-            payload: ActionPayload::Type {
-                element: pt.element,
-                value: pt.value,
-            },
+            payload: ActionPayload::typed(pt.element, &pt.value),
         });
     }
 }

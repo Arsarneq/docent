@@ -902,6 +902,10 @@ export function declaredLanguage(el) {
  */
 export function describeElement(el) {
   const isPassword = el.type === 'password';
+  // Never the text a person entered: an input's shows none, and a textarea's,
+  // an editable region's or an element's holding one is left out.
+  const observedText =
+    isPassword || holdsEnteredText(el) ? null : (el.innerText ?? el.value ?? '').trim();
   const selector = selectorFor(el);
   const locators = buildLocators(el, selector);
   return {
@@ -916,13 +920,16 @@ export function describeElement(el) {
     language: declaredLanguage(el),
     // Never the text a person entered: an input's shows none, and a textarea's,
     // an editable region's or an element's holding one is left out.
-    text:
-      isPassword || holdsEnteredText(el)
-        ? null
-        : (el.innerText ?? el.value ?? '').trim().slice(0, 100) || null,
+    text: observedText ? observedText.slice(0, 100) : null,
     selector,
     // Password value is masked at the type site; mark the element redacted.
     ...(isPassword && { redacted: true }),
+    // The text was cut: say so, with the length it had after the trim (docent#238).
+    ...(observedText &&
+      observedText.length > 100 && {
+        text_truncated: true,
+        text_original_length: observedText.length,
+      }),
     ...(locators.length > 0 && { locators }),
   };
 }

@@ -106,6 +106,52 @@ describe('Schema validation: extension export', () => {
     assert.ok(valid, `Extension schema validation failed:\n${formatErrors(validateExtension)}`);
   });
 
+  // Regression: #238 — a cut value or text is marked, and the mark and the
+  // length it comes with are written together or not at all.
+  describe('a cut value or text', () => {
+    const typeAction = (extra = {}, elementExtra = {}) => ({
+      type: 'type',
+      timestamp: 1,
+      capture_mode: 'dom',
+      context_id: 1,
+      value: 'a'.repeat(500),
+      element: {
+        tag: 'DIV',
+        id: null,
+        name: null,
+        role: null,
+        type: null,
+        text: null,
+        selector: '#e',
+        ...elementExtra,
+      },
+      ...extra,
+    });
+    const accepts = (action) => validateExtension(buildExtensionExport([action]));
+
+    it('accepts a cut value with its length', () => {
+      assert.ok(accepts(typeAction({ truncated: true, original_length: 601 })));
+    });
+    it('accepts a cut text with its length', () => {
+      assert.ok(
+        accepts(
+          typeAction(
+            {},
+            { text: 'a'.repeat(100), text_truncated: true, text_original_length: 150 },
+          ),
+        ),
+      );
+    });
+    it('rejects a mark that is not true, a length below 1 and a mark without its length', () => {
+      assert.equal(accepts(typeAction({ truncated: false, original_length: 601 })), false);
+      assert.equal(accepts(typeAction({ truncated: true, original_length: 0 })), false);
+      assert.equal(accepts(typeAction({ truncated: true })), false);
+      assert.equal(accepts(typeAction({ original_length: 601 })), false);
+      assert.equal(accepts(typeAction({}, { text_truncated: true })), false);
+      assert.equal(accepts(typeAction({}, { text_original_length: 150 })), false);
+    });
+  });
+
   // Regression: #998 — a paste the browser makes with no paste key is
   // written as a `paste` action: its element and the common fields, no text.
   // https://github.com/Arsarneq/docent/issues/998

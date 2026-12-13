@@ -1290,6 +1290,68 @@ fn worker_shutdown_flushes_pending_type_event() {
     }
 }
 
+/// Regression: #238 — a value over the cap is written cut, marked, with its
+/// length; one within it carries no mark.
+/// https://github.com/Arsarneq/docent/issues/238
+#[test]
+fn regression_238_a_typed_value_over_the_cap_is_written_cut_and_marked() {
+    let values = vec!["h".to_string(), "x".repeat(150)];
+    let backend = MockBackend::with_focused_values(values);
+    let harness = WorkerTestHarness::new(backend);
+
+    // Send the value-change events of one field's typing.
+    for i in 0..2 {
+        let raw = RawEvent {
+            event_type: RawEventType::ValueChange,
+            sequence_id: (i + 1) as u64,
+            timestamp: 10000 + (i as u64 * 10),
+            screen_x: 0,
+            screen_y: 0,
+            window_handle: 100,
+            process_id: 1,
+            key_code: 0,
+            modifiers: (false, false, false, false),
+            ctrl_alt_read: None,
+            scroll_delta: 0.0,
+            callback_params: [0; 4],
+            key_value: 0,
+            keyboard_layout: 0,
+            keyboard_thread: 0,
+            caps_lock: false,
+            pre_captured_element: None,
+            focus_epoch: 0,
+            held: Vec::new(),
+            window_title: None,
+            window_at_input: None,
+        };
+        harness.send_event(raw);
+    }
+
+    // Small delay to ensure the events are processed.
+    thread::sleep(Duration::from_millis(100));
+
+    // The typing has not ended: the stop writes its type.
+    let events = harness.shutdown();
+
+    // There should be exactly one Type event with the final value.
+    let type_events: Vec<&ActionEvent> = events
+        .iter()
+        .filter(|e| matches!(e.payload, ActionPayload::Type { .. }))
+        .collect();
+
+    assert_eq!(
+        type_events.len(),
+        1,
+        "shutdown should flush exactly 1 pending type event, got {}",
+        type_events.len()
+    );
+
+    let json = serde_json::to_value(&type_events[0].payload).unwrap();
+    assert_eq!(json["value"], "x".repeat(100));
+    assert_eq!(json["truncated"], true);
+    assert_eq!(json["original_length"], 150);
+}
+
 /// Regression: #298 — a commit flush drains buffered actions mid-capture, and
 /// the worker keeps running afterwards (contrast Shutdown, which drains + exits).
 /// https://github.com/Arsarneq/docent/issues/298
@@ -1669,6 +1731,8 @@ fn locator_rich_element() -> ElementDescription {
         role: Some("edit".to_string()),
         element_type: None,
         text: Some("100".to_string()),
+        text_truncated: false,
+        text_original_length: None,
         selector: "Window:App > Edit:Amount".to_string(),
         position_in_set: Some(2),
         size_of_set: Some(5),
@@ -5077,7 +5141,7 @@ fn typed_actions_of(events: &[ActionEvent]) -> Vec<String> {
             ActionPayload::Key { key, element, .. } => {
                 Some(format!("key {key} on {}", element.selector))
             }
-            ActionPayload::Type { value, element } => {
+            ActionPayload::Type { value, element, .. } => {
                 Some(format!("type {value} on {}", element.selector))
             }
             _ => None,
@@ -10515,7 +10579,9 @@ fn a_carried_value_on_its_control_keeps_the_entered_value_out_of_the_element_tex
     let types: Vec<(String, Option<String>)> = events
         .iter()
         .filter_map(|e| match &e.payload {
-            ActionPayload::Type { value, element } => Some((value.clone(), element.text.clone())),
+            ActionPayload::Type { value, element, .. } => {
+                Some((value.clone(), element.text.clone()))
+            }
             _ => None,
         })
         .collect();
@@ -11380,7 +11446,7 @@ fn a_carried_value_by_focus_states_when_its_key_described_the_field() {
     let typed: Vec<(String, Option<u64>)> = events
         .iter()
         .filter_map(|e| match &e.payload {
-            ActionPayload::Type { value, element } => {
+            ActionPayload::Type { value, element, .. } => {
                 Some((value.clone(), element.described_after_ms))
             }
             _ => None,
