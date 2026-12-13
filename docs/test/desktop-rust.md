@@ -68,8 +68,6 @@ Each test file classifies itself from its own source. CI's discovery step derive
 - everything else is **unit**;
 - a `ci-skip` marker excludes a file from CI entirely.
 
-No test file carries the marker today.
-
 In CI the suite runs on Windows (the platform with a real capture backend). It runs as a unit and an integration `cargo llvm-cov` run, so each lands under its own coverage flag (see [coverage reporting](strategy/coverage.md)). Clippy runs over the crate's Cargo targets, so these test sources and the `#[cfg(test)]` modules are linted too. The invocation that decides which targets those are has its home in the Clippy row of [CI gates](../guides/ci.md#the-lint-and-freshness-gates) (§CI-1); any other statement of it repeats it exactly. A separate job compiles and lints the crate on Windows and Linux without running its tests.
 
 ## Where a new test goes

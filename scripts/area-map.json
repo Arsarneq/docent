@@ -982,7 +982,7 @@
     },
     {
       "path": "packages/desktop/src-tauri/tests/{capture_integration,file_dialog_test}.rs",
-      "reason": "The real-input binaries: the integration suite that drives OS input and asserts user actions captured, programmatic effects filtered, the deduplication suppressions, and the OS-chrome and taskbar proxies; and the local-only file-dialog navigation exercise of those same suppressions. Their subject is the core rule separating a user action from an effect and the proxy rules for actions outside the capture layer's view, the Windows specifics beneath them, the retired desktop manual history that names their tests as its replacements, and the suite orientation that lists them.",
+      "reason": "The real-input binaries: the integration suite that drives OS input and asserts user actions captured, programmatic effects filtered, the deduplication suppressions, and the OS-chrome and taskbar proxies; and the file-dialog navigation exercise of those same suppressions. Their subject is the core rule separating a user action from an effect and the proxy rules for actions outside the capture layer's view, the Windows specifics beneath them, the retired desktop manual history that names their tests as its replacements, and the suite orientation that lists them.",
       "governed-by": [
         "docs/architecture/system/capture-principles.md",
         "docs/architecture/application/desktop/windows/capture-principles.md",

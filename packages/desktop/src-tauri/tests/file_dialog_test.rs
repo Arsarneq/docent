@@ -212,6 +212,18 @@ mod file_dialog_navigation {
     /// Runs in its own STA apartment for the duration of the lookups. (This is
     /// the test harness driving the dialog — entirely separate from the capture
     /// layer's worker threads, which run MTA.)
+    /// UIA_TreeItemControlTypeId; the hand-written UIA constants do not
+    /// carry it, and only this test needs it.
+    const UIA_TREE_ITEM_CONTROL_TYPE_ID: i32 = 50024;
+
+    /// One named descendant of the dialog, as `DialogUia::descendants` reads it.
+    struct Descendant {
+        name: String,
+        control_type: i32,
+        offscreen: bool,
+        centre: Option<(i32, i32)>,
+    }
+
     struct DialogUia {
         uia: IUIAutomation,
         root: IUIAutomationElement,
@@ -258,24 +270,26 @@ mod file_dialog_navigation {
             }
         }
 
-        /// Find a descendant element whose Name property contains `needle`,
-        /// for labels that differ between machines around a fixed part (the
-        /// C: drive is "Local Disk (C:)" on one machine and carries another
-        /// label on others). Walks the descendants and compares names here, so no
+        /// Find a tree item whose Name property contains `needle`, for labels
+        /// that differ between machines around a fixed part (the C: drive is
+        /// "Local Disk (C:)" on one machine and carries another label on
+        /// others). Only a tree item that is on screen and has a non-empty
+        /// bounding rectangle counts: the same name can also sit on a list
+        /// item or the address band, and a click there does not navigate the
+        /// folder tree. Walks the descendants and compares names here, so no
         /// substring flag is needed from the generated bindings. Returns the
-        /// centre of the first match with a non-empty bounding rectangle.
-        fn find_center_by_name_containing(
-            &self,
-            needle: &str,
-            timeout_ms: u64,
-        ) -> Option<(i32, i32)> {
+        /// centre of the first match.
+        fn find_tree_item_containing(&self, needle: &str, timeout_ms: u64) -> Option<(i32, i32)> {
             let start = std::time::Instant::now();
             loop {
-                let found = self
-                    .descendant_names_and_rects()
-                    .into_iter()
-                    .find(|(name, _)| name.contains(needle))
-                    .map(|(_, centre)| centre);
+                let found = self.descendants().into_iter().find_map(|d| {
+                    let clickable = d.control_type == UIA_TREE_ITEM_CONTROL_TYPE_ID && !d.offscreen;
+                    if clickable && d.name.contains(needle) {
+                        d.centre
+                    } else {
+                        None
+                    }
+                });
                 if found.is_some() {
                     return found;
                 }
@@ -286,10 +300,9 @@ mod file_dialog_navigation {
             }
         }
 
-        /// The names of the dialog's descendants that have a clickable
-        /// (non-empty) bounding rectangle, each with its centre. Also what a
-        /// failed lookup prints, so a red run names what the dialog offered.
-        fn descendant_names_and_rects(&self) -> Vec<(String, (i32, i32))> {
+        /// Every named descendant of the dialog, with its control type,
+        /// offscreen flag and centre (None for an empty bounding rectangle).
+        fn descendants(&self) -> Vec<Descendant> {
             let mut out = Vec::new();
             unsafe {
                 let Ok(all) = self.uia.CreateTrueCondition() else {
@@ -310,19 +323,36 @@ mod file_dialog_navigation {
                     if name.is_empty() {
                         continue;
                     }
-                    let Ok(rect) = element.CurrentBoundingRectangle() else {
-                        continue;
-                    };
-                    if rect.right <= rect.left || rect.bottom <= rect.top {
-                        continue;
-                    }
-                    out.push((
+                    let control_type = element.CurrentControlType().map(|t| t.0).unwrap_or(0);
+                    let offscreen = element
+                        .CurrentIsOffscreen()
+                        .map(|b| b.as_bool())
+                        .unwrap_or(true);
+                    let centre = element.CurrentBoundingRectangle().ok().and_then(|rect| {
+                        (rect.right > rect.left && rect.bottom > rect.top)
+                            .then(|| ((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2))
+                    });
+                    out.push(Descendant {
                         name,
-                        ((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2),
-                    ));
+                        control_type,
+                        offscreen,
+                        centre,
+                    });
                 }
             }
             out
+        }
+
+        /// Print every named descendant before a lookup miss fails the test,
+        /// so a red run says what the dialog offered and in what state.
+        fn print_descendants(&self, missed: &str) {
+            eprintln!("lookup missed {missed}; the dialog's named descendants:");
+            for d in self.descendants() {
+                eprintln!(
+                    "  {:?} control_type={} offscreen={} centre={:?}",
+                    d.name, d.control_type, d.offscreen, d.centre
+                );
+            }
         }
 
         fn try_find_center_by_name(&self, name: &str) -> Option<(i32, i32)> {
@@ -415,13 +445,8 @@ mod file_dialog_navigation {
         // 1. Click the local C: drive tree item. Drive labels vary
         //    ("Local Disk (C:)", "OS (C:)", …), so match any
         //    name that contains the fixed part "(C:)".
-        let Some((cx, cy)) = uia.find_center_by_name_containing("(C:)", 3000) else {
-            let names: Vec<String> = uia
-                .descendant_names_and_rects()
-                .into_iter()
-                .map(|(name, _)| name)
-                .collect();
-            eprintln!("no element whose name contains \"(C:)\"; the dialog offered: {names:?}");
+        let Some((cx, cy)) = uia.find_tree_item_containing("(C:)", 3000) else {
+            uia.print_descendants("a tree item whose name contains \"(C:)\"");
             return false;
         };
         click_at(enigo, cx, cy);
@@ -429,6 +454,7 @@ mod file_dialog_navigation {
 
         // 2. Open "Program Files" (exact match, excluding the "(x86)" variant).
         let Some((px, py)) = uia.find_center_by_name("Program Files", 3000) else {
+            uia.print_descendants("\"Program Files\"");
             return false;
         };
         double_click_at(enigo, px, py);
@@ -455,8 +481,12 @@ mod file_dialog_navigation {
 
         let navigated = navigate_c_then_program_files(&uia, &mut enigo);
 
-        // Close the dialog and clean up.
-        enigo.key(Key::Escape, Direction::Click).unwrap();
+        // Close the dialog and clean up. Escape goes only to a dialog that is
+        // still in front, so it cannot reach another window; killing Notepad
+        // below closes the dialog either way.
+        if unsafe { force_foreground(dialog_hwnd) } {
+            enigo.key(Key::Escape, Direction::Click).unwrap();
+        }
         thread::sleep(Duration::from_millis(500));
         kill_process(pid);
         thread::sleep(Duration::from_millis(300));
