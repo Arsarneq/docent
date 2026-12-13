@@ -532,13 +532,6 @@ pub enum ActionPayload {
     Type {
         element: ElementDescription,
         value: String,
-        /// True when `value` is a cut of the entered value (docent#238).
-        #[serde(skip_serializing_if = "std::ops::Not::not")]
-        truncated: bool,
-        /// The length (in characters) the entered value had before the cut;
-        /// `Some` exactly when `truncated`. Never set on a masked value.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        original_length: Option<usize>,
     },
     /// Selection change in a list, combo box, or tree view.
     Select {

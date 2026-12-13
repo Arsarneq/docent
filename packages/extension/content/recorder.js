@@ -1386,25 +1386,6 @@
    */
   const editableText = (el) => el.innerText.trim();
 
-  /** The longest entry of editable content written whole (UTF-16 code units). */
-  const EDITABLE_ENTRY_CAP = 500;
-
-  /**
-   * The `value` of an editable content's `type`: the text up to the cap, and
-   * where it was cut, the mark and the length it had before the cut.
-   *
-   * @param {string} text — the trimmed text the element holds
-   * @returns {{ value: string, truncated?: true, original_length?: number }}
-   */
-  const editableEntryValue = (text) =>
-    text.length > EDITABLE_ENTRY_CAP
-      ? {
-          value: text.slice(0, EDITABLE_ENTRY_CAP),
-          truncated: true,
-          original_length: text.length,
-        }
-      : { value: text };
-
   function writeEditableEntry(timestamp = Date.now()) {
     const el = editableTypedInto;
     if (!el) return Promise.resolve();
@@ -1430,7 +1411,7 @@
       type: 'type',
       timestamp,
       element: describeElement(el),
-      ...editableEntryValue(value),
+      value,
     };
     // The text taken at the press was complete before the presses that still
     // wait, and goes out ahead of them.

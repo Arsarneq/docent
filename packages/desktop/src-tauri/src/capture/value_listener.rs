@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 /// What a watched field's value-change event brought.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Carried {
-    /// The field's value as of the change, cut as a description's text is.
+    /// The field's value as of the change, whole.
     Value(String),
     /// The event's password answer read a password field; its value was not
     /// looked at.
@@ -62,8 +62,8 @@ pub struct CarriedValue {
 /// before anything of it is looked at. Then its password answer (`password`)
 /// is asked: a password field keeps it as [`Carried::Password`], no answer as
 /// [`Carried::NoAnswer`], its value never looked at. Only where the answer
-/// reads no password field is its value (`text`) looked at: a text is kept,
-/// cut as a description's text is, and an event that carried none leaves
+/// reads no password field is its value (`text`) looked at: a text is kept
+/// whole, and an event that carried none leaves
 /// nothing.
 pub fn carried_of(
     watched: bool,
