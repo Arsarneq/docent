@@ -8,16 +8,16 @@
 //! (`focus_suppressed_after_click`).
 //!
 //! Verifies that opening a file dialog and *actually navigating the folder
-//! tree* (clicking the C: drive in the navigation pane, then opening the
-//! "Program Files" folder in the file list) does NOT produce spurious events
+//! tree* (clicking "This PC" in the navigation pane, then opening the C: drive
+//! and the "Program Files" folder in the file list) does NOT produce spurious events
 //! (context_close from the list-view refresh, duplicate selects, a `focus`).
 //!
 //! This retires desktop manual test #5 (File Dialog Navigation).
 //!
-//! Navigation is deterministic: target elements (the tree item whose name
-//! contains "(C:)" and the "Program Files" list item) are located by name via
-//! UI Automation and clicked
-//! at their real bounding-rect centres — no hard-coded pixel guessing. This
+//! Navigation is deterministic: target elements (the "This PC" tree item, the
+//! list item whose name contains "(C:)" and the "Program Files" list item) are
+//! located by name via UI Automation and clicked at their real bounding-rect
+//! centres — no hard-coded pixel guessing. This
 //! guarantees the genuine folder-load/list-refresh actually occurs, so the
 //! "no spurious context_close" assertion is meaningful rather than vacuous.
 //!
@@ -32,7 +32,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use enigo::{Coordinate, Direction, Enigo, Key, Keyboard, Mouse, Settings};
+use enigo::{Axis, Coordinate, Direction, Enigo, Key, Keyboard, Mouse, Settings};
 use serial_test::serial;
 
 use docent_desktop_lib::capture::{ActionEvent, ActionPayload, CaptureLayer};
@@ -73,16 +73,14 @@ fn focuses(events: &[ActionEvent]) -> Vec<&ActionEvent> {
 
 mod file_dialog_navigation {
     use super::*;
-    use docent_desktop_lib::capture::uia_core_api::UIA_NamePropertyId;
-    use docent_desktop_lib::capture::variant::Variant;
     use docent_desktop_lib::capture::win32_bindings::{
         AttachThreadInput, BringWindowToTop, CUIAutomation, CoCreateInstance, CoInitializeEx,
         EnumWindows, FindWindowW, GetClassNameW, GetCurrentThreadId, GetForegroundWindow,
         GetWindowThreadProcessId, IUIAutomation, IUIAutomationElement, IsWindowVisible,
-        PropertyConditionFlags_None, SetForegroundWindow, TreeScope_Descendants, CLSCTX_ALL,
-        COINIT_APARTMENTTHREADED, HWND, LPARAM, UIA_HWND,
+        SetForegroundWindow, TreeScope_Descendants, CLSCTX_ALL, COINIT_APARTMENTTHREADED, HWND,
+        LPARAM, UIA_HWND,
     };
-    use windows_core::{w, BOOL, BSTR, PWSTR};
+    use windows_core::{w, BOOL, PWSTR};
 
     /// Bring `hwnd` to the foreground reliably, and report whether it actually
     /// took. A bare `SetForegroundWindow` from a process that is not already
@@ -239,8 +237,9 @@ mod file_dialog_navigation {
         search.found
     }
 
-    /// UIA_TreeItemControlTypeId; the hand-written UIA constants do not
-    /// carry it, and only this test needs it.
+    /// UIA control type ids this test looks for; the hand-written UIA
+    /// constants do not carry them, and only this test needs them.
+    const UIA_LIST_ITEM_CONTROL_TYPE_ID: i32 = 50007;
     const UIA_TREE_ITEM_CONTROL_TYPE_ID: i32 = 50024;
 
     /// One named descendant of the dialog, as `DialogUia::descendants` reads it.
@@ -286,39 +285,28 @@ mod file_dialog_navigation {
             }
         }
 
-        /// Find a descendant element whose Name property exactly equals `name`.
-        /// Returns the centre point (screen coords) of its bounding rectangle.
+        /// Find an on-screen element of `control_type` whose name `matches`,
+        /// and return the centre of its bounding rectangle. Only an element
+        /// that is not offscreen and has a non-empty rectangle counts: the
+        /// same name can sit on a tree item, a list item and the address band,
+        /// and a scrolled-away item keeps a rectangle. Names are compared
+        /// here, after a walk of the descendants, so a name that differs
+        /// between machines around a fixed part ("Local Disk (C:)" on one,
+        /// another label on others) can be matched on that part.
         ///
         /// Retries for up to `timeout_ms` to allow the dialog's view to settle
         /// (e.g. after a navigation refreshes the list).
-        fn find_center_by_name(&self, name: &str, timeout_ms: u64) -> Option<(i32, i32)> {
-            let start = std::time::Instant::now();
-            loop {
-                if let Some(point) = self.try_find_center_by_name(name) {
-                    return Some(point);
-                }
-                if start.elapsed() > Duration::from_millis(timeout_ms) {
-                    return None;
-                }
-                thread::sleep(Duration::from_millis(100));
-            }
-        }
-
-        /// Find a tree item whose Name property contains `needle`, for labels
-        /// that differ between machines around a fixed part (the C: drive is
-        /// "Local Disk (C:)" on one machine and carries another label on
-        /// others). Only a tree item that is on screen and has a non-empty
-        /// bounding rectangle counts: the same name can also sit on a list
-        /// item or the address band, and a click there does not navigate the
-        /// folder tree. Walks the descendants and compares names here, so no
-        /// substring flag is needed from the generated bindings. Returns the
-        /// centre of the first match.
-        fn find_tree_item_containing(&self, needle: &str, timeout_ms: u64) -> Option<(i32, i32)> {
+        fn find_on_screen(
+            &self,
+            control_type: i32,
+            matches: impl Fn(&str) -> bool,
+            timeout_ms: u64,
+        ) -> Option<(i32, i32)> {
             let start = std::time::Instant::now();
             loop {
                 let found = self.descendants().into_iter().find_map(|d| {
-                    let clickable = d.control_type == UIA_TREE_ITEM_CONTROL_TYPE_ID && !d.offscreen;
-                    if clickable && d.name.contains(needle) {
+                    let clickable = d.control_type == control_type && !d.offscreen;
+                    if clickable && matches(&d.name) {
                         d.centre
                     } else {
                         None
@@ -388,33 +376,6 @@ mod file_dialog_navigation {
                 );
             }
         }
-
-        fn try_find_center_by_name(&self, name: &str) -> Option<(i32, i32)> {
-            unsafe {
-                let condition = self
-                    .uia
-                    .CreatePropertyConditionEx(
-                        UIA_NamePropertyId,
-                        Variant::from(BSTR::from(name)).as_raw(),
-                        PropertyConditionFlags_None,
-                    )
-                    .ok()?;
-                let element = self
-                    .root
-                    .FindFirst(TreeScope_Descendants, &condition)
-                    .ok()?;
-                // FindFirst returns a null element (not an Err) when nothing
-                // matches; CurrentBoundingRectangle then fails, which `ok()?`
-                // turns into None.
-                let rect = element.CurrentBoundingRectangle().ok()?;
-                if rect.right <= rect.left || rect.bottom <= rect.top {
-                    return None; // Off-screen / zero-size — not clickable.
-                }
-                let cx = (rect.left + rect.right) / 2;
-                let cy = (rect.top + rect.bottom) / 2;
-                Some((cx, cy))
-            }
-        }
     }
 
     /// Shared setup: start capture, open Notepad's file dialog, bring it to the
@@ -468,36 +429,70 @@ mod file_dialog_navigation {
         enigo.button(enigo::Button::Left, Direction::Click).unwrap();
     }
 
-    /// Navigate the dialog: click the C: drive in the navigation pane, then
-    /// open the "Program Files" folder in the file list. Returns `true` if both
-    /// targets were found and acted on. A `false` return means the environment
-    /// didn't present the expected tree (e.g. unusual drive labelling) — the
-    /// caller FAILS loudly on it: a red result
-    /// saying "environment mismatch, nothing verified" is honest where a green
-    /// skip would silently claim coverage that didn't happen.
+    /// Navigate the dialog: click "This PC" in the navigation pane, open the
+    /// C: drive in the file list, then open the "Program Files" folder.
+    /// Returns `true` if every target was found and acted on. A `false`
+    /// return means the environment didn't present the expected view; the
+    /// caller FAILS loudly on it, after the miss printout: a red result saying
+    /// "environment mismatch, nothing verified" is honest where a green skip
+    /// would silently claim coverage that didn't happen.
+    ///
+    /// The route goes through "This PC" because the C: drive is not always in
+    /// the navigation pane: with "This PC" collapsed, its drives are not in
+    /// the pane at all, and with a long Quick access list "This PC" itself
+    /// sits below the visible part of the pane.
     fn navigate_c_then_program_files(uia: &DialogUia, enigo: &mut Enigo) -> bool {
-        // 1. Click the local C: drive tree item. Drive labels vary
-        //    ("Local Disk (C:)", "OS (C:)", …), so match any
-        //    name that contains the fixed part "(C:)".
-        let Some((cx, cy)) = uia.find_tree_item_containing("(C:)", 3000) else {
-            uia.print_descendants("a tree item whose name contains \"(C:)\"");
+        // 1. Click "This PC" in the navigation pane, scrolling the pane down
+        //    (over one of its visible items) until it is on screen.
+        let mut this_pc = None;
+        for _ in 0..10 {
+            this_pc = uia.find_on_screen(UIA_TREE_ITEM_CONTROL_TYPE_ID, |n| n == "This PC", 300);
+            if this_pc.is_some() {
+                break;
+            }
+            let Some((tx, ty)) = uia.find_on_screen(UIA_TREE_ITEM_CONTROL_TYPE_ID, |_| true, 300)
+            else {
+                break;
+            };
+            enigo.move_mouse(tx, ty, Coordinate::Abs).unwrap();
+            thread::sleep(Duration::from_millis(100));
+            enigo.scroll(3, Axis::Vertical).unwrap();
+            thread::sleep(Duration::from_millis(300));
+        }
+        let Some((tx, ty)) = this_pc else {
+            uia.print_descendants("the \"This PC\" tree item");
             return false;
         };
-        click_at(enigo, cx, cy);
+        click_at(enigo, tx, ty);
         thread::sleep(Duration::from_millis(1000)); // folder load / list refresh #1
 
-        // 2. Open "Program Files" (exact match, excluding the "(x86)" variant).
-        let Some((px, py)) = uia.find_center_by_name("Program Files", 3000) else {
-            uia.print_descendants("\"Program Files\"");
+        // 2. Open the C: drive in the list. Drive labels vary
+        //    ("Local Disk (C:)", "OS (C:)", …), so match the fixed "(C:)".
+        let Some((cx, cy)) =
+            uia.find_on_screen(UIA_LIST_ITEM_CONTROL_TYPE_ID, |n| n.contains("(C:)"), 3000)
+        else {
+            uia.print_descendants("a list item whose name contains \"(C:)\"");
+            return false;
+        };
+        double_click_at(enigo, cx, cy);
+        thread::sleep(Duration::from_millis(1000)); // folder load / list refresh #2
+
+        // 3. Open "Program Files" (exact match, excluding the "(x86)" variant).
+        let Some((px, py)) = uia.find_on_screen(
+            UIA_LIST_ITEM_CONTROL_TYPE_ID,
+            |n| n == "Program Files",
+            3000,
+        ) else {
+            uia.print_descendants("the \"Program Files\" list item");
             return false;
         };
         double_click_at(enigo, px, py);
-        thread::sleep(Duration::from_millis(1000)); // folder load / list refresh #2
+        thread::sleep(Duration::from_millis(1000)); // folder load / list refresh #3
 
         true
     }
 
-    /// Navigating the folder tree (C: → Program Files) must not make the
+    /// Navigating the folders (This PC → C: → Program Files) must not make the
     /// capture layer over-report. A single navigation is exercised once and
     /// checked for three distinct noise properties — they're facets of the same
     /// behaviour ("don't emit spurious/duplicate/excessive events during a
@@ -530,10 +525,10 @@ mod file_dialog_navigation {
         // without exercising anything, so fail loudly instead.
         assert!(
             navigated,
-            "ENVIRONMENT MISMATCH (not a capture bug): could not locate a \
-             tree item whose name contains \"(C:)\" and/or \"Program Files\" in the file dialog, so \
-             NOTHING was verified. Check drive labelling / navigation-pane \
-             visibility and re-run."
+            "ENVIRONMENT MISMATCH (not a capture bug): could not locate \
+             \"This PC\", the C: drive or \"Program Files\" in the file \
+             dialog, so NOTHING was verified. The printout above lists what \
+             the dialog offered."
         );
 
         let events: Vec<_> = rx.try_iter().collect();
@@ -576,7 +571,7 @@ mod file_dialog_navigation {
         let focus_events = focuses(&events);
         assert!(
             focus_events.is_empty(),
-            "Got {} focus actions from a two-step folder navigation; \
+            "Got {} focus actions from a three-step folder navigation; \
              a focus change writes nothing.",
             focus_events.len()
         );
