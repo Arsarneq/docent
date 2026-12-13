@@ -92,6 +92,7 @@ import {
   REFERENCE_SERVER_ROOT,
   ROW_KEYS,
   TEST_CASES_FIELD,
+  claimsPin,
   VALID_TAGS,
   VECTOR_FIXTURES_PATH,
 } from '../../../../scripts/check-clause-registry.js';
@@ -1195,7 +1196,7 @@ describe('auditClauseRegistry — structured test-case cites, and the closed row
     doc: 'docs/t.md',
     clause: 'T-1',
     tag: 'check-exists',
-    'check-ref': `Pinned by ${SUITE} (npm run test:shared).`,
+    'check-ref': `Held by ${SUITE} (npm run test:shared).`,
     ...overrides,
   });
 
@@ -1207,7 +1208,7 @@ describe('auditClauseRegistry — structured test-case cites, and the closed row
   it('resolves a case a cited Rust source declares as a bare fn', () => {
     const r = auditRow(
       row({
-        'check-ref': `Pinned in ${SOURCE} (npm run test:shared).`,
+        'check-ref': `Held in ${SOURCE} (npm run test:shared).`,
         [TEST_CASES_FIELD]: ['the_in_crate_case'],
       }),
     );
@@ -1249,7 +1250,7 @@ describe('auditClauseRegistry — structured test-case cites, and the closed row
 
   it('reads a Rust declaration, never a comment, a message, or a longer name', () => {
     const cited = row({
-      'check-ref': `Pinned in ${SOURCE} (npm run test:shared).`,
+      'check-ref': `Held in ${SOURCE} (npm run test:shared).`,
       [TEST_CASES_FIELD]: ['the_in_crate_case'],
     });
     for (const [what, text] of [
@@ -1273,7 +1274,7 @@ describe('auditClauseRegistry — structured test-case cites, and the closed row
     // declaration is `fn <name>(` and not `fn <name>()`.
     const r = auditRow(
       row({
-        'check-ref': `Pinned in ${SOURCE} (npm run test:shared).`,
+        'check-ref': `Held in ${SOURCE} (npm run test:shared).`,
         [TEST_CASES_FIELD]: ['the_in_crate_case'],
       }),
       {
@@ -1297,7 +1298,7 @@ describe('auditClauseRegistry — structured test-case cites, and the closed row
     // and the second would not compile at all; escaped, both are plain reds.
     for (const name of ['the_.*_case', 'the_(case']) {
       const cited = row({
-        'check-ref': `Pinned in ${SOURCE} (npm run test:shared).`,
+        'check-ref': `Held in ${SOURCE} (npm run test:shared).`,
         [TEST_CASES_FIELD]: [name],
       });
       let r;
@@ -1410,7 +1411,7 @@ describe('auditClauseRegistry — structured test-case cites, and the closed row
     // Suppressing here would silently stop holding the readable anchors'
     // identifiers, so the miss stays — labelled with what it could not search.
     const cited = row({
-      'check-ref': `Pinned by ${SUITE} and in ${SOURCE} (npm run test:shared).`,
+      'check-ref': `Held by ${SUITE} and in ${SOURCE} (npm run test:shared).`,
       [TEST_CASES_FIELD]: ['the_case_that_pins_it', 'a_case_long_gone'],
     });
     const r = auditRow(cited, { [SOURCE]: null });
@@ -1476,7 +1477,7 @@ describe('auditClauseRegistry — structured test-case cites, and the closed row
     // search, the miss says what the search was computed without.
     const mixed = auditRow(
       row({
-        'check-ref': `Pinned by ${SUITE} and ${missing} (npm run test:shared).`,
+        'check-ref': `Held by ${SUITE} and ${missing} (npm run test:shared).`,
         [TEST_CASES_FIELD]: ['a_case_long_gone'],
       }),
     );
@@ -1493,10 +1494,124 @@ describe('auditClauseRegistry — structured test-case cites, and the closed row
       clause: 'T-1',
       tag: 'check-exists',
       justification: 'stated alongside the check-ref',
-      'check-ref': `Pinned by ${SUITE} (npm run test:shared).`,
+      'check-ref': `Held by ${SUITE} (npm run test:shared).`,
       [TEST_CASES_FIELD]: ['the_case_that_pins_it'],
     });
     assert.deepEqual(flatten(r), []);
+  });
+});
+
+describe('claimsPin — the lexical floor of a pin claim in a check-ref cell', () => {
+  it('reads a positive pin claim', () => {
+    for (const text of [
+      'The batch is pinned by packages/shared/tests/unit/a.test.js.',
+      'The suite pins the boundary.',
+      'Pinned on both platforms.',
+      'pin the floor',
+    ])
+      assert.equal(claimsPin(text), true, text);
+  });
+
+  it('reads a cell that says what is not pinned as no claim', () => {
+    for (const text of [
+      'No unit case drives the gate; it is unpinned (intended, not built).',
+      'The throw is not pinned.',
+      'Nothing pins the second half.',
+      'It is never pinned by a case in this tree.',
+      'Interim probe: the suite runs the check.',
+    ])
+      assert.equal(claimsPin(text), false, text);
+  });
+
+  it('reads a negating word that does not govern the pin as no denial', () => {
+    for (const text of [
+      'The never-overlap guarantee is pinned by a.test.js.',
+      'The no-CORS posture is pinned by a.test.js.',
+      'The append-only-and-nothing-else predicate is pinned by a.test.js.',
+      'Not the UI but the store is pinned by a.test.js.',
+      'Both halves, not just one, are pinned.',
+      'Pinning the floor by a.test.js.',
+      'No case drives X, but Y is pinned by a.test.js.',
+    ])
+      assert.equal(claimsPin(text), true, text);
+  });
+
+  it('reads a denial that follows or wraps the pin as no claim', () => {
+    for (const text of [
+      'The throw cannot be pinned.',
+      'The suite pins nothing here.',
+      'It is not yet pinned.',
+      'No unit case pins the second half.',
+      'The word pin-pointed is no claim.',
+    ])
+      assert.equal(claimsPin(text), false, text);
+  });
+
+  it('reads a cell that claims one pin and denies another as a claim', () => {
+    assert.equal(claimsPin('The first half is pinned by a.test.js; the second is unpinned.'), true);
+  });
+
+  it('reads a file or path that carries the word in its name as no claim', () => {
+    assert.equal(claimsPin('The weekly run of .github/workflows/pin-history.yml holds it.'), false);
+    assert.equal(claimsPin('See pin-history.yml.'), false);
+  });
+});
+
+describe('auditClauseRegistry — a pin claim names its cases', () => {
+  const SUITE_PATH = 'packages/shared/tests/unit/pinned.test.js';
+  const run = (clause) =>
+    auditClauseRegistry({
+      registry: {
+        description: 'd',
+        prefixes: { T: 'docs/t.md', [LOCK_PREFIX]: LOCK_DOC },
+        retired: { T: [] },
+        clauses: [clause, lockRow()],
+      },
+      files: [...REGISTER_FILES, 'docs/t.md', LOCK_DOC, LOCK_SUITE_PATH, SUITE_PATH],
+      readFile: (f) =>
+        ({
+          ...BASE_CONTENTS,
+          'docs/t.md': '**T-1.** rule',
+          [SUITE_PATH]: "it('the_case', () => {});\n",
+        })[f] ?? null,
+      packageScripts: ['test:shared'],
+    });
+  const base = { doc: 'docs/t.md', clause: 'T-1', tag: 'check-exists' };
+
+  it('reds a row whose check-ref claims a pin and states no test-cases', () => {
+    const r = run({
+      ...base,
+      'check-ref': `The rule is pinned by ${SUITE_PATH} (npm run test:shared).`,
+    });
+    assert.deepEqual(r.rowErrors, [
+      `clause "T-1" claims a pin in its check-ref ("The rule is pinned by (npm run") and states no ${TEST_CASES_FIELD}; a pin is a case a cited file declares, so name the cases, or say what the cell holds without the claim`,
+    ]);
+  });
+
+  it('passes a row that claims a pin and names a case', () => {
+    const r = run({
+      ...base,
+      'check-ref': `The rule is pinned by ${SUITE_PATH} (npm run test:shared).`,
+      [TEST_CASES_FIELD]: ['the_case'],
+    });
+    assert.deepEqual(r.rowErrors, []);
+  });
+
+  it('passes a row that claims no pin', () => {
+    const r = run({
+      ...base,
+      'check-ref': `The suite ${SUITE_PATH} runs the check (npm run test:shared); the rest is unpinned.`,
+    });
+    assert.deepEqual(r.rowErrors, []);
+  });
+
+  it('reads the claim in the check-ref only, never in a justification', () => {
+    const r = run({
+      ...base,
+      tag: 'judgment-only',
+      justification: 'A person decides; nothing is pinned or pins it.',
+    });
+    assert.deepEqual(r.rowErrors, []);
   });
 });
 
