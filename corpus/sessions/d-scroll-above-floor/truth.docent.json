@@ -100,8 +100,8 @@
                 "selector": "Window:Docent Corpus Session > Edit",
                 "language": null
               },
-              "scroll_top": 600,
-              "scroll_left": 0,
+              "scroll_top": 50,
+              "scroll_left": -1,
               "delta_y": 600,
               "delta_x": 0
             }

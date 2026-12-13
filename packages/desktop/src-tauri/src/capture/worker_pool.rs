@@ -514,6 +514,9 @@ pub struct PendingBuffers {
     /// The `context_id` and `window_rect` of the last wheel event in
     /// `scroll_acc`: the scroll is written in that window.
     pub scroll_window: (Option<i64>, Option<WindowRect>),
+    /// The screen point of the last wheel event in `scroll_acc`: where the
+    /// scrolled container is read once the scroll has settled (docent#228).
+    pub scroll_point: Option<(i32, i32)>,
     /// The `type` of the field being typed into, held until the typing ends.
     pub pending_type: Option<PendingTypeEvent>,
     /// Typing keys waiting for the value change that makes them text.
@@ -801,11 +804,31 @@ impl PendingBuffers {
     /// Write the scroll in `scroll_acc` where it has settled by `now` (where
     /// it is past the floor), timed at `timestamp` and numbered as its last
     /// wheel event and in its window; `now` as `u64::MAX` ends it whether or
-    /// not it settled.
+    /// not it settled. Its container and position are not read here.
     fn write_scroll(
         &mut self,
         now: u64,
         timestamp: u64,
+        action_sender: &mpsc::Sender<ActionEvent>,
+    ) {
+        self.write_scroll_read(now, timestamp, None, action_sender);
+    }
+
+    /// The point to read the scroll container at, where the scroll in
+    /// `scroll_acc` has settled by `now` and is past the floor: the point of
+    /// its last wheel event. `None` where nothing is to be written.
+    pub fn settled_scroll_point(&self, now: u64) -> Option<(i32, i32)> {
+        self.scroll_acc.settled(now)?;
+        self.scroll_point
+    }
+
+    /// [`write_scroll`](Self::write_scroll), with the container and its
+    /// position as read for this scroll, where one was read (docent#228).
+    fn write_scroll_read(
+        &mut self,
+        now: u64,
+        timestamp: u64,
+        position: Option<ScrollPosition>,
         action_sender: &mpsc::Sender<ActionEvent>,
     ) {
         if self.scroll_acc.is_empty() {
@@ -817,7 +840,16 @@ impl PendingBuffers {
         }
         let sequence_id = self.scroll_sequence_id.take();
         let (context_id, window_rect) = std::mem::take(&mut self.scroll_window);
+        self.scroll_point = None;
         if let Some(result) = flushed {
+            let (element, scroll_top, scroll_left) = match position {
+                Some(read) => (
+                    Some(read.element),
+                    read.vertical_percent,
+                    read.horizontal_percent,
+                ),
+                None => (None, 0.0, 0.0),
+            };
             let _ = action_sender.send(ActionEvent {
                 timestamp,
                 context_id,
@@ -827,9 +859,9 @@ impl PendingBuffers {
                 preferred_languages: preferred_languages(),
                 sequence_id,
                 payload: ActionPayload::Scroll {
-                    element: None,
-                    scroll_top: 0.0,
-                    scroll_left: 0.0,
+                    element,
+                    scroll_top,
+                    scroll_left,
                     delta_y: result.total_delta_y,
                     delta_x: result.total_delta_x,
                 },
@@ -1614,6 +1646,20 @@ impl WorkerPool {
 /// Trait that platform-specific code implements for worker initialization
 /// and accessibility queries.
 ///
+/// A scroll container and where it stands, as the platform reads it from
+/// outside (desktop capture DCP-13; docent#228).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScrollPosition {
+    /// The container the scroll moved.
+    pub element: ElementDescription,
+    /// Its vertical position in percent of its scroll range (0 to 100), or
+    /// `-1.0` where it does not scroll vertically.
+    pub vertical_percent: f64,
+    /// Its horizontal position in percent of its scroll range (0 to 100), or
+    /// `-1.0` where it does not scroll horizontally.
+    pub horizontal_percent: f64,
+}
+
 /// Each platform (Windows, macOS, Linux) provides a concrete type that
 /// implements this trait. The platform-agnostic `worker_loop` calls these
 /// methods to perform accessibility queries without knowing which platform
@@ -1851,6 +1897,15 @@ pub trait AccessibilityBackend: Send + 'static {
     /// selection could be resolved, or `None` if the pattern is not
     /// supported or no item is selected.
     fn selected_item_name(&self, window_handle: i64) -> Option<(ElementDescription, String)>;
+
+    /// The scroll container at the given screen coordinates and where it
+    /// stands: the element there or its nearest ancestor that can scroll,
+    /// with its vertical and horizontal position in percent of its scroll
+    /// range, `-1.0` on an axis it does not scroll. `None` where no such
+    /// container is found. A platform that cannot read it returns `None`.
+    fn scroll_position_at_point(&self, _x: i32, _y: i32) -> Option<ScrollPosition> {
+        None
+    }
 
     /// The control a selection event is about: the list, tree or data grid
     /// the event's object belongs to, or the combo box such a list is part
@@ -2961,8 +3016,20 @@ pub fn worker_loop_with_timings<B: AccessibilityBackend>(
                 // Periodic flush for the scroll debounce and for typing keys
                 // that got no value change.
                 let now = current_timestamp_ms();
+                // A scroll that settled with no later input is read where it
+                // stands (docent#228), outside the lock: the read is a
+                // backend call. Nothing but a drain can take the scroll in
+                // between, and a drained scroll is written unread.
+                let point = lock_buffers(&pending).settled_scroll_point(now);
+                let position = point.and_then(|(x, y)| {
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        backend.scroll_position_at_point(x, y)
+                    }))
+                    .ok()
+                    .flatten()
+                });
                 let mut buffers = lock_buffers(&pending);
-                buffers.write_scroll(now, now, &action_sender);
+                buffers.write_scroll_read(now, now, position, &action_sender);
                 write_keys_that_took_no_text(&mut buffers, now, &action_sender);
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
@@ -4063,6 +4130,7 @@ fn process_raw_event<B: AccessibilityBackend>(
             });
             buffers.scroll_sequence_id = Some(raw.sequence_id);
             buffers.scroll_window = (context_id, window_rect.clone());
+            buffers.scroll_point = Some((raw.screen_x, raw.screen_y));
         }
         RawEventType::DragStart { source_coords: _ } => {
             handle_drag_start(

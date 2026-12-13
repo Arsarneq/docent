@@ -37,10 +37,11 @@ use super::uia_core_api::{
     UIA_AutomationIdPropertyId, UIA_ClassNamePropertyId, UIA_ControlTypePropertyId,
     UIA_CulturePropertyId, UIA_EditControlTypeId, UIA_FrameworkIdPropertyId,
     UIA_IsControlElementPropertyId, UIA_IsKeyboardFocusablePropertyId, UIA_IsPasswordPropertyId,
-    UIA_LabeledByPropertyId, UIA_LevelPropertyId, UIA_LocalizedControlTypePropertyId,
-    UIA_NamePropertyId, UIA_NativeWindowHandlePropertyId, UIA_PositionInSetPropertyId,
-    UIA_SelectionPatternId, UIA_SizeOfSetPropertyId, UIA_ToolBarControlTypeId,
-    UIA_ValueIsReadOnlyPropertyId, UIA_ValueValuePropertyId,
+    UIA_IsScrollPatternAvailablePropertyId, UIA_LabeledByPropertyId, UIA_LevelPropertyId,
+    UIA_LocalizedControlTypePropertyId, UIA_NamePropertyId, UIA_NativeWindowHandlePropertyId,
+    UIA_PositionInSetPropertyId, UIA_ScrollHorizontalScrollPercentPropertyId,
+    UIA_ScrollVerticalScrollPercentPropertyId, UIA_SelectionPatternId, UIA_SizeOfSetPropertyId,
+    UIA_ToolBarControlTypeId, UIA_ValueIsReadOnlyPropertyId, UIA_ValueValuePropertyId,
 };
 use super::value_listener::{
     carried_of, CarriedValue, PasswordAnswer, Registrar, Slot, ValueListener,
@@ -98,8 +99,8 @@ use super::waiting_accents::NoList;
 use super::worker_pool::{
     fallback_drain_and_seal, worker_loop_with_timings, AccessibilityBackend, ClickPress,
     ControlLook, ControlNature, DoubleClickBounds, DoubleClickTracker, PendingDirectory, RawEvent,
-    RawEventType, SelectionControl, WindowAtInput, WorkerPool, CLICK_COMPLETES_DOUBLE_CLICK,
-    CLICK_IS_MIDDLE_BUTTON, FLUSH_BARRIER_TIMEOUT,
+    RawEventType, ScrollPosition, SelectionControl, WindowAtInput, WorkerPool,
+    CLICK_COMPLETES_DOUBLE_CLICK, CLICK_IS_MIDDLE_BUTTON, FLUSH_BARRIER_TIMEOUT,
 };
 use super::{
     ActionEvent, BarrierCompletion, BarrierReport, CaptureError, CaptureLayer, ElementDescription,
@@ -5387,6 +5388,31 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
         unsafe { uia_element_to_description(uia, &focused) }
     }
 
+    fn scroll_position_at_point(&self, x: i32, y: i32) -> Option<ScrollPosition> {
+        let uia = self.uia.as_ref()?;
+        unsafe {
+            let walker = uia.ControlViewWalker().ok()?;
+            let mut current = uia.ElementFromPoint(POINT { x, y }).ok()?;
+            for _ in 0..SELECTION_WALK_LIMIT {
+                let scrolls = property_value(&current, UIA_IsScrollPatternAvailablePropertyId)
+                    .and_then(|v| v.as_bool())
+                    == Some(true);
+                if scrolls {
+                    // UIA_ScrollPatternNoScroll (-1) on an axis that does not
+                    // scroll is kept as read.
+                    let percent = |id| property_value(&current, id).and_then(|v| v.as_f64());
+                    return Some(ScrollPosition {
+                        vertical_percent: percent(UIA_ScrollVerticalScrollPercentPropertyId)?,
+                        horizontal_percent: percent(UIA_ScrollHorizontalScrollPercentPropertyId)?,
+                        element: uia_element_to_description(uia, &current)?,
+                    });
+                }
+                current = walker.GetParentElement(&current).ok()?;
+            }
+            None
+        }
+    }
+
     fn focused_element_marked(&self) -> Option<ElementDescription> {
         // Nothing is marked unless this call describes an element.
         let before = self.marked.borrow_mut().take();
@@ -5741,9 +5767,9 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
 /// `UIA_ListControlTypeId` (`UIAutomationClient.h`).
 const UIA_LIST_CONTROL_TYPE: i32 = 50008;
 
-/// How far up the tree a walk from an element to its control or its window
-/// goes at most: a bound against a provider whose parents never end, deeper
-/// than any control's items nest.
+/// How far up the tree a walk from an element to its control, its window or
+/// its scroll container goes at most: a bound against a provider whose
+/// parents never end, deeper than any control's items nest.
 const SELECTION_WALK_LIMIT: usize = 64;
 
 /// The control a selection in `element` is made in: the nearest list, combo

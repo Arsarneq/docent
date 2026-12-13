@@ -5240,6 +5240,7 @@ pub const VT_BOOL: VARENUM = 11;
 pub const VT_BSTR: VARENUM = 8;
 pub const VT_EMPTY: VARENUM = 0;
 pub const VT_I4: VARENUM = 3;
+pub const VT_R8: VARENUM = 5;
 pub const VT_UNKNOWN: VARENUM = 13;
 pub const WH_KEYBOARD_LL: i32 = 13;
 pub const WH_MOUSE_LL: i32 = 14;

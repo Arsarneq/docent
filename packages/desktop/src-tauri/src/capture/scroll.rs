@@ -176,24 +176,32 @@ impl ScrollAccumulator {
     /// Returns `Some(ScrollResult)` if a scroll action should be emitted
     /// (debounce elapsed AND threshold exceeded), or `None` if not.
     pub fn try_flush(&mut self, now: u64) -> Option<ScrollResult> {
-        if self.buffer.is_empty() {
-            return None;
-        }
-
-        let last_ts = self.buffer.last().unwrap().timestamp;
+        let last_ts = self.buffer.last()?.timestamp;
         if !debounce_elapsed(now, last_ts, DEBOUNCE_MS) {
             return None; // Still within debounce window.
         }
+        let result = self.result();
+        // Clear the buffer regardless of threshold.
+        self.buffer.clear();
+        result
+    }
 
-        // Debounce elapsed — sum deltas and check threshold.
+    /// The scroll `try_flush(now)` would emit, without taking it: `Some`
+    /// where the debounce has elapsed by `now` and the threshold is exceeded.
+    pub fn settled(&self, now: u64) -> Option<ScrollResult> {
+        let last_ts = self.buffer.last()?.timestamp;
+        if !debounce_elapsed(now, last_ts, DEBOUNCE_MS) {
+            return None;
+        }
+        self.result()
+    }
+
+    /// The summed deltas of the buffered events where they exceed the
+    /// threshold on either axis.
+    fn result(&self) -> Option<ScrollResult> {
         let (total_dx, total_dy) = self.buffer.iter().fold((0.0_f64, 0.0_f64), |(dx, dy), e| {
             (dx + e.delta_x, dy + e.delta_y)
         });
-
-        // Clear the buffer regardless of threshold.
-        self.buffer.clear();
-
-        // Apply threshold filter.
         if total_dx.abs() > MIN_SCROLL_DISTANCE_PX || total_dy.abs() > MIN_SCROLL_DISTANCE_PX {
             Some(ScrollResult {
                 total_delta_x: total_dx,

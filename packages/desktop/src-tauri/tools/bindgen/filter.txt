@@ -198,6 +198,7 @@ Windows.Win32.VT_BOOL
 Windows.Win32.VT_BSTR
 Windows.Win32.VT_EMPTY
 Windows.Win32.VT_I4
+Windows.Win32.VT_R8
 Windows.Win32.VT_UNKNOWN
 Windows.Win32.VariantClear
 Windows.Win32.WH_KEYBOARD_LL

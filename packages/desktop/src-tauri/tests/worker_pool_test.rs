@@ -445,8 +445,8 @@ use std::time::Duration;
 use docent_desktop_lib::capture::worker_pool::{
     dispatch_introducing, focus_names_a_part, key_number_param, selection_params, worker_loop,
     worker_loop_with_timings, AccessibilityBackend, ContextIntroductions, ControlLook,
-    ControlNature, PartFocusNote, PendingBuffers, SelectionControl, FOCUS_EPOCH_PERSON_STEP,
-    KEY_IN_OPEN_MENU, VALUE_CHANGE_WITH_NO_KEY,
+    ControlNature, PartFocusNote, PendingBuffers, ScrollPosition, SelectionControl,
+    FOCUS_EPOCH_PERSON_STEP, KEY_IN_OPEN_MENU, VALUE_CHANGE_WITH_NO_KEY,
 };
 use docent_desktop_lib::capture::{
     ActionPayload, CaptureError, CaptureMode, ElementDescription, Modifiers,
@@ -468,6 +468,10 @@ struct MockBackend {
     /// The focused-element and layout questions put to the backend, in the
     /// order they came.
     asked: Arc<Mutex<Vec<&'static str>>>,
+    /// The scroll container this backend reads at any point, if any.
+    scroll_position: Option<ScrollPosition>,
+    /// The points the scroll position was read at, in the order asked.
+    scroll_points: Arc<Mutex<Vec<(i32, i32)>>>,
 }
 
 impl MockBackend {
@@ -477,6 +481,8 @@ impl MockBackend {
             default_text: "hello".to_string(),
             selector: "Edit#input1".to_string(),
             asked: Arc::new(Mutex::new(Vec::new())),
+            scroll_position: None,
+            scroll_points: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
@@ -487,6 +493,8 @@ impl MockBackend {
             default_text: "default".to_string(),
             selector: "Edit#input1".to_string(),
             asked: Arc::new(Mutex::new(Vec::new())),
+            scroll_position: None,
+            scroll_points: Arc::new(Mutex::new(Vec::new())),
         }
     }
 }
@@ -578,6 +586,11 @@ impl AccessibilityBackend for MockBackend {
 
     fn selected_item_name(&self, _window_handle: i64) -> Option<(ElementDescription, String)> {
         None
+    }
+
+    fn scroll_position_at_point(&self, x: i32, y: i32) -> Option<ScrollPosition> {
+        self.scroll_points.lock().unwrap().push((x, y));
+        self.scroll_position.clone()
     }
 }
 
@@ -13716,5 +13729,119 @@ fn regression_682_a_click_whose_window_left_the_point_names_no_other_windows_ele
         element.name.as_deref(),
         Some("Game"),
         "named by the clicked window's title, read at the click"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// docent#228: where a settled scroll leaves its container
+// ---------------------------------------------------------------------------
+
+/// A list that scrolls vertically only, 42.5 % down its range.
+fn scrolled_list() -> ScrollPosition {
+    ScrollPosition {
+        element: ElementDescription {
+            tag: "List".to_string(),
+            name: Some("Files".to_string()),
+            selector: "List#files".to_string(),
+            ..Default::default()
+        },
+        vertical_percent: 42.5,
+        horizontal_percent: -1.0,
+    }
+}
+
+/// Five wheel events of 100 each, 20 ms apart from now, at the given points.
+fn send_wheel_at(harness: &WorkerTestHarness, points: &[(i32, i32)]) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    for (i, &(x, y)) in points.iter().enumerate() {
+        let mut raw = make_raw_event(RawEventType::Scroll, 100);
+        raw.sequence_id = i as u64 + 1;
+        raw.timestamp = now + i as u64 * 20;
+        raw.screen_x = x;
+        raw.screen_y = y;
+        raw.scroll_delta = 100.0;
+        harness.send_event(raw);
+    }
+}
+
+/// The one scroll among `events`: its element, `scroll_top` and `scroll_left`.
+fn the_scroll(events: &[ActionEvent]) -> (Option<ElementDescription>, f64, f64) {
+    let scrolls: Vec<_> = events
+        .iter()
+        .filter_map(|e| match &e.payload {
+            ActionPayload::Scroll {
+                element,
+                scroll_top,
+                scroll_left,
+                ..
+            } => Some((element.clone(), *scroll_top, *scroll_left)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(scrolls.len(), 1, "one scroll expected, got {scrolls:?}");
+    scrolls.into_iter().next().unwrap()
+}
+
+/// docent#228: a scroll that settles with no later input carries the
+/// container under its last wheel event and the position it was left at, as
+/// read when it settled, never a 0 nobody read.
+#[test]
+fn regression_228_a_settled_scroll_carries_its_container_and_the_position_read() {
+    let mut backend = MockBackend::new();
+    backend.scroll_position = Some(scrolled_list());
+    let points = backend.scroll_points.clone();
+    let harness = WorkerTestHarness::new(backend);
+    send_wheel_at(
+        &harness,
+        &[(100, 100), (100, 100), (100, 100), (100, 100), (640, 360)],
+    );
+    thread::sleep(Duration::from_millis(600));
+    let events = harness.shutdown();
+
+    let (element, top, left) = the_scroll(&events);
+    assert_eq!(element, Some(scrolled_list().element));
+    assert_eq!(top, 42.5);
+    assert_eq!(left, -1.0);
+    assert_eq!(
+        *points.lock().unwrap(),
+        vec![(640, 360)],
+        "read once, at the last wheel point"
+    );
+}
+
+/// docent#228: where no scroll container is found at the point, the scroll
+/// names no element and its position is the 0 the docs state as not read.
+#[test]
+fn regression_228_no_container_found_leaves_the_position_unread() {
+    let backend = MockBackend::new();
+    let points = backend.scroll_points.clone();
+    let harness = WorkerTestHarness::new(backend);
+    send_wheel_at(&harness, &[(640, 360); 5]);
+    thread::sleep(Duration::from_millis(600));
+    let events = harness.shutdown();
+
+    assert_eq!(the_scroll(&events), (None, 0.0, 0.0));
+    assert_eq!(*points.lock().unwrap(), vec![(640, 360)]);
+}
+
+/// docent#228: a scroll written before it settled (here at the stop) is not
+/// read: the container may still be moving, so the position is not known.
+#[test]
+fn regression_228_a_scroll_written_before_it_settled_is_not_read() {
+    let mut backend = MockBackend::new();
+    backend.scroll_position = Some(scrolled_list());
+    let points = backend.scroll_points.clone();
+    let harness = WorkerTestHarness::new(backend);
+    send_wheel_at(&harness, &[(640, 360); 5]);
+    thread::sleep(Duration::from_millis(50));
+    let events = harness.shutdown();
+
+    assert_eq!(the_scroll(&events), (None, 0.0, 0.0));
+    assert!(
+        points.lock().unwrap().is_empty(),
+        "no read for a scroll not settled"
     );
 }

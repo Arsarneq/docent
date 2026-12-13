@@ -3123,6 +3123,90 @@ mod side_effects_missing {
             scroll_events.len()
         );
     }
+
+    /// docent#228: a wheel scroll over a multiline edit that settles carries
+    /// the edit as the container it moved and the position UI Automation
+    /// reads for it, in percent of its range: down the vertical range, and
+    /// -1 sideways, where the edit does not scroll. Never the 0 nobody read.
+    #[test]
+    #[serial]
+    fn regression_228_a_settled_wheel_scroll_carries_the_edit_and_its_position() {
+        use docent_desktop_lib::capture::win32_bindings::{
+            SetWindowTextW, ES_MULTILINE, WS_VSCROLL,
+        };
+        let _desktop = DesktopGuard::new();
+        let (tx, rx) = mpsc::channel::<ActionEvent>();
+        let mut capture = WindowsCapture::new();
+        capture.set_excluded_pid(None);
+        capture.start(tx).unwrap();
+        thread::sleep(Duration::from_millis(200));
+
+        let (x, y, width, height) = (100, 100, 400, 300);
+        let hwnd = unsafe {
+            crate::expect_hwnd(
+                create_window(
+                    docent_desktop_lib::capture::win32_bindings::WS_EX_TOPMOST as u32,
+                    w!("EDIT"),
+                    w!(""),
+                    (WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE) as u32,
+                    x,
+                    y,
+                    width,
+                    height,
+                    None,
+                    None,
+                    None,
+                    Some(ptr::null()),
+                ),
+                "Failed to create scroll edit",
+            )
+        };
+        let lines: String = (1..=200).map(|i| format!("line {i}\r\n")).collect();
+        let wide: Vec<u16> = lines.encode_utf16().chain(std::iter::once(0)).collect();
+        unsafe {
+            crate::on_window_thread(|| {
+                let _ = SetWindowTextW(hwnd, windows_core::PCWSTR(wide.as_ptr()));
+            });
+        }
+        thread::sleep(Duration::from_millis(200));
+
+        let mut enigo = Enigo::new(&Settings::default()).unwrap();
+        enigo
+            .move_mouse(x + width / 2, y + height / 2, Coordinate::Abs)
+            .unwrap();
+        thread::sleep(Duration::from_millis(50));
+        enigo.scroll(5, enigo::Axis::Vertical).unwrap();
+        // Longer than the 300 ms a scroll settles in, with no input after it.
+        thread::sleep(Duration::from_millis(1000));
+
+        capture.stop().unwrap();
+        unsafe {
+            let _ = destroy_window(hwnd);
+        }
+        let events: Vec<_> = rx.try_iter().collect();
+
+        let scroll_events = scrolls(&events);
+        assert_eq!(scroll_events.len(), 1, "one scroll expected: {events:?}");
+        let ActionPayload::Scroll {
+            element,
+            scroll_top,
+            scroll_left,
+            ..
+        } = &scroll_events[0].payload
+        else {
+            unreachable!()
+        };
+        let element = element.as_ref().expect("the scroll names its container");
+        assert_eq!(
+            element.tag, "Edit",
+            "the container is the edit: {element:?}"
+        );
+        assert!(
+            *scroll_top > 0.0 && *scroll_top <= 100.0,
+            "scroll_top is the edit's position in percent, down its range: {scroll_top}"
+        );
+        assert_eq!(*scroll_left, -1.0, "the edit does not scroll sideways");
+    }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
