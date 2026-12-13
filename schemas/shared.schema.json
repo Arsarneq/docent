@@ -226,16 +226,7 @@
         },
         "value": {
           "type": "string",
-          "description": "The entered value; the session-format document states each platform's cut. Sensitive values are masked at capture — passwords, payment fields designated by their autocomplete tokens, and fields whose name/id matches the shared financial/secret/SSN pattern — and the element is flagged redacted."
-        },
-        "truncated": {
-          "const": true,
-          "description": "Present, and true, when `value` is a cut of the entered value. Absent when nothing was cut, and on a masked value."
-        },
-        "original_length": {
-          "type": "integer",
-          "minimum": 1,
-          "description": "The length the entered value had before the cut, in the unit the session-format document states for the platform's cut; written with `truncated`. Never written for a masked value."
+          "description": "The entered value, whole. Sensitive values are masked at capture — passwords, payment fields designated by their autocomplete tokens, and fields whose name/id matches the shared financial/secret/SSN pattern — and the element is flagged redacted."
         },
         "context_id": {
           "$ref": "#/$defs/context_id"
@@ -247,11 +238,7 @@
           "$ref": "#/$defs/capture_mode"
         }
       },
-      "required": ["type", "timestamp", "element", "value", "context_id", "capture_mode"],
-      "dependentRequired": {
-        "truncated": ["original_length"],
-        "original_length": ["truncated"]
-      }
+      "required": ["type", "timestamp", "element", "value", "context_id", "capture_mode"]
     },
     "action_select": {
       "properties": {

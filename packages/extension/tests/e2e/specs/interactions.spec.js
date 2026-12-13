@@ -563,9 +563,9 @@ test.describe('Contenteditable', () => {
   });
 });
 
-test.describe('Contenteditable entries over the cap', () => {
-  // Regression: #238 — a cut entry says it was cut, and how long it was.
-  test('editing a contenteditable host holding more than 500 characters writes its first 500, marked as cut with its length', async ({
+test.describe('Contenteditable entries of any length', () => {
+  // Regression: #238 — an entry is written whole, however long; no entry is cut.
+  test('editing a contenteditable host holding more than 500 characters writes the whole entry, with no mark of a cut', async ({
     testPage,
     serviceWorker,
   }) => {
@@ -590,13 +590,13 @@ test.describe('Contenteditable entries over the cap', () => {
     const actions = await getPendingActions(serviceWorker);
     const values = actions.filter((a) => a.type === 'type').map((a) => a.value);
     expect(values.length).toBe(1);
-    expect(values[0]).toBe('a'.repeat(300) + 'c'.repeat(200));
+    expect(values[0]).toBe(before + 'b');
     const [entry] = actions.filter((a) => a.type === 'type');
-    expect(entry.truncated).toBe(true);
-    expect(entry.original_length).toBe(before.length + 1);
+    expect('truncated' in entry).toBe(false);
+    expect('original_length' in entry).toBe(false);
   });
 
-  // Regression: #238 — an entry that fits the cap carries no mark.
+  // Regression: #238 — an entry at the old cap is written whole too.
   test('editing a contenteditable host holding 500 characters writes them whole, with no mark of a cut', async ({
     testPage,
     serviceWorker,

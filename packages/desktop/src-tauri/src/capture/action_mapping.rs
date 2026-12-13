@@ -8,7 +8,6 @@
 //
 // Governance declared in scripts/area-map.json (see its declared-governance entry): the actions mapped here are .docent.json fields; the per-platform schemas are authoritative for field semantics.
 
-use super::element_mapping::cut_text;
 use super::language::preferred_languages;
 use super::{
     ActionEvent, ActionPayload, CaptureMode, ElementDescription, HeldKeysAtAction,
@@ -209,8 +208,6 @@ pub fn map_event(
                 ActionPayload::Type {
                     element: element.clone(),
                     value: PASSWORD_MASK.to_string(),
-                    truncated: false,
-                    original_length: None,
                 }
             } else {
                 ActionPayload::typed(element.clone(), value)
@@ -319,16 +316,12 @@ pub fn map_event(
 // ---------------------------------------------------------------------------
 
 impl ActionPayload {
-    /// A `type` for an entered value that is not masked: the value up to the
-    /// cap, and where it was cut, the mark and the length it had before the
-    /// cut (docent#238).
+    /// A `type` for an entered value that is not masked: the value whole,
+    /// however long (docent#238).
     pub(crate) fn typed(element: ElementDescription, value: &str) -> Self {
-        let (value, original_length) = cut_text(value);
         ActionPayload::Type {
             element,
-            value,
-            truncated: original_length.is_some(),
-            original_length,
+            value: value.to_string(),
         }
     }
 }
@@ -448,15 +441,15 @@ mod tests {
     }
 
     #[test]
-    fn a_value_over_the_cap_is_cut_marked_and_given_its_length() {
-        let json = type_payload_json(&"é".repeat(150), false);
-        assert_eq!(json["value"], "é".repeat(100));
-        assert_eq!(json["truncated"], true);
-        assert_eq!(json["original_length"], 150);
+    fn a_long_value_is_written_whole_with_no_mark() {
+        let json = type_payload_json(&"é".repeat(5000), false);
+        assert_eq!(json["value"], "é".repeat(5000));
+        assert!(json.get("truncated").is_none());
+        assert!(json.get("original_length").is_none());
     }
 
     #[test]
-    fn a_value_within_the_cap_carries_no_mark() {
+    fn a_short_value_carries_no_mark() {
         for n in [1, 99, 100] {
             let json = type_payload_json(&"a".repeat(n), false);
             assert_eq!(json["value"], "a".repeat(n));

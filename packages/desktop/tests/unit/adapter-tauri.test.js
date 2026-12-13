@@ -942,22 +942,17 @@ describe('_redactSensitive leaves locators and provider facts untouched', () => 
     };
   }
 
-  // docent#238: the length of a masked value or text is no part of the file.
-  it('drops the cut marks and lengths of a masked value and text', () => {
+  // docent#238: the length of a masked text is no part of the file.
+  it('drops the cut mark and length of a masked text', () => {
     adapter.clearPendingActions();
     _testOnly.resetReorderState();
     const action = sensitiveAction();
-    action.truncated = true;
-    action.original_length = 400;
     action.element.text_truncated = true;
     action.element.text_original_length = 300;
     _testOnly.insertOrdered(action);
 
     const [stored] = adapter.getPendingActions();
     assert.equal(stored.element.redacted, true);
-    for (const key of ['truncated', 'original_length']) {
-      assert.equal(key in stored, false, key);
-    }
     for (const key of ['text_truncated', 'text_original_length']) {
       assert.equal(key in stored.element, false, key);
     }

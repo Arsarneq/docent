@@ -8,6 +8,7 @@
  */
 
 import { describe, it } from 'node:test';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import Ajv from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
@@ -106,9 +107,9 @@ describe('Schema validation: extension export', () => {
     assert.ok(valid, `Extension schema validation failed:\n${formatErrors(validateExtension)}`);
   });
 
-  // Regression: #238 — a cut value or text is marked, and the mark and the
-  // length it comes with are written together or not at all.
-  describe('a cut value or text', () => {
+  // Regression: #238 — a cut element text is marked, and the mark and the
+  // length it comes with are written together or not at all; no entered value is cut.
+  describe('a cut text', () => {
     const typeAction = (extra = {}, elementExtra = {}) => ({
       type: 'type',
       timestamp: 1,
@@ -129,8 +130,13 @@ describe('Schema validation: extension export', () => {
     });
     const accepts = (action) => validateExtension(buildExtensionExport([action]));
 
-    it('accepts a cut value with its length', () => {
-      assert.ok(accepts(typeAction({ truncated: true, original_length: 601 })));
+    it('has no cut mark on a type action: an entered value is written whole', () => {
+      const shared = JSON.parse(
+        readFileSync(new URL('../../../../schemas/shared.schema.json', import.meta.url), 'utf8'),
+      );
+      const props = shared.$defs.action_type.properties;
+      assert.equal('truncated' in props, false);
+      assert.equal('original_length' in props, false);
     });
     it('accepts a cut text with its length', () => {
       assert.ok(
@@ -143,10 +149,6 @@ describe('Schema validation: extension export', () => {
       );
     });
     it('rejects a mark that is not true, a length below 1 and a mark without its length', () => {
-      assert.equal(accepts(typeAction({ truncated: false, original_length: 601 })), false);
-      assert.equal(accepts(typeAction({ truncated: true, original_length: 0 })), false);
-      assert.equal(accepts(typeAction({ truncated: true })), false);
-      assert.equal(accepts(typeAction({ original_length: 601 })), false);
       assert.equal(accepts(typeAction({}, { text_truncated: true })), false);
       assert.equal(accepts(typeAction({}, { text_original_length: 150 })), false);
     });

@@ -1290,11 +1290,11 @@ fn worker_shutdown_flushes_pending_type_event() {
     }
 }
 
-/// Regression: #238 — a value over the cap is written cut, marked, with its
-/// length.
+/// Regression: #238 — an entered value is written whole, however long; no
+/// value is cut.
 /// https://github.com/Arsarneq/docent/issues/238
 #[test]
-fn regression_238_a_typed_value_over_the_cap_is_written_cut_and_marked() {
+fn regression_238_a_typed_value_is_written_whole_whatever_its_length() {
     let values = vec!["h".to_string(), "x".repeat(150)];
     let backend = MockBackend::with_focused_values(values);
     let harness = WorkerTestHarness::new(backend);
@@ -1347,9 +1347,9 @@ fn regression_238_a_typed_value_over_the_cap_is_written_cut_and_marked() {
     );
 
     let json = serde_json::to_value(&type_events[0].payload).unwrap();
-    assert_eq!(json["value"], "x".repeat(100));
-    assert_eq!(json["truncated"], true);
-    assert_eq!(json["original_length"], 150);
+    assert_eq!(json["value"], "x".repeat(150));
+    assert!(json.get("truncated").is_none());
+    assert!(json.get("original_length").is_none());
 }
 
 /// Regression: #298 — a commit flush drains buffered actions mid-capture, and

@@ -615,18 +615,13 @@ describe('SERVICE WORKER: redactSensitive masks value-derived locator entries in
     assert.equal(action.element.locators.length, 5, 'entries are never omitted');
   });
 
-  // docent#238: the length of a masked value or text is no part of the file.
-  it('drops the cut marks and lengths of a masked value and text', () => {
+  // docent#238: the length of a masked text is no part of the file.
+  it('drops the cut mark and length of a masked text', () => {
     const action = sensitiveAction();
-    action.truncated = true;
-    action.original_length = 4000;
     action.element.text_truncated = true;
     action.element.text_original_length = 400;
     redactSensitive(action);
     assert.equal(action.value, SENSITIVE_MASK);
-    for (const key of ['truncated', 'original_length']) {
-      assert.equal(key in action, false, key);
-    }
     for (const key of ['text_truncated', 'text_original_length']) {
       assert.equal(key in action.element, false, key);
     }

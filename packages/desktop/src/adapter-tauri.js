@@ -190,9 +190,7 @@ function _redactSensitive(action) {
   const el = action && action.element;
   if (el && typeof el === 'object' && !el.redacted && isSensitiveField(el)) {
     if (typeof action.value === 'string') action.value = SENSITIVE_MASK;
-    // The length of a masked value or text is no part of the file.
-    delete action.truncated;
-    delete action.original_length;
+    // The length of a masked text is no part of the file.
     delete el.text_truncated;
     delete el.text_original_length;
     el.text = null;
