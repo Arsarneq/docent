@@ -456,7 +456,7 @@ machine, including live-capture behaviour at the boundary.
   - a touch is held;
   - a wheel turn, a key press or a lifted touch came no longer ago than the 300 ms a scroll settles in (`SCROLL_DEBOUNCE` in `lib/capture-timing.js`).
 
-  A scroll that begins with none of them is the page's own (core CP-6) and is not written. So a scroll the page makes while the person's scroll is still settling is part of that scroll; a scroll that answers a left press on the page's content, the page's own or the browser's while a held drag nears the edge, is not written.
+  A scroll that begins with none of them is the page's own (core CP-6) and is not written. So a scroll the page makes while the person's scroll is still settling is part of that scroll; a scroll that answers a left press on the page's content, the page's own or the browser's while a held drag nears the edge, is not written. A scroll the page makes in answer to a key press, a typed character or Enter included, is written where it begins within those 300 ms, and not where it begins later. A press on a scrollbar drawn over the content (macOS's default) is taken for a press on the content, as the press's position is told against the element's client box, so a drag of such a scrollbar is not written.
 
 - Actions performed during a [storage-pressure pause](#storage-pressure) are not captured.
 - A middle-button click is not recorded, though the browser reports it to the page; a tab it opens arrives as a `context_open` with no action behind it, and a paste it makes on Linux is the `paste` action (ECP-15). The desktop records the click. A departure (core CP-19; [docent#707](https://github.com/Arsarneq/docent/issues/707)).
