@@ -593,7 +593,7 @@ On Windows the right Alt key is AltGr only while the Ctrl that Windows holds for
 
 Both platforms write the same for the same input, save where the browser gives the extension less with AltGr held, as Chrome on Windows does; the extension capture document states what it then writes, as a departure (ECP-12, [#862](https://github.com/Arsarneq/docent/issues/862)). The desktop capture document states the cases where the desktop cannot know AltGr, or a left Ctrl held with it (DCP-13).
 
-A recording made before `alt_graph` existed carries none, and its `ctrl` and `alt` are not by this rule: for AltGr the desktop wrote both `true`, the same as for Ctrl and Alt held together, and the extension wrote what that departure states.
+A recording made before `alt_graph` existed carries none, and its `ctrl` and `alt` are not by this rule: for AltGr the desktop wrote both `true`, the same as for Ctrl and Alt held together, and the extension in Chrome on Windows wrote what the browser reported: with AltGr, no Ctrl and no Alt at a key press, and `ctrl` `true` at a pointer action, whatever the person held.
 
 ### Extension only
 

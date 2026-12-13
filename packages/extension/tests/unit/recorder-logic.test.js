@@ -37,6 +37,7 @@ import {
   keyPressKind,
   isShortcut,
   modifiersOf,
+  leftCtrlLetGoWithinAltGr,
   isSensitiveElement,
   takesNoTypedText,
   NON_TEXT_TAGS,
@@ -1126,6 +1127,105 @@ describe('modifiersOf', () => {
         }
       }
     }
+  });
+});
+
+describe('modifiersOf with AltGr held on Windows', () => {
+  // docent#862: Chrome on Windows reports a Ctrl and an Alt held with AltGr
+  // as the system holds them: at a key press neither, at a pointer action the
+  // left Ctrl Windows holds for AltGr. The keys this document saw go down say
+  // what the person holds beside it (session format, Modifiers).
+  const event = ({ ctrl = false, alt = false, altGraph = true }) => ({
+    ctrlKey: ctrl,
+    shiftKey: false,
+    altKey: alt,
+    metaKey: false,
+    getModifierState: (name) => name === 'AltGraph' && altGraph,
+  });
+  const keys = (down, letGo = false) => ({
+    windows: true,
+    down: new Set(down),
+    leftCtrlLetGoWithinAltGr: letGo,
+  });
+  const written = (ctrl, alt, alt_graph) => ({
+    ctrl,
+    shift: false,
+    alt,
+    meta: false,
+    alt_graph,
+  });
+  // As measured on the Danish layout: the key press, then the click.
+  const atKey = event({});
+  const atClick = event({ ctrl: true });
+
+  it('regression_862_altgr_alone_is_alt_graph_at_a_key_and_at_a_click', () => {
+    const altGr = keys(['ControlLeft', 'AltRight']);
+    assert.deepEqual(modifiersOf(atKey, altGr), written(false, false, true));
+    assert.deepEqual(modifiersOf(atClick, altGr), written(false, false, true));
+  });
+
+  it('regression_862_a_left_alt_held_with_altgr_is_alt', () => {
+    const altAndAltGr = keys(['AltLeft', 'ControlLeft', 'AltRight']);
+    assert.deepEqual(modifiersOf(atKey, altAndAltGr), written(false, true, true));
+    assert.deepEqual(modifiersOf(atClick, altAndAltGr), written(false, true, true));
+  });
+
+  it('regression_862_a_right_ctrl_held_with_altgr_is_ctrl', () => {
+    const ctrlAndAltGr = keys(['ControlRight', 'ControlLeft', 'AltRight']);
+    assert.deepEqual(modifiersOf(atKey, ctrlAndAltGr), written(true, false, true));
+    assert.deepEqual(modifiersOf(atClick, ctrlAndAltGr), written(true, false, true));
+  });
+
+  it('regression_862_a_left_ctrl_with_altgr_is_not_known_and_not_written', () => {
+    // A left Ctrl held before AltGr gives the page the same key-down as the
+    // one Windows sends in front of AltGr: nothing tells them apart, and
+    // nothing unknown is added (ECP-12 states it as a departure).
+    const either = keys(['ControlLeft', 'AltRight']);
+    assert.deepEqual(modifiersOf(atClick, either), written(false, false, true));
+  });
+
+  it('regression_862_a_left_ctrl_let_go_within_altgr_leaves_the_right_alt_as_alt', () => {
+    // Windows lets go of its own left Ctrl with the person's, and gives the
+    // program the right Alt as an Alt, as the desktop writes it.
+    const letGo = keys(['AltRight'], true);
+    assert.deepEqual(modifiersOf(atKey, letGo), written(false, true, false));
+    assert.deepEqual(modifiersOf(event({}), letGo), written(false, true, false));
+    // A right Ctrl held with it stays Ctrl.
+    assert.deepEqual(
+      modifiersOf(atKey, keys(['ControlRight', 'AltRight'], true)),
+      written(true, true, false),
+    );
+  });
+
+  it('regression_862_without_altgr_or_off_windows_the_event_s_report_is_written', () => {
+    const ctrlAndAlt = event({ ctrl: true, alt: true, altGraph: false });
+    assert.deepEqual(
+      modifiersOf(ctrlAndAlt, keys(['ControlLeft', 'AltLeft'])),
+      written(true, true, false),
+    );
+    const elsewhere = { ...keys(['AltLeft', 'AltRight'], true), windows: false };
+    assert.deepEqual(modifiersOf(atClick, elsewhere), written(true, false, true));
+  });
+
+  describe('leftCtrlLetGoWithinAltGr', () => {
+    const key = (type, code, repeat = false) => ({ type, code, repeat });
+
+    it('regression_862_a_left_ctrl_up_with_altgr_held_is_noted_until_the_right_alt_is_let_go', () => {
+      const none = new Set();
+      const held = new Set(['AltRight']);
+      // Up with the right Alt seen down and not up.
+      assert.equal(leftCtrlLetGoWithinAltGr(false, key('keyup', 'ControlLeft'), held), true);
+      // Without it, and for a right Ctrl, nothing is noted: a right Alt this
+      // document did not see go down says nothing of what Windows holds.
+      assert.equal(leftCtrlLetGoWithinAltGr(false, key('keyup', 'ControlLeft'), none), false);
+      assert.equal(leftCtrlLetGoWithinAltGr(false, key('keyup', 'ControlRight'), held), false);
+      // Other keys and a held right Alt's repeat leave it as it was.
+      assert.equal(leftCtrlLetGoWithinAltGr(true, key('keydown', 'KeyE'), held), true);
+      assert.equal(leftCtrlLetGoWithinAltGr(true, key('keydown', 'AltRight', true), held), true);
+      // The right Alt let go, or pressed anew, ends it.
+      assert.equal(leftCtrlLetGoWithinAltGr(true, key('keyup', 'AltRight'), held), false);
+      assert.equal(leftCtrlLetGoWithinAltGr(true, key('keydown', 'AltRight'), held), false);
+    });
   });
 });
 
