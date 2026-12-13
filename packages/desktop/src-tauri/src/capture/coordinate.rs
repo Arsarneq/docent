@@ -94,10 +94,6 @@ pub fn fallback_element(window_title: &str, x: i32, y: i32) -> ElementDescriptio
     ElementDescription {
         tag: "unknown".to_string(),
         name: Some(window_title.to_string()),
-        id: None,
-        role: None,
-        element_type: None,
-        text: None,
         // Coordinate mode observes no element facts and no locator
         // candidates (the schema's whole-array-omitted case).
         selector: format!("coord:{x},{y}"),

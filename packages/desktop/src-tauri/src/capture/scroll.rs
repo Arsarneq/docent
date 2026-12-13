@@ -509,12 +509,25 @@ mod tests {
         let events = vec![RawScrollEvent {
             timestamp: 1000,
             delta_x: 0.0,
-            delta_y: 200.0,
+            delta_y: MIN_SCROLL_DISTANCE_PX,
         }];
         let results = process_scroll_events(&events);
         assert!(
             results.is_empty(),
-            "exactly 200 wheel-delta units should be discarded (≤ 200)"
+            "a displacement exactly at the floor should be discarded"
+        );
+    }
+
+    #[test]
+    fn horizontal_displacement_at_floor_is_discarded() {
+        let events = vec![RawScrollEvent {
+            timestamp: 1000,
+            delta_x: MIN_SCROLL_DISTANCE_PX,
+            delta_y: 0.0,
+        }];
+        assert!(
+            process_scroll_events(&events).is_empty(),
+            "a horizontal displacement exactly at the floor should be discarded"
         );
     }
 
@@ -523,7 +536,7 @@ mod tests {
         let events = vec![RawScrollEvent {
             timestamp: 1000,
             delta_x: 0.0,
-            delta_y: 200.1,
+            delta_y: MIN_SCROLL_DISTANCE_PX + 0.1,
         }];
         let results = process_scroll_events(&events);
         assert_eq!(results.len(), 1);
@@ -658,6 +671,35 @@ mod tests {
         let result = acc.try_flush(1300);
         assert!(result.is_none());
         assert!(!acc.has_pending());
+    }
+
+    #[test]
+    fn accumulator_discards_a_horizontal_displacement_at_floor() {
+        let mut acc = ScrollAccumulator::new();
+        acc.push(RawScrollEvent {
+            timestamp: 1000,
+            delta_x: MIN_SCROLL_DISTANCE_PX,
+            delta_y: 0.0,
+        });
+        assert!(acc.settled(1300).is_none());
+        assert!(acc.try_flush(1300).is_none());
+        assert!(!acc.has_pending());
+    }
+
+    #[test]
+    fn accumulator_last_timestamp_is_the_newest_waiting_event() {
+        let mut acc = ScrollAccumulator::new();
+        assert_eq!(acc.last_timestamp(), None);
+        for timestamp in [1000, 1100] {
+            acc.push(RawScrollEvent {
+                timestamp,
+                delta_x: 0.0,
+                delta_y: 120.0,
+            });
+        }
+        assert_eq!(acc.last_timestamp(), Some(1100));
+        acc.clear();
+        assert_eq!(acc.last_timestamp(), None);
     }
 
     #[test]

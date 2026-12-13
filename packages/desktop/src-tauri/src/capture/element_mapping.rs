@@ -478,11 +478,7 @@ pub fn map_element_fallback(control_type: &str, position: (i32, i32)) -> Element
 
     ElementDescription {
         tag: control_type.to_string(),
-        id: None,
         name: Some(name_desc.clone()),
-        role: None,
-        element_type: None,
-        text: None,
         selector: format!("{control_type}[{index}]"),
         // Fallback descriptions carry no provider facts and no locators.
         ..Default::default()
@@ -911,6 +907,8 @@ mod tests {
         assert_eq!(path_in_address_label(""), None);
         // A drive letter must be followed by its colon and backslash.
         assert_eq!(path_in_address_label(r"Address: Docs\x"), None);
+        // A drive letter inside a word starts no path.
+        assert_eq!(path_in_address_label(r"Address: XC:\Data"), None);
     }
 
     // -- cut_text ----------------------------------------------------------
@@ -1463,6 +1461,17 @@ mod tests {
     fn tree_path_entry_requires_an_identified_window_root() {
         let mut props = full_props();
         props.window_root_offset = None;
+        let el = map_element(&props);
+        assert!(!el
+            .locators
+            .iter()
+            .any(|l| matches!(l, LocatorEntry::TreePath { .. })));
+    }
+
+    #[test]
+    fn tree_path_entry_requires_the_window_root_inside_the_path() {
+        let mut props = full_props();
+        props.window_root_offset = Some(props.tree_path.len());
         let el = map_element(&props);
         assert!(!el
             .locators
