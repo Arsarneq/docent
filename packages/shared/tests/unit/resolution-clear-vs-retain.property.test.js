@@ -168,11 +168,15 @@ function materialize(scenario) {
   const { caseType, project_id, recording_id } = scenario;
   const ids = { project_id, recording_id };
 
-  // Two cases are meaningful only at recording granularity (a project-level
-  // accept/resolve always finds a home — it adds the project when absent), so
-  // force recording-level for the "no local project to apply into" failures.
+  // Three cases are meaningful only at recording granularity, so they are
+  // forced to it: the two "no local project to apply into" failures (a
+  // project-level accept always finds a home: it adds the project when absent),
+  // and the not-appendable one (a project-level Conflict is on the project's own
+  // name and metadata, and keeping a version of it changes no step record).
   const level =
-    caseType === 'accept-apply-failed' || caseType === 'resolve-apply-failed'
+    caseType === 'accept-apply-failed' ||
+    caseType === 'resolve-apply-failed' ||
+    caseType === 'resolve-not-appendable'
       ? 'recording'
       : scenario.level;
 
