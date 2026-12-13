@@ -69,8 +69,8 @@ same contract is held by
   step, whose deletion appends a tombstone to its history, a deleted recording
   or project leaves the device with its whole history, and the removal cannot
   be undone from the app. Whether a sync server's copy survives it is the
-  [Sync Protocol's](../../api/sync-protocol.md): a deleted recording's removal
-  is pushed, and a deleted project stays on the server and a later sync adds
+  [Sync Protocol's](../../api/sync-protocol.md): a recording deleted outside
+  a conflict has its removal pushed, and a deleted project stays on the server and a later sync adds
   it back ([extension guide — what a sync does](../../user/extension.md#what-a-sync-does)).
 
 ## Export and import
