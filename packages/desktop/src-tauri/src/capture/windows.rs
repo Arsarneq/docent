@@ -623,7 +623,7 @@ thread_local! {
 
     /// The click pre-capture the mouse hook asks (DCP-1): `ElementFromPoint`
     /// at left, right and middle button-down (a left press's answer is kept
-    /// for the click its release makes; with no press seen, at the release),
+    /// for the click its release makes),
     /// run on a pre-capture describer thread and waited on for at most the
     /// budget set at start from the system's hook timeout
     /// (`timing::pre_capture_budget_ms`), so the element is described while
@@ -2392,8 +2392,8 @@ fn end_click_pre_capture() {
 /// still holds a describer, when no describer is free, or when nothing could
 /// be described; the click is dispatched either way, and its worker describes
 /// it when this gave no element. Called at left, right and middle
-/// button-down (and at a left release with no press seen), so an answer
-/// describes the element pressed while the target window is still alive. The wait dispatches no message, so no
+/// button-down, so an answer describes the element pressed while the target
+/// window is still alive. The wait dispatches no message, so no
 /// hook call runs inside it.
 fn input_pre_capture_element(pid: u32, x: i32, y: i32) -> Option<super::ElementDescription> {
     INPUT_PRE_CAPTURE.with(|p| {
@@ -3204,10 +3204,9 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                         double_click_break_pair();
                     } else {
                         // Click detected — the element pressed, described at
-                        // the press; with no press seen, the element here,
-                        // described now, while the window is still alive.
-                        let pre_element =
-                            pressed.unwrap_or_else(|| input_pre_capture_element(pid, pt.x, pt.y));
+                        // the press (a click always follows a kept press,
+                        // which describes it).
+                        let pre_element = pressed.flatten();
                         let double = left_press.is_some_and(double_click_completed_by);
                         let (modifiers, ctrl_alt_read) = input_modifiers_foreground();
                         input_dispatch_raw_event(RawEvent {
