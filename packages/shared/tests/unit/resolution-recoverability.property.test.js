@@ -220,7 +220,7 @@ function adoptedUnit(m, projects) {
 }
 
 describe('Resolution keeps both versions recoverable', () => {
-  it('a successful keep/merge resolution retains every step record of BOTH the local and incoming versions, and preserves the retained snapshot', () => {
+  it('a successful keep/merge resolution retains every step record of BOTH versions of a recording, leaves the recordings of a kept project as held here, and preserves the retained snapshot', () => {
     fc.assert(
       fc.property(arbScenario, (scenario) => {
         const m = materialize(scenario);

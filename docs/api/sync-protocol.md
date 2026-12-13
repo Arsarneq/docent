@@ -795,8 +795,9 @@ changes. The chosen outcome is one of two:
     name and metadata (SP-9), so only they change: every recording stays as
     this device holds it, a unit of its own.
 
-  "Keep the changed version" of a delete-vs-change conflict is this same path
-  with the surviving version as the chosen state.
+  "Keep the changed version" of a delete-vs-change conflict adopts the
+  surviving version whole: a recording with its full step history, or a
+  project with its recordings.
 
 - **Accept the deletion.** The delete side of a delete-vs-change conflict is
   adopted only through an explicit delete choice: the unit is removed locally.

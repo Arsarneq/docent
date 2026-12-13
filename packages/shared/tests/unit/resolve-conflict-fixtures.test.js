@@ -520,9 +520,10 @@ describe('resolveConflict — project-level delete-vs-change', () => {
   });
 });
 
-// SP-16: keeping a version keeps both sides' step records, makes the kept
-// side's active steps the active ones step by step, and makes the kept side's
-// name and metadata the active ones; the other side's are not kept in the
+// SP-16: keeping a version of a recording keeps both sides' step records and
+// makes the kept side's active steps the active ones step by step; keeping a
+// version of a project leaves every recording as this device holds it; either
+// way the kept side's name and metadata become the active ones; the other side's are not kept in the
 // adopted state. Both platforms' sync hosts translate a keep choice through buildResolvedState.
 describe('buildResolvedState — what a kept version keeps', () => {
   const ids = () => {

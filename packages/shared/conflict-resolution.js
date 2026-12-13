@@ -896,7 +896,9 @@ function removeRecordingFromProject(project, recording_id) {
  * version** (`item.incoming`), applied **per-unit** — NOT to the adopted
  * keep/merge/delete state. A recording-level resolution touches only
  * that recording's baseline entry (siblings untouched), removing it when the
- * resolved-against incoming side is a deletion; a project-level resolution
+ * resolved-against incoming side is a deletion; keeping a version of a project
+ * present on both sides advances the agreement on its own fields alone, each
+ * recording's entry left as it was; any other project-level resolution
  * advances (or clears) the whole project baseline. Consequently a keep-incoming
  * choice reads as `already-converged` next cycle (nothing pushed), a keep-local or
  * merge choice reads as `changed-local-outgoing` (pushed), and a delete-vs-change
@@ -913,9 +915,10 @@ function removeRecordingFromProject(project, recording_id) {
  * part of `state` or `projects` is mutated. If any of them fails the resolution
  * aborts with the store and projects left entirely unchanged and the Conflict
  * still pending — both versions stay intact until the baseline is advanced and
- * the item cleared. On the keep path both sides' step records stay AFTER
- * resolution (the adopted history is a superset of both); only the kept side's
- * name and metadata are kept (SP-16). The retained incoming Sync_Snapshot, when
+ * the item cleared. On a recording's keep path both sides' step records stay
+ * AFTER resolution (the adopted history is a superset of both); a project kept
+ * on both sides leaves every recording as this device holds it; only the kept
+ * side's name and metadata are kept (SP-16). The retained incoming Sync_Snapshot, when
  * present, is surfaced on the result as an extra recovery handle.
  *
  * @param {import('./sync-types.js').SyncState} state - the loaded SyncState; its
