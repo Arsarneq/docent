@@ -59,6 +59,20 @@ same contract is held by
   [session-format §SF-8 and §SF-9](../../technical/session-format.md#steps);
   this document does not restate them.
 
+## Rename, edit metadata, delete
+
+- A user can rename a project or a recording and edit the metadata of either
+  after creating it. Each is a change to the project or recording record
+  itself and leaves no version record
+  ([extension guide — edit steps](../../user/extension.md#edit-steps)).
+- A user can delete a recording or a project, after a confirmation. Unlike a
+  step, whose deletion appends a tombstone to its history, a deleted recording
+  or project leaves the device with its whole history, and the removal cannot
+  be undone from the app. Whether a sync server's copy survives it is the
+  [Sync Protocol's](../../api/sync-protocol.md): a deleted recording's removal
+  is pushed, and a deleted project stays on the server and a later sync adds
+  it back ([extension guide — what a sync does](../../user/extension.md#what-a-sync-does)).
+
 ## Export and import
 
 - A user can export a project as a `.docent.json` file carrying the full
