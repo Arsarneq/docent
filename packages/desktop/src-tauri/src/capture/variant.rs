@@ -14,7 +14,7 @@ use windows_core::{IUnknown, BSTR};
 
 use super::win32_bindings::{
     VariantClear, VARENUM, VARIANT, VARIANT_FALSE, VARIANT_TRUE, VARTYPE, VT_BOOL, VT_BSTR, VT_I4,
-    VT_UNKNOWN,
+    VT_R8, VT_UNKNOWN,
 };
 
 /// One owned `VARIANT` value: built from a Rust value, read strictly by type,
@@ -68,6 +68,12 @@ impl Variant {
     pub fn as_i32(&self) -> Option<i32> {
         // SAFETY: the VARTYPE check selects the union field that is initialised.
         (self.vt() == VT_I4).then(|| unsafe { self.0.Anonymous.Anonymous.Anonymous.lVal })
+    }
+
+    /// The `f64` a `VT_R8` value holds; `None` for any other VARTYPE.
+    pub fn as_f64(&self) -> Option<f64> {
+        // SAFETY: the VARTYPE check selects the union field that is initialised.
+        (self.vt() == VT_R8).then(|| unsafe { self.0.Anonymous.Anonymous.Anonymous.dblVal })
     }
 
     /// The `bool` a `VT_BOOL` value holds; `None` for any other VARTYPE.
