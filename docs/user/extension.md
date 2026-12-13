@@ -206,6 +206,7 @@ The review view shows the incoming version. **Accept** applies it to your data a
 The conflict view shows **Your version** and **Incoming version** side by side. In a delete-vs-change conflict, the absent side reads "Deleted (no version on this side)". Choose **Keep your version** or **Keep incoming version**. The kept version becomes the active one:
 
 - When both sides carry a version, the recording's step history keeps the committed steps of both. A replaced step's earlier versions stay reachable through its History view.
+- Keeping a version of a project keeps a recording that only the other version holds, as that version holds it.
 - Keeping a deleted side removes the recording or project. A project you deleted on this device then comes back on a later sync, as [What a sync does](#what-a-sync-does) says; a project deleted on the server stays removed.
 
 Accepting a deletion is always an explicit choice: a conflict never resolves to one on its own.
