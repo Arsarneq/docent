@@ -43,7 +43,11 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { resolveConflict, DELETE_RESOLUTION } from '../../conflict-resolution.js';
+import {
+  resolveConflict,
+  DELETE_RESOLUTION,
+  buildKeepResolution,
+} from '../../conflict-resolution.js';
 import { createEmptySyncState, upsertConflict, getItem } from '../../sync-store.js';
 import { getBaseline, advanceBaseline } from '../../sync-baseline.js';
 import { digestProject } from '../../sync-digest.js';
@@ -516,5 +520,29 @@ describe('resolveConflict — project-level delete-vs-change', () => {
       null,
       'an accepted project deletion clears its baseline',
     );
+  });
+});
+
+// SP-16: keeping a version keeps both sides' step records, and the kept side's
+// name and metadata become the active ones; the other side's are not kept in the
+// adopted state.
+describe('buildKeepResolution — what a kept version keeps', () => {
+  it('regression_noissue_keeps_both_sides_steps_and_only_the_kept_sides_name_and_metadata', () => {
+    const mine = {
+      ...buildRecording('r1', [step('0001', 'L1', 1)]),
+      name: 'Mine',
+      metadata: { owner: 'me' },
+    };
+    const theirs = {
+      ...buildRecording('r1', [step('0002', 'L1', 1)]),
+      name: 'Theirs',
+      metadata: { owner: 'them', team: 'x' },
+    };
+    const kept = buildKeepResolution(mine, theirs, { newId: () => '0003' });
+
+    assert.equal(kept.name, 'Mine');
+    assert.deepStrictEqual(kept.metadata, { owner: 'me' });
+    assertAppendOnly(kept.steps, mine.steps, theirs.steps);
+    assert.ok(!JSON.stringify(kept).includes('Theirs'), "the other side's name is not kept");
   });
 });
