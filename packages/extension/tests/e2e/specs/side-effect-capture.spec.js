@@ -210,3 +210,136 @@ test.describe('Side-Effect Capture', () => {
     expect(types).toEqual(['click']);
   });
 });
+
+// A scroll the page makes by itself is no user action (core CP-6): it is
+// written only where it begins while the person's own scroll input is in
+// progress (extension ECP-12). Each page scroll below runs over several frames,
+// so it fires several scroll events and its net movement clears the floor.
+// https://github.com/Arsarneq/docent/issues/224
+test.describe('Scrolls the page makes', () => {
+  const SCROLL_PAGE = /* html */ `<!DOCTYPE html>
+<html><body style="margin:0">
+  <button id="btn">Click me</button>
+  <div id="box" style="width:300px;height:200px;overflow-y:scroll"><div style="height:3000px">box</div></div>
+  <div style="height:5000px"></div>
+</body></html>`;
+
+  // Scroll `target` (the page where it is null) down by 100 px a frame, `frames` times.
+  const SCROLL_IN_FRAMES = ({ id, frames }) =>
+    new Promise((resolve) => {
+      const el = id ? document.getElementById(id) : document.scrollingElement;
+      let n = 0;
+      const step = () => {
+        el.scrollTop += 100;
+        if (++n < frames) window.requestAnimationFrame(step);
+        else resolve(el.scrollTop);
+      };
+      window.requestAnimationFrame(step);
+    });
+
+  // Longer than the 300 ms a scroll takes to settle (SCROLL_DEBOUNCE): a
+  // scroll still waiting would have been written by now.
+  const SETTLED_MS = 1000;
+
+  test.beforeEach(async ({ testPage, serviceWorker }) => {
+    await setTestContent(testPage, SCROLL_PAGE);
+    await testPage.waitForTimeout(200);
+    await clearPendingActions(serviceWorker);
+  });
+
+  test('regression_224_a_page_scroll_with_no_input_is_not_written', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    const top = await testPage.evaluate(SCROLL_IN_FRAMES, { id: null, frames: 10 });
+    expect(top, 'precondition: the page scrolled past the floor').toBeGreaterThan(200);
+    await testPage.waitForTimeout(SETTLED_MS);
+    const actions = await getPendingActions(serviceWorker);
+    expect(actions.map((a) => a.type)).toEqual([]);
+  });
+
+  test('regression_224_a_container_scroll_with_no_input_is_not_written', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    const top = await testPage.evaluate(SCROLL_IN_FRAMES, { id: 'box', frames: 10 });
+    expect(top, 'precondition: the box scrolled past the floor').toBeGreaterThan(200);
+    await testPage.waitForTimeout(SETTLED_MS);
+    const actions = await getPendingActions(serviceWorker);
+    expect(actions.map((a) => a.type)).toEqual([]);
+  });
+
+  test('regression_224_a_scroll_a_click_handler_makes_is_not_written', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await testPage.evaluate((scrollInFrames) => {
+      const run = new Function(`return (${scrollInFrames})`)();
+      document.getElementById('btn').addEventListener('click', () => {
+        window.__docentTestScrolled = run({ id: null, frames: 10 });
+      });
+    }, SCROLL_IN_FRAMES.toString());
+    await testPage.click('#btn');
+    const top = await testPage.evaluate(() => window.__docentTestScrolled);
+    expect(top, 'precondition: the page scrolled past the floor').toBeGreaterThan(200);
+    await testPage.waitForTimeout(SETTLED_MS);
+    const actions = await getPendingActions(serviceWorker);
+    expect(actions.map((a) => a.type)).toEqual(['click']);
+  });
+
+  test('a scroll the person makes with the wheel is written', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await testPage.mouse.move(400, 500);
+    for (let i = 0; i < 5; i++) {
+      await testPage.mouse.wheel(0, 100);
+      await testPage.waitForTimeout(30);
+    }
+    await testPage.waitForTimeout(SETTLED_MS);
+    const top = await testPage.evaluate(() => document.scrollingElement.scrollTop);
+    expect(top, 'precondition: the wheel scrolled the page past the floor').toBeGreaterThan(200);
+    const actions = await getPendingActions(serviceWorker);
+    expect(actions.map((a) => a.type)).toEqual(['scroll']);
+  });
+
+  test("a scroll the person makes by dragging a container's scrollbar is written", async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    const box = await testPage.locator('#box').boundingBox();
+    const inner = await testPage.evaluate(() => document.getElementById('box').clientWidth);
+    expect(box.width - inner, 'precondition: the box shows a scrollbar').toBeGreaterThan(0);
+    const x = box.x + (box.width + inner) / 2;
+    await testPage.mouse.move(x, box.y + 20);
+    await testPage.mouse.down();
+    await testPage.mouse.move(x, box.y + 120, { steps: 10 });
+    await testPage.mouse.up();
+    await testPage.waitForTimeout(SETTLED_MS);
+    const top = await testPage.evaluate(() => document.getElementById('box').scrollTop);
+    expect(top, 'precondition: the drag scrolled the box past the floor').toBeGreaterThan(200);
+    const actions = await getPendingActions(serviceWorker);
+    expect(actions.filter((a) => a.type === 'scroll')).toHaveLength(1);
+  });
+
+  test("a scroll the person makes by dragging the page's scrollbar is written", async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    const { width, inner } = await testPage.evaluate(() => ({
+      width: window.innerWidth,
+      inner: document.documentElement.clientWidth,
+    }));
+    expect(width - inner, 'precondition: the page shows a scrollbar').toBeGreaterThan(0);
+    const x = (width + inner) / 2;
+    await testPage.mouse.move(x, 20);
+    await testPage.mouse.down();
+    await testPage.mouse.move(x, 120, { steps: 10 });
+    await testPage.mouse.up();
+    await testPage.waitForTimeout(SETTLED_MS);
+    const top = await testPage.evaluate(() => document.scrollingElement.scrollTop);
+    expect(top, 'precondition: the drag scrolled the page past the floor').toBeGreaterThan(200);
+    const actions = await getPendingActions(serviceWorker);
+    expect(actions.map((a) => a.type)).toEqual(['scroll']);
+  });
+});

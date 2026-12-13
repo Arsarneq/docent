@@ -851,6 +851,8 @@ describe('shouldCaptureScroll', () => {
     const settle = `}, ${SCROLL_DEBOUNCE});`;
     assert.equal(occurrences(floor), 1, `recorder.js applies the floor once as: ${floor}`);
     assert.equal(occurrences(settle), 1, `recorder.js applies the settle once as: ${settle}`);
+    const input = `Date.now() - scrollInputAt <= ${SCROLL_DEBOUNCE}`;
+    assert.equal(occurrences(input), 1, `recorder.js bounds the scroll input once as: ${input}`);
   });
 
   it('the content script declares the select synthetic-click window as the timing module does', () => {
