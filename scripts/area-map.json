@@ -356,6 +356,11 @@
       "governed-by": ["docs/test/unit.md"]
     },
     {
+      "path": "packages/shared/tests/unit/test-workflow-concurrency.test.js",
+      "reason": "Unit test of the suite workflow's concurrency setting — it reads .github/workflows/test.yml and holds the rule the CI guide states for superseded PR runs; the unit-suite orientation lists it.",
+      "governed-by": ["docs/guides/ci.md", "docs/test/unit.md"]
+    },
+    {
       "path": "packages/shared/tests/unit/report-clause-doc-words.test.js",
       "reason": "Unit tests for the word report over the documents that hold clauses — they exercise the report script itself, and the unit-suite orientation lists them.",
       "governed-by": ["docs/test/unit.md"]
