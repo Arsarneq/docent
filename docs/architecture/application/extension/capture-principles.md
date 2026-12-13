@@ -383,7 +383,8 @@ a storage warning with an explicit resume control; capture resumes
 automatically once usage drops below 7.5 MiB (hysteresis, so the state cannot
 flap at the boundary). A write that throws `QuotaExceededError` pauses
 capture the same way (the `exceeded` band — nothing writes past a physically
-full quota), and pressure never evicts: stored projects and the
+full quota), and it stays stopped, with no keep-recording choice, until
+usage is below 7.5 MiB. Pressure never evicts: stored projects and the
 already-captured buffer are left untouched, with space freed only by the
 user's own actions. Actions performed while paused are not captured — the
 pause is user-visible for exactly that reason. End-to-end specs pin the state

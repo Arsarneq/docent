@@ -59,7 +59,7 @@ The extension keeps projects and captured actions in the browser's storage, whic
 | "Storage is almost full — still recording. Export or delete a project to free space." | After you choose **Keep recording**                      | Running.                                                                                |
 | "Storage is full — capture stopped. Export or delete a project to free space."        | When the browser refuses a write because storage is full | Stopped. **Keep recording** is not offered.                                             |
 
-Docent never deletes anything to make room, so only your own actions free space: export the projects you want to keep, then delete projects or recordings you no longer need, or clear pending actions. The two almost-full banners clear, and capture resumes, once usage is below 7.5 MiB. The [persistence document](../architecture/system/persistence.md#storage-pressure) has the bands.
+Docent never deletes anything to make room, so only your own actions free space: export the projects you want to keep, then delete projects or recordings you no longer need, or clear pending actions. The banners clear, and capture resumes, once usage is below 7.5 MiB. The [persistence document](../architecture/system/persistence.md#storage-pressure) has the bands.
 
 ## Edit steps
 

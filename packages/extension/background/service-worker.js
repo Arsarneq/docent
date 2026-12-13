@@ -523,13 +523,14 @@ const stateRestored = (async () => {
   livePendingCount = stored.pendingCount ?? 0;
 
   // Rehydrate the storage-quota gate (#127) so an MV3 suspension doesn't silently
-  // forget the user's "keep recording" override or the warn hysteresis — otherwise
+  // forget the user's "keep recording" override or the warn and exceeded hysteresis — otherwise
   // capture would re-pause on the next wake. (This worker is the key's writer —
   // extension runtime ERT-3 — so the stored value is its own last state.)
   const quota = stored[STORAGE_QUOTA_KEY];
   if (quota) {
     userOverride = quota.override === true;
     wasWarn = quota.band === 'warn';
+    wasExceeded = quota.band === 'exceeded';
     storagePaused = quota.paused === true;
     publishedQuota = { band: quota.band, paused: quota.paused, override: quota.override === true };
   }
@@ -664,6 +665,7 @@ function inWriteQueue(task) {
 let storagePaused = false;
 let userOverride = false; // the user chose to keep recording past the warning (#127)
 let wasWarn = false; // band hysteresis: warn persists until usage < RESUME_BYTES
+let wasExceeded = false; // an exceeded band persists the same way (#1044)
 // Last { band, paused, override } published — avoids re-writing (and re-firing the
 // panel's onChanged) when nothing the panel cares about has moved.
 let publishedQuota = null;
@@ -683,9 +685,10 @@ async function evaluateStoragePressure({ exceeded = false } = {}) {
   } catch {
     if (!exceeded) return; // can't measure and nothing forced it — leave the gate as-is
   }
-  const band = classifyStoragePressure(bytesInUse, wasWarn, exceeded);
+  const band = classifyStoragePressure(bytesInUse, wasWarn, exceeded, wasExceeded);
   wasWarn = band === 'warn';
-  if (band === 'ok') userOverride = false; // back under control — re-arm the warning
+  wasExceeded = band === 'exceeded';
+  if (band !== 'warn') userOverride = false; // ok: re-arm the warning; exceeded: the choice no longer holds
   const paused = band === 'exceeded' || (band === 'warn' && !userOverride);
   storagePaused = paused;
   if (
