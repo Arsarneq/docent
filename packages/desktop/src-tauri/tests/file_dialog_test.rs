@@ -429,6 +429,33 @@ mod file_dialog_navigation {
         enigo.button(enigo::Button::Left, Direction::Click).unwrap();
     }
 
+    /// Find an on-screen element of `control_type` whose name `matches`,
+    /// scrolling down over a visible element of the same type (the
+    /// navigation pane for tree items, the file list for list items) while
+    /// it is not on screen yet. Gives up after ten scrolls of three lines.
+    fn scroll_to(
+        uia: &DialogUia,
+        enigo: &mut Enigo,
+        control_type: i32,
+        matches: impl Fn(&str) -> bool,
+    ) -> Option<(i32, i32)> {
+        // The first look waits for the view to settle after a navigation.
+        if let Some(found) = uia.find_on_screen(control_type, &matches, 3000) {
+            return Some(found);
+        }
+        for _ in 0..10 {
+            let (x, y) = uia.find_on_screen(control_type, |_| true, 300)?;
+            enigo.move_mouse(x, y, Coordinate::Abs).unwrap();
+            thread::sleep(Duration::from_millis(100));
+            enigo.scroll(3, Axis::Vertical).unwrap();
+            thread::sleep(Duration::from_millis(300));
+            if let Some(found) = uia.find_on_screen(control_type, &matches, 300) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
     /// Navigate the dialog: click "This PC" in the navigation pane, open the
     /// C: drive in the file list, then open the "Program Files" folder.
     /// Returns `true` if every target was found and acted on. A `false`
@@ -442,23 +469,10 @@ mod file_dialog_navigation {
     /// the pane at all, and with a long Quick access list "This PC" itself
     /// sits below the visible part of the pane.
     fn navigate_c_then_program_files(uia: &DialogUia, enigo: &mut Enigo) -> bool {
-        // 1. Click "This PC" in the navigation pane, scrolling the pane down
-        //    (over one of its visible items) until it is on screen.
-        let mut this_pc = None;
-        for _ in 0..10 {
-            this_pc = uia.find_on_screen(UIA_TREE_ITEM_CONTROL_TYPE_ID, |n| n == "This PC", 300);
-            if this_pc.is_some() {
-                break;
-            }
-            let Some((tx, ty)) = uia.find_on_screen(UIA_TREE_ITEM_CONTROL_TYPE_ID, |_| true, 300)
-            else {
-                break;
-            };
-            enigo.move_mouse(tx, ty, Coordinate::Abs).unwrap();
-            thread::sleep(Duration::from_millis(100));
-            enigo.scroll(3, Axis::Vertical).unwrap();
-            thread::sleep(Duration::from_millis(300));
-        }
+        // 1. Click "This PC" in the navigation pane.
+        let this_pc = scroll_to(uia, enigo, UIA_TREE_ITEM_CONTROL_TYPE_ID, |n| {
+            n == "This PC"
+        });
         let Some((tx, ty)) = this_pc else {
             uia.print_descendants("the \"This PC\" tree item");
             return false;
@@ -478,11 +492,11 @@ mod file_dialog_navigation {
         thread::sleep(Duration::from_millis(1000)); // folder load / list refresh #2
 
         // 3. Open "Program Files" (exact match, excluding the "(x86)" variant).
-        let Some((px, py)) = uia.find_on_screen(
-            UIA_LIST_ITEM_CONTROL_TYPE_ID,
-            |n| n == "Program Files",
-            3000,
-        ) else {
+        //    C:\ can hold enough folders that it sits below the visible list.
+        let program_files = scroll_to(uia, enigo, UIA_LIST_ITEM_CONTROL_TYPE_ID, |n| {
+            n == "Program Files"
+        });
+        let Some((px, py)) = program_files else {
             uia.print_descendants("the \"Program Files\" list item");
             return false;
         };
