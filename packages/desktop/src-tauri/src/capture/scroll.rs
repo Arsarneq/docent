@@ -509,12 +509,12 @@ mod tests {
         let events = vec![RawScrollEvent {
             timestamp: 1000,
             delta_x: 0.0,
-            delta_y: 200.0,
+            delta_y: MIN_SCROLL_DISTANCE_PX,
         }];
         let results = process_scroll_events(&events);
         assert!(
             results.is_empty(),
-            "exactly 200 wheel-delta units should be discarded (≤ 200)"
+            "a displacement exactly at the floor should be discarded"
         );
     }
 
@@ -522,12 +522,12 @@ mod tests {
     fn horizontal_displacement_at_floor_is_discarded() {
         let events = vec![RawScrollEvent {
             timestamp: 1000,
-            delta_x: 200.0,
+            delta_x: MIN_SCROLL_DISTANCE_PX,
             delta_y: 0.0,
         }];
         assert!(
             process_scroll_events(&events).is_empty(),
-            "exactly 200 horizontal wheel-delta units should be discarded (≤ 200)"
+            "a horizontal displacement exactly at the floor should be discarded"
         );
     }
 
@@ -536,7 +536,7 @@ mod tests {
         let events = vec![RawScrollEvent {
             timestamp: 1000,
             delta_x: 0.0,
-            delta_y: 200.1,
+            delta_y: MIN_SCROLL_DISTANCE_PX + 0.1,
         }];
         let results = process_scroll_events(&events);
         assert_eq!(results.len(), 1);
@@ -678,7 +678,7 @@ mod tests {
         let mut acc = ScrollAccumulator::new();
         acc.push(RawScrollEvent {
             timestamp: 1000,
-            delta_x: 200.0,
+            delta_x: MIN_SCROLL_DISTANCE_PX,
             delta_y: 0.0,
         });
         assert!(acc.settled(1300).is_none());
