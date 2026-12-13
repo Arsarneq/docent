@@ -19,8 +19,7 @@ jobs:
   # own past runs. Raising one is an edit to its own line.
 
   stryker-shared:
-    # Measured 2026-12-13: 44.5 minutes for the Stryker step, against the
-    # earlier bound of 60.
+    # Measured maximum: 44 minutes for the Stryker step (2026-12-13).
     timeout-minutes: 75
     runs-on: ubuntu-latest
     steps:
@@ -65,11 +64,10 @@ jobs:
           retention-days: 30
 
   stryker-extension:
-    # Measured 2026-12-12: 57 minutes for 2,264 mutants (1,482 on 2026-12-07,
-    # 42 minutes), and once cut off at 60. Each mutant runs the whole kill set,
-    # whose own length is set by tests that wait out the service worker's real
-    # bounds, so the run grows with every mutant. Measured again 2026-12-13:
-    # 60 minutes for the Stryker step, against the earlier bound of 75.
+    # Measured maximum: 60 minutes for the Stryker step (2026-12-13). Each
+    # mutant runs the whole kill set, whose own length is set by tests that
+    # wait out the service worker's real bounds, so the run grows with every
+    # mutant.
     timeout-minutes: 100
     runs-on: ubuntu-latest
     steps:
@@ -152,8 +150,8 @@ jobs:
   # needs to change with it — while `shard` is the matrix's only dimension,
   # since both values count every combination. fail-fast is off so every shard reports its own
   # slice whatever another one does. Every bound and step below applies per
-  # shard. Six shards since 2026-12-13: with four, the cargo-mutants step took
-  # 62, 99, 86 and 53 minutes, the slowest within 11 minutes of its bound.
+  # shard. The shard count is set so the slowest shard's cargo-mutants step
+  # sits well under that step's bound.
   cargo-mutants-desktop:
     timeout-minutes: 140
     runs-on: windows-latest
