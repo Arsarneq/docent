@@ -33,6 +33,13 @@ on:
 permissions:
   contents: read
 
+# A new push to a PR cancels the suite run on its older head; a push to main and
+# a publish call are never cancelled. Why, and the test that holds it:
+# docs/guides/ci.md §Superseded PR runs are cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   NODE_VERSION: '24'
 

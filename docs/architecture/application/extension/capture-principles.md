@@ -88,9 +88,11 @@ Because the registry is in-memory and the service worker can be suspended, a tab
 - lazily, when an append or a pointer-press report arrives from a tab with no registry entry at all (the missing-entry signature: a suspension is one cause, a clear whose seed does not re-cover that tab another), rather than false-rejecting a legitimate frame whose registration is gone;
 - ahead of a step commit and of a stop, for every tab the seed targets that has no registry entry, so the frames asked to end their typing include the tab typed into.
 
+A frame of a tab that keeps an entry can still be missing from it (another frame of the tab registered again first, after a suspension or a record-start clear). An append or a pointer-press report from such a frame is admitted, and the frame registered, when the browser's frame table names the sender's document as that frame's current, active document. A document the frame has navigated away from is no longer its current document, so its reports stay dropped. The frames asked to end their typing, at a step commit, at a stop and at a pointer press in another frame of the tab, are those of each tab the registry holds, as the registry and the frame table list them, so such a frame's typing ends there too; asking admits nothing.
+
 An entry departs along exactly three routes, the registry's own:
 
-- a subframe is dropped as it navigates away (a main frame is left in place — its registration follows on the load);
+- a subframe is dropped as it navigates away (a main frame is left in place — its registration follows on the load); until the navigation replaces its document, that document is still the frame's current one and is admitted again as stated above;
 - a closed tab's frames go with the tab;
 - the whole registry is cleared at record-start, ahead of the registry seed, and again on every record-stop path — a clear the recording-flag watch repeats when record-start or a record-stop path transitions the flag, and runs alone when a writer outside those paths transitions it.
 
@@ -301,11 +303,10 @@ The Right-click → Open in new tab row is
 the menu pick's proxy as core CP-17 states it: the `context_open` and the
 navigation that loads the link's destination together record the establishment.
 A click on a link the browser opens in a new tab, and a click whose page opens a
-window, are captured directly, and core CP-17 places the new context's entries
-beside them; the worker's suppression of a tab created in correlation with an
-in-page action (its recent-action test, ECP-8) withholds their `context_open`, a
-capture gap against core CP-17, whose link half
-[docent#252](https://github.com/Arsarneq/docent/issues/252) tracks.
+window, are captured directly, and the worker writes the new context's
+`context_open` beside them, as core CP-17 places it, whether the browser or the
+page's code opened the context; the navigation that loads a link's destination
+is written beside it as for the menu pick.
 
 ---
 
@@ -316,14 +317,15 @@ observable signals:
 
 - `event.isTrusted` rejects programmatic DOM events
 - Chrome's `transitionType` identifies browser chrome navigations vs effects
-- `programmaticTabs` set tracks every tab created within 500 ms after an
-  in-page action (`window.open()` and its like)
+- the page-opened tab set holds every tab created within 500 ms after an
+  in-page action (`window.open()` and its like), so that a close of such a tab
+  soon after an in-page action is taken for the page's `window.close()`
 - Timing windows (ECP-5 states where each lives; see code for values)
 
 The listed signals illustrate how this clause reads the stream;
 core CP-2 decides what the filter excludes: CP-6's effects, save a proxy (CP-7)
 and a context's establishment entries (CP-17); ECP-12 lists the surface's
-exceptions, and ECP-7 the establishment entries the worker withholds. Same-document (SPA) navigations are not
+exceptions. Same-document (SPA) navigations are not
 captured: navigate proxies come from committed navigations only, and no
 history-state or fragment listener exists.
 
@@ -418,7 +420,7 @@ machine, including live-capture behaviour at the boundary.
 - A second navigation to the same address within five seconds of the last recorded one in any tab, reloads excepted, is dropped as a repeat, and a re-navigation the user asked for with it. A departure (core CP-18; [docent#850](https://github.com/Arsarneq/docent/issues/850)).
 - A browser-chrome navigation the browser marks as redirected by the server or the page writes no `navigate`, so a typed address the site redirects records none. A departure (core CP-18; [docent#850](https://github.com/Arsarneq/docent/issues/850)).
 - A navigation into an internal scheme (exactly `chrome://`, `chrome-extension://` and `about:`), a typed address among them, is not written: the internal schemes are outside the surface.
-- A tab the user opened (Ctrl+T, Ctrl+N or Ctrl+Shift+T, for example) within 500 ms after an in-page action writes no `context_open`: the tab is taken for a page-opened one. A departure (core CP-18; [docent#851](https://github.com/Arsarneq/docent/issues/851)).
+- A tab a page opens with no user action behind it (from its own interval, where the browser lets it, for example) writes a `context_open`, as a tab the user opened does: the browser's tab events do not tell the two apart, and core CP-17 makes such a tab an effect until a user action is taken in it. A departure (core CP-18; [docent#851](https://github.com/Arsarneq/docent/issues/851)).
 - The close, within 2000 ms after an in-page action, of a tab the user opened within 500 ms after an in-page action is not written: the tab is taken for a page-opened one. A departure (core CP-18; [docent#851](https://github.com/Arsarneq/docent/issues/851)).
 - The user's close (Ctrl+W or the tab's X), within 2000 ms after an in-page action, of a tab a page opened is not written: the close is taken for the page's `window.close()`. A departure (core CP-18; [docent#851](https://github.com/Arsarneq/docent/issues/851)).
 - A click or right-click whose picked element is the body or the document element is not written. A departure (core CP-18; [docent#852](https://github.com/Arsarneq/docent/issues/852)).
@@ -458,6 +460,5 @@ machine, including live-capture behaviour at the boundary.
 - A scroll still settling in one frame is not ended by a key pressed in another frame of the tab: it is written when it settles, behind that key. A pointer press in another frame ends it. The desktop, which has no frames, writes it ahead of the key. A departure (core CP-19; [docent#710](https://github.com/Arsarneq/docent/issues/710)).
 - Typing, and a scroll still settling, in a frame whose page is busy for more than 500 ms are written out of place or lost. At a pointer press in another frame, its `type` or `scroll` is stored after that press's `click`. At a step commit and at a stop, it is no part of the step committed or the recording stopped: it goes into the next step where capture is on again when the page answers (after the panel's commit, or a pause and a resume), and is lost where capture is still off. The desktop writes the `type` and the `scroll` in place in each of these cases. A departure (core CP-18, CP-19; [docent#710](https://github.com/Arsarneq/docent/issues/710)).
 - Typing not yet written when capture is turned off by another route than a stop (a project created or opened, a recording opened, the active project or recording deleted) is written late or not at all: the entry of a `contenteditable` host is not written, and the entry of a field is written into the next capture if the field is still being typed into when its typing ends there. A scroll still settling then is not written. A departure (core CP-18; [docent#848](https://github.com/Arsarneq/docent/issues/848)).
-- After the browser suspends the extension's worker, where another frame of the tab loads or has its recorder injected before any action comes from the tab, actions in the tab's other frames are dropped until the frame acted in loads again, has its recorder injected again, or the next record-start (ECP-3). A departure (core CP-18; [docent#854](https://github.com/Arsarneq/docent/issues/854)).
 - Editing in a contenteditable host whose attribute is neither `""` nor lower-case `true` (`plaintext-only` or `TRUE`, for example), or in a host inside a shadow root, writes no `type`: it is not taken for a contenteditable host. A departure (core CP-18; [docent#853](https://github.com/Arsarneq/docent/issues/853)).
 - Editing in a contenteditable host whose text exceeds 500 characters is captured with a caveat: the `type` value is cut at 500 characters with no mark of the cut. A departure (core CP-18; [docent#238](https://github.com/Arsarneq/docent/issues/238)).

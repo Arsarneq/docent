@@ -27,7 +27,12 @@ import { createDispatchCooldown } from '../shared/dispatch-cooldown.js';
 import { checkImportFile, importFailureMessage } from '../shared/lib/validate-import.js';
 import { parseImportText } from '../shared/lib/import-project.js';
 import { loadSyncState, getSettings } from '../shared/sync-store.js';
-import { testConnection, settingsFingerprint } from '../shared/connection-test.js';
+import {
+  testConnection,
+  settingsFingerprint,
+  connectionStatusLine,
+  autoSyncHint,
+} from '../shared/connection-test.js';
 import {
   deriveIndicators,
   getProjectRowIndicators,
@@ -58,6 +63,7 @@ import {
   renderStepList as renderStepListHtml,
   renderStepDetail as renderStepDetailHtml,
 } from '../shared/views/render.js';
+import { metadataRowsFor, collectMetadata } from '../shared/views/metadata-editor.js';
 
 // ─── Elements ─────────────────────────────────────────────────────────────────
 
@@ -1737,34 +1743,11 @@ toggleAutoSync.addEventListener('change', async () => {
 function renderConnectionStatus(settings) {
   const el = settingsConnectionStatus;
   if (connectionTestInFlight) return; // leave the "Testing…" text in place
+  const line = connectionStatusLine(settings, syncSettings.serverUrl, syncSettings.apiKey);
   el.classList.remove('is-ok', 'is-error');
-  const currentFingerprint = syncSettings.serverUrl
-    ? settingsFingerprint(syncSettings.serverUrl, syncSettings.apiKey)
-    : null;
-  const forCurrentSettings =
-    settings.testedSettingsFingerprint != null &&
-    settings.testedSettingsFingerprint === currentFingerprint;
-  if (!forCurrentSettings || !settings.connectionTest) {
-    el.classList.add('hidden');
-    el.textContent = '';
-    return;
-  }
-  el.classList.remove('hidden');
-  switch (settings.connectionTest) {
-    case 'pass':
-      el.textContent = 'Connection OK.';
-      el.classList.add('is-ok');
-      break;
-    case 'auth':
-      el.textContent = 'Authentication failed — check your API key, then test again.';
-      el.classList.add('is-error');
-      break;
-    case 'unreachable':
-    default:
-      el.textContent = 'Server unreachable — check the address, then test again.';
-      el.classList.add('is-error');
-      break;
-  }
+  el.classList.toggle('hidden', !line);
+  el.textContent = line?.text ?? '';
+  if (line) el.classList.add(line.tone === 'ok' ? 'is-ok' : 'is-error');
 }
 
 /**
@@ -1780,24 +1763,10 @@ function renderConnectionStatus(settings) {
  */
 function renderAutoSyncHint(settings, active, enableable) {
   const el = settingsAutoSyncHint;
-  el.classList.remove('is-error');
-  if (active || enableable) {
-    el.classList.add('hidden');
-    el.textContent = '';
-    return;
-  }
-  let message;
-  if (!syncSettings.serverUrl) {
-    message = 'Configure a sync server above to enable auto-sync.';
-  } else if (settings.connectionTest === 'auth') {
-    // Reflect the SW's 401/403 auto-disable + needs-retest flag.
-    message = 'Auto-sync was turned off after an authentication failure. Test again to re-enable.';
-    el.classList.add('is-error');
-  } else {
-    message = 'Test the connection to enable auto-sync.';
-  }
-  el.textContent = message;
-  el.classList.remove('hidden');
+  const hint = autoSyncHint(settings, { hasServer: !!syncSettings.serverUrl, active, enableable });
+  el.classList.toggle('is-error', !!hint?.isError);
+  el.classList.toggle('hidden', !hint);
+  el.textContent = hint?.text ?? '';
 }
 
 /**
@@ -2207,15 +2176,23 @@ async function refreshViewAfterSync() {
   } else if (activeProject && !views.project.classList.contains('hidden')) {
     renderProjectDetail();
   } else if (workflowUnitRef && !views.syncWorkflow.classList.contains('hidden')) {
-    const unitRef = workflowUnitRef;
-    if (renderWorkflow(syncState, unitRef).kind === null) {
-      const { projects } = accepted(await send({ type: 'PROJECTS_GET_ALL' }));
-      workflowUnitRef = null;
-      await refreshSyncViews();
-      alert(syncSettledNotice(unitRef, projects));
-    } else {
-      await openWorkflow(unitRef);
-    }
+    await redrawOpenWorkflow();
+  }
+}
+
+/**
+ * Redraw the open resolution item from the current sync state, or, where the
+ * state holds nothing to resolve for it any more, close it and say so.
+ */
+async function redrawOpenWorkflow() {
+  const unitRef = workflowUnitRef;
+  if (renderWorkflow(syncState, unitRef).kind === null) {
+    const { projects } = accepted(await send({ type: 'PROJECTS_GET_ALL' }));
+    workflowUnitRef = null;
+    await refreshSyncViews();
+    alert(syncSettledNotice(unitRef, projects));
+  } else {
+    await openWorkflow(unitRef);
   }
 }
 
@@ -2228,13 +2205,12 @@ btnSyncWorkflowBack.addEventListener('click', () => {
 btnSettings.addEventListener('click', () => {
   // If already in settings, treat as Back
   if (!views.settings.classList.contains('hidden')) {
-    showView(settingsReturnView);
-    if (settingsReturnView === 'project') updateDispatchButton();
+    returnFromSettings();
     return;
   }
   // Find the currently visible non-settings view to return to
   const current = Object.entries(views).find(
-    ([key, el]) => key !== 'settings' && !el.classList.contains('hidden'),
+    ([key, el]) => key !== 'settings' && el && !el.classList.contains('hidden'),
   );
   settingsReturnView = current ? current[0] : 'projects';
   loadAndPopulateDispatchSettings();
@@ -2242,47 +2218,73 @@ btnSettings.addEventListener('click', () => {
   showView('settings');
 });
 
-btnSettingsBack.addEventListener('click', () => {
+/**
+ * Show the view Settings was opened from again. A resolution item is redrawn
+ * from the current sync state, since a sync may have ended while Settings
+ * covered it (returnToOpenWorkflow).
+ */
+function returnFromSettings() {
+  if (settingsReturnView === 'syncWorkflow') {
+    returnToOpenWorkflow().catch(() => refreshSyncViews());
+    return;
+  }
   showView(settingsReturnView);
   if (settingsReturnView === 'project') updateDispatchButton();
-});
+}
+
+/**
+ * Back from Settings to the resolution item it covered: the item is drawn
+ * from the current sync state before it is shown, so its old content is never
+ * shown or acted on; where nothing is left to resolve, the view it was opened
+ * from is shown with the settled notice. The item is let go while this runs,
+ * so a sync that ends meanwhile does not draw it or say so a second time.
+ */
+async function returnToOpenWorkflow() {
+  const unitRef = workflowUnitRef;
+  workflowUnitRef = null;
+  if (!unitRef) {
+    await refreshSyncViews();
+    return;
+  }
+  if (renderWorkflow(syncState, unitRef).kind === null) {
+    const projects = await heldProjects();
+    await refreshSyncViews();
+    alert(syncSettledNotice(unitRef, projects));
+    return;
+  }
+  await openWorkflow(unitRef);
+}
+
+btnSettingsBack.addEventListener('click', returnFromSettings);
 
 // ─── Metadata editor ──────────────────────────────────────────────────────────
 
 function renderMetadataList(container, metadata) {
   container.innerHTML = '';
-  if (!metadata || Object.keys(metadata).length === 0) return;
-  for (const [key, value] of Object.entries(metadata)) {
+  for (const { key, text, stored } of metadataRowsFor(metadata)) {
     const row = document.createElement('div');
     row.className = 'metadata-row';
-    const displayValue = Array.isArray(value) ? value.join(', ') : value;
     row.innerHTML = `
       <input class="metadata-key" type="text" value="${escapeHtml(key)}" placeholder="key" />
       <span class="metadata-eq">=</span>
-      <input class="metadata-value" type="text" value="${escapeHtml(displayValue)}" placeholder="value (comma = list)" />
-      <button class="btn btn--ghost btn--sm metadata-remove" title="Remove">&times;</button>
+      <input class="metadata-value" type="text" value="${escapeHtml(text)}" placeholder="value (comma = list)" />
+      <button class="btn btn--ghost btn--sm metadata-remove" title="Remove" aria-label="Remove">&times;</button>
     `;
+    // The stored entry the row was drawn from: the shared editor writes an
+    // untouched row back with it (shared/views/metadata-editor.js).
+    row.storedMetadata = stored;
     container.appendChild(row);
   }
 }
 
-function collectMetadata(container) {
-  const rows = container.querySelectorAll('.metadata-row');
-  const metadata = {};
-  for (const row of rows) {
-    const key = row.querySelector('.metadata-key').value.trim();
-    const value = row.querySelector('.metadata-value').value.trim();
-    if (key) {
-      // If value contains commas, store as array
-      metadata[key] = value.includes(',')
-        ? value
-            .split(',')
-            .map((v) => v.trim())
-            .filter(Boolean)
-        : value;
-    }
-  }
-  return Object.keys(metadata).length > 0 ? metadata : undefined;
+/** The map a save writes for what the list holds now, over the map it was drawn from. */
+function readMetadataList(container, stored) {
+  const rows = [...container.querySelectorAll('.metadata-row')].map((row) => ({
+    key: row.querySelector('.metadata-key').value,
+    text: row.querySelector('.metadata-value').value,
+    stored: row.storedMetadata,
+  }));
+  return collectMetadata(rows, stored);
 }
 
 function addMetadataRow(container) {
@@ -2292,7 +2294,7 @@ function addMetadataRow(container) {
     <input class="metadata-key" type="text" value="" placeholder="key" />
     <span class="metadata-eq">=</span>
     <input class="metadata-value" type="text" value="" placeholder="value (comma = list)" />
-    <button class="btn btn--ghost btn--sm metadata-remove" title="Remove">&times;</button>
+    <button class="btn btn--ghost btn--sm metadata-remove" title="Remove" aria-label="Remove">&times;</button>
   `;
   container.appendChild(row);
 }
@@ -2320,15 +2322,21 @@ btnAddProjectMetadata.addEventListener('click', () => {
 projectMetadataList.addEventListener('click', async (e) => {
   if (e.target.classList.contains('metadata-remove')) {
     e.target.closest('.metadata-row').remove();
-    await saveMetadata(activeProject, collectMetadata(projectMetadataList), (metadata) =>
-      send({ type: 'PROJECT_SET_METADATA', project_id: activeProject.project_id, metadata }),
+    await saveMetadata(
+      activeProject,
+      readMetadataList(projectMetadataList, activeProject.metadata),
+      (metadata) =>
+        send({ type: 'PROJECT_SET_METADATA', project_id: activeProject.project_id, metadata }),
     );
   }
 });
 
 projectMetadataList.addEventListener('change', async () => {
-  await saveMetadata(activeProject, collectMetadata(projectMetadataList), (metadata) =>
-    send({ type: 'PROJECT_SET_METADATA', project_id: activeProject.project_id, metadata }),
+  await saveMetadata(
+    activeProject,
+    readMetadataList(projectMetadataList, activeProject.metadata),
+    (metadata) =>
+      send({ type: 'PROJECT_SET_METADATA', project_id: activeProject.project_id, metadata }),
   );
 });
 
@@ -2340,15 +2348,19 @@ btnAddRecordingMetadata.addEventListener('click', () => {
 recordingMetadataList.addEventListener('click', async (e) => {
   if (e.target.classList.contains('metadata-remove')) {
     e.target.closest('.metadata-row').remove();
-    await saveMetadata(activeRecording, collectMetadata(recordingMetadataList), (metadata) =>
-      send({ type: 'RECORDING_SET_METADATA', ...shownIds(), metadata }),
+    await saveMetadata(
+      activeRecording,
+      readMetadataList(recordingMetadataList, activeRecording.metadata),
+      (metadata) => send({ type: 'RECORDING_SET_METADATA', ...shownIds(), metadata }),
     );
   }
 });
 
 recordingMetadataList.addEventListener('change', async () => {
-  await saveMetadata(activeRecording, collectMetadata(recordingMetadataList), (metadata) =>
-    send({ type: 'RECORDING_SET_METADATA', ...shownIds(), metadata }),
+  await saveMetadata(
+    activeRecording,
+    readMetadataList(recordingMetadataList, activeRecording.metadata),
+    (metadata) => send({ type: 'RECORDING_SET_METADATA', ...shownIds(), metadata }),
   );
 });
 

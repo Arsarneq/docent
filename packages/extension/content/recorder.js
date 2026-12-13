@@ -288,10 +288,11 @@
    * (standard non-piercing matching, document order) and report how many
    * elements matched and where the acted-on element sits among them.
    *
-   * Returns null when not measurable: no queryable document (legacy doubles),
-   * an invalid selector (querySelectorAll throws), or a zero-count result —
-   * the schema's minimum for match_count is 1, and an absent pair means
-   * "not measured, never a guess". Zero counts arise for shadow-tree targets,
+   * Returns null when not measurable: no queryable document (legacy doubles) or
+   * an invalid selector (querySelectorAll throws). A selector that matched
+   * nothing is measured: `{ match_count: 0, match_index: null }`, which
+   * {@link buildLocators} writes as `match_index: null` with no `match_count`
+   * (the format's measured zero). Zero counts arise for shadow-tree targets,
    * which document-rooted non-piercing matching cannot see.
    *
    * @param {object|null} doc — the element's ownerDocument (or a test double)
@@ -307,7 +308,7 @@
     } catch {
       return null;
     }
-    if (!list || list.length === 0) return null;
+    if (!list) return null;
     const i = Array.prototype.indexOf.call(list, el);
     return { match_count: list.length, match_index: i === -1 ? null : i };
   }
@@ -397,7 +398,7 @@
       }
       if (node.id) {
         const idStats = matchStats(doc, `#${cssEscape(node.id)}`, node);
-        if (!idStats || idStats.match_count === 1) break;
+        if (!idStats || idStats.match_count <= 1) break;
       }
       node = node.parentElement;
     }
@@ -798,9 +799,8 @@
     return found;
   }
 
-  /** Where `el` stands among `matches`, as a measured pair, or null when it matches nothing. */
+  /** Where `el` stands among `matches`, as a measured pair; no matches is the measured zero. */
   function pairOf(matches, el) {
-    if (matches.length === 0) return null;
     const i = matches.indexOf(el);
     return { match_count: matches.length, match_index: i === -1 ? null : i };
   }
@@ -868,7 +868,8 @@
    * Build the element's locator candidates (docent#132): observed facts about
    * how the element could be addressed, each with the measured
    * match_count/match_index pair where cheap to measure (absent = not
-   * measured). Entries follow the schema's declaration order; empty-valued
+   * measured; a candidate that matched nothing is match_index null with no
+   * match_count). Entries follow the schema's declaration order; empty-valued
    * candidates are omitted.
    *
    * The `text` value is the element's rendered text only (never a form
@@ -885,7 +886,9 @@
     const doc = el.ownerDocument ?? null;
     const locators = [];
     const add = (entry, stats) => {
-      if (stats) {
+      if (stats && stats.match_count === 0) {
+        entry.match_index = null;
+      } else if (stats) {
         entry.match_count = stats.match_count;
         entry.match_index = stats.match_index;
       }
@@ -905,7 +908,6 @@
           { strategy: 'test_id', attribute: attr, value: v },
           matchStats(doc, `[${attr}="${cssString(v)}"]`, el),
         );
-        break;
       }
     }
 
@@ -928,7 +930,7 @@
     }
     {
       let stats = null;
-      if (tagList && tagList.length > 0) {
+      if (tagList) {
         const i = Array.prototype.indexOf.call(tagList, el);
         stats = { match_count: tagList.length, match_index: i === -1 ? null : i };
       }
@@ -961,15 +963,13 @@
       const textVal = normalizeText(rawText);
       if (textVal && textVal.length <= 100) {
         let stats = null;
-        if (tagList && tagList.length > 0 && tagList.length <= TEXT_MEASURE_MAX) {
+        if (tagList && tagList.length <= TEXT_MEASURE_MAX) {
           const matches = [];
           for (let i = 0; i < tagList.length; i++) {
             if (normalizeText(tagList[i].innerText ?? '') === textVal) matches.push(tagList[i]);
           }
-          if (matches.length > 0) {
-            const idx = matches.indexOf(el);
-            stats = { match_count: matches.length, match_index: idx === -1 ? null : idx };
-          }
+          const idx = matches.indexOf(el);
+          stats = { match_count: matches.length, match_index: idx === -1 ? null : idx };
         }
         add({ strategy: 'text', value: textVal }, stats);
       }

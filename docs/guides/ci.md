@@ -284,6 +284,10 @@ The required status is `codecov/patch`, configured in [`.github/codecov.yml`](..
 
 `ci-gate` needs every other job in the workflow except `desktop-e2e-tests` (until its green week, above), always runs, and fails if any of them ended in a state other than success or skipped. It exists so the whole graph reports one aggregate verdict: the single check an external merge requirement can key on.
 
+### Superseded PR runs are cancelled
+
+A new push to a PR cancels the suite run still going on the PR's older head, because that commit can no longer merge. The workflow's `concurrency` group is `pr-` and the PR number, so two PRs never cancel each other. A push to `main` and a publish call each get a group of their own (`run-` and the run id) and are never cancelled. On the old head, `ci-gate` still runs (`if: always()`), reads its cancelled needs and fails, so a superseded head shows a red gate; the new head's run is the one the merge waits on. The setting is held by [`test-workflow-concurrency.test.js`](../../packages/shared/tests/unit/test-workflow-concurrency.test.js), run in the `unit-tests` job.
+
 ## Scheduled runs
 
 ### Weekly mutation run

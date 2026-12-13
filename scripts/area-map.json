@@ -356,6 +356,11 @@
       "governed-by": ["docs/test/unit.md"]
     },
     {
+      "path": "packages/shared/tests/unit/test-workflow-concurrency.test.js",
+      "reason": "Unit test of the suite workflow's concurrency setting — it reads .github/workflows/test.yml and holds the rule the CI guide states for superseded PR runs; the unit-suite orientation lists it.",
+      "governed-by": ["docs/guides/ci.md", "docs/test/unit.md"]
+    },
+    {
       "path": "packages/shared/tests/unit/report-clause-doc-words.test.js",
       "reason": "Unit tests for the word report over the documents that hold clauses — they exercise the report script itself, and the unit-suite orientation lists them.",
       "governed-by": ["docs/test/unit.md"]
@@ -1189,7 +1194,7 @@
     },
     {
       "path": "packages/extension/tests/e2e/specs/registry-departures.spec.js",
-      "reason": "The registry departure-route spec: the departure routes and the arrival-side lazy reseed pinned through the worker-state introspection handle, with suspension loss simulated and labeled. The extension capture doctrine owns the departure routes and its row names this spec (ECP-3); the extension runtime states the handle's surface, and its persisted-state judgment cites this spec's simulated-loss probes of the rebuildable-state class and the programmatic-tab correlation marker (ERT-1); the extension capture doctrine's exceptions judgment names this spec in its justification (ECP-12); the end-to-end suite document lists it and states the harness contract.",
+      "reason": "The registry departure-route spec: the departure routes and the arrival-side lazy reseed pinned through the worker-state introspection handle, with the registry's suspension loss simulated and labeled and the page-opened tab set held across a real worker stop. The extension capture doctrine owns the departure routes and its row names this spec (ECP-3); the extension runtime states the handle's surface, and its persisted-state judgment cites this spec's simulated-loss probe of the rebuildable-state class and its worker-stop case for the page-opened tab set (ERT-1); the extension capture doctrine's exceptions judgment names this spec in its justification (ECP-12); the end-to-end suite document lists it and states the harness contract.",
       "governed-by": [
         "docs/architecture/application/extension/capture-principles.md",
         "docs/architecture/application/extension/runtime.md",
@@ -1257,6 +1262,11 @@
       "path": "packages/shared/tests/unit/send-gate.test.js",
       "reason": "Both panels' send gate, run against the shared module: button state, recording selection, the confirmation summary, and the cancel path. The dispatch protocol defines send eligibility and names this suite as its pin (DI-13); the unit-suite orientation lists it.",
       "governed-by": ["docs/api/dispatch.md", "docs/test/unit.md"]
+    },
+    {
+      "path": "packages/shared/tests/unit/metadata-editor.test.js",
+      "reason": "Both panels' metadata editor, run against the shared module: the rows a stored map is drawn as and the map a save writes. The sync protocol holds an absent map and an empty one apart (SP-9), the extension guide states how the editor saves rows, and the unit-suite orientation lists the suite.",
+      "governed-by": ["docs/api/sync-protocol.md", "docs/user/extension.md", "docs/test/unit.md"]
     },
     {
       "path": "packages/extension/tests/unit/{frame-trust,service-worker-static-import}.test.js",

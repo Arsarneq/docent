@@ -64,21 +64,24 @@ export const SCROLL_MIN_DISTANCE_PX = 200;
 // ─── Service Worker Timing ──────────────────────────────────────────────────
 
 /**
- * Determine if a tab creation is a side-effect of window.open().
+ * Mark a new tab page-opened (window.open(), a target=_blank link) when an
+ * in-page action came this recently; its context_open is written either way.
  *
  * Trade-off at 500ms:
- * - Too short → window.open() from async handlers leaks context_open.
- * - Too long → Ctrl+T shortly after a click is wrongly suppressed.
+ * - Too short → a tab an async handler opens is not marked, so its scripted
+ *   close is written as the user's.
+ * - Too long → a Ctrl+T tab shortly after a click is marked, so the user's
+ *   close of it soon after a click is not written.
  */
 export const TAB_CREATED_USER_ACTION_WINDOW = 500;
 
 /**
- * Determine if a programmatic tab close is from window.close().
- * Only applies to tabs in the programmaticTabs set.
+ * Determine if the close of a page-opened tab is from window.close().
+ * Only applies to tabs in the page-opened tab set (lib/page-opened-tabs.js).
  *
  * Trade-off at 2000ms:
  * - Too short → delayed window.close() leaks context_close.
- * - Too long → user closing a programmatic tab shortly after a click is suppressed.
+ * - Too long → user closing a page-opened tab shortly after a click is suppressed.
  */
 export const TAB_CLOSED_USER_ACTION_WINDOW = 2000;
 
