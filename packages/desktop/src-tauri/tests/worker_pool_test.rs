@@ -442,11 +442,15 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 
+use docent_desktop_lib::capture::timing::{
+    FOREGROUND_CORRELATION_MS, WINDOW_LIFECYCLE_CORRELATION_MS,
+};
 use docent_desktop_lib::capture::worker_pool::{
     dispatch_introducing, focus_names_a_part, key_number_param, selection_params, worker_loop,
-    worker_loop_with_timings, AccessibilityBackend, ContextIntroductions, ControlLook,
-    ControlNature, PartFocusNote, PendingBuffers, ScrollPosition, SelectionControl,
-    FOCUS_EPOCH_PERSON_STEP, KEY_IN_OPEN_MENU, VALUE_CHANGE_WITH_NO_KEY,
+    worker_loop_with_timings, AccessibilityBackend, AtDestroy, ContextIntroductions, ControlLook,
+    ControlNature, LeftBehind, OpenedWindow, PartFocusNote, PendingBuffers, ScrollPosition,
+    SelectionControl, WindowOpens, FOCUS_EPOCH_PERSON_STEP, KEY_IN_OPEN_MENU,
+    VALUE_CHANGE_WITH_NO_KEY,
 };
 use docent_desktop_lib::capture::{
     ActionPayload, CaptureError, CaptureMode, ElementDescription, Modifiers,
@@ -9168,6 +9172,257 @@ fn a_switch_into_the_window_in_front_stands_for_its_late_activation() {
     assert!(!contexts.activation_switches(DIALOG));
     // Back to Notepad by a correlated activation: written.
     assert!(contexts.activation_switches(NOTEPAD));
+}
+
+/// A window a click opens comes in front right behind its `context_open`:
+/// that activation is the open's own (core CP-17, DCP-7) and writes no
+/// `context_switch`. On the code before the fix the window's switch was the
+/// only record of it, and after the open was written the switch followed it.
+#[test]
+fn regression_noissue_the_activation_of_a_window_right_behind_its_open_writes_no_switch() {
+    const OPENED: i64 = 600;
+    let mut contexts = ContextIntroductions::default();
+    assert!(!contexts.switch_before(&key_in(NOTEPAD, 0x41), NOTEPAD, NOTEPAD));
+    let open = event_in(RawEventType::WindowCreate, OPENED, 0, NO_MODIFIERS);
+    contexts.note_open(OPENED, 1_000);
+    assert!(!contexts.switch_before(&open, OPENED, NOTEPAD));
+    // In front 4 ms after the open: the open's own activation.
+    assert!(!contexts.foreground_switches(OPENED, 1_004, false));
+    // It counts as the window in front: a late second report writes nothing,
+    // and a click back into Notepad is a switch.
+    assert!(!contexts.activation_switches(OPENED));
+    assert!(contexts.press_switches(NOTEPAD, OPENED));
+}
+
+/// A window that was opened without coming in front, and that the person
+/// brings in front later, takes its `context_switch`: only the activation
+/// within the foreground correlation window of the open is the open's own.
+#[test]
+fn an_activation_late_after_the_open_is_the_persons_and_is_written() {
+    const OPENED: i64 = 600;
+    let mut contexts = ContextIntroductions::default();
+    assert!(!contexts.switch_before(&key_in(NOTEPAD, 0x41), NOTEPAD, NOTEPAD));
+    contexts.note_open(OPENED, 1_000);
+    let open = event_in(RawEventType::WindowCreate, OPENED, 0, NO_MODIFIERS);
+    assert!(!contexts.switch_before(&open, OPENED, NOTEPAD));
+    assert!(contexts.foreground_switches(OPENED, 1_000 + FOREGROUND_CORRELATION_MS + 1, false));
+    // And the activation of another window right behind the open is not the
+    // open's.
+    let mut contexts = ContextIntroductions::default();
+    contexts.note_open(OPENED, 1_000);
+    assert!(contexts.foreground_switches(DIALOG, 1_004, false));
+}
+
+/// After the window the input went to closed, the system puts another window
+/// in front. Into a window the recording introduced that is a cascade (core
+/// CP-17) and writes nothing; into one it has not introduced it is that
+/// window's establishment and is written.
+#[test]
+fn regression_noissue_the_activation_behind_a_closed_window_is_written_only_into_a_new_context() {
+    const CLOSED: i64 = 700;
+    const NEVER_SEEN: i64 = 701;
+    let mut contexts = ContextIntroductions::default();
+    assert!(!contexts.switch_before(&key_in(NOTEPAD, 0x41), NOTEPAD, NOTEPAD));
+    assert!(contexts.press_switches(CLOSED, NOTEPAD));
+    let switch = event_in(RawEventType::Foreground, CLOSED, 0, NO_MODIFIERS);
+    assert!(!contexts.switch_before(&switch, CLOSED, NOTEPAD));
+    let click = event_in(RawEventType::Click, CLOSED, 0, NO_MODIFIERS);
+    assert!(!contexts.switch_before(&click, CLOSED, CLOSED));
+    // The click closed the window; Notepad, introduced, comes in front.
+    assert!(!contexts.foreground_switches(NOTEPAD, 2_000, true));
+    // Notepad counts as the window in front from then on.
+    assert!(!contexts.activation_switches(NOTEPAD));
+    assert!(contexts.press_switches(CLOSED, NOTEPAD));
+    // A window the recording never introduced, in front behind a close.
+    assert!(contexts.foreground_switches(NEVER_SEEN, 3_000, true));
+    // With the window the input went to still there, an activation is a
+    // switch as before.
+    assert!(contexts.foreground_switches(NOTEPAD, 4_000, false));
+}
+
+/// Whether the window the input went to is gone when another comes in front
+/// ([`LeftBehind::gone`]): it was the window in front, the input went to it,
+/// the input was no key the system takes (an Alt+Tab is the person's own
+/// switch, DCP-6), and it is no longer shown.
+#[test]
+fn the_window_left_behind_is_gone_only_where_the_input_went_to_it_and_it_is_no_longer_shown() {
+    const B: i64 = 555;
+    let closed = LeftBehind {
+        was_in_front: B,
+        input_root: B,
+        input_is_system_key: false,
+        still_shown: false,
+    };
+    assert!(closed.gone(NOTEPAD));
+    assert!(!LeftBehind {
+        still_shown: true,
+        ..closed
+    }
+    .gone(NOTEPAD));
+    assert!(!LeftBehind {
+        input_is_system_key: true,
+        ..closed
+    }
+    .gone(NOTEPAD));
+    assert!(!LeftBehind {
+        input_root: NOTEPAD,
+        ..closed
+    }
+    .gone(NOTEPAD));
+    assert!(!LeftBehind {
+        was_in_front: 0,
+        input_root: 0,
+        ..closed
+    }
+    .gone(NOTEPAD));
+    // A second report of the same window's activation leaves nothing behind.
+    assert!(!closed.gone(B));
+}
+
+/// A titled, unowned window of process 42, as read at its open.
+fn as_read() -> OpenedWindow {
+    OpenedWindow {
+        process_id: 42,
+        titled: true,
+        owned: false,
+    }
+}
+
+/// The close of a window whose open was written (DCP-7's destroy row) is
+/// written from what was read at the open: a destroyed window can be gone
+/// before its destroy is looked at, and its close was then lost with the
+/// window's process and title.
+#[test]
+fn regression_noissue_the_close_of_an_opened_window_is_written_though_the_window_is_gone() {
+    let opened = as_read();
+    // Gone: nothing read at the destroy.
+    assert!(opened.close_is_written(at_destroy(None, false, true)));
+    // Still there, titled.
+    assert!(opened.close_is_written(at_destroy(Some(true), false, true)));
+    // Its title emptied by the time it closes, late after the input, or the
+    // window in front: no close.
+    assert!(!opened.close_is_written(at_destroy(Some(false), false, true)));
+    assert!(!opened.close_is_written(at_destroy(None, false, false)));
+    assert!(!opened.close_is_written(at_destroy(None, true, true)));
+    // Untitled at its open and gone, or owned.
+    assert!(!OpenedWindow {
+        titled: false,
+        ..opened
+    }
+    .close_is_written(at_destroy(None, false, true)));
+    assert!(OpenedWindow {
+        titled: false,
+        ..opened
+    }
+    .close_is_written(at_destroy(Some(true), false, true)));
+    assert!(!OpenedWindow {
+        owned: true,
+        ..opened
+    }
+    .close_is_written(at_destroy(Some(true), false, true)));
+}
+
+/// What is read at a destroy, within the scope filters.
+fn at_destroy(titled_now: Option<bool>, in_front: bool, correlated: bool) -> AtDestroy {
+    AtDestroy {
+        titled_now,
+        in_front,
+        correlated,
+        in_scope: true,
+    }
+}
+
+/// The scope filters can change while a window is open (another target is
+/// picked, or Docent's own windows are excluded). The close of a window whose
+/// process they no longer keep is not written (DCP-5): the process is the one
+/// read at the open, since a destroyed window gives none.
+#[test]
+fn the_close_of_a_window_the_scope_filters_no_longer_keep_is_not_written() {
+    let out_of_scope = AtDestroy {
+        in_scope: false,
+        ..at_destroy(None, false, true)
+    };
+    assert!(!as_read().close_is_written(out_of_scope));
+}
+
+/// A window a press opens has its open held until the release. Where the
+/// window is destroyed before that release, neither its open nor its close is
+/// written: an open behind the close would name a window that is gone.
+#[test]
+fn a_window_destroyed_while_its_open_is_held_writes_no_open_and_no_close() {
+    const INPUT: u64 = 10_000;
+    let mut opens = WindowOpens::default();
+    opens.created(600, INPUT, INPUT + 2);
+    assert!(opens.shown(600, INPUT + 25, as_read));
+    opens.hold(600);
+    assert!(opens.take_held(600));
+    assert!(!opens.take_held(600));
+
+    // Released first: the open was written, so the destroy is a close's.
+    opens.created(601, INPUT, INPUT + 2);
+    assert!(opens.shown(601, INPUT + 25, as_read));
+    opens.hold(601);
+    opens.release_held();
+    assert!(!opens.take_held(601));
+    assert_eq!(opens.destroyed(601), Some(as_read()));
+}
+
+/// Windows reports a window created before it is shown, so the open of a
+/// window created under an input is written at its first showing, where both
+/// fall within `WINDOW_LIFECYCLE_CORRELATION_MS` of that input (DCP-7). On
+/// the code before the fix the open was asked for at the creation, where no
+/// window is visible yet, and was never written.
+#[test]
+fn regression_noissue_the_open_of_a_window_created_under_an_input_is_written_when_it_is_shown() {
+    const INPUT: u64 = 10_000;
+    let mut opens = WindowOpens::default();
+    opens.created(600, INPUT, INPUT + 2);
+    assert!(opens.shown(600, INPUT + 25, as_read));
+    // Once: a second showing opens nothing.
+    assert!(!opens.shown(600, INPUT + 30, as_read));
+    // Its close is the close of an opened window, once.
+    assert_eq!(opens.destroyed(600), Some(as_read()));
+    assert_eq!(opens.destroyed(600), None);
+}
+
+#[test]
+fn a_window_not_created_under_an_input_or_shown_late_after_it_is_not_opened() {
+    const INPUT: u64 = 10_000;
+    let late = WINDOW_LIFECYCLE_CORRELATION_MS + 1;
+    let mut opens = WindowOpens::default();
+    // Shown, never seen created (it was there before, hidden).
+    assert!(!opens.shown(600, INPUT + 5, as_read));
+    // Created late after the input.
+    opens.created(601, INPUT, INPUT + late);
+    assert!(!opens.shown(601, INPUT + late + 1, as_read));
+    // Created under the input, shown late after it: not opened, and a later
+    // showing under another input does not open it either.
+    opens.created(602, INPUT, INPUT + 2);
+    assert!(!opens.shown(602, INPUT + late, as_read));
+    assert!(!opens.shown(602, INPUT + late + 1, as_read));
+    assert_eq!(opens.destroyed(602), None);
+    // Created under the input and destroyed before it was shown.
+    opens.created(603, INPUT, INPUT + 2);
+    assert_eq!(opens.destroyed(603), None);
+    assert!(!opens.shown(603, INPUT + 3, as_read));
+    // With no input yet (timestamp 0) nothing is created under one.
+    opens.created(604, 0, 50);
+    assert!(!opens.shown(604, 51, as_read));
+}
+
+/// A window created under an input and never shown is forgotten once that
+/// input is past, so a handle the system gives out again is not taken for it.
+#[test]
+fn a_window_created_and_never_shown_is_forgotten_with_its_input() {
+    const INPUT: u64 = 10_000;
+    let mut opens = WindowOpens::default();
+    opens.created(600, INPUT, INPUT + 2);
+    assert_eq!(opens.waiting(), 1);
+    let next_input = INPUT + 5_000;
+    opens.created(601, next_input, next_input + 2);
+    assert_eq!(opens.waiting(), 1);
+    assert!(!opens.shown(600, next_input + 3, as_read));
+    assert!(opens.shown(601, next_input + 4, as_read));
 }
 
 /// The session's first context counts only before every switch and open: an
