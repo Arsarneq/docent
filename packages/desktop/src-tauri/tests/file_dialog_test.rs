@@ -1,26 +1,23 @@
 //! Integration test for file dialog navigation capture.
 //!
-//! ci-skip: launches Notepad via the shell, which isn't reliably available on
-//! CI runners — this test is meant to run locally only. The CI Rust coverage
-//! discovery step skips any test file whose source contains the `ci-skip`
-//! marker, so there's no filename list to maintain in the workflow.
-//!
-//! NOT a CI coverage gap: the behaviours this relies on — `context_close`
-//! suppression on list-view refresh, select-after-click suppression, and no
-//! `focus` written (`focus_suppressed_after_click`) — are pinned
-//! deterministically on CI by the tests of `capture_integration.rs`. This local-only test is
-//! the real-file-dialog integration exercise of that already-covered logic.
+//! Runs on CI with the other real-input tests (it imports `enigo`, so the
+//! coverage discovery step puts it in the integration layer). It is the
+//! real-file-dialog exercise of logic the tests of `capture_integration.rs`
+//! already pin deterministically: `context_close` suppression on list-view
+//! refresh, select-after-click suppression, and no `focus` written
+//! (`focus_suppressed_after_click`).
 //!
 //! Verifies that opening a file dialog and *actually navigating the folder
-//! tree* (clicking the C: drive in the navigation pane, then opening the
-//! "Program Files" folder in the file list) does NOT produce spurious events
+//! tree* (clicking "This PC" in the navigation pane, then opening the C: drive
+//! and the "Program Files" folder in the file list) does NOT produce spurious events
 //! (context_close from the list-view refresh, duplicate selects, a `focus`).
 //!
 //! This retires desktop manual test #5 (File Dialog Navigation).
 //!
-//! Navigation is deterministic: target elements (the "(C:)" tree item and the
-//! "Program Files" list item) are located by name via UI Automation and clicked
-//! at their real bounding-rect centres — no hard-coded pixel guessing. This
+//! Navigation is deterministic: target elements (the "This PC" tree item, the
+//! list item whose name contains "(C:)" and the "Program Files" list item) are
+//! located by name via UI Automation and clicked at their real bounding-rect
+//! centres — no hard-coded pixel guessing. This
 //! guarantees the genuine folder-load/list-refresh actually occurs, so the
 //! "no spurious context_close" assertion is meaningful rather than vacuous.
 //!
@@ -35,7 +32,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
 
-use enigo::{Coordinate, Direction, Enigo, Key, Keyboard, Mouse, Settings};
+use enigo::{Axis, Coordinate, Direction, Enigo, Key, Keyboard, Mouse, Settings};
 use serial_test::serial;
 
 use docent_desktop_lib::capture::{ActionEvent, ActionPayload, CaptureLayer};
@@ -76,15 +73,14 @@ fn focuses(events: &[ActionEvent]) -> Vec<&ActionEvent> {
 
 mod file_dialog_navigation {
     use super::*;
-    use docent_desktop_lib::capture::uia_core_api::UIA_NamePropertyId;
-    use docent_desktop_lib::capture::variant::Variant;
     use docent_desktop_lib::capture::win32_bindings::{
         AttachThreadInput, BringWindowToTop, CUIAutomation, CoCreateInstance, CoInitializeEx,
-        FindWindowW, GetCurrentThreadId, GetForegroundWindow, GetWindowThreadProcessId,
-        IUIAutomation, IUIAutomationElement, PropertyConditionFlags_None, SetForegroundWindow,
-        TreeScope_Descendants, CLSCTX_ALL, COINIT_APARTMENTTHREADED, HWND, UIA_HWND,
+        EnumWindows, FindWindowW, GetClassNameW, GetCurrentThreadId, GetForegroundWindow,
+        GetWindowThreadProcessId, IUIAutomation, IUIAutomationElement, IsWindowVisible,
+        SetForegroundWindow, TreeScope_Descendants, CLSCTX_ALL, COINIT_APARTMENTTHREADED, HWND,
+        LPARAM, UIA_HWND,
     };
-    use windows_core::{w, BSTR};
+    use windows_core::{w, BOOL, PWSTR};
 
     /// Bring `hwnd` to the foreground reliably, and report whether it actually
     /// took. A bare `SetForegroundWindow` from a process that is not already
@@ -134,11 +130,25 @@ mod file_dialog_navigation {
     fn spawn_notepad_with_dialog(enigo: &mut Enigo) -> u32 {
         use std::process::Command;
 
-        // Launch notepad
-        let child = Command::new("notepad.exe")
+        // Refuse to run beside a Notepad that is already open: the window
+        // lookup below could take that one, and the test ends by killing the
+        // process that owns the window it took, which would lose unsaved text.
+        assert!(
+            unsafe { FindWindowW(w!("Notepad"), None) }.0.is_null()
+                && unsafe { FindWindowW(None, w!("Untitled - Notepad")) }
+                    .0
+                    .is_null(),
+            "SETUP FAILURE (environment, not capture): a Notepad window is \
+             already open. Close every Notepad window and re-run; the test \
+             kills the Notepad it drives."
+        );
+
+        // Launch notepad. The spawned child's id is not used: the dialog
+        // lookup and the kill below take the id of the process that owns the
+        // Notepad window, which is the process that shows the dialog.
+        Command::new("notepad.exe")
             .spawn()
             .expect("Failed to launch notepad");
-        let pid = child.id();
 
         // Wait for notepad window to appear and click on it to give it focus
         let start = std::time::Instant::now();
@@ -170,8 +180,8 @@ mod file_dialog_navigation {
              foreground window, so its file dialog cannot be driven and \
              synthetic input would leak into the active session. This is the \
              Windows foreground-lock denial that hits when the test process is \
-             not itself in front — run this ci-skip test with its window \
-             focused, or in isolation."
+             not itself in front — run this test with its window focused, or \
+             in isolation."
         );
         thread::sleep(Duration::from_millis(300));
 
@@ -180,6 +190,8 @@ mod file_dialog_navigation {
         enigo.key(Key::Unicode('o'), Direction::Click).unwrap();
         enigo.key(Key::Control, Direction::Release).unwrap();
 
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(notepad_hwnd, Some(&mut pid)) };
         pid
     }
 
@@ -191,14 +203,16 @@ mod file_dialog_navigation {
             .output();
     }
 
-    /// Wait for the file dialog window to appear.
+    /// Wait for Notepad's file dialog to appear: a visible window of the
+    /// dialog class `#32770` owned by the process `pid`. Any `#32770` on the
+    /// desktop is not enough: a runner can show a system message box of the
+    /// same class (a paging-file warning was seen on a hosted runner), and
+    /// the test would then drive that box instead.
     /// Returns the HWND if found within timeout.
-    fn wait_for_dialog(timeout_ms: u64) -> Option<HWND> {
+    fn wait_for_dialog(pid: u32, timeout_ms: u64) -> Option<HWND> {
         let start = std::time::Instant::now();
         loop {
-            // Common file dialog class name
-            let hwnd = unsafe { FindWindowW(w!("#32770"), None) };
-            if !hwnd.0.is_null() {
+            if let Some(hwnd) = find_dialog_of(pid) {
                 return Some(hwnd);
             }
             if start.elapsed() > Duration::from_millis(timeout_ms) {
@@ -206,6 +220,47 @@ mod file_dialog_navigation {
             }
             thread::sleep(Duration::from_millis(50));
         }
+    }
+
+    /// The first visible `#32770` window owned by the process `pid`.
+    fn find_dialog_of(pid: u32) -> Option<HWND> {
+        struct Search {
+            pid: u32,
+            found: Option<HWND>,
+        }
+        unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            let search = unsafe { &mut *(lparam.0 as *mut Search) };
+            let mut owner = 0u32;
+            unsafe { GetWindowThreadProcessId(hwnd, Some(&mut owner)) };
+            if owner != search.pid || !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+                return BOOL(1);
+            }
+            let mut class = [0u16; 16];
+            let len = unsafe { GetClassNameW(hwnd, PWSTR(class.as_mut_ptr()), class.len() as i32) };
+            if String::from_utf16_lossy(&class[..len.max(0) as usize]) == "#32770" {
+                search.found = Some(hwnd);
+                return BOOL(0); // stop enumerating
+            }
+            BOOL(1)
+        }
+        let mut search = Search { pid, found: None };
+        unsafe {
+            let _ = EnumWindows(Some(visit), LPARAM(&mut search as *mut Search as isize));
+        }
+        search.found
+    }
+
+    /// UIA control type ids this test looks for; the hand-written UIA
+    /// constants do not carry them, and only this test needs them.
+    const UIA_LIST_ITEM_CONTROL_TYPE_ID: i32 = 50007;
+    const UIA_TREE_ITEM_CONTROL_TYPE_ID: i32 = 50024;
+
+    /// One named descendant of the dialog, as `DialogUia::descendants` reads it.
+    struct Descendant {
+        name: String,
+        control_type: i32,
+        offscreen: bool,
+        centre: Option<(i32, i32)>,
     }
 
     /// A UIA session scoped to a single dialog window, used to locate child
@@ -243,16 +298,35 @@ mod file_dialog_navigation {
             }
         }
 
-        /// Find a descendant element whose Name property exactly equals `name`.
-        /// Returns the centre point (screen coords) of its bounding rectangle.
+        /// Find an on-screen element of `control_type` whose name `matches`,
+        /// and return the centre of its bounding rectangle. Only an element
+        /// that is not offscreen and has a non-empty rectangle counts: the
+        /// same name can sit on a tree item, a list item and the address band,
+        /// and a scrolled-away item keeps a rectangle. Names are compared
+        /// here, after a walk of the descendants, so a name that differs
+        /// between machines around a fixed part ("Local Disk (C:)" on one,
+        /// another label on others) can be matched on that part.
         ///
         /// Retries for up to `timeout_ms` to allow the dialog's view to settle
         /// (e.g. after a navigation refreshes the list).
-        fn find_center_by_name(&self, name: &str, timeout_ms: u64) -> Option<(i32, i32)> {
+        fn find_on_screen(
+            &self,
+            control_type: i32,
+            matches: impl Fn(&str) -> bool,
+            timeout_ms: u64,
+        ) -> Option<(i32, i32)> {
             let start = std::time::Instant::now();
             loop {
-                if let Some(point) = self.try_find_center_by_name(name) {
-                    return Some(point);
+                let found = self.descendants().into_iter().find_map(|d| {
+                    let clickable = d.control_type == control_type && !d.offscreen;
+                    if clickable && matches(&d.name) {
+                        d.centre
+                    } else {
+                        None
+                    }
+                });
+                if found.is_some() {
+                    return found;
                 }
                 if start.elapsed() > Duration::from_millis(timeout_ms) {
                     return None;
@@ -261,30 +335,58 @@ mod file_dialog_navigation {
             }
         }
 
-        fn try_find_center_by_name(&self, name: &str) -> Option<(i32, i32)> {
+        /// Every named descendant of the dialog, with its control type,
+        /// offscreen flag and centre (None for an empty bounding rectangle).
+        fn descendants(&self) -> Vec<Descendant> {
+            let mut out = Vec::new();
             unsafe {
-                let condition = self
-                    .uia
-                    .CreatePropertyConditionEx(
-                        UIA_NamePropertyId,
-                        Variant::from(BSTR::from(name)).as_raw(),
-                        PropertyConditionFlags_None,
-                    )
-                    .ok()?;
-                let element = self
-                    .root
-                    .FindFirst(TreeScope_Descendants, &condition)
-                    .ok()?;
-                // FindFirst returns a null element (not an Err) when nothing
-                // matches; CurrentBoundingRectangle then fails, which `ok()?`
-                // turns into None.
-                let rect = element.CurrentBoundingRectangle().ok()?;
-                if rect.right <= rect.left || rect.bottom <= rect.top {
-                    return None; // Off-screen / zero-size — not clickable.
+                let Ok(all) = self.uia.CreateTrueCondition() else {
+                    return out;
+                };
+                let Ok(elements) = self.root.FindAll(TreeScope_Descendants, &all) else {
+                    return out;
+                };
+                let count = elements.Length().unwrap_or(0);
+                for index in 0..count {
+                    let Ok(element) = elements.GetElement(index) else {
+                        continue;
+                    };
+                    let Ok(name) = element.CurrentName() else {
+                        continue;
+                    };
+                    let name = name.display().to_string();
+                    if name.is_empty() {
+                        continue;
+                    }
+                    let control_type = element.CurrentControlType().map(|t| t.0).unwrap_or(0);
+                    let offscreen = element
+                        .CurrentIsOffscreen()
+                        .map(|b| b.as_bool())
+                        .unwrap_or(true);
+                    let centre = element.CurrentBoundingRectangle().ok().and_then(|rect| {
+                        (rect.right > rect.left && rect.bottom > rect.top)
+                            .then(|| ((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2))
+                    });
+                    out.push(Descendant {
+                        name,
+                        control_type,
+                        offscreen,
+                        centre,
+                    });
                 }
-                let cx = (rect.left + rect.right) / 2;
-                let cy = (rect.top + rect.bottom) / 2;
-                Some((cx, cy))
+            }
+            out
+        }
+
+        /// Print every named descendant before a lookup miss fails the test,
+        /// so a red run says what the dialog offered and in what state.
+        fn print_descendants(&self, missed: &str) {
+            eprintln!("lookup missed {missed}; the dialog's named descendants:");
+            for d in self.descendants() {
+                eprintln!(
+                    "  {:?} control_type={} offscreen={} centre={:?}",
+                    d.name, d.control_type, d.offscreen, d.centre
+                );
             }
         }
     }
@@ -308,7 +410,7 @@ mod file_dialog_navigation {
 
         let mut enigo = Enigo::new(&Settings::default()).unwrap();
         let pid = spawn_notepad_with_dialog(&mut enigo);
-        let dialog_hwnd = wait_for_dialog(5000).expect("File dialog did not appear within 5s");
+        let dialog_hwnd = wait_for_dialog(pid, 5000).expect("File dialog did not appear within 5s");
         thread::sleep(Duration::from_millis(500));
 
         // Same guard as the Notepad focus: the navigation clicks below must not
@@ -340,36 +442,84 @@ mod file_dialog_navigation {
         enigo.button(enigo::Button::Left, Direction::Click).unwrap();
     }
 
-    /// Navigate the dialog: click the C: drive in the navigation pane, then
-    /// open the "Program Files" folder in the file list. Returns `true` if both
-    /// targets were found and acted on. A `false` return means the environment
-    /// didn't present the expected tree (e.g. unusual drive labelling) — the
-    /// caller FAILS loudly on it: this test is local-only, and a red result
-    /// saying "environment mismatch, nothing verified" is honest where a green
-    /// skip would silently claim coverage that didn't happen.
+    /// Find an on-screen element of `control_type` whose name `matches`,
+    /// scrolling down over a visible element of the same type (the
+    /// navigation pane for tree items, the file list for list items) while
+    /// it is not on screen yet. Scrolls down only, three wheel notches at a
+    /// time, and gives up after ten scrolls.
+    fn scroll_to(
+        uia: &DialogUia,
+        enigo: &mut Enigo,
+        control_type: i32,
+        matches: impl Fn(&str) -> bool,
+    ) -> Option<(i32, i32)> {
+        // The first look waits for the view to settle after a navigation.
+        if let Some(found) = uia.find_on_screen(control_type, &matches, 3000) {
+            return Some(found);
+        }
+        for _ in 0..10 {
+            let (x, y) = uia.find_on_screen(control_type, |_| true, 300)?;
+            enigo.move_mouse(x, y, Coordinate::Abs).unwrap();
+            thread::sleep(Duration::from_millis(100));
+            enigo.scroll(3, Axis::Vertical).unwrap();
+            thread::sleep(Duration::from_millis(300));
+            if let Some(found) = uia.find_on_screen(control_type, &matches, 300) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    /// Navigate the dialog: click "This PC" in the navigation pane, open the
+    /// C: drive in the file list, then open the "Program Files" folder.
+    /// Returns `true` if every target was found and acted on. A `false`
+    /// return means the environment didn't present the expected view; the
+    /// caller FAILS loudly on it, after the miss printout: a red result saying
+    /// "environment mismatch, nothing verified" is honest where a green skip
+    /// would silently claim coverage that didn't happen.
+    ///
+    /// The route goes through "This PC" because the C: drive is not always in
+    /// the navigation pane: on a hosted Windows runner the pane held no C:
+    /// item at all, and "This PC" sat below the pane's visible part.
     fn navigate_c_then_program_files(uia: &DialogUia, enigo: &mut Enigo) -> bool {
-        // 1. Click the local C: drive tree item. Drive labels vary
-        //    ("Local Disk (C:)", "OS (C:)", …) so match the universal "(C:)".
-        let Some((cx, cy)) = uia.find_center_by_name("(C:)", 3000).or_else(|| {
-            // Some shells expose the full label; try a couple of common ones.
-            uia.find_center_by_name("Local Disk (C:)", 500)
-        }) else {
+        // 1. Click "This PC" in the navigation pane.
+        let this_pc = scroll_to(uia, enigo, UIA_TREE_ITEM_CONTROL_TYPE_ID, |n| {
+            n == "This PC"
+        });
+        let Some((tx, ty)) = this_pc else {
+            uia.print_descendants("the \"This PC\" tree item");
             return false;
         };
-        click_at(enigo, cx, cy);
+        click_at(enigo, tx, ty);
         thread::sleep(Duration::from_millis(1000)); // folder load / list refresh #1
 
-        // 2. Open "Program Files" (exact match, excluding the "(x86)" variant).
-        let Some((px, py)) = uia.find_center_by_name("Program Files", 3000) else {
+        // 2. Open the C: drive in the list. Drive labels vary
+        //    ("Local Disk (C:)", "OS (C:)", …), so match the fixed "(C:)".
+        let Some((cx, cy)) =
+            uia.find_on_screen(UIA_LIST_ITEM_CONTROL_TYPE_ID, |n| n.contains("(C:)"), 3000)
+        else {
+            uia.print_descendants("a list item whose name contains \"(C:)\"");
+            return false;
+        };
+        double_click_at(enigo, cx, cy);
+        thread::sleep(Duration::from_millis(1000)); // folder load / list refresh #2
+
+        // 3. Open "Program Files" (exact match, excluding the "(x86)" variant).
+        //    C:\ can hold enough folders that it sits below the visible list.
+        let program_files = scroll_to(uia, enigo, UIA_LIST_ITEM_CONTROL_TYPE_ID, |n| {
+            n == "Program Files"
+        });
+        let Some((px, py)) = program_files else {
+            uia.print_descendants("the \"Program Files\" list item");
             return false;
         };
         double_click_at(enigo, px, py);
-        thread::sleep(Duration::from_millis(1000)); // folder load / list refresh #2
+        thread::sleep(Duration::from_millis(1000)); // folder load / list refresh #3
 
         true
     }
 
-    /// Navigating the folder tree (C: → Program Files) must not make the
+    /// Navigating the folders (This PC → C: → Program Files) must not make the
     /// capture layer over-report. A single navigation is exercised once and
     /// checked for three distinct noise properties — they're facets of the same
     /// behaviour ("don't emit spurious/duplicate/excessive events during a
@@ -387,21 +537,25 @@ mod file_dialog_navigation {
 
         let navigated = navigate_c_then_program_files(&uia, &mut enigo);
 
-        // Close the dialog and clean up.
-        enigo.key(Key::Escape, Direction::Click).unwrap();
+        // Close the dialog and clean up. Escape goes only to a dialog that is
+        // still in front, so it cannot reach another window; killing Notepad
+        // below closes the dialog either way.
+        if unsafe { force_foreground(dialog_hwnd) } {
+            enigo.key(Key::Escape, Direction::Click).unwrap();
+        }
         thread::sleep(Duration::from_millis(500));
         kill_process(pid);
         thread::sleep(Duration::from_millis(300));
         capture.stop().unwrap();
 
         // A quiet green-on-skip made this test untrustworthy: it could pass
-        // without exercising anything. Local-only test → fail loudly instead.
+        // without exercising anything, so fail loudly instead.
         assert!(
             navigated,
-            "ENVIRONMENT MISMATCH (not a capture bug): could not locate the \
-             \"(C:)\" tree item and/or \"Program Files\" in the file dialog, so \
-             NOTHING was verified. Check drive labelling / navigation-pane \
-             visibility and re-run."
+            "ENVIRONMENT MISMATCH (not a capture bug): could not locate \
+             \"This PC\", the C: drive or \"Program Files\" in the file \
+             dialog, so NOTHING was verified. The printout above lists what \
+             the dialog offered."
         );
 
         let events: Vec<_> = rx.try_iter().collect();
@@ -444,7 +598,7 @@ mod file_dialog_navigation {
         let focus_events = focuses(&events);
         assert!(
             focus_events.is_empty(),
-            "Got {} focus actions from a two-step folder navigation; \
+            "Got {} focus actions from a three-step folder navigation; \
              a focus change writes nothing.",
             focus_events.len()
         );
