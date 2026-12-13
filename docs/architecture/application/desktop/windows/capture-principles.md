@@ -90,6 +90,12 @@ OS/shell proxies in the table below. Interactions that would appear covered but
 are not are kept as
 [exceptions within the surface](#exceptions-within-the-surface) (core
 [CP-15](../../../../architecture/system/capture-principles.md#capture-surface)).
+Input another program injects through the operating system (an assistive
+tool, a touchpad driver or an automation tool, for example) reaches the hooks as
+the person's own does and is recorded as theirs, on both hooks alike: the mark
+Windows puts on injected input says only that a program sent it, not whether the
+person made it. A program's own scroll of its window comes through no hook, so
+the desktop's `scroll` is always wheel input.
 
 **DCP-5.** Within that surface, three scope filters decide whether an
 in-surface event enters the recording (WinEvents additionally pass the
