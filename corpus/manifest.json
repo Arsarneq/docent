@@ -172,7 +172,7 @@
       "truth": "truth.docent.json",
       "overrides": "overrides.json",
       "knownDiffIssues": [],
-      "notes": "wheel scroll over a really-scrolling multiline EDIT: the scroll names the EDIT as its container, scroll_top its vertical position in percent (nonzero), scroll_left -1 (the EDIT does not scroll sideways)"
+      "notes": "wheel scroll over a really-scrolling multiline EDIT: the scroll names the EDIT as its container, scroll_top its vertical position in percent and scroll_left -1, the EDIT not scrolling sideways (the scroll-amounts relaxation compares both as nonzero only; the integration test pins the -1)"
     },
     {
       "id": "d-scroll-floor",

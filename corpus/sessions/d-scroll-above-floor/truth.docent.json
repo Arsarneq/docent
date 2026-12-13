@@ -87,18 +87,35 @@
               "context_id": 329806,
               "capture_mode": "accessibility",
               "frame_src": null,
-              "window_rect": { "x": 200, "y": 200, "width": 600, "height": 400 },
+              "window_rect": {
+                "x": 200,
+                "y": 200,
+                "width": 600,
+                "height": 400
+              },
               "preferred_languages": ["en-US"],
               "type": "scroll",
               "element": {
                 "tag": "Edit",
                 "id": null,
                 "name": null,
-                "role": null,
+                "role": "edit",
                 "type": null,
                 "text": null,
-                "selector": "Window:Docent Corpus Session > Edit",
-                "language": null
+                "selector": "Pane:Desktop 1 > Text:Docent Corpus Session > Edit",
+                "framework_id": "Win32",
+                "language": null,
+                "locators": [
+                  {
+                    "strategy": "class_name",
+                    "value": "Edit"
+                  },
+                  {
+                    "strategy": "tree_path",
+                    "value": "Text:Docent Corpus Session > Edit"
+                  }
+                ],
+                "described_after_ms": 0
               },
               "scroll_top": 50,
               "scroll_left": -1,

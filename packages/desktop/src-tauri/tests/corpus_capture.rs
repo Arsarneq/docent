@@ -758,10 +758,9 @@ fn d_selection_gate() {
 /// Wheel scroll over content that REALLY scrolls (a multiline EDIT child,
 /// created on the window thread — a cross-thread child deadlocks parent
 /// teardown): 5 notches, far past the significance floor
-/// (SCROLL_MIN_DISTANCE_PX in src/capture/timing.rs). docent#228: current
-/// capture derives scroll actions from wheel notches and fabricates
-/// scroll_top/scroll_left as 0.0 with element: null; the truth carries the
-/// real movement (the scroll-amounts relaxation keeps 0-vs-nonzero visible).
+/// (SCROLL_MIN_DISTANCE_PX in src/capture/timing.rs). The settled scroll
+/// names the EDIT as its container and its position in percent of its range
+/// (docent#228); the scroll-amounts relaxation keeps 0-vs-nonzero visible.
 #[test]
 #[serial]
 fn d_scroll_above_floor() {

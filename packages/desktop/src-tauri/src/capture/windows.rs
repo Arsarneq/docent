@@ -5398,14 +5398,19 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
                     .and_then(|v| v.as_bool())
                     == Some(true);
                 if scrolls {
-                    // UIA_ScrollPatternNoScroll (-1) on an axis that does not
-                    // scroll is kept as read.
                     let percent = |id| property_value(&current, id).and_then(|v| v.as_f64());
-                    return Some(ScrollPosition {
-                        vertical_percent: percent(UIA_ScrollVerticalScrollPercentPropertyId)?,
-                        horizontal_percent: percent(UIA_ScrollHorizontalScrollPercentPropertyId)?,
-                        element: uia_element_to_description(uia, &current)?,
-                    });
+                    let vertical = percent(UIA_ScrollVerticalScrollPercentPropertyId)?;
+                    let horizontal = percent(UIA_ScrollHorizontalScrollPercentPropertyId)?;
+                    // UIA_ScrollPatternNoScroll (-1) on an axis that does not
+                    // scroll is kept as read; a container that scrolls on
+                    // neither axis (a list with no overflow) is passed over.
+                    if vertical != NO_SCROLL || horizontal != NO_SCROLL {
+                        return Some(ScrollPosition {
+                            vertical_percent: vertical,
+                            horizontal_percent: horizontal,
+                            element: uia_element_to_description(uia, &current)?,
+                        });
+                    }
                 }
                 current = walker.GetParentElement(&current).ok()?;
             }
@@ -5766,6 +5771,10 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
 
 /// `UIA_ListControlTypeId` (`UIAutomationClient.h`).
 const UIA_LIST_CONTROL_TYPE: i32 = 50008;
+
+/// `UIA_ScrollPatternNoScroll` (`UIAutomationClient.h`): the scroll percent
+/// of an axis a container does not scroll on.
+const NO_SCROLL: f64 = -1.0;
 
 /// How far up the tree a walk from an element to its control, its window or
 /// its scroll container goes at most: a bound against a provider whose

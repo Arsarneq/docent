@@ -440,7 +440,7 @@
               "type": "null"
             }
           ],
-          "description": "The scrolled element. Null for a page-level scroll in in-page capture; for native capture, the container the scroll moved, null where its position was not read; the session-format document states each platform's source."
+          "description": "The scrolled element. Null for a page-level scroll in in-page capture; for native capture, the nearest container that scrolls at the gesture's last wheel event, null where its position was not read; the session-format document states each platform's source."
         },
         "scroll_top": {
           "type": "number",

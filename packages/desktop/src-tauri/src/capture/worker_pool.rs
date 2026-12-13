@@ -1650,7 +1650,7 @@ impl WorkerPool {
 /// outside (desktop capture DCP-13; docent#228).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScrollPosition {
-    /// The container the scroll moved.
+    /// The nearest container that scrolls at the scroll's last wheel point.
     pub element: ElementDescription,
     /// Its vertical position in percent of its scroll range (0 to 100), or
     /// `-1.0` where it does not scroll vertically.
@@ -1899,10 +1899,12 @@ pub trait AccessibilityBackend: Send + 'static {
     fn selected_item_name(&self, window_handle: i64) -> Option<(ElementDescription, String)>;
 
     /// The scroll container at the given screen coordinates and where it
-    /// stands: the element there or its nearest ancestor that can scroll,
-    /// with its vertical and horizontal position in percent of its scroll
-    /// range, `-1.0` on an axis it does not scroll. `None` where no such
-    /// container is found. A platform that cannot read it returns `None`.
+    /// stands: the element there or its nearest ancestor that scrolls on at
+    /// least one axis (one that scrolls on neither is passed over), with its
+    /// vertical and horizontal position in percent of its scroll range,
+    /// `-1.0` on an axis it does not scroll. `None` where no such container
+    /// is found or the read fails. A platform that cannot read it returns
+    /// `None`.
     fn scroll_position_at_point(&self, _x: i32, _y: i32) -> Option<ScrollPosition> {
         None
     }
