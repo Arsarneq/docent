@@ -81,7 +81,7 @@ use super::win32_bindings::{RtlGetVersion, ToUnicodeEx, OSVERSIONINFOW};
 use windows_core::{implement, Error, Interface, BOOL, BSTR, PWSTR};
 
 use super::element_mapping::{
-    map_element, scan_for_target, truncate_text, walk_tree_path, LocatorMeasurements, MeasuredPair,
+    map_element, scan_for_target, walk_tree_path, LocatorMeasurements, MeasuredPair,
     NativeElementProperties, TreePathNode,
 };
 use super::hook_diagnostics;
@@ -5526,8 +5526,8 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
             let element = uia
                 .ElementFromHandle(UIA_HWND(control as isize as *mut _))
                 .ok()?;
-            // Cut as a description's text is.
-            value_held(&element).map(|value| truncate_text(&value))
+            // Whole: the cut is made where a `type` is written.
+            value_held(&element)
         }
     }
 

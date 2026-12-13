@@ -1020,6 +1020,10 @@
    */
   function describeElement(el) {
     const isPassword = el.type === 'password';
+    // Never the text a person entered: an input's shows none, and a textarea's,
+    // an editable region's or an element's holding one is left out.
+    const observedText =
+      isPassword || holdsEnteredText(el) ? null : (el.innerText ?? el.value ?? '').trim();
     const selector = selectorFor(el);
     const locators = buildLocators(el, selector);
     return {
@@ -1034,13 +1038,16 @@
       language: declaredLanguage(el),
       // Never the text a person entered: an input's shows none, and a textarea's,
       // an editable region's or an element's holding one is left out.
-      text:
-        isPassword || holdsEnteredText(el)
-          ? null
-          : (el.innerText ?? el.value ?? '').trim().slice(0, 100) || null,
+      text: observedText ? observedText.slice(0, 100) : null,
       selector,
       // Password value is masked at the type site; mark the element redacted.
       ...(isPassword && { redacted: true }),
+      // The text was cut: say so, with the length it had after the trim (docent#238).
+      ...(observedText &&
+        observedText.length > 100 && {
+          text_truncated: true,
+          text_original_length: observedText.length,
+        }),
       ...(locators.length > 0 && { locators }),
     };
   }
@@ -1330,7 +1337,26 @@
    *   typing, when a key press writes the entry
    * @returns {Promise<void>} settled once the worker has answered
    */
-  const editableText = (el) => el.innerText.trim().slice(0, 500);
+  const editableText = (el) => el.innerText.trim();
+
+  /** The longest entry of editable content written whole (UTF-16 code units). */
+  const EDITABLE_ENTRY_CAP = 500;
+
+  /**
+   * The `value` of an editable content's `type`: the text up to the cap, and
+   * where it was cut, the mark and the length it had before the cut.
+   *
+   * @param {string} text — the trimmed text the element holds
+   * @returns {{ value: string, truncated?: true, original_length?: number }}
+   */
+  const editableEntryValue = (text) =>
+    text.length > EDITABLE_ENTRY_CAP
+      ? {
+          value: text.slice(0, EDITABLE_ENTRY_CAP),
+          truncated: true,
+          original_length: text.length,
+        }
+      : { value: text };
 
   function writeEditableEntry(timestamp = Date.now()) {
     const el = editableTypedInto;
@@ -1353,7 +1379,12 @@
     if (atPress) editableReadAtPress = true;
     if (!atPress?.inputSince || value === now || !active) editableTypedInto = null;
     if (!active) return Promise.resolve();
-    const entry = { type: 'type', timestamp, element: describeElement(el), value };
+    const entry = {
+      type: 'type',
+      timestamp,
+      element: describeElement(el),
+      ...editableEntryValue(value),
+    };
     // The text taken at the press was complete before the presses that still
     // wait, and goes out ahead of them.
     const sent = atPress ? sendAction(entry) : appendAction(entry);

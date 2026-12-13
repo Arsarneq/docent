@@ -756,6 +756,25 @@ describe('describeElement', () => {
     assert.equal(desc.text.length, 100);
   });
 
+  // docent#238: a cut text is marked, with the length before the cut.
+  it('marks a text cut at 100 characters, with the length it had after the trim', () => {
+    const el = createElement('p', { text: `  ${'A'.repeat(150)}  ` });
+    const desc = describeElement(el);
+
+    assert.equal(desc.text, 'A'.repeat(100));
+    assert.equal(desc.text_truncated, true);
+    assert.equal(desc.text_original_length, 150);
+  });
+
+  it('marks no cut on a text of exactly 100 characters or less', () => {
+    for (const n of [1, 99, 100]) {
+      const desc = describeElement(createElement('p', { text: 'A'.repeat(n) }));
+      assert.equal(desc.text.length, n);
+      assert.equal('text_truncated' in desc, false, `${n} characters`);
+      assert.equal('text_original_length' in desc, false, `${n} characters`);
+    }
+  });
+
   it('uses value when innerText is undefined', () => {
     const el = createElement('input', { value: 'typed text' });
     el.innerText = undefined;

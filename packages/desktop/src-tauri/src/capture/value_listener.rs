@@ -21,8 +21,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use super::element_mapping::truncate_text;
-
 /// What a watched field's value-change event brought.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Carried {
@@ -76,7 +74,7 @@ pub fn carried_of(
         return None;
     }
     match password() {
-        PasswordAnswer::NoPassword => text().map(|text| Carried::Value(truncate_text(&text))),
+        PasswordAnswer::NoPassword => text().map(Carried::Value),
         PasswordAnswer::Password => Some(Carried::Password),
         PasswordAnswer::NoAnswer => Some(Carried::NoAnswer),
     }
@@ -402,11 +400,11 @@ mod tests {
     }
 
     #[test]
-    fn a_carried_text_is_cut_as_a_descriptions_text_is() {
+    fn a_carried_text_is_carried_whole() {
         let long = "x".repeat(150);
         assert_eq!(
             carried_of(true, || PasswordAnswer::NoPassword, || Some(long.clone())),
-            Some(Carried::Value(truncate_text(&long)))
+            Some(Carried::Value(long))
         );
         assert_eq!(
             carried_of(
