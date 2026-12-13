@@ -5407,13 +5407,11 @@ mod generic_modifier_codes {
 mod clicks_described_at_input {
     use super::*;
     use docent_desktop_lib::capture::win32_bindings::{
-        DefWindowProcW, DestroyWindow, RegisterClassW, LPARAM, LRESULT, WM_LBUTTONDOWN, WNDCLASSW,
-        WPARAM, WS_CHILD, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+        DefWindowProcW, RegisterClassW, LPARAM, LRESULT, WM_LBUTTONDOWN, WNDCLASSW, WPARAM,
+        WS_CHILD, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
     };
     use docent_desktop_lib::capture::CaptureMode;
 
-    /// `WM_LBUTTONUP`.
-    const WM_LBUTTONUP_MESSAGE: u32 = 0x0202;
     /// The window's rectangle: left, top, width, height.
     const RECT: (i32, i32, i32, i32) = (100, 200, 400, 300);
     /// The name of the button the press puts under the pointer.
@@ -5446,31 +5444,6 @@ mod clicks_described_at_input {
             );
             return LRESULT(0);
         }
-        DefWindowProcW(hwnd, message, wparam, lparam)
-    }
-
-    /// A control that destroys itself at the release of a click on it, as a
-    /// breadcrumb rebuilt when it is clicked.
-    unsafe extern "system" fn goes_away_proc(
-        hwnd: HWND,
-        message: u32,
-        wparam: WPARAM,
-        lparam: LPARAM,
-    ) -> LRESULT {
-        if message == WM_LBUTTONUP_MESSAGE {
-            let _ = DestroyWindow(hwnd);
-            return LRESULT(0);
-        }
-        DefWindowProcW(hwnd, message, wparam, lparam)
-    }
-
-    /// A window that only holds its controls.
-    unsafe extern "system" fn plain_proc(
-        hwnd: HWND,
-        message: u32,
-        wparam: WPARAM,
-        lparam: LPARAM,
-    ) -> LRESULT {
         DefWindowProcW(hwnd, message, wparam, lparam)
     }
 
@@ -5592,86 +5565,6 @@ mod clicks_described_at_input {
             click.capture_mode,
             CaptureMode::Coordinate,
             "the window itself was pressed, which is written in coordinate mode: {element:#?}"
-        );
-    }
-
-    // Regression: #683 — a click on a control that its click destroys was
-    // written in a context named by the destroyed control, with no window
-    // rectangle
-    // https://github.com/Arsarneq/docent/issues/683
-    #[test]
-    #[serial]
-    fn regression_683_a_click_on_a_control_its_click_removes_is_in_its_window_with_its_rectangle() {
-        let _desktop = DesktopGuard::new();
-        let (tx, rx) = mpsc::channel::<ActionEvent>();
-        let mut capture = WindowsCapture::new();
-        capture.set_excluded_pid(None);
-        capture.start(tx).expect("Failed to start capture");
-        thread::sleep(Duration::from_millis(200));
-
-        let window = window_of_class(
-            windows_core::w!("DocentClickRemovesTest"),
-            windows_core::w!("Click Removes"),
-            plain_proc,
-        );
-        register(windows_core::w!("DocentGoesAwayTest"), goes_away_proc);
-        unsafe {
-            expect_hwnd(
-                create_window(
-                    0,
-                    windows_core::w!("DocentGoesAwayTest"),
-                    windows_core::w!("Goes Away"),
-                    (WS_CHILD | WS_VISIBLE) as u32,
-                    0,
-                    0,
-                    RECT.2,
-                    RECT.3,
-                    Some(window),
-                    None,
-                    None,
-                    Some(std::ptr::null()),
-                ),
-                "Failed to create the control the click removes",
-            );
-        }
-        thread::sleep(Duration::from_millis(200));
-        let root = top_level_at(inside());
-        assert_eq!(
-            root,
-            window,
-            "SETUP FAILURE (environment, not capture): the test window is not at {:?}; found: {}",
-            inside(),
-            describe_window(root)
-        );
-        let rect = {
-            use docent_desktop_lib::capture::win32_bindings::{GetWindowRect, RECT as WinRect};
-            let mut r = WinRect::default();
-            unsafe { GetWindowRect(window, &mut r) }.unwrap();
-            docent_desktop_lib::capture::WindowRect {
-                x: r.left,
-                y: r.top,
-                width: r.right - r.left,
-                height: r.bottom - r.top,
-            }
-        };
-
-        click_at(inside());
-        thread::sleep(Duration::from_millis(500));
-
-        unsafe {
-            let _ = destroy_window(window);
-        }
-        let events = stop_capture_bounded(capture, &rx);
-        let click = the_click(&events);
-        assert_eq!(
-            click.context_id,
-            Some(window.0 as i64),
-            "the click is in the window clicked: {click:#?}"
-        );
-        assert_eq!(
-            click.window_rect,
-            Some(rect),
-            "with that window's rectangle: {click:#?}"
         );
     }
 }

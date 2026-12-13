@@ -582,6 +582,13 @@ thread_local! {
     /// set on WM_LBUTTONDOWN, read when the release classifies as a click.
     static INPUT_LEFT_PRESS: std::cell::Cell<Option<ClickPress>> = const { std::cell::Cell::new(None) };
 
+    /// The element the left press under way was made on, described at the
+    /// press before it took effect (DCP-1): what a click it ends is on. Set
+    /// on a kept WM_LBUTTONDOWN (inner `None` where the pre-capture gave no
+    /// element), taken at every left release.
+    static INPUT_LEFT_PRESS_ELEMENT: std::cell::RefCell<Option<Option<super::ElementDescription>>> =
+        const { std::cell::RefCell::new(None) };
+
     /// Where the left press under way went, for its release: a window the
     /// scope filters kept, with what a drag from it records as its start, or
     /// a point outside the scope ([`classify_left_release`]). Set on every
@@ -615,7 +622,8 @@ thread_local! {
         std::cell::RefCell::new(std::collections::HashMap::new());
 
     /// The click pre-capture the mouse hook asks (DCP-1): `ElementFromPoint`
-    /// at left mouse-up on a non-drag click and at right/middle button-down,
+    /// at left, right and middle button-down (a left press's answer is kept
+    /// for the click its release makes; with no press seen, at the release),
     /// run on a pre-capture describer thread and waited on for at most the
     /// budget set at start from the system's hook timeout
     /// (`timing::pre_capture_budget_ms`), so the element is described while
@@ -1712,6 +1720,7 @@ fn input_thread_main(
     INPUT_CONTEXTS.with(|c| *c.borrow_mut() = Default::default());
     INPUT_MOUSE_DOWN_POS.with(|p| p.set(None));
     INPUT_LEFT_PRESS.with(|p| p.set(None));
+    INPUT_LEFT_PRESS_ELEMENT.with(|e| *e.borrow_mut() = None);
     INPUT_LEFT_PRESS_PLACE.with(|p| *p.borrow_mut() = None);
     INPUT_SELECTIONS_BEHIND_PRESS.with(|held| held.borrow_mut().forget());
     INPUT_OPENED_WINDOWS.with(|s| s.borrow_mut().clear());
@@ -2052,8 +2061,7 @@ fn input_dispatch_marking_value_change(
 /// context introduced is that reading's top-level window, the one the action
 /// is then written in.
 fn input_dispatch_raw_event(mut event: RawEvent) {
-    // RED-PROOF MUTATION (removed in the next commit): the window is not read at the input.
-    if false && event.window_at_input.is_none() && event.window_handle != 0 {
+    if event.window_at_input.is_none() && event.window_handle != 0 {
         event.window_at_input = Some(input_window_at(event.window_handle));
     }
     let root = event
@@ -2383,9 +2391,9 @@ fn end_click_pre_capture() {
 /// budget. `None` when the answer did not come in time, when that process
 /// still holds a describer, when no describer is free, or when nothing could
 /// be described; the click is dispatched either way, and its worker describes
-/// it when this gave no element. Called at left mouse-up on a non-drag click
-/// and at right/middle button-down, so an answer describes the element while
-/// the target window is still alive. The wait dispatches no message, so no
+/// it when this gave no element. Called at left, right and middle
+/// button-down (and at a left release with no press seen), so an answer
+/// describes the element pressed while the target window is still alive. The wait dispatches no message, so no
 /// hook call runs inside it.
 fn input_pre_capture_element(pid: u32, x: i32, y: i32) -> Option<super::ElementDescription> {
     INPUT_PRE_CAPTURE.with(|p| {
@@ -3122,6 +3130,13 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                     INPUT_LAST_CLICK_TIMESTAMP.with(|t| t.set(timestamp));
 
                     input_press_switch(point_hwnd, fg_hwnd, timestamp);
+
+                    // The element pressed, described before the press takes
+                    // effect, within the budget (DCP-1): a control that
+                    // changes what is under the pointer at its press (a
+                    // tree's expand arrow) is what the click is on.
+                    let pressed = input_pre_capture_element(pid, pt.x, pt.y);
+                    INPUT_LEFT_PRESS_ELEMENT.with(|e| *e.borrow_mut() = Some(pressed));
                 }
                 WM_LBUTTONUP => {
                     hook_diagnostics::left_up();
@@ -3139,6 +3154,7 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                     // The press this release ends, taken whatever the release
                     // records, so no later release reads it.
                     let left_press = INPUT_LEFT_PRESS.with(|p| p.take());
+                    let pressed = INPUT_LEFT_PRESS_ELEMENT.with(|e| e.borrow_mut().take());
 
                     if let LeftRelease::DragPair { source_coords } = classified {
                         // A drag between two clicks breaks a double-click.
@@ -3187,9 +3203,11 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                         // capture started: no click was made here.
                         double_click_break_pair();
                     } else {
-                        // Click detected — pre-capture the element while
-                        // the window is still alive, within the budget.
-                        let pre_element = input_pre_capture_element(pid, pt.x, pt.y);
+                        // Click detected — the element pressed, described at
+                        // the press; with no press seen, the element here,
+                        // described now, while the window is still alive.
+                        let pre_element =
+                            pressed.unwrap_or_else(|| input_pre_capture_element(pid, pt.x, pt.y));
                         let double = left_press.is_some_and(double_click_completed_by);
                         let (modifiers, ctrl_alt_read) = input_modifiers_foreground();
                         input_dispatch_raw_event(RawEvent {
@@ -3221,7 +3239,12 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                             pre_captured_element: pre_element,
                             focus_epoch: 0,
                             held: Vec::new(),
-                            window_title: None,
+                            // The top-level window's title, read while it is
+                            // there: a click described after its window
+                            // closed is named by it (DCP-13).
+                            window_title: input_window_title(HWND(
+                                input_root_of(window_handle) as *mut _
+                            )),
                             window_at_input: None,
                         });
                         INPUT_LAST_CLICK_TIMESTAMP.with(|t| t.set(timestamp));
@@ -3328,7 +3351,12 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                             pre_captured_element: pre_element,
                             focus_epoch: 0,
                             held: Vec::new(),
-                            window_title: None,
+                            // The top-level window's title, read while it is
+                            // there: a click described after its window
+                            // closed is named by it (DCP-13).
+                            window_title: input_window_title(HWND(
+                                input_root_of(window_handle) as *mut _
+                            )),
                             window_at_input: None,
                         });
                     }
@@ -3340,6 +3368,7 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
             // the scope records (a drop alone after a drag, else nothing).
             INPUT_MOUSE_DOWN_POS.with(|p| p.set(None));
             INPUT_LEFT_PRESS.with(|p| p.set(None));
+            INPUT_LEFT_PRESS_ELEMENT.with(|e| *e.borrow_mut() = None);
             INPUT_LEFT_PRESS_PLACE.with(|p| *p.borrow_mut() = Some(PressPlace::Outside(pt)));
         } else if msg == WM_LBUTTONUP as u32 {
             // Excluded PID — clear drag state, and pair no double-click across
@@ -3348,6 +3377,7 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
             INPUT_LEFT_PRESS_PLACE.with(|p| *p.borrow_mut() = None);
             INPUT_SELECTIONS_BEHIND_PRESS.with(|held| held.borrow_mut().forget());
             INPUT_LEFT_PRESS.with(|p| p.set(None));
+            INPUT_LEFT_PRESS_ELEMENT.with(|e| *e.borrow_mut() = None);
             double_click_break_pair();
         }
     }

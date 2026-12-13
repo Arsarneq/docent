@@ -218,9 +218,10 @@ pub struct RawEvent {
     /// from; empty otherwise.
     pub held: Vec<super::held_keys::HeldPress>,
     /// The title of the event's window, read by the Input_Thread at a
-    /// foreground event, while the window was there: a window can close
-    /// before a worker gets to its switch, and then it has no title to read
-    /// (docent#801). `None` for every other event, and where it was not read.
+    /// foreground event and at a click, while the window was there: a window
+    /// can close before a worker gets to its switch (docent#801) or describes
+    /// its click (docent#682), and then it has no title to read. `None` for
+    /// every other event, and where it was not read.
     pub window_title: Option<String>,
     /// The event's top-level window and its rectangle, read by the
     /// Input_Thread when the input came ([`WindowAtInput`]); `None` where
@@ -4172,18 +4173,12 @@ fn in_its_mode(mut element: ElementDescription) -> (CaptureMode, ElementDescript
 }
 
 /// The element at the input's point, described by the worker now; `None`
-/// where nothing resolved there (the window may have closed), or where
-/// another top-level window than the input's holds the point now (the input's
-/// window closed or moved off it, and what shows there is not what the person
-/// acted on), for which [`nothing_at_point`] gives the coordinate-mode
-/// stand-in.
+/// where nothing resolved there (the window may have closed), for which
+/// [`nothing_at_point`] gives the coordinate-mode stand-in.
 fn described_at_point<B: AccessibilityBackend>(
     raw: &RawEvent,
     backend: &B,
 ) -> Option<ElementDescription> {
-    if another_window_at_point(raw, backend) {
-        return None;
-    }
     let mut element = backend.element_at_point(raw.screen_x, raw.screen_y)?;
     stamp_described_after(&mut element, raw.timestamp);
     Some(element)
@@ -4227,20 +4222,29 @@ fn handle_click<B: AccessibilityBackend>(
     let previous_pick = file_pick.take();
 
     // Priority chain for element resolution:
-    // 1. Pre-captured element, described at the click within the hook's
-    //    budget (DCP-1), before the click took effect
-    // 2. Worker's own ElementFromPoint query
-    // 3. Option D: if the window closed between capture and query,
-    //    use the window title from the original HWND
+    // 1. Pre-captured element, described at the press within the hook's
+    //    budget (DCP-1), before the press took effect
+    // 2. Worker's own ElementFromPoint query, where the window clicked
+    //    still holds the point
+    // 3. Otherwise the coordinate-mode stand-in, named by the title read at
+    //    the click
     let (capture_mode, element_desc) = if let Some(ref pre) = raw.pre_captured_element {
-        // The pre-capture described the element at the click — use it.
+        // The pre-capture described the element pressed — use it.
         let mut el = pre.clone();
-        // Described at the click, while the hook waited on it.
+        // Described at the input, while the hook waited on it.
         el.described_after_ms = Some(0);
         in_its_mode(el)
     } else {
-        // No pre-captured element — query from the worker.
-        match described_at_point(raw, backend) {
+        // No pre-captured element — query from the worker, unless another
+        // top-level window holds the point by now (the window clicked closed
+        // or moved away): what shows there is not what the person clicked
+        // (DCP-13).
+        let described = if another_window_at_point(raw, backend) {
+            None
+        } else {
+            described_at_point(raw, backend)
+        };
+        match described {
             Some(el) => in_its_mode(el),
             None => (CaptureMode::Coordinate, nothing_at_point(raw, backend)),
         }
