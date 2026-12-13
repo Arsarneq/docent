@@ -2176,15 +2176,23 @@ async function refreshViewAfterSync() {
   } else if (activeProject && !views.project.classList.contains('hidden')) {
     renderProjectDetail();
   } else if (workflowUnitRef && !views.syncWorkflow.classList.contains('hidden')) {
-    const unitRef = workflowUnitRef;
-    if (renderWorkflow(syncState, unitRef).kind === null) {
-      const { projects } = accepted(await send({ type: 'PROJECTS_GET_ALL' }));
-      workflowUnitRef = null;
-      await refreshSyncViews();
-      alert(syncSettledNotice(unitRef, projects));
-    } else {
-      await openWorkflow(unitRef);
-    }
+    await redrawOpenWorkflow();
+  }
+}
+
+/**
+ * Redraw the open resolution item from the current sync state, or, where the
+ * state holds nothing to resolve for it any more, close it and say so.
+ */
+async function redrawOpenWorkflow() {
+  const unitRef = workflowUnitRef;
+  if (renderWorkflow(syncState, unitRef).kind === null) {
+    const { projects } = accepted(await send({ type: 'PROJECTS_GET_ALL' }));
+    workflowUnitRef = null;
+    await refreshSyncViews();
+    alert(syncSettledNotice(unitRef, projects));
+  } else {
+    await openWorkflow(unitRef);
   }
 }
 
@@ -2197,8 +2205,7 @@ btnSyncWorkflowBack.addEventListener('click', () => {
 btnSettings.addEventListener('click', () => {
   // If already in settings, treat as Back
   if (!views.settings.classList.contains('hidden')) {
-    showView(settingsReturnView);
-    if (settingsReturnView === 'project') updateDispatchButton();
+    returnFromSettings();
     return;
   }
   // Find the currently visible non-settings view to return to
@@ -2211,10 +2218,44 @@ btnSettings.addEventListener('click', () => {
   showView('settings');
 });
 
-btnSettingsBack.addEventListener('click', () => {
+/**
+ * Show the view Settings was opened from again. A resolution item is redrawn
+ * from the current sync state, since a sync may have ended while Settings
+ * covered it (returnToOpenWorkflow).
+ */
+function returnFromSettings() {
+  if (settingsReturnView === 'syncWorkflow') {
+    returnToOpenWorkflow().catch(() => refreshSyncViews());
+    return;
+  }
   showView(settingsReturnView);
   if (settingsReturnView === 'project') updateDispatchButton();
-});
+}
+
+/**
+ * Back from Settings to the resolution item it covered: the item is drawn
+ * from the current sync state before it is shown, so its old content is never
+ * shown or acted on; where nothing is left to resolve, the view it was opened
+ * from is shown with the settled notice. The item is let go while this runs,
+ * so a sync that ends meanwhile does not draw it or say so a second time.
+ */
+async function returnToOpenWorkflow() {
+  const unitRef = workflowUnitRef;
+  workflowUnitRef = null;
+  if (!unitRef) {
+    await refreshSyncViews();
+    return;
+  }
+  if (renderWorkflow(syncState, unitRef).kind === null) {
+    const projects = await heldProjects();
+    await refreshSyncViews();
+    alert(syncSettledNotice(unitRef, projects));
+    return;
+  }
+  await openWorkflow(unitRef);
+}
+
+btnSettingsBack.addEventListener('click', returnFromSettings);
 
 // ─── Metadata editor ──────────────────────────────────────────────────────────
 
