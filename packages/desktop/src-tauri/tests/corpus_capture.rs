@@ -488,14 +488,10 @@ impl SessionWindow {
                 );
                 assert!(!edit.0.is_null(), "Failed to create edit child");
                 if child == Child::ScrollEdit {
-                    let lines: String = (1..=80)
-                        .map(|i| {
-                            format!(
-                                "corpus line {i}
-"
-                            )
-                        })
-                        .collect();
+                    // CR LF: a multiline EDIT breaks a line only there; a
+                    // bare LF leaves the text one wrapped paragraph that fits
+                    // the box, so nothing would scroll.
+                    let lines: String = (1..=80).map(|i| format!("corpus line {i}\r\n")).collect();
                     let wide: Vec<u16> = lines.encode_utf16().chain(std::iter::once(0)).collect();
                     let _ = SetWindowTextW(edit, PCWSTR(wide.as_ptr()));
                 }
