@@ -88,7 +88,6 @@ import {
   digestRecording,
 } from './sync-digest.js';
 import { resolveActiveSteps } from './lib/session.js';
-import { uuidv7 } from './lib/uuid-v7.js';
 
 /**
  * Why a resolution did not apply, or `null` on success.
@@ -872,9 +871,13 @@ function removeRecordingFromProject(project, recording_id) {
  * never runs during a sync cycle and never auto-decides an outcome.
  *
  * The caller supplies `resolvedState`, the state the user chose:
- *   - **Keep / merge** — a recording copy (recording-level Conflict) or a project
- *     copy (project-level Conflict) whose committed `steps` history is the chosen
- *     resolution, expressed through the latest active version per `logical_id`
+ *   - **Keep a project's own fields** — for a project present on both sides
+ *     (the Conflict is on its name and metadata), the chosen copy's name and
+ *     metadata are adopted onto the project as this device holds it, every
+ *     recording left as it is; the agreement on those fields alone advances.
+ *   - **Keep / merge** — a recording copy (recording-level Conflict) or the
+ *     surviving project copy of a delete-vs-change Conflict, whose committed
+ *     `steps` history is the chosen resolution, expressed through the latest active version per `logical_id`
  *     over an APPEND-ONLY history. The user encodes their per-`logical_id` choice
  *     by which record is the active (latest-`uuid`) version; they NEVER express it
  *     by dropping records. Accordingly the chosen state must RETAIN every step
@@ -893,7 +896,9 @@ function removeRecordingFromProject(project, recording_id) {
  * version** (`item.incoming`), applied **per-unit** — NOT to the adopted
  * keep/merge/delete state. A recording-level resolution touches only
  * that recording's baseline entry (siblings untouched), removing it when the
- * resolved-against incoming side is a deletion; a project-level resolution
+ * resolved-against incoming side is a deletion; keeping a version of a project
+ * present on both sides advances the agreement on its own fields alone, each
+ * recording's entry left as it was; any other project-level resolution
  * advances (or clears) the whole project baseline. Consequently a keep-incoming
  * choice reads as `already-converged` next cycle (nothing pushed), a keep-local or
  * merge choice reads as `changed-local-outgoing` (pushed), and a delete-vs-change
@@ -910,9 +915,10 @@ function removeRecordingFromProject(project, recording_id) {
  * part of `state` or `projects` is mutated. If any of them fails the resolution
  * aborts with the store and projects left entirely unchanged and the Conflict
  * still pending — both versions stay intact until the baseline is advanced and
- * the item cleared. On the keep path both sides' step records stay AFTER
- * resolution (the adopted history is a superset of both); only the kept side's
- * name and metadata are kept (SP-16). The retained incoming Sync_Snapshot, when
+ * the item cleared. On a recording's keep path both sides' step records stay
+ * AFTER resolution (the adopted history is a superset of both); a project kept
+ * on both sides leaves every recording as this device holds it; only the kept
+ * side's name and metadata are kept (SP-16). The retained incoming Sync_Snapshot, when
  * present, is surfaced on the result as an extra recovery handle.
  *
  * @param {import('./sync-types.js').SyncState} state - the loaded SyncState; its
@@ -1029,6 +1035,35 @@ export function resolveConflict(state, projects, unitRef, resolvedState, options
     return { ok: false, kind: 'conflict', reason: 'apply-failed', item, projects: currentProjects };
   }
 
+  // A project present on both sides diverged on its own name and metadata (the
+  // project Unit, recordings excluded; sync-protocol SP-9): keeping a version
+  // adopts the chosen side's own fields onto the project as this device holds
+  // it, and leaves every recording as it is here, each settled by its own
+  // classification on the next cycle (SP-16).
+  if (!isRecordingLevel && item.local != null && item.incoming != null) {
+    const index = currentProjects.findIndex(
+      (project) => project && project.project_id === item.project_id,
+    );
+    if (index < 0 || typeof resolvedCopy.name !== 'string') {
+      return {
+        ok: false,
+        kind: 'conflict',
+        reason: 'apply-failed',
+        item,
+        projects: currentProjects,
+      };
+    }
+    const adoptedProject = withProjectFields(currentProjects[index], resolvedCopy);
+    const nextProjects = currentProjects.map((project, i) =>
+      i === index ? adoptedProject : project,
+    );
+    // The agreement on the project's own fields alone advances to the
+    // resolved-against incoming copy; each recording's entry stays.
+    advanceProjectFieldsBaselineEntry(state, item.project_id, item.incoming, now);
+    clearDecidedItem(state, unitRef, item);
+    return { ok: true, kind: 'conflict', reason: null, item, projects: nextProjects, retained };
+  }
+
   // Structural check: the chosen state must carry the history at the right
   // granularity (a recording's `steps` / a project's `recordings`). A malformed
   // chosen state aborts unchanged.
@@ -1130,138 +1165,4 @@ export function resolveConflict(state, projects, unitRef, resolvedState, options
   clearDecidedItem(state, unitRef, item);
 
   return { ok: true, kind: 'conflict', reason: null, item, projects: nextProjects, retained };
-}
-
-// ─── Keep-a-side resolution builder (for the local-vs-incoming chooser) ───────
-
-/**
- * Merge the full step histories of two recording versions into a single
- * append-only history that RETAINS every record from both sides, with `keep`'s
- * records placed first. Used so a "keep this side" resolution never drops a
- * version record from the other side — the chooser adopts one side's
- * narrative while both histories remain recoverable.
- *
- * @param {object[]} keepSteps - the chosen side's step records (placed first)
- * @param {object[]} otherSteps - the other side's step records
- * @returns {object[]} the append-only union (deduped by `uuid`)
- */
-function mergeStepHistories(keepSteps, otherSteps) {
-  const present = new Set();
-  const merged = [];
-  for (const step of [...(keepSteps ?? []), ...(otherSteps ?? [])]) {
-    if (!step || step.uuid == null || present.has(step.uuid)) continue;
-    present.add(step.uuid);
-    merged.push(step);
-  }
-  return merged;
-}
-
-/**
- * For each `logical_id` in the chosen side's Active View, re-stamp that active
- * record with a FRESH `uuid` so it becomes the globally-latest version of its
- * logical step in the merged history. This is what makes "keep this side"
- * actually win: `resolveActiveSteps` selects the active version per `logical_id`
- * by highest `uuid` regardless of array order (see lib/session.js), so without
- * re-stamping, whichever side happened to have the higher original `uuid` would
- * win — which could silently surface the OTHER side's content. Re-stamping
- * follows the same append-only pattern as `deleteStep`/`reorderSteps`: it appends
- * a new version record rather than mutating or dropping any existing record, so
- * the other side's records stay recoverable but the chosen side's
- * narrative is the Active View (the user's explicit per-`logical_id`
- * choice).
- *
- * Tombstones in the chosen Active View are preserved as tombstones in their fresh
- * record so a deleted step stays deleted. Records whose `logical_id` is
- * not in the chosen Active View are left as-is (they are superseded history).
- *
- * @param {object[]} mergedSteps - the append-only union of both histories
- * @param {object[]} keepActiveSteps - the chosen side's Active View records
- * @param {() => string} newId - id source (injectable for tests); defaults to uuidv7
- * @returns {object[]} the history with fresh winning records appended
- */
-function restampWinningActiveSteps(mergedSteps, keepActiveSteps, newId) {
-  const winners = [];
-  for (const active of keepActiveSteps) {
-    winners.push({ ...active, uuid: newId() });
-  }
-  return [...mergedSteps, ...winners];
-}
-
-/**
- * Build the explicit, append-only resolved state for a "keep `keep`" outcome of a
- * Conflict — the resolved state the local-vs-incoming chooser supplies to
- * {@link resolveConflict}. The result:
- *
- *   - RETAINS every step record from BOTH the kept and the other side, so it is
- *     an append-only superset that `resolveConflict` will accept and both
- *     sides' step records stay;
- *   - makes the KEPT side's Active View the resolved Active View by appending a
- *     fresh-`uuid` winning record per kept-active `logical_id` (see
- *     {@link restampWinningActiveSteps}), so keeping a side never silently adopts
- *     the other side's content even when the other side had higher original
- *     `uuid`s;
- *   - preserves tombstones from the kept side.
- *
- * A recording-level Conflict folds over the single recording; a project-level
- * Conflict folds per recording across the UNION of recordings on both sides
- * (recordings present only on the other side are retained intact so no recording
- * is lost). When the kept side is absent (`null`, the deletion side of a
- * delete-vs-change Conflict), the caller should instead pass
- * {@link DELETE_RESOLUTION} to `resolveConflict`; this builder returns `keep`
- * unchanged for a `null` other side (nothing to merge).
- *
- * @param {import('./sync-types.js').UnitCopy} keep - the side to adopt
- * @param {import('./sync-types.js').UnitCopy | null | undefined} other - the other side
- * @param {{ newId?: () => string }} [options] - id source for the winning records
- *   (injectable for tests); defaults to uuidv7
- * @returns {import('./sync-types.js').UnitCopy} the append-only resolved state
- */
-export function buildKeepResolution(keep, other, options = {}) {
-  const newId = options.newId ?? uuidv7;
-  if (!keep || !other) return keep;
-
-  // Recording-level Unit.
-  if (Array.isArray(keep.steps)) {
-    const merged = mergeStepHistories(keep.steps, other.steps ?? []);
-    const keepActive = resolveActiveStepsForCopy(keep);
-    return { ...keep, steps: restampWinningActiveSteps(merged, keepActive, newId) };
-  }
-
-  // Project-level Unit: fold per recording across the union of both sides.
-  if (Array.isArray(keep.recordings)) {
-    const otherById = new Map((other.recordings ?? []).map((r) => [r.recording_id, r]));
-    const seen = new Set();
-    const recordings = keep.recordings.map((rec) => {
-      seen.add(rec.recording_id);
-      const otherRec = otherById.get(rec.recording_id);
-      if (!otherRec) return rec;
-      const merged = mergeStepHistories(rec.steps ?? [], otherRec.steps ?? []);
-      const keepActive = resolveActiveStepsForCopy(rec);
-      return { ...rec, steps: restampWinningActiveSteps(merged, keepActive, newId) };
-    });
-    // Retain recordings that exist only on the other side so no version is lost.
-    for (const otherRec of other.recordings ?? []) {
-      if (!seen.has(otherRec.recording_id)) recordings.push(otherRec);
-    }
-    return { ...keep, recordings };
-  }
-
-  return keep;
-}
-
-/**
- * The Active View of a recording-shaped copy, tolerating a malformed `steps`
- * (returns an empty view rather than throwing) so the keep-resolution builder is
- * total over any stored copy.
- *
- * @param {{steps?: object[]}} recordingCopy
- * @returns {object[]}
- */
-function resolveActiveStepsForCopy(recordingCopy) {
-  if (!recordingCopy || !Array.isArray(recordingCopy.steps)) return [];
-  try {
-    return resolveActiveSteps(recordingCopy);
-  } catch {
-    return [];
-  }
 }

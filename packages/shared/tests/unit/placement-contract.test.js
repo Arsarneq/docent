@@ -185,6 +185,18 @@ describe('Each platform imports the shared sync() where it runs it, and the work
         );
       });
 
+      // Regression: #343 — a keep choice becomes data through one shared
+      // builder on both platforms (sync-protocol SP-16).
+      it('its sync host builds a kept version with the shared buildResolvedState', () => {
+        const clause = importClauseFor(hostSource, 'sync-conflict-ui.js');
+        assert.ok(clause, `the ${name} sync host should import from sync-conflict-ui.js`);
+        assert.match(
+          clause,
+          /\bbuildResolvedState\b/,
+          `the ${name} sync host should import the shared buildResolvedState()`,
+        );
+      });
+
       it('imports the shared resolution functions (conflict-resolution)', () => {
         const clause = importClauseFor(hostSource, 'conflict-resolution.js');
         assert.ok(clause, `${name} panel should import from conflict-resolution.js`);

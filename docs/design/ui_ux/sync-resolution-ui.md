@@ -26,7 +26,7 @@ Both panels derive and render this UI from the shared [`sync-conflict-ui.js`](..
 
 - Titled "Resolve conflict". It presents **Your version** and **Incoming version** side by side. The absent side of a delete-vs-change conflict reads "Deleted (no version on this side)".
 - Controls: **Keep your version** and **Keep incoming version**, one per side.
-- The module's shared builder translates the chosen side into an append-only resolved state. It is the single place a keep-local/keep-incoming choice becomes data, so the two platforms translate it identically. The retention guarantees the resolved state satisfies are §SP-16's.
+- The module's shared builder translates the chosen side into the resolved state that §SP-16 describes: for a recording, an append-only superset of both sides; for a project present on both sides, the chosen side's own name and metadata. It is the single place a keep-local/keep-incoming choice becomes data, so the two platforms translate it identically. The retention guarantees the resolved state satisfies are §SP-16's.
 
 ## Routing and the wrong-interface guard
 

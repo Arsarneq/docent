@@ -22,9 +22,11 @@
  *      combined is when the user explicitly supplies that combination, and the
  *      adopted state is then byte-for-byte the state they supplied.
  *
- * The property drives arbitrary Conflicts (recording-level and project-level)
- * whose local and incoming versions hold different version records for the same
- * set of `logical_id`s, and asserts (1) and (2) on the same scenario.
+ * The property drives arbitrary recording-level Conflicts whose local and
+ * incoming versions hold different version records for the same set of
+ * `logical_id`s, and asserts (1) and (2) on the same scenario. A project-level
+ * Conflict is on the project's own name and metadata and holds no step record
+ * of its own (sync-protocol SP-16), so it has no such divergence.
  *
  * Uses the Node.js built-in test runner + fast-check (fast-check v4: `fc.uuid()`
  * for ids), mirroring the generator conventions in the sibling property tests.
@@ -92,7 +94,6 @@ const arbLogicals = fc.uniqueArray(arbLogical, {
 const arbUuidPool = fc.uniqueArray(fc.uuid(), { minLength: 8, maxLength: 8 });
 
 const arbScenario = fc.record({
-  level: fc.constantFrom('recording', 'project'),
   project_id: fc.uuid(),
   recording_id: fc.uuid(),
   otherProjectId: fc.uuid(),
@@ -142,63 +143,27 @@ function materialize(scenario) {
     ]),
   ]);
 
-  if (scenario.level === 'recording') {
-    const unitRef = `${project_id}:${recording_id}`;
-    const localCopy = buildRecording(recording_id, localSteps);
-    const incomingCopy = buildRecording(recording_id, incomingSteps);
-    const unionResolved = buildRecording(recording_id, unionSteps);
-    const localOnlyResolved = buildRecording(recording_id, localSteps);
-    const incomingOnlyResolved = buildRecording(recording_id, incomingSteps);
+  const unitRef = `${project_id}:${recording_id}`;
+  const localCopy = buildRecording(recording_id, localSteps);
+  const incomingCopy = buildRecording(recording_id, incomingSteps);
+  const unionResolved = buildRecording(recording_id, unionSteps);
+  const localOnlyResolved = buildRecording(recording_id, localSteps);
+  const incomingOnlyResolved = buildRecording(recording_id, incomingSteps);
 
-    const localProject = buildProject(project_id, [localCopy]);
-    const localProjects = [otherProject, localProject];
-    // Adopting the union replaces the target recording with the union recording.
-    const expectedAdopted = buildProject(project_id, [unionResolved]);
-    // Per-unit resolved-against baseline: the recording's baseline
-    // entry advances to the INCOMING version the user resolved against — NOT the
-    // adopted (union) state — so a merge choice reads as changed-local-outgoing
-    // next cycle and is pushed. With no prior baseline, the agreed state holds only
-    // the project_id and the resolved recording at its incoming version
-    // (sync-protocol SP-10).
-    const expectedBaselineAgreed = { project_id, recordings: [incomingCopy] };
-
-    return jsonNormalize({
-      level: 'recording',
-      unitRef,
-      project_id,
-      recording_id,
-      otherProjectId,
-      localCopy,
-      incomingCopy,
-      unionResolved,
-      localOnlyResolved,
-      incomingOnlyResolved,
-      localProjects,
-      expectedAdopted,
-      expectedBaselineAgreed,
-    });
-  }
-
-  // Project-level: the divergence lives inside a single recording shared by both
-  // project copies.
-  const unitRef = project_id;
-  const localCopy = buildProject(project_id, [buildRecording(recording_id, localSteps)]);
-  const incomingCopy = buildProject(project_id, [buildRecording(recording_id, incomingSteps)]);
-  const unionResolved = buildProject(project_id, [buildRecording(recording_id, unionSteps)]);
-  const localOnlyResolved = buildProject(project_id, [buildRecording(recording_id, localSteps)]);
-  const incomingOnlyResolved = buildProject(project_id, [
-    buildRecording(recording_id, incomingSteps),
-  ]);
-
-  const localProjects = [otherProject, localCopy];
-  const expectedAdopted = unionResolved;
-  // Per-unit resolved-against baseline: a project-level resolution advances
-  // the whole project baseline to the INCOMING project the user resolved against,
-  // not the adopted (union) state.
-  const expectedBaselineAgreed = incomingCopy;
+  const localProject = buildProject(project_id, [localCopy]);
+  const localProjects = [otherProject, localProject];
+  // Adopting the union replaces the target recording with the union recording.
+  const expectedAdopted = buildProject(project_id, [unionResolved]);
+  // Per-unit resolved-against baseline: the recording's baseline
+  // entry advances to the INCOMING version the user resolved against — NOT the
+  // adopted (union) state — so a merge choice reads as changed-local-outgoing
+  // next cycle and is pushed. With no prior baseline, the agreed state holds only
+  // the project_id and the resolved recording at its incoming version
+  // (sync-protocol SP-10).
+  const expectedBaselineAgreed = { project_id, recordings: [incomingCopy] };
 
   return jsonNormalize({
-    level: 'project',
+    level: 'recording',
     unitRef,
     project_id,
     recording_id,
@@ -299,22 +264,14 @@ describe('Differing per-logical_id records require explicit input; histories are
           // module computed on its own).
           const adoptedProject = findProject(result.projects, m.project_id);
           assert.ok(adoptedProject, 'the affected project must be present after adoption');
-          if (m.level === 'recording') {
-            const adoptedRecording = adoptedProject.recordings.find(
-              (r) => r.recording_id === m.recording_id,
-            );
-            assert.deepStrictEqual(
-              adoptedRecording,
-              m.unionResolved,
-              'the adopted recording must equal the explicitly-supplied combined history',
-            );
-          } else {
-            assert.deepStrictEqual(
-              adoptedProject,
-              m.unionResolved,
-              'the adopted project must equal the explicitly-supplied combined history',
-            );
-          }
+          const adoptedRecording = adoptedProject.recordings.find(
+            (r) => r.recording_id === m.recording_id,
+          );
+          assert.deepStrictEqual(
+            adoptedRecording,
+            m.unionResolved,
+            'the adopted recording must equal the explicitly-supplied combined history',
+          );
           assert.deepStrictEqual(
             adoptedProject,
             m.expectedAdopted,

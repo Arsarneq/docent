@@ -20,6 +20,7 @@ import {
   seedRecordedStep,
   SUBMIT_CLICK,
 } from './tauri-mock-fixture.js';
+import { resolveActiveSteps } from '../../../shared/lib/session.js';
 
 const server = installTauriMockServer();
 
@@ -1641,5 +1642,79 @@ test.describe('Desktop Panel — A review of a project held here', () => {
     await expect(overlay).toContainText(
       "Accepting changes the project's name and metadata. Your recordings are not changed; each keeps its own badge.",
     );
+  });
+});
+
+// Regression: #343 — keeping a version of a conflicted recording makes the kept
+// side's active steps the active ones, step by step (sync protocol SP-16): a
+// step only the other side has is left deleted, and a step the kept side
+// deleted stays deleted even where the other side's edit of it is newer.
+test.describe('Desktop Panel — Keeping your version of a conflicted recording', () => {
+  /** A UUIDv7 of now, newer than every step record made so far. */
+  const newerUuid = () => {
+    const ms = Date.now().toString(16).padStart(12, '0');
+    return `${ms.slice(0, 8)}-${ms.slice(8)}-7000-8000-000000000343`;
+  };
+  /** The narrations of R's active steps in the saved blob. */
+  const activeNarrations = async (page) => {
+    const saved = await page.evaluate(() => JSON.parse(window.__TAURI__._getSavedState()));
+    const recording = saved.projects.find((p) => p.name === 'P').recordings[0];
+    return resolveActiveSteps(recording).map((s) => s.narration);
+  };
+  const toProjects = async (page) => {
+    await page.click('#bc-projects');
+    await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 5000 });
+  };
+  const keepYourVersion = async (page, syncServer) => {
+    const messages = await syncServer.sync();
+    expect(messages.some((m) => /1 conflict/.test(m))).toBe(true);
+    await openFromList(page, 'P');
+    await page
+      .locator('#recording-list li', { hasText: 'R' })
+      .locator('[data-action="open-workflow"]')
+      .click();
+    await expect(page.locator('#view-sync-workflow')).toBeVisible();
+    await page.locator('#view-sync-workflow button', { hasText: 'Keep your version' }).click();
+    await expect(page.locator('#view-sync-workflow')).toBeHidden();
+  };
+
+  test('regression_343_a_step_only_the_server_has_is_left_deleted', async ({ page }) => {
+    const syncServer = await syncedProject(page, []);
+    await openFromList(page, 'P', 'R');
+    await commitStep(page, 'a2');
+    await page.click('#btn-toggle-recording');
+    await expect(page.locator('#recording-badge')).not.toContainText('Recording');
+    await toProjects(page);
+    await syncServer.edit((stored, uuid) => {
+      for (const payload of stored.values()) {
+        const steps = payload.recordings[0].steps;
+        steps.push({ ...steps[0], uuid, logical_id: uuid, step_number: 2, narration: 'theirs' });
+      }
+    }, newerUuid());
+
+    await keepYourVersion(page, syncServer);
+
+    expect(await activeNarrations(page)).toEqual(['a1', 'a2']);
+  });
+
+  test('regression_343_a_step_you_deleted_stays_deleted_after_a_newer_server_edit', async ({
+    page,
+  }) => {
+    const syncServer = await syncedProject(page, []);
+    await openFromList(page, 'P', 'R');
+    page.once('dialog', (dialog) => dialog.accept());
+    await page.locator('.step-item [data-action="delete"]').first().click();
+    await expect(page.locator('.step-item')).toHaveCount(0);
+    await toProjects(page);
+    await syncServer.edit((stored, uuid) => {
+      for (const payload of stored.values()) {
+        const steps = payload.recordings[0].steps;
+        steps.push({ ...steps[0], uuid, narration: 'changed' });
+      }
+    }, newerUuid());
+
+    await keepYourVersion(page, syncServer);
+
+    expect(await activeNarrations(page)).toEqual([]);
   });
 });
