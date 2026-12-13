@@ -2192,7 +2192,7 @@ unsafe fn input_close_opened_window(hwnd: HWND, opened: super::worker_pool::Open
         in_front: GetForegroundWindow() == hwnd,
         correlated: input_correlated(timestamp, timing::WINDOW_LIFECYCLE_CORRELATION_MS),
         // By the process read at the open: a destroyed window gives none.
-        in_scope: input_should_keep_event_cached(opened.process_id, input_get_excluded_pid(), hwnd),
+        in_scope: input_keeps_closing_window(opened.process_id, hwnd),
     };
     if !opened.close_is_written(at_destroy) {
         return;
@@ -2678,6 +2678,21 @@ fn input_should_keep_event_cached(event_pid: u32, excluded_pid: Option<u32>, hwn
         |pid, keep| {
             INPUT_PID_CACHE.with(|cache| cache.borrow_mut().insert(pid, keep));
         },
+        windows_should_keep_event,
+        |excl| unsafe { is_owned_by_excluded(hwnd, excl) },
+    )
+}
+
+/// The scope filters' verdict on a window that is closing, by the process
+/// read at its open. It records no verdict for the process: the window can
+/// be gone, and a verdict is recorded only from a window that was read.
+fn input_keeps_closing_window(process_id: u32, hwnd: HWND) -> bool {
+    scope_filter_decision(
+        process_id,
+        input_get_included_pid(),
+        input_get_excluded_pid(),
+        |pid| INPUT_PID_CACHE.with(|cache| cache.borrow().get(&pid).copied()),
+        |_, _| {},
         windows_should_keep_event,
         |excl| unsafe { is_owned_by_excluded(hwnd, excl) },
     )
