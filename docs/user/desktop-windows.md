@@ -24,6 +24,10 @@ The installer is not yet code-signed ([docent#72](https://github.com/Arsarneq/do
 
 The app has no auto-updater by design, so you control which version you run. To update, download the installer from a newer release and install it over the existing installation.
 
+Installing over an existing installation, running the same installer again, installing an older version over a newer one, and uninstalling with the box below left unticked all keep your data: your projects, recordings and settings, and the API keys in Windows Credential Manager. Either installer works for this, the setup executable or the MSI.
+
+The setup executable's uninstaller offers a box to delete the application data. What that box removes has not been verified, so do not rely on it to remove your data. To remove the data yourself after uninstalling, delete the folders `%APPDATA%\com.docent.desktop` and `%LOCALAPPDATA%\com.docent.desktop`, and the two entries `apiKey.com.docent.desktop` and `syncApiKey.com.docent.desktop` under Windows Credentials in Credential Manager.
+
 ## Record a workflow
 
 The desktop app has the same workflow as the Chrome extension:
