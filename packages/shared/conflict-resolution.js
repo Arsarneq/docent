@@ -909,11 +909,11 @@ function removeRecordingFromProject(project, recording_id) {
  * append-only superset check, and the Active-View derivation all run BEFORE any
  * part of `state` or `projects` is mutated. If any of them fails the resolution
  * aborts with the store and projects left entirely unchanged and the Conflict
- * still pending — recoverability of both versions is therefore guaranteed before
- * the baseline is advanced and the item cleared. On the keep path both versions
- * remain recoverable AFTER resolution because the adopted append-only history is
- * a superset of both; the retained incoming Sync_Snapshot, when present,
- * is surfaced on the result as an additional recovery handle.
+ * still pending — both versions stay intact until the baseline is advanced and
+ * the item cleared. On the keep path both sides' step records stay AFTER
+ * resolution (the adopted history is a superset of both); only the kept side's
+ * name and metadata are kept (SP-16). The retained incoming Sync_Snapshot, when
+ * present, is surfaced on the result as an extra recovery handle.
  *
  * @param {import('./sync-types.js').SyncState} state - the loaded SyncState; its
  *   `baselines` and `conflicts` maps are mutated in place only on success
@@ -1194,7 +1194,7 @@ function restampWinningActiveSteps(mergedSteps, keepActiveSteps, newId) {
  *
  *   - RETAINS every step record from BOTH the kept and the other side, so it is
  *     an append-only superset that `resolveConflict` will accept and both
- *     versions stay recoverable;
+ *     sides' step records stay;
  *   - makes the KEPT side's Active View the resolved Active View by appending a
  *     fresh-`uuid` winning record per kept-active `logical_id` (see
  *     {@link restampWinningActiveSteps}), so keeping a side never silently adopts

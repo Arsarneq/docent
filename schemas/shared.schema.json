@@ -228,6 +228,15 @@
           "type": "string",
           "description": "The entered value; the session-format document states each platform's cut. Sensitive values are masked at capture — passwords, payment fields designated by their autocomplete tokens, and fields whose name/id matches the shared financial/secret/SSN pattern — and the element is flagged redacted."
         },
+        "truncated": {
+          "const": true,
+          "description": "Present, and true, when `value` is a cut of the entered value. Absent when nothing was cut, and on a masked value."
+        },
+        "original_length": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The length the entered value had before the cut, in the unit the session-format document states for the platform's cut; written with `truncated`. Never written for a masked value."
+        },
         "context_id": {
           "$ref": "#/$defs/context_id"
         },
@@ -238,7 +247,11 @@
           "$ref": "#/$defs/capture_mode"
         }
       },
-      "required": ["type", "timestamp", "element", "value", "context_id", "capture_mode"]
+      "required": ["type", "timestamp", "element", "value", "context_id", "capture_mode"],
+      "dependentRequired": {
+        "truncated": ["original_length"],
+        "original_length": ["truncated"]
+      }
     },
     "action_select": {
       "properties": {
@@ -604,7 +617,16 @@
         },
         "text": {
           "type": ["string", "null"],
-          "description": "Visible text, truncated to 100 characters (a truncation mark may be appended); the session-format document states each platform's source and whether it marks the cut. Never text a person entered: a field's entered value is the type or select action's value; the session-format document states, per platform, which elements therefore carry null. Null for sensitive fields (password fields, and fields the shared sensitivity detection recognises) or when empty."
+          "description": "Visible text, cut at 100 characters; the session-format document states each platform's source and cut. Never text a person entered: a field's entered value is the type or select action's value; the session-format document states, per platform, which elements therefore carry null. Null for sensitive fields (password fields, and fields the shared sensitivity detection recognises) or when empty."
+        },
+        "text_truncated": {
+          "const": true,
+          "description": "Present, and true, when `text` is a cut of the text observed. Absent when nothing was cut."
+        },
+        "text_original_length": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The length the text had before the cut, in the unit the session-format document states for the platform's cut; written with `text_truncated`."
         },
         "selector": {
           "type": "string",
@@ -626,6 +648,10 @@
           "minimum": 0,
           "description": "Milliseconds between the action's timestamp and the moment this element description (including any locator match measurements) was captured, as observed by the capture layer. 0 means the element was described at the input itself. Larger values mean the description reflects the interface as it stood that long after the input — the action's effects may already have run. Null or absent when not observed."
         }
+      },
+      "dependentRequired": {
+        "text_truncated": ["text_original_length"],
+        "text_original_length": ["text_truncated"]
       }
     },
     "locator_match_count": {

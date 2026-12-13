@@ -27,6 +27,8 @@ const storageWatchers = [];
 // What the next write of a non-empty pending buffer does: null writes it,
 // an Error is thrown in its place, a promise holds the write until it settles.
 let nextAppendWrite = null;
+// What the storage reports as in use.
+let bytesInUse = 0;
 // Called as a write is held back.
 let onHeld = () => {};
 
@@ -63,7 +65,7 @@ globalThis.chrome = {
           for (const watch of storageWatchers) watch(change, 'local');
         }
       },
-      getBytesInUse: async () => 0,
+      getBytesInUse: async () => bytesInUse,
       remove: async (keys) => [].concat(keys).forEach((k) => delete storage[k]),
     },
     session: { get: async () => ({}), set: async () => {}, remove: async () => {} },
@@ -117,6 +119,7 @@ describe('SERVICE WORKER: the write path of the pending buffer', () => {
 
   beforeEach(async () => {
     nextAppendWrite = null;
+    bytesInUse = 0;
     // Capture on, an empty buffer, and the frame registered as its recorder does.
     await fromPanel({ type: 'STORAGE_RESUME' });
     await fromPanel({ type: 'RECORDING_CLEAR', ...active });
@@ -132,6 +135,20 @@ describe('SERVICE WORKER: the write path of the pending buffer', () => {
     assert.equal(full.ok, false, 'the append the full quota refused');
     assert.equal(paused.ok, false, 'the append dropped while capture is paused');
     assert.deepEqual(storage.pendingActions, []);
+  });
+
+  it('regression_1044_a full quota keeps capture stopped while nothing was freed, even after Keep recording', async () => {
+    bytesInUse = 9 * 1024 * 1024;
+    await fromPanel({ type: 'STORAGE_RESUME' });
+    nextAppendWrite = Object.assign(new Error('quota'), { name: 'QuotaExceededError' });
+    const full = await append('over the quota');
+    assert.equal(full.ok, false, 'the append the full quota refused');
+    // A later write re-reads the usage; 9 MiB is still in use.
+    await fromPanel({ type: 'RECORDING_CLEAR', ...active });
+    await fromPanel({ type: 'STORAGE_RESUME' });
+    assert.equal(storage.docentStorageQuota.override, false, 'a full quota ends the choice');
+    const after = await append('after the storage was reported full');
+    assert.equal(after.ok, false, 'capture stays stopped while nothing was freed');
   });
 
   it('regression_noissue_an_append_in_flight_at_a_commit_is_in_the_step', async () => {
