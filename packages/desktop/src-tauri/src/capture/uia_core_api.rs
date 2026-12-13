@@ -129,6 +129,10 @@ pub const UIA_ValueIsReadOnlyPropertyId: PROPERTYID = PROPERTYID(30046);
 pub const UIA_ScrollHorizontalScrollPercentPropertyId: PROPERTYID = PROPERTYID(30053);
 /// `UIAutomationClient.h` line 970.
 pub const UIA_ScrollVerticalScrollPercentPropertyId: PROPERTYID = PROPERTYID(30055);
+/// `UIAutomationClient.h` line 974.
+pub const UIA_ScrollHorizontallyScrollablePropertyId: PROPERTYID = PROPERTYID(30057);
+/// `UIAutomationClient.h` line 976.
+pub const UIA_ScrollVerticallyScrollablePropertyId: PROPERTYID = PROPERTYID(30058);
 /// `UIAutomationClient.h` line 1164.
 pub const UIA_PositionInSetPropertyId: PROPERTYID = PROPERTYID(30152);
 /// `UIAutomationClient.h` line 1166.

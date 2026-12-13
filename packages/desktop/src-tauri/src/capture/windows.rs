@@ -40,7 +40,8 @@ use super::uia_core_api::{
     UIA_IsScrollPatternAvailablePropertyId, UIA_LabeledByPropertyId, UIA_LevelPropertyId,
     UIA_LocalizedControlTypePropertyId, UIA_NamePropertyId, UIA_NativeWindowHandlePropertyId,
     UIA_PositionInSetPropertyId, UIA_ScrollHorizontalScrollPercentPropertyId,
-    UIA_ScrollVerticalScrollPercentPropertyId, UIA_SelectionPatternId, UIA_SizeOfSetPropertyId,
+    UIA_ScrollHorizontallyScrollablePropertyId, UIA_ScrollVerticalScrollPercentPropertyId,
+    UIA_ScrollVerticallyScrollablePropertyId, UIA_SelectionPatternId, UIA_SizeOfSetPropertyId,
     UIA_ToolBarControlTypeId, UIA_ValueIsReadOnlyPropertyId, UIA_ValueValuePropertyId,
 };
 use super::value_listener::{
@@ -5398,12 +5399,29 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
                     .and_then(|v| v.as_bool())
                     == Some(true);
                 if scrolls {
-                    let percent = |id| property_value(&current, id).and_then(|v| v.as_f64());
-                    let vertical = percent(UIA_ScrollVerticalScrollPercentPropertyId)?;
-                    let horizontal = percent(UIA_ScrollHorizontalScrollPercentPropertyId)?;
-                    // UIA_ScrollPatternNoScroll (-1) on an axis that does not
-                    // scroll is kept as read; a container that scrolls on
-                    // neither axis (a list with no overflow) is passed over.
+                    // An axis the container says it cannot scroll on is
+                    // UIA_ScrollPatternNoScroll (-1), whatever percent it
+                    // gives: a Win32 edit with no horizontal scroll bar
+                    // answers 0 for that axis's percent. A container that
+                    // scrolls on neither axis (a list with no overflow) is
+                    // passed over.
+                    let axis = |scrollable, percent| {
+                        if property_value(&current, scrollable).and_then(|v| v.as_bool())
+                            == Some(false)
+                        {
+                            Some(NO_SCROLL)
+                        } else {
+                            property_value(&current, percent).and_then(|v| v.as_f64())
+                        }
+                    };
+                    let vertical = axis(
+                        UIA_ScrollVerticallyScrollablePropertyId,
+                        UIA_ScrollVerticalScrollPercentPropertyId,
+                    )?;
+                    let horizontal = axis(
+                        UIA_ScrollHorizontallyScrollablePropertyId,
+                        UIA_ScrollHorizontalScrollPercentPropertyId,
+                    )?;
                     if vertical != NO_SCROLL || horizontal != NO_SCROLL {
                         return Some(ScrollPosition {
                             vertical_percent: vertical,
