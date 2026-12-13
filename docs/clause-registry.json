@@ -916,6 +916,8 @@
         "regression_noissue_the_activation_behind_a_closed_window_is_written_only_into_a_new_context",
         "the_window_left_behind_is_gone_only_where_the_input_went_to_it_and_it_is_no_longer_shown",
         "regression_noissue_the_close_of_an_opened_window_is_written_though_the_window_is_gone",
+        "the_close_of_a_window_the_scope_filters_no_longer_keep_is_not_written",
+        "a_window_destroyed_while_its_open_is_held_writes_no_open_and_no_close",
         "regression_noissue_a_window_a_click_opens_has_its_open_and_no_switch",
         "regression_noissue_a_window_a_press_opens_is_written_behind_its_click",
         "regression_noissue_a_window_opened_and_closed_has_open_and_close_and_no_switch_behind",

@@ -2147,7 +2147,7 @@ unsafe fn input_open_shown_window(hwnd: HWND, timestamp: u64) {
         return;
     }
     // The activation that follows at once is this open's own.
-    INPUT_CONTEXTS.with(|c| c.borrow_mut().opened(window_handle, timestamp));
+    INPUT_CONTEXTS.with(|c| c.borrow_mut().note_open(window_handle, timestamp));
     let open = RawEvent {
         event_type: RawEventType::WindowCreate,
         sequence_id: 0,
@@ -2172,6 +2172,7 @@ unsafe fn input_open_shown_window(hwnd: HWND, timestamp: u64) {
         window_at_input: None,
     };
     if INPUT_MOUSE_DOWN_POS.with(|p| p.get().is_some()) {
+        INPUT_WINDOW_OPENS.with(|o| o.borrow_mut().hold(window_handle));
         INPUT_OPENS_BEHIND_PRESS.with(|held| held.borrow_mut().push(open));
     } else {
         input_dispatch_raw_event(open);
@@ -2186,9 +2187,14 @@ unsafe fn input_close_opened_window(hwnd: HWND, opened: super::worker_pool::Open
     let titled_now = IsWindow(Some(hwnd))
         .as_bool()
         .then(|| input_window_title(hwnd).is_some());
-    let in_front = GetForegroundWindow() == hwnd;
-    let correlated = input_correlated(timestamp, timing::WINDOW_LIFECYCLE_CORRELATION_MS);
-    if !opened.close_is_written(titled_now, in_front, correlated) {
+    let at_destroy = super::worker_pool::AtDestroy {
+        titled_now,
+        in_front: GetForegroundWindow() == hwnd,
+        correlated: input_correlated(timestamp, timing::WINDOW_LIFECYCLE_CORRELATION_MS),
+        // By the process read at the open: a destroyed window gives none.
+        in_scope: input_should_keep_event_cached(opened.process_id, input_get_excluded_pid(), hwnd),
+    };
+    if !opened.close_is_written(at_destroy) {
         return;
     }
     input_dispatch_raw_event(RawEvent {
@@ -2219,6 +2225,7 @@ unsafe fn input_close_opened_window(hwnd: HWND, opened: super::worker_pool::Open
 /// Dispatches the opens held while the left button was down, at the
 /// release's time: they follow the click or drag the release dispatched.
 fn input_release_held_opens(timestamp: u64) {
+    INPUT_WINDOW_OPENS.with(|o| o.borrow_mut().release_held());
     let held = INPUT_OPENS_BEHIND_PRESS.with(|held| std::mem::take(&mut *held.borrow_mut()));
     for mut open in held {
         open.timestamp = timestamp;
@@ -2728,14 +2735,27 @@ unsafe fn input_win_event_handle(
     }
 
     // A window's destroy is read against the opens before anything is asked
-    // of the window: it can be gone already, and the close of a window whose
-    // open was written is judged from what was read at that open.
+    // of the window: it can be gone already, and Windows has put another
+    // window in front by then. The close of a window whose open was written
+    // is judged from what was read at that open, the scope filters by that
+    // process among it (DCP-5, DCP-14).
     if event == EVENT_OBJECT_DESTROY as u32 {
         if id_object == OBJID_WINDOW && id_child == CHILDID_SELF {
             let window_handle = hwnd.0 as i64;
-            if let Some(opened) =
-                INPUT_WINDOW_OPENS.with(|o| o.borrow_mut().destroyed(window_handle))
-            {
+            let (open_held, opened) = INPUT_WINDOW_OPENS.with(|o| {
+                let mut opens = o.borrow_mut();
+                (
+                    opens.take_held(window_handle),
+                    opens.destroyed(window_handle),
+                )
+            });
+            if open_held {
+                // Opened and destroyed within one press: neither is written.
+                INPUT_OPENS_BEHIND_PRESS.with(|held| {
+                    held.borrow_mut()
+                        .retain(|open| open.window_handle != window_handle);
+                });
+            } else if let Some(opened) = opened {
                 input_close_opened_window(hwnd, opened);
             }
         }

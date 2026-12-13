@@ -3487,7 +3487,7 @@ pub struct ContextIntroductions {
     last_switch: i64,
     /// The window whose `context_open` was written last and when, until its
     /// own activation has come.
-    opened: Option<(i64, u64)>,
+    last_open: Option<(i64, u64)>,
 }
 
 impl ContextIntroductions {
@@ -3572,8 +3572,8 @@ impl ContextIntroductions {
     /// The `context_open` of the window `root` is written, at `at`: the
     /// activation that follows it at once is the open's own
     /// ([`foreground_switches`](Self::foreground_switches)).
-    pub fn opened(&mut self, root: i64, at: u64) {
-        self.opened = Some((root, at));
+    pub fn note_open(&mut self, root: i64, at: u64) {
+        self.last_open = Some((root, at));
     }
 
     /// A foreground change into `root` at `now` that correlates with an
@@ -3589,13 +3589,13 @@ impl ContextIntroductions {
     /// Either way `root` is the window in front from then on. Any other is
     /// written as [`activation_switches`](Self::activation_switches) says.
     pub fn foreground_switches(&mut self, root: i64, now: u64, left_behind_gone: bool) -> bool {
-        let behind_its_open = self.opened.is_some_and(|(opened, at)| {
+        let behind_its_open = self.last_open.is_some_and(|(opened, at)| {
             opened == root
                 && now >= at
                 && super::timing::is_correlated(now, at, super::timing::FOREGROUND_CORRELATION_MS)
         });
         if behind_its_open {
-            self.opened = None;
+            self.last_open = None;
         }
         if behind_its_open || (left_behind_gone && self.introduced.contains(&root)) {
             self.last_switch = root;
@@ -3647,6 +3647,23 @@ pub struct WindowOpens {
     /// input's timestamp.
     created: Vec<(i64, u64)>,
     opened: HashMap<i64, OpenedWindow>,
+    /// Windows whose open waits behind a press (the left
+    /// button is down) and is not dispatched yet.
+    held: Vec<i64>,
+}
+
+/// What is read when an opened window is destroyed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AtDestroy {
+    /// Whether the window has a title, where it is still there to read.
+    pub titled_now: Option<bool>,
+    /// Whether it is the window in front.
+    pub in_front: bool,
+    /// Whether the destroy correlates with an input.
+    pub correlated: bool,
+    /// Whether the scope filters (DCP-5) keep the window's process, as read
+    /// at its open, now.
+    pub in_scope: bool,
 }
 
 /// A window whose `context_open` was written, as it was read at its open. A
@@ -3664,16 +3681,15 @@ pub struct OpenedWindow {
 
 impl OpenedWindow {
     /// Whether the window's `context_close` is written when it is destroyed
-    /// (DCP-7's destroy row): it is titled and unowned, not the window in
-    /// front, and the destroy correlates with an input. `titled_now` is the
-    /// title read at the destroy where the window was still there to read.
-    pub fn close_is_written(
-        &self,
-        titled_now: Option<bool>,
-        in_front: bool,
-        correlated: bool,
-    ) -> bool {
-        !self.owned && titled_now.unwrap_or(self.titled) && !in_front && correlated
+    /// (DCP-7's destroy row): the scope filters keep its process, it is
+    /// titled and unowned, not the window in front, and the destroy
+    /// correlates with an input.
+    pub fn close_is_written(&self, at: AtDestroy) -> bool {
+        at.in_scope
+            && !self.owned
+            && at.titled_now.unwrap_or(self.titled)
+            && !at.in_front
+            && at.correlated
     }
 }
 
@@ -3713,6 +3729,24 @@ impl WindowOpens {
     pub fn destroyed(&mut self, window: i64) -> Option<OpenedWindow> {
         self.created.retain(|&(waiting, _)| waiting != window);
         self.opened.remove(&window)
+    }
+
+    /// The open of `window` waits behind a press.
+    pub fn hold(&mut self, window: i64) {
+        self.held.push(window);
+    }
+
+    /// The held opens were dispatched.
+    pub fn release_held(&mut self) {
+        self.held.clear();
+    }
+
+    /// `window` is destroyed: whether its open was still held, and so is
+    /// not to be written; it is held no longer.
+    pub fn take_held(&mut self, window: i64) -> bool {
+        let before = self.held.len();
+        self.held.retain(|&held| held != window);
+        self.held.len() != before
     }
 
     /// How many created windows wait for their showing.
