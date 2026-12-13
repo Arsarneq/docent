@@ -2052,7 +2052,8 @@ fn input_dispatch_marking_value_change(
 /// context introduced is that reading's top-level window, the one the action
 /// is then written in.
 fn input_dispatch_raw_event(mut event: RawEvent) {
-    if event.window_at_input.is_none() && event.window_handle != 0 {
+    // RED-PROOF MUTATION (removed in the next commit): the window is not read at the input.
+    if false && event.window_at_input.is_none() && event.window_handle != 0 {
         event.window_at_input = Some(input_window_at(event.window_handle));
     }
     let root = event
@@ -2109,6 +2110,23 @@ fn input_root_of(window_handle: i64) -> i64 {
         window_handle
     } else {
         root.0 as i64
+    }
+}
+
+/// The parent of `window_handle` (`GetAncestor(GA_PARENT)`, which names no
+/// owner; a top-level window's is the desktop window), `0` for none. Sends the
+/// window no message, so it is safe on the hooks.
+fn input_parent_of(window_handle: i64) -> i64 {
+    /// `GA_PARENT`.
+    const PARENT: u32 = 1;
+    if window_handle == 0 {
+        return 0;
+    }
+    let parent = unsafe { GetAncestor(HWND(window_handle as *mut _), PARENT) };
+    if parent.0.is_null() {
+        0
+    } else {
+        parent.0 as i64
     }
 }
 
@@ -2847,6 +2865,12 @@ unsafe fn input_win_event_handle(
                 INPUT_LAST_CLICK_TIMESTAMP.with(|t| t.get()),
                 INPUT_LAST_KEYBOARD_TIMESTAMP.with(|t| t.get()),
                 INPUT_LAST_INPUT_TIMESTAMP.with(|t| t.get()),
+                super::selection_input::in_the_clicked_window(
+                    window_handle,
+                    input_window,
+                    input_root_of(input_window),
+                    input_parent_of,
+                ),
             );
             let (key_number, click) = match input {
                 SelectionInput::Key => (
@@ -2857,6 +2881,8 @@ unsafe fn input_win_event_handle(
                 // Stamped with the release's click when it is released.
                 SelectionInput::HeldBehindPress => (0, 1),
                 SelectionInput::Other => (0, 0),
+                // The application's response to what a click started.
+                SelectionInput::ProgramAfterClick => return,
             };
             let selection = RawEvent {
                 event_type: RawEventType::Selection,
@@ -5588,6 +5614,14 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
         } else {
             root.0 as i64
         }
+    }
+
+    fn root_window_at_point(&self, x: i32, y: i32) -> i64 {
+        let at = unsafe { WindowFromPoint(POINT { x, y }) };
+        if at.0.is_null() {
+            return 0;
+        }
+        self.root_window_handle(at.0 as i64)
     }
 
     fn window_rect(&self, window_handle: i64) -> Option<super::WindowRect> {

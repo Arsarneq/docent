@@ -22,18 +22,28 @@ pub enum SelectionInput {
     Key,
     /// Behind some other input (the wheel, a right or middle press).
     Other,
+    /// Later than [`timing::CLICK_REDUNDANCY_MS`] behind a left click, with
+    /// no input since, in a window other than the one clicked: the
+    /// application's own response to what the click started (a folder
+    /// opened, and the folder left highlighted in its list), which writes
+    /// nothing (DCP-7).
+    ProgramAfterClick,
 }
 
 /// Which input a selection event at `timestamp` follows: the press while the
 /// left button is down; else the key where the last input was a key, a
 /// click shortly before it notwithstanding; else the click it falls within
-/// [`timing::CLICK_REDUNDANCY_MS`] of.
+/// [`timing::CLICK_REDUNDANCY_MS`] of; else, where the last input was a left
+/// click and the event fires in another window than the one clicked, the
+/// application's own doing. `in_clicked_window` says whether the event fires
+/// in the window the last click landed in ([`in_the_clicked_window`]).
 pub fn selection_input(
     timestamp: u64,
     mouse_down: bool,
     last_click: u64,
     last_key: u64,
     last_input: u64,
+    in_clicked_window: bool,
 ) -> SelectionInput {
     if mouse_down {
         SelectionInput::HeldBehindPress
@@ -41,6 +51,8 @@ pub fn selection_input(
         SelectionInput::Key
     } else if timing::is_click_redundant(timestamp, last_click) {
         SelectionInput::Click(last_click)
+    } else if last_click != 0 && last_click == last_input && !in_clicked_window {
+        SelectionInput::ProgramAfterClick
     } else {
         SelectionInput::Other
     }
@@ -82,6 +94,37 @@ impl HeldSelections {
     }
 }
 
+/// Whether a selection event in `event_window` fires in the window a click
+/// landed in, `click_window`: the same window, one inside it, or one that
+/// holds it below the top-level window `root` (a list holding the header
+/// clicked). `parent_of` gives a window's parent, `0` for none.
+pub fn in_the_clicked_window(
+    event_window: i64,
+    click_window: i64,
+    root: i64,
+    parent_of: impl Fn(i64) -> i64,
+) -> bool {
+    /// A bound on the windows walked, in case a parent chain loops.
+    const MOST_STEPS: usize = 64;
+    // `inner` lies in `outer` or is it, below the top-level window.
+    let within = |inner: i64, outer: i64| {
+        let mut window = inner;
+        for _ in 0..MOST_STEPS {
+            if window == outer {
+                return true;
+            }
+            if window == 0 || window == root {
+                return false;
+            }
+            window = parent_of(window);
+        }
+        false
+    };
+    event_window == click_window
+        || within(event_window, click_window)
+        || (event_window != root && within(click_window, event_window))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -116,7 +159,7 @@ mod tests {
     #[test]
     fn a_selection_while_the_button_is_down_is_held_behind_the_press() {
         assert_eq!(
-            selection_input(1_050, true, 1_000, 900, 1_000),
+            selection_input(1_050, true, 1_000, 900, 1_000, false),
             SelectionInput::HeldBehindPress
         );
     }
@@ -127,7 +170,7 @@ mod tests {
     #[test]
     fn a_key_pressed_shortly_after_a_click_is_the_selections_input() {
         assert_eq!(
-            selection_input(1_100, false, 1_000, 1_080, 1_080),
+            selection_input(1_100, false, 1_000, 1_080, 1_080, false),
             SelectionInput::Key
         );
     }
@@ -135,7 +178,7 @@ mod tests {
     #[test]
     fn a_selection_shortly_after_a_click_with_no_key_since_is_the_clicks() {
         assert_eq!(
-            selection_input(1_100, false, 1_000, 900, 1_000),
+            selection_input(1_100, false, 1_000, 900, 1_000, false),
             SelectionInput::Click(1_000)
         );
     }
@@ -143,7 +186,7 @@ mod tests {
     #[test]
     fn a_selection_after_the_wheel_follows_neither_a_key_nor_a_click() {
         assert_eq!(
-            selection_input(5_000, false, 1_000, 900, 4_990),
+            selection_input(5_000, false, 1_000, 900, 4_990, false),
             SelectionInput::Other
         );
     }
@@ -170,5 +213,73 @@ mod tests {
         held.hold(selection(1_010));
         held.forget();
         assert!(held.release(9_000).is_empty());
+    }
+
+    // Regression: #684 — File Explorer's selection of the folder you came
+    // from, made after a click in its address bar opened the parent folder,
+    // was written as the person's `select`
+    // https://github.com/Arsarneq/docent/issues/684
+    #[test]
+    fn regression_684_a_late_selection_after_a_click_in_another_window_is_the_programs() {
+        assert_eq!(
+            selection_input(1_735, false, 1_000, 900, 1_000, false),
+            SelectionInput::ProgramAfterClick
+        );
+    }
+
+    #[test]
+    fn a_late_selection_in_the_window_clicked_still_follows_the_click() {
+        assert_eq!(
+            selection_input(1_735, false, 1_000, 900, 1_000, true),
+            SelectionInput::Other
+        );
+    }
+
+    #[test]
+    fn a_late_selection_after_a_drag_follows_its_release_as_before() {
+        // A drag notes its press as the last click and its release as the
+        // last input.
+        assert_eq!(
+            selection_input(1_735, false, 1_000, 900, 1_400, false),
+            SelectionInput::Other
+        );
+    }
+
+    /// Windows of one top-level window, 1: 2 holds 3 and 4, 3 holds 5.
+    fn parent_of(window: i64) -> i64 {
+        match window {
+            2 => 1,
+            3 | 4 => 2,
+            5 => 3,
+            _ => 0,
+        }
+    }
+
+    #[test]
+    fn the_window_clicked_is_the_clicked_window() {
+        assert!(in_the_clicked_window(5, 5, 1, parent_of));
+    }
+
+    #[test]
+    fn a_window_that_holds_the_one_clicked_below_the_top_level_is_the_clicked_window() {
+        assert!(in_the_clicked_window(3, 5, 1, parent_of));
+        assert!(in_the_clicked_window(2, 5, 1, parent_of));
+    }
+
+    #[test]
+    fn the_top_level_window_and_a_sibling_are_not_the_clicked_window() {
+        assert!(!in_the_clicked_window(1, 5, 1, parent_of));
+        assert!(!in_the_clicked_window(4, 5, 1, parent_of));
+    }
+
+    #[test]
+    fn a_window_inside_the_one_clicked_is_the_clicked_window() {
+        assert!(in_the_clicked_window(5, 3, 1, parent_of));
+    }
+
+    #[test]
+    fn a_top_level_window_clicked_is_the_clicked_window_for_its_own_events() {
+        // A program drawn in one window has no other window to tell apart.
+        assert!(in_the_clicked_window(1, 1, 1, parent_of));
     }
 }

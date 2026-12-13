@@ -5403,3 +5403,275 @@ mod generic_modifier_codes {
         );
     }
 }
+
+mod clicks_described_at_input {
+    use super::*;
+    use docent_desktop_lib::capture::win32_bindings::{
+        DefWindowProcW, DestroyWindow, RegisterClassW, LPARAM, LRESULT, WM_LBUTTONDOWN, WNDCLASSW,
+        WPARAM, WS_CHILD, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    };
+    use docent_desktop_lib::capture::CaptureMode;
+
+    /// `WM_LBUTTONUP`.
+    const WM_LBUTTONUP_MESSAGE: u32 = 0x0202;
+    /// The window's rectangle: left, top, width, height.
+    const RECT: (i32, i32, i32, i32) = (100, 200, 400, 300);
+    /// The name of the button the press puts under the pointer.
+    const PUT_THERE: &str = "Put There By The Press";
+
+    /// A window that, at a press in it, covers itself with a button: the
+    /// control under the pointer changes at the press, as a tree's expand
+    /// arrow changes the tree under it.
+    unsafe extern "system" fn press_changes_proc(
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        if message == WM_LBUTTONDOWN as u32 {
+            let name: Vec<u16> = PUT_THERE.encode_utf16().chain(std::iter::once(0)).collect();
+            let _ = docent_desktop_lib::capture::win32_bindings::CreateWindowExW(
+                0,
+                windows_core::w!("BUTTON"),
+                windows_core::PCWSTR(name.as_ptr()),
+                (WS_CHILD | WS_VISIBLE) as u32,
+                0,
+                0,
+                RECT.2,
+                RECT.3,
+                Some(hwnd),
+                None,
+                None,
+                None,
+            );
+            return LRESULT(0);
+        }
+        DefWindowProcW(hwnd, message, wparam, lparam)
+    }
+
+    /// A control that destroys itself at the release of a click on it, as a
+    /// breadcrumb rebuilt when it is clicked.
+    unsafe extern "system" fn goes_away_proc(
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        if message == WM_LBUTTONUP_MESSAGE {
+            let _ = DestroyWindow(hwnd);
+            return LRESULT(0);
+        }
+        DefWindowProcW(hwnd, message, wparam, lparam)
+    }
+
+    /// A window that only holds its controls.
+    unsafe extern "system" fn plain_proc(
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        DefWindowProcW(hwnd, message, wparam, lparam)
+    }
+
+    /// Registers the window class `class`, run by `proc`, on the window
+    /// thread. A class registered by an earlier run is there already.
+    fn register(
+        class: windows_core::PCWSTR,
+        proc: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT,
+    ) {
+        on_window_thread(|| unsafe {
+            let _ = RegisterClassW(&WNDCLASSW {
+                lpfnWndProc: Some(proc),
+                lpszClassName: class,
+                ..Default::default()
+            });
+        });
+    }
+
+    /// A top-level window of the class `class`, run by `proc`, at [`RECT`],
+    /// on the window thread.
+    fn window_of_class(
+        class: windows_core::PCWSTR,
+        title: windows_core::PCWSTR,
+        proc: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT,
+    ) -> HWND {
+        register(class, proc);
+        unsafe {
+            expect_hwnd(
+                create_window(
+                    WS_EX_TOPMOST as u32,
+                    class,
+                    title,
+                    (WS_OVERLAPPEDWINDOW | WS_VISIBLE) as u32,
+                    RECT.0,
+                    RECT.1,
+                    RECT.2,
+                    RECT.3,
+                    None,
+                    None,
+                    None,
+                    Some(std::ptr::null()),
+                ),
+                "Failed to create the test window",
+            )
+        }
+    }
+
+    /// A point well inside the client area of the window at [`RECT`].
+    fn inside() -> (i32, i32) {
+        (RECT.0 + RECT.2 / 2, RECT.1 + RECT.3 / 2)
+    }
+
+    /// Presses and releases the left button at `point`, with a pause between
+    /// that lets the window act on the press.
+    fn click_at(point: (i32, i32)) {
+        let mut enigo = Enigo::new(&Settings::default()).unwrap();
+        enigo.move_mouse(point.0, point.1, Coordinate::Abs).unwrap();
+        thread::sleep(Duration::from_millis(50));
+        enigo.button(enigo::Button::Left, Direction::Press).unwrap();
+        thread::sleep(Duration::from_millis(150));
+        enigo
+            .button(enigo::Button::Left, Direction::Release)
+            .unwrap();
+    }
+
+    fn the_click(events: &[ActionEvent]) -> &ActionEvent {
+        let clicks: Vec<_> = events
+            .iter()
+            .filter(|e| matches!(e.payload, ActionPayload::Click { .. }))
+            .collect();
+        assert_eq!(clicks.len(), 1, "one click written: {events:#?}");
+        clicks[0]
+    }
+
+    // Regression: #682 — a click on a control that changes what is under the
+    // pointer at its press was written on the element the press put there
+    // https://github.com/Arsarneq/docent/issues/682
+    #[test]
+    #[serial]
+    fn regression_682_a_click_is_on_the_element_pressed_not_the_one_the_press_put_there() {
+        let _desktop = DesktopGuard::new();
+        let (tx, rx) = mpsc::channel::<ActionEvent>();
+        let mut capture = WindowsCapture::new();
+        capture.set_excluded_pid(None);
+        capture.start(tx).expect("Failed to start capture");
+        thread::sleep(Duration::from_millis(200));
+
+        let window = window_of_class(
+            windows_core::w!("DocentPressChangesTest"),
+            windows_core::w!("Press Changes"),
+            press_changes_proc,
+        );
+        thread::sleep(Duration::from_millis(200));
+        assert_eq!(
+            window_title(top_level_at(inside())),
+            "Press Changes",
+            "SETUP FAILURE (environment, not capture): the test window is not at {:?}; found: {}",
+            inside(),
+            describe_window(top_level_at(inside()))
+        );
+
+        click_at(inside());
+        thread::sleep(Duration::from_millis(500));
+
+        unsafe {
+            let _ = destroy_window(window);
+        }
+        let events = stop_capture_bounded(capture, &rx);
+        let click = the_click(&events);
+        let ActionPayload::Click { element, .. } = &click.payload else {
+            unreachable!()
+        };
+        assert_ne!(
+            element.name.as_deref(),
+            Some(PUT_THERE),
+            "the click names the button its press put under the pointer: {element:#?}"
+        );
+        assert_eq!(
+            click.capture_mode,
+            CaptureMode::Coordinate,
+            "the window itself was pressed, which is written in coordinate mode: {element:#?}"
+        );
+    }
+
+    // Regression: #683 — a click on a control that its click destroys was
+    // written in a context named by the destroyed control, with no window
+    // rectangle
+    // https://github.com/Arsarneq/docent/issues/683
+    #[test]
+    #[serial]
+    fn regression_683_a_click_on_a_control_its_click_removes_is_in_its_window_with_its_rectangle() {
+        let _desktop = DesktopGuard::new();
+        let (tx, rx) = mpsc::channel::<ActionEvent>();
+        let mut capture = WindowsCapture::new();
+        capture.set_excluded_pid(None);
+        capture.start(tx).expect("Failed to start capture");
+        thread::sleep(Duration::from_millis(200));
+
+        let window = window_of_class(
+            windows_core::w!("DocentClickRemovesTest"),
+            windows_core::w!("Click Removes"),
+            plain_proc,
+        );
+        register(windows_core::w!("DocentGoesAwayTest"), goes_away_proc);
+        unsafe {
+            expect_hwnd(
+                create_window(
+                    0,
+                    windows_core::w!("DocentGoesAwayTest"),
+                    windows_core::w!("Goes Away"),
+                    (WS_CHILD | WS_VISIBLE) as u32,
+                    0,
+                    0,
+                    RECT.2,
+                    RECT.3,
+                    Some(window),
+                    None,
+                    None,
+                    Some(std::ptr::null()),
+                ),
+                "Failed to create the control the click removes",
+            );
+        }
+        thread::sleep(Duration::from_millis(200));
+        let root = top_level_at(inside());
+        assert_eq!(
+            root,
+            window,
+            "SETUP FAILURE (environment, not capture): the test window is not at {:?}; found: {}",
+            inside(),
+            describe_window(root)
+        );
+        let rect = {
+            use docent_desktop_lib::capture::win32_bindings::{GetWindowRect, RECT as WinRect};
+            let mut r = WinRect::default();
+            unsafe { GetWindowRect(window, &mut r) }.unwrap();
+            docent_desktop_lib::capture::WindowRect {
+                x: r.left,
+                y: r.top,
+                width: r.right - r.left,
+                height: r.bottom - r.top,
+            }
+        };
+
+        click_at(inside());
+        thread::sleep(Duration::from_millis(500));
+
+        unsafe {
+            let _ = destroy_window(window);
+        }
+        let events = stop_capture_bounded(capture, &rx);
+        let click = the_click(&events);
+        assert_eq!(
+            click.context_id,
+            Some(window.0 as i64),
+            "the click is in the window clicked: {click:#?}"
+        );
+        assert_eq!(
+            click.window_rect,
+            Some(rect),
+            "with that window's rectangle: {click:#?}"
+        );
+    }
+}

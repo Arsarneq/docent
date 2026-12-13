@@ -1828,6 +1828,13 @@ pub trait AccessibilityBackend: Send + 'static {
     /// On Windows this calls `GetAncestor(hwnd, GA_ROOT)`.
     fn root_window_handle(&self, window_handle: i64) -> i64;
 
+    /// The top-level window that holds the screen point `(x, y)` now; `0`
+    /// where none could be read. On Windows `WindowFromPoint` and its
+    /// `GetAncestor(GA_ROOT)`.
+    fn root_window_at_point(&self, _x: i32, _y: i32) -> i64 {
+        0
+    }
+
     /// Get the window rectangle (position and size) for a window handle.
     ///
     /// Resolves to the root window via `GetAncestor(GA_ROOT)` and returns
@@ -4165,21 +4172,42 @@ fn in_its_mode(mut element: ElementDescription) -> (CaptureMode, ElementDescript
 }
 
 /// The element at the input's point, described by the worker now; `None`
-/// where nothing resolved there (the window may have closed), for which
-/// [`nothing_at_point`] gives the coordinate-mode stand-in.
+/// where nothing resolved there (the window may have closed), or where
+/// another top-level window than the input's holds the point now (the input's
+/// window closed or moved off it, and what shows there is not what the person
+/// acted on), for which [`nothing_at_point`] gives the coordinate-mode
+/// stand-in.
 fn described_at_point<B: AccessibilityBackend>(
     raw: &RawEvent,
     backend: &B,
 ) -> Option<ElementDescription> {
+    if another_window_at_point(raw, backend) {
+        return None;
+    }
     let mut element = backend.element_at_point(raw.screen_x, raw.screen_y)?;
     stamp_described_after(&mut element, raw.timestamp);
     Some(element)
 }
 
-/// The coordinate-mode stand-in for a point where nothing resolved (DCP-3),
-/// named by the window title from the input's own handle.
+/// Whether the top-level window that holds the input's point now is another
+/// than the one the input came in, as the Input_Thread read it. Unknown on
+/// either side reads as the same window.
+fn another_window_at_point<B: AccessibilityBackend>(raw: &RawEvent, backend: &B) -> bool {
+    let Some(input_root) = raw.window_at_input.as_ref().map(|w| w.root) else {
+        return false;
+    };
+    let now = backend.root_window_at_point(raw.screen_x, raw.screen_y);
+    input_root != 0 && now != 0 && now != input_root
+}
+
+/// The coordinate-mode stand-in for a point where nothing of the input's
+/// window resolved (DCP-3), named by that window's title: as read at the
+/// input where it was, else from the input's own handle now.
 fn nothing_at_point<B: AccessibilityBackend>(raw: &RawEvent, backend: &B) -> ElementDescription {
-    let title = backend.window_title(raw.window_handle);
+    let title = raw
+        .window_title
+        .clone()
+        .unwrap_or_else(|| backend.window_title(raw.window_handle));
     coordinate::fallback_element(&title, raw.screen_x, raw.screen_y)
 }
 
