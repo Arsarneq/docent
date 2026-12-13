@@ -729,8 +729,23 @@ jobs:
         (inputs.platform == '' || inputs.platform == 'extension'))
     # Not a measurement: the job's bound stands above the sum of its step
     # bounds, which lint:workflow-bounds holds.
-    timeout-minutes: 60
+    timeout-minutes: 40
     runs-on: ubuntu-latest
+    # The suite runs as a matrix of shards, each on a runner of its own: its
+    # tests run one at a time (workers: 1), so one runner working through all
+    # of them was the longest job of a run by a wide margin. Every shard does
+    # the same setup and the runner's own `--shard k/n` gives each its slice of
+    # the tests: k is the entry of `shard` below and n the matrix's size, read
+    # from the `strategy` context, so the number of entries in `shard` is the
+    # shard count and nothing else needs to change with it, while `shard` is
+    # the matrix's only dimension. fail-fast is off so every shard reports its
+    # own slice whatever another one does. Every bound and step below applies
+    # per shard, except the corpus and vectors steps, which the first shard
+    # alone runs.
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -808,43 +823,55 @@ jobs:
 
       # This step spends most of the job's budget, so it carries a bound of its
       # own: inside the job bound alone, a browser that stops responding
-      # mid-suite is indistinguishable from a suite that is merely slow. Sized
-      # against this step's own observed maximum, whose run-to-run spread the
-      # margin has to leave room above: on main the step took 20.0 to 23.8
-      # minutes over four push runs (2026-12-12), and a pull request's run
-      # whose 668 tests all passed was cut off at 25.2, so the observed maximum
-      # is above 25.2. Splitting the suite into shards is the planned way to
-      # bring this bound back down.
+      # mid-suite is indistinguishable from a suite that is merely slow.
+      # The bound is sized against a shard's share of the suite; the whole suite
+      # took 20.0 to 23.8 minutes in this step on one runner (four push runs
+      # on main, 2026-12-12).
+      #
+      # --fully-parallel makes the test, not the spec file, the unit a shard
+      # takes: the files differ too much in size for whole files to divide
+      # evenly. The tests of one shard still run one at a time, in one worker
+      # (the suite's configuration states why), and every test starts from a
+      # browser context of its own, so a test does not need its file's other
+      # tests to have run beside it.
       - name: Run Playwright tests
         working-directory: packages/extension/tests/e2e
-        timeout-minutes: 40
-        run: xvfb-run npx playwright test
+        timeout-minutes: 15
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARD_COUNT: ${{ strategy.job-total }}
+        run: xvfb-run npx playwright test --fully-parallel --shard "$SHARD/$SHARD_COUNT"
 
       # Superset of truth production: the vectors config also produces the
       # conformance vectors and asserts each produced vector deep-equals its
       # committed file (the produce-stage oracle). Truth envelopes are emitted
       # unchanged, so the Corpus truth diff step below still validates them. The
       # structural vector hygiene locks run in the unit-tests job via test:shared.
+      # One run produces all of them, so the first shard alone runs these steps.
       - name: Produce capture corpus + conformance vectors (extension)
+        if: matrix.shard == 1
         working-directory: packages/extension/tests/e2e
         run: xvfb-run npx playwright test --config playwright.vectors.config.js
 
       - name: Corpus truth diff
+        if: matrix.shard == 1
         run: npm run corpus:check
 
       - name: Upload corpus output
-        if: failure()
+        if: failure() && matrix.shard == 1
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: corpus-extension-output
           path: corpus/out/
           retention-days: 7
 
+      # One artifact per shard: each shard's lcov covers the lines its own
+      # tests reached, and coverage-upload sends them to Codecov together.
       - name: Upload extension E2E coverage artifact
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: coverage-e2e-javascript
+          name: coverage-e2e-javascript-${{ matrix.shard }}
           path: packages/extension/tests/e2e/coverage/lcov.info
           retention-days: 1
 
@@ -856,7 +883,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.shard }}
           path: packages/extension/tests/e2e/test-results/
           if-no-files-found: ignore
           retention-days: 7
@@ -1817,7 +1844,8 @@ jobs:
       # restore that layout for the flattened case. The unit-JS and Rust files
       # carry unique names; a flat lcov.info is routed by the paths its records
       # cover, which the two producing suites keep disjoint (extension sources
-      # vs desktop sources).
+      # vs desktop sources). The extension suite stages one artifact per shard,
+      # so a lone one is a single shard's, and it takes the first shard's place.
       - name: Restore per-artifact layout for a single-artifact download
         run: |
           move() { mkdir -p "coverage-artifacts/$2" && mv "coverage-artifacts/$1" "coverage-artifacts/$2/$1"; }
@@ -1829,7 +1857,7 @@ jobs:
           done
           if [ -f coverage-artifacts/lcov.info ]; then
             if grep -qm1 '^SF:packages/extension/' coverage-artifacts/lcov.info; then
-              move lcov.info coverage-e2e-javascript
+              move lcov.info coverage-e2e-javascript-1
             else
               move lcov.info coverage-integration-javascript
             fi
@@ -1855,11 +1883,19 @@ jobs:
           fail_ci_if_error: true
           verbose: ${{ runner.debug == '1' }}
 
+      # The extension suite's shards each staged an lcov of their own. One
+      # upload names every one that arrived, and Codecov adds their hits up.
+      - name: List the extension E2E shards' coverage files
+        id: e2e-coverage
+        run: |
+          files="$(find coverage-artifacts -path 'coverage-artifacts/coverage-e2e-javascript-*/lcov.info' | sort | paste -sd, -)"
+          echo "files=$files" >> "$GITHUB_OUTPUT"
+
       - name: Upload extension E2E coverage to Codecov
-        if: hashFiles('coverage-artifacts/coverage-e2e-javascript/lcov.info') != ''
+        if: steps.e2e-coverage.outputs.files != ''
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7
         with:
-          files: coverage-artifacts/coverage-e2e-javascript/lcov.info
+          files: ${{ steps.e2e-coverage.outputs.files }}
           disable_search: true
           flags: e2e,javascript
           token: ${{ secrets.CODECOV_TOKEN }}
