@@ -1291,7 +1291,7 @@ fn worker_shutdown_flushes_pending_type_event() {
 }
 
 /// Regression: #238 — a value over the cap is written cut, marked, with its
-/// length; one within it carries no mark.
+/// length.
 /// https://github.com/Arsarneq/docent/issues/238
 #[test]
 fn regression_238_a_typed_value_over_the_cap_is_written_cut_and_marked() {

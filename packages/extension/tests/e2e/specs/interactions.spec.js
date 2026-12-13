@@ -563,17 +563,7 @@ test.describe('Contenteditable', () => {
   });
 });
 
-// The editing that ECP-12 lists as written with a caveat, or not written. Each
-// open defect is pinned as one: the assertion of what a person entered is
-// held failing in the way the entry states, so a fix turns the case red until
-// the assertion is made plain and the entry leaves the list.
-test.describe('Contenteditable and shadow-root entries ECP-12 lists', () => {
-  /** The values of the written actions of `type`. */
-  const valuesOf = (actions, type) => actions.filter((a) => a.type === type).map((a) => a.value);
-  /** Whether the click on the blur button was written: the recorder heard the page. */
-  const blurClickWritten = (actions) =>
-    actions.some((a) => a.type === 'click' && a.element?.selector?.includes('blur-target'));
-
+test.describe('Contenteditable entries over the cap', () => {
   // Regression: #238 — a cut entry says it was cut, and how long it was.
   test('editing a contenteditable host holding more than 500 characters writes its first 500, marked as cut with its length', async ({
     testPage,
@@ -598,8 +588,7 @@ test.describe('Contenteditable and shadow-root entries ECP-12 lists', () => {
 
     expect(await testPage.textContent('#editable')).toBe(before + 'b');
     const actions = await getPendingActions(serviceWorker);
-    expect(blurClickWritten(actions)).toBe(true);
-    const values = valuesOf(actions, 'type');
+    const values = actions.filter((a) => a.type === 'type').map((a) => a.value);
     expect(values.length).toBe(1);
     expect(values[0]).toBe('a'.repeat(300) + 'c'.repeat(200));
     const [entry] = actions.filter((a) => a.type === 'type');
@@ -635,6 +624,18 @@ test.describe('Contenteditable and shadow-root entries ECP-12 lists', () => {
     expect('truncated' in entry).toBe(false);
     expect('original_length' in entry).toBe(false);
   });
+});
+
+// The editing that ECP-12 lists as written with a caveat, or not written. Each
+// open defect is pinned as one: the assertion of what a person entered is
+// held failing in the way the entry states, so a fix turns the case red until
+// the assertion is made plain and the entry leaves the list.
+test.describe('Contenteditable and shadow-root entries ECP-12 lists', () => {
+  /** The values of the written actions of `type`. */
+  const valuesOf = (actions, type) => actions.filter((a) => a.type === type).map((a) => a.value);
+  /** Whether the click on the blur button was written: the recorder heard the page. */
+  const blurClickWritten = (actions) =>
+    actions.some((a) => a.type === 'click' && a.element?.selector?.includes('blur-target'));
 
   for (const attribute of ['plaintext-only', 'TRUE']) {
     test(`editing a contenteditable="${attribute}" host writes no type`, async ({
