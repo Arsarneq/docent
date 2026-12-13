@@ -6474,6 +6474,8 @@ enum UncountedMove {
     /// UI Automation answers, and a value change with no key behind it
     /// described the field the focus moved to.
     MarkedByAFill,
+    /// UI Automation answers that another element has the focus.
+    AnotherElementAnswered,
 }
 
 /// Typing in field `from`, then the program moves the focus to field `to`
@@ -6489,6 +6491,27 @@ fn keys_after_an_uncounted_move(
     how: UncountedMove,
     counted_after: bool,
 ) -> Vec<(Option<String>, String)> {
+    events_after_an_uncounted_move(from, to, how, counted_after)
+        .iter()
+        .filter_map(|e| match &e.payload {
+            ActionPayload::Key { key, element, .. } => {
+                Some((element.provider_name().map(str::to_string), key.clone()))
+            }
+            ActionPayload::Type { value, element } => {
+                Some((element.provider_name().map(str::to_string), value.clone()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// [`keys_after_an_uncounted_move`], the actions as written.
+fn events_after_an_uncounted_move(
+    from: &str,
+    to: &str,
+    how: UncountedMove,
+    counted_after: bool,
+) -> Vec<ActionEvent> {
     let sibling = |name: &str, value: &str| {
         let mut element = scene_element("Edit", "Window:Form > Pane > Edit", Some(value));
         element.name = None;
@@ -6523,19 +6546,7 @@ fn keys_after_an_uncounted_move(
     harness.send_event(in_dialog(packet_key(5, now_ms(), u16::from(b'8'))));
 
     thread::sleep(Duration::from_millis(900));
-    let events = harness.shutdown();
-    events
-        .iter()
-        .filter_map(|e| match &e.payload {
-            ActionPayload::Key { key, element, .. } => {
-                Some((element.provider_name().map(str::to_string), key.clone()))
-            }
-            ActionPayload::Type { value, element } => {
-                Some((element.provider_name().map(str::to_string), value.clone()))
-            }
-            _ => None,
-        })
-        .collect()
+    harness.shutdown()
 }
 
 /// A key the worker comes to after a program moved the focus between two
@@ -6572,6 +6583,164 @@ fn regression_noissue_a_text_key_after_an_unconfirmed_focus_move_is_in_clear_now
             );
         }
     }
+}
+
+/// Where UI Automation answers that another field has the focus, a key that
+/// enters text is written on that field, and it carries the field typed into
+/// before, so that the storage chokepoint masks it where that field was a
+/// sensitive one: the key may have gone there. Every key that enters text
+/// pressed before the field after the move was described carries it too. A
+/// key on the field typed into before carries none.
+#[test]
+fn regression_noissue_a_text_key_after_a_move_ui_automation_tells_carries_the_field_before() {
+    let events = events_after_an_uncounted_move(
+        "Social security number",
+        "Notes",
+        UncountedMove::AnotherElementAnswered,
+        false,
+    );
+    let keys: Vec<(String, Option<String>, Option<String>)> = events
+        .iter()
+        .filter_map(|e| match &e.payload {
+            ActionPayload::Key { key, element, .. } => Some((
+                key.clone(),
+                element.provider_name().map(str::to_string),
+                element.moved_from.first().and_then(|m| m.name.clone()),
+            )),
+            _ => None,
+        })
+        .collect();
+    let social = Some("Social security number".to_string());
+    for typed in ["7", "8"] {
+        assert!(
+            keys.iter().any(|(key, on, from)| key == typed
+                && on.as_deref() == Some("Notes")
+                && *from == social),
+            "key {typed}: got {keys:?}"
+        );
+    }
+    assert!(
+        keys.iter()
+            .filter(|(_, on, _)| *on == social)
+            .all(|(_, _, from)| from.is_none()),
+        "got {keys:?}"
+    );
+}
+
+/// Two unreported moves in one burst of keys: A to B, then B to C, UI
+/// Automation answering each time that another field has the focus. A key
+/// pressed before B was described could have gone to A as well as to B, so it
+/// carries both fields before, and the chokepoint masks it since A is
+/// sensitive.
+#[test]
+fn regression_noissue_a_key_behind_two_told_focus_moves_carries_every_field_before() {
+    let sibling = |name: &str, value: &str| {
+        let mut element = scene_element("Edit", "Window:Form > Pane > Edit", Some(value));
+        element.name = None;
+        element.raw_name = Some(name.to_string());
+        element.id = Some(name.to_string());
+        element.place_in_window = Some("Pane\u{1f}Edit".to_string());
+        element
+    };
+    let mut field = file_name_field("");
+    field.element = sibling("Social security number", "");
+    let (backend, scene, _) = MovingFocusBackend::new(field);
+    let harness = WorkerTestHarness::new(backend);
+
+    harness.send_event(in_dialog(packet_key(1, now_ms(), u16::from(b'a'))));
+    thread::sleep(Duration::from_millis(150));
+    scene.lock().unwrap().element = sibling("Social security number", "a");
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    // Both keys are pressed in A, before the worker comes to either.
+    let pressed = now_ms();
+    scene.lock().unwrap().element = sibling("Notes", "");
+    harness.send_event(in_dialog(packet_key(3, pressed, u16::from(b'7'))));
+    thread::sleep(Duration::from_millis(150));
+    scene.lock().unwrap().element = sibling("Comment", "");
+    harness.send_event(in_dialog(packet_key(4, pressed, u16::from(b'8'))));
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+    let carried: Vec<(String, Vec<String>)> = events
+        .iter()
+        .filter_map(|e| match &e.payload {
+            ActionPayload::Key { key, element, .. } => Some((
+                key.clone(),
+                element
+                    .moved_from
+                    .iter()
+                    .filter_map(|m| m.name.clone())
+                    .collect(),
+            )),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        carried
+            .iter()
+            .any(|(key, from)| key == "8"
+                && from.iter().any(|name| name == "Social security number")),
+        "got {carried:?}"
+    );
+}
+
+/// A field whose own value-change event answered a password field (DCP-11),
+/// though its provider reports none, is a password field as the field before
+/// an unreported move: the key after the move carries it as one.
+#[test]
+fn regression_noissue_a_field_its_event_answered_a_password_field_is_one_as_the_field_before() {
+    let sibling = |name: &str, value: &str| {
+        let mut element = scene_element("Edit", "Window:Form > Pane > Edit", Some(value));
+        element.name = None;
+        element.raw_name = Some(name.to_string());
+        element.id = Some(name.to_string());
+        element.place_in_window = Some("Pane\u{1f}Edit".to_string());
+        element
+    };
+    let mut field = file_name_field("");
+    field.element = sibling("Code entry 1", "");
+    let (backend, scene, _queries, controls) = MovingFocusBackend::with_controls(
+        field,
+        Controls {
+            latest_keys: HashMap::from([(DIALOG, 1)]),
+            ..Default::default()
+        },
+    );
+    let harness = WorkerTestHarness::new(backend);
+    let numbered = |raw: RawEvent, number: u64| {
+        let mut raw = in_dialog(raw);
+        raw.callback_params[3] |= key_number_param(number);
+        raw
+    };
+
+    harness.send_event(numbered(packet_key(1, now_ms(), u16::from(b'4')), 1));
+    thread::sleep(Duration::from_millis(150));
+    controls
+        .lock()
+        .unwrap()
+        .carry(("Code entry 1", 1, Ev::Password));
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    scene.lock().unwrap().element = sibling("Code entry 2", "");
+    controls.lock().unwrap().latest_keys.insert(DIALOG, 2);
+    harness.send_event(numbered(packet_key(3, now_ms(), u16::from(b'7')), 2));
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+    let seven: Vec<Option<String>> = events
+        .iter()
+        .filter_map(|e| match &e.payload {
+            ActionPayload::Key { key, element, .. } if key == "7" => Some(
+                element
+                    .moved_from
+                    .iter()
+                    .find_map(|m| m.element_type.clone()),
+            ),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(seven, vec![Some("password".to_string())], "got {events:?}");
 }
 
 /// The open case a later focus change leaves: where a focus change is counted

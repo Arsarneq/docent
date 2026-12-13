@@ -893,6 +893,94 @@ describe('_insertOrdered and the names beside an editable region', () => {
     assert.equal(actions[0].element.selector, namedPath);
   });
 
+  // A key the native layer wrote on the field the focus is in now, though a
+  // program moved the focus there unreported and the key may have gone to the
+  // field typed into before: `_moved_from` holds that field's facts.
+  const notes = () => ({
+    tag: 'Edit',
+    id: 'notes',
+    name: 'Notes',
+    text: null,
+    selector: 'Window:T > Pane > Edit:Notes',
+    locators: [{ strategy: 'tree_path', value: 'Window:T > Pane > Edit:Notes' }],
+  });
+
+  it('masks a key that may have gone to a sensitive field before, on the field it names', () => {
+    insertOrdered(
+      keyOn({ ...notes(), _moved_from: [{ name: 'Social security number', id: null }] }, '7', 1),
+    );
+    insertOrdered(
+      keyOn({ ...notes(), _moved_from: [{ name: 'Social security number', id: null }] }, '8', 2),
+    );
+    stripSeqFields();
+    const actions = adapter.getPendingActions();
+    assert.deepEqual(
+      actions.map((a) => `${a.type} ${a.value ?? a.key} ${a.element.name}`),
+      [`type ${SENSITIVE_MASK} Notes`],
+    );
+    assert.ok(!stored().includes('_moved_from'), stored());
+    assert.ok(!stored().includes('Social'), stored());
+  });
+
+  it('masks a key that may have gone to a sensitive field before where the focus is now on a button', () => {
+    const next = {
+      tag: 'Button',
+      id: 'next',
+      name: 'Next',
+      text: 'Next',
+      selector: 'Window:T > Pane > Button:Next',
+    };
+    insertOrdered(keyOn({ ...next, _moved_from: [{ name: 'SSN', id: null }] }, '9', 1));
+    stripSeqFields();
+    assert.deepEqual(
+      adapter.getPendingActions().map((a) => `${a.type} ${a.value ?? a.key} ${a.element.name}`),
+      [`type ${SENSITIVE_MASK} Next`],
+    );
+  });
+
+  it('masks a key where any of the fields it may have gone to before is sensitive', () => {
+    insertOrdered(
+      keyOn(
+        {
+          ...notes(),
+          _moved_from: [
+            { name: 'Comment', id: null },
+            { name: 'Social security number', id: null },
+          ],
+        },
+        '8',
+        1,
+      ),
+    );
+    stripSeqFields();
+    assert.deepEqual(
+      adapter.getPendingActions().map((a) => `${a.type} ${a.value ?? a.key}`),
+      [`type ${SENSITIVE_MASK}`],
+    );
+  });
+
+  it('keeps a key that may have gone to a field before that is not sensitive', () => {
+    insertOrdered(keyOn({ ...notes(), _moved_from: [{ name: 'Full name', id: null }] }, '7', 1));
+    stripSeqFields();
+    const actions = adapter.getPendingActions();
+    assert.deepEqual(
+      actions.map((a) => `${a.type} ${a.key} ${a.element.name}`),
+      ['key 7 Notes'],
+    );
+    assert.ok(!stored().includes('_moved_from'), stored());
+  });
+
+  it('keeps a key that enters no text where the field before was sensitive', () => {
+    insertOrdered(
+      keyOn({ ...notes(), _moved_from: [{ type: 'password', name: null, id: null }] }, 'Enter', 1),
+    );
+    stripSeqFields();
+    assert.deepEqual(
+      adapter.getPendingActions().map((a) => `${a.type} ${a.key}`),
+      ['key Enter'],
+    );
+  });
+
   it('stores a sensitive element that is not editable with no name and the paths without names', () => {
     const cell = 'Window:T > DataGrid:People > DataItem:SSN QXJZ';
     insertOrdered({
