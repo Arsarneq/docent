@@ -278,7 +278,7 @@ describe('autoSyncHint', () => {
         { hasServer: true, active: false, enableable: false },
       ),
       {
-        text: 'Auto-sync was turned off after an authentication failure. Test again to re-enable.',
+        text: 'Test the connection again to enable Auto-sync.',
         isError: true,
       },
     );

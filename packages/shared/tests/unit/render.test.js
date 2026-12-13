@@ -9,7 +9,13 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { escapeHtml, describeAction } from '../../views/render.js';
+import {
+  escapeHtml,
+  describeAction,
+  renderProjectList,
+  renderRecordingList,
+  renderStepList,
+} from '../../views/render.js';
 
 // ─── render.js single-source resolver ────────────────────────────────────────
 
@@ -386,4 +392,65 @@ describe('describeAction', () => {
     };
     assert.equal(describeAction(action), '#in → "&lt;img onerror=&quot;alert(1)&quot;&gt;"');
   });
+});
+
+describe('icon-only row controls carry an accessible name', () => {
+  // Each control holds an SVG icon and no text, so the name must come from an
+  // aria-label; the title stays as the sighted hover hint and says the same.
+  const buttons = (html) => [...html.matchAll(/<button\b[^>]*>([\s\S]*?)<\/button>/g)];
+  const attr = (tag, name) => tag.match(new RegExp(`${name}="([^"]*)"`))?.[1];
+  const iconOnly = (html) =>
+    buttons(html).filter(
+      ([, inner]) => inner.includes('<svg') && !inner.replace(/<svg[\s\S]*?<\/svg>/g, '').trim(),
+    );
+
+  const rows = {
+    'project row': renderProjectList([{ name: 'P', project_id: 'p1', recording_count: 1 }]).join(
+      '',
+    ),
+    'recording row': renderRecordingList([{ name: 'R', recording_id: 'r1', steps: [] }]).join(''),
+    'step row': renderStepList([{ logical_id: 'l1', narration: 'n' }]).join(''),
+  };
+  const expected = { 'project row': 1, 'recording row': 1, 'step row': 3 };
+
+  for (const [row, html] of Object.entries(rows)) {
+    it(`${row}: every icon-only button has an aria-label equal to its title`, () => {
+      const found = iconOnly(html);
+      assert.equal(found.length, expected[row], html);
+      for (const [tag] of found) {
+        const open = tag.slice(0, tag.indexOf('>') + 1);
+        assert.ok(attr(open, 'title'), open);
+        assert.equal(attr(open, 'aria-label'), attr(open, 'title'), open);
+      }
+    });
+  }
+});
+
+describe('the desktop shell refresh button carries an accessible name', () => {
+  it('has an aria-label equal to its title', () => {
+    const html = readFileSync(
+      new URL('../../../desktop/src/index.shell.html', import.meta.url),
+      'utf8',
+    );
+    const tag = html.match(/<button\b[^>]*id="btn-refresh-apps"[^>]*>/)?.[0] ?? '';
+    const title = tag.match(/title="([^"]*)"/)?.[1];
+    assert.ok(title, tag);
+    assert.equal(tag.match(/aria-label="([^"]*)"/)?.[1], title, tag);
+  });
+});
+
+describe('the metadata row remove buttons carry an accessible name', () => {
+  // The button's content is the glyph ×, which a screen reader reads as "times".
+  for (const panel of ['extension/sidepanel/panel.js', 'desktop/src/panel.js']) {
+    it(`${panel}: every metadata-remove button has an aria-label equal to its title`, () => {
+      const src = readFileSync(new URL(`../../../${panel}`, import.meta.url), 'utf8');
+      const tags = [...src.matchAll(/<button\b[^>]*metadata-remove[^>]*>/g)].map((m) => m[0]);
+      assert.ok(tags.length >= 2, `${panel}: found ${tags.length} metadata-remove buttons`);
+      for (const tag of tags) {
+        const title = tag.match(/title="([^"]*)"/)?.[1];
+        assert.ok(title, tag);
+        assert.equal(tag.match(/aria-label="([^"]*)"/)?.[1], title, tag);
+      }
+    });
+  }
 });

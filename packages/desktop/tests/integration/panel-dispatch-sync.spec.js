@@ -466,7 +466,7 @@ test.describe('Desktop Panel — Connection test texts', () => {
       'Authentication failed — check your API key, then test again.',
     );
     await expect(page.locator('#settings-auto-sync-hint')).toHaveText(
-      'Auto-sync was turned off after an authentication failure. Test again to re-enable.',
+      'Test the connection again to enable Auto-sync.',
     );
   });
 
@@ -490,6 +490,23 @@ test.describe('Desktop Panel — Connection test texts', () => {
     await page.waitForSelector('#view-settings:not(.hidden)', { timeout: 5000 });
     await expect(page.locator('#settings-connection-status')).toHaveText('Testing…');
     await expect(page.locator('#btn-test-connection')).toBeDisabled();
+  });
+
+  test('regression_noissue_a_rejected_key_in_a_manual_test_does_not_say_auto_sync_was_turned_off', async ({
+    page,
+  }) => {
+    // Auto-sync was never on: the hint says what to do, not that it was turned off.
+    await answerProjects(page, 401);
+    await openPanel(page, server);
+    await configure(page);
+    await page.click('#btn-test-connection');
+    await expect(page.locator('#settings-connection-status')).toHaveText(
+      'Authentication failed — check your API key, then test again.',
+    );
+    const hint = page.locator('#settings-auto-sync-hint');
+    await expect(hint).toBeVisible();
+    await expect(hint).toHaveText('Test the connection again to enable Auto-sync.');
+    await expect(hint).toHaveClass(/is-error/);
   });
 
   test('regression_noissue_an_unreachable_server_reads_as_the_guide_states', async ({ page }) => {
