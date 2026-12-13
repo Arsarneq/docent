@@ -359,6 +359,14 @@ pub struct ElementDescription {
     /// it judges sensitive and deletes the field, so it is never stored.
     #[serde(rename = "_name_free", skip_serializing_if = "Option::is_none")]
     pub name_free: Option<NameFreePath>,
+    /// Where a key that enters text was written on this element though it
+    /// may have gone to a field typed into before a program moved the focus
+    /// unreported: what each such field's sensitivity is judged by. Internal
+    /// to the action stream: the storage chokepoint masks the key where any
+    /// of them is a sensitive field and deletes the field, so it is never
+    /// stored.
+    #[serde(rename = "_moved_from", skip_serializing_if = "Vec::is_empty")]
+    pub moved_from: Vec<FieldFacts>,
     /// The value the element holds, where it has one: `Some("")` for a field
     /// that is empty, `None` for an element with no value at all and for a
     /// password field. Internal to the capture layer (a `type` action's value
@@ -429,6 +437,27 @@ impl ElementDescription {
     /// the capture layer's own questions only; never written.
     pub fn provider_name(&self) -> Option<&str> {
         self.raw_name.as_deref().or(self.name.as_deref())
+    }
+}
+
+/// What the storage chokepoint judges a field's sensitivity by: the name its
+/// provider reports, its automation id and its type, and nothing it holds.
+#[derive(Debug, Serialize, Clone, PartialEq, Eq, Default)]
+pub struct FieldFacts {
+    pub name: Option<String>,
+    pub id: Option<String>,
+    #[serde(rename = "type")]
+    pub element_type: Option<String>,
+}
+
+impl FieldFacts {
+    /// The facts of `element`, its own name where it withheld it.
+    pub fn of(element: &ElementDescription) -> Self {
+        Self {
+            name: element.provider_name().map(str::to_string),
+            id: element.id.clone(),
+            element_type: element.element_type.clone(),
+        }
     }
 }
 

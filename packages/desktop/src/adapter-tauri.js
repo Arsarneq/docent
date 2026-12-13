@@ -202,11 +202,23 @@ function _resetReorderState() {
 // (`_sameField`).
 const _reportedNames = new WeakMap();
 
+// A key that enters text may have gone to the field typed into before a
+// program moved the focus unreported; the native layer writes it on the field
+// focused now and hands over a third field of the action stream, `_moved_from`,
+// the facts each such field's sensitivity is judged by (desktop
+// capture-principles DCP-11, DCP-16). Where any of them is sensitive the key,
+// or a typed value, is masked on the element it names, whatever that element is. The field is deleted from every description, so it is never stored.
+const _movedFromSensitive = new WeakSet();
+
 function _redactElement(el) {
   if (!el || typeof el !== 'object') return false;
-  const { _raw_name: rawName, _name_free: nameFree } = el;
+  const { _raw_name: rawName, _name_free: nameFree, _moved_from: movedFrom } = el;
   delete el._raw_name;
   delete el._name_free;
+  delete el._moved_from;
+  if (Array.isArray(movedFrom) && movedFrom.some((facts) => isSensitiveField(facts))) {
+    _movedFromSensitive.add(el);
+  }
   _reportedNames.set(el, typeof rawName === 'string' ? rawName : (el.name ?? null));
   if (el.redacted) return false;
   const judged = typeof rawName === 'string' ? { ...el, name: rawName } : el;
@@ -234,7 +246,10 @@ function _redactElement(el) {
 
 function _redactSensitive(action) {
   if (!action || typeof action !== 'object') return action;
-  if (_redactElement(action.element) && typeof action.value === 'string') {
+  const redacted = _redactElement(action.element);
+  // A value typed in a field whose facts before were a sensitive field's is
+  // masked as a key there is (see _movedFromSensitive).
+  if ((redacted || _movedFromSensitive.has(action.element)) && typeof action.value === 'string') {
     action.value = SENSITIVE_MASK;
   }
   _redactElement(action.source_element);
@@ -465,11 +480,14 @@ function _insertOrdered(action) {
   const typedOnSensitiveField =
     received.type === 'key' &&
     !!received.element &&
-    received.element.redacted === true &&
-    // A key whose element could not be described carries the window's title
-    // as its name; a title is no field name, so it decides nothing here.
-    !(received.element.tag === 'Unknown' && received.element.selector === '') &&
-    !_NON_TEXT_CONTROL_TAGS.has(received.element.tag) &&
+    ((received.element.redacted === true &&
+      // A key whose element could not be described carries the window's title
+      // as its name; a title is no field name, so it decides nothing here.
+      !(received.element.tag === 'Unknown' && received.element.selector === '') &&
+      !_NON_TEXT_CONTROL_TAGS.has(received.element.tag)) ||
+      // A key that may have gone to a sensitive field before an unreported
+      // focus move: what the element focused now takes plays no part.
+      _movedFromSensitive.has(received.element)) &&
     _keyEntersText(received, entersNoText === true);
   const cleanAction = typedOnSensitiveField ? _maskedTypeFromKey(received) : received;
   // Which of the keys that were down are held keys of the recording is known

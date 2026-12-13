@@ -17845,6 +17845,63 @@ mod second_read_of_a_keys_field {
         assert_eq!(typed_actions_of(&events), masked_on_the_password_field());
     }
 
+    #[test]
+    fn the_program_of_the_key_is_the_first_reads() {
+        let events = keys_typed_with(Some(|first| ElementDescription {
+            provided_by: Some(docent_desktop_lib::capture::ProvidedBy {
+                process_id: 77,
+                window: 9,
+            }),
+            ..first.clone()
+        }));
+        let processes: Vec<_> = events
+            .iter()
+            .filter_map(|e| match &e.payload {
+                ActionPayload::Type { element, .. } | ActionPayload::Key { element, .. } => {
+                    Some(element.provided_by.map(|p| p.process_id))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(processes, vec![Some(41)]);
+    }
+
+    /// A field the storage judges sensitive by its name or id (a card
+    /// number, say) whose second read gives other ones: the key carries the
+    /// first read's facts, by which the storage still masks it.
+    #[test]
+    fn the_first_reads_field_facts_go_with_the_key() {
+        let (mut backend, _scene, _) = MovingFocusBackend::new(FocusScene {
+            epoch: 5,
+            foreground: DIALOG,
+            element: scene_element("Edit", "Dialog > Edit:cardNumber", None),
+        });
+        backend.whole_read = Some(|first| ElementDescription {
+            id: Some("Dialog > Edit:Notes".into()),
+            name: Some("Notes".into()),
+            raw_name: None,
+            ..first.clone()
+        });
+        let harness = WorkerTestHarness::new(backend);
+        harness.send_event(in_dialog(packet_key(1, now_ms(), u16::from(b'4'))));
+        thread::sleep(Duration::from_millis(900));
+        let events = harness.shutdown();
+        let carried: Vec<_> = events
+            .iter()
+            .filter_map(|e| match &e.payload {
+                ActionPayload::Type { element, .. } | ActionPayload::Key { element, .. } => Some(
+                    element
+                        .moved_from
+                        .iter()
+                        .filter_map(|f| f.id.clone())
+                        .collect::<Vec<_>>(),
+                ),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(carried, vec![vec!["Dialog > Edit:cardNumber".to_string()]]);
+    }
+
     /// The same field's value change, a `type`: its element keeps the first
     /// read's id and name, by which the storage masks a value.
     #[test]
@@ -17908,27 +17965,6 @@ mod second_read_of_a_keys_field {
         thread::sleep(Duration::from_millis(900));
         let events = harness.shutdown();
         assert_eq!(typed_actions_of(&events), masked_on_the_password_field());
-    }
-
-    #[test]
-    fn the_program_of_the_key_is_the_first_reads() {
-        let events = keys_typed_with(Some(|first| ElementDescription {
-            provided_by: Some(docent_desktop_lib::capture::ProvidedBy {
-                process_id: 77,
-                window: 9,
-            }),
-            ..first.clone()
-        }));
-        let processes: Vec<_> = events
-            .iter()
-            .filter_map(|e| match &e.payload {
-                ActionPayload::Type { element, .. } | ActionPayload::Key { element, .. } => {
-                    Some(element.provided_by.map(|p| p.process_id))
-                }
-                _ => None,
-            })
-            .collect();
-        assert_eq!(processes, vec![Some(41)]);
     }
 
     #[test]

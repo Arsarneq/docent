@@ -938,6 +938,23 @@ describe('_insertOrdered and the names beside an editable region', () => {
     );
   });
 
+  it('masks a typed value on a field whose facts before were a sensitive field', () => {
+    insertOrdered({
+      type: 'type',
+      timestamp: 1,
+      sequence_id: 1,
+      value: '4111111111111111',
+      element: { ...notes(), _moved_from: [{ name: null, id: 'cardNumber' }] },
+      context_id: 7,
+    });
+    stripSeqFields();
+    assert.deepEqual(
+      adapter.getPendingActions().map((a) => `${a.type} ${a.value}`),
+      [`type ${SENSITIVE_MASK}`],
+    );
+    assert.ok(!stored().includes('4111'), stored());
+  });
+
   it('masks a key where any of the fields it may have gone to before is sensitive', () => {
     insertOrdered(
       keyOn(

@@ -1541,6 +1541,7 @@ pub fn map_element(props: &NativeElementProperties) -> ElementDescription {
             selector: name_free_path.join(" > "),
         }),
         value,
+        moved_from: Vec::new(),
         place_in_window: place_in_window(&name_free_path, props.window_root_offset),
         provider_selector: provider_path.join(" > "),
         // Set by the typing worker, which asks the platform (FieldIdentity).

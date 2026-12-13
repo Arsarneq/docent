@@ -24,8 +24,8 @@ use super::timing_lines::{Look, Step, Subject, Timing, Timings};
 use super::value_listener::{Carried, CarriedValue};
 use super::waiting_accents::{NamedPresses, WaitingAccents};
 use super::{
-    ActionEvent, ActionPayload, CaptureError, CaptureMode, ElementDescription, FieldIdentity,
-    HeldKeysAtAction, Modifiers, WindowRect,
+    ActionEvent, ActionPayload, CaptureError, CaptureMode, ElementDescription, FieldFacts,
+    FieldIdentity, HeldKeysAtAction, Modifiers, WindowRect,
 };
 
 /// Maximum total time [`WorkerPool::shutdown`] waits for all worker threads to
@@ -3856,12 +3856,9 @@ struct WorkerState {
     /// The element last described for a keystroke or value change while focus
     /// was known not to have moved since that event (see [`TypingFocus`]).
     typing_focus: Option<TypingFocus>,
-    /// Where a key that enters text was masked on no element because nothing
-    /// confirmed its field (see `handle_keyboard`): its window, its focus
-    /// epoch, and the moment the field after the move was described. A key
-    /// that enters text pressed under that epoch before that moment could
-    /// have gone to either field as well.
-    unconfirmed_until: Option<(Option<i64>, u64, u64)>,
+    /// Where a key that enters text could have gone to a field typed into
+    /// before a program moved the focus unreported (see [`Unconfirmed`]).
+    unconfirmed_until: Option<Unconfirmed>,
     /// Counts the typing descriptions made (each marks its element on the
     /// backend), so an element knows whether it is still the marked one.
     mark_seq: u64,
@@ -3923,6 +3920,60 @@ impl WorkerState {
             timing: Timing::default(),
         }
     }
+}
+
+/// A key that enters text which could have gone to a field typed into before
+/// a program moved the focus unreported: its window, its focus epoch, the
+/// moment the field after the move was described, and how it was written. A
+/// key that enters text pressed under that epoch up to that moment could have
+/// gone to that field as well, and is written the same way.
+struct Unconfirmed {
+    context_id: Option<i64>,
+    epoch: u64,
+    until: u64,
+    /// `None`: on no element, masked. Otherwise the fields before, which the
+    /// key carries on the field it names.
+    before: Option<Vec<FieldFacts>>,
+}
+
+impl Unconfirmed {
+    /// Whether a key of `context_id` under `epoch` pressed at `pressed` is
+    /// within it.
+    fn covers(&self, context_id: Option<i64>, epoch: u64, pressed: u64) -> bool {
+        self.context_id == context_id && self.epoch == epoch && pressed <= self.until
+    }
+
+    /// This entry and a newer one of a move after it, as one: the later
+    /// moment, no element where either wrote none, and every field before.
+    fn joined(self, newer: Unconfirmed) -> Unconfirmed {
+        if self.context_id != newer.context_id || self.epoch != newer.epoch {
+            return newer;
+        }
+        let before = match (self.before, newer.before) {
+            (Some(mut fields), Some(more)) => {
+                for facts in more {
+                    if !fields.contains(&facts) {
+                        fields.push(facts);
+                    }
+                }
+                Some(fields)
+            }
+            _ => None,
+        };
+        Unconfirmed {
+            until: self.until.max(newer.until),
+            before,
+            ..newer
+        }
+    }
+}
+
+/// Note `newer` in `state`, joined with an entry it already holds.
+fn note_unconfirmed(slot: &mut Option<Unconfirmed>, newer: Unconfirmed) {
+    *slot = Some(match slot.take() {
+        Some(older) => older.joined(newer),
+        None => newer,
+    });
 }
 
 /// The focused element of one window under one focus epoch.
@@ -5050,11 +5101,13 @@ fn describe_focused_for<B: AccessibilityBackend>(
 /// The description of a keystroke's field from its two reads: `first`, read
 /// while the worker checked the focus, and `whole`, read of the same element
 /// after. The second read cannot make the field less sensitive nor move it to
-/// another program: the field is a password field if either read says so, its
-/// program and identity are the first read's, and a name or id only the first
-/// read gave is kept. A second read that found no element any more (no path,
-/// or its own kind unknown, where the first had them) reads nothing, and the
-/// first description stands.
+/// another program: the field is a password field if either read says so,
+/// its program and identity are the first read's, and the key carries the
+/// first read's field facts (its name and id), which the storage judges the
+/// field's sensitivity by too, and a name or id only the first read gave is
+/// kept. A second read that found no element any more (no path, or its own
+/// kind unknown, where the first had them) reads nothing, and the first
+/// description stands.
 fn made_whole(first: ElementDescription, mut whole: ElementDescription) -> ElementDescription {
     let own_kind_unknown = whole.tag == "Unknown"
         || whole.selector == "Unknown"
@@ -5077,6 +5130,10 @@ fn made_whole(first: ElementDescription, mut whole: ElementDescription) -> Eleme
     }
     if whole.provider_name().is_none() {
         whole.raw_name = first.provider_name().map(str::to_string);
+    }
+    let facts = FieldFacts::of(&first);
+    if facts != FieldFacts::of(&whole) && !whole.moved_from.contains(&facts) {
+        whole.moved_from.push(facts);
     }
     whole.provided_by = first.provided_by;
     whole.identity = first.identity;
@@ -5759,6 +5816,7 @@ fn handle_value_change<B: AccessibilityBackend>(
         };
         if matches!(carried, FromEvent::Password) {
             as_password_field(&mut element);
+            remember_as_password_field(&mut state.typing_focus, &element);
             is_password = true;
         }
         let value = if is_password {
@@ -5861,6 +5919,7 @@ fn handle_value_change<B: AccessibilityBackend>(
             }
             FromEvent::Password => {
                 as_password_field(&mut element);
+                remember_as_password_field(&mut state.typing_focus, &element);
                 Some((PASSWORD_MASK.to_string(), true))
             }
             FromEvent::Nothing => None,
@@ -6266,6 +6325,20 @@ fn as_password_field(element: &mut ElementDescription) {
     element.element_type = Some("password".to_string());
     element.text = None;
     element.value = None;
+}
+
+/// The element remembered for the typing, where it is `element`'s field, taken
+/// for a password field too once `element` is found to be one (DCP-11): so a
+/// key that may have gone to it before an unreported move judges it as one.
+fn remember_as_password_field(
+    typing_focus: &mut Option<TypingFocus>,
+    element: &ElementDescription,
+) {
+    if let Some(focus) = typing_focus.as_mut() {
+        if same_field(&focus.element, element) {
+            as_password_field(&mut focus.element);
+        }
+    }
 }
 
 /// What [`watch_of_key`] knows of a key.
@@ -6905,6 +6978,9 @@ fn handle_keyboard<B: AccessibilityBackend>(
     // The remembered element where the backend could not confirm it: no
     // answer, or a mark since that is no longer its.
     let mut unanswered: Option<ElementDescription> = None;
+    // The remembered element where the backend answered that another element
+    // has the focus.
+    let mut answered_other: Option<ElementDescription> = None;
     let timing = &mut state.timing;
     let remembered = if on_control.is_some() {
         None
@@ -6929,8 +7005,10 @@ fn handle_keyboard<B: AccessibilityBackend>(
             true
         } else if known.mark == state.mark_seq {
             let answer = backend.focused_is_marked();
-            if answer.is_none() {
-                unanswered = Some(known.element.clone());
+            match answer {
+                None => unanswered = Some(known.element.clone()),
+                Some(false) => answered_other = Some(known.element.clone()),
+                Some(true) => {}
             }
             answer == Some(true)
         } else {
@@ -6992,11 +7070,39 @@ fn handle_keyboard<B: AccessibilityBackend>(
                             mark: state.mark_seq,
                         });
                     }
-                    match &unanswered {
-                        Some(before) if enters_text && !same_field(before, &element) => {
-                            state.unconfirmed_until =
-                                Some((context_id, raw.focus_epoch, current_timestamp_ms()));
+                    match (&unanswered, &answered_other) {
+                        (Some(before), _) if enters_text && !same_field(before, &element) => {
+                            note_unconfirmed(
+                                &mut state.unconfirmed_until,
+                                Unconfirmed {
+                                    context_id,
+                                    epoch: raw.focus_epoch,
+                                    until: current_timestamp_ms(),
+                                    before: None,
+                                },
+                            );
                             (undescribed_element(raw, backend), None, true)
+                        }
+                        (_, Some(before)) if enters_text && !same_field(before, &element) => {
+                            // UI Automation tells the focused element is
+                            // another: the key is written on it, carrying the
+                            // field before, which masks it where that field
+                            // is a sensitive one.
+                            note_unconfirmed(
+                                &mut state.unconfirmed_until,
+                                Unconfirmed {
+                                    context_id,
+                                    epoch: raw.focus_epoch,
+                                    until: current_timestamp_ms(),
+                                    before: Some(vec![FieldFacts::of(before)]),
+                                },
+                            );
+                            let mut element = element;
+                            let facts = FieldFacts::of(before);
+                            if !element.moved_from.contains(&facts) {
+                                element.moved_from.push(facts);
+                            }
+                            (element, Some(state.mark_seq), false)
                         }
                         _ => (element, Some(state.mark_seq), false),
                     }
@@ -7020,16 +7126,25 @@ fn handle_keyboard<B: AccessibilityBackend>(
     // A key that enters text pressed, under the same focus epoch, before the
     // field after an unconfirmed move was described could have gone to the
     // field before as well: it names no element either.
-    let (mut element, mut mark, mut unknowable) = match state.unconfirmed_until {
-        Some((context, epoch, until))
+    let (mut element, mut mark, mut unknowable) = match &state.unconfirmed_until {
+        Some(entry)
             if !unknowable
                 && enters_text
                 && control == 0
-                && context == context_id
-                && epoch == raw.focus_epoch
-                && raw.timestamp <= until =>
+                && entry.covers(context_id, raw.focus_epoch, raw.timestamp) =>
         {
-            (undescribed_element(raw, backend), None, true)
+            match &entry.before {
+                None => (undescribed_element(raw, backend), None, true),
+                Some(fields) => {
+                    let mut element = element;
+                    for facts in fields {
+                        if !element.moved_from.contains(facts) {
+                            element.moved_from.push(facts.clone());
+                        }
+                    }
+                    (element, mark, false)
+                }
+            }
         }
         _ => (element, mark, unknowable),
     };
@@ -7114,6 +7229,7 @@ fn handle_keyboard<B: AccessibilityBackend>(
     // it; taking it here would write those keys first.
     if watch != 0 && backend.watch_field_marked_before(watch) {
         as_password_field(&mut element);
+        remember_as_password_field(&mut state.typing_focus, &element);
     }
     state.last_key = Some(LastKey {
         context_id,
