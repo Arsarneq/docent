@@ -284,20 +284,21 @@ pub struct NativeElementProperties {
 // Text truncation
 // ---------------------------------------------------------------------------
 
-/// Maximum length for the `text` field in an element description.
-const MAX_TEXT_LENGTH: usize = 100;
+/// Maximum length for the `text` field in an element description, and for the
+/// `value` of a `type` action.
+pub(crate) const MAX_TEXT_LENGTH: usize = 100;
 
-/// Truncate `s` to at most [`MAX_TEXT_LENGTH`] characters.
+/// Cut `s` to at most [`MAX_TEXT_LENGTH`] characters.
 ///
-/// If the string is longer than the limit it is cut at a character boundary
-/// and `"…"` is appended (the total length may therefore be 101 visible
-/// characters, but the semantic intent — "this was truncated" — is preserved).
-pub(crate) fn truncate_text(s: &str) -> String {
-    if s.chars().count() <= MAX_TEXT_LENGTH {
-        s.to_string()
+/// Returns the text, cut at a character boundary with nothing added to it,
+/// and the number of characters `s` had when it was cut (`None` when nothing
+/// was cut).
+pub(crate) fn cut_text(s: &str) -> (String, Option<usize>) {
+    let length = s.chars().count();
+    if length <= MAX_TEXT_LENGTH {
+        (s.to_string(), None)
     } else {
-        let truncated: String = s.chars().take(MAX_TEXT_LENGTH).collect();
-        format!("{truncated}…")
+        (s.chars().take(MAX_TEXT_LENGTH).collect(), Some(length))
     }
 }
 
@@ -316,7 +317,7 @@ pub(crate) fn truncate_text(s: &str) -> String {
 /// - `text` is `None` for password fields; otherwise a read-only `value` (or
 ///   `name` as fallback, and always `name` for a value a person can enter)
 ///   truncated to 100 characters, or `None` if both are empty.
-/// - `value` (internal, never written) is the value truncated alike, empty
+/// - `value` (internal, never written) is the value whole, empty
 ///   for a field that holds nothing; `None` for a password field and for an
 ///   element that has no value.
 /// - `selector` is built from `tree_path` segments joined with `" > "`.
@@ -333,9 +334,9 @@ pub fn map_element(props: &NativeElementProperties) -> ElementDescription {
         None
     };
 
-    let text = if props.is_password {
+    let (text, text_original_length) = if props.is_password {
         // Never expose password text.
-        None
+        (None, None)
     } else {
         // A read-only value, else the name: a value a person can enter is
         // never the element's text (session format, element `text`).
@@ -351,16 +352,22 @@ pub fn map_element(props: &NativeElementProperties) -> ElementDescription {
         } else {
             ""
         };
-        non_empty_mapped(raw, truncate_text)
+        if raw.is_empty() {
+            (None, None)
+        } else {
+            let (text, original_length) = cut_text(raw);
+            (Some(text), original_length)
+        }
     };
 
-    // The value itself, cut as the text is: an empty one is kept, since a
-    // field that holds nothing is not an element with no value.
+    // The value itself, whole: the cut is made where a `type` is written, with
+    // its mark. An empty one is kept, since a field that holds nothing is not
+    // an element with no value.
     let value = props
         .value
         .as_deref()
         .filter(|_| !props.is_password)
-        .map(truncate_text);
+        .map(str::to_string);
 
     let selector = build_selector(&props.tree_path);
 
@@ -371,6 +378,8 @@ pub fn map_element(props: &NativeElementProperties) -> ElementDescription {
         role,
         element_type,
         text,
+        text_truncated: text_original_length.is_some(),
+        text_original_length,
         selector,
         position_in_set: (props.position_in_set >= 1).then_some(props.position_in_set),
         size_of_set: (props.size_of_set >= 1).then_some(props.size_of_set),
@@ -491,15 +500,6 @@ fn non_empty(s: &str) -> Option<String> {
         None
     } else {
         Some(s.to_string())
-    }
-}
-
-/// Apply `f` to `s` and return `Some(result)` when `s` is non-empty.
-fn non_empty_mapped(s: &str, f: impl FnOnce(&str) -> String) -> Option<String> {
-    if s.is_empty() {
-        None
-    } else {
-        Some(f(s))
     }
 }
 
@@ -914,36 +914,31 @@ mod tests {
         assert_eq!(path_in_address_label(r"Address: Docs\x"), None);
     }
 
-    // -- truncate_text -----------------------------------------------------
+    // -- cut_text ----------------------------------------------------------
 
     #[test]
-    fn short_text_is_not_truncated() {
-        let short = "hello";
-        assert_eq!(truncate_text(short), "hello");
+    fn short_text_is_not_cut() {
+        assert_eq!(cut_text("hello"), ("hello".to_string(), None));
     }
 
     #[test]
-    fn exactly_100_chars_is_not_truncated() {
+    fn exactly_100_chars_is_not_cut() {
         let s: String = "a".repeat(100);
-        assert_eq!(truncate_text(&s), s);
+        assert_eq!(cut_text(&s), (s, None));
     }
 
+    // docent#238: nothing is added to a cut text, and its length is kept.
     #[test]
-    fn text_over_100_chars_is_truncated_with_ellipsis() {
+    fn text_over_100_chars_is_cut_with_nothing_added_and_its_length() {
         let s: String = "b".repeat(150);
-        let result = truncate_text(&s);
-        assert!(result.starts_with(&"b".repeat(100)));
-        assert!(result.ends_with('…'));
+        assert_eq!(cut_text(&s), ("b".repeat(100), Some(150)));
     }
 
     #[test]
-    fn multibyte_text_truncates_at_char_boundary() {
-        // 101 emoji characters — each is multi-byte in UTF-8.
+    fn multibyte_text_is_cut_at_a_char_boundary_and_counted_in_characters() {
+        // 101 emoji characters: each is multi-byte in UTF-8.
         let s: String = "😀".repeat(101);
-        let result = truncate_text(&s);
-        // Should contain exactly 100 emoji + ellipsis.
-        assert_eq!(result.chars().count(), 101); // 100 + '…'
-        assert!(result.ends_with('…'));
+        assert_eq!(cut_text(&s), ("😀".repeat(100), Some(101)));
     }
 
     // -- map_element -------------------------------------------------------
@@ -1091,15 +1086,35 @@ mod tests {
         assert_eq!(el.value, None);
     }
 
+    // docent#238: the internal value is whole; the cut is made where a `type`
+    // is written, with its mark.
     #[test]
-    fn a_long_value_is_cut_as_the_text_is() {
+    fn a_long_value_is_kept_whole_and_the_text_is_cut_and_marked() {
         let el = map_element(&NativeElementProperties {
             tag: "Edit".into(),
             value: Some("a".repeat(150)),
             value_read_only: true,
             ..Default::default()
         });
-        assert_eq!(el.value, el.text);
+        assert_eq!(el.value, Some("a".repeat(150)));
+        assert_eq!(el.text, Some("a".repeat(100)));
+        assert!(el.text_truncated);
+        assert_eq!(el.text_original_length, Some(150));
+    }
+
+    #[test]
+    fn a_text_within_the_cap_carries_no_mark() {
+        let el = map_element(&NativeElementProperties {
+            tag: "Edit".into(),
+            value: Some("a".repeat(100)),
+            value_read_only: true,
+            ..Default::default()
+        });
+        assert!(!el.text_truncated);
+        assert_eq!(el.text_original_length, None);
+        let json = serde_json::to_value(&el).unwrap();
+        assert!(json.get("text_truncated").is_none());
+        assert!(json.get("text_original_length").is_none());
     }
 
     #[test]
@@ -1160,9 +1175,10 @@ mod tests {
 
         let el = map_element(&props);
         let text = el.text.unwrap();
-        // 100 chars + ellipsis
-        assert!(text.chars().count() == 101);
-        assert!(text.ends_with('…'));
+        // 100 chars, nothing added, and the cut says so (docent#238)
+        assert_eq!(text, "x".repeat(100));
+        assert!(el.text_truncated);
+        assert_eq!(el.text_original_length, Some(200));
     }
 
     // -- map_element_fallback ----------------------------------------------

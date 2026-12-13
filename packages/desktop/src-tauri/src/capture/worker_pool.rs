@@ -218,9 +218,10 @@ pub struct RawEvent {
     /// from; empty otherwise.
     pub held: Vec<super::held_keys::HeldPress>,
     /// The title of the event's window, read by the Input_Thread at a
-    /// foreground event, while the window was there: a window can close
-    /// before a worker gets to its switch, and then it has no title to read
-    /// (docent#801). `None` for every other event, and where it was not read.
+    /// foreground event and at a click, while the window was there: a window
+    /// can close before a worker gets to its switch (docent#801) or describes
+    /// its click (docent#682), and then it has no title to read. `None` for
+    /// every other event, and where it was not read.
     pub window_title: Option<String>,
     /// The event's top-level window and its rectangle, read by the
     /// Input_Thread when the input came ([`WindowAtInput`]); `None` where
@@ -1827,6 +1828,13 @@ pub trait AccessibilityBackend: Send + 'static {
     /// within the same application window should share the same context_id.
     /// On Windows this calls `GetAncestor(hwnd, GA_ROOT)`.
     fn root_window_handle(&self, window_handle: i64) -> i64;
+
+    /// The top-level window that holds the screen point `(x, y)` now; `0`
+    /// where none could be read. On Windows `WindowFromPoint` and its
+    /// `GetAncestor(GA_ROOT)`.
+    fn root_window_at_point(&self, _x: i32, _y: i32) -> i64 {
+        0
+    }
 
     /// Get the window rectangle (position and size) for a window handle.
     ///
@@ -4176,10 +4184,25 @@ fn described_at_point<B: AccessibilityBackend>(
     Some(element)
 }
 
-/// The coordinate-mode stand-in for a point where nothing resolved (DCP-3),
-/// named by the window title from the input's own handle.
+/// Whether the top-level window that holds the input's point now is another
+/// than the one the input came in, as the Input_Thread read it. Unknown on
+/// either side reads as the same window.
+fn another_window_at_point<B: AccessibilityBackend>(raw: &RawEvent, backend: &B) -> bool {
+    let Some(input_root) = raw.window_at_input.as_ref().map(|w| w.root) else {
+        return false;
+    };
+    let now = backend.root_window_at_point(raw.screen_x, raw.screen_y);
+    input_root != 0 && now != 0 && now != input_root
+}
+
+/// The coordinate-mode stand-in for a point where nothing of the input's
+/// window resolved (DCP-3), named by that window's title: as read at the
+/// input where it was, else from the input's own handle now.
 fn nothing_at_point<B: AccessibilityBackend>(raw: &RawEvent, backend: &B) -> ElementDescription {
-    let title = backend.window_title(raw.window_handle);
+    let title = raw
+        .window_title
+        .clone()
+        .unwrap_or_else(|| backend.window_title(raw.window_handle));
     coordinate::fallback_element(&title, raw.screen_x, raw.screen_y)
 }
 
@@ -4199,20 +4222,29 @@ fn handle_click<B: AccessibilityBackend>(
     let previous_pick = file_pick.take();
 
     // Priority chain for element resolution:
-    // 1. Pre-captured element, described at the click within the hook's
-    //    budget (DCP-1), before the click took effect
-    // 2. Worker's own ElementFromPoint query
-    // 3. Option D: if the window closed between capture and query,
-    //    use the window title from the original HWND
+    // 1. Pre-captured element, described at the press within the hook's
+    //    budget (DCP-1), before the press took effect
+    // 2. Worker's own ElementFromPoint query, where the window clicked
+    //    still holds the point
+    // 3. Otherwise the coordinate-mode stand-in, named by the title read at
+    //    the click
     let (capture_mode, element_desc) = if let Some(ref pre) = raw.pre_captured_element {
-        // The pre-capture described the element at the click — use it.
+        // The pre-capture described the element pressed — use it.
         let mut el = pre.clone();
-        // Described at the click, while the hook waited on it.
+        // Described at the input, while the hook waited on it.
         el.described_after_ms = Some(0);
         in_its_mode(el)
     } else {
-        // No pre-captured element — query from the worker.
-        match described_at_point(raw, backend) {
+        // No pre-captured element — query from the worker, unless another
+        // top-level window holds the point by now (the window clicked closed
+        // or moved away): what shows there is not what the person clicked
+        // (DCP-13).
+        let described = if another_window_at_point(raw, backend) {
+            None
+        } else {
+            described_at_point(raw, backend)
+        };
+        match described {
             Some(el) => in_its_mode(el),
             None => (CaptureMode::Coordinate, nothing_at_point(raw, backend)),
         }
@@ -5811,10 +5843,7 @@ fn flush_pending_type(
             window_rect: pt.window_rect,
             preferred_languages: preferred_languages(),
             sequence_id: Some(pt.sequence_id),
-            payload: ActionPayload::Type {
-                element: pt.element,
-                value: pt.value,
-            },
+            payload: ActionPayload::typed(pt.element, &pt.value),
         });
     }
 }

@@ -128,10 +128,11 @@ end-to-end spec enforces the readiness bound.
 
 **ECP-6.** The extension's capture surface is a closed list of events, as [core CP-14](../../../architecture/system/capture-principles.md#capture-surface) requires. The recorder listens, in the capture phase, for exactly these DOM events, on `document` unless the item names `window` or the drag source. Each item says what the event is to the recorder and, where another clause holds a rule for it, names that clause.
 
-- `mousedown` is the press of a pointer button. It ends the typing done so far (ECP-15), and the press of the right button is written as the right-click (ECP-17).
+- `mousedown` is the press of a pointer button. It ends the typing done so far (ECP-15), and the press of the right button is written as the right-click (ECP-17). It can be the person's scroll input (ECP-12).
+- `mouseup` is the release of a pointer button. It writes nothing; it ends a press held as scroll input (ECP-12).
 - `click` is the activation of an element, written as a `click` unless a key caused it (ECP-17).
 - `contextmenu` is the browser's request for a context menu. It is written as the right-click only where neither a press of the right button nor a key asked for the menu (ECP-17).
-- `keydown` is a key press, written as a `key` unless it is text (ECP-13). A press written as a `key` ends the typing done before it (ECP-15). A paste key's press marks the field or editable content it is pressed in as having taken a paste (ECP-15).
+- `keydown` is a key press, written as a `key` unless it is text (ECP-13). It is the person's scroll input (ECP-12). A press written as a `key` ends the typing done before it (ECP-15). A paste key's press marks the field or editable content it is pressed in as having taken a paste (ECP-15).
 - `keypress` is the character event of a key press, during which the browser enters the key's text. It writes nothing; with `keydown` it tells a key from text (ECP-13).
 - `keyup` is the release of a key. It writes nothing, and the key is no longer held (ECP-18).
 - `change` is a committed value: a `select` choice, an `input` or `textarea` entry (ECP-15), and a file chosen through the OS dialog. A checkbox or radio toggle is recorded by the `click` or the `key` that made it, so its `change` writes nothing.
@@ -141,7 +142,11 @@ end-to-end spec enforces the readiness bound.
 - `paste` is the browser's paste command, sent before the pasted text enters the field: a paste key, Paste chosen in the browser's own menu, or on Linux a middle click, which pastes there. It marks the field or editable content as having taken a paste (ECP-15), also while the recording is paused or off. A paste made with no paste key is written as the `paste` action (ECP-15). The recorder does not read what the event carries.
 - `dragend` is the drag's terminal signal, which releases the source.
 - `dragend` on the drag source is the same signal, which the source still gets where the page removed it during the drag and `document` then hears nothing.
-- `scroll` is a scroll gesture, debounced and coalesced into one action (ECP-12 states the floor).
+- `scroll` is a scroll gesture, debounced and coalesced into one action, where it begins during the person's scroll input (ECP-12 states the rule and the floor).
+- `wheel` is a turn of the mouse wheel or a swipe on a touchpad. It writes nothing; it is the person's scroll input (ECP-12).
+- `touchstart` is a finger touching the screen. It writes nothing; the touch is the person's scroll input while it is held (ECP-12).
+- `touchend` is the end of a touch. It writes nothing; the scroll the touch set going can still run on (ECP-12).
+- `touchcancel` is a touch the browser broke off. It writes nothing, as `touchend` (ECP-12).
 - `input` is text entered into a field or a `contenteditable` host. It writes nothing by itself: the text is the field's `type` (ECP-13, ECP-15, ECP-16).
 - `compositionstart` is the browser opening a composition in a field. It writes nothing by itself (ECP-16).
 - `compositionend` is the end of the composition open for a field. It writes nothing by itself (ECP-16).
@@ -454,6 +459,13 @@ machine, including live-capture behaviour at the boundary.
 - An element taking the focus writes nothing: core CP-21 states the rule for a focus a recorded key or click moved.
 - A key pressed in the browser's own interface that moves the focus into the page (Tab from the address bar, for example) has no `focus` standing in for it (core CP-7). The page is sent the focus and the key's release, and no press; a frame is sent the same for a Tab pressed in its parent, which the file holds as that `key`. So the events do not say that an input the file lacks moved the focus, and a guess does not enter the file (core CP-2). A difference that comes from the platform (core CP-19). Measured in Chrome for Testing 158 on Linux with real keys.
 - A scroll follows [core CP-16](../../../architecture/system/capture-principles.md#capture-surface). The quantity here is the change in the scrolled container's offset in the document's layout pixels, and the floor is 200 (`SCROLL_MIN_DISTANCE_PX` in `lib/capture-timing.js`). The change is measured from the first scroll event to the last, so the first event's own movement is left out. A departure (core CP-18; [docent#251](https://github.com/Arsarneq/docent/issues/251)). A scroll that moves across containers gives the difference of two containers' offsets. A departure (core CP-18; [docent#863](https://github.com/Arsarneq/docent/issues/863)).
+- The browser tells no scroll's cause, so a scroll is written only where it begins while the person's own scroll input is in progress, that is while one of these holds:
+  - a press of the middle button, or of the left button on a scrollbar, is held down;
+  - a touch is held;
+  - a wheel turn, a key press or a lifted touch came no longer ago than the 300 ms a scroll settles in (`SCROLL_DEBOUNCE` in `lib/capture-timing.js`).
+
+  A scroll that begins with none of them is the page's own (core CP-6) and is not written. So a scroll the page makes while the person's scroll is still settling is part of that scroll; a scroll that answers a left press on the page's content, the page's own or the browser's while a held drag nears the edge, is not written. A scroll the page makes in answer to a key press, a typed character or Enter included, is written where it begins within those 300 ms, and not where it begins later. A press on a scrollbar drawn over the content (macOS's default) is taken for a press on the content, as the press's position is told against the element's client box, so a drag of such a scrollbar is not written.
+
 - Actions performed during a [storage-pressure pause](#storage-pressure) are not captured.
 - A middle-button click is not recorded, though the browser reports it to the page; a tab it opens arrives as a `context_open` with no action behind it, and a paste it makes on Linux is the `paste` action (ECP-15). The desktop records the click. A departure (core CP-19; [docent#707](https://github.com/Arsarneq/docent/issues/707)).
 - A press of a mouse's back or forward button writes no action of its own, as on the desktop (DCP-13); the back or forward it causes is written as a `navigate` (ECP-7).
@@ -469,4 +481,3 @@ machine, including live-capture behaviour at the boundary.
 - Typing, and a scroll still settling, in a frame whose page is busy for more than 500 ms are written out of place or lost. At a pointer press in another frame, its `type` or `scroll` is stored after that press's `click`. At a step commit and at a stop, it is no part of the step committed or the recording stopped: it goes into the next step where capture is on again when the page answers (after the panel's commit, or a pause and a resume), and is lost where capture is still off. The desktop writes the `type` and the `scroll` in place in each of these cases. A departure (core CP-18, CP-19; [docent#710](https://github.com/Arsarneq/docent/issues/710)).
 - Typing not yet written when capture is turned off by another route than a stop (a project created or opened, a recording opened, the active project or recording deleted) is written late or not at all: the entry of a `contenteditable` host is not written, and the entry of a field is written into the next capture if the field is still being typed into when its typing ends there. A scroll still settling then is not written. A departure (core CP-18; [docent#848](https://github.com/Arsarneq/docent/issues/848)).
 - Editing in a contenteditable host whose attribute is neither `""` nor lower-case `true` (`plaintext-only` or `TRUE`, for example), or in a host inside a shadow root, writes no `type`: it is not taken for a contenteditable host. A departure (core CP-18; [docent#853](https://github.com/Arsarneq/docent/issues/853)).
-- Editing in a contenteditable host whose text exceeds 500 characters is captured with a caveat: the `type` value is cut at 500 characters with no mark of the cut. A departure (core CP-18; [docent#238](https://github.com/Arsarneq/docent/issues/238)).
