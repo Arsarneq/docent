@@ -824,9 +824,12 @@ jobs:
       # This step spends most of the job's budget, so it carries a bound of its
       # own: inside the job bound alone, a browser that stops responding
       # mid-suite is indistinguishable from a suite that is merely slow.
-      # The bound is sized against a shard's share of the suite; the whole suite
-      # took 20.0 to 23.8 minutes in this step on one runner (four push runs
-      # on main, 2026-12-12).
+      # Sized against this step's own observed maximum per shard, whose
+      # run-to-run spread the margin has to leave room above: the four shards
+      # took 5.6 to 7.9 minutes in a pull request's run (2026-12-13), the
+      # slowest with four tests that passed only on a retry. A shard that
+      # retries more runs longer, and adding tests or removing a shard raises
+      # the number, so either is the moment to re-check it.
       #
       # --fully-parallel makes the test, not the spec file, the unit a shard
       # takes: the files differ too much in size for whole files to divide
