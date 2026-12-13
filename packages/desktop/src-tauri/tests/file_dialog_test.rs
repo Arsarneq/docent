@@ -77,11 +77,12 @@ mod file_dialog_navigation {
     use docent_desktop_lib::capture::variant::Variant;
     use docent_desktop_lib::capture::win32_bindings::{
         AttachThreadInput, BringWindowToTop, CUIAutomation, CoCreateInstance, CoInitializeEx,
-        FindWindowW, GetCurrentThreadId, GetForegroundWindow, GetWindowThreadProcessId,
-        IUIAutomation, IUIAutomationElement, PropertyConditionFlags_None, SetForegroundWindow,
-        TreeScope_Descendants, CLSCTX_ALL, COINIT_APARTMENTTHREADED, HWND, UIA_HWND,
+        EnumWindows, FindWindowW, GetClassNameW, GetCurrentThreadId, GetForegroundWindow,
+        GetWindowThreadProcessId, IUIAutomation, IUIAutomationElement, IsWindowVisible,
+        PropertyConditionFlags_None, SetForegroundWindow, TreeScope_Descendants, CLSCTX_ALL,
+        COINIT_APARTMENTTHREADED, HWND, LPARAM, UIA_HWND,
     };
-    use windows_core::{w, BSTR};
+    use windows_core::{w, BOOL, BSTR, PWSTR};
 
     /// Bring `hwnd` to the foreground reliably, and report whether it actually
     /// took. A bare `SetForegroundWindow` from a process that is not already
@@ -131,11 +132,12 @@ mod file_dialog_navigation {
     fn spawn_notepad_with_dialog(enigo: &mut Enigo) -> u32 {
         use std::process::Command;
 
-        // Launch notepad
-        let child = Command::new("notepad.exe")
+        // Launch notepad. The spawned child's id is not used: the dialog
+        // lookup and the kill below take the id of the process that owns the
+        // Notepad window, which is the process that shows the dialog.
+        Command::new("notepad.exe")
             .spawn()
             .expect("Failed to launch notepad");
-        let pid = child.id();
 
         // Wait for notepad window to appear and click on it to give it focus
         let start = std::time::Instant::now();
@@ -177,6 +179,8 @@ mod file_dialog_navigation {
         enigo.key(Key::Unicode('o'), Direction::Click).unwrap();
         enigo.key(Key::Control, Direction::Release).unwrap();
 
+        let mut pid = 0u32;
+        unsafe { GetWindowThreadProcessId(notepad_hwnd, Some(&mut pid)) };
         pid
     }
 
@@ -188,14 +192,16 @@ mod file_dialog_navigation {
             .output();
     }
 
-    /// Wait for the file dialog window to appear.
+    /// Wait for Notepad's file dialog to appear: a visible window of the
+    /// dialog class `#32770` owned by the process `pid`. Any `#32770` on the
+    /// desktop is not enough: a runner can show a system message box of the
+    /// same class (a paging-file warning was seen on a hosted runner), and
+    /// the test would then drive that box instead.
     /// Returns the HWND if found within timeout.
-    fn wait_for_dialog(timeout_ms: u64) -> Option<HWND> {
+    fn wait_for_dialog(pid: u32, timeout_ms: u64) -> Option<HWND> {
         let start = std::time::Instant::now();
         loop {
-            // Common file dialog class name
-            let hwnd = unsafe { FindWindowW(w!("#32770"), None) };
-            if !hwnd.0.is_null() {
+            if let Some(hwnd) = find_dialog_of(pid) {
                 return Some(hwnd);
             }
             if start.elapsed() > Duration::from_millis(timeout_ms) {
@@ -205,13 +211,34 @@ mod file_dialog_navigation {
         }
     }
 
-    /// A UIA session scoped to a single dialog window, used to locate child
-    /// elements by name so the test can click their real screen positions
-    /// instead of guessing pixel coordinates.
-    ///
-    /// Runs in its own STA apartment for the duration of the lookups. (This is
-    /// the test harness driving the dialog — entirely separate from the capture
-    /// layer's worker threads, which run MTA.)
+    /// The first visible `#32770` window owned by the process `pid`.
+    fn find_dialog_of(pid: u32) -> Option<HWND> {
+        struct Search {
+            pid: u32,
+            found: Option<HWND>,
+        }
+        unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            let search = unsafe { &mut *(lparam.0 as *mut Search) };
+            let mut owner = 0u32;
+            unsafe { GetWindowThreadProcessId(hwnd, Some(&mut owner)) };
+            if owner != search.pid || !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+                return BOOL(1);
+            }
+            let mut class = [0u16; 16];
+            let len = unsafe { GetClassNameW(hwnd, PWSTR(class.as_mut_ptr()), class.len() as i32) };
+            if String::from_utf16_lossy(&class[..len.max(0) as usize]) == "#32770" {
+                search.found = Some(hwnd);
+                return BOOL(0); // stop enumerating
+            }
+            BOOL(1)
+        }
+        let mut search = Search { pid, found: None };
+        unsafe {
+            let _ = EnumWindows(Some(visit), LPARAM(&mut search as *mut Search as isize));
+        }
+        search.found
+    }
+
     /// UIA_TreeItemControlTypeId; the hand-written UIA constants do not
     /// carry it, and only this test needs it.
     const UIA_TREE_ITEM_CONTROL_TYPE_ID: i32 = 50024;
@@ -224,6 +251,13 @@ mod file_dialog_navigation {
         centre: Option<(i32, i32)>,
     }
 
+    /// A UIA session scoped to a single dialog window, used to locate child
+    /// elements by name so the test can click their real screen positions
+    /// instead of guessing pixel coordinates.
+    ///
+    /// Runs in its own STA apartment for the duration of the lookups. (This is
+    /// the test harness driving the dialog — entirely separate from the capture
+    /// layer's worker threads, which run MTA.)
     struct DialogUia {
         uia: IUIAutomation,
         root: IUIAutomationElement,
@@ -402,7 +436,7 @@ mod file_dialog_navigation {
 
         let mut enigo = Enigo::new(&Settings::default()).unwrap();
         let pid = spawn_notepad_with_dialog(&mut enigo);
-        let dialog_hwnd = wait_for_dialog(5000).expect("File dialog did not appear within 5s");
+        let dialog_hwnd = wait_for_dialog(pid, 5000).expect("File dialog did not appear within 5s");
         thread::sleep(Duration::from_millis(500));
 
         // Same guard as the Notepad focus: the navigation clicks below must not
