@@ -6124,9 +6124,11 @@ fn typing_in_a_password_field_under_a_title_that_changes_below_the_window_is_one
 /// Where the platform cannot say whether the element is the one described
 /// before, the place is all there is: no value read at another place is taken
 /// for the keys described at the first one, and they are `key` actions
-/// (desktop capture DCP-9, One field or two). The scene moves the place by a
-/// name in it; a field's own place holds control types alone, so there it is
-/// the structure above the field that makes another place.
+/// (desktop capture DCP-9, One field or two). A key that enters text at the
+/// other place could have gone to either field, so it names neither and its
+/// character is masked (DCP-16). The scene moves the place by a name in it; a
+/// field's own place holds control types alone, so there it is the structure
+/// above the field that makes another place.
 #[test]
 fn with_no_identity_answer_another_place_under_the_window_is_another_field() {
     let (mut backend, scene, _) = MovingFocusBackend::new(field_under_title(""));
@@ -6141,8 +6143,7 @@ fn with_no_identity_answer_another_place_under_the_window_is_another_field() {
         typed_actions_of(&events),
         vec![
             "key h on Dialog > Edit:File name",
-            "key i on Dialog > Edit:File name",
-            "key ! on Dialog > Edit:File name",
+            "type \u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022} on ",
         ],
         "got {events:?}"
     );
@@ -6461,6 +6462,135 @@ fn a_field_described_alike_at_one_place_is_one_field_where_no_identity_tells() {
         (Some("Full name"), Some("fullname")),
     );
     assert_eq!(types.len(), 1, "got {types:?}");
+}
+
+/// How the worker comes to a key pressed in a form whose program moves the
+/// focus between two sibling fields by itself, with no focus change counted.
+#[derive(Clone, Copy, Debug)]
+enum UncountedMove {
+    /// UI Automation cannot say whether the focused element is the one typed
+    /// into before.
+    NoIdentityAnswer,
+    /// UI Automation answers, and a value change with no key behind it
+    /// described the field the focus moved to.
+    MarkedByAFill,
+}
+
+/// Typing in field `from`, then the program moves the focus to field `to`
+/// with no focus change counted, and the worker comes to keys `7` and `8`,
+/// both pressed before it came to either, after the move; `counted_after` has a focus change counted before the worker comes
+/// to it. The key may have gone to either field: the move can have come
+/// before or after it. Returns every `key` and `type` written, as the
+/// provider's name of its element (none for no element) and the key's name
+/// or the type's value.
+fn keys_after_an_uncounted_move(
+    from: &str,
+    to: &str,
+    how: UncountedMove,
+    counted_after: bool,
+) -> Vec<(Option<String>, String)> {
+    let sibling = |name: &str, value: &str| {
+        let mut element = scene_element("Edit", "Window:Form > Pane > Edit", Some(value));
+        element.name = None;
+        element.raw_name = Some(name.to_string());
+        element.id = Some(name.to_string());
+        element.place_in_window = Some("Pane\u{1f}Edit".to_string());
+        element
+    };
+    let mut field = file_name_field("");
+    field.element = sibling(from, "");
+    let (mut backend, scene, _) = MovingFocusBackend::new(field);
+    backend.no_marks = matches!(how, UncountedMove::NoIdentityAnswer);
+    let harness = WorkerTestHarness::new(backend);
+
+    harness.send_event(in_dialog(packet_key(1, now_ms(), u16::from(b'a'))));
+    thread::sleep(Duration::from_millis(150));
+    scene.lock().unwrap().element = sibling(from, "a");
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    scene.lock().unwrap().element = sibling(to, "");
+    if matches!(how, UncountedMove::MarkedByAFill) {
+        let mut no_key = in_dialog(value_change(3, now_ms(), DIALOG));
+        no_key.callback_params[2] = VALUE_CHANGE_WITH_NO_KEY;
+        harness.send_event(no_key);
+        thread::sleep(Duration::from_millis(150));
+    }
+    if counted_after {
+        scene.lock().unwrap().epoch = 2;
+    }
+    // Two keys pressed before the worker comes to either.
+    harness.send_event(in_dialog(packet_key(4, now_ms(), u16::from(b'7'))));
+    harness.send_event(in_dialog(packet_key(5, now_ms(), u16::from(b'8'))));
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+    events
+        .iter()
+        .filter_map(|e| match &e.payload {
+            ActionPayload::Key { key, element, .. } => {
+                Some((element.provider_name().map(str::to_string), key.clone()))
+            }
+            ActionPayload::Type { value, element } => {
+                Some((element.provider_name().map(str::to_string), value.clone()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// A key the worker comes to after a program moved the focus between two
+/// fields with no focus change counted, while UI Automation cannot say whether
+/// the field typed into before still has the focus, could have gone to either
+/// field, and so could every key pressed before the worker described the
+/// field after the move. None of them is in clear: they name neither field and
+/// their characters are masked, in either order of the fields.
+#[test]
+fn regression_noissue_a_text_key_after_an_unconfirmed_focus_move_is_in_clear_nowhere() {
+    for how in [
+        UncountedMove::NoIdentityAnswer,
+        UncountedMove::MarkedByAFill,
+    ] {
+        for (from, to) in [
+            ("Full name", "Social security number"),
+            ("Social security number", "Notes"),
+        ] {
+            let written = keys_after_an_uncounted_move(from, to, how, false);
+            assert!(
+                !written
+                    .iter()
+                    .any(|(_, text)| text.contains('7') || text.contains('8')),
+                "{how:?} from {from} to {to}: got {written:?}"
+            );
+            assert!(
+                written.iter().any(|(name, text)| {
+                    name.as_deref() != Some(from)
+                        && name.as_deref() != Some(to)
+                        && !text.is_empty()
+                        && text.chars().all(|c| c == '\u{2022}')
+                }),
+                "{how:?} from {from} to {to}: got {written:?}"
+            );
+        }
+    }
+}
+
+/// The open case a later focus change leaves: where a focus change is counted
+/// before the worker comes to the key, the present no longer speaks for it,
+/// and the key takes the field typed into before, wherever it went.
+#[test]
+fn regression_noissue_a_key_described_after_a_later_focus_change_takes_the_field_before() {
+    let written = keys_after_an_uncounted_move(
+        "Full name",
+        "Social security number",
+        UncountedMove::NoIdentityAnswer,
+        true,
+    );
+    assert!(
+        written
+            .iter()
+            .any(|(name, text)| name.as_deref() == Some("Full name") && text == "7"),
+        "got {written:?}"
+    );
 }
 
 /// The key's element was described before its place under the window could
