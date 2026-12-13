@@ -2744,6 +2744,7 @@
       if (!e.isTrusted) return;
       if (active) resolvePendingKeys();
       const held = heldKeys();
+      const modifiers = modifiersOf(e, keysKnown());
       // The browser sends the page no key events during a drag, so a key
       // released in that time is never seen to go up: from the start of the
       // drag nothing is known to be down.
@@ -2764,7 +2765,7 @@
       appendAction({
         type: 'drag_start',
         timestamp: Date.now(),
-        modifiers: modifiersOf(e, keysKnown()),
+        modifiers,
         held_keys: held,
         element: describeElement(dragSourceElement),
       });
