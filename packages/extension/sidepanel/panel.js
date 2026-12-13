@@ -2063,10 +2063,10 @@ function wireWorkflowActions() {
 }
 
 /**
- * Resolve a Conflict by keeping one side. The keep choice is translated into an
- * explicit append-only resolved state by the shared `buildResolvedState` (so both
- * platforms translate it identically) and applied via
- * `resolveConflict`.
+ * Resolve a Conflict by keeping one side. The keep choice is translated into
+ * the resolved state sync-protocol SP-16 describes by the shared
+ * `buildResolvedState` (so both platforms translate it identically) and applied
+ * via `resolveConflict`.
  *
  * @param {string} unitRef
  * @param {'local'|'incoming'} side
