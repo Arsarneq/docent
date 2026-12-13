@@ -105,6 +105,8 @@ Quickstart:
 
 For the full walkthrough, including [sync](docs/user/desktop-windows.md#sync), see the [desktop user guide](docs/user/desktop-windows.md).
 
+When something looks wrong on either platform, the [troubleshooting index](docs/user/troubleshooting.md) lists the symptoms and where each is explained.
+
 ---
 
 ## Session format
