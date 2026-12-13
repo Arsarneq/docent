@@ -59,6 +59,8 @@ Every wait for capture readiness goes through these helpers, after **every** nav
 
 `workers: 1` — the specs run strictly one at a time. Captured state funnels through `chrome.storage.local`, and the shared fixture keeps a module-level service-worker handle for `setTestContent`. Both assume no second test runs concurrently. Isolation between tests comes from each test's fresh persistent context, not from parallelism.
 
+CI divides the suite between parallel shards, each a runner of its own that runs its slice one test at a time (`npx playwright test --fully-parallel --shard k/n`). `--fully-parallel` makes the test, not the spec file, the unit a shard takes, because the files differ too much in size for whole files to divide evenly. So a test may run without the other tests of its file, and in a `beforeAll` file each shard that holds one of its tests runs the hook. The same command runs one shard locally.
+
 ### Isolation guard
 
 Every spec takes `test` from `helpers/guarded-test.js`, directly or through the shared fixture built on it, the runner's own `test` with the guard of `packages/shared/tests/support/playwright-isolation.js`. The guard is set up before a test's other fixtures and torn down after them. A fixture that lives as long as the worker is the exception: it starts inside the first test that needs it and stays, so a suite names such fixtures to the guard (`startedOncePerWorker`), which waits for them before it notes anything. This suite has none. A test fails with `TEST LEAK`, naming what it left, when it ends with any of these:
@@ -71,7 +73,7 @@ The guard does not see a process whose parent has already exited, a server relea
 
 ### Retries and timeouts
 
-`retries: 3` (four attempts) with `trace: 'on-first-retry'`, and a 30-second per-test timeout. Retries absorb real-input timing flakes; a genuine failure stays red on every attempt. At most one attempt is traced: the first retry, and only when there is one, so a test that passes first time produces no trace. A test that passes only on a retry is listed as flaky in the run's summary, and CI uploads `test-results/` (the artifact `playwright-report`) whether the job passes or fails, so the trace of that retry is kept. The first attempt is not traced; its error is printed in the job log, under the test's numbered entry in the failure listing ahead of the run's summary. The corpus and vectors runs write to `test-results/corpus/`, so they do not clear it. A test must be self-contained and repeatable. Every attempt starts from a fresh context, so nothing may depend on state a previous attempt or test left behind.
+`retries: 3` (four attempts) with `trace: 'on-first-retry'`, and a 30-second per-test timeout. Retries absorb real-input timing flakes; a genuine failure stays red on every attempt. At most one attempt is traced: the first retry, and only when there is one, so a test that passes first time produces no trace. A test that passes only on a retry is listed as flaky in the run's summary, and CI uploads each shard's `test-results/` (the artifacts `playwright-report-<shard>`) whether the job passes or fails, so the trace of that retry is kept. The first attempt is not traced; its error is printed in the job log, under the test's numbered entry in the failure listing ahead of the run's summary. The corpus and vectors runs write to `test-results/corpus/`, so they do not clear it. A test must be self-contained and repeatable. Every attempt starts from a fresh context, so nothing may depend on state a previous attempt or test left behind.
 
 ### Settle waits
 
@@ -88,7 +90,7 @@ The suite is also the e2e coverage source:
 - The `testPage` fixture profiles the page's extension scripts via CDP.
 - `sidepanel-flows.spec.js`, `sync-keeps-view.spec.js` and `stamp-acceptance.spec.js` add `page.coverage` for the panel page their fixture opens.
 - `sidepanel-coverage.spec.js` adds `page.coverage` for the panel and a raw-CDP connection for the service worker (`helpers/cdp-sw-coverage.js`). That connection uses the ephemeral debug port the launched browser reports (`helpers/devtools-port.js`), never a fixed one.
-- `global-teardown.js` merges the run's raw dumps into `coverage/lcov.info`.
+- `global-teardown.js` merges the run's raw dumps into `coverage/lcov.info`. A CI shard's file covers the lines its own tests reached.
 
 Each dump's name carries the run id `global-setup.js` mints. The naming contract is `packages/shared/tests/support/coverage-run.js`, shared with the desktop integration suite. The teardown merges and sweeps only that id's dumps, and ages out hour-old leftovers from runs that died before their own sweep. So simultaneous runs on one machine collide on neither ports nor `coverage/raw/`. How coverage reaches Codecov is in [coverage reporting](strategy/coverage.md).
 
