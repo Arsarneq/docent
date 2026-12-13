@@ -106,6 +106,7 @@ machinery under `scripts/`.
 | `check-verification-inventory.test.js` | The verification-inventory admission test: the documented inventories, the strict-flip watch, and the suite each named CI job is held to run. |
 | `check-version-sync.test.js` | The version-table check, and the platform roster that `update-version-table.js` and `bump-schema.js`, which have no suite of their own, read from `build-schemas.js`. |
 | `check-workflow-bounds.test.js` | The workflow-bounds and cache-claims admission test: each job's `timeout-minutes` bound, and the CI guide's cache-key and pinned-tool tables held to the workflows. |
+| `test-workflow-concurrency.test.js` | The suite workflow's concurrency setting: a new push to a PR cancels the run on its older head, and a run on `main` or a publish call is never cancelled. |
 | `classify-decision-table.property.test.js` | The graded classification decision table is total and correct against an independently re-derived oracle. |
 | `classify-deterministic.property.test.js` | Classification is deterministic, settings-independent, and free of user-input or I/O interaction. |
 | `classify-schema-change.test.js` | The mechanical schema-change classifier behind auto-versioning, one case per rule and its escalate-when-ambiguous bias, the identity keys `title`, `$schema` and `$id`, and the pointer and wording helpers the schema-change guard reads. |

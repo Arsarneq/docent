@@ -475,7 +475,8 @@ The desktop leg reuses this machinery (the same meta-schema, the locks STC-11 st
   these two (`labeled_by` is not a UIA property-condition; `tree_path` counting
   is O(nodes × depth)). The offline harness has no runtime budget, so it measures
   both by evaluating their stated query over the committed snapshot and records
-  the resulting `match_count` / `match_index` — derived FROM the snapshot, so lock
+  the resulting `match_count` / `match_index` (a query that selects nothing is
+  encoded as [session-format](../technical/session-format.md) states) — derived FROM the snapshot, so lock
   (5) re-derives every eligible one and the assembler's rebuild of the committed
   vector re-derives each whole. This is the only place a vector's `locators` may
   exceed the captured element, and only on those two strategies.
