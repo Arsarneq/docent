@@ -47,4 +47,11 @@ describe('classifyStoragePressure', () => {
     assert.equal(classifyStoragePressure(0, false, true), 'exceeded');
     assert.equal(classifyStoragePressure(QUOTA_BYTES, true, true), 'exceeded');
   });
+
+  it('regression_1044_exceeded stays exceeded until usage drops below the resume threshold', () => {
+    assert.equal(classifyStoragePressure(RESUME_BYTES, false, false, true), 'exceeded');
+    assert.equal(classifyStoragePressure(WARN_BYTES, false, false, true), 'exceeded');
+    assert.equal(classifyStoragePressure(WARN_BYTES - 1, true, false, true), 'exceeded');
+    assert.equal(classifyStoragePressure(RESUME_BYTES - 1, false, false, true), 'ok');
+  });
 });

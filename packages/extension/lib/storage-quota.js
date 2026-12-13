@@ -39,10 +39,18 @@ export const STORAGE_QUOTA_KEY = 'docentStorageQuota';
  * @param {number} bytesInUse — current chrome.storage.local usage
  * @param {boolean} wasWarn — whether the band was already 'warn' (for hysteresis)
  * @param {boolean} [exceeded] — a QuotaExceededError was just thrown on write
+ * @param {boolean} [wasExceeded] — whether the band was already 'exceeded': it stays so
+ *   until usage drops below RESUME_BYTES, so a full quota is not reported as a mere warning
+ *   (which offers keep-recording) while nothing has been freed
  * @returns {'ok' | 'warn' | 'exceeded'}
  */
-export function classifyStoragePressure(bytesInUse, wasWarn, exceeded = false) {
-  if (exceeded) return 'exceeded';
+export function classifyStoragePressure(
+  bytesInUse,
+  wasWarn,
+  exceeded = false,
+  wasExceeded = false,
+) {
+  if (exceeded || (wasExceeded && bytesInUse >= RESUME_BYTES)) return 'exceeded';
   const warn = wasWarn ? bytesInUse >= RESUME_BYTES : bytesInUse >= WARN_BYTES;
   return warn ? 'warn' : 'ok';
 }

@@ -563,18 +563,9 @@ test.describe('Contenteditable', () => {
   });
 });
 
-// The editing that ECP-12 lists as written with a caveat, or not written. Each
-// is an open defect, pinned as one: the assertion of what a person entered is
-// held failing in the way the entry states, so a fix turns the case red until
-// the assertion is made plain and the entry leaves the list.
-test.describe('Contenteditable and shadow-root entries ECP-12 lists', () => {
-  /** The values of the written actions of `type`. */
-  const valuesOf = (actions, type) => actions.filter((a) => a.type === type).map((a) => a.value);
-  /** Whether the click on the blur button was written: the recorder heard the page. */
-  const blurClickWritten = (actions) =>
-    actions.some((a) => a.type === 'click' && a.element?.selector?.includes('blur-target'));
-
-  test('editing a contenteditable host holding more than 500 characters writes its first 500, with no mark of the cut', async ({
+test.describe('Contenteditable entries over the cap', () => {
+  // Regression: #238 — a cut entry says it was cut, and how long it was.
+  test('editing a contenteditable host holding more than 500 characters writes its first 500, marked as cut with its length', async ({
     testPage,
     serviceWorker,
   }) => {
@@ -597,13 +588,54 @@ test.describe('Contenteditable and shadow-root entries ECP-12 lists', () => {
 
     expect(await testPage.textContent('#editable')).toBe(before + 'b');
     const actions = await getPendingActions(serviceWorker);
-    expect(blurClickWritten(actions)).toBe(true);
-    const values = valuesOf(actions, 'type');
+    const values = actions.filter((a) => a.type === 'type').map((a) => a.value);
     expect(values.length).toBe(1);
-    await knownDefect('docent#238', `Received: "${'a'.repeat(300) + 'c'.repeat(200)}"`, () =>
-      expect(values[0]).toBe(before + 'b'),
-    );
+    expect(values[0]).toBe('a'.repeat(300) + 'c'.repeat(200));
+    const [entry] = actions.filter((a) => a.type === 'type');
+    expect(entry.truncated).toBe(true);
+    expect(entry.original_length).toBe(before.length + 1);
   });
+
+  // Regression: #238 — an entry that fits the cap carries no mark.
+  test('editing a contenteditable host holding 500 characters writes them whole, with no mark of a cut', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    const before = 'a'.repeat(300) + 'c'.repeat(199);
+    await setTestContent(
+      testPage,
+      /* html */ `<!DOCTYPE html>
+      <html><body>
+        <div id="editable" contenteditable="true" style="word-break:break-all;">${before}</div>
+        <button id="blur-target">Blur</button>
+      </body></html>`,
+    );
+    await testPage.waitForTimeout(200);
+    await testPage.click('#editable');
+    await testPage.keyboard.press('Control+End');
+    await clearPendingActions(serviceWorker);
+    await testPage.keyboard.type('b');
+    await testPage.click('#blur-target');
+    await waitForActionsToSettle(serviceWorker, testPage);
+
+    const actions = await getPendingActions(serviceWorker);
+    const [entry] = actions.filter((a) => a.type === 'type');
+    expect(entry.value).toBe(before + 'b');
+    expect('truncated' in entry).toBe(false);
+    expect('original_length' in entry).toBe(false);
+  });
+});
+
+// The editing that ECP-12 lists as written with a caveat, or not written. Each
+// open defect is pinned as one: the assertion of what a person entered is
+// held failing in the way the entry states, so a fix turns the case red until
+// the assertion is made plain and the entry leaves the list.
+test.describe('Contenteditable and shadow-root entries ECP-12 lists', () => {
+  /** The values of the written actions of `type`. */
+  const valuesOf = (actions, type) => actions.filter((a) => a.type === type).map((a) => a.value);
+  /** Whether the click on the blur button was written: the recorder heard the page. */
+  const blurClickWritten = (actions) =>
+    actions.some((a) => a.type === 'click' && a.element?.selector?.includes('blur-target'));
 
   for (const attribute of ['plaintext-only', 'TRUE']) {
     test(`editing a contenteditable="${attribute}" host writes no type`, async ({
