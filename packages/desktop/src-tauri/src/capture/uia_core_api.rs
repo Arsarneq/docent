@@ -119,10 +119,20 @@ pub const UIA_IsPasswordPropertyId: PROPERTYID = PROPERTYID(30019);
 pub const UIA_NativeWindowHandlePropertyId: PROPERTYID = PROPERTYID(30020);
 /// `UIAutomationClient.h` line 908.
 pub const UIA_FrameworkIdPropertyId: PROPERTYID = PROPERTYID(30024);
+/// `UIAutomationClient.h` line 928.
+pub const UIA_IsScrollPatternAvailablePropertyId: PROPERTYID = PROPERTYID(30034);
 /// `UIAutomationClient.h` line 950.
 pub const UIA_ValueValuePropertyId: PROPERTYID = PROPERTYID(30045);
 /// `UIAutomationClient.h` line 952.
 pub const UIA_ValueIsReadOnlyPropertyId: PROPERTYID = PROPERTYID(30046);
+/// `UIAutomationClient.h` line 966.
+pub const UIA_ScrollHorizontalScrollPercentPropertyId: PROPERTYID = PROPERTYID(30053);
+/// `UIAutomationClient.h` line 970.
+pub const UIA_ScrollVerticalScrollPercentPropertyId: PROPERTYID = PROPERTYID(30055);
+/// `UIAutomationClient.h` line 974.
+pub const UIA_ScrollHorizontallyScrollablePropertyId: PROPERTYID = PROPERTYID(30057);
+/// `UIAutomationClient.h` line 976.
+pub const UIA_ScrollVerticallyScrollablePropertyId: PROPERTYID = PROPERTYID(30058);
 /// `UIAutomationClient.h` line 1164.
 pub const UIA_PositionInSetPropertyId: PROPERTYID = PROPERTYID(30152);
 /// `UIAutomationClient.h` line 1166.

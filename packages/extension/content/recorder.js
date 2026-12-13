@@ -1143,23 +1143,67 @@
   }
 
   /**
+   * Nothing known of the keys held beyond what an event reports: the browser's
+   * report is written as it is.
+   */
+  const KEYS_NOT_KNOWN = { windows: false, down: new Set(), leftCtrlLetGoWithinAltGr: false };
+
+  /**
    * The modifiers held at a trusted key, mouse or drag event (#239), each as the
-   * event reports it; `alt_graph` is the browser's AltGraph state (#825).
-   * Whether a key is a shortcut is read from Ctrl, Alt and Meta alone
-   * (`isShortcut`).
+   * event reports it; `alt_graph` is the browser's AltGraph state (#825). Save
+   * on Windows with AltGr held (#862): Windows holds a left Ctrl for AltGr
+   * itself, and the browser reports a Ctrl and an Alt held with it as the
+   * system holds them (at a key press neither, at a pointer action that left
+   * Ctrl). There a right Ctrl and a left Alt are written held where this
+   * document saw them go down (`keys.down`, by `code`), and a left Ctrl is not:
+   * the person's and Windows' own give the page the same key-down. Once a left
+   * Ctrl went up within AltGr, Windows gives programs the right Alt as an Alt,
+   * and so it is written. Whether a key is a shortcut is read from what the
+   * event reports (`isShortcut`).
    *
    * @param {{ctrlKey: boolean, shiftKey: boolean, altKey: boolean, metaKey: boolean,
    *   getModifierState(key: string): boolean}} e — the event
+   * @param {{windows: boolean, down: {has(code: string): boolean},
+   *   leftCtrlLetGoWithinAltGr: boolean}} [keys] — what this document knows of
+   *   the keys held: whether it runs on Windows, the keys it saw go down and not
+   *   up, and `leftCtrlLetGoWithinAltGr`
    * @returns {{ctrl: boolean, shift: boolean, alt: boolean, meta: boolean, alt_graph: boolean}}
    */
-  function modifiersOf(e) {
-    return {
+  function modifiersOf(e, keys = KEYS_NOT_KNOWN) {
+    const reported = {
       ctrl: e.ctrlKey,
       shift: e.shiftKey,
       alt: e.altKey,
       meta: e.metaKey,
       alt_graph: e.getModifierState('AltGraph'),
     };
+    if (!keys.windows || !reported.alt_graph) return reported;
+    const asAlt = keys.leftCtrlLetGoWithinAltGr;
+    return {
+      ...reported,
+      ctrl: keys.down.has('ControlRight'),
+      alt: asAlt || keys.down.has('AltLeft'),
+      alt_graph: !asAlt,
+    };
+  }
+
+  /**
+   * Whether a left Ctrl went up within AltGr, after key event `e`, where `was`
+   * is the answer before it and `down` the keys this document saw go down, by
+   * `code`. A left Ctrl's key-up with the right Alt seen down notes it; the
+   * right Alt let go or pressed anew ends it (#862).
+   *
+   * @param {boolean} was
+   * @param {{type: string, code: string, repeat: boolean}} e — a keydown or keyup
+   * @param {{has(code: string): boolean}} down
+   * @returns {boolean}
+   */
+  function leftCtrlLetGoWithinAltGr(was, e, down) {
+    if (e.code === 'AltRight' && (e.type === 'keyup' || !e.repeat)) return false;
+    if (e.type === 'keyup' && e.code === 'ControlLeft') {
+      return was || down.has('AltRight');
+    }
+    return was;
   }
 
   /**
@@ -1248,6 +1292,9 @@
   // it is the Option key, which enters characters of the layout. Everywhere
   // else Alt with a character key reaches for a menu and enters none.
   const ALT_ENTERS_CHARACTERS = /mac/i.test(window.navigator.platform || '');
+  // Whether the browser runs on Windows, which holds a left Ctrl for AltGr
+  // itself (modifiersOf, #862).
+  const ON_WINDOWS = /^win/i.test(window.navigator.platform || '');
 
   /**
    * Whether the element holds an entry a `type` records: a `textarea`, or an
@@ -1709,6 +1756,15 @@
   // press, or the first of its repeats this document saw when it did not see
   // the press; later repeats change nothing.
   const keysDown = new Map();
+  // Whether a left Ctrl went up within the AltGr still held: Windows then
+  // gives programs the right Alt as an Alt (leftCtrlLetGoWithinAltGr, #862).
+  let leftCtrlLetGo = false;
+  /** What this document knows of the keys held, for `modifiersOf` (#862). */
+  const keysKnown = () => ({
+    windows: ON_WINDOWS,
+    down: keysDown,
+    leftCtrlLetGoWithinAltGr: leftCtrlLetGo,
+  });
   // The physical keys that went down while the Meta key was held, by `code`.
   const downUnderMeta = new Set();
   // A pointer press in this document is being handled: the focus the window
@@ -2096,7 +2152,7 @@
       timestamp: Date.now(),
       x: e.clientX,
       y: e.clientY,
-      modifiers: modifiersOf(e),
+      modifiers: modifiersOf(e, keysKnown()),
       held_keys: heldKeys(),
       element: describeElement(el),
     });
@@ -2179,7 +2235,7 @@
         timestamp: Date.now(),
         x: e.clientX,
         y: e.clientY,
-        modifiers: modifiersOf(e),
+        modifiers: modifiersOf(e, keysKnown()),
         held_keys: heldKeys(),
         element: describeElement(el),
       });
@@ -2267,6 +2323,7 @@
     'keydown',
     (e) => {
       if (!e.isTrusted) return;
+      leftCtrlLetGo = leftCtrlLetGoWithinAltGr(leftCtrlLetGo, e, keysDown);
       noteScrollInput(e);
       // A paste key marks its field also while the recording is off (ECP-15).
       if (!active) {
@@ -2295,14 +2352,17 @@
       if (fieldInFocus && takesEntry(fieldInFocus) && !fieldValueAtFocus.has(fieldInFocus)) {
         fieldValueAtFocus.set(fieldInFocus, fieldInFocus.value);
       }
-      const modifiers = modifiersOf(e);
+      // What the event reports decides what the press is; what is written is
+      // what the person held (#862).
+      const reported = modifiersOf(e);
+      const modifiers = modifiersOf(e, keysKnown());
       // A key the input method takes is reported with key code 229, also where
       // the browser names it as the key it would be without the input method.
       const kind = keyPressKind(e.key, e.isComposing || e.keyCode === 229);
       // A key the input method took counts for its field until the next press.
       fieldOfTakenKey =
         kind === 'composed' && fieldInFocus && takesEntry(fieldInFocus) ? fieldInFocus : null;
-      const shortcut = isShortcut(modifiers, ALT_ENTERS_CHARACTERS);
+      const shortcut = isShortcut(reported, ALT_ENTERS_CHARACTERS);
       const focused = focusPath();
       const field = focused.at(-1) ?? null;
       const byParts = takesTextByParts(field);
@@ -2328,8 +2388,7 @@
       // host above it is sensitive. A key of the numeric keypad pressed
       // with Alt alone counts as a character key here: a run of them enters
       // the character with that code, with Num Lock on or off.
-      const altCode =
-        modifiers.alt && !modifiers.ctrl && !modifiers.meta && /^Numpad\d$/.test(e.code);
+      const altCode = reported.alt && !reported.ctrl && !reported.meta && /^Numpad\d$/.test(e.code);
       const sensitiveHost = focused.slice(0, -1).findLast(isSensitiveElement) ?? null;
       const sensitiveField = isSensitiveElement(field) && !takesNoTypedText(field) ? field : null;
       const secret = character || altCode ? (sensitiveField ?? sensitiveHost) : null;
@@ -2408,7 +2467,7 @@
         textAtPress: mayBeText ? textHeld(field) : null,
         // A key other than a plain character can change the field it is
         // pressed in (an editing key, a shortcut that pastes or cuts).
-        edits: EDITING_KEYS.includes(key) || shortcut || modifiers.alt,
+        edits: EDITING_KEYS.includes(key) || shortcut || reported.alt,
         action: {
           type: 'key',
           timestamp: Date.now(),
@@ -2487,6 +2546,7 @@
       // this document did not see go down: another document of the tab can
       // have named it. The release of a key typed as text here is not told.
       pasteKeysDown.delete(e.code);
+      leftCtrlLetGo = leftCtrlLetGoWithinAltGr(leftCtrlLetGo, e, keysDown);
       const fromElsewhere = repeatedFromElsewhere.delete(e.code);
       if (keysDown.get(e.code) !== null || fromElsewhere) reportHeldKey('up', e.code);
       keysDown.delete(e.code);
@@ -2523,6 +2583,7 @@
       pressedKeysDown.clear();
       pasteKeysDown.clear();
       keysDown.clear();
+      leftCtrlLetGo = false;
       downUnderMeta.clear();
       repeatedFromElsewhere.clear();
       // A press held for a scroll is released elsewhere.
@@ -2701,10 +2762,12 @@
       if (!e.isTrusted) return;
       if (active) resolvePendingKeys();
       const held = heldKeys();
+      const modifiers = modifiersOf(e, keysKnown());
       // The browser sends the page no key events during a drag, so a key
       // released in that time is never seen to go up: from the start of the
       // drag nothing is known to be down.
       keysDown.clear();
+      leftCtrlLetGo = false;
       repeatedFromElsewhere.clear();
       if (!active) return;
       dragSource = e.composedPath()[0];
@@ -2720,7 +2783,7 @@
       appendAction({
         type: 'drag_start',
         timestamp: Date.now(),
-        modifiers: modifiersOf(e),
+        modifiers,
         held_keys: held,
         element: describeElement(dragSourceElement),
       });
@@ -2746,6 +2809,7 @@
       // No key is known to be down at the end of a drag, wherever it started:
       // the page was sent no key events while it lasted.
       keysDown.clear();
+      leftCtrlLetGo = false;
       repeatedFromElsewhere.clear();
       reportHeldKey('clear');
       // The browser enters the dropped text after this event: what the field
@@ -2755,7 +2819,7 @@
       appendAction({
         type: 'drop',
         timestamp: Date.now(),
-        modifiers: modifiersOf(e),
+        modifiers: modifiersOf(e, keysKnown()),
         held_keys: heldKeys(),
         element: describeElement(e.target),
         source_element: dragSourceElement ? describeElement(dragSourceElement) : null,

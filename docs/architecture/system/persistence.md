@@ -31,7 +31,7 @@ The extension's service worker is suspended when idle, so every fact the user's 
 | ----------------------------------- | ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | below 8 MiB                         | `ok`       | Normal capture.                                                                                                                                                                                                               |
 | at/above 8 MiB (80% of quota)       | `warn`     | Capture auto-pauses and the panel warns, with an explicit keep-recording override; the band stays `warn` until usage drops below 7.5 MiB (75% — hysteresis, so the state cannot flap at the boundary), where capture resumes. |
-| a write throws `QuotaExceededError` | `exceeded` | Capture always pauses — nothing writes past a physically full quota.                                                                                                                                                          |
+| a write throws `QuotaExceededError` | `exceeded` | Capture always pauses — nothing writes past a physically full quota — and the band stays `exceeded` until usage drops below 7.5 MiB, with no keep-recording choice.                                                           |
 
 The pressure machinery only gates new captures; ECP-11 owns that guarantee. Stored projects and the already-captured buffer are left untouched. Space is freed by the user's own actions (clearing pending actions, deleting recordings or projects).
 

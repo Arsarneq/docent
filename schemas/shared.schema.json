@@ -440,15 +440,15 @@
               "type": "null"
             }
           ],
-          "description": "The scrolled element. Null for a page-level scroll; the session-format document states each platform's source."
+          "description": "The scrolled element. Null for a page-level scroll in in-page capture; for native capture, the nearest container that scrolls at the gesture's last wheel event, null where its position was not read; the session-format document states each platform's source."
         },
         "scroll_top": {
           "type": "number",
-          "description": "Vertical scroll offset of the scrolled container (the page when element is null) when the gesture settled: the container's offset in the document's layout pixels for in-page capture; 0 for native capture today, which observes wheel input rather than container offsets; the session-format document states each platform's source."
+          "description": "Vertical position of the scrolled container (the page when element is null) when the gesture settled: the container's offset in the document's layout pixels for in-page capture; for native capture, the container's vertical position in percent of its scroll range (0 to 100), -1 where it does not scroll vertically, and 0 where the position was not read (element null); the session-format document states each platform's source."
         },
         "scroll_left": {
           "type": "number",
-          "description": "Horizontal scroll offset of the scrolled container (the page when element is null) when the gesture settled: the container's offset in the document's layout pixels for in-page capture; 0 for native capture today, which observes wheel input rather than container offsets; the session-format document states each platform's source."
+          "description": "Horizontal position of the scrolled container (the page when element is null) when the gesture settled: the container's offset in the document's layout pixels for in-page capture; for native capture, the container's horizontal position in percent of its scroll range (0 to 100), -1 where it does not scroll horizontally, and 0 where the position was not read (element null); the session-format document states each platform's source."
         },
         "delta_y": {
           "type": "number",

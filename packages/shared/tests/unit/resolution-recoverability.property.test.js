@@ -1,12 +1,12 @@
 /**
  * resolution-recoverability.property.test.js — Property test for recoverability
- * of BOTH versions through a successful Conflict_Resolution (`resolveConflict`).
+ * of BOTH sides' step records through a successful Conflict_Resolution (`resolveConflict`).
  *
  * A Conflict defers a Unit that diverged on both sides since the last-agreed
  * Sync_Baseline. It is resolved only by an explicit user choice, and
  * `resolveConflict`'s keep/merge path is the single place a diverged Unit's local
  * data is changed. The whole point of the append-only model is that adopting a
- * resolution NEVER discards a version: the user encodes their per-`logical_id`
+ * resolution NEVER discards a step record: the user encodes their per-`logical_id`
  * choice by which record is the active (latest-`uuid`) version, NOT by dropping
  * records. The chosen resolved state must therefore be an append-only SUPERSET of
  * both conflicting histories, so every committed step record from the local
@@ -18,10 +18,10 @@
  *
  *   - RECOVERABLE LOCAL — every step record (by `uuid`) present in the local
  *     version is still present in the adopted Unit's committed history after
- *     resolution, so the local version remains recoverable.
+ *     resolution, so the local version's steps remain in the history.
  *   - RECOVERABLE INCOMING — every step record (by `uuid`) present in the incoming
  *     version is still present in the adopted Unit's committed history, so the
- *     incoming version remains recoverable.
+ *     incoming version's steps remain in the history.
  *   - The adopted history is thus a superset of the union of both versions'
  *     records — neither version loses a record as a result of resolution.
  *   - SNAPSHOT RETAINED — the retained project-level Sync_Snapshot (landed on
@@ -38,7 +38,7 @@
  *
  */
 
-// Resolution keeps both versions recoverable
+// Resolution keeps both sides' step records in the history
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -50,7 +50,7 @@ import { createEmptySyncState, upsertConflict, getItem } from '../../sync-store.
 const FIXED_CREATED_AT = '2024-01-01T00:00:00.000Z';
 
 // A fixed clock so the baseline `agreedAt` stamp is deterministic; the property
-// asserts nothing about its value, only that both versions stay recoverable.
+// asserts nothing about its value, only that both sides' step records stay in the history.
 const FIXED_NOW = () => 0;
 
 // ─── Generators ──────────────────────────────────────────────────────────────

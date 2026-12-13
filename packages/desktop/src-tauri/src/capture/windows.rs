@@ -37,10 +37,12 @@ use super::uia_core_api::{
     UIA_AutomationIdPropertyId, UIA_ClassNamePropertyId, UIA_ControlTypePropertyId,
     UIA_CulturePropertyId, UIA_EditControlTypeId, UIA_FrameworkIdPropertyId,
     UIA_IsControlElementPropertyId, UIA_IsKeyboardFocusablePropertyId, UIA_IsPasswordPropertyId,
-    UIA_LabeledByPropertyId, UIA_LevelPropertyId, UIA_LocalizedControlTypePropertyId,
-    UIA_NamePropertyId, UIA_NativeWindowHandlePropertyId, UIA_PositionInSetPropertyId,
-    UIA_SelectionPatternId, UIA_SizeOfSetPropertyId, UIA_ToolBarControlTypeId,
-    UIA_ValueIsReadOnlyPropertyId, UIA_ValueValuePropertyId,
+    UIA_IsScrollPatternAvailablePropertyId, UIA_LabeledByPropertyId, UIA_LevelPropertyId,
+    UIA_LocalizedControlTypePropertyId, UIA_NamePropertyId, UIA_NativeWindowHandlePropertyId,
+    UIA_PositionInSetPropertyId, UIA_ScrollHorizontalScrollPercentPropertyId,
+    UIA_ScrollHorizontallyScrollablePropertyId, UIA_ScrollVerticalScrollPercentPropertyId,
+    UIA_ScrollVerticallyScrollablePropertyId, UIA_SelectionPatternId, UIA_SizeOfSetPropertyId,
+    UIA_ToolBarControlTypeId, UIA_ValueIsReadOnlyPropertyId, UIA_ValueValuePropertyId,
 };
 use super::value_listener::{
     carried_of, CarriedValue, PasswordAnswer, Registrar, Slot, ValueListener,
@@ -98,8 +100,8 @@ use super::waiting_accents::NoList;
 use super::worker_pool::{
     fallback_drain_and_seal, worker_loop_with_timings, AccessibilityBackend, ClickPress,
     ControlLook, ControlNature, DoubleClickBounds, DoubleClickTracker, PendingDirectory, RawEvent,
-    RawEventType, SelectionControl, WindowAtInput, WorkerPool, CLICK_COMPLETES_DOUBLE_CLICK,
-    CLICK_IS_MIDDLE_BUTTON, FLUSH_BARRIER_TIMEOUT,
+    RawEventType, ScrollPosition, SelectionControl, WindowAtInput, WorkerPool,
+    CLICK_COMPLETES_DOUBLE_CLICK, CLICK_IS_MIDDLE_BUTTON, FLUSH_BARRIER_TIMEOUT,
 };
 use super::{
     ActionEvent, BarrierCompletion, BarrierReport, CaptureError, CaptureLayer, ElementDescription,
@@ -5387,6 +5389,53 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
         unsafe { uia_element_to_description(uia, &focused) }
     }
 
+    fn scroll_position_at_point(&self, x: i32, y: i32) -> Option<ScrollPosition> {
+        let uia = self.uia.as_ref()?;
+        unsafe {
+            let walker = uia.ControlViewWalker().ok()?;
+            let mut current = uia.ElementFromPoint(POINT { x, y }).ok()?;
+            for _ in 0..SELECTION_WALK_LIMIT {
+                let scrolls = property_value(&current, UIA_IsScrollPatternAvailablePropertyId)
+                    .and_then(|v| v.as_bool())
+                    == Some(true);
+                if scrolls {
+                    // An axis the container says it cannot scroll on is
+                    // UIA_ScrollPatternNoScroll (-1), whatever percent it
+                    // gives: a Win32 edit with no horizontal scroll bar
+                    // answers 0 for that axis's percent. A container that
+                    // scrolls on neither axis (a list with no overflow) is
+                    // passed over.
+                    let axis = |scrollable, percent| {
+                        if property_value(&current, scrollable).and_then(|v| v.as_bool())
+                            == Some(false)
+                        {
+                            Some(NO_SCROLL)
+                        } else {
+                            property_value(&current, percent).and_then(|v| v.as_f64())
+                        }
+                    };
+                    let vertical = axis(
+                        UIA_ScrollVerticallyScrollablePropertyId,
+                        UIA_ScrollVerticalScrollPercentPropertyId,
+                    )?;
+                    let horizontal = axis(
+                        UIA_ScrollHorizontallyScrollablePropertyId,
+                        UIA_ScrollHorizontalScrollPercentPropertyId,
+                    )?;
+                    if vertical != NO_SCROLL || horizontal != NO_SCROLL {
+                        return Some(ScrollPosition {
+                            vertical_percent: vertical,
+                            horizontal_percent: horizontal,
+                            element: uia_element_to_description(uia, &current)?,
+                        });
+                    }
+                }
+                current = walker.GetParentElement(&current).ok()?;
+            }
+            None
+        }
+    }
+
     fn focused_element_marked(&self) -> Option<ElementDescription> {
         // Nothing is marked unless this call describes an element.
         let before = self.marked.borrow_mut().take();
@@ -5741,9 +5790,13 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
 /// `UIA_ListControlTypeId` (`UIAutomationClient.h`).
 const UIA_LIST_CONTROL_TYPE: i32 = 50008;
 
-/// How far up the tree a walk from an element to its control or its window
-/// goes at most: a bound against a provider whose parents never end, deeper
-/// than any control's items nest.
+/// `UIA_ScrollPatternNoScroll` (`UIAutomationClient.h`): the scroll percent
+/// of an axis a container does not scroll on.
+const NO_SCROLL: f64 = -1.0;
+
+/// How far up the tree a walk from an element to its control, its window or
+/// its scroll container goes at most: a bound against a provider whose
+/// parents never end, deeper than any control's items nest.
 const SELECTION_WALK_LIMIT: usize = 64;
 
 /// The control a selection in `element` is made in: the nearest list, combo

@@ -89,14 +89,28 @@
                 "tag": "Edit",
                 "id": null,
                 "name": null,
-                "role": null,
+                "role": "edit",
                 "type": null,
                 "text": null,
-                "selector": "Window:Docent Corpus Session > Edit",
-                "language": null
+                "selector": "Pane:Desktop 1 > Text:Docent Corpus Session > Edit",
+                "framework_id": "Win32",
+                "language": null,
+                "locators": [
+                  {
+                    "strategy": "class_name",
+                    "value": "Edit",
+                    "match_count": 1,
+                    "match_index": 0
+                  },
+                  {
+                    "strategy": "tree_path",
+                    "value": "Text:Docent Corpus Session > Edit"
+                  }
+                ],
+                "described_after_ms": 5
               },
-              "scroll_top": 120,
-              "scroll_left": 0,
+              "scroll_top": 5,
+              "scroll_left": -1,
               "delta_y": 120,
               "delta_x": 0,
               "context_id": 2752694,

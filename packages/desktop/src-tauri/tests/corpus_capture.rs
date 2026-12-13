@@ -488,14 +488,10 @@ impl SessionWindow {
                 );
                 assert!(!edit.0.is_null(), "Failed to create edit child");
                 if child == Child::ScrollEdit {
-                    let lines: String = (1..=80)
-                        .map(|i| {
-                            format!(
-                                "corpus line {i}
-"
-                            )
-                        })
-                        .collect();
+                    // CR LF: a multiline EDIT breaks a line only there; a
+                    // bare LF leaves the text one wrapped paragraph that fits
+                    // the box, so nothing would scroll.
+                    let lines: String = (1..=80).map(|i| format!("corpus line {i}\r\n")).collect();
                     let wide: Vec<u16> = lines.encode_utf16().chain(std::iter::once(0)).collect();
                     let _ = SetWindowTextW(edit, PCWSTR(wide.as_ptr()));
                 }
@@ -758,10 +754,9 @@ fn d_selection_gate() {
 /// Wheel scroll over content that REALLY scrolls (a multiline EDIT child,
 /// created on the window thread — a cross-thread child deadlocks parent
 /// teardown): 5 notches, far past the significance floor
-/// (SCROLL_MIN_DISTANCE_PX in src/capture/timing.rs). docent#228: current
-/// capture derives scroll actions from wheel notches and fabricates
-/// scroll_top/scroll_left as 0.0 with element: null; the truth carries the
-/// real movement (the scroll-amounts relaxation keeps 0-vs-nonzero visible).
+/// (SCROLL_MIN_DISTANCE_PX in src/capture/timing.rs). The settled scroll
+/// names the EDIT as its container and its position in percent of its range
+/// (docent#228); the scroll-amounts relaxation keeps 0-vs-nonzero visible.
 #[test]
 #[serial]
 fn d_scroll_above_floor() {
