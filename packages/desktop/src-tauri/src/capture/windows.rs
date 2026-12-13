@@ -63,17 +63,17 @@ use super::win32_bindings::{
     UnhookWinEvent, UnhookWindowsHookEx, WindowFromPoint, ACCESS_MASK, CHILDID_SELF, CLSCTX_ALL,
     COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
     EVENT_OBJECT_CREATE, EVENT_OBJECT_DESTROY, EVENT_OBJECT_FOCUS, EVENT_OBJECT_SELECTION,
-    EVENT_OBJECT_VALUECHANGE, EVENT_SYSTEM_FOREGROUND, GA_ROOT, GA_ROOTOWNER, GUITHREADINFO,
-    GUI_INMENUMODE, GUI_POPUPMENUMODE, GUI_SYSTEMMENUMODE, GWL_STYLE, GW_OWNER, HANDLE, HHOOK,
-    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, HKL, HWINEVENTHOOK, HWND, INVALID_HANDLE_VALUE,
-    KBDLLHOOKSTRUCT, KEY_READ, LASTINPUTINFO, LCID, LLKHF_EXTENDED, LOCALE_ALLOW_NEUTRAL_NAMES,
-    LOCALE_NAME_MAX_LENGTH, LPARAM, LRESULT, MAPVK_VK_TO_CHAR, MSG, MSLLHOOKSTRUCT,
-    MUI_LANGUAGE_NAME, OBJID_WINDOW, PM_NOREMOVE, POINT, PROPERTYID, RRF_RT_REG_DWORD,
-    RRF_RT_REG_SZ, SMTO_ABORTIFHUNG, SMTO_BLOCK, SM_CXDOUBLECLK, SM_CYDOUBLECLK, UIA_HWND, VK_LWIN,
-    VK_RWIN, VK_SHIFT, VT_EMPTY, WH_KEYBOARD_LL, WH_MOUSE_LL, WINEVENT_OUTOFCONTEXT, WM_APP,
-    WM_IME_CONTROL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEHWHEEL,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_QUIT, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_USER, WPARAM,
-    WS_CHILD,
+    EVENT_OBJECT_SHOW, EVENT_OBJECT_VALUECHANGE, EVENT_SYSTEM_FOREGROUND, GA_ROOT, GA_ROOTOWNER,
+    GUITHREADINFO, GUI_INMENUMODE, GUI_POPUPMENUMODE, GUI_SYSTEMMENUMODE, GWL_STYLE, GW_OWNER,
+    HANDLE, HHOOK, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, HKL, HWINEVENTHOOK, HWND,
+    INVALID_HANDLE_VALUE, KBDLLHOOKSTRUCT, KEY_READ, LASTINPUTINFO, LCID, LLKHF_EXTENDED,
+    LOCALE_ALLOW_NEUTRAL_NAMES, LOCALE_NAME_MAX_LENGTH, LPARAM, LRESULT, MAPVK_VK_TO_CHAR, MSG,
+    MSLLHOOKSTRUCT, MUI_LANGUAGE_NAME, OBJID_WINDOW, PM_NOREMOVE, POINT, PROPERTYID,
+    RRF_RT_REG_DWORD, RRF_RT_REG_SZ, SMTO_ABORTIFHUNG, SMTO_BLOCK, SM_CXDOUBLECLK, SM_CYDOUBLECLK,
+    UIA_HWND, VK_LWIN, VK_RWIN, VK_SHIFT, VT_EMPTY, WH_KEYBOARD_LL, WH_MOUSE_LL,
+    WINEVENT_OUTOFCONTEXT, WM_APP, WM_IME_CONTROL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_QUIT, WM_RBUTTONDOWN,
+    WM_SYSKEYDOWN, WM_USER, WPARAM, WS_CHILD,
 };
 use super::win32_bindings::{
     IAgileObject, IUIAutomationCacheRequest, IUIAutomationPropertyChangedEventHandler,
@@ -603,12 +603,31 @@ thread_local! {
         std::cell::Cell::new(DoubleClickTracker::new())
     };
 
-    /// Set of window handles for which we've dispatched a WindowCreate event.
-    /// Only emit WindowDestroy (context_close) for windows in this set —
-    /// prevents spurious context_close for internal windows that were never
-    /// captured as context_open.
-    static INPUT_OPENED_WINDOWS: std::cell::RefCell<std::collections::HashSet<i64>> =
-        std::cell::RefCell::new(std::collections::HashSet::new());
+    /// The windows created under an input that wait for their showing, and
+    /// the windows whose WindowCreate event (`context_open`) was dispatched.
+    /// A WindowDestroy (`context_close`) is dispatched only for the latter,
+    /// so the internal windows that were never written as opened write no
+    /// close.
+    static INPUT_WINDOW_OPENS: std::cell::RefCell<super::worker_pool::WindowOpens> =
+        std::cell::RefCell::new(super::worker_pool::WindowOpens::default());
+
+    /// Opens of windows shown while the left button is down, held until its
+    /// release has dispatched the click or drag they follow: a window a
+    /// press opens (a menu) is written behind the click, not ahead of it.
+    static INPUT_OPENS_BEHIND_PRESS: std::cell::RefCell<Vec<RawEvent>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+
+    /// The top-level window of the last foreground change, the window in
+    /// front as the Input_Thread knows it; seeded when capture starts.
+    static INPUT_FRONT_ROOT: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+
+    /// The top-level window of [`INPUT_LAST_INPUT_WINDOW`], read at the
+    /// input, while the window is there.
+    static INPUT_LAST_INPUT_ROOT: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+
+    /// Whether the most recent low-level input was a key the system takes
+    /// (DCP-14: Alt+Tab, for example).
+    static INPUT_LAST_INPUT_SYSTEM_KEY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 
     /// Per-process self-capture verdict cache. Maps PID → should_keep, so the
     /// self-capture grounds are paid for once per process instead of once per
@@ -714,6 +733,8 @@ thread_local! {
 fn note_input(timestamp: u64, window_handle: i64) {
     INPUT_LAST_INPUT_TIMESTAMP.with(|t| t.set(timestamp));
     INPUT_LAST_INPUT_WINDOW.with(|w| w.set(window_handle));
+    INPUT_LAST_INPUT_ROOT.with(|w| w.set(input_root_of(window_handle)));
+    INPUT_LAST_INPUT_SYSTEM_KEY.with(|k| k.set(false));
 }
 
 /// True when `timestamp` falls within `window_ms` of the most recent
@@ -1579,6 +1600,7 @@ fn input_thread_main(
         unsafe { GetWindowThreadProcessId(fg_hwnd, Some(&mut fg_pid)) };
         INPUT_FOREGROUND_PID.with(|p| p.set(fg_pid));
     }
+    INPUT_FRONT_ROOT.with(|w| w.set(input_root_of(fg_hwnd.0 as i64)));
 
     // --- Register event hooks ---
     let mut win_hooks: Vec<HWINEVENTHOOK> = Vec::new();
@@ -1588,7 +1610,7 @@ fn input_thread_main(
         // WinEvent hooks for window lifecycle and accessibility events.
         for (event_min, event_max) in [
             (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
-            (EVENT_OBJECT_CREATE, EVENT_OBJECT_DESTROY),
+            (EVENT_OBJECT_CREATE, EVENT_OBJECT_SHOW),
             (EVENT_OBJECT_FOCUS, EVENT_OBJECT_FOCUS),
             (EVENT_OBJECT_VALUECHANGE, EVENT_OBJECT_VALUECHANGE),
             (EVENT_OBJECT_SELECTION, EVENT_OBJECT_SELECTION),
@@ -1725,7 +1747,11 @@ fn input_thread_main(
     INPUT_LEFT_PRESS_ELEMENT.with(|e| *e.borrow_mut() = None);
     INPUT_LEFT_PRESS_PLACE.with(|p| *p.borrow_mut() = None);
     INPUT_SELECTIONS_BEHIND_PRESS.with(|held| held.borrow_mut().forget());
-    INPUT_OPENED_WINDOWS.with(|s| s.borrow_mut().clear());
+    INPUT_WINDOW_OPENS.with(|o| *o.borrow_mut() = Default::default());
+    INPUT_OPENS_BEHIND_PRESS.with(|held| held.borrow_mut().clear());
+    INPUT_FRONT_ROOT.with(|w| w.set(0));
+    INPUT_LAST_INPUT_ROOT.with(|w| w.set(0));
+    INPUT_LAST_INPUT_SYSTEM_KEY.with(|k| k.set(false));
     INPUT_PID_CACHE.with(|c| c.borrow_mut().clear());
     end_click_pre_capture();
     INPUT_LAST_INPUT_TIMESTAMP.with(|t| t.set(0));
@@ -2095,6 +2121,109 @@ fn input_dispatch_raw_event(mut event: RawEvent) {
             input_send_raw_event,
         )
     });
+}
+
+/// Dispatches the open (`context_open`) of `hwnd` where it is a window
+/// created under an input that is shown now, for the first time
+/// (`WindowOpens::shown`, DCP-7). An open that comes while the left button is
+/// down waits for the release ([`input_release_held_opens`]).
+unsafe fn input_open_shown_window(hwnd: HWND, timestamp: u64) {
+    let window_handle = hwnd.0 as i64;
+    let mut process_id: u32 = 0;
+    let read = || {
+        GetWindowThreadProcessId(hwnd, Some(&mut process_id));
+        super::worker_pool::OpenedWindow {
+            process_id,
+            titled: input_window_title(hwnd).is_some(),
+            owned: !GetWindow(hwnd, GW_OWNER as u32).0.is_null(),
+        }
+    };
+    if !INPUT_WINDOW_OPENS.with(|o| o.borrow_mut().shown(window_handle, timestamp, read)) {
+        return;
+    }
+    if !IsWindowVisible(hwnd).as_bool() {
+        // Shown and gone again already: nothing opened for the person.
+        INPUT_WINDOW_OPENS.with(|o| o.borrow_mut().destroyed(window_handle));
+        return;
+    }
+    // The activation that follows at once is this open's own.
+    INPUT_CONTEXTS.with(|c| c.borrow_mut().opened(window_handle, timestamp));
+    let open = RawEvent {
+        event_type: RawEventType::WindowCreate,
+        sequence_id: 0,
+        timestamp,
+        screen_x: 0,
+        screen_y: 0,
+        window_handle,
+        process_id,
+        key_code: 0,
+        modifiers: (false, false, false, false),
+        ctrl_alt_read: None,
+        scroll_delta: 0.0,
+        callback_params: [i64::from(OBJID_WINDOW), i64::from(CHILDID_SELF), 0, 0],
+        key_value: 0,
+        keyboard_layout: 0,
+        keyboard_thread: 0,
+        caps_lock: false,
+        pre_captured_element: None,
+        focus_epoch: 0,
+        held: Vec::new(),
+        window_title: None,
+        window_at_input: None,
+    };
+    if INPUT_MOUSE_DOWN_POS.with(|p| p.get().is_some()) {
+        INPUT_OPENS_BEHIND_PRESS.with(|held| held.borrow_mut().push(open));
+    } else {
+        input_dispatch_raw_event(open);
+    }
+}
+
+/// Dispatches the close (`context_close`) of `hwnd`, a window whose open was
+/// written and that is destroyed now, where DCP-7's destroy row holds
+/// (`OpenedWindow::close_is_written`).
+unsafe fn input_close_opened_window(hwnd: HWND, opened: super::worker_pool::OpenedWindow) {
+    let timestamp = current_timestamp_ms();
+    let titled_now = IsWindow(Some(hwnd))
+        .as_bool()
+        .then(|| input_window_title(hwnd).is_some());
+    let in_front = GetForegroundWindow() == hwnd;
+    let correlated = input_correlated(timestamp, timing::WINDOW_LIFECYCLE_CORRELATION_MS);
+    if !opened.close_is_written(titled_now, in_front, correlated) {
+        return;
+    }
+    input_dispatch_raw_event(RawEvent {
+        event_type: RawEventType::WindowDestroy,
+        sequence_id: 0,
+        timestamp,
+        screen_x: 0,
+        screen_y: 0,
+        window_handle: hwnd.0 as i64,
+        process_id: opened.process_id,
+        key_code: 0,
+        modifiers: (false, false, false, false),
+        ctrl_alt_read: None,
+        scroll_delta: 0.0,
+        callback_params: [i64::from(OBJID_WINDOW), i64::from(CHILDID_SELF), 0, 0],
+        key_value: 0,
+        keyboard_layout: 0,
+        keyboard_thread: 0,
+        caps_lock: false,
+        pre_captured_element: None,
+        focus_epoch: 0,
+        held: Vec::new(),
+        window_title: None,
+        window_at_input: None,
+    });
+}
+
+/// Dispatches the opens held while the left button was down, at the
+/// release's time: they follow the click or drag the release dispatched.
+fn input_release_held_opens(timestamp: u64) {
+    let held = INPUT_OPENS_BEHIND_PRESS.with(|held| std::mem::take(&mut *held.borrow_mut()));
+    for mut open in held {
+        open.timestamp = timestamp;
+        input_dispatch_raw_event(open);
+    }
 }
 
 /// The title of `hwnd` as the system holds it, read on the Input_Thread with
@@ -2590,6 +2719,28 @@ unsafe fn input_win_event_handle(
     if !input_is_active() {
         return;
     }
+    // Of the showings only a window's own is read (the open of a window
+    // created under an input, below); a part's, a caret's or the pointer's
+    // is none of the events this callback acts on.
+    if event == EVENT_OBJECT_SHOW as u32 && (id_object != OBJID_WINDOW || id_child != CHILDID_SELF)
+    {
+        return;
+    }
+
+    // A window's destroy is read against the opens before anything is asked
+    // of the window: it can be gone already, and the close of a window whose
+    // open was written is judged from what was read at that open.
+    if event == EVENT_OBJECT_DESTROY as u32 {
+        if id_object == OBJID_WINDOW && id_child == CHILDID_SELF {
+            let window_handle = hwnd.0 as i64;
+            if let Some(opened) =
+                INPUT_WINDOW_OPENS.with(|o| o.borrow_mut().destroyed(window_handle))
+            {
+                input_close_opened_window(hwnd, opened);
+            }
+        }
+        return;
+    }
 
     // Count every focus and foreground change, before any filter below: a
     // change into an excluded or background window still means the focused
@@ -2631,6 +2782,14 @@ unsafe fn input_win_event_handle(
 
     match event {
         x if x == EVENT_SYSTEM_FOREGROUND as u32 => {
+            let root_handle = input_root_of(window_handle);
+            let was_in_front = INPUT_FRONT_ROOT.with(|w| w.replace(root_handle));
+
+            // A window created under an input whose showing has not been
+            // reported yet is shown by now: its open comes before anything
+            // this activation writes.
+            input_open_shown_window(HWND(root_handle as *mut _), timestamp);
+
             // Only dispatch context_switch if correlated with recent user input.
             // Programmatic foreground changes (notifications, minimize/restore by
             // other apps) will not have a preceding input event within the window.
@@ -2638,18 +2797,32 @@ unsafe fn input_win_event_handle(
                 return; // Programmatic — suppress.
             }
 
-            // Resolve root window for deduplication comparison.
-            let root = GetAncestor(hwnd, GA_ROOT as u32);
-            let root_handle = if root.0.is_null() {
-                window_handle
-            } else {
-                root.0 as i64
+            // The window the input went to, where it was in front and is no
+            // longer shown: the system gives this activation after its end.
+            let left_behind = super::worker_pool::LeftBehind {
+                was_in_front,
+                input_root: INPUT_LAST_INPUT_ROOT.with(|w| w.get()),
+                input_is_system_key: INPUT_LAST_INPUT_SYSTEM_KEY.with(|k| k.get()),
+                still_shown: {
+                    let before = HWND(was_in_front as *mut _);
+                    was_in_front != 0
+                        && IsWindow(Some(before)).as_bool()
+                        && IsWindowVisible(before).as_bool()
+                },
             };
 
-            // Deduplicate: if the click-based handler already dispatched a
-            // foreground event for this same root window, skip.
-            if !INPUT_CONTEXTS.with(|c| c.borrow_mut().activation_switches(root_handle)) {
-                return; // Already dispatched by click handler.
+            // Not written: the activation the click-based handler already
+            // dispatched for this same root window, and the two cascades
+            // (the open's own activation, and the one behind a window that
+            // is gone into a window the session introduced; DCP-7).
+            if !INPUT_CONTEXTS.with(|c| {
+                c.borrow_mut().foreground_switches(
+                    root_handle,
+                    timestamp,
+                    left_behind.gone(root_handle),
+                )
+            }) {
+                return;
             }
 
             input_dispatch_raw_event(RawEvent {
@@ -2684,10 +2857,7 @@ unsafe fn input_win_event_handle(
             if !IsWindow(Some(hwnd)).as_bool() {
                 return;
             }
-            // Only emit for top-level visible windows.
-            if !IsWindowVisible(hwnd).as_bool() {
-                return;
-            }
+            // Only top-level windows with no parent.
             let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
             if style & WS_CHILD as u32 != 0 {
                 return;
@@ -2696,105 +2866,20 @@ unsafe fn input_win_event_handle(
             if !parent.0.is_null() {
                 return;
             }
-            // Only dispatch if correlated with recent user input.
-            if !input_correlated(timestamp, timing::WINDOW_LIFECYCLE_CORRELATION_MS) {
-                return; // Programmatic window creation — suppress.
+            // Windows reports the creation before the window is shown (also
+            // of a window created visible), so the open of a window created
+            // under an input is dispatched at its showing, below.
+            // A window the system shows for a key it takes (the task
+            // switcher at Alt+Tab) is none the person's input opened.
+            if INPUT_LAST_INPUT_SYSTEM_KEY.with(|k| k.get()) {
+                return;
             }
-            input_dispatch_raw_event(RawEvent {
-                event_type: RawEventType::WindowCreate,
-                sequence_id: 0,
-                timestamp,
-                screen_x: 0,
-                screen_y: 0,
-                window_handle,
-                process_id,
-                key_code: 0,
-                modifiers: (false, false, false, false),
-                ctrl_alt_read: None,
-                scroll_delta: 0.0,
-                callback_params: [id_object as i64, id_child as i64, 0, 0],
-                key_value: 0,
-                keyboard_layout: 0,
-                keyboard_thread: 0,
-                caps_lock: false,
-                pre_captured_element: None,
-                focus_epoch: 0,
-                held: Vec::new(),
-                window_title: None,
-                window_at_input: None,
-            });
-            // Track this window so we only emit context_close for it.
-            INPUT_OPENED_WINDOWS.with(|s| s.borrow_mut().insert(window_handle));
+            let input = INPUT_LAST_INPUT_TIMESTAMP.with(|t| t.get());
+            INPUT_WINDOW_OPENS.with(|o| o.borrow_mut().created(window_handle, input, timestamp));
         }
 
-        x if x == EVENT_OBJECT_DESTROY as u32
-            && id_object == OBJID_WINDOW
-            && id_child == CHILDID_SELF =>
-        {
-            // Only emit context_close for true top-level windows.
-            // Skip child windows, owned windows, and windows without
-            // titles to avoid flooding when dialogs with many
-            // sub-windows are dismissed.
-            let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
-            if style & WS_CHILD as u32 != 0 {
-                // Child window — skip.
-            } else {
-                let parent = GetParent(hwnd);
-                let has_parent = !parent.0.is_null();
-                // Check if the window is owned by another window.
-                let owner = GetWindow(hwnd, GW_OWNER as u32);
-                let has_owner = !owner.0.is_null();
-                // Check if the window has a title (titleless windows
-                // are typically internal framework windows).
-                let title = get_window_title(hwnd);
-                // Check if this window's root ancestor is the current
-                // foreground window — if so, it's an internal sub-window
-                // (e.g. file dialog folder view refreshing), not a
-                // standalone window the user closed.
-                let fg = GetForegroundWindow();
-                let root = GetAncestor(hwnd, GA_ROOT as u32);
-                let is_sub_of_foreground = !fg.0.is_null() && !root.0.is_null() && root == fg;
-
-                if !has_parent && !has_owner && !title.is_empty() && !is_sub_of_foreground {
-                    // Only emit context_close for windows we previously
-                    // emitted context_open for. This prevents spurious
-                    // context_close for internal windows (file dialog
-                    // folder views, shell sub-windows) that were never
-                    // captured as context_open.
-                    let was_opened =
-                        INPUT_OPENED_WINDOWS.with(|s| s.borrow_mut().remove(&window_handle));
-                    if !was_opened {
-                        return; // Never opened — don't close.
-                    }
-                    // Only dispatch if correlated with recent user input.
-                    if !input_correlated(timestamp, timing::WINDOW_LIFECYCLE_CORRELATION_MS) {
-                        return; // Programmatic window destruction — suppress.
-                    }
-                    input_dispatch_raw_event(RawEvent {
-                        event_type: RawEventType::WindowDestroy,
-                        sequence_id: 0,
-                        timestamp,
-                        screen_x: 0,
-                        screen_y: 0,
-                        window_handle,
-                        process_id,
-                        key_code: 0,
-                        modifiers: (false, false, false, false),
-                        ctrl_alt_read: None,
-                        scroll_delta: 0.0,
-                        callback_params: [id_object as i64, id_child as i64, 0, 0],
-                        key_value: 0,
-                        keyboard_layout: 0,
-                        keyboard_thread: 0,
-                        caps_lock: false,
-                        pre_captured_element: None,
-                        focus_epoch: 0,
-                        held: Vec::new(),
-                        window_title: None,
-                        window_at_input: None,
-                    });
-                }
-            }
+        x if x == EVENT_OBJECT_SHOW as u32 => {
+            input_open_shown_window(hwnd, timestamp);
         }
 
         x if x == EVENT_OBJECT_VALUECHANGE as u32 => {
@@ -3255,6 +3340,7 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                     // The selections the press made follow what the release
                     // dispatched, at its time and as part of its input (its
                     // click, or its drag pair).
+                    input_release_held_opens(timestamp);
                     let held = INPUT_SELECTIONS_BEHIND_PRESS
                         .with(|held| held.borrow_mut().release(timestamp));
                     for selection in held {
@@ -3376,6 +3462,7 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
             // the excluded window. The press's selections follow no click.
             INPUT_MOUSE_DOWN_POS.with(|p| p.set(None));
             INPUT_LEFT_PRESS_PLACE.with(|p| *p.borrow_mut() = None);
+            input_release_held_opens(current_timestamp_ms());
             INPUT_SELECTIONS_BEHIND_PRESS.with(|held| held.borrow_mut().forget());
             INPUT_LEFT_PRESS.with(|p| p.set(None));
             INPUT_LEFT_PRESS_ELEMENT.with(|e| *e.borrow_mut() = None);
@@ -3556,6 +3643,8 @@ unsafe extern "system" fn input_keyboard_ll_proc(
                 // it types into no window, so it is no keyboard input for
                 // value-change correlation.
                 note_input(timestamp, foreground_handle);
+                INPUT_LAST_INPUT_SYSTEM_KEY
+                    .with(|k| k.set(super::scroll::system_takes_key(kb_struct.vkCode, modifiers)));
                 if attribution == KeyAttribution::ForegroundWindow {
                     INPUT_LAST_KEYBOARD_TIMESTAMP.with(|t| t.set(timestamp));
                     INPUT_LAST_KEYBOARD_WINDOW.with(|w| w.set(window_handle));

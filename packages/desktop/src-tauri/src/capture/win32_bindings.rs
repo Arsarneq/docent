@@ -858,6 +858,7 @@ pub const EVENT_OBJECT_CREATE: i32 = 32768;
 pub const EVENT_OBJECT_DESTROY: i32 = 32769;
 pub const EVENT_OBJECT_FOCUS: i32 = 32773;
 pub const EVENT_OBJECT_SELECTION: i32 = 32774;
+pub const EVENT_OBJECT_SHOW: i32 = 32770;
 pub const EVENT_OBJECT_VALUECHANGE: i32 = 32782;
 pub const EVENT_SYSTEM_FOREGROUND: i32 = 3;
 pub const E_FAIL: windows_core::HRESULT = windows_core::HRESULT(0x80004005_u32 as _);
