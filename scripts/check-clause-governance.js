@@ -138,7 +138,7 @@ export const CITED_PATH_RE = /(?:[A-Za-z0-9_\-.*{},]+\/)*[A-Za-z0-9_\-.*{},]+\.[
  * answers for the whole set the token names, the files it names today and the
  * ones the tree grows under it later alike. Every entry
  * carries the recorded reason it is not an edge this check should force closed.
- * Four classes (the first three adjudicated 2026-07-17):
+ * Five classes (the first three adjudicated 2026-07-17):
  *   1. Verification scripts (`sufficiency-lint.js`, `corpus-compare.js`) that
  *      implement or preserve a clause's contract. Their OWN governing docs
  *      restate the contract with clause cites, and the registry rows couple
@@ -165,8 +165,24 @@ export const CITED_PATH_RE = /(?:[A-Za-z0-9_\-.*{},]+\/)*[A-Za-z0-9_\-.*{},]+\.[
  *   4. A cited governing doc outside class 3. Edited, it takes its own
  *      disposition line alone, so it couples to no other doc; each entry's
  *      reason names the check that holds the coupling the citation records.
+ *   5. A suite a row names as the case that holds a pin. The row's
+ *      `test-cases` hold the case by name, so renaming it reds the registry
+ *      check; each entry's reason names the doc that states what the case holds.
  */
 export const ALLOWLIST = new Map([
+  // Class 5 — suites a row names as the case that holds a pin.
+  [
+    'SF-3\tpackages/extension/tests/unit/service-worker.test.js',
+    "the drift guard that holds the value-derived annotation against the extension redaction code; the row's test-cases name the case, so renaming it reds the registry check, and the clause's own doc states the guard",
+  ],
+  [
+    'SF-3\tpackages/desktop/tests/unit/adapter-tauri.test.js',
+    "the drift guard that holds the value-derived annotation against the desktop redaction code; the row's test-cases name the case, so renaming it reds the registry check, and the clause's own doc states the guard",
+  ],
+  [
+    'DCP-5\tpackages/desktop/tests/integration/panel-coverage-boost.spec.js',
+    'the toggle case for the self-capture exclusion; the spec is governed by the desktop integration doc, which lists it',
+  ],
   // Class 1 — verification scripts (declined coupling; maintainer's open call).
   [
     'CP-2\tscripts/corpus-compare.js',
