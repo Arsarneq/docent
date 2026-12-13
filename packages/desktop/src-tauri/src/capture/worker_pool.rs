@@ -3856,6 +3856,12 @@ struct WorkerState {
     /// The element last described for a keystroke or value change while focus
     /// was known not to have moved since that event (see [`TypingFocus`]).
     typing_focus: Option<TypingFocus>,
+    /// Where a key that enters text was masked on no element because nothing
+    /// confirmed its field (see `handle_keyboard`): its window, its focus
+    /// epoch, and the moment the field after the move was described. A key
+    /// that enters text pressed under that epoch before that moment could
+    /// have gone to either field as well.
+    unconfirmed_until: Option<(Option<i64>, u64, u64)>,
     /// Counts the typing descriptions made (each marks its element on the
     /// backend), so an element knows whether it is still the marked one.
     mark_seq: u64,
@@ -3905,6 +3911,7 @@ impl WorkerState {
             last_drag_element: None,
             file_pick: None,
             typing_focus: None,
+            unconfirmed_until: None,
             mark_seq: 0,
             marked_identity: FieldIdentity::default(),
             last_key: None,
@@ -3923,9 +3930,11 @@ impl WorkerState {
 /// A keystroke or value change is described by asking for the focused element
 /// when a worker gets to it, which can be after focus has moved on. The
 /// Input_Thread stamps every event with the focus epoch of its dispatch, so
-/// events with equal epochs in one window share their focused element: once
-/// one of them is described while the epoch still stands, the description
-/// holds for the others whenever they are processed.
+/// events with equal epochs in one window share their focused element, save
+/// where a program moves the focus without the change being counted: the
+/// description is taken for a later one only where the backend confirms the
+/// element still has the focus, or where a focus change counted since leaves
+/// nothing to confirm it against.
 struct TypingFocus {
     context_id: Option<i64>,
     epoch: u64,
@@ -6868,9 +6877,11 @@ fn handle_keyboard<B: AccessibilityBackend>(
     // The key belongs to the element that had focus when it was pressed. An
     // element already described under the key's own focus epoch is that
     // element, whatever is focused by now; while the present can still speak
-    // for the key (its window in front, no focus change counted since), the
-    // backend confirms the focused element is that very one, and a program
-    // that moved the focus without reporting it gets a fresh description.
+    // for the key (its window in front, no focus change counted since), it is
+    // taken only where the backend confirms the focused element is that very
+    // one; a program can move the focus without reporting it, so otherwise
+    // the key gets a fresh description, and one that enters text gets none
+    // where that describes another field and nothing told the two apart.
     // Otherwise the focused element is asked for, and taken only while the
     // key's window is still in front; a key whose window closed or was left
     // names no element rather than whatever has focus at this moment. A key
@@ -6891,6 +6902,9 @@ fn handle_keyboard<B: AccessibilityBackend>(
         0
     };
     let mut disproved = false;
+    // The remembered element where the backend could not confirm it: no
+    // answer, or a mark since that is no longer its.
+    let mut unanswered: Option<ElementDescription> = None;
     let timing = &mut state.timing;
     let remembered = if on_control.is_some() {
         None
@@ -6899,26 +6913,52 @@ fn handle_keyboard<B: AccessibilityBackend>(
     }
     .and_then(|known| {
         let started = timing.mark();
-        let present_speaks = known.mark == state.mark_seq
-            && backend.focus_epoch() == raw.focus_epoch
+        // While no focus change is counted since the key and its window is in
+        // front, the present speaks for the key: the remembered element is
+        // taken only where the backend confirms it is the focused one, by
+        // identity, against the mark it was described with. A program can move
+        // the focus without a focus change being counted, so where the mark
+        // is no longer the remembered element's, or the backend cannot tell,
+        // the remembered element is not confirmed.
+        let present_speaks = backend.focus_epoch() == raw.focus_epoch
             && backend.is_foreground_window(raw.window_handle);
-        let confirmed = present_speaks.then(|| backend.focused_is_marked());
+        let confirmed = if !present_speaks {
+            // A focus change counted since the key, or its window left: the
+            // present no longer speaks for it, and the element remembered
+            // under the key's own focus count is taken.
+            true
+        } else if known.mark == state.mark_seq {
+            let answer = backend.focused_is_marked();
+            if answer.is_none() {
+                unanswered = Some(known.element.clone());
+            }
+            answer == Some(true)
+        } else {
+            unanswered = Some(known.element.clone());
+            false
+        };
         timing.took(Step::Describe, started);
-        if confirmed == Some(Some(false)) {
+        if confirmed {
+            Some((known.element.clone(), known.mark))
+        } else {
             disproved = true;
             None
-        } else {
-            Some((known.element.clone(), known.mark))
         }
     });
     if disproved {
-        // Not the focused element under this count after all: later keys must
-        // not take it either.
+        // Not confirmed as the focused element under this count: later keys
+        // must not take it either.
         state.typing_focus = None;
     }
     // `unknowable`: nothing can be said about the element the key went to.
     // Its window is gone, the window gave no focused element, or the person
     // moved the focus (a click, a focus-moving key) before this description.
+    // So is a key that enters text where the remembered element was not
+    // confirmed and the element described now is another field (DCP-9's one
+    // field or two): a program moved the focus without its change being
+    // counted, the move can have come before the key or after it, and the key
+    // can have gone to either field.
+    let enters_text = is_printable_key(raw) && !key_in_open_menu(raw);
     let described_now = on_control.is_none() && remembered.is_none();
     // The key names the element described at its focus change, and nothing
     // read for the key itself.
@@ -6926,7 +6966,7 @@ fn handle_keyboard<B: AccessibilityBackend>(
     // The focused element was read for the key after a program reported a
     // focus change behind the press: it can be the one the focus moved to.
     let mut behind_reported_change = false;
-    let (mut element, mut mark, mut unknowable) = match (on_control, remembered) {
+    let (element, mark, unknowable) = match (on_control, remembered) {
         (Some(element), _) => (element, None, false),
         (None, Some((element, mark))) => (element, Some(mark), false),
         (None, None) => {
@@ -6952,7 +6992,14 @@ fn handle_keyboard<B: AccessibilityBackend>(
                             mark: state.mark_seq,
                         });
                     }
-                    (element, Some(state.mark_seq), false)
+                    match &unanswered {
+                        Some(before) if enters_text && !same_field(before, &element) => {
+                            state.unconfirmed_until =
+                                Some((context_id, raw.focus_epoch, current_timestamp_ms()));
+                            (undescribed_element(raw, backend), None, true)
+                        }
+                        _ => (element, Some(state.mark_seq), false),
+                    }
                 }
                 // Nothing read now says which element the key went to. The
                 // element a program's focus report named, under the key's
@@ -6969,6 +7016,22 @@ fn handle_keyboard<B: AccessibilityBackend>(
             state.timing.took(Step::Describe, started);
             found
         }
+    };
+    // A key that enters text pressed, under the same focus epoch, before the
+    // field after an unconfirmed move was described could have gone to the
+    // field before as well: it names no element either.
+    let (mut element, mut mark, mut unknowable) = match state.unconfirmed_until {
+        Some((context, epoch, until))
+            if !unknowable
+                && enters_text
+                && control == 0
+                && context == context_id
+                && epoch == raw.focus_epoch
+                && raw.timestamp <= until =>
+        {
+            (undescribed_element(raw, backend), None, true)
+        }
+        _ => (element, mark, unknowable),
     };
     // The gap to the moment this worker settled the key's element.
     stamp_described_after(&mut element, raw.timestamp);
