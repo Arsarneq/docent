@@ -3029,6 +3029,12 @@ pub fn worker_loop_with_timings<B: AccessibilityBackend>(
                     }))
                     .ok()
                     .flatten()
+                    .map(|mut read| {
+                        // A worker describe: its gap to the scroll's
+                        // timestamp (`now`, the flush) is the one observed.
+                        stamp_described_after(&mut read.element, now);
+                        read
+                    })
                 });
                 let mut buffers = lock_buffers(&pending);
                 buffers.write_scroll_read(now, now, position, &action_sender);

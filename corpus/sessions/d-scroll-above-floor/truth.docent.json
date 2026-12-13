@@ -108,14 +108,16 @@
                 "locators": [
                   {
                     "strategy": "class_name",
-                    "value": "Edit"
+                    "value": "Edit",
+                    "match_count": 1,
+                    "match_index": 0
                   },
                   {
                     "strategy": "tree_path",
                     "value": "Text:Docent Corpus Session > Edit"
                   }
                 ],
-                "described_after_ms": 0
+                "described_after_ms": 5
               },
               "scroll_top": 50,
               "scroll_left": -1,

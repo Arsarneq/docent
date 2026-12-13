@@ -13802,7 +13802,15 @@ fn regression_228_a_settled_scroll_carries_its_container_and_the_position_read()
     let events = harness.shutdown();
 
     let (element, top, left) = the_scroll(&events);
-    assert_eq!(element, Some(scrolled_list().element));
+    let mut element = element.expect("the scroll names its container");
+    // A worker describe carries its observed gap to the action's timestamp
+    // (session format, `described_after_ms`), like any other worker describe.
+    assert!(
+        element.described_after_ms.is_some(),
+        "the read stamps its gap: {element:?}"
+    );
+    element.described_after_ms = None;
+    assert_eq!(element, scrolled_list().element);
     assert_eq!(top, 42.5);
     assert_eq!(left, -1.0);
     assert_eq!(
