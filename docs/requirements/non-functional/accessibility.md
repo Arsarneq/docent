@@ -56,7 +56,7 @@ From [`views.html`](../../../packages/shared/views/views.html) and
 - Decorative SVG icons carry `aria-hidden="true"`. In the fragment each icon
   sits beside a visible text label on its control; the icon-only row controls
   the rendering functions produce (re-record, history, and the delete
-  controls) carry a `title` attribute and no other accessible name
+  controls) carry an `aria-label` and a `title` attribute with the same text
   ([`render.js`](../../../packages/shared/views/render.js)).
 - The sync resolution renderer announces its wrong-interface redirect notice
   with `role="status"`
@@ -87,7 +87,7 @@ extension's adds the storage-pressure banner — a `role="status"` region with
 `aria-live="polite"`, so its appearance is announced
 ([`index.shell.html`](../../../packages/extension/sidepanel/index.shell.html));
 the desktop's adds its header logo, the target-application selector with a
-refresh button named by `title` only, and the self-capture toggle
+refresh button named by `aria-label`, and the self-capture toggle
 ([`index.shell.html`](../../../packages/desktop/src/index.shell.html)).
 
 ## Distinct: accessibility APIs as a capture data source

@@ -567,7 +567,11 @@ test.describe('regression_879: what the panel shows when a manual sync ends', ()
    * A review of "Flow" made by one sync, opened while the next sync is held,
    * which brings a newer version of the same step. Returns what the case reads.
    */
-  async function openReviewDuringHeldSync(page, serviceWorker, { autoAcceptUpdates = false } = {}) {
+  async function openReviewDuringHeldSync(
+    page,
+    serviceWorker,
+    { autoAcceptUpdates = false, coveredBySettings = false } = {},
+  ) {
     const dialogs = collectDialogs(page);
     await leaveReviewPending(page, serviceWorker, server.baseUrl, dialogs);
     // Another client edits it again before the next sync ends.
@@ -585,6 +589,10 @@ test.describe('regression_879: what the panel shows when a manual sync ends', ()
 
     const workflow = await openSyncedReview(page);
     await expect(workflow).toContainText('Edited second');
+    if (coveredBySettings) {
+      await page.click('#btn-settings');
+      await page.waitForSelector('#view-settings:not(.hidden)');
+    }
     const before = dialogs.length;
 
     release();
@@ -601,6 +609,34 @@ test.describe('regression_879: what the panel shows when a manual sync ends', ()
     await expect(workflow).toBeVisible();
     await expect(workflow).toContainText('Edited third');
     await expect(workflow).not.toContainText('Edited second');
+  });
+
+  test('regression_noissue_a_review_covered_by_settings_shows_the_newer_version_on_the_way_back', async ({
+    panelPage,
+    serviceWorker,
+  }) => {
+    const { workflow } = await openReviewDuringHeldSync(panelPage, serviceWorker, {
+      coveredBySettings: true,
+    });
+    await panelPage.click('#btn-settings-back');
+    await expect(workflow).toBeVisible();
+    await expect(workflow).toContainText('Edited third');
+    await expect(workflow).not.toContainText('Edited second');
+  });
+
+  test('regression_noissue_a_review_settled_while_settings_covers_it_is_left_with_a_notice', async ({
+    panelPage,
+    serviceWorker,
+  }) => {
+    const { workflow, after } = await openReviewDuringHeldSync(panelPage, serviceWorker, {
+      autoAcceptUpdates: true,
+      coveredBySettings: true,
+    });
+    // The Settings toggle goes back too.
+    await panelPage.click('#btn-settings');
+    await expect(panelPage.locator('#view-project')).toBeVisible();
+    await expect(workflow).toBeHidden();
+    await expect.poll(() => after().filter((m) => /nothing to resolve/.test(m))).toHaveLength(1);
   });
 
   test('regression_879_sync_settling_the_open_review_closes_it_and_says_so', async ({
