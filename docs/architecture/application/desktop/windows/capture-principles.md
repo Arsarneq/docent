@@ -212,7 +212,7 @@ By the foreground row, a foreground change is recorded as a `context_switch` whe
 | Of a window, within `FOREGROUND_CORRELATION_MS` after its `context_open` was written                                                                                            | The open is the window's establishment                                                                                           | The window a click opens comes in front                                                                    |
 | Of a window the recording already introduced (DCP-20), given by the system once the window the input went to is closed or hidden; the input is no key the system takes (DCP-14) | The close is the chain's first change of context (core CP-8), written or not (DCP-13 lists where it is not), and this follows it | The window behind one closed by its title-bar close button (DCP-6), or behind a dialog answered with a key |
 
-A window that is no longer shown counts as closed here, destroyed or not: a program may hide the window it closes and destroy it later, and the person sees the same. After a close, the activation of a window the recording has not introduced is that window's establishment and is written.
+A window that is no longer shown counts as closed here, destroyed or not: a program can hide the window it closes and destroy it later, and the person sees the same. After a close, the activation of a window the recording has not introduced is that window's establishment and is written.
 
 **DCP-8.** **Window-scoping:** Value changes and selections are only
 correlated with input from the same root window — value changes against the keyboard input's
