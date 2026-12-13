@@ -610,6 +610,24 @@ describe('buildResolvedState — what a kept version keeps', () => {
     return { result, live: m.live };
   };
 
+  it('keeping a version of a project that is no longer here, or with no name, applies nothing', () => {
+    const mine = { ...buildProject('p1', []), name: 'Mine' };
+    const theirs = { ...buildProject('p1', []), name: 'Theirs' };
+    for (const [projects, resolved] of [
+      [[], mine],
+      [[mine], { ...mine, name: undefined }],
+    ]) {
+      const m = jsonNormalize({ mine, theirs, projects, resolved });
+      const state = createEmptySyncState();
+      upsertConflict(state, 'p1', m.mine, m.theirs, FIXED_NOW);
+      const result = resolveConflict(state, m.projects, 'p1', m.resolved, { now: FIXED_NOW });
+      assert.equal(result.ok, false);
+      assert.equal(result.reason, 'apply-failed');
+      assert.equal(result.projects, m.projects, 'projects are returned unchanged');
+      assert.ok(getItem(state, 'p1'), 'the Conflict stays');
+    }
+  });
+
   it('regression_343_keeping_your_version_of_a_project_leaves_every_recording_as_this_device_holds_it', () => {
     const { result, live } = keepProject('local');
 
