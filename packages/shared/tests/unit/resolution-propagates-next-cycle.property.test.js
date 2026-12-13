@@ -768,4 +768,82 @@ describe('Resolution pushes nothing; the resolved state propagates next cycle pe
       'the dismissed incoming version is not re-offered',
     );
   });
+
+  // Regression: #343 — keeping your version of a project, whose own name
+  // changed on both sides, leaves a recording deleted here deleted, and the next
+  // cycle settles that recording as a unit of its own (SP-16).
+  it('regression_343_keeping_your_version_of_a_project_leaves_a_recording_deleted_here_deleted', async () => {
+    const project_id = '018f4e2a-0000-7000-8000-000000000343';
+    const kept = recOf('rec-kept', 'kept', [
+      { uuid: 'k1', logical_id: 'a', step_number: 0, deleted: false },
+    ]);
+    const gone = recOf('rec-gone', 'gone', [
+      { uuid: 'g1', logical_id: 'b', step_number: 0, deleted: false },
+    ]);
+    const agreed = projOf(project_id, [kept, gone]);
+
+    const seed = createEmptySyncState();
+    setSettings(seed, { autoAcceptUpdates: false, autoAcceptDeletions: false });
+    advanceBaseline(seed, project_id, agreed, FIXED_NOW);
+    const store = makeStore(seed);
+
+    // Here: renamed, and rec-gone deleted. Server: renamed otherwise, rec-gone kept.
+    const localProjects = [{ ...projOf(project_id, [kept]), name: 'mine' }];
+    const server = { ...agreed, name: 'theirs' };
+    const manifest = [{ project_id, name: 'theirs' }];
+    installMockFetch(manifest, new Map([[project_id, buildPayload(server, {})]]));
+    const cycle1 = await sync(
+      SERVER,
+      null,
+      localProjects,
+      STUB_SCHEMA,
+      passValidator,
+      store,
+      makeLiveState(),
+    );
+    assert.deepEqual(cycle1.result.conflicts, [project_id], "the project's name is a Conflict");
+
+    const state = await loadSyncState(store);
+    const item = state.conflicts[project_id];
+    const resolution = resolveConflict(
+      state,
+      cycle1.projects,
+      project_id,
+      buildResolvedState(item, 'local', { newUuid: () => 'unused' }),
+      { now: FIXED_NOW },
+    );
+    assert.equal(resolution.ok, true);
+    const project = resolution.projects.find((p) => p.project_id === project_id);
+    assert.equal(project.name, 'mine');
+    assert.deepEqual(
+      project.recordings.map((r) => r.recording_id),
+      ['rec-kept'],
+      'the recording deleted here stays deleted',
+    );
+    await saveSyncState(store, state);
+
+    // Next cycle: the server still holds rec-gone at the agreed version, so the
+    // deletion here is an agreed deletion and nothing asks about it again.
+    installMockFetch(manifest, new Map([[project_id, buildPayload(server, {})]]));
+    const cycle2 = await sync(
+      SERVER,
+      null,
+      resolution.projects,
+      STUB_SCHEMA,
+      passValidator,
+      store,
+      makeLiveState(),
+    );
+    assert.equal(cycle2.result.halted, false);
+    assert.deepEqual(cycle2.result.conflicts, []);
+    assert.deepEqual(cycle2.result.review, []);
+    const body = capturedPutsByProjectId().get(project_id);
+    assert.ok(body, 'the project is pushed');
+    assert.equal(body.project.name, 'mine');
+    assert.deepEqual(
+      body.recordings.map((r) => r.recording_id),
+      ['rec-kept'],
+      'the deletion reaches the server',
+    );
+  });
 });

@@ -746,9 +746,9 @@ export function syncSettledNotice(unitRef, projects) {
  * Build the explicit `resolvedState` for a Conflict from the user's keep-local /
  * keep-incoming choice, suitable to pass straight to `resolveConflict`.
  *
- * The two panels call this so the choice is translated IDENTICALLY on both
- * platforms; it is the single shared place a conflict choice
- * becomes an append-only resolved state.
+ * Both platforms' sync hosts call this so the choice is translated
+ * IDENTICALLY on both; it is the single shared place a conflict choice becomes
+ * a resolved state.
  *
  *   - When the chosen side is ABSENT (the deletion side of a delete-vs-change
  *     Conflict), the user chose to accept the deletion → returns the
@@ -756,11 +756,11 @@ export function syncSettledNotice(unitRef, projects) {
  *   - When the other side is absent (keeping the surviving changed version of a
  *     delete-vs-change Conflict), the chosen copy alone is already an append-only
  *     superset (the absent side contributes no records) → returns it verbatim.
- *   - For a genuinely diverged Unit (both sides present), returns an append-only
- *     superset whose Active View equals the chosen side's, at the Unit's
- *     granularity (a recording copy, or a project copy with the chosen side's
- *     name and metadata, each recording the chosen side holds resolved the same
- *     way, and each recording only the other side holds kept as it is there).
+ *   - For a diverged recording (both sides present), returns an append-only
+ *     superset whose Active View equals the chosen side's.
+ *   - For a diverged project (both sides present), the Conflict is on the
+ *     project's own name and metadata: returns the chosen copy, whose own fields
+ *     `resolveConflict` adopts onto the project as this device holds it.
  *
  * @param {import('./sync-types.js').ConflictItem} item - the Conflict being resolved
  * @param {'local'|'incoming'} side - the version the user chose to keep
@@ -783,36 +783,8 @@ export function buildResolvedState(item, side, options = {}) {
     return recordingShell(chosen, buildResolvedSteps(item.local, item.incoming, chosen, newUuid));
   }
 
-  // Project-level Conflict: resolve every recording across the union of ids.
-  const localRecs = Array.isArray(item.local.recordings) ? item.local.recordings : [];
-  const incomingRecs = Array.isArray(item.incoming.recordings) ? item.incoming.recordings : [];
-  const chosenRecs = Array.isArray(chosen.recordings) ? chosen.recordings : [];
-  const byId = (recs, id) => recs.find((r) => r && r.recording_id === id) ?? null;
-
-  const order = [];
-  const seen = new Set();
-  for (const r of [...localRecs, ...incomingRecs]) {
-    if (r && r.recording_id != null && !seen.has(r.recording_id)) {
-      seen.add(r.recording_id);
-      order.push(r.recording_id);
-    }
-  }
-
-  const recordings = order.map((id) => {
-    const localRec = byId(localRecs, id);
-    const incomingRec = byId(incomingRecs, id);
-    const chosenRec = byId(chosenRecs, id);
-    // A recording only the other side holds is a unit of its own: it stays as
-    // that side holds it (sync-protocol SP-16).
-    if (chosenRec == null) return localRec ?? incomingRec;
-    return recordingShell(chosenRec, buildResolvedSteps(localRec, incomingRec, chosenRec, newUuid));
-  });
-
-  return {
-    project_id: chosen.project_id,
-    name: chosen.name,
-    created_at: chosen.created_at,
-    ...(chosen.metadata && { metadata: chosen.metadata }),
-    recordings,
-  };
+  // Project-level Conflict, on the project's own name and metadata: the chosen
+  // copy carries them, and resolveConflict leaves every recording as this
+  // device holds it (sync-protocol SP-16).
+  return chosen;
 }

@@ -13,8 +13,11 @@
  * version AND from the incoming version survives into the adopted history.
  *
  * This property pins the post-condition of any SUCCESSFUL keep/merge resolution,
- * over arbitrary conflicts at both granularities (recording-level and
- * project-level), with and without a retained project-level Sync_Snapshot:
+ * over arbitrary conflicts at both granularities, with and without a retained
+ * project-level Sync_Snapshot. A project-level Conflict is on the project's own
+ * name and metadata, so its keep leaves every recording as this device holds it
+ * (each a unit of its own) and the two bullets on records below are a
+ * recording-level Conflict's:
  *
  *   - RECOVERABLE LOCAL — every step record (by `uuid`) present in the local
  *     version is still present in the adopted Unit's committed history after
@@ -268,6 +271,14 @@ describe('Resolution keeps both versions recoverable', () => {
         assert.ok(unit, 'the resolved target Unit must be present after resolution');
         const adoptedUuids = collectUuids(unit);
 
+        // A project-level Conflict is on the project's own name and metadata:
+        // keeping a version leaves every recording as this device holds it,
+        // each a unit of its own (sync-protocol SP-16).
+        if (m.level === 'project') {
+          const before = findProject(m.localProjects, m.project_id);
+          assert.deepStrictEqual(unit.recordings, before.recordings);
+        }
+
         // RECOVERABLE LOCAL: every local step record survives.
         for (const uuid of localUuids) {
           assert.ok(
@@ -275,8 +286,9 @@ describe('Resolution keeps both versions recoverable', () => {
             `local step record ${uuid} must remain recoverable in the adopted history`,
           );
         }
-        // RECOVERABLE INCOMING: every incoming step record survives.
-        for (const uuid of incomingUuids) {
+        // RECOVERABLE INCOMING: every incoming step record of a recording-level
+        // Conflict survives.
+        for (const uuid of m.level === 'recording' ? incomingUuids : []) {
           assert.ok(
             adoptedUuids.has(uuid),
             `incoming step record ${uuid} must remain recoverable in the adopted history`,
@@ -385,7 +397,7 @@ describe('Resolution keeps both versions recoverable', () => {
     assert.equal(result.retained, state.snapshots['proj-1']);
   });
 
-  it('resolving a project-level conflict retains step records from both sides across recordings (regression example)', () => {
+  it('resolving a project-level conflict takes the chosen name and leaves each recording as this device holds it (regression example)', () => {
     const localVer = {
       project_id: 'proj-9',
       name: 'P (local)',
@@ -437,10 +449,11 @@ describe('Resolution keeps both versions recoverable', () => {
     assert.equal(result.ok, true);
     assert.equal(getItem(state, 'proj-9'), null);
 
+    // The Conflict is on the project's own fields; rec-a, which differs on
+    // both sides, is a unit of its own with its own Conflict (SP-16).
     const proj = result.projects.find((p) => p.project_id === 'proj-9');
-    const uuids = new Set(proj.recordings.flatMap((r) => r.steps.map((s) => s.uuid)));
-    assert.ok(uuids.has('L1'), 'local record L1 must remain recoverable');
-    assert.ok(uuids.has('R1'), 'incoming record R1 must remain recoverable');
+    assert.equal(proj.name, 'P (merged)');
+    assert.deepStrictEqual(proj.recordings, localVer.recordings);
     // No snapshot seeded ⇒ no project-level recovery handle surfaced.
     assert.equal(result.retained, null);
   });

@@ -781,21 +781,23 @@ particular, a conflict MUST NOT resolve to a deletion on its own. A conflict
 that SP-10 clears on a pull is not a resolution: nothing is adopted and no data
 changes. The chosen outcome is one of two:
 
-- **Keep a version (local or incoming).** The adopted state MUST retain every
-  step record present in both conflicting histories — it is an append-only
-  superset of the two sides, and a state that would drop a record from either
-  side is rejected rather than adopted. The adopted state is the union of
-  both sides' step records with the **chosen side's active view
-  winning**: per logical step, a fresh version record makes the chosen side's
-  latest version — or its tombstone — the active one, so at most one version
-  per step is active and a step deleted in the chosen version stays deleted.
-  The chosen side's name and metadata become the active ones; the other
-  side's are not kept in the adopted state. Keeping a version of a project
-  leaves a recording that only the other side holds as that side holds it,
-  with every step active that is active there: that recording is a unit of
-  its own (SP-9). "Keep the changed version" of a
-  delete-vs-change conflict is this same path with the surviving version as
-  the chosen state.
+- **Keep a version (local or incoming).** The chosen side's name and
+  metadata become the active ones; the other side's are not kept in the
+  adopted state.
+  - **A recording.** The adopted state MUST retain every step record present
+    in both conflicting histories: it is an append-only superset of the two
+    sides, and a state that would drop a record from either side is rejected
+    rather than adopted. The **chosen side's active view wins**: per logical
+    step, a fresh version record makes the chosen side's latest version, or
+    its tombstone, the active one, so at most one version per step is active
+    and a step deleted in the chosen version stays deleted.
+  - **A project present on both sides.** The conflict is on the project's own
+    name and metadata (SP-9), so only they change: every recording stays as
+    this device holds it, a unit of its own.
+
+  "Keep the changed version" of a delete-vs-change conflict is this same path
+  with the surviving version as the chosen state.
+
 - **Accept the deletion.** The delete side of a delete-vs-change conflict is
   adopted only through an explicit delete choice: the unit is removed locally.
   Where this side deleted it, a recording's deletion propagates on a later

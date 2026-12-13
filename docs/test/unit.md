@@ -169,9 +169,9 @@ machinery under `scripts/`.
 | `reported-counts.property.test.js` | A completed cycle's reported sets equal the sets the cycle actually produced. |
 | `resolution-append-only-tombstone.property.test.js` | Resolution preserves the append-only history and never resurrects a tombstoned step. |
 | `resolution-clear-vs-retain.property.test.js` | A completed resolution clears its record; one that fails or is abandoned retains it and changes nothing. |
-| `resolution-propagates-next-cycle.property.test.js` | A resolution issues no push, and the resolved state propagates on the next cycle per the resolved-against baseline. |
+| `resolution-propagates-next-cycle.property.test.js` | A resolution issues no push, and the resolved state propagates on the next cycle per the resolved-against baseline, also a recording deleted here after a kept version of its project. |
 | `resolution-recoverability.property.test.js` | Both sides' step records stay in the history through a successful resolution, and the retained snapshot is never cleared. |
-| `resolve-conflict-fixtures.test.js` | Hand-built fixtures for step histories that are easy to get wrong: interleaved re-records, tombstones, and delete-versus-change; and what the shared builder makes of a kept version: its name and metadata, its active steps winning step by step, and a recording only the other version holds staying as it is there. |
+| `resolve-conflict-fixtures.test.js` | Hand-built fixtures for step histories that are easy to get wrong: interleaved re-records, tombstones, and delete-versus-change; and what a kept version keeps through the shared builder: a recording's name and metadata and its active steps winning step by step, and a project's own name and metadata with every recording left as this device holds it. |
 | `resolve-explicit-logical-id.property.test.js` | A per-step divergence requires explicit input, and histories are never combined unless the user supplies the combination. |
 | `revision-r1-scenarios.test.js` | Hand-built multi-cycle storylines pinning the round-trips the pull-first order enables. |
 | `safeguard-composition.property.test.js` | Stamp compatibility, schema validation, and per-project error isolation compose without any of them becoming a Conflict. |

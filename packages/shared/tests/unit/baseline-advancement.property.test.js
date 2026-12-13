@@ -780,7 +780,9 @@ describe('Baseline advances only on confirmed agreement or adoption, never on pu
             'the baseline does not advance to the adopted state',
           );
         }
-        if (projectLevel && adopt === 'accept') {
+        if (projectLevel && !deletion) {
+          // A review or a Conflict of the project's own name and metadata
+          // decides them alone (SP-10, SP-16).
           assert.equal(
             baseline.digest,
             digestProject({ ...incomingProject, recordings: seedStaleBaseline ? stale : [] }),

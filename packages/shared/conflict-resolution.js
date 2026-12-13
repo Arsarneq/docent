@@ -871,9 +871,13 @@ function removeRecordingFromProject(project, recording_id) {
  * never runs during a sync cycle and never auto-decides an outcome.
  *
  * The caller supplies `resolvedState`, the state the user chose:
- *   - **Keep / merge** — a recording copy (recording-level Conflict) or a project
- *     copy (project-level Conflict) whose committed `steps` history is the chosen
- *     resolution, expressed through the latest active version per `logical_id`
+ *   - **Keep a project's own fields** — for a project present on both sides
+ *     (the Conflict is on its name and metadata), the chosen copy's name and
+ *     metadata are adopted onto the project as this device holds it, every
+ *     recording left as it is; the agreement on those fields alone advances.
+ *   - **Keep / merge** — a recording copy (recording-level Conflict) or the
+ *     surviving project copy of a delete-vs-change Conflict, whose committed
+ *     `steps` history is the chosen resolution, expressed through the latest active version per `logical_id`
  *     over an APPEND-ONLY history. The user encodes their per-`logical_id` choice
  *     by which record is the active (latest-`uuid`) version; they NEVER express it
  *     by dropping records. Accordingly the chosen state must RETAIN every step
@@ -1026,6 +1030,35 @@ export function resolveConflict(state, projects, unitRef, resolvedState, options
     resolvedCopy = deepCopy(resolvedState);
   } catch {
     return { ok: false, kind: 'conflict', reason: 'apply-failed', item, projects: currentProjects };
+  }
+
+  // A project present on both sides diverged on its own name and metadata (the
+  // project Unit, recordings excluded; sync-protocol SP-9): keeping a version
+  // adopts the chosen side's own fields onto the project as this device holds
+  // it, and leaves every recording as it is here, each settled by its own
+  // classification on the next cycle (SP-16).
+  if (!isRecordingLevel && item.local != null && item.incoming != null) {
+    const index = currentProjects.findIndex(
+      (project) => project && project.project_id === item.project_id,
+    );
+    if (index < 0 || typeof resolvedCopy.name !== 'string') {
+      return {
+        ok: false,
+        kind: 'conflict',
+        reason: 'apply-failed',
+        item,
+        projects: currentProjects,
+      };
+    }
+    const adoptedProject = withProjectFields(currentProjects[index], resolvedCopy);
+    const nextProjects = currentProjects.map((project, i) =>
+      i === index ? adoptedProject : project,
+    );
+    // The agreement on the project's own fields alone advances to the
+    // resolved-against incoming copy; each recording's entry stays.
+    advanceProjectFieldsBaselineEntry(state, item.project_id, item.incoming, now);
+    clearDecidedItem(state, unitRef, item);
+    return { ok: true, kind: 'conflict', reason: null, item, projects: nextProjects, retained };
   }
 
   // Structural check: the chosen state must carry the history at the right

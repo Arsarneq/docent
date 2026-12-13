@@ -1676,21 +1676,24 @@
       "doc": "docs/api/sync-protocol.md",
       "clause": "SP-16",
       "tag": "check-exists",
-      "check-ref": "Retain-every-record and tombstones-stay-tombstoned are pinned by packages/shared/tests/unit/resolution-append-only-tombstone.property.test.js; the no-default rejection of an absent choice by packages/shared/tests/unit/resolution-clear-vs-retain.property.test.js (with the explicit DELETE_RESOLUTION path driven by packages/shared/tests/unit/resolve-conflict-fixtures.test.js); both sides' step records after a resolution by packages/shared/tests/unit/resolution-recoverability.property.test.js. The builder both platforms use, buildResolvedState: the kept side's active steps win step by step, a recording's and a project's own name and metadata are the kept side's alone, and a recording only the other side holds stays as it is there, by its cases in packages/shared/tests/unit/resolve-conflict-fixtures.test.js; that the extension's and the desktop's sync hosts both import it, by packages/shared/tests/unit/placement-contract.test.js (npm run test:shared); the desktop panel's keep choice end to end, by its two regression_343 cases in packages/desktop/tests/integration/panel-advanced-flows.spec.js (npm run test:integration).",
+      "check-ref": "Retain-every-record and tombstones-stay-tombstoned are pinned by packages/shared/tests/unit/resolution-append-only-tombstone.property.test.js; the no-default rejection of an absent choice by packages/shared/tests/unit/resolution-clear-vs-retain.property.test.js (with the explicit DELETE_RESOLUTION path driven by packages/shared/tests/unit/resolve-conflict-fixtures.test.js); both sides' step records after a resolution by packages/shared/tests/unit/resolution-recoverability.property.test.js. The builder both platforms use, buildResolvedState, with resolveConflict: in a kept recording the kept side's active steps win step by step and its name and metadata are the kept side's alone, and a kept project takes the kept side's own name and metadata and leaves every recording as this device holds it, by their cases in packages/shared/tests/unit/resolve-conflict-fixtures.test.js, and a recording deleted here staying deleted and reaching the server on the next cycle by the regression_343 case of packages/shared/tests/unit/resolution-propagates-next-cycle.property.test.js; that the extension's and the desktop's sync hosts both import it, by packages/shared/tests/unit/placement-contract.test.js (npm run test:shared); the desktop panel's keep choice end to end, by its two regression_343 cases in packages/desktop/tests/integration/panel-advanced-flows.spec.js (npm run test:integration).",
       "test-cases": [
         "resolving to an append-only superset keeps every record, yields ≤1 active step per logical_id, and keeps tombstones tombstoned",
         "keeps a step tombstoned in the chosen state out of the Active View (regression example)",
-        "preserves append-only history and tombstones for a project-level conflict (regression example)",
+        "a project-level keep takes the chosen name and leaves each recording as this device holds it (regression example)",
         "abandoning a Conflict with no choice retains it and changes nothing (no-resolution → retained)",
         "a successful keep/merge resolution retains every step record of BOTH the local and incoming versions, and preserves the retained snapshot",
         "resolving a recording-level conflict with a union superset keeps both histories recoverable (regression example)",
-        "resolving a project-level conflict retains step records from both sides across recordings (regression example)",
+        "resolving a project-level conflict takes the chosen name and leaves each recording as this device holds it (regression example)",
         "regression_noissue_keeps_both_sides_steps_and_only_the_kept_sides_name_and_metadata",
         "regression_343_a_step_only_the_other_side_has_is_left_deleted",
         "regression_343_a_step_the_kept_side_deleted_stays_deleted_after_a_newer_edit_on_the_other_side",
         "regression_343_a_kept_project_takes_the_kept_sides_own_name_and_metadata",
-        "regression_343_a_kept_project_leaves_a_recording_only_the_other_side_holds_as_that_side_holds_it",
-        "its sync host builds a kept version with the shared buildResolvedState"
+        "regression_343_keeping_your_version_of_a_project_leaves_every_recording_as_this_device_holds_it",
+        "regression_343_keeping_the_incoming_version_of_a_project_takes_its_name_and_metadata_and_no_recording",
+        "regression_343_keeping_your_version_of_a_project_leaves_a_recording_deleted_here_deleted",
+        "regression_343_a_step_only_the_server_has_is_left_deleted",
+        "regression_343_a_step_you_deleted_stays_deleted_after_a_newer_server_edit"
       ]
     },
     {

@@ -2371,8 +2371,8 @@ async function handleResolveConflict(unitRef, side) {
     return;
   }
 
-  // The shared builder both panels use: the chosen side's active steps win, and
-  // a chosen side that is absent is accepting the deletion.
+  // The shared builder both platforms' sync hosts use; a chosen side that is
+  // absent is accepting the deletion.
   const resolvedState = buildResolvedState(item, side);
 
   const result = resolveConflict(state, sessionState.projects, unitRef, resolvedState);

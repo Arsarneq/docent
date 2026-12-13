@@ -628,7 +628,7 @@ function doResolveConflict(state, projects, ref, item, action, nextUuid) {
       action === 'keepIncoming'
         ? (item.incoming ?? live ?? item.local)
         : (live ?? item.local ?? item.incoming);
-    // The shared builder both panels use, with the fold as the version not kept.
+    // The shared builder both platforms' sync hosts use, with the fold as the version not kept.
     resolvedState = buildResolvedState({ ...item, local: keep, incoming: fold }, 'local', {
       newUuid: nextUuid,
     });
