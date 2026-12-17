@@ -187,7 +187,7 @@ test.describe('Desktop Panel: capture timings while a re-record is open', () => 
     ]);
   });
 
-  test('a re-record cancelled while recording keeps its capture running and measuring again', async ({
+  test('a re-record cancelled while recording ends its capture held and starts one that measures', async ({
     page,
   }) => {
     const from = await recordingWithAStep(page);
@@ -196,7 +196,12 @@ test.describe('Desktop Panel: capture timings while a re-record is open', () => 
     await page.click('#btn-rerecord-cancel');
     await expect(page.locator('#rerecord-banner')).toBeHidden();
 
-    expect(await stepsSince(page, from)).toEqual(['stop on', 'start held']);
+    expect(await stepsSince(page, from)).toEqual([
+      'stop on',
+      'start held',
+      'stop held',
+      'start on',
+    ]);
     expect((await trace(page)).measuring).toBe(true);
     await expect(page.locator('#recording-badge')).toContainText('Recording');
   });

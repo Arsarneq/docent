@@ -147,3 +147,47 @@ realInput(
     await page.close();
   },
 );
+
+// Regression: #980 — with capture left running by Cancel, typing still in its
+// field was not ended before Cancel's clear, so it was written when the field
+// lost focus and landed in the next step.
+// https://github.com/Arsarneq/docent/issues/980
+realInput(
+  'regression_980_typing_still_in_its_field_at_cancel_does_not_land_in_the_next_step',
+  async ({ context, serviceWorker, testPage }) => {
+    await setTestContent(testPage, '<input id="field"><button id="go">Go</button>');
+    const extensionId = new URL(serviceWorker.url()).host;
+    const page = await context.newPage();
+    await page.goto(`chrome-extension://${extensionId}/sidepanel/index.html`);
+    await page.waitForSelector('#view-projects:not(.hidden)');
+    await createProject(page, PROJECT);
+    await createRecording(page, 'T');
+
+    await testPage.bringToFront();
+    await testPage.click('#go');
+    await expect(page.locator('#pending-action-count')).not.toHaveText('0');
+    await page.fill('#narration-input', 't1');
+    await page.click('#btn-commit-step');
+    await expect(page.locator('.step-item')).toHaveCount(1);
+
+    // Capture is running when the re-record starts, so Cancel leaves it running.
+    await expect(page.locator('#recording-badge')).toHaveText('Recording');
+    await page.locator('[data-action="edit"]').first().click();
+    await expect(page.locator('#rerecord-banner')).toBeVisible();
+    await testPage.bringToFront();
+    await testPage.focus('#field');
+    await testPage.keyboard.type('held');
+    await page.click('#btn-rerecord-cancel');
+    await expect(page.locator('#rerecord-banner')).toBeHidden();
+    await expect(page.locator('#recording-badge')).toHaveText('Recording');
+
+    await testPage.bringToFront();
+    await testPage.click('#go');
+    await waitForActionsToSettle(serviceWorker, testPage);
+    const pending = await getPendingActions(serviceWorker);
+    expect(pending.map((a) => [a.type, a.value ?? a.element?.selector])).toEqual([
+      ['click', '#go'],
+    ]);
+    await page.close();
+  },
+);
