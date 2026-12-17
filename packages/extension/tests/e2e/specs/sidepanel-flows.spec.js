@@ -1145,10 +1145,10 @@ test.describe('Side Panel — Two panels open', () => {
   });
 
   // Cancel on a re-record stops the capture and starts it again where it was
-  // running (#980). The worker can refuse that start after it accepted the stop
-  // (the recording stopped being the active one in between); the refusal is
-  // given here as the worker words it, at the panel's own message call, since
-  // no second panel can be timed between the two messages.
+  // running (#980). The worker can refuse that start after it accepted the stop;
+  // the refusal is given here in the worker's words for a start with no active
+  // recording, at the panel's own message call, since nothing can be timed
+  // between the two messages.
   test('a restart the worker refuses after Cancel on a re-record is told to the person', async ({
     panelPage,
     serviceWorker,
