@@ -215,6 +215,7 @@ for (const theme of THEMES)
         document.querySelector('#view-projects').insertAdjacentHTML(
           'afterbegin',
           `<p><span class="badge badge--deleted">deleted</span></p>
+           <p><button type="button" class="attention-badge attention-badge--review">Review</button></p>
            <p><button type="button" class="attention-badge attention-badge--conflict">Conflict</button></p>
            <div class="storage-quota-banner">Storage is almost full.</div>
            <div class="storage-quota-banner exceeded">Storage is full.</div>
