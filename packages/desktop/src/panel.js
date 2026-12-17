@@ -1559,24 +1559,29 @@ function discardRerecord() {
 
 btnRerecordCancel.addEventListener('click', async () => {
   const wasRecordingBefore = previousRecordingView;
-  // A capture the cancel ends is stopped first and waited for (DCP-2: what its
-  // stop drains arrives apart from the stop's result), so the discard below
-  // also discards what the stop drains.
-  if (!wasRecordingBefore) {
-    if (isRecording) await stopWithCompleteness();
-    else await invoke('stop_capture');
-  }
+  const resume = wasRecordingBefore && isRecording;
+  // The capture is stopped first and waited for (DCP-2: what its stop drains
+  // arrives apart from the stop's result), so the discard below also discards
+  // what the stop drains: typing still open in its field belongs to the
+  // re-record (#980). A re-record paused after a recording that was running
+  // has no capture to stop.
+  if (isRecording) await stopWithCompleteness();
+  else if (!wasRecordingBefore) await invoke('stop_capture');
+  isRecording = false;
   discardRerecord();
   settleFocus('recording');
 
-  if (!wasRecordingBefore) {
-    isRecording = false;
-  } else {
-    // The capture keeps running as the recording's own: it measures again.
-    await invoke('set_capture_timings_measuring', { measuring: true });
+  try {
+    if (resume) {
+      // The capture runs again as the recording's own, and measures again.
+      await startPlainCapture();
+      isRecording = true;
+    }
+  } finally {
+    // A start that fails leaves the badge saying what is true: not recording.
+    updateRecordingUI();
+    updateCommitButton();
   }
-  updateRecordingUI();
-  updateCommitButton();
 });
 
 // The commit buttons (both narration and simple mode) already pass
