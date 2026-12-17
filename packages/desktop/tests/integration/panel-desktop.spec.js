@@ -892,4 +892,41 @@ test.describe('Desktop Panel: the live list of a step', () => {
       'Third',
     ]);
   });
+
+  // The rows are a view of the pending actions. Where the two have come apart,
+  // the next action brings the whole list back to what is pending.
+  test('a list that fell behind the pending actions is rebuilt at the next action', async ({
+    page,
+  }) => {
+    await openPanel(page, server);
+    await seedRecordedStep(page, {
+      project: 'Fell behind',
+      recording: 'R',
+      actions: null,
+      narration: null,
+    });
+    const click = (sequence_id, text) => ({
+      type: 'click',
+      timestamp: Date.now(),
+      capture_mode: 'accessibility',
+      context_id: 1,
+      sequence_id,
+      element: { text, tag: 'Button', selector: `#${text}` },
+    });
+    await fireCaptureActions(page, [click(1, 'First'), click(3, 'Third')]);
+    const listed = page.locator('#pending-action-list > *');
+    await expect(listed).toHaveCount(2);
+    await page.evaluate(() => document.querySelector('#pending-action-list').firstChild.remove());
+
+    await fireCaptureActions(page, [click(2, 'Second')]);
+
+    await expect(listed).toHaveCount(3);
+    const texts = await listed.allTextContents();
+    expect(texts.map((t) => t.match(/First|Second|Third/)?.[0])).toEqual([
+      'First',
+      'Second',
+      'Third',
+    ]);
+    await expect(page.locator('#pending-action-count')).toHaveText('3');
+  });
 });
