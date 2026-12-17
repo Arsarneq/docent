@@ -78,11 +78,9 @@ From [`views.html`](../../../packages/shared/views/views.html) and
   [Shared Core](../../architecture/system/shared-core.md#shared-views--one-fragment-two-shells)
   owns); the text on a
   primary button is a colour of its own in each theme, so a primary button
-  meets the 4.5 to 1 contrast the scan asks for in both. Accent-coloured and
-  red text on the soft accent background (the recording badge, the
-  attention and deleted badges, the full-storage banner and the desktop's
-  silent-hooks warning) has colours of its own in each theme for the same
-  reason.
+  meets the 4.5 to 1 contrast the scan asks for in both. Text on the soft
+  accent background, accent-coloured or red, has colours of its own in each
+  theme for the same reason.
 
 Outside the fragment each shell adds markup of its own, which the enumeration
 above leaves to the shell. Both shells carry a header with the recording badge,

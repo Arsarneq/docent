@@ -1029,7 +1029,7 @@ input[type='password']:focus {
   margin-bottom: 12px;
   font-size: 12px;
   font-weight: 500;
-  color: var(--color-accent);
+  color: var(--color-accent-on-soft);
 }
 
 /* ── Storage-quota warning banner (#127) ──────────────────────────────────── */
@@ -1046,7 +1046,7 @@ input[type='password']:focus {
   margin-bottom: 12px;
   font-size: 12px;
   font-weight: 500;
-  color: var(--color-accent);
+  color: var(--color-accent-on-soft);
 }
 
 /* Hard quota failure (QuotaExceededError) — escalate to the danger palette. */
@@ -1200,7 +1200,7 @@ input[type='password']:focus {
 
 .sync-workflow-redirect {
   font-size: 12px;
-  color: var(--color-danger);
+  color: var(--color-danger-on-soft);
   background: var(--color-accent-soft);
   padding: 6px 10px;
   border-radius: var(--radius);
