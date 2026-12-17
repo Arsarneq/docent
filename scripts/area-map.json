@@ -356,6 +356,11 @@
       "governed-by": ["docs/test/unit.md"]
     },
     {
+      "path": "packages/shared/tests/unit/test-workflow-concurrency.test.js",
+      "reason": "Unit test of the suite workflow's concurrency setting — it reads .github/workflows/test.yml and holds the rule the CI guide states for superseded PR runs; the unit-suite orientation lists it.",
+      "governed-by": ["docs/guides/ci.md", "docs/test/unit.md"]
+    },
+    {
       "path": "packages/shared/tests/unit/report-clause-doc-words.test.js",
       "reason": "Unit tests for the word report over the documents that hold clauses — they exercise the report script itself, and the unit-suite orientation lists them.",
       "governed-by": ["docs/test/unit.md"]
@@ -475,6 +480,22 @@
       "path": "packages/shared/tests/unit/{render,render-views,sync-conflict-ui,simple-mode}.test.js",
       "reason": "UI-subject unit suites — they exercise the shared panel fragment's rendering, the conflict-view module, and simple-mode step creation and rendering; their contract is the panel-ui area's doctrine as a unit, not the sync/format union their tree ride supplies. They also build and render the format's step records (logical_id, step_number, step_type/expect) and pin the canonical active-view resolution the render module reuses, so the session-format doc governs them beside the panel-ui set, and the unit-suite orientation lists them.",
       "governed-by": ["area:panel-ui", "docs/technical/session-format.md", "docs/test/unit.md"]
+    },
+    {
+      "path": "packages/extension/sidepanel/index.shell.html",
+      "reason": "The extension shell page — the accessibility requirements document states the ARIA facts of this shell's own markup, so an edit here owes that document a line beside the sidepanel area's doctrine.",
+      "governed-by": [
+        "area:extension/sidepanel",
+        "docs/requirements/non-functional/accessibility.md"
+      ]
+    },
+    {
+      "path": "packages/desktop/src/index.shell.html",
+      "reason": "The desktop shell page — the accessibility requirements document states the ARIA facts of this shell's own markup, so an edit here owes that document a line beside the shell area's doctrine.",
+      "governed-by": [
+        "area:desktop-windows/shell",
+        "docs/requirements/non-functional/accessibility.md"
+      ]
     },
     {
       "path": "packages/shared/{conflict-resolution,sync-digest,sync-client}.js",
@@ -961,13 +982,18 @@
     },
     {
       "path": "packages/desktop/src-tauri/tests/{capture_integration,file_dialog_test}.rs",
-      "reason": "The real-input binaries: the integration suite that drives OS input and asserts user actions captured, programmatic effects filtered, the deduplication suppressions, and the OS-chrome and taskbar proxies; and the local-only file-dialog navigation exercise of those same suppressions. Their subject is the core rule separating a user action from an effect and the proxy rules for actions outside the capture layer's view, the Windows specifics beneath them, the retired desktop manual history that names their tests as its replacements, and the suite orientation that lists them.",
+      "reason": "The real-input binaries: the integration suite that drives OS input and asserts user actions captured, programmatic effects filtered, the deduplication suppressions, and the OS-chrome and taskbar proxies; and the file-dialog navigation exercise of those same suppressions. Their subject is the core rule separating a user action from an effect and the proxy rules for actions outside the capture layer's view, the Windows specifics beneath them, the retired desktop manual history that names their tests as its replacements, and the suite orientation that lists them.",
       "governed-by": [
         "docs/architecture/system/capture-principles.md",
         "docs/architecture/application/desktop/windows/capture-principles.md",
         "docs/test/manual/windows.md",
         "docs/test/desktop-rust.md"
       ]
+    },
+    {
+      "path": "packages/desktop/src-tauri/tests/support/desktop_guard.rs",
+      "reason": "The desktop guard the test files that share one desktop hold: a test leaves the windows and the held keys as it found them, or fails, and the guard puts the pointer back. The Rust test guide states its contract and which files hold it.",
+      "governed-by": ["docs/test/desktop-rust.md"]
     },
     {
       "path": "packages/desktop/src-tauri/tests/capture_lifecycle_test.rs",
@@ -1019,7 +1045,7 @@
     },
     {
       "path": "packages/desktop/src-tauri/tests/real_window_tests_test.rs",
-      "reason": "The guard that a unit test opening a real window or dialog runs one at a time: it reads the crate's source and fails where such a test lacks the serial mark. It states no capture rule; the suite orientation lists the binary.",
+      "reason": "The guard that a unit test opening a real window or dialog runs one at a time, and that an integration test sharing the desktop holds the desktop guard: it reads the crate's source and its test files and fails where such a test lacks the serial mark or the guard. It states no capture rule; the suite orientation lists the binary.",
       "governed-by": ["docs/test/desktop-rust.md"]
     },
     {
@@ -1168,7 +1194,7 @@
     },
     {
       "path": "packages/extension/tests/e2e/specs/registry-departures.spec.js",
-      "reason": "The registry departure-route spec: the departure routes and the arrival-side lazy reseed pinned through the worker-state introspection handle, with suspension loss simulated and labeled. The extension capture doctrine owns the departure routes and its row names this spec (ECP-3); the extension runtime states the handle's surface, and its persisted-state judgment cites this spec's simulated-loss probes of the rebuildable-state class and the programmatic-tab correlation marker (ERT-1); the extension capture doctrine's exceptions judgment names this spec in its justification (ECP-12); the end-to-end suite document lists it and states the harness contract.",
+      "reason": "The registry departure-route spec: the departure routes and the arrival-side lazy reseed pinned through the worker-state introspection handle, with the registry's suspension loss simulated and labeled and the page-opened tab set held across a real worker stop. The extension capture doctrine owns the departure routes and its row names this spec (ECP-3); the extension runtime states the handle's surface, and its persisted-state judgment cites this spec's simulated-loss probe of the rebuildable-state class and its worker-stop case for the page-opened tab set (ERT-1); the extension capture doctrine's exceptions judgment names this spec in its justification (ECP-12); the end-to-end suite document lists it and states the harness contract.",
       "governed-by": [
         "docs/architecture/application/extension/capture-principles.md",
         "docs/architecture/application/extension/runtime.md",
@@ -1236,6 +1262,11 @@
       "path": "packages/shared/tests/unit/send-gate.test.js",
       "reason": "Both panels' send gate, run against the shared module: button state, recording selection, the confirmation summary, and the cancel path. The dispatch protocol defines send eligibility and names this suite as its pin (DI-13); the unit-suite orientation lists it.",
       "governed-by": ["docs/api/dispatch.md", "docs/test/unit.md"]
+    },
+    {
+      "path": "packages/shared/tests/unit/metadata-editor.test.js",
+      "reason": "Both panels' metadata editor, run against the shared module: the rows a stored map is drawn as and the map a save writes. The sync protocol holds an absent map and an empty one apart (SP-9), the extension guide states how the editor saves rows, and the unit-suite orientation lists the suite.",
+      "governed-by": ["docs/api/sync-protocol.md", "docs/user/extension.md", "docs/test/unit.md"]
     },
     {
       "path": "packages/extension/tests/unit/{frame-trust,service-worker-static-import}.test.js",

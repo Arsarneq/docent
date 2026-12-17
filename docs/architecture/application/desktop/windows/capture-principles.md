@@ -24,12 +24,12 @@ numeric sequence.
 | Role                   | What it does                                                                                                                                                     |
 | ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Input Thread           | Runs the low-level hooks (WH_MOUSE_LL, WH_KEYBOARD_LL). It makes no accessibility call itself.                                                                   |
-| Pre-capture Describers | Describe the clicked element for the mouse hook, one click at a time, each with its own accessibility client.                                                    |
+| Pre-capture Describers | Describe the pressed element for the mouse hook, one press at a time, each with its own accessibility client.                                                    |
 | Worker Pool            | 3 threads. They make every other accessibility query and produce ActionEvents.                                                                                   |
 | Bridge Thread          | Dispatches raw events from the input thread to the workers.                                                                                                      |
 | Value Listener         | Watches the value of the field being typed into, one field at a time, and receives the value each change carries (DCP-18). It makes no other accessibility call. |
 
-At left mouse-up on a non-drag click, and at right/middle button-down, the mouse hook asks a pre-capture describer for the clicked element. The element is described while the target window is still alive, before the click takes effect. Its locator match statistics are not measured there (DCP-15).
+At left, right and middle button-down, the mouse hook asks a pre-capture describer for the element pressed. The element is described while the target window is still alive, before the press takes effect. Its locator match statistics are not measured there (DCP-15). A left click is written on the element its press was made on, so a control that changes what is under the pointer at its press is the one the click names.
 
 The hook waits for the answer for at most a budget set at start from the system's low-level hook timeout, so the hook is never held past that timeout, whatever the clicked application does. The hook dispatches every click, in order, whether or not an element came. A click that got none is described by its worker (DCP-13 lists every way a click gets none, and what that costs). The hook's waits dispatch no message, so no other hook call runs inside them.
 
@@ -90,6 +90,12 @@ OS/shell proxies in the table below. Interactions that would appear covered but
 are not are kept as
 [exceptions within the surface](#exceptions-within-the-surface) (core
 [CP-15](../../../../architecture/system/capture-principles.md#capture-surface)).
+Input another program injects through the operating system (an assistive
+tool, a touchpad driver or an automation tool, for example) reaches the hooks as
+the person's own does and is recorded as theirs, on both hooks alike: the mark
+Windows puts on injected input says only that a program sent it, not whether the
+person made it. A program's own scroll of its window comes through no hook, so
+the desktop's `scroll` is always wheel input.
 
 **DCP-5.** Within that surface, three scope filters decide whether an
 in-surface event enters the recording (WinEvents additionally pass the
@@ -111,7 +117,9 @@ event attributed to no window is judged by the target filter alone:
   The setting is a persisted toggle, default on, applied when the app starts and the moment it changes; the exclusion takes priority over the target filter, so selecting Docent itself as the target still excludes it while the exclusion is on.
 
 - **Resolvable window** — an event whose window is already destroyed by the
-  time it is examined (its process can no longer be resolved) is skipped.
+  time it is examined (its process can no longer be resolved) is skipped. The
+  one exception is the destroy of a window whose `context_open` was written:
+  the filters judge it by the process read at that open (DCP-7).
 
 ---
 
@@ -150,7 +158,7 @@ WinEvents are additionally **foreground-gated**: the Input_Thread tracks the
 foreground process — seeded from the foreground window when capture starts,
 updated by foreground-change events and by clicks landing in a different
 top-level window, each only when it passes the scope filters — and a WinEvent other than a
-foreground change MUST NOT be dispatched from any other process. Low-level
+foreground change MUST NOT be dispatched from any other process, save the destroy of a window whose `context_open` was written (DCP-7): Windows puts another window in front before it reports that destroy. Low-level
 input is deliberately not foreground-gated: keyboard input is attributed to
 the foreground window by construction (or to no window, above), and a click into a background window
 is itself the user action that makes that window foreground.
@@ -180,30 +188,31 @@ CP-7):
 programmatic ones using **input correlation**: WinEvent callbacks MUST be
 dispatched only when correlated with a preceding low-level input event.
 
-| WinEvent                   | Correlation source  | Additional filter                                                                                                                                                                                                                                                  |
-| -------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `EVENT_SYSTEM_FOREGROUND`  | Any low-level input | Skipped when its root window is the one the last switch into the window in front named (a left, right or middle press into a different window dispatches its switch at button-down, before the press; the switches that introduce a window count as DCP-20 states) |
-| `EVENT_OBJECT_FOCUS`       | Not dispatched      | Writes nothing (DCP-13)                                                                                                                                                                                                                                            |
-| `EVENT_OBJECT_CREATE`      | Any low-level input | A real, visible top-level window with no parent (no `WS_CHILD` style; `GetParent` returns nothing — for a popup window that is its owner); within `WINDOW_LIFECYCLE_CORRELATION_MS`                                                                                |
-| `EVENT_OBJECT_DESTROY`     | Any low-level input | A titled, unowned top-level window whose open was dispatched and whose root is not the foreground window; within `WINDOW_LIFECYCLE_CORRELATION_MS`                                                                                                                 |
-| `EVENT_OBJECT_VALUECHANGE` | Keyboard input only | Same root window as keyboard                                                                                                                                                                                                                                       |
-| `EVENT_OBJECT_SELECTION`   | Any low-level input | Same root window as the input; one a press made, by a click or a drag, is written after that press's action, and only in a list or combo box the focus is in (session format, `select`)                                                                            |
+| WinEvent                   | Correlation source  | Additional filter                                                                                                                                                                                                                                                                                                                          |
+| -------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `EVENT_SYSTEM_FOREGROUND`  | Any low-level input | Skipped when its root window is the one the last switch into the window in front named (a left, right or middle press into a different window dispatches its switch at button-down, before the press; the switches that introduce a window count as DCP-20 states)                                                                         |
+| `EVENT_OBJECT_FOCUS`       | Not dispatched      | Writes nothing (DCP-13)                                                                                                                                                                                                                                                                                                                    |
+| `EVENT_OBJECT_CREATE`      | Any low-level input | A real top-level window with no parent (no `WS_CHILD` style; `GetParent` returns nothing, which for a popup window is its owner); within `WINDOW_LIFECYCLE_CORRELATION_MS` of an input that is no key the system takes (DCP-14: the task switcher an Alt+Tab shows is not a window the person opened); its open is written by the next row |
+| `EVENT_OBJECT_SHOW`        | Any low-level input | The first showing of a window whose creation passed the row above; within `WINDOW_LIFECYCLE_CORRELATION_MS`. It writes that window's `context_open`, behind the click or drag of a press it comes under; a window destroyed before that press's release writes neither open nor close                                                      |
+| `EVENT_OBJECT_DESTROY`     | Any low-level input | A titled, unowned top-level window whose open was dispatched and whose root is not the foreground window; within `WINDOW_LIFECYCLE_CORRELATION_MS`. Where the window is gone by its destroy, its title, owner and process are those it had at its open                                                                                     |
+| `EVENT_OBJECT_VALUECHANGE` | Keyboard input only | Same root window as keyboard                                                                                                                                                                                                                                                                                                               |
+| `EVENT_OBJECT_SELECTION`   | Any low-level input | Same root window as the input; one a press made, by a click or a drag, is written after that press's action, and only in a list or combo box the focus is in (session format, `select`); one late after a click elsewhere writes nothing (below)                                                                                           |
 
 An `EVENT_OBJECT_VALUECHANGE` with no keyboard input to correlate with writes
 nothing. Where it comes from the control that holds the keyboard focus in the
 window in front, it marks the field that has the focus there (DCP-9); any other
 marks nothing.
 
-By the foreground row, a foreground change is recorded as a `context_switch` whenever it
-passes the scope filters (DCP-5), follows a low-level input within
-`FOREGROUND_CORRELATION_MS` and names a root window other than the last switch's
-— including two activations core
-[CP-17](../../../../architecture/system/capture-principles.md#context-establishment)
-calls cascades: the activation of a window whose `context_open` the same user
-action records, and the activation the system gives, after a window closes, to a
-window the recording already introduced (the window behind one closed by its
-title-bar close button, which DCP-6 records as a `context_close`, for example). Recording them
-is a capture gap against core CP-17.
+An `EVENT_OBJECT_SELECTION` later than `CLICK_REDUNDANCY_MS` after a left click, with no input since, outside the control clicked and the controls that hold it, is the application's response to what the click started and writes nothing: a folder list that highlights the folder you came from after a click in the address bar opened its parent, for example. Where a program draws all its controls in one window, every selection in it counts as inside the control clicked, so such a selection there is written.
+
+By the foreground row, a foreground change is recorded as a `context_switch` whenever it passes the scope filters (DCP-5), follows a low-level input within `FOREGROUND_CORRELATION_MS` and names a root window other than the last switch's. The two activations core [CP-17](../../../../architecture/system/capture-principles.md#context-establishment) calls cascades write nothing:
+
+| The activation                                                                                                                                                                  | Why it is a cascade                                                                                                              | For example                                                                                                |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| Of a window, within `FOREGROUND_CORRELATION_MS` after its `context_open` was written                                                                                            | The open is the window's establishment                                                                                           | The window a click opens comes in front                                                                    |
+| Of a window the recording already introduced (DCP-20), given by the system once the window the input went to is closed or hidden; the input is no key the system takes (DCP-14) | The close is the chain's first change of context (core CP-8), written or not (DCP-13 lists where it is not), and this follows it | The window behind one closed by its title-bar close button (DCP-6), or behind a dialog answered with a key |
+
+A window that is no longer shown counts as closed here, destroyed or not: a program can hide the window it closes and destroy it later, and the person sees the same. After a close, the activation of a window the recording has not introduced is that window's establishment and is written.
 
 **DCP-8.** **Window-scoping:** Value changes and selections are only
 correlated with input from the same root window — value changes against the keyboard input's
@@ -333,10 +342,11 @@ Nothing else ends the typing. Six things that might seem to:
 
 DCP-17 states what the file holds for a buffered dead key and for a key held behind one.
 
-Two examples of a value change that comes after the action that ended the typing:
+Three examples of a value change that comes after the action that ended the typing:
 
 - a program is slow to take the last key;
 - the click itself caused a value change within a second of the last key (a button that clears the field, a suggestion that fills it). The extension does not write this one, a value the page set being no entry; a departure from the extension (core CP-19; [docent#710](https://github.com/Arsarneq/docent/issues/710)).
+- a key that enters no text, behind which the program set the field's value (Tab or Enter accepting a suggestion the program offered, a function key whose command fills the field). The value is the field's next `type` behind the key (the table above), holding the program's text, where by core CP-21 the file holds the key alone, as the extension does for a value the page set: a departure (core CP-19; [docent#1055](https://github.com/Arsarneq/docent/issues/1055)). Taken as no `type`, such a value would lose a key that only it holds (DCP-18's first open case).
 
 **A wheel or a drop over an inactive window.** The switch DCP-20 writes ahead of it ends nothing, the window not having come to the front. A person who types "ab", turns the wheel over a second recorded window and types "c" in the same field leaves the `context_switch`, the `scroll` and the one `type` "abc", as the extension does. A DCP-20 switch into the window in front does end the typing. A recorded window that comes to the front with no input that correlates writes no `context_switch` and ends nothing.
 
@@ -447,10 +457,10 @@ Not measured, for either table: an Electron program itself, a WebView2 host, a t
 
 **Open cases.** Exactly two cases stay open. Each is a held fact left unwritten, and nothing in the recording says it is not known: a departure (core CP-18, CP-19, CP-20), which the same issue tracks.
 
-| The case                                                                                                                                                                                                                          | What the file lacks                                                                                                                     |
-| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
-| A value taken lacks what the last key before its value change did. The program raised that change for an earlier key and had not applied the last key when it answered the read or raised the event                               | That key is in neither the `type` nor a `key`. Nothing the worker holds tells such a value from one that holds the key                  |
-| A value change whose text no buffered key carries (an accepted suggestion, a composed character), whose event carried no value the desktop received before a later key was dispatched, is read only after that key was dispatched | The value is not taken, and its text is in no action. The value read then could hold what later keys did, which the person did not have |
+| The case                                                                                                                                                                                                                          | What the file lacks                                                                                                                                                                                                  |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A value taken lacks what the last key before its value change did. The program raised that change for an earlier key and had not applied the last key when it answered the read or raised the event                               | That key is in neither the `type` nor a `key`, and only a value taken behind the key that ended the typing can hold it (DCP-9, docent#1055). Nothing the worker holds tells such a value from one that holds the key |
+| A value change whose text no buffered key carries (an accepted suggestion, a composed character), whose event carried no value the desktop received before a later key was dispatched, is read only after that key was dispatched | The value is not taken, and its text is in no action. The value read then could hold what later keys did, which the person did not have                                                                              |
 
 ---
 
@@ -753,6 +763,7 @@ After a typing worker gives its role up at a commit, two things hold for deliver
 - A key the system takes before the hooks are handed it is not written. Win+D (show desktop), Win+L (lock screen) and Ctrl+Shift+Esc (Task Manager) are three such keys; Windows decides the set, and the three do not close it.
 - An action an assistive technology makes by calling UI Automation patterns directly (voice control, a screen reader invoking `SelectionItem.Select`) is not written: it comes with no low-level input, so its effects are classified as programmatic. A known limit of input correlation, the same for every correlated event class.
 - A scroll follows [core CP-16](../../../../architecture/system/capture-principles.md#capture-surface). The quantity here is the sum of the native wheel deltas the input layer feeds (120 per detent), and the floor is 200 (`SCROLL_MIN_DISTANCE_PX` in `src/capture/timing.rs`).
+- A scroll that settles with no later input is read through UI Automation (core CP-20): its `element` is the element under its last wheel event or the nearest ancestor of it that scrolls on at least one axis, and its `scroll_top` and `scroll_left` are that container's position as the [session format](../../../../technical/session-format.md#action-types) states it, in percent. UI Automation gives no offset in pixels, the extension's quantity: it gives a container's position as a percent of its range (`ScrollPattern`), the interface that was tried (core CP-19, a fact no interface gives). Where the container read is at the end of its range and the wheel moved one around it, the inner one is named. A scroll ended by a press or written before it settled is not read, as its container can still be moving, nor is one whose read fails or finds no such container: its `element` is null and both positions are 0. For a scroll ended by a press the container could be named, but the format has no value for a position not read beside a named container: a departure (core CP-18; [docent#208](https://github.com/Arsarneq/docent/issues/208)).
 - A file dialog confirmed from the keyboard (Enter on the filename field) produces no `file_dialog`: one is written only at a left click of the dialog's Save/Open button and at a left double-click on a file in its item view (DCP-6), and a middle press on either confirms nothing (DCP-10). The extension records its `file_upload` whatever confirmed the chooser. A departure (core CP-19; [docent#710](https://github.com/Arsarneq/docent/issues/710)).
 - A file dialog whose confirm button is named other than "Save" or "Open", or whose window title names no dialog type (the `file_dialog` row of the [session format](../../../../technical/session-format.md#desktop-windows-only)), produces no `file_dialog`: both tests are English-only, so a localized dialog records none. The title test applies to the double-click as well, the button-name test to the button only. A departure (core CP-19; [docent#710](https://github.com/Arsarneq/docent/issues/710)).
 - A file confirmed by a double-click in a file dialog's item view is written as a `file_dialog` beside the second click only where the first click landed on a list item and, after it, the dialog's File name equals the item's name, which selecting a file puts there: the second press closes the dialog, so the dialog is read at the first. So, for example:
@@ -764,7 +775,7 @@ After a typing worker gives its role up at a commit, two things hold for deliver
   - For an Open dialog in every other case, the text as shown is recorded: where the text names no file or several, where more than 64 entries are listed, and where the path is not a full one (no folder was read, or the text is relative).
   - The text as shown is recorded for every Save and Save As too. Their text names the file to be written, which need not exist yet and need not be a file already displayed under the same text (report.pdf, displayed as "report" where extensions are hidden, while a report is saved as a .docx). So the extension the dialog adds for the chosen file type is not recorded.
 
-- A click whose element the pre-capture did not describe (DCP-1; a left click at its mouse-up, a right or middle press, or either click of a double-click) is described after it has taken effect, from the element then at the click's point: a different element, or none, where the click changed what is there (a dialog's Save, OK or Open button that closes the dialog, a menu item that closes its menu). A click gets no element in three cases, a closed list: no answer came within [the budget](capture-pipeline.md#pre-capture-at-a-click) (the clicked application is slow to answer, or earlier clicks are still being described, for example); the answer described nothing; no pre-capture was running, which start reports. Two things follow for the file-dialog proxy (DCP-6):
+- A click whose element the pre-capture did not describe (DCP-1; a left, right or middle press, or either click of a double-click) is described after it has taken effect, from the element then at the click's point: a different element, or none, where the click changed what is there (a dialog's Save, OK or Open button that closes the dialog, a menu item that closes its menu). Where another top-level window holds the point by then (the window clicked closed or moved away), nothing there is described: the click is written in coordinate mode, in the window clicked, named by that window's title as read at the click. A click gets no element in three cases, a closed list: no answer came within [the budget](capture-pipeline.md#pre-capture-at-a-click) (the clicked application is slow to answer, or earlier clicks are still being described, for example); the answer described nothing; no pre-capture was running, which start reports. Two things follow for the file-dialog proxy (DCP-6):
   - a left click on a file dialog's Save or Open button described so records no `file_dialog`;
   - a double-click on a file in its item view records none when the dialog has closed before its first click is described.
 
@@ -810,7 +821,7 @@ After a typing worker gives its role up at a commit, two things hold for deliver
   The extension, which the browser tells, writes no typing key of a composition as a `key`, its text being in the `type`, and names the keys the input method leaves to the page (ECP-12); the differences come from the platforms themselves (core CP-19; [docent#237](https://github.com/Arsarneq/docent/issues/237)). That it writes none of the keys of a composition that enter no text is the extension's departure (ECP-12).
 
 - A value change on an element the accessibility layer cannot describe is not written; the keys typed for it are written as keys (DCP-16). A departure (core CP-18; [docent#856](https://github.com/Arsarneq/docent/issues/856)).
-- A title-bar close of a window the recording did not see open (a window open before the recording started, the target window itself, introduced by a `context_switch`, among them) records no `context_close` (DCP-7). A departure (core CP-18; [docent#857](https://github.com/Arsarneq/docent/issues/857)).
+- A title-bar close of a window the recording did not see open (a window open before the recording started, the target window itself, introduced by a `context_switch`, among them) records no `context_close` (DCP-7), nor does a close the owned-window and empty-title bullets below name (a dialog answered with a key, for example), or that of a window its program hides rather than destroys. The activation the system then gives a window the recording introduced writes nothing either (DCP-7's cascades), so the file holds no change of context for that close, and the next action carries its own window's `context_id`. A departure (core CP-18; [docent#857](https://github.com/Arsarneq/docent/issues/857)).
 - An owned popup window (a dialog such as Find, for example): its creation records no `context_open` and its title-bar close no `context_close` (DCP-7); a `context_switch` introduces it when its activation correlates, and otherwise before the first action taken in it (DCP-20). A departure (core CP-18; [docent#857](https://github.com/Arsarneq/docent/issues/857)).
 - An owned top-level window without the popup style: its creation, when DCP-7's create test passes, records a `context_open`, and its close records no `context_close`: an owned window does not pass DCP-7's destroy test. A departure (core CP-18; [docent#857](https://github.com/Arsarneq/docent/issues/857)).
 - A window whose title is empty when it closes: its creation, when DCP-7's create test passes, records a `context_open`, and its close none (the destroy test requires a title). A departure (core CP-18; [docent#857](https://github.com/Arsarneq/docent/issues/857)).

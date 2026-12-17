@@ -442,11 +442,15 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 
+use docent_desktop_lib::capture::timing::{
+    FOREGROUND_CORRELATION_MS, WINDOW_LIFECYCLE_CORRELATION_MS,
+};
 use docent_desktop_lib::capture::worker_pool::{
     dispatch_introducing, focus_names_a_part, key_number_param, selection_params, worker_loop,
-    worker_loop_with_timings, AccessibilityBackend, ContextIntroductions, ControlLook,
-    ControlNature, PartFocusNote, PendingBuffers, SelectionControl, FOCUS_EPOCH_PERSON_STEP,
-    KEY_IN_OPEN_MENU, VALUE_CHANGE_WITH_NO_KEY,
+    worker_loop_with_timings, AccessibilityBackend, AtDestroy, ContextIntroductions, ControlLook,
+    ControlNature, LeftBehind, OpenedWindow, PartFocusNote, PendingBuffers, ScrollPosition,
+    SelectionControl, WindowOpens, FOCUS_EPOCH_PERSON_STEP, KEY_IN_OPEN_MENU,
+    VALUE_CHANGE_WITH_NO_KEY,
 };
 use docent_desktop_lib::capture::{
     ActionPayload, CaptureError, CaptureMode, ElementDescription, Modifiers,
@@ -468,6 +472,10 @@ struct MockBackend {
     /// The focused-element and layout questions put to the backend, in the
     /// order they came.
     asked: Arc<Mutex<Vec<&'static str>>>,
+    /// The scroll container this backend reads at any point, if any.
+    scroll_position: Option<ScrollPosition>,
+    /// The points the scroll position was read at, in the order asked.
+    scroll_points: Arc<Mutex<Vec<(i32, i32)>>>,
 }
 
 impl MockBackend {
@@ -477,6 +485,8 @@ impl MockBackend {
             default_text: "hello".to_string(),
             selector: "Edit#input1".to_string(),
             asked: Arc::new(Mutex::new(Vec::new())),
+            scroll_position: None,
+            scroll_points: Arc::new(Mutex::new(Vec::new())),
         }
     }
 
@@ -487,6 +497,8 @@ impl MockBackend {
             default_text: "default".to_string(),
             selector: "Edit#input1".to_string(),
             asked: Arc::new(Mutex::new(Vec::new())),
+            scroll_position: None,
+            scroll_points: Arc::new(Mutex::new(Vec::new())),
         }
     }
 }
@@ -578,6 +590,11 @@ impl AccessibilityBackend for MockBackend {
 
     fn selected_item_name(&self, _window_handle: i64) -> Option<(ElementDescription, String)> {
         None
+    }
+
+    fn scroll_position_at_point(&self, x: i32, y: i32) -> Option<ScrollPosition> {
+        self.scroll_points.lock().unwrap().push((x, y));
+        self.scroll_position.clone()
     }
 }
 
@@ -1290,6 +1307,68 @@ fn worker_shutdown_flushes_pending_type_event() {
     }
 }
 
+/// Regression: #238 — an entered value is written whole, however long; no
+/// value is cut.
+/// https://github.com/Arsarneq/docent/issues/238
+#[test]
+fn regression_238_a_typed_value_is_written_whole_whatever_its_length() {
+    let values = vec!["h".to_string(), "x".repeat(150)];
+    let backend = MockBackend::with_focused_values(values);
+    let harness = WorkerTestHarness::new(backend);
+
+    // Send the value-change events of one field's typing.
+    for i in 0..2 {
+        let raw = RawEvent {
+            event_type: RawEventType::ValueChange,
+            sequence_id: (i + 1) as u64,
+            timestamp: 10000 + (i as u64 * 10),
+            screen_x: 0,
+            screen_y: 0,
+            window_handle: 100,
+            process_id: 1,
+            key_code: 0,
+            modifiers: (false, false, false, false),
+            ctrl_alt_read: None,
+            scroll_delta: 0.0,
+            callback_params: [0; 4],
+            key_value: 0,
+            keyboard_layout: 0,
+            keyboard_thread: 0,
+            caps_lock: false,
+            pre_captured_element: None,
+            focus_epoch: 0,
+            held: Vec::new(),
+            window_title: None,
+            window_at_input: None,
+        };
+        harness.send_event(raw);
+    }
+
+    // Small delay to ensure the events are processed.
+    thread::sleep(Duration::from_millis(100));
+
+    // The typing has not ended: the stop writes its type.
+    let events = harness.shutdown();
+
+    // There should be exactly one Type event with the final value.
+    let type_events: Vec<&ActionEvent> = events
+        .iter()
+        .filter(|e| matches!(e.payload, ActionPayload::Type { .. }))
+        .collect();
+
+    assert_eq!(
+        type_events.len(),
+        1,
+        "shutdown should flush exactly 1 pending type event, got {}",
+        type_events.len()
+    );
+
+    let json = serde_json::to_value(&type_events[0].payload).unwrap();
+    assert_eq!(json["value"], "x".repeat(150));
+    assert!(json.get("truncated").is_none());
+    assert!(json.get("original_length").is_none());
+}
+
 /// Regression: #298 — a commit flush drains buffered actions mid-capture, and
 /// the worker keeps running afterwards (contrast Shutdown, which drains + exits).
 /// https://github.com/Arsarneq/docent/issues/298
@@ -1669,6 +1748,8 @@ fn locator_rich_element() -> ElementDescription {
         role: Some("edit".to_string()),
         element_type: None,
         text: Some("100".to_string()),
+        text_truncated: false,
+        text_original_length: None,
         selector: "Window:App > Edit:Amount".to_string(),
         position_in_set: Some(2),
         size_of_set: Some(5),
@@ -5077,7 +5158,7 @@ fn typed_actions_of(events: &[ActionEvent]) -> Vec<String> {
             ActionPayload::Key { key, element, .. } => {
                 Some(format!("key {key} on {}", element.selector))
             }
-            ActionPayload::Type { value, element } => {
+            ActionPayload::Type { value, element, .. } => {
                 Some(format!("type {value} on {}", element.selector))
             }
             _ => None,
@@ -9093,6 +9174,257 @@ fn a_switch_into_the_window_in_front_stands_for_its_late_activation() {
     assert!(contexts.activation_switches(NOTEPAD));
 }
 
+/// A window a click opens comes in front right behind its `context_open`:
+/// that activation is the open's own (core CP-17, DCP-7) and writes no
+/// `context_switch`. On the code before the fix the window's switch was the
+/// only record of it, and after the open was written the switch followed it.
+#[test]
+fn regression_noissue_the_activation_of_a_window_right_behind_its_open_writes_no_switch() {
+    const OPENED: i64 = 600;
+    let mut contexts = ContextIntroductions::default();
+    assert!(!contexts.switch_before(&key_in(NOTEPAD, 0x41), NOTEPAD, NOTEPAD));
+    let open = event_in(RawEventType::WindowCreate, OPENED, 0, NO_MODIFIERS);
+    contexts.note_open(OPENED, 1_000);
+    assert!(!contexts.switch_before(&open, OPENED, NOTEPAD));
+    // In front 4 ms after the open: the open's own activation.
+    assert!(!contexts.foreground_switches(OPENED, 1_004, false));
+    // It counts as the window in front: a late second report writes nothing,
+    // and a click back into Notepad is a switch.
+    assert!(!contexts.activation_switches(OPENED));
+    assert!(contexts.press_switches(NOTEPAD, OPENED));
+}
+
+/// A window that was opened without coming in front, and that the person
+/// brings in front later, takes its `context_switch`: only the activation
+/// within the foreground correlation window of the open is the open's own.
+#[test]
+fn an_activation_late_after_the_open_is_the_persons_and_is_written() {
+    const OPENED: i64 = 600;
+    let mut contexts = ContextIntroductions::default();
+    assert!(!contexts.switch_before(&key_in(NOTEPAD, 0x41), NOTEPAD, NOTEPAD));
+    contexts.note_open(OPENED, 1_000);
+    let open = event_in(RawEventType::WindowCreate, OPENED, 0, NO_MODIFIERS);
+    assert!(!contexts.switch_before(&open, OPENED, NOTEPAD));
+    assert!(contexts.foreground_switches(OPENED, 1_000 + FOREGROUND_CORRELATION_MS + 1, false));
+    // And the activation of another window right behind the open is not the
+    // open's.
+    let mut contexts = ContextIntroductions::default();
+    contexts.note_open(OPENED, 1_000);
+    assert!(contexts.foreground_switches(DIALOG, 1_004, false));
+}
+
+/// After the window the input went to closed, the system puts another window
+/// in front. Into a window the recording introduced that is a cascade (core
+/// CP-17) and writes nothing; into one it has not introduced it is that
+/// window's establishment and is written.
+#[test]
+fn regression_noissue_the_activation_behind_a_closed_window_is_written_only_into_a_new_context() {
+    const CLOSED: i64 = 700;
+    const NEVER_SEEN: i64 = 701;
+    let mut contexts = ContextIntroductions::default();
+    assert!(!contexts.switch_before(&key_in(NOTEPAD, 0x41), NOTEPAD, NOTEPAD));
+    assert!(contexts.press_switches(CLOSED, NOTEPAD));
+    let switch = event_in(RawEventType::Foreground, CLOSED, 0, NO_MODIFIERS);
+    assert!(!contexts.switch_before(&switch, CLOSED, NOTEPAD));
+    let click = event_in(RawEventType::Click, CLOSED, 0, NO_MODIFIERS);
+    assert!(!contexts.switch_before(&click, CLOSED, CLOSED));
+    // The click closed the window; Notepad, introduced, comes in front.
+    assert!(!contexts.foreground_switches(NOTEPAD, 2_000, true));
+    // Notepad counts as the window in front from then on.
+    assert!(!contexts.activation_switches(NOTEPAD));
+    assert!(contexts.press_switches(CLOSED, NOTEPAD));
+    // A window the recording never introduced, in front behind a close.
+    assert!(contexts.foreground_switches(NEVER_SEEN, 3_000, true));
+    // With the window the input went to still there, an activation is a
+    // switch as before.
+    assert!(contexts.foreground_switches(NOTEPAD, 4_000, false));
+}
+
+/// Whether the window the input went to is gone when another comes in front
+/// ([`LeftBehind::gone`]): it was the window in front, the input went to it,
+/// the input was no key the system takes (an Alt+Tab is the person's own
+/// switch, DCP-6), and it is no longer shown.
+#[test]
+fn the_window_left_behind_is_gone_only_where_the_input_went_to_it_and_it_is_no_longer_shown() {
+    const B: i64 = 555;
+    let closed = LeftBehind {
+        was_in_front: B,
+        input_root: B,
+        input_is_system_key: false,
+        still_shown: false,
+    };
+    assert!(closed.gone(NOTEPAD));
+    assert!(!LeftBehind {
+        still_shown: true,
+        ..closed
+    }
+    .gone(NOTEPAD));
+    assert!(!LeftBehind {
+        input_is_system_key: true,
+        ..closed
+    }
+    .gone(NOTEPAD));
+    assert!(!LeftBehind {
+        input_root: NOTEPAD,
+        ..closed
+    }
+    .gone(NOTEPAD));
+    assert!(!LeftBehind {
+        was_in_front: 0,
+        input_root: 0,
+        ..closed
+    }
+    .gone(NOTEPAD));
+    // A second report of the same window's activation leaves nothing behind.
+    assert!(!closed.gone(B));
+}
+
+/// A titled, unowned window of process 42, as read at its open.
+fn as_read() -> OpenedWindow {
+    OpenedWindow {
+        process_id: 42,
+        titled: true,
+        owned: false,
+    }
+}
+
+/// The close of a window whose open was written (DCP-7's destroy row) is
+/// written from what was read at the open: a destroyed window can be gone
+/// before its destroy is looked at, and its close was then lost with the
+/// window's process and title.
+#[test]
+fn regression_noissue_the_close_of_an_opened_window_is_written_though_the_window_is_gone() {
+    let opened = as_read();
+    // Gone: nothing read at the destroy.
+    assert!(opened.close_is_written(at_destroy(None, false, true)));
+    // Still there, titled.
+    assert!(opened.close_is_written(at_destroy(Some(true), false, true)));
+    // Its title emptied by the time it closes, late after the input, or the
+    // window in front: no close.
+    assert!(!opened.close_is_written(at_destroy(Some(false), false, true)));
+    assert!(!opened.close_is_written(at_destroy(None, false, false)));
+    assert!(!opened.close_is_written(at_destroy(None, true, true)));
+    // Untitled at its open and gone, or owned.
+    assert!(!OpenedWindow {
+        titled: false,
+        ..opened
+    }
+    .close_is_written(at_destroy(None, false, true)));
+    assert!(OpenedWindow {
+        titled: false,
+        ..opened
+    }
+    .close_is_written(at_destroy(Some(true), false, true)));
+    assert!(!OpenedWindow {
+        owned: true,
+        ..opened
+    }
+    .close_is_written(at_destroy(Some(true), false, true)));
+}
+
+/// What is read at a destroy, within the scope filters.
+fn at_destroy(titled_now: Option<bool>, in_front: bool, correlated: bool) -> AtDestroy {
+    AtDestroy {
+        titled_now,
+        in_front,
+        correlated,
+        in_scope: true,
+    }
+}
+
+/// The scope filters can change while a window is open (another target is
+/// picked, or Docent's own windows are excluded). The close of a window whose
+/// process they no longer keep is not written (DCP-5): the process is the one
+/// read at the open, since a destroyed window gives none.
+#[test]
+fn the_close_of_a_window_the_scope_filters_no_longer_keep_is_not_written() {
+    let out_of_scope = AtDestroy {
+        in_scope: false,
+        ..at_destroy(None, false, true)
+    };
+    assert!(!as_read().close_is_written(out_of_scope));
+}
+
+/// A window a press opens has its open held until the release. Where the
+/// window is destroyed before that release, neither its open nor its close is
+/// written: an open behind the close would name a window that is gone.
+#[test]
+fn a_window_destroyed_while_its_open_is_held_writes_no_open_and_no_close() {
+    const INPUT: u64 = 10_000;
+    let mut opens = WindowOpens::default();
+    opens.created(600, INPUT, INPUT + 2);
+    assert!(opens.shown(600, INPUT + 25, as_read));
+    opens.hold(600);
+    assert!(opens.take_held(600));
+    assert!(!opens.take_held(600));
+
+    // Released first: the open was written, so the destroy is a close's.
+    opens.created(601, INPUT, INPUT + 2);
+    assert!(opens.shown(601, INPUT + 25, as_read));
+    opens.hold(601);
+    opens.release_held();
+    assert!(!opens.take_held(601));
+    assert_eq!(opens.destroyed(601), Some(as_read()));
+}
+
+/// Windows reports a window created before it is shown, so the open of a
+/// window created under an input is written at its first showing, where both
+/// fall within `WINDOW_LIFECYCLE_CORRELATION_MS` of that input (DCP-7). On
+/// the code before the fix the open was asked for at the creation, where no
+/// window is visible yet, and was never written.
+#[test]
+fn regression_noissue_the_open_of_a_window_created_under_an_input_is_written_when_it_is_shown() {
+    const INPUT: u64 = 10_000;
+    let mut opens = WindowOpens::default();
+    opens.created(600, INPUT, INPUT + 2);
+    assert!(opens.shown(600, INPUT + 25, as_read));
+    // Once: a second showing opens nothing.
+    assert!(!opens.shown(600, INPUT + 30, as_read));
+    // Its close is the close of an opened window, once.
+    assert_eq!(opens.destroyed(600), Some(as_read()));
+    assert_eq!(opens.destroyed(600), None);
+}
+
+#[test]
+fn a_window_not_created_under_an_input_or_shown_late_after_it_is_not_opened() {
+    const INPUT: u64 = 10_000;
+    let late = WINDOW_LIFECYCLE_CORRELATION_MS + 1;
+    let mut opens = WindowOpens::default();
+    // Shown, never seen created (it was there before, hidden).
+    assert!(!opens.shown(600, INPUT + 5, as_read));
+    // Created late after the input.
+    opens.created(601, INPUT, INPUT + late);
+    assert!(!opens.shown(601, INPUT + late + 1, as_read));
+    // Created under the input, shown late after it: not opened, and a later
+    // showing under another input does not open it either.
+    opens.created(602, INPUT, INPUT + 2);
+    assert!(!opens.shown(602, INPUT + late, as_read));
+    assert!(!opens.shown(602, INPUT + late + 1, as_read));
+    assert_eq!(opens.destroyed(602), None);
+    // Created under the input and destroyed before it was shown.
+    opens.created(603, INPUT, INPUT + 2);
+    assert_eq!(opens.destroyed(603), None);
+    assert!(!opens.shown(603, INPUT + 3, as_read));
+    // With no input yet (timestamp 0) nothing is created under one.
+    opens.created(604, 0, 50);
+    assert!(!opens.shown(604, 51, as_read));
+}
+
+/// A window created under an input and never shown is forgotten once that
+/// input is past, so a handle the system gives out again is not taken for it.
+#[test]
+fn a_window_created_and_never_shown_is_forgotten_with_its_input() {
+    const INPUT: u64 = 10_000;
+    let mut opens = WindowOpens::default();
+    opens.created(600, INPUT, INPUT + 2);
+    assert_eq!(opens.waiting(), 1);
+    let next_input = INPUT + 5_000;
+    opens.created(601, next_input, next_input + 2);
+    assert_eq!(opens.waiting(), 1);
+    assert!(!opens.shown(600, next_input + 3, as_read));
+    assert!(opens.shown(601, next_input + 4, as_read));
+}
+
 /// The session's first context counts only before every switch and open: an
 /// action after a switch into one window, in another window, takes a switch.
 #[test]
@@ -10515,7 +10847,9 @@ fn a_carried_value_on_its_control_keeps_the_entered_value_out_of_the_element_tex
     let types: Vec<(String, Option<String>)> = events
         .iter()
         .filter_map(|e| match &e.payload {
-            ActionPayload::Type { value, element } => Some((value.clone(), element.text.clone())),
+            ActionPayload::Type { value, element, .. } => {
+                Some((value.clone(), element.text.clone()))
+            }
             _ => None,
         })
         .collect();
@@ -11380,7 +11714,7 @@ fn a_carried_value_by_focus_states_when_its_key_described_the_field() {
     let typed: Vec<(String, Option<u64>)> = events
         .iter()
         .filter_map(|e| match &e.payload {
-            ActionPayload::Type { value, element } => {
+            ActionPayload::Type { value, element, .. } => {
                 Some((value.clone(), element.described_after_ms))
             }
             _ => None,
@@ -13614,4 +13948,229 @@ fn a_scroll_that_settles_is_numbered_as_its_last_wheel_event() {
         .find(|e| matches!(e.payload, ActionPayload::Scroll { .. }))
         .expect("the scroll settles and is written");
     assert_eq!(scroll.sequence_id, Some(3));
+}
+
+// ---------------------------------------------------------------------------
+// A click described after its window left the point (docent#682)
+// ---------------------------------------------------------------------------
+
+/// The window that held a click's point at the input has gone by the time
+/// the worker describes the point: another window's element shows there now.
+struct WindowGoneBackend(MockBackend);
+
+/// The window under the point when the worker asks: not the clicked one.
+const WINDOW_NOW_AT_POINT: i64 = 77001;
+
+impl AccessibilityBackend for WindowGoneBackend {
+    fn init(&mut self) -> Result<(), CaptureError> {
+        Ok(())
+    }
+    fn cleanup(&mut self) {}
+    fn element_at_point(&self, _x: i32, _y: i32) -> Option<ElementDescription> {
+        Some(ElementDescription {
+            tag: "Edit".to_string(),
+            name: Some("Size".to_string()),
+            text: Some("1 KB".to_string()),
+            selector: "Window:Files > ListItem:notes.txt > Edit:Size".to_string(),
+            ..Default::default()
+        })
+    }
+    fn root_window_at_point(&self, _x: i32, _y: i32) -> i64 {
+        WINDOW_NOW_AT_POINT
+    }
+    fn focused_element(&self) -> Option<ElementDescription> {
+        self.0.focused_element()
+    }
+    fn window_title(&self, _window_handle: i64) -> String {
+        String::new()
+    }
+    fn process_name(&self, _window_handle: i64) -> String {
+        "pid:0".to_string()
+    }
+    fn read_file_dialog_path(&self, _window_handle: i64) -> Option<(String, String)> {
+        None
+    }
+    fn root_window_handle(&self, window_handle: i64) -> i64 {
+        window_handle
+    }
+    fn window_rect(&self, _window_handle: i64) -> Option<docent_desktop_lib::capture::WindowRect> {
+        None
+    }
+    fn selected_item_name(&self, _window_handle: i64) -> Option<(ElementDescription, String)> {
+        None
+    }
+}
+
+// Regression: #682 — a click whose window closed before the worker described
+// it was written on the element of the window that showed at its point then,
+// under the clicked window's context
+// https://github.com/Arsarneq/docent/issues/682
+#[test]
+fn regression_682_a_click_whose_window_left_the_point_names_no_other_windows_element() {
+    use docent_desktop_lib::capture::worker_pool::WindowAtInput;
+    let harness = WorkerTestHarness::new(WindowGoneBackend(MockBackend::new()));
+    let mut click = make_raw_event(RawEventType::Click, 66168);
+    click.sequence_id = 1;
+    click.window_title = Some("Game".to_string());
+    let rect = docent_desktop_lib::capture::WindowRect {
+        x: 0,
+        y: 0,
+        width: 1920,
+        height: 1080,
+    };
+    click.window_at_input = Some(WindowAtInput {
+        root: 66168,
+        rect: Some(rect.clone()),
+    });
+    harness.send_event(click);
+
+    thread::sleep(Duration::from_millis(200));
+    let events = harness.shutdown();
+
+    let written = events
+        .iter()
+        .find(|e| matches!(e.payload, ActionPayload::Click { .. }))
+        .expect("the click is written");
+    let ActionPayload::Click { element, .. } = &written.payload else {
+        unreachable!()
+    };
+    assert_eq!(written.context_id, Some(66168), "in the window clicked");
+    assert_eq!(
+        written.window_rect,
+        Some(rect),
+        "with its rectangle at the click"
+    );
+    assert_eq!(
+        written.capture_mode,
+        CaptureMode::Coordinate,
+        "nothing of the window clicked could be described: a coordinate click"
+    );
+    assert_eq!(element.selector, "coord:100,200", "at the click's point");
+    assert_eq!(
+        element.name.as_deref(),
+        Some("Game"),
+        "named by the clicked window's title, read at the click"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// docent#228: where a settled scroll leaves its container
+// ---------------------------------------------------------------------------
+
+/// A list that scrolls vertically only, 42.5 % down its range.
+fn scrolled_list() -> ScrollPosition {
+    ScrollPosition {
+        element: ElementDescription {
+            tag: "List".to_string(),
+            name: Some("Files".to_string()),
+            selector: "List#files".to_string(),
+            ..Default::default()
+        },
+        vertical_percent: 42.5,
+        horizontal_percent: -1.0,
+    }
+}
+
+/// Five wheel events of 100 each, 20 ms apart from now, at the given points.
+fn send_wheel_at(harness: &WorkerTestHarness, points: &[(i32, i32)]) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    for (i, &(x, y)) in points.iter().enumerate() {
+        let mut raw = make_raw_event(RawEventType::Scroll, 100);
+        raw.sequence_id = i as u64 + 1;
+        raw.timestamp = now + i as u64 * 20;
+        raw.screen_x = x;
+        raw.screen_y = y;
+        raw.scroll_delta = 100.0;
+        harness.send_event(raw);
+    }
+}
+
+/// The one scroll among `events`: its element, `scroll_top` and `scroll_left`.
+fn the_scroll(events: &[ActionEvent]) -> (Option<ElementDescription>, f64, f64) {
+    let scrolls: Vec<_> = events
+        .iter()
+        .filter_map(|e| match &e.payload {
+            ActionPayload::Scroll {
+                element,
+                scroll_top,
+                scroll_left,
+                ..
+            } => Some((element.clone(), *scroll_top, *scroll_left)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(scrolls.len(), 1, "one scroll expected, got {scrolls:?}");
+    scrolls.into_iter().next().unwrap()
+}
+
+/// docent#228: a scroll that settles with no later input carries the
+/// container under its last wheel event and the position it was left at, as
+/// read when it settled, never a 0 nobody read.
+#[test]
+fn regression_228_a_settled_scroll_carries_its_container_and_the_position_read() {
+    let mut backend = MockBackend::new();
+    backend.scroll_position = Some(scrolled_list());
+    let points = backend.scroll_points.clone();
+    let harness = WorkerTestHarness::new(backend);
+    send_wheel_at(
+        &harness,
+        &[(100, 100), (100, 100), (100, 100), (100, 100), (640, 360)],
+    );
+    thread::sleep(Duration::from_millis(600));
+    let events = harness.shutdown();
+
+    let (element, top, left) = the_scroll(&events);
+    let mut element = element.expect("the scroll names its container");
+    // A worker describe carries its observed gap to the action's timestamp
+    // (session format, `described_after_ms`), like any other worker describe.
+    assert!(
+        element.described_after_ms.is_some(),
+        "the read stamps its gap: {element:?}"
+    );
+    element.described_after_ms = None;
+    assert_eq!(element, scrolled_list().element);
+    assert_eq!(top, 42.5);
+    assert_eq!(left, -1.0);
+    assert_eq!(
+        *points.lock().unwrap(),
+        vec![(640, 360)],
+        "read once, at the last wheel point"
+    );
+}
+
+/// docent#228: where no scroll container is found at the point, the scroll
+/// names no element and its position is the 0 the docs state as not read.
+#[test]
+fn regression_228_no_container_found_leaves_the_position_unread() {
+    let backend = MockBackend::new();
+    let points = backend.scroll_points.clone();
+    let harness = WorkerTestHarness::new(backend);
+    send_wheel_at(&harness, &[(640, 360); 5]);
+    thread::sleep(Duration::from_millis(600));
+    let events = harness.shutdown();
+
+    assert_eq!(the_scroll(&events), (None, 0.0, 0.0));
+    assert_eq!(*points.lock().unwrap(), vec![(640, 360)]);
+}
+
+/// docent#228: a scroll written before it settled (here at the stop) is not
+/// read: the container may still be moving, so the position is not known.
+#[test]
+fn regression_228_a_scroll_written_before_it_settled_is_not_read() {
+    let mut backend = MockBackend::new();
+    backend.scroll_position = Some(scrolled_list());
+    let points = backend.scroll_points.clone();
+    let harness = WorkerTestHarness::new(backend);
+    send_wheel_at(&harness, &[(640, 360); 5]);
+    thread::sleep(Duration::from_millis(50));
+    let events = harness.shutdown();
+
+    assert_eq!(the_scroll(&events), (None, 0.0, 0.0));
+    assert!(
+        points.lock().unwrap().is_empty(),
+        "no read for a scroll not settled"
+    );
 }

@@ -20,6 +20,7 @@ import {
   seedRecordedStep,
   SUBMIT_CLICK,
 } from './tauri-mock-fixture.js';
+import { resolveActiveSteps } from '../../../shared/lib/session.js';
 
 const server = installTauriMockServer();
 
@@ -489,11 +490,11 @@ test.describe('Desktop Panel — A sync that ends looks up again what the view s
     const messages = await syncServer.syncWhile(async () => {
       await openFromList(page, 'P');
       await page.locator('#recording-list [data-action="open-workflow"]').first().click();
-      await expect(page.locator('#sync-workflow-overlay')).toBeVisible();
+      await expect(page.locator('#view-sync-workflow')).toBeVisible();
     });
 
     await expect(page.locator('#view-projects')).toBeVisible();
-    await expect(page.locator('#sync-workflow-overlay')).toBeHidden();
+    await expect(page.locator('#view-sync-workflow')).toBeHidden();
     // One notice of its own, naming what is gone, beside the summary.
     expect(messages.filter((m) => /removed by the sync|nothing to resolve/.test(m))).toEqual([
       'Project "P" was removed by the sync.',
@@ -539,11 +540,95 @@ test.describe('Desktop Panel — A sync that ends looks up again what the view s
     await syncServer.syncWhile(async () => {
       await openFromList(page, 'P');
       await page.locator('#recording-list [data-action="open-workflow"]').first().click();
-      await expect(page.locator('#sync-workflow-overlay')).toContainText('Renamed once');
+      await expect(page.locator('#view-sync-workflow')).toContainText('Renamed once');
     });
 
-    await expect(page.locator('#sync-workflow-overlay')).toBeVisible();
-    await expect(page.locator('#sync-workflow-overlay')).toContainText('Renamed twice');
+    await expect(page.locator('#view-sync-workflow')).toBeVisible();
+    await expect(page.locator('#view-sync-workflow')).toContainText('Renamed twice');
+  });
+
+  // Settings is reached from the resolution view; a sync that ends while
+  // Settings covers the item is shown when the person goes back to it.
+  test('regression_noissue_a_resolution_item_covered_by_settings_shows_the_sync_that_ended', async ({
+    page,
+  }) => {
+    const syncServer = await syncedProject(page, []);
+    const rename = (stored, name) => {
+      for (const p of stored.values()) p.recordings[0].name = name;
+    };
+    await syncServer.edit(rename, 'Renamed once');
+    await syncServer.sync();
+    await syncServer.edit(rename, 'Renamed twice');
+    await syncServer.syncWhile(async () => {
+      await openFromList(page, 'P');
+      await page.locator('#recording-list [data-action="open-workflow"]').first().click();
+      await expect(page.locator('#view-sync-workflow')).toContainText('Renamed once');
+      await page.click('#btn-settings');
+      await page.waitForSelector('#view-settings:not(.hidden)', { timeout: 5000 });
+    });
+
+    await page.click('#btn-settings-back');
+    await expect(page.locator('#view-sync-workflow')).toBeVisible();
+    await expect(page.locator('#view-sync-workflow')).toContainText('Renamed twice');
+  });
+
+  test('regression_noissue_a_resolution_item_settled_while_settings_covers_it_is_left_with_a_notice', async ({
+    page,
+  }) => {
+    const syncServer = await syncedProject(page, []);
+    const rename = (stored, name) => {
+      for (const p of stored.values()) p.recordings[0].name = name;
+    };
+    await syncServer.edit(rename, 'Renamed once');
+    await syncServer.sync();
+    // The other client takes its rename back, so nothing is left to review.
+    await syncServer.edit(rename, 'R');
+    await syncServer.syncWhile(async () => {
+      await openFromList(page, 'P');
+      await page.locator('#recording-list [data-action="open-workflow"]').first().click();
+      await expect(page.locator('#view-sync-workflow')).toContainText('Renamed once');
+      await page.click('#btn-settings');
+      await page.waitForSelector('#view-settings:not(.hidden)', { timeout: 5000 });
+    });
+
+    const notices = [];
+    page.on('dialog', (dialog) => {
+      notices.push(dialog.message());
+      dialog.accept();
+    });
+    await page.click('#btn-settings-back');
+    await expect(page.locator('#view-project')).toBeVisible();
+    await expect.poll(() => notices).toEqual(['The sync left nothing to resolve for "R".']);
+    await expect(page.locator('#recording-list [data-action="open-workflow"]')).toHaveCount(0);
+  });
+
+  // The desktop hosts a resolution item in the shared resolution view, as the
+  // extension does (sync-resolution-ui.md): Back leaves it unresolved for the
+  // view it was opened from, and a decision returns there too.
+  test('regression_noissue_a_resolution_item_opens_in_the_shared_view_and_back_returns_to_the_project', async ({
+    page,
+  }) => {
+    const syncServer = await syncedProject(page, []);
+    await syncServer.edit((stored) => {
+      for (const p of stored.values()) p.recordings[0].name = 'Renamed';
+    });
+    await syncServer.sync();
+    await openFromList(page, 'P');
+
+    const badge = page.locator('#recording-list [data-action="open-workflow"]').first();
+    await badge.click();
+    await expect(page.locator('#view-sync-workflow')).toBeVisible();
+    await expect(page.locator('#view-sync-workflow')).toContainText('Renamed');
+    await expect(page.locator('[role="dialog"]')).toHaveCount(0);
+
+    await page.click('#btn-sync-workflow-back');
+    await expect(page.locator('#view-project')).toBeVisible();
+    await expect(badge).toBeVisible();
+
+    await badge.click();
+    await page.locator('#view-sync-workflow button', { hasText: 'Accept' }).click();
+    await expect(page.locator('#view-project')).toBeVisible();
+    await expect(page.locator('#recording-list [data-action="open-workflow"]')).toHaveCount(0);
   });
 
   // Another client appended a step to R: a fast-forward the merge adopts.
@@ -797,8 +882,8 @@ test.describe('Desktop Panel — Work done while a sync runs is kept', () => {
         .click();
       await page.waitForSelector('#view-project:not(.hidden)', { timeout: 5000 });
       await page.locator('#recording-list [data-action="open-workflow"]').first().click();
-      await expect(page.locator('#sync-workflow-overlay')).toBeVisible();
-      await page.locator('#sync-workflow-overlay button', { hasText: 'Accept' }).click();
+      await expect(page.locator('#view-sync-workflow')).toBeVisible();
+      await page.locator('#view-sync-workflow button', { hasText: 'Accept' }).click();
       await expect.poll(() => savedNarrations(page, 'P', 'R')).toEqual(['a1', 'from the server']);
     }, 'push');
 
@@ -1051,10 +1136,10 @@ test.describe('Desktop Panel — A project the server deleted, held by its open 
       .locator('#project-list li')
       .filter({ has: page.getByText('P', { exact: true }) });
     await row.locator('[data-action="open-workflow"]').click();
-    await expect(page.locator('#sync-workflow-overlay')).toBeVisible();
-    await page.locator('#sync-workflow-overlay button', { hasText: 'Accept' }).click();
+    await expect(page.locator('#view-sync-workflow')).toBeVisible();
+    await page.locator('#view-sync-workflow button', { hasText: 'Accept' }).click();
 
-    await expect(page.locator('#sync-workflow-overlay')).toBeHidden();
+    await expect(page.locator('#view-sync-workflow')).toBeHidden();
     await expect(row).toHaveCount(0);
     expect(await projectNames(page)).toEqual(['Q']);
     const after = await syncServer.sync();
@@ -1552,10 +1637,84 @@ test.describe('Desktop Panel — A review of a project held here', () => {
       .locator('[data-action="open-workflow"]')
       .click();
 
-    const overlay = page.locator('#sync-workflow-overlay');
+    const overlay = page.locator('#view-sync-workflow');
     await expect(overlay).toContainText('P renamed');
     await expect(overlay).toContainText(
       "Accepting changes the project's name and metadata. Your recordings are not changed; each keeps its own badge.",
     );
+  });
+});
+
+// Regression: #343 — keeping a version of a conflicted recording makes the kept
+// side's active steps the active ones, step by step (sync protocol SP-16): a
+// step only the other side has is left deleted, and a step the kept side
+// deleted stays deleted even where the other side's edit of it is newer.
+test.describe('Desktop Panel — Keeping your version of a conflicted recording', () => {
+  /** A UUIDv7 of now, newer than every step record made so far. */
+  const newerUuid = () => {
+    const ms = Date.now().toString(16).padStart(12, '0');
+    return `${ms.slice(0, 8)}-${ms.slice(8)}-7000-8000-000000000343`;
+  };
+  /** The narrations of R's active steps in the saved blob. */
+  const activeNarrations = async (page) => {
+    const saved = await page.evaluate(() => JSON.parse(window.__TAURI__._getSavedState()));
+    const recording = saved.projects.find((p) => p.name === 'P').recordings[0];
+    return resolveActiveSteps(recording).map((s) => s.narration);
+  };
+  const toProjects = async (page) => {
+    await page.click('#bc-projects');
+    await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 5000 });
+  };
+  const keepYourVersion = async (page, syncServer) => {
+    const messages = await syncServer.sync();
+    expect(messages.some((m) => /1 conflict/.test(m))).toBe(true);
+    await openFromList(page, 'P');
+    await page
+      .locator('#recording-list li', { hasText: 'R' })
+      .locator('[data-action="open-workflow"]')
+      .click();
+    await expect(page.locator('#view-sync-workflow')).toBeVisible();
+    await page.locator('#view-sync-workflow button', { hasText: 'Keep your version' }).click();
+    await expect(page.locator('#view-sync-workflow')).toBeHidden();
+  };
+
+  test('regression_343_a_step_only_the_server_has_is_left_deleted', async ({ page }) => {
+    const syncServer = await syncedProject(page, []);
+    await openFromList(page, 'P', 'R');
+    await commitStep(page, 'a2');
+    await page.click('#btn-toggle-recording');
+    await expect(page.locator('#recording-badge')).not.toContainText('Recording');
+    await toProjects(page);
+    await syncServer.edit((stored, uuid) => {
+      for (const payload of stored.values()) {
+        const steps = payload.recordings[0].steps;
+        steps.push({ ...steps[0], uuid, logical_id: uuid, step_number: 2, narration: 'theirs' });
+      }
+    }, newerUuid());
+
+    await keepYourVersion(page, syncServer);
+
+    expect(await activeNarrations(page)).toEqual(['a1', 'a2']);
+  });
+
+  test('regression_343_a_step_you_deleted_stays_deleted_after_a_newer_server_edit', async ({
+    page,
+  }) => {
+    const syncServer = await syncedProject(page, []);
+    await openFromList(page, 'P', 'R');
+    page.once('dialog', (dialog) => dialog.accept());
+    await page.locator('.step-item [data-action="delete"]').first().click();
+    await expect(page.locator('.step-item')).toHaveCount(0);
+    await toProjects(page);
+    await syncServer.edit((stored, uuid) => {
+      for (const payload of stored.values()) {
+        const steps = payload.recordings[0].steps;
+        steps.push({ ...steps[0], uuid, narration: 'changed' });
+      }
+    }, newerUuid());
+
+    await keepYourVersion(page, syncServer);
+
+    expect(await activeNarrations(page)).toEqual([]);
   });
 });

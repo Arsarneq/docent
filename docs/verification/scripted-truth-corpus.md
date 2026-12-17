@@ -475,7 +475,8 @@ The desktop leg reuses this machinery (the same meta-schema, the locks STC-11 st
   these two (`labeled_by` is not a UIA property-condition; `tree_path` counting
   is O(nodes × depth)). The offline harness has no runtime budget, so it measures
   both by evaluating their stated query over the committed snapshot and records
-  the resulting `match_count` / `match_index` — derived FROM the snapshot, so lock
+  the resulting `match_count` / `match_index` (a query that selects nothing is
+  encoded as [session-format](../technical/session-format.md) states) — derived FROM the snapshot, so lock
   (5) re-derives every eligible one and the assembler's rebuild of the committed
   vector re-derives each whole. This is the only place a vector's `locators` may
   exceed the captured element, and only on those two strategies.
@@ -518,7 +519,7 @@ The desktop leg reuses this machinery (the same meta-schema, the locks STC-11 st
 ## Out of scripted reach (loud exclusions)
 
 - **Autofill fills (docent#233).** Chrome's autofill dropdown is browser chrome: neither Playwright nor CDP can select an entry. No scripted session and no manual scenario (the extension's manual tests are retired). The issue is its home.
-- **`context_open`/`context_switch`/`context_close` as user actions.** Tab/window chrome interactions have no trusted-input driver: a scripted `bringToFront`/`page.close()` is programmatic by definition, and capture rightly filters it. `ext-tab-open` pins the in-page half of the boundary. A user click that opens a tab records the click plus the entries of the new context's establishment (core CP-17): its `context_open`, a known diff (docent#252), and the navigation that loads the link's destination.
+- **`context_open`/`context_switch`/`context_close` as user actions.** Tab/window chrome interactions have no trusted-input driver: a scripted `bringToFront`/`page.close()` is programmatic by definition, and capture rightly filters it. `ext-tab-open` pins the in-page half of the boundary. A user click that opens a tab records the click plus the entries of the new context's establishment (core CP-17): its `context_open` and the navigation that loads the link's destination.
 - **Recorder-presence loss (docent#222/#226).** The corpus deliberately runs under the frame-readiness discipline that controls this failure class away. Adversarial injection timing belongs to those issues, not to deterministic scripting.
 
 ## Known caveats

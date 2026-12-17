@@ -34,6 +34,12 @@ use serial_test::serial;
 use docent_desktop_lib::capture::win32_bindings::HWND;
 use docent_desktop_lib::capture::windows::WindowsCapture;
 
+#[path = "support/desktop_guard.rs"]
+mod desktop_guard;
+use desktop_guard::{
+    ask_for_foreground, describe_window, put_the_desktop_in_front, window_title, DesktopGuard,
+};
+
 /// STATIC's default window procedure answers `WM_NCHITTEST` with
 /// `HTTRANSPARENT`, making a bare STATIC test window **click-through**:
 /// synthetic input aimed at it lands in whatever the user has underneath
@@ -368,30 +374,6 @@ fn stop_capture_bounded(
     rx.try_iter().collect()
 }
 
-/// Asks the system to put `hwnd` in front, the way that is not refused when
-/// this process is not itself in front. Whether it took is the caller's to
-/// read.
-fn ask_for_foreground(hwnd: HWND) {
-    use docent_desktop_lib::capture::win32_bindings::{AttachThreadInput, GetCurrentThreadId};
-    use docent_desktop_lib::capture::win32_bindings::{
-        BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId, SetForegroundWindow,
-    };
-    unsafe {
-        let our_thread = GetCurrentThreadId();
-        let fg = GetForegroundWindow();
-        let fg_thread = GetWindowThreadProcessId(fg, None);
-        let attached = fg_thread != 0 && fg_thread != our_thread;
-        if attached {
-            let _ = AttachThreadInput(our_thread, fg_thread, true);
-        }
-        let _ = BringWindowToTop(hwnd);
-        let _ = SetForegroundWindow(hwnd);
-        if attached {
-            let _ = AttachThreadInput(our_thread, fg_thread, false);
-        }
-    }
-}
-
 /// Force the test window to the foreground and refuse to proceed if that
 /// did not take: a bare SetForegroundWindow is silently denied by the
 /// Windows foreground lock when the test process is not itself in front
@@ -418,341 +400,15 @@ fn assert_took_foreground(hwnd: HWND) {
     }
 }
 
-/// The title of `hwnd`, as far as 255 characters.
-fn window_title(hwnd: HWND) -> String {
-    use docent_desktop_lib::capture::win32_bindings::GetWindowTextW;
-    let mut title = [0u16; 256];
-    let len = unsafe { GetWindowTextW(hwnd, windows_core::PWSTR(title.as_mut_ptr()), 256) };
-    String::from_utf16_lossy(&title[..len.max(0) as usize])
-}
-
-/// Whether the system holds `hwnd` hidden though it counts as shown
-/// ("cloaked"), or `None` where that could not be read.
-fn is_cloaked(hwnd: HWND) -> Option<bool> {
-    windows_core::link!("dwmapi.dll" "system" fn DwmGetWindowAttribute(hwnd : HWND, attribute : u32, value : *mut core::ffi::c_void, size : u32) -> i32);
-    /// `DWMWA_CLOAKED`.
-    const CLOAKED: u32 = 14;
-    let mut cloaked = 0u32;
-    let read =
-        unsafe { DwmGetWindowAttribute(hwnd, CLOAKED, (&mut cloaked as *mut u32).cast(), 4) };
-    (read >= 0).then_some(cloaked != 0)
-}
-
-/// A window by its handle, class and title, and whether the system holds it
-/// hidden though it counts as shown ("cloaked", as a closed Start menu is),
-/// for a failure message that has to say which window was in the way.
-fn describe_window(hwnd: HWND) -> String {
-    use docent_desktop_lib::capture::win32_bindings::GetClassNameW;
-    let mut class = [0u16; 256];
-    let class_len = unsafe { GetClassNameW(hwnd, windows_core::PWSTR(class.as_mut_ptr()), 256) };
-    let cloaked = match is_cloaked(hwnd) {
-        None => "unknown",
-        Some(false) => "no",
-        Some(true) => "yes",
-    };
-    let mut rect = docent_desktop_lib::capture::win32_bindings::RECT::default();
-    let (visible, has_rect) = unsafe {
-        (
-            docent_desktop_lib::capture::win32_bindings::IsWindowVisible(hwnd).as_bool(),
-            docent_desktop_lib::capture::win32_bindings::GetWindowRect(hwnd, &mut rect).as_bool(),
-        )
-    };
-    format!(
-        "window {:#x}, class {:?}, title {:?}, cloaked {}, visible {}, at {}",
-        hwnd.0 as usize,
-        String::from_utf16_lossy(&class[..class_len.max(0) as usize]),
-        window_title(hwnd),
-        cloaked,
-        if visible { "yes" } else { "no" },
-        if has_rect {
-            format!(
-                "{},{} to {},{}",
-                rect.left, rect.top, rect.right, rect.bottom
-            )
-        } else {
-            "unknown".to_string()
-        },
-    )
-}
-
-/// The top-level windows a person could see now: shown, not cloaked, and
-/// with an area.
-fn windows_on_the_desktop() -> std::collections::BTreeSet<isize> {
-    use docent_desktop_lib::capture::win32_bindings::{
-        EnumWindows, GetWindowRect, IsWindowVisible, LPARAM, RECT,
-    };
-    unsafe extern "system" fn collect(hwnd: HWND, found: LPARAM) -> windows_core::BOOL {
-        let found = &mut *(found.0 as *mut Vec<HWND>);
-        found.push(hwnd);
-        true.into()
-    }
-    let mut found: Vec<HWND> = Vec::new();
-    unsafe {
-        let _ = EnumWindows(Some(collect), LPARAM(&mut found as *mut Vec<HWND> as isize));
-    }
-    found
-        .into_iter()
-        .filter(|&hwnd| unsafe {
-            let mut rect = RECT::default();
-            IsWindowVisible(hwnd).as_bool()
-                && is_cloaked(hwnd) != Some(true)
-                && GetWindowRect(hwnd, &mut rect).as_bool()
-                && rect.right > rect.left
-                && rect.bottom > rect.top
-        })
-        .map(|hwnd| hwnd.0 as isize)
-        .collect()
-}
-
-/// The modifier keys and mouse buttons the system holds as pressed now, by
-/// name.
-fn keys_held_down() -> Vec<&'static str> {
-    use docent_desktop_lib::capture::win32_bindings::GetAsyncKeyState;
-    [
-        (0x10, "Shift"),
-        (0x11, "Ctrl"),
-        (0x12, "Alt"),
-        (0x5B, "left Win"),
-        (0x5C, "right Win"),
-        (0x01, "left mouse button"),
-        (0x02, "right mouse button"),
-        (0x04, "middle mouse button"),
-    ]
-    .into_iter()
-    .filter(|&(code, _)| unsafe { GetAsyncKeyState(code) } < 0)
-    .map(|(_, name)| name)
-    .collect()
-}
-
-/// Every test of this file holds one as its first statement (the helper
-/// that another test runs in a process of its own is the one exception):
-/// the test leaves the desktop as it found it, or fails.
-///
-/// The tests run one at a time in one process and share one desktop, so what
-/// one leaves behind is what the next starts on: a window over the next
-/// test's window (docent#1012) or a key still held. When the test ends without a failure of its own, the guard
-/// fails it, with `TEST LEAK`, if
-///
-/// - a window of this process that was not there before is still shown,
-/// - after three seconds, any other window that was not there before is
-///   still shown, or a window that was shown before still exists and is
-///   not shown, or
-/// - a modifier key or a mouse button is still held down.
-///
-/// The three seconds are also what keeps the next test from starting on a
-/// desktop that is still on its way back: the guard returns when the
-/// windows are as they were.
-///
-/// It also makes the test's own start: the desktop itself is put in front
-/// before the windows are counted, so no test starts under a system surface
-/// an earlier one left in front.
-///
-/// At the end, failed or not, it first puts back what it can, so the next
-/// test does not pay: it moves the mouse pointer back to where it was, puts
-/// the desktop in front again, releases the held keys and destroys the
-/// windows the window thread owns.
-struct DesktopGuard {
-    before: std::collections::BTreeSet<isize>,
-    /// Where the mouse pointer was.
-    pointer: (i32, i32),
-    /// The window that was in front before the guard put the desktop there.
-    front: isize,
-}
-
-/// Puts the desktop itself in front, as a click on it does, and waits up to
-/// a second for that. A test starts and ends here, so none starts under a
-/// taskbar, a Start menu or a tray pop-up that an earlier test left in front
-/// (the taskbar in front stays above every window and shows its pop-ups).
-fn put_the_desktop_in_front() {
-    use docent_desktop_lib::capture::win32_bindings::GetForegroundWindow;
-    windows_core::link!("user32.dll" "system" fn GetShellWindow() -> HWND);
-    unsafe {
-        let desktop = GetShellWindow();
-        if desktop.0.is_null() || GetForegroundWindow() == desktop {
-            return;
-        }
-        ask_for_foreground(desktop);
-        let asked = Instant::now();
-        while GetForegroundWindow() != desktop && asked.elapsed() < Duration::from_secs(1) {
-            thread::sleep(Duration::from_millis(50));
-        }
-    }
-}
-
-/// The mouse pointer's place on the screen, read and set without input:
-/// the application itself binds neither call, so the tests declare them.
-fn pointer_place() -> (i32, i32) {
-    use docent_desktop_lib::capture::win32_bindings::POINT;
-    windows_core::link!("user32.dll" "system" fn GetCursorPos(point : *mut POINT) -> windows_core::BOOL);
-    let mut point = POINT { x: 0, y: 0 };
-    unsafe {
-        let _ = GetCursorPos(&mut point);
-    }
-    (point.x, point.y)
-}
-
-fn put_pointer_at(place: (i32, i32)) {
-    windows_core::link!("user32.dll" "system" fn SetCursorPos(x : i32, y : i32) -> windows_core::BOOL);
-    unsafe {
-        let _ = SetCursorPos(place.0, place.1);
-    }
-}
-
-impl DesktopGuard {
-    fn new() -> Self {
-        let front = unsafe {
-            docent_desktop_lib::capture::win32_bindings::GetForegroundWindow().0 as isize
-        };
-        put_the_desktop_in_front();
-        Self {
-            before: windows_on_the_desktop(),
-            pointer: pointer_place(),
-            front,
-        }
-    }
-
-    /// The windows shown now that were not shown before, as those of this
-    /// process and those of others, and the windows shown before that still
-    /// exist and are not shown now.
-    fn difference(&self) -> (Vec<HWND>, Vec<HWND>, Vec<HWND>) {
-        use docent_desktop_lib::capture::win32_bindings::{GetWindowThreadProcessId, IsWindow};
-        let now = windows_on_the_desktop();
-        let (own, others) = now
-            .difference(&self.before)
-            .map(|&hwnd| HWND(hwnd as *mut _))
-            .partition(|&hwnd| {
-                let mut process = 0u32;
-                unsafe { GetWindowThreadProcessId(hwnd, Some(&mut process)) };
-                process == std::process::id()
-            });
-        let gone = self
-            .before
-            .difference(&now)
-            .map(|&hwnd| HWND(hwnd as *mut _))
-            // A window that no longer exists is not counted: tooltips and
-            // notices of other programs come and go by themselves.
-            .filter(|&hwnd| unsafe { IsWindow(Some(hwnd)).as_bool() })
-            .collect();
-        (own, others, gone)
-    }
-
-    /// Teardown for a test that opened one of the system's own surfaces (the
-    /// Start menu, a taskbar or tray pop-up): presses Escape, for up to five
-    /// seconds, until the windows of other processes are as they were when
-    /// the guard was made. Called after the capture has stopped, so the keys
-    /// are not part of what the test reads. What is still different after
-    /// that, the guard reports when it is dropped.
-    fn close_what_the_system_opened(&self, enigo: &mut Enigo) {
-        let waited = Instant::now();
-        loop {
-            let (_, others, gone) = self.difference();
-            if (others.is_empty() && gone.is_empty()) || waited.elapsed() >= Duration::from_secs(5)
-            {
-                return;
-            }
-            eprintln!("[desktop guard] pressing Escape to close what the system opened");
-            let _ = enigo.key(enigo::Key::Escape, Direction::Click);
-            thread::sleep(Duration::from_millis(500));
-        }
-    }
-}
-
-impl Drop for DesktopGuard {
-    fn drop(&mut self) {
-        let mut leaks: Vec<String> = Vec::new();
-
-        // Nearly every test moves the pointer, and where it rests decides
-        // which tooltips and hover pop-ups the next test starts under. It is
-        // put back, not counted as a leak.
-        put_pointer_at(self.pointer);
-
-        // The same goes for the window in front.
-        put_the_desktop_in_front();
-
-        let held = keys_held_down();
-        if !held.is_empty() {
-            leaks.push(format!("held down: {}", held.join(", ")));
-            if let Ok(mut enigo) = Enigo::new(&Settings::default()) {
-                for key in [
-                    enigo::Key::Shift,
-                    enigo::Key::Control,
-                    enigo::Key::Alt,
-                    enigo::Key::Meta,
-                ] {
-                    let _ = enigo.key(key, Direction::Release);
-                }
-                for button in [
-                    enigo::Button::Left,
-                    enigo::Button::Right,
-                    enigo::Button::Middle,
-                ] {
-                    let _ = enigo.button(button, Direction::Release);
-                }
-            }
-        }
-
-        // A window on its way out is given time to go; one of this process
-        // has no such excuse, the test's own teardown has run by now.
-        let (own, _, _) = self.difference();
-        for &hwnd in &own {
-            leaks.push(format!(
-                "left shown by this process: {}",
-                describe_window(hwnd)
-            ));
-            let _ = unsafe { destroy_window(hwnd) };
-        }
-        let waited = Instant::now();
-        let (others, gone) = loop {
-            let (_, others, gone) = self.difference();
-            if (others.is_empty() && gone.is_empty()) || waited.elapsed() >= Duration::from_secs(3)
-            {
-                break (others, gone);
-            }
-            thread::sleep(Duration::from_millis(100));
-        };
-        for hwnd in others {
-            leaks.push(format!("left shown: {}", describe_window(hwnd)));
-        }
-        for hwnd in gone {
-            leaks.push(format!("no longer shown: {}", describe_window(hwnd)));
-        }
-
-        if !leaks.is_empty() && thread::panicking() {
-            // The test has failed already; what it left is still said.
-            eprintln!(
-                "[desktop guard] the failed test also left:\n  {}",
-                leaks.join("\n  ")
-            );
-        }
-        if !leaks.is_empty() && !thread::panicking() {
-            let front =
-                unsafe { docent_desktop_lib::capture::win32_bindings::GetForegroundWindow() };
-            leaks.push(format!("in front now: {}", describe_window(front)));
-            leaks.push(format!(
-                "in front before the test: {}",
-                describe_window(HWND(self.front as *mut _))
-            ));
-            panic!(
-                "TEST LEAK: the test did not leave the desktop as it found it:\n  {}",
-                leaks.join("\n  ")
-            );
-        }
-    }
-}
-
-/// The guard fails a test that leaves a window of its own behind, and takes
-/// the window away.
-#[test]
-#[serial]
-#[should_panic(expected = "TEST LEAK")]
-fn desktop_guard_fails_a_test_that_leaves_a_window() {
-    let _desktop = DesktopGuard::new();
+/// A shown window of this process that nothing closes, as a test that
+/// forgets its teardown leaves one.
+fn leave_a_window(title: windows_core::PCWSTR) -> HWND {
     unsafe {
         expect_hwnd(
             create_window(
                 0,
                 windows_core::w!("STATIC"),
-                windows_core::w!("Left Behind"),
+                title,
                 (docent_desktop_lib::capture::win32_bindings::WS_OVERLAPPEDWINDOW
                     | docent_desktop_lib::capture::win32_bindings::WS_VISIBLE)
                     as u32,
@@ -766,8 +422,49 @@ fn desktop_guard_fails_a_test_that_leaves_a_window() {
                 Some(std::ptr::null()),
             ),
             "Failed to create the window to leave behind",
-        );
+        )
     }
+}
+
+/// The guard fails a test that leaves a window of its own behind.
+#[test]
+#[serial]
+#[should_panic(expected = "TEST LEAK")]
+fn desktop_guard_fails_a_test_that_leaves_a_window() {
+    let _desktop = DesktopGuard::new();
+    leave_a_window(windows_core::w!("Left Behind"));
+}
+
+/// The guard takes the window a test left away, so the next test does not
+/// start under it. The window belongs to another thread than the one the
+/// guard ends on, as every window of these tests does.
+#[test]
+#[serial]
+fn desktop_guard_closes_the_window_a_test_left() {
+    use docent_desktop_lib::capture::win32_bindings::IsWindow;
+    let _desktop = DesktopGuard::new();
+
+    let mut left = None;
+    let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _leaking_test = DesktopGuard::new();
+        left = Some(leave_a_window(windows_core::w!("Left Behind And Closed")));
+    }));
+    let left = left.expect("the window was made");
+    let still_there = unsafe { IsWindow(Some(left)).as_bool() };
+    if still_there {
+        // This test leaves none itself, whatever the guard did.
+        unsafe {
+            let _ = destroy_window(left);
+        }
+    }
+
+    let failure = ended.expect_err("the guard failed the test that left a window");
+    let message = failure
+        .downcast_ref::<String>()
+        .cloned()
+        .unwrap_or_default();
+    assert!(message.contains("TEST LEAK"), "{message}");
+    assert!(!still_there, "the guard left the window in place");
 }
 
 /// The guard fails a test that leaves a key held down, and releases it.
@@ -1462,6 +1159,8 @@ mod user_actions {
     /// [`regression_noissue_a_drag_from_outside_the_scope_writes_its_drop_alone`],
     /// which starts this test binary again with `DOCENT_OTHER_PROCESS_WINDOW`
     /// set. Without it, this does nothing.
+    /// It holds no desktop guard: the window it shows is the other test's
+    /// to end, with this process (`real_window_tests_test.rs` names it).
     #[test]
     #[ignore = "run by another test, in its own process"]
     fn a_window_in_its_own_process() {
@@ -2839,6 +2538,71 @@ mod user_actions_extended {
         );
     }
 
+    /// An extra mouse button press (back or forward) writes no action, as
+    /// DCP-13 lists. The mouse hook is seen called at least twice while each
+    /// press and release is sent (its count holds every mouse message, so this
+    /// shows the hook ran, not which message it took), and a left click right
+    /// after them, the control, is written.
+    #[test]
+    #[serial]
+    fn an_extra_mouse_button_press_writes_no_action() {
+        let _desktop = DesktopGuard::new();
+        let (tx, rx) = mpsc::channel::<ActionEvent>();
+        let mut capture = WindowsCapture::new();
+        capture.set_excluded_pid(None);
+        capture.start(tx).unwrap();
+        thread::sleep(Duration::from_millis(200));
+
+        let (hwnd, cx, cy) = unsafe { create_target_window("Extra Button") };
+        thread::sleep(Duration::from_millis(200));
+
+        let mut enigo = Enigo::new(&Settings::default()).unwrap();
+        enigo.move_mouse(cx, cy, Coordinate::Abs).unwrap();
+        thread::sleep(Duration::from_millis(100));
+        let mut after_extra = Vec::new();
+        for button in [enigo::Button::Back, enigo::Button::Forward] {
+            let calls_before =
+                docent_desktop_lib::capture::hook_diagnostics::snapshot().mouse_calls;
+            enigo.button(button, Direction::Click).unwrap();
+            thread::sleep(Duration::from_millis(500));
+            assert!(
+                docent_desktop_lib::capture::hook_diagnostics::snapshot().mouse_calls
+                    >= calls_before + 2,
+                "the mouse hook was not called while {button:?} was pressed and released"
+            );
+            after_extra.extend(rx.try_iter().map(|e| (button, e)));
+        }
+        enigo.button(enigo::Button::Left, Direction::Click).unwrap();
+        thread::sleep(Duration::from_millis(500));
+
+        unsafe {
+            let _ = destroy_window(hwnd);
+        }
+        capture.stop().unwrap();
+        let after_left: Vec<_> = rx.try_iter().collect();
+
+        // The window was put in front before the presses; a switch or an open
+        // the system reports for it is no action of a press.
+        let written: Vec<_> = after_extra
+            .iter()
+            .filter(|(_, e)| {
+                !matches!(
+                    &e.payload,
+                    ActionPayload::ContextSwitch { .. } | ActionPayload::ContextOpen { .. }
+                )
+            })
+            .collect();
+        assert!(
+            written.is_empty(),
+            "Expected the extra buttons to write no action, got {written:?}"
+        );
+        assert_eq!(
+            clicks(&after_left).len(),
+            1,
+            "Expected the left click after them to be written"
+        );
+    }
+
     #[test]
     #[serial]
     fn horizontal_scroll_is_captured() {
@@ -3358,6 +3122,90 @@ mod side_effects_missing {
             "Programmatic ScrollWindow should not produce scroll events. Got {}.",
             scroll_events.len()
         );
+    }
+
+    /// docent#228: a wheel scroll over a multiline edit that settles carries
+    /// the edit as the container it moved and the position UI Automation
+    /// reads for it, in percent of its range: down the vertical range, and
+    /// -1 sideways, where the edit does not scroll. Never the 0 nobody read.
+    #[test]
+    #[serial]
+    fn regression_228_a_settled_wheel_scroll_carries_the_edit_and_its_position() {
+        use docent_desktop_lib::capture::win32_bindings::{
+            SetWindowTextW, ES_MULTILINE, WS_VSCROLL,
+        };
+        let _desktop = DesktopGuard::new();
+        let (tx, rx) = mpsc::channel::<ActionEvent>();
+        let mut capture = WindowsCapture::new();
+        capture.set_excluded_pid(None);
+        capture.start(tx).unwrap();
+        thread::sleep(Duration::from_millis(200));
+
+        let (x, y, width, height) = (100, 100, 400, 300);
+        let hwnd = unsafe {
+            crate::expect_hwnd(
+                create_window(
+                    docent_desktop_lib::capture::win32_bindings::WS_EX_TOPMOST as u32,
+                    w!("EDIT"),
+                    w!(""),
+                    (WS_OVERLAPPEDWINDOW | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE) as u32,
+                    x,
+                    y,
+                    width,
+                    height,
+                    None,
+                    None,
+                    None,
+                    Some(ptr::null()),
+                ),
+                "Failed to create scroll edit",
+            )
+        };
+        let lines: String = (1..=200).map(|i| format!("line {i}\r\n")).collect();
+        let wide: Vec<u16> = lines.encode_utf16().chain(std::iter::once(0)).collect();
+        unsafe {
+            crate::on_window_thread(|| {
+                let _ = SetWindowTextW(hwnd, windows_core::PCWSTR(wide.as_ptr()));
+            });
+        }
+        thread::sleep(Duration::from_millis(200));
+
+        let mut enigo = Enigo::new(&Settings::default()).unwrap();
+        enigo
+            .move_mouse(x + width / 2, y + height / 2, Coordinate::Abs)
+            .unwrap();
+        thread::sleep(Duration::from_millis(50));
+        enigo.scroll(5, enigo::Axis::Vertical).unwrap();
+        // Longer than the 300 ms a scroll settles in, with no input after it.
+        thread::sleep(Duration::from_millis(1000));
+
+        capture.stop().unwrap();
+        unsafe {
+            let _ = destroy_window(hwnd);
+        }
+        let events: Vec<_> = rx.try_iter().collect();
+
+        let scroll_events = scrolls(&events);
+        assert_eq!(scroll_events.len(), 1, "one scroll expected: {events:?}");
+        let ActionPayload::Scroll {
+            element,
+            scroll_top,
+            scroll_left,
+            ..
+        } = &scroll_events[0].payload
+        else {
+            unreachable!()
+        };
+        let element = element.as_ref().expect("the scroll names its container");
+        assert_eq!(
+            element.tag, "Edit",
+            "the container is the edit: {element:?}"
+        );
+        assert!(
+            *scroll_top > 0.0 && *scroll_top <= 100.0,
+            "scroll_top is the edit's position in percent, down its range: {scroll_top}"
+        );
+        assert_eq!(*scroll_left, -1.0, "the edit does not scroll sideways");
     }
 }
 
@@ -5637,5 +5485,543 @@ mod generic_modifier_codes {
              hook as a key-down by one of its key's codes, is written as no `key`, and the E \
              pressed while it is held is one `key` stating it in `modifiers`:\n{report}"
         );
+    }
+}
+
+mod clicks_described_at_input {
+    use super::*;
+    use docent_desktop_lib::capture::win32_bindings::{
+        DefWindowProcW, RegisterClassW, LPARAM, LRESULT, WM_LBUTTONDOWN, WNDCLASSW, WPARAM,
+        WS_CHILD, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    };
+    use docent_desktop_lib::capture::CaptureMode;
+
+    /// The window's rectangle: left, top, width, height.
+    const RECT: (i32, i32, i32, i32) = (100, 200, 400, 300);
+    /// The name of the button the press puts under the pointer.
+    const PUT_THERE: &str = "Put There By The Press";
+
+    /// A window that, at a press in it, covers itself with a button: the
+    /// control under the pointer changes at the press, as a tree's expand
+    /// arrow changes the tree under it.
+    unsafe extern "system" fn press_changes_proc(
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        if message == WM_LBUTTONDOWN as u32 {
+            let name: Vec<u16> = PUT_THERE.encode_utf16().chain(std::iter::once(0)).collect();
+            let _ = docent_desktop_lib::capture::win32_bindings::CreateWindowExW(
+                0,
+                windows_core::w!("BUTTON"),
+                windows_core::PCWSTR(name.as_ptr()),
+                (WS_CHILD | WS_VISIBLE) as u32,
+                0,
+                0,
+                RECT.2,
+                RECT.3,
+                Some(hwnd),
+                None,
+                None,
+                None,
+            );
+            return LRESULT(0);
+        }
+        DefWindowProcW(hwnd, message, wparam, lparam)
+    }
+
+    /// Registers the window class `class`, run by `proc`, on the window
+    /// thread. A class registered by an earlier run is there already.
+    fn register(
+        class: windows_core::PCWSTR,
+        proc: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT,
+    ) {
+        on_window_thread(|| unsafe {
+            let _ = RegisterClassW(&WNDCLASSW {
+                lpfnWndProc: Some(proc),
+                lpszClassName: class,
+                ..Default::default()
+            });
+        });
+    }
+
+    /// A top-level window of the class `class`, run by `proc`, at [`RECT`],
+    /// on the window thread.
+    fn window_of_class(
+        class: windows_core::PCWSTR,
+        title: windows_core::PCWSTR,
+        proc: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT,
+    ) -> HWND {
+        register(class, proc);
+        unsafe {
+            expect_hwnd(
+                create_window(
+                    WS_EX_TOPMOST as u32,
+                    class,
+                    title,
+                    (WS_OVERLAPPEDWINDOW | WS_VISIBLE) as u32,
+                    RECT.0,
+                    RECT.1,
+                    RECT.2,
+                    RECT.3,
+                    None,
+                    None,
+                    None,
+                    Some(std::ptr::null()),
+                ),
+                "Failed to create the test window",
+            )
+        }
+    }
+
+    /// A point well inside the client area of the window at [`RECT`].
+    fn inside() -> (i32, i32) {
+        (RECT.0 + RECT.2 / 2, RECT.1 + RECT.3 / 2)
+    }
+
+    /// Presses and releases the left button at `point`, with a pause between
+    /// that lets the window act on the press.
+    fn click_at(point: (i32, i32)) {
+        let mut enigo = Enigo::new(&Settings::default()).unwrap();
+        enigo.move_mouse(point.0, point.1, Coordinate::Abs).unwrap();
+        thread::sleep(Duration::from_millis(50));
+        enigo.button(enigo::Button::Left, Direction::Press).unwrap();
+        thread::sleep(Duration::from_millis(150));
+        enigo
+            .button(enigo::Button::Left, Direction::Release)
+            .unwrap();
+    }
+
+    fn the_click(events: &[ActionEvent]) -> &ActionEvent {
+        let clicks: Vec<_> = events
+            .iter()
+            .filter(|e| matches!(e.payload, ActionPayload::Click { .. }))
+            .collect();
+        assert_eq!(clicks.len(), 1, "one click written: {events:#?}");
+        clicks[0]
+    }
+
+    // Regression: #682 — a click on a control that changes what is under the
+    // pointer at its press was written on the element the press put there
+    // https://github.com/Arsarneq/docent/issues/682
+    #[test]
+    #[serial]
+    fn regression_682_a_click_is_on_the_element_pressed_not_the_one_the_press_put_there() {
+        let _desktop = DesktopGuard::new();
+        let (tx, rx) = mpsc::channel::<ActionEvent>();
+        let mut capture = WindowsCapture::new();
+        capture.set_excluded_pid(None);
+        capture.start(tx).expect("Failed to start capture");
+        thread::sleep(Duration::from_millis(200));
+
+        let window = window_of_class(
+            windows_core::w!("DocentPressChangesTest"),
+            windows_core::w!("Press Changes"),
+            press_changes_proc,
+        );
+        thread::sleep(Duration::from_millis(200));
+        assert_eq!(
+            window_title(top_level_at(inside())),
+            "Press Changes",
+            "SETUP FAILURE (environment, not capture): the test window is not at {:?}; found: {}",
+            inside(),
+            describe_window(top_level_at(inside()))
+        );
+
+        click_at(inside());
+        thread::sleep(Duration::from_millis(500));
+
+        unsafe {
+            let _ = destroy_window(window);
+        }
+        let events = stop_capture_bounded(capture, &rx);
+        let click = the_click(&events);
+        let ActionPayload::Click { element, .. } = &click.payload else {
+            unreachable!()
+        };
+        assert_ne!(
+            element.name.as_deref(),
+            Some(PUT_THERE),
+            "the click names the button its press put under the pointer: {element:#?}"
+        );
+        assert_eq!(
+            click.capture_mode,
+            CaptureMode::Coordinate,
+            "the window itself was pressed, which is written in coordinate mode: {element:#?}"
+        );
+    }
+}
+
+mod windows_a_click_opens_and_closes {
+    use super::*;
+    use docent_desktop_lib::capture::win32_bindings::{
+        DefWindowProcW, GetForegroundWindow, GetWindowRect, IsWindow, RegisterClassW,
+        SetForegroundWindow, LPARAM, LRESULT, RECT, WM_LBUTTONDOWN, WM_LBUTTONUP, WNDCLASSW,
+        WPARAM, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    };
+    use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
+
+    /// The window clicked in: left, top, width, height.
+    const CLICKED: (i32, i32, i32, i32) = (100, 200, 400, 300);
+    /// The window the click opens, beside the one clicked in.
+    const OPENED: (i32, i32, i32, i32) = (560, 200, 400, 300);
+    const OPENED_TITLE: &str = "Opened By The Click";
+
+    /// The message at which [`opens_a_window_proc`] opens its window: the
+    /// button's release, as a button does, or its press, as a menu bar does.
+    static OPENS_AT: AtomicU32 = AtomicU32::new(0);
+    /// The window [`opens_a_window_proc`] opened; `0` for none.
+    static OPENED_WINDOW: AtomicIsize = AtomicIsize::new(0);
+
+    /// A window of its own class that keeps the system's behaviour: its
+    /// title-bar close button closes it.
+    unsafe extern "system" fn plain_proc(
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        DefWindowProcW(hwnd, message, wparam, lparam)
+    }
+
+    /// A window that opens another top-level window, shown at creation and
+    /// put in front, at the message [`OPENS_AT`] names: what a program does
+    /// when a click opens a window.
+    unsafe extern "system" fn opens_a_window_proc(
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        if message == OPENS_AT.load(Ordering::SeqCst) && OPENED_WINDOW.load(Ordering::SeqCst) == 0 {
+            let title: Vec<u16> = OPENED_TITLE
+                .encode_utf16()
+                .chain(std::iter::once(0))
+                .collect();
+            let opened = docent_desktop_lib::capture::win32_bindings::CreateWindowExW(
+                WS_EX_TOPMOST as u32,
+                windows_core::w!("DocentPlainWindowTest"),
+                windows_core::PCWSTR(title.as_ptr()),
+                (WS_OVERLAPPEDWINDOW | WS_VISIBLE) as u32,
+                OPENED.0,
+                OPENED.1,
+                OPENED.2,
+                OPENED.3,
+                None,
+                None,
+                None,
+                None,
+            );
+            let _ = SetForegroundWindow(opened);
+            OPENED_WINDOW.store(opened.0 as isize, Ordering::SeqCst);
+        }
+        DefWindowProcW(hwnd, message, wparam, lparam)
+    }
+
+    /// A top-level window of the class `class`, run by `proc`, at `rect`, on
+    /// the window thread. A class registered by an earlier test is there
+    /// already.
+    fn window_of_class(
+        class: windows_core::PCWSTR,
+        title: windows_core::PCWSTR,
+        proc: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT,
+        rect: (i32, i32, i32, i32),
+    ) -> HWND {
+        on_window_thread(|| unsafe {
+            let _ = RegisterClassW(&WNDCLASSW {
+                lpfnWndProc: Some(proc),
+                lpszClassName: class,
+                ..Default::default()
+            });
+        });
+        unsafe {
+            expect_hwnd(
+                create_window(
+                    WS_EX_TOPMOST as u32,
+                    class,
+                    title,
+                    (WS_OVERLAPPEDWINDOW | WS_VISIBLE) as u32,
+                    rect.0,
+                    rect.1,
+                    rect.2,
+                    rect.3,
+                    None,
+                    None,
+                    None,
+                    None,
+                ),
+                "Failed to create the test window",
+            )
+        }
+    }
+
+    fn plain_window(title: windows_core::PCWSTR, rect: (i32, i32, i32, i32)) -> HWND {
+        window_of_class(
+            windows_core::w!("DocentPlainWindowTest"),
+            title,
+            plain_proc,
+            rect,
+        )
+    }
+
+    /// The window that opens another at `opens_at`, with the opened window's
+    /// class registered and none opened yet.
+    fn window_that_opens_another(opens_at: i32) -> HWND {
+        OPENED_WINDOW.store(0, Ordering::SeqCst);
+        OPENS_AT.store(opens_at as u32, Ordering::SeqCst);
+        on_window_thread(|| unsafe {
+            let _ = RegisterClassW(&WNDCLASSW {
+                lpfnWndProc: Some(plain_proc),
+                lpszClassName: windows_core::w!("DocentPlainWindowTest"),
+                ..Default::default()
+            });
+        });
+        window_of_class(
+            windows_core::w!("DocentOpensAWindowTest"),
+            windows_core::w!("Opens A Window"),
+            opens_a_window_proc,
+            CLICKED,
+        )
+    }
+
+    fn center(rect: (i32, i32, i32, i32)) -> (i32, i32) {
+        (rect.0 + rect.2 / 2, rect.1 + rect.3 / 2)
+    }
+
+    /// The title-bar close button of `hwnd`, read from its rectangle now.
+    fn close_button(hwnd: HWND) -> (i32, i32) {
+        let mut rect = RECT::default();
+        unsafe {
+            GetWindowRect(hwnd, &mut rect).expect("the window has a rectangle");
+        }
+        (rect.right - 23, rect.top + 12)
+    }
+
+    /// Presses and releases the left button at `point`, with a pause between
+    /// that lets the window act on the press.
+    fn click_at(point: (i32, i32)) {
+        let mut enigo = Enigo::new(&Settings::default()).unwrap();
+        enigo.move_mouse(point.0, point.1, Coordinate::Abs).unwrap();
+        thread::sleep(Duration::from_millis(50));
+        enigo.button(enigo::Button::Left, Direction::Press).unwrap();
+        thread::sleep(Duration::from_millis(80));
+        enigo
+            .button(enigo::Button::Left, Direction::Release)
+            .unwrap();
+    }
+
+    fn started_capture() -> (WindowsCapture, mpsc::Receiver<ActionEvent>) {
+        let (tx, rx) = mpsc::channel::<ActionEvent>();
+        let mut capture = WindowsCapture::new();
+        capture.set_excluded_pid(None);
+        capture.start(tx).expect("Failed to start capture");
+        thread::sleep(Duration::from_millis(200));
+        (capture, rx)
+    }
+
+    /// The window the click opened, in front: the environment's part of the
+    /// case, checked before anything is asked of the capture.
+    fn the_opened_window_in_front() -> HWND {
+        let opened = HWND(OPENED_WINDOW.load(Ordering::SeqCst) as *mut _);
+        assert!(
+            !opened.0.is_null(),
+            "SETUP FAILURE (environment, not capture): the click opened no window; at the point: {}",
+            describe_window(top_level_at(center(CLICKED)))
+        );
+        let in_front = unsafe { GetForegroundWindow() };
+        assert_eq!(
+            in_front.0,
+            opened.0,
+            "SETUP FAILURE (environment, not capture): the opened window is not in front; in front: {}",
+            describe_window(in_front)
+        );
+        opened
+    }
+
+    fn destroy_if_there(hwnd: HWND) {
+        unsafe {
+            if !hwnd.0.is_null() && IsWindow(Some(hwnd)).as_bool() {
+                let _ = destroy_window(hwnd);
+            }
+        }
+    }
+
+    fn position_of(events: &[ActionEvent], wanted: &ActionEvent) -> usize {
+        events
+            .iter()
+            .position(|e| std::ptr::eq(e, wanted))
+            .expect("the event is one of the events")
+    }
+
+    /// The window `opened` has its `context_open`, behind the one click, and
+    /// no `context_switch` was written into it.
+    fn assert_opened_behind_the_click(events: &[ActionEvent], opened: HWND) {
+        let opens = context_opens(events);
+        assert_eq!(
+            opens.len(),
+            1,
+            "the window the click opened has its context_open: {events:#?}"
+        );
+        assert_eq!(opens[0].context_id, Some(opened.0 as i64), "{events:#?}");
+        let clicks = clicks(events);
+        assert_eq!(clicks.len(), 1, "one click: {events:#?}");
+        assert!(
+            position_of(events, clicks[0]) < position_of(events, opens[0]),
+            "the open follows the click that made it: {events:#?}"
+        );
+        // A switch may stand beside the click, into the window clicked,
+        // where the runner had another window in front (DCP-6): none is into
+        // the opened window, and none follows the click.
+        for switch in context_switches(events) {
+            assert_ne!(
+                switch.context_id,
+                Some(opened.0 as i64),
+                "no switch into the opened window beside its open: {events:#?}"
+            );
+            assert!(
+                position_of(events, switch) < position_of(events, clicks[0]),
+                "no switch behind the click: {events:#?}"
+            );
+        }
+    }
+
+    // Regression: a window a click opened had no `context_open`: Windows
+    // reports a window created before it is shown, and the open was asked for
+    // at the creation, of a visible window. The activation of the window, a
+    // cascade behind its open (core CP-17), was written as a `context_switch`
+    // and was the window's only record.
+    #[test]
+    #[serial]
+    fn regression_noissue_a_window_a_click_opens_has_its_open_and_no_switch() {
+        let _desktop = DesktopGuard::new();
+        let (capture, rx) = started_capture();
+        let clicked = window_that_opens_another(WM_LBUTTONUP);
+        thread::sleep(Duration::from_millis(300));
+
+        click_at(center(CLICKED));
+        thread::sleep(Duration::from_millis(600));
+        let opened = the_opened_window_in_front();
+
+        destroy_if_there(opened);
+        destroy_if_there(clicked);
+        let events = stop_capture_bounded(capture, &rx);
+        assert_opened_behind_the_click(&events, opened);
+    }
+
+    // A window opened at the button's press (as a menu bar opens its menu) is
+    // written behind the click, which is dispatched at the release: the file
+    // holds the action before the context it opened.
+    #[test]
+    #[serial]
+    fn regression_noissue_a_window_a_press_opens_is_written_behind_its_click() {
+        let _desktop = DesktopGuard::new();
+        let (capture, rx) = started_capture();
+        let clicked = window_that_opens_another(WM_LBUTTONDOWN);
+        thread::sleep(Duration::from_millis(300));
+
+        click_at(center(CLICKED));
+        thread::sleep(Duration::from_millis(600));
+        let opened = the_opened_window_in_front();
+
+        destroy_if_there(opened);
+        destroy_if_there(clicked);
+        let events = stop_capture_bounded(capture, &rx);
+        assert_opened_behind_the_click(&events, opened);
+    }
+
+    // Regression: no `context_close` was ever written, since a close is
+    // written for a window whose open was; and the activation the system
+    // gives the window behind a closed one, a cascade into a context the
+    // recording introduced (core CP-17), was written as a `context_switch`.
+    #[test]
+    #[serial]
+    fn regression_noissue_a_window_opened_and_closed_has_open_and_close_and_no_switch_behind() {
+        let _desktop = DesktopGuard::new();
+        let (capture, rx) = started_capture();
+        let clicked = window_that_opens_another(WM_LBUTTONUP);
+        thread::sleep(Duration::from_millis(300));
+
+        click_at(center(CLICKED));
+        thread::sleep(Duration::from_millis(600));
+        let opened = the_opened_window_in_front();
+        click_at(close_button(opened));
+        thread::sleep(Duration::from_millis(600));
+        let closed = unsafe { !IsWindow(Some(opened)).as_bool() };
+
+        destroy_if_there(opened);
+        destroy_if_there(clicked);
+        let events = stop_capture_bounded(capture, &rx);
+        assert!(
+            closed,
+            "SETUP FAILURE (environment, not capture): the click on the close button did not close the window: {events:#?}"
+        );
+        assert_eq!(clicks(&events).len(), 2, "two clicks: {events:#?}");
+        let opens = context_opens(&events);
+        assert_eq!(opens.len(), 1, "{events:#?}");
+        let closes = context_closes(&events);
+        assert_eq!(
+            closes.len(),
+            1,
+            "the opened window's close is written: {events:#?}"
+        );
+        assert_eq!(closes[0].context_id, Some(opened.0 as i64), "{events:#?}");
+        let first_click = position_of(&events, clicks(&events)[0]);
+        assert!(
+            context_switches(&events)
+                .iter()
+                .all(|s| position_of(&events, s) < first_click),
+            "no switch into the opened window, and none into the window behind it after its close: {events:#?}"
+        );
+    }
+
+    // The same activation behind a window that was there before the
+    // recording: its close is not written (its open was not), and the window
+    // behind it, which the session introduced, takes no switch.
+    #[test]
+    #[serial]
+    fn regression_noissue_the_window_behind_a_closed_window_takes_no_switch() {
+        let _desktop = DesktopGuard::new();
+        let behind = plain_window(windows_core::w!("Stays Behind"), CLICKED);
+        let closing = plain_window(windows_core::w!("Closes"), OPENED);
+        thread::sleep(Duration::from_millis(300));
+        let (capture, rx) = started_capture();
+
+        click_at(center(CLICKED));
+        thread::sleep(Duration::from_millis(500));
+        click_at(center(OPENED));
+        thread::sleep(Duration::from_millis(500));
+        click_at(close_button(closing));
+        thread::sleep(Duration::from_millis(600));
+        let closed = unsafe { !IsWindow(Some(closing)).as_bool() };
+        let in_front = unsafe { GetForegroundWindow() };
+
+        destroy_if_there(closing);
+        destroy_if_there(behind);
+        let events = stop_capture_bounded(capture, &rx);
+        assert!(
+            closed && in_front.0 == behind.0,
+            "SETUP FAILURE (environment, not capture): the window did not close, or the one behind it did not come in front (in front: {}): {events:#?}",
+            describe_window(in_front)
+        );
+        let clicks = clicks(&events);
+        assert_eq!(clicks.len(), 3, "three clicks: {events:#?}");
+        // The switches are the person's, beside the clicks into the two
+        // windows; none follows the click that closed the second.
+        let close_click = position_of(&events, clicks[2]);
+        let switches = context_switches(&events);
+        assert!(
+            switches
+                .iter()
+                .any(|s| s.context_id == Some(closing.0 as i64)),
+            "the click into the second window has its switch: {events:#?}"
+        );
+        assert!(
+            switches
+                .iter()
+                .all(|s| position_of(&events, s) < close_click),
+            "no switch into the window behind the closed one: {events:#?}"
+        );
+        assert!(context_closes(&events).is_empty(), "{events:#?}");
     }
 }

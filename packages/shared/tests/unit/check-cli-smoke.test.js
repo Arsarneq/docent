@@ -25,7 +25,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -347,6 +347,25 @@ describe('the harness locks — the shared environment helpers, held for every s
     );
     for (const [name, cmd] of runners) {
       assert.ok(wired(cmd, '../shared/tests/support/git-env-preload.js'), `${name}: ${cmd}`);
+    }
+  });
+
+  it("every runner script in a reference implementation's manifest carries it", () => {
+    // Each reference implementation runs its tests from its own directory,
+    // two levels below the root. The directories are read, not listed here,
+    // so one added later is held too.
+    const base = 'reference-implementations';
+    const manifests = readdirSync(path.join(ROOT, base), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => `${base}/${entry.name}/package.json`)
+      .filter((manifest) => existsSync(path.join(ROOT, manifest)));
+    assert.ok(manifests.length >= 3, `found only ${manifests.join(', ')}`);
+    for (const manifest of manifests) {
+      const runners = runnerScripts(manifest);
+      assert.ok(runners.length > 0, `${manifest}: no script states a runner invocation`);
+      for (const [script, cmd] of runners) {
+        assert.ok(wired(cmd, `../../${PRELOAD}`), `${manifest} ${script}: ${cmd}`);
+      }
     }
   });
 

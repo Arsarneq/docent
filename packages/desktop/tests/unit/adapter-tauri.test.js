@@ -942,6 +942,22 @@ describe('_redactSensitive leaves locators and provider facts untouched', () => 
     };
   }
 
+  // docent#238: the length of a masked text is no part of the file.
+  it('drops the cut mark and length of a masked text', () => {
+    adapter.clearPendingActions();
+    _testOnly.resetReorderState();
+    const action = sensitiveAction();
+    action.element.text_truncated = true;
+    action.element.text_original_length = 300;
+    _testOnly.insertOrdered(action);
+
+    const [stored] = adapter.getPendingActions();
+    assert.equal(stored.element.redacted, true);
+    for (const key of ['text_truncated', 'text_original_length']) {
+      assert.equal(key in stored.element, false, key);
+    }
+  });
+
   it('masks value/text and flags redacted, but locators + facts are deep-equal untouched', () => {
     adapter.clearPendingActions();
     _testOnly.resetReorderState();

@@ -202,14 +202,15 @@ pub fn map_event(
             value,
             is_password,
         } => {
-            let masked_value = if *is_password {
-                PASSWORD_MASK.to_string()
+            if *is_password {
+                // A masked value is never cut or measured: its length is no
+                // part of the file.
+                ActionPayload::Type {
+                    element: element.clone(),
+                    value: PASSWORD_MASK.to_string(),
+                }
             } else {
-                value.clone()
-            };
-            ActionPayload::Type {
-                element: element.clone(),
-                value: masked_value,
+                ActionPayload::typed(element.clone(), value)
             }
         }
         NativeEvent::Selection { element, value } => ActionPayload::Select {
@@ -314,6 +315,17 @@ pub fn map_event(
 // Tests
 // ---------------------------------------------------------------------------
 
+impl ActionPayload {
+    /// A `type` for an entered value that is not masked: the value whole,
+    /// however long (docent#238).
+    pub(crate) fn typed(element: ElementDescription, value: &str) -> Self {
+        ActionPayload::Type {
+            element,
+            value: value.to_string(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -415,6 +427,43 @@ mod tests {
             }
             _ => panic!("expected Type payload"),
         }
+    }
+
+    // docent#238: a value is written whole, however long.
+    fn type_payload_json(value: &str, is_password: bool) -> serde_json::Value {
+        let event = NativeEvent::TextInput {
+            element: test_element(),
+            value: value.to_string(),
+            is_password,
+        };
+        let action = map_event(&event, 3000, Some(1), CaptureMode::Accessibility, None);
+        serde_json::to_value(&action.payload).expect("a payload serializes")
+    }
+
+    #[test]
+    fn a_long_value_is_written_whole_with_no_mark() {
+        let json = type_payload_json(&"é".repeat(5000), false);
+        assert_eq!(json["value"], "é".repeat(5000));
+        assert!(json.get("truncated").is_none());
+        assert!(json.get("original_length").is_none());
+    }
+
+    #[test]
+    fn a_short_value_carries_no_mark() {
+        for n in [1, 99, 100] {
+            let json = type_payload_json(&"a".repeat(n), false);
+            assert_eq!(json["value"], "a".repeat(n));
+            assert!(json.get("truncated").is_none(), "{n} characters");
+            assert!(json.get("original_length").is_none(), "{n} characters");
+        }
+    }
+
+    #[test]
+    fn a_masked_value_carries_no_mark_and_no_length() {
+        let json = type_payload_json(&"a".repeat(400), true);
+        assert_eq!(json["value"], PASSWORD_MASK);
+        assert!(json.get("truncated").is_none());
+        assert!(json.get("original_length").is_none());
     }
 
     #[test]

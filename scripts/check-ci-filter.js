@@ -32,7 +32,10 @@
  *      sub-package `npm test` the job runs in its `working-directory`, a form
  *      the command model below reads as no invocation), `referenceServer` on
  *      unit-tests (its shared suite walks reference-implementations/ for the
- *      resolution-procedure tokens no shipped file may carry), and the held
+ *      resolution-procedure tokens no shipped file may carry), `shared` on
+ *      control-client-tests and mcp-server-tests (their test scripts load the
+ *      runner preload and the test isolation guard from
+ *      packages/shared/tests/support), and the held
  *      flags on the jobs whose suites hold their entries: `releasePipeline` on
  *      reference-server-tests and unit-tests, and, on unit-tests alone, the
  *      narrow flags `contractDocs`, `dispositionWorkflow` and `suiteHeld`.
@@ -207,10 +210,15 @@ const CI_CORE_GLOBS = [
 //     resolution-procedure tokens no shipped file may carry — a holding the
 //     heavy jobs that flag reaches do not carry, so an edit there must run
 //     this job too.
+//   control-client-tests, mcp-server-tests — `shared`: their test scripts load
+//     the runner preload and the test isolation guard from
+//     packages/shared/tests/support, so an edit there must run them.
 const REQUIRED_JOB_FLAGS = {
   'desktop-rust-tests': ['schema'],
   'desktop-corpus-diff': ['schema'],
   'reference-server-tests': ['releasePipeline', BUILD_SCRIPTS_FLAG],
+  'control-client-tests': ['shared'],
+  'mcp-server-tests': ['shared'],
   'unit-tests': [
     'releasePipeline',
     'referenceServer',
@@ -227,6 +235,8 @@ const REQUIRED_JOB_FLAGS = {
 // (invariant 9 holds the filter to it).
 const SUITE_HELD_HOLDINGS = {
   '.github/PUBLISHING.md': "the release-output suite's automation-branch tokens",
+  '.github/dependabot.yml':
+    "the npm-advisories suite's hold of its npm directories to the install roots",
   '.github/workflows/docs-disposition-audit.yml':
     "the disposition suite's schedule welds — the cron field, its comment, and the guide's row and section",
   '.github/workflows/mutation.yml':

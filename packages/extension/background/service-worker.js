@@ -57,8 +57,9 @@ import {
   HELD_KEYS_ASK_BOUND,
 } from '../lib/capture-timing.js';
 import { STORAGE_QUOTA_KEY, classifyStoragePressure } from '../lib/storage-quota.js';
-import { isTrustedActionSender } from '../lib/frame-trust.js';
+import { isTrustedActionSender, isCurrentDocumentOf } from '../lib/frame-trust.js';
 import { createHeldKeysRelay } from '../lib/held-keys-relay.js';
+import { createPageOpenedTabs } from '../lib/page-opened-tabs.js';
 import { NOT_ACTIVE_RECORDING, namesActiveRecording } from '../lib/active-recording.js';
 import {
   classifyNavigation,
@@ -76,6 +77,7 @@ import { sync, CycleStopError } from '../shared/sync-client.js';
 import { loadSyncState, saveSyncState, getSettings, setSettings } from '../shared/sync-store.js';
 import { acceptReview, declineReview, resolveConflict } from '../shared/conflict-resolution.js';
 import { buildResolvedState } from '../shared/sync-conflict-ui.js';
+import { authDisablePatch } from '../shared/connection-test.js';
 // The generated platform validator, applied to each pulled payload. The
 // panel loads this via dynamic import (adapter-chrome.loadValidator), but a
 // Manifest V3 service worker CANNOT use dynamic import() — so the background
@@ -321,11 +323,22 @@ async function seedTabsMissingFromRegistry() {
  */
 async function endTypingInEveryFrame() {
   await seedTabsMissingFromRegistry();
-  const frames = [];
-  for (const [tabId, frameIds] of activeFrames) {
-    for (const frameId of frameIds) frames.push([tabId, frameId]);
-  }
+  const tabIds = [...activeFrames.keys()];
+  const perTab = await Promise.all(tabIds.map((tabId) => framesToAskOfTab(tabId)));
+  const frames = tabIds.flatMap((tabId, i) => [...perTab[i]].map((frameId) => [tabId, frameId]));
   await endTypingIn(frames);
+}
+
+/**
+ * The frames of a tab asked to end their typing: the registry's, and the ones
+ * the browser's frame table lists. A frame whose registration is gone while
+ * the tab keeps an entry (another frame of the tab registered again first)
+ * still holds its typing; asking it admits nothing, since its answer is
+ * tested as any report is, and a frame with no recorder answers nothing.
+ */
+async function framesToAskOfTab(tabId) {
+  const listed = await chrome.webNavigation.getAllFrames({ tabId }).catch(() => null);
+  return new Set([...(activeFrames.get(tabId) ?? []), ...(listed ?? []).map((f) => f.frameId)]);
 }
 
 /**
@@ -341,7 +354,7 @@ async function endTypingInOtherFrames(sender) {
     return;
   }
   const tabId = sender.tab.id;
-  const others = [...(activeFrames.get(tabId) ?? [])].filter((id) => id !== sender.frameId);
+  const others = [...(await framesToAskOfTab(tabId))].filter((id) => id !== sender.frameId);
   const until = performance.now() + END_TYPING_BOUND;
   const answers = await endTypingIn(others.map((frameId) => [tabId, frameId]));
   // The press's own actions name the keys held in those frames as their
@@ -439,8 +452,8 @@ function holdAppendsBehind(sender, work) {
 
 /**
  * Introspection handle over the worker's in-memory capture bookkeeping — the
- * active-frame registry above and the programmatic-tab set declared with its
- * consumers below — and over the tab set a record-start would target, which is
+ * active-frame registry above and the page-opened tab set declared with its
+ * consumers below (held in session storage) — and over the tab set a record-start would target, which is
  * no worker structure at all: it is answered by running the seed's own query
  * above, so an observer of what a clear spared never restates that set. The
  * member surface — what each member reaches and what it does — and why the
@@ -455,18 +468,16 @@ function holdAppendsBehind(sender, work) {
 globalThis.__docentCaptureBookkeeping = Object.freeze({
   /** Snapshot of the active-frame registry as [tabId, frameId[]] pairs. */
   frameRegistry: () => [...activeFrames].map(([tabId, frames]) => [tabId, [...frames]]),
-  /** Snapshot of the programmatic-tab set as tabId[]. */
-  programmaticTabs: () => [...programmaticTabs],
+  /** Snapshot of the page-opened tab set as tabId[]. */
+  pageOpenedTabs: () => pageOpenedTabs.ids(),
   /** The ids a record-start would target, read through the seed's own query. */
   captureTargetTabIds: async () => (await queryCaptureTargetTabs()).map((t) => t.id),
   /** Register a (tabId, frameId) entry the way a production registration does. */
   plantFrame: (tabId, frameId) => registerFrame(tabId, frameId),
-  /** Plant a programmatic-tab entry. */
-  plantProgrammaticTab: (tabId) => programmaticTabs.add(tabId),
+  /** Add a tab to the page-opened tab set the way the tab-created decision does. */
+  plantPageOpenedTab: (tabId) => pageOpenedTabs.add(tabId),
   /** Simulate suspension loss of the registry (raw wipe, not a clear path). */
   wipeFrameRegistry: () => activeFrames.clear(),
-  /** Simulate suspension loss of the programmatic-tab set. */
-  wipeProgrammaticTabs: () => programmaticTabs.clear(),
 });
 
 // ─── Boot ─────────────────────────────────────────────────────────────────────
@@ -512,13 +523,14 @@ const stateRestored = (async () => {
   livePendingCount = stored.pendingCount ?? 0;
 
   // Rehydrate the storage-quota gate (#127) so an MV3 suspension doesn't silently
-  // forget the user's "keep recording" override or the warn hysteresis — otherwise
+  // forget the user's "keep recording" override or the warn and exceeded hysteresis — otherwise
   // capture would re-pause on the next wake. (This worker is the key's writer —
   // extension runtime ERT-3 — so the stored value is its own last state.)
   const quota = stored[STORAGE_QUOTA_KEY];
   if (quota) {
     userOverride = quota.override === true;
     wasWarn = quota.band === 'warn';
+    wasExceeded = quota.band === 'exceeded';
     storagePaused = quota.paused === true;
     publishedQuota = { band: quota.band, paused: quota.paused, override: quota.override === true };
   }
@@ -595,9 +607,11 @@ chrome.webNavigation.onCompleted.addListener(async (details) => {
 });
 
 // A subframe navigating away unloads its recorder; drop it from the
-// active-frame registry so a stale frameId can't be reused. (A main
-// frame's registration follows on the next onCompleted, so main frames
-// are left alone here.)
+// active-frame registry. Until the navigation commits, the document leaving
+// is still the frame's current one and its next report registers the frame
+// again; what refuses a document the frame has left is the document test
+// (isCurrentDocumentOf). (A main frame's registration follows on the next
+// onCompleted, so main frames are left alone here.)
 chrome.webNavigation.onBeforeNavigate.addListener((details) => {
   // The release of a key held in a document that is leaving is not sure to
   // be reported: a main frame takes its tab's frames with it.
@@ -651,6 +665,7 @@ function inWriteQueue(task) {
 let storagePaused = false;
 let userOverride = false; // the user chose to keep recording past the warning (#127)
 let wasWarn = false; // band hysteresis: warn persists until usage < RESUME_BYTES
+let wasExceeded = false; // an exceeded band persists the same way (#1044)
 // Last { band, paused, override } published — avoids re-writing (and re-firing the
 // panel's onChanged) when nothing the panel cares about has moved.
 let publishedQuota = null;
@@ -670,9 +685,10 @@ async function evaluateStoragePressure({ exceeded = false } = {}) {
   } catch {
     if (!exceeded) return; // can't measure and nothing forced it — leave the gate as-is
   }
-  const band = classifyStoragePressure(bytesInUse, wasWarn, exceeded);
+  const band = classifyStoragePressure(bytesInUse, wasWarn, exceeded, wasExceeded);
   wasWarn = band === 'warn';
-  if (band === 'ok') userOverride = false; // back under control — re-arm the warning
+  wasExceeded = band === 'exceeded';
+  if (band !== 'warn') userOverride = false; // ok: re-arm the warning; exceeded: the choice no longer holds
   const paused = band === 'exceeded' || (band === 'warn' && !userOverride);
   storagePaused = paused;
   if (
@@ -749,19 +765,29 @@ async function appendSwAction(action) {
 }
 
 /**
- * Bring back the two things a suspended worker comes back without, ahead of a
+ * Bring back what a suspended worker or a clear can leave missing, ahead of a
  * sender test (extension capture-principles ECP-3): the stored recording flag,
- * and the sender's tab in the registry. If a recording is live but the tab has
- * no entry, its registration is missing — a suspension lost the registry, or a
- * clear took a key the following seed does not re-cover — so the tab's frames
- * are rebuilt from webNavigation BEFORE the test, rather than false-rejecting
- * a legitimate frame.
+ * the sender's tab in the registry, and the sender's frame. If a recording is
+ * live but the tab has no entry, its registration is missing — a suspension
+ * lost the registry, or a clear took a key the following seed does not
+ * re-cover — so the tab's frames are rebuilt from webNavigation BEFORE the
+ * test, rather than false-rejecting a legitimate frame. If the tab keeps an
+ * entry without the sender's frame, the frame is registered when the browser's
+ * frame table names the sender's document as its current, active one.
  */
 async function restoreWhatSuspensionLost(sender) {
   await stateRestored.catch(() => undefined);
   const tabId = sender?.tab?.id;
   if (liveRecording && tabId != null && !activeFrames.has(tabId)) {
     await seedFramesForTab(tabId);
+  }
+  // A frame of a tab that keeps an entry can still be missing from it (another
+  // frame registered again first): admit it by its document (docent#854).
+  if (liveRecording && tabId != null && !activeFrames.get(tabId)?.has(sender.frameId)) {
+    const frame = await chrome.webNavigation
+      .getFrame({ tabId, frameId: sender.frameId })
+      .catch(() => null);
+    if (isCurrentDocumentOf(sender, frame)) registerFrame(tabId, sender.frameId);
   }
 }
 
@@ -843,6 +869,9 @@ chrome.webNavigation.onCommitted.addListener(async (details) => {
     tabCreatedSuppressionMs: TAB_CREATED_NAVIGATION_SUPPRESSION,
   });
   if (decision.action === 'skip') return;
+  // A tab's own context_open goes into the stream ahead of the navigations in
+  // it (session format SF-10): wait out the tab-created handling still running.
+  await tabCreations.get(details.tabId);
   const { navType } = decision;
 
   if (decision.path === 'new-tab-link') {
@@ -902,9 +931,17 @@ let lastTabRemovedTimestamp = 0;
 let lastTabCreatedTimestamp = 0;
 let lastTabCreatedId = null;
 
-// Track tabs opened programmatically (window.open, link target=_blank).
-// Their close events should be suppressed (they were never captured as context_open).
-const programmaticTabs = new Set();
+// The tab-created handling still running, per tab: a navigation in the tab
+// waits for it, so the tab's context_open is written first. Transient
+// coordination state (extension runtime ERT-1): it orders work and holds no
+// fact; an entry lost to a suspension leaves nothing to wait for.
+const tabCreations = new Map();
+
+// The tabs created just after an in-page action (window.open, link target=_blank):
+// a close of one soon after an in-page action is taken for the page's
+// window.close() and not recorded (extension capture principles ECP-8). Held in
+// session storage, so a worker suspension keeps it (extension runtime ERT-1).
+const pageOpenedTabs = createPageOpenedTabs(chrome.storage.session);
 
 // Another window or another program has the focus (or the browser has it
 // back): the release of a key held in a recorded tab can have gone there
@@ -947,38 +984,43 @@ chrome.tabs.onActivated.addListener(async ({ tabId, windowId: _windowId }) => {
   });
 });
 
-// New context opened — capture as proxy for browser chrome actions (Ctrl+T, Ctrl+N,
-// Ctrl+Shift+T). A tab opened as a side-effect of an in-page action (window.open,
-// link target=_blank) follows a recent in-page user action and is suppressed. The
+// New context opened — the proxy for a browser chrome action (Ctrl+T, Ctrl+N,
+// Ctrl+Shift+T), or the establishment entry of a tab an in-page action opened
+// (window.open, link target=_blank), written beside that action (core CP-17).
+// A tab created just after an in-page action is also marked page-opened. The
 // decision lives in lib/navigation-logic.js; this listener supplies the recording
-// state and the recent-action read, and owns the append. Track the timestamp so
-// onActivated can suppress the subsequent activation.
-chrome.tabs.onCreated.addListener(async (tab) => {
-  lastTabCreatedTimestamp = Date.now();
-  lastTabCreatedId = tab.id;
-  const recording = await isRecording();
-  // A recent in-page user action makes this tab a side-effect (window.open, link
-  // target=_blank, etc.); read only while recording.
-  const decision = shouldCaptureTabCreated(tab, {
-    isRecording: recording,
-    hadRecentUserAction: recording
-      ? !!(await wasRecentUserAction(TAB_CREATED_USER_ACTION_WINDOW))
-      : false,
+// state and the recent-action read, and owns the mark and the append. Track the
+// timestamp so onActivated can suppress the subsequent activation.
+chrome.tabs.onCreated.addListener((tab) => {
+  const handled = (async () => {
+    lastTabCreatedTimestamp = Date.now();
+    lastTabCreatedId = tab.id;
+    const recording = await isRecording();
+    // A recent in-page user action marks this tab page-opened; read only while recording.
+    const decision = shouldCaptureTabCreated(tab, {
+      isRecording: recording,
+      hadRecentUserAction: recording
+        ? !!(await wasRecentUserAction(TAB_CREATED_USER_ACTION_WINDOW))
+        : false,
+    });
+    if (decision.action === 'skip') return;
+    // The mark is written beside the append rather than ahead of it, so the
+    // context_open is not held back by a second storage write.
+    const marked = decision.pageOpened ? pageOpenedTabs.add(tab.id) : null;
+    await appendSwAction({
+      type: 'context_open',
+      timestamp: Date.now(),
+      context_id: tab.id,
+      opener_context_id: tab.openerTabId ?? null,
+      source: tab.url || null,
+      capture_mode: 'dom',
+    });
+    await marked;
+  })().finally(() => {
+    if (tabCreations.get(tab.id) === handled) tabCreations.delete(tab.id);
   });
-  if (decision.action === 'skip') return;
-  if (decision.action === 'suppress_programmatic') {
-    programmaticTabs.add(tab.id);
-    return;
-  }
-  // Otherwise it's a browser chrome action (Ctrl+T, Ctrl+N, Ctrl+Shift+T) — capture as proxy.
-  await appendSwAction({
-    type: 'context_open',
-    timestamp: Date.now(),
-    context_id: tab.id,
-    opener_context_id: tab.openerTabId ?? null,
-    source: tab.url || null,
-    capture_mode: 'dom',
-  });
+  tabCreations.set(tab.id, handled);
+  return handled;
 });
 
 // Context closed — capture as proxy for browser chrome actions (Ctrl+W, click X button).
@@ -990,17 +1032,17 @@ chrome.tabs.onRemoved.addListener(async (tabId, removeInfo) => {
   lastTabRemovedTimestamp = Date.now();
   // Clean up tracking regardless of recording state.
   heldKeysRelay.forgetTab(tabId);
-  const wasProgrammatic = programmaticTabs.delete(tabId);
   // The tab is gone — drop all of its frames from the active-frame registry.
   activeFrames.delete(tabId);
+  const wasPageOpened = await pageOpenedTabs.take(tabId);
   if (!(await isRecording())) return;
   // Cascading close (entire window closing) — not a distinct user action.
   if (removeInfo.isWindowClosing) return;
-  // If the tab was opened programmatically AND there's a recent in-page action,
+  // If the tab is page-opened AND there's a recent in-page action,
   // this is window.close() called from JavaScript — a side-effect.
   // Use a longer window (2000ms) because window.close() can be delayed.
   // If there's NO recent action, the user closed it manually (Ctrl+W, X button).
-  if (wasProgrammatic && (await wasRecentUserAction(TAB_CLOSED_USER_ACTION_WINDOW))) return;
+  if (wasPageOpened && (await wasRecentUserAction(TAB_CLOSED_USER_ACTION_WINDOW))) return;
   // Otherwise it's a browser chrome action (Ctrl+W, click X) — capture as proxy.
   await appendSwAction({
     type: 'context_close',
@@ -1159,26 +1201,17 @@ let autoSyncNotify = null;
 // Tracks whether the trigger is currently started, so start/stop are idempotent.
 let autoSyncActive = false;
 
-// Local data events that should fire an Auto-Sync trigger: a step
-// commit, a recording close, and project/recording create or delete (sync
-// SP-21). RECORDING_STOP stands in for the recording close and is sent more
-// widely than the clause's leaving-the-recording-view moment — the departure
-// SP-21 records. Fired centrally from the message dispatcher on a successful
-// response, and on every RECORDING_STOP.
+// Local data events that fire an Auto-Sync trigger on a successful response: a
+// step commit and project/recording create or delete (sync SP-21). The sixth,
+// the recording close, is a panel's view leaving its recording, which the
+// panels' ports report (`watchPanelViews`).
 const AUTO_SYNC_DATA_EVENTS = new Set([
   'STEP_COMMIT',
-  'RECORDING_STOP',
   'PROJECT_CREATE',
   'PROJECT_DELETE',
   'RECORDING_CREATE',
   'RECORDING_DELETE',
 ]);
-
-// The data events that fire the trigger whatever they are answered: a
-// RECORDING_STOP requests a cycle wherever the panel sends it, refused or not.
-// A refused stop changed nothing, and capture is running then, so the
-// scheduler drops the trigger.
-const AUTO_SYNC_ON_EVERY_RESPONSE = new Set(['RECORDING_STOP']);
 
 function fireAutoSyncTrigger() {
   // No-op when Auto-Sync is off (notify is null); the scheduler also drops the
@@ -1261,7 +1294,7 @@ async function reconcileAutoSync() {
 // The recordings the open panels' views show, with the ones they lock (sync
 // protocol SP-7). Each panel reports its view on a port and the view goes
 // when the panel closes (extension runtime, the panel-worker surface).
-const panelViews = chromeAdapter.watchPanelViews();
+const panelViews = chromeAdapter.watchPanelViews({ onRecordingLeft: fireAutoSyncTrigger });
 
 // The reconcile step's hold on the panel messages (sync protocol SP-6). A
 // panel message is handled in turns of the worker's model that await storage;
@@ -1518,7 +1551,7 @@ async function disableAutoSyncOnAuthFailure() {
   try {
     await writeSyncState(async () => {
       const state = await loadSyncState(adapterSyncStore);
-      setSettings(state, { autoSync: false, connectionTest: 'auth' });
+      setSettings(state, authDisablePatch());
       await saveSyncState(adapterSyncStore, state);
     });
   } catch (err) {
@@ -1615,13 +1648,11 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       () => STATE_NOT_READ,
     )
     .then((response) => {
-      // Fire an Auto-Sync trigger on a local data event: a step commit, a
-      // recording close, or a project/recording create/delete, when the
-      // worker accepted it — and on every RECORDING_STOP, accepted or not.
-      // The scheduler coalesces bursts and drops triggers while capture is
+      // Fire an Auto-Sync trigger on a local data event the worker accepted:
+      // a step commit or a project/recording create/delete (the recording
+      // close comes from the panels' ports, watchPanelViews). The scheduler coalesces bursts and drops triggers while capture is
       // active; this is a no-op when Auto-Sync is off.
-      const requests = response?.ok || AUTO_SYNC_ON_EVERY_RESPONSE.has(message.type);
-      if (requests && AUTO_SYNC_DATA_EVENTS.has(message.type)) {
+      if (response?.ok && AUTO_SYNC_DATA_EVENTS.has(message.type)) {
         fireAutoSyncTrigger();
       }
       sendResponse(response);

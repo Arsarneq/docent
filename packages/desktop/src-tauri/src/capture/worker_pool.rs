@@ -218,9 +218,10 @@ pub struct RawEvent {
     /// from; empty otherwise.
     pub held: Vec<super::held_keys::HeldPress>,
     /// The title of the event's window, read by the Input_Thread at a
-    /// foreground event, while the window was there: a window can close
-    /// before a worker gets to its switch, and then it has no title to read
-    /// (docent#801). `None` for every other event, and where it was not read.
+    /// foreground event and at a click, while the window was there: a window
+    /// can close before a worker gets to its switch (docent#801) or describes
+    /// its click (docent#682), and then it has no title to read. `None` for
+    /// every other event, and where it was not read.
     pub window_title: Option<String>,
     /// The event's top-level window and its rectangle, read by the
     /// Input_Thread when the input came ([`WindowAtInput`]); `None` where
@@ -513,6 +514,9 @@ pub struct PendingBuffers {
     /// The `context_id` and `window_rect` of the last wheel event in
     /// `scroll_acc`: the scroll is written in that window.
     pub scroll_window: (Option<i64>, Option<WindowRect>),
+    /// The screen point of the last wheel event in `scroll_acc`: where the
+    /// scrolled container is read once the scroll has settled (docent#228).
+    pub scroll_point: Option<(i32, i32)>,
     /// The `type` of the field being typed into, held until the typing ends.
     pub pending_type: Option<PendingTypeEvent>,
     /// Typing keys waiting for the value change that makes them text.
@@ -800,11 +804,31 @@ impl PendingBuffers {
     /// Write the scroll in `scroll_acc` where it has settled by `now` (where
     /// it is past the floor), timed at `timestamp` and numbered as its last
     /// wheel event and in its window; `now` as `u64::MAX` ends it whether or
-    /// not it settled.
+    /// not it settled. Its container and position are not read here.
     fn write_scroll(
         &mut self,
         now: u64,
         timestamp: u64,
+        action_sender: &mpsc::Sender<ActionEvent>,
+    ) {
+        self.write_scroll_read(now, timestamp, None, action_sender);
+    }
+
+    /// The point to read the scroll container at, where the scroll in
+    /// `scroll_acc` has settled by `now` and is past the floor: the point of
+    /// its last wheel event. `None` where nothing is to be written.
+    pub fn settled_scroll_point(&self, now: u64) -> Option<(i32, i32)> {
+        self.scroll_acc.settled(now)?;
+        self.scroll_point
+    }
+
+    /// [`write_scroll`](Self::write_scroll), with the container and its
+    /// position as read for this scroll, where one was read (docent#228).
+    fn write_scroll_read(
+        &mut self,
+        now: u64,
+        timestamp: u64,
+        position: Option<ScrollPosition>,
         action_sender: &mpsc::Sender<ActionEvent>,
     ) {
         if self.scroll_acc.is_empty() {
@@ -816,7 +840,16 @@ impl PendingBuffers {
         }
         let sequence_id = self.scroll_sequence_id.take();
         let (context_id, window_rect) = std::mem::take(&mut self.scroll_window);
+        self.scroll_point = None;
         if let Some(result) = flushed {
+            let (element, scroll_top, scroll_left) = match position {
+                Some(read) => (
+                    Some(read.element),
+                    read.vertical_percent,
+                    read.horizontal_percent,
+                ),
+                None => (None, 0.0, 0.0),
+            };
             let _ = action_sender.send(ActionEvent {
                 timestamp,
                 context_id,
@@ -826,9 +859,9 @@ impl PendingBuffers {
                 preferred_languages: preferred_languages(),
                 sequence_id,
                 payload: ActionPayload::Scroll {
-                    element: None,
-                    scroll_top: 0.0,
-                    scroll_left: 0.0,
+                    element,
+                    scroll_top,
+                    scroll_left,
                     delta_y: result.total_delta_y,
                     delta_x: result.total_delta_x,
                 },
@@ -1613,6 +1646,20 @@ impl WorkerPool {
 /// Trait that platform-specific code implements for worker initialization
 /// and accessibility queries.
 ///
+/// A scroll container and where it stands, as the platform reads it from
+/// outside (desktop capture DCP-13; docent#228).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScrollPosition {
+    /// The nearest container that scrolls at the scroll's last wheel point.
+    pub element: ElementDescription,
+    /// Its vertical position in percent of its scroll range (0 to 100), or
+    /// `-1.0` where it does not scroll vertically.
+    pub vertical_percent: f64,
+    /// Its horizontal position in percent of its scroll range (0 to 100), or
+    /// `-1.0` where it does not scroll horizontally.
+    pub horizontal_percent: f64,
+}
+
 /// Each platform (Windows, macOS, Linux) provides a concrete type that
 /// implements this trait. The platform-agnostic `worker_loop` calls these
 /// methods to perform accessibility queries without knowing which platform
@@ -1828,6 +1875,13 @@ pub trait AccessibilityBackend: Send + 'static {
     /// On Windows this calls `GetAncestor(hwnd, GA_ROOT)`.
     fn root_window_handle(&self, window_handle: i64) -> i64;
 
+    /// The top-level window that holds the screen point `(x, y)` now; `0`
+    /// where none could be read. On Windows `WindowFromPoint` and its
+    /// `GetAncestor(GA_ROOT)`.
+    fn root_window_at_point(&self, _x: i32, _y: i32) -> i64 {
+        0
+    }
+
     /// Get the window rectangle (position and size) for a window handle.
     ///
     /// Resolves to the root window via `GetAncestor(GA_ROOT)` and returns
@@ -1843,6 +1897,17 @@ pub trait AccessibilityBackend: Send + 'static {
     /// selection could be resolved, or `None` if the pattern is not
     /// supported or no item is selected.
     fn selected_item_name(&self, window_handle: i64) -> Option<(ElementDescription, String)>;
+
+    /// The scroll container at the given screen coordinates and where it
+    /// stands: the element there or its nearest ancestor that scrolls on at
+    /// least one axis (one that scrolls on neither is passed over), with its
+    /// vertical and horizontal position in percent of its scroll range,
+    /// `-1.0` on an axis it does not scroll. `None` where no such container
+    /// is found or the read fails. A platform that cannot read it returns
+    /// `None`.
+    fn scroll_position_at_point(&self, _x: i32, _y: i32) -> Option<ScrollPosition> {
+        None
+    }
 
     /// The control a selection event is about: the list, tree or data grid
     /// the event's object belongs to, or the combo box such a list is part
@@ -2953,8 +3018,26 @@ pub fn worker_loop_with_timings<B: AccessibilityBackend>(
                 // Periodic flush for the scroll debounce and for typing keys
                 // that got no value change.
                 let now = current_timestamp_ms();
+                // A scroll that settled with no later input is read where it
+                // stands (docent#228), outside the lock: the read is a
+                // backend call. Nothing but a drain can take the scroll in
+                // between, and a drained scroll is written unread.
+                let point = lock_buffers(&pending).settled_scroll_point(now);
+                let position = point.and_then(|(x, y)| {
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        backend.scroll_position_at_point(x, y)
+                    }))
+                    .ok()
+                    .flatten()
+                    .map(|mut read| {
+                        // A worker describe: its gap to the scroll's
+                        // timestamp (`now`, the flush) is the one observed.
+                        stamp_described_after(&mut read.element, now);
+                        read
+                    })
+                });
                 let mut buffers = lock_buffers(&pending);
-                buffers.write_scroll(now, now, &action_sender);
+                buffers.write_scroll_read(now, now, position, &action_sender);
                 write_keys_that_took_no_text(&mut buffers, now, &action_sender);
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => {
@@ -3402,6 +3485,9 @@ fn key_number_of(raw: &RawEvent) -> u64 {
 pub struct ContextIntroductions {
     introduced: std::collections::HashSet<i64>,
     last_switch: i64,
+    /// The window whose `context_open` was written last and when, until its
+    /// own activation has come.
+    last_open: Option<(i64, u64)>,
 }
 
 impl ContextIntroductions {
@@ -3479,6 +3565,202 @@ impl ContextIntroductions {
                 self.introduced.insert(root) && !first
             }
         }
+    }
+}
+
+impl ContextIntroductions {
+    /// The `context_open` of the window `root` is written, at `at`: the
+    /// activation that follows it at once is the open's own
+    /// ([`foreground_switches`](Self::foreground_switches)).
+    pub fn note_open(&mut self, root: i64, at: u64) {
+        self.last_open = Some((root, at));
+    }
+
+    /// A foreground change into `root` at `now` that correlates with an
+    /// input: whether it is written as a `context_switch`. Two activations
+    /// are cascades (core CP-17) and are not:
+    ///
+    /// - the one within `FOREGROUND_CORRELATION_MS` after `root`'s
+    ///   `context_open`, which is that window's establishment;
+    /// - the one the system gives a window the session introduced once the
+    ///   window the input went to is gone (`left_behind_gone`,
+    ///   [`LeftBehind::gone`]).
+    ///
+    /// Either way `root` is the window in front from then on. Any other is
+    /// written as [`activation_switches`](Self::activation_switches) says.
+    pub fn foreground_switches(&mut self, root: i64, now: u64, left_behind_gone: bool) -> bool {
+        let behind_its_open = self.last_open.is_some_and(|(opened, at)| {
+            opened == root
+                && now >= at
+                && super::timing::is_correlated(now, at, super::timing::FOREGROUND_CORRELATION_MS)
+        });
+        if behind_its_open {
+            self.last_open = None;
+        }
+        if behind_its_open || (left_behind_gone && self.introduced.contains(&root)) {
+            self.last_switch = root;
+            return false;
+        }
+        self.activation_switches(root)
+    }
+}
+
+/// The window that was in front before a foreground change, and the input
+/// the change correlates with, as the Input_Thread read them.
+#[derive(Debug, Clone, Copy)]
+pub struct LeftBehind {
+    /// The top-level window that was in front; `0` for none known.
+    pub was_in_front: i64,
+    /// The top-level window the last low-level input went to.
+    pub input_root: i64,
+    /// Whether that input was a key the system takes (DCP-14).
+    pub input_is_system_key: bool,
+    /// Whether the window that was in front is still a shown window.
+    pub still_shown: bool,
+}
+
+impl LeftBehind {
+    /// Whether the foreground change into `root` follows the end of the
+    /// window the input went to: that window was in front, the input went to
+    /// it, and it is no longer shown (closed, or hidden as a dialog is before
+    /// it is destroyed). A key the system takes is the person's own switch
+    /// (Alt+Tab, DCP-6) whatever closes beside it.
+    pub fn gone(&self, root: i64) -> bool {
+        self.was_in_front != 0
+            && self.was_in_front != root
+            && self.input_root == self.was_in_front
+            && !self.input_is_system_key
+            && !self.still_shown
+    }
+}
+
+/// The Input_Thread's record of the windows whose `context_open` it writes
+/// (DCP-7). Windows reports a window created before it is shown, so a window
+/// created under an input waits here for its first showing, and its open is
+/// written then, where the creation and the showing both fall within
+/// `WINDOW_LIFECYCLE_CORRELATION_MS` of that one input. A window whose open
+/// was written is kept, as it was read at its open, until it is destroyed, so
+/// its close is written and no other window's.
+#[derive(Debug, Default)]
+pub struct WindowOpens {
+    /// Windows created under an input and not shown yet, each with that
+    /// input's timestamp.
+    created: Vec<(i64, u64)>,
+    opened: HashMap<i64, OpenedWindow>,
+    /// Windows whose open waits behind a press (the left
+    /// button is down) and is not dispatched yet.
+    held: Vec<i64>,
+}
+
+/// What is read when an opened window is destroyed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AtDestroy {
+    /// Whether the window has a title, where it is still there to read.
+    pub titled_now: Option<bool>,
+    /// Whether it is the window in front.
+    pub in_front: bool,
+    /// Whether the destroy correlates with an input.
+    pub correlated: bool,
+    /// Whether the scope filters (DCP-5) keep the window's process, as read
+    /// at its open, now.
+    pub in_scope: bool,
+}
+
+/// A window whose `context_open` was written, as it was read at its open. A
+/// window that is destroyed can be gone before its destroy event is looked
+/// at, and then nothing of it can be read any more.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OpenedWindow {
+    /// The window's process.
+    pub process_id: u32,
+    /// Whether the window had a title.
+    pub titled: bool,
+    /// Whether the window had an owner.
+    pub owned: bool,
+}
+
+impl OpenedWindow {
+    /// Whether the window's `context_close` is written when it is destroyed
+    /// (DCP-7's destroy row): the scope filters keep its process, it is
+    /// titled and unowned, not the window in front, and the destroy
+    /// correlates with an input.
+    pub fn close_is_written(&self, at: AtDestroy) -> bool {
+        at.in_scope
+            && !self.owned
+            && at.titled_now.unwrap_or(self.titled)
+            && !at.in_front
+            && at.correlated
+    }
+}
+
+impl WindowOpens {
+    /// A top-level window with no parent was created at `now`; `input` is
+    /// the timestamp of the last low-level input (`0` for none). Forgets the
+    /// windows whose input is past by `now`.
+    pub fn created(&mut self, window: i64, input: u64, now: u64) {
+        self.created
+            .retain(|&(waiting, under)| waiting != window && Self::under(under, now));
+        if Self::under(input, now) {
+            self.created.push((window, input));
+        }
+    }
+
+    /// `window` is shown at `now`: whether its `context_open` is written,
+    /// which it is at the first showing of a window created under an input
+    /// that `now` is still under. The window is then kept as `read` gives it.
+    pub fn shown(&mut self, window: i64, now: u64, read: impl FnOnce() -> OpenedWindow) -> bool {
+        let Some(at) = self
+            .created
+            .iter()
+            .position(|&(waiting, _)| waiting == window)
+        else {
+            return false;
+        };
+        let (_, input) = self.created.swap_remove(at);
+        if !Self::under(input, now) || self.opened.contains_key(&window) {
+            return false;
+        }
+        self.opened.insert(window, read());
+        true
+    }
+
+    /// `window` is destroyed: the window as read at its open, where its
+    /// `context_open` was written.
+    pub fn destroyed(&mut self, window: i64) -> Option<OpenedWindow> {
+        self.created.retain(|&(waiting, _)| waiting != window);
+        self.opened.remove(&window)
+    }
+
+    /// The open of `window` waits behind a press.
+    pub fn hold(&mut self, window: i64) {
+        self.held.push(window);
+    }
+
+    /// The held opens were dispatched.
+    pub fn release_held(&mut self) {
+        self.held.clear();
+    }
+
+    /// `window` is destroyed: whether its open was still held, and so is
+    /// not to be written; it is held no longer.
+    pub fn take_held(&mut self, window: i64) -> bool {
+        let before = self.held.len();
+        self.held.retain(|&held| held != window);
+        self.held.len() != before
+    }
+
+    /// How many created windows wait for their showing.
+    pub fn waiting(&self) -> usize {
+        self.created.len()
+    }
+
+    fn under(input: u64, now: u64) -> bool {
+        input != 0
+            && super::timing::is_correlated(
+                now,
+                input,
+                super::timing::WINDOW_LIFECYCLE_CORRELATION_MS,
+            )
     }
 }
 
@@ -4055,6 +4337,7 @@ fn process_raw_event<B: AccessibilityBackend>(
             });
             buffers.scroll_sequence_id = Some(raw.sequence_id);
             buffers.scroll_window = (context_id, window_rect.clone());
+            buffers.scroll_point = Some((raw.screen_x, raw.screen_y));
         }
         RawEventType::DragStart { source_coords: _ } => {
             handle_drag_start(
@@ -4176,10 +4459,25 @@ fn described_at_point<B: AccessibilityBackend>(
     Some(element)
 }
 
-/// The coordinate-mode stand-in for a point where nothing resolved (DCP-3),
-/// named by the window title from the input's own handle.
+/// Whether the top-level window that holds the input's point now is another
+/// than the one the input came in, as the Input_Thread read it. Unknown on
+/// either side reads as the same window.
+fn another_window_at_point<B: AccessibilityBackend>(raw: &RawEvent, backend: &B) -> bool {
+    let Some(input_root) = raw.window_at_input.as_ref().map(|w| w.root) else {
+        return false;
+    };
+    let now = backend.root_window_at_point(raw.screen_x, raw.screen_y);
+    input_root != 0 && now != 0 && now != input_root
+}
+
+/// The coordinate-mode stand-in for a point where nothing of the input's
+/// window resolved (DCP-3), named by that window's title: as read at the
+/// input where it was, else from the input's own handle now.
 fn nothing_at_point<B: AccessibilityBackend>(raw: &RawEvent, backend: &B) -> ElementDescription {
-    let title = backend.window_title(raw.window_handle);
+    let title = raw
+        .window_title
+        .clone()
+        .unwrap_or_else(|| backend.window_title(raw.window_handle));
     coordinate::fallback_element(&title, raw.screen_x, raw.screen_y)
 }
 
@@ -4199,20 +4497,29 @@ fn handle_click<B: AccessibilityBackend>(
     let previous_pick = file_pick.take();
 
     // Priority chain for element resolution:
-    // 1. Pre-captured element, described at the click within the hook's
-    //    budget (DCP-1), before the click took effect
-    // 2. Worker's own ElementFromPoint query
-    // 3. Option D: if the window closed between capture and query,
-    //    use the window title from the original HWND
+    // 1. Pre-captured element, described at the press within the hook's
+    //    budget (DCP-1), before the press took effect
+    // 2. Worker's own ElementFromPoint query, where the window clicked
+    //    still holds the point
+    // 3. Otherwise the coordinate-mode stand-in, named by the title read at
+    //    the click
     let (capture_mode, element_desc) = if let Some(ref pre) = raw.pre_captured_element {
-        // The pre-capture described the element at the click — use it.
+        // The pre-capture described the element pressed — use it.
         let mut el = pre.clone();
-        // Described at the click, while the hook waited on it.
+        // Described at the input, while the hook waited on it.
         el.described_after_ms = Some(0);
         in_its_mode(el)
     } else {
-        // No pre-captured element — query from the worker.
-        match described_at_point(raw, backend) {
+        // No pre-captured element — query from the worker, unless another
+        // top-level window holds the point by now (the window clicked closed
+        // or moved away): what shows there is not what the person clicked
+        // (DCP-13).
+        let described = if another_window_at_point(raw, backend) {
+            None
+        } else {
+            described_at_point(raw, backend)
+        };
+        match described {
             Some(el) => in_its_mode(el),
             None => (CaptureMode::Coordinate, nothing_at_point(raw, backend)),
         }
@@ -5811,10 +6118,7 @@ fn flush_pending_type(
             window_rect: pt.window_rect,
             preferred_languages: preferred_languages(),
             sequence_id: Some(pt.sequence_id),
-            payload: ActionPayload::Type {
-                element: pt.element,
-                value: pt.value,
-            },
+            payload: ActionPayload::typed(pt.element, &pt.value),
         });
     }
 }

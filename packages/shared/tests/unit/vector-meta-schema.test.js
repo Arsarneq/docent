@@ -295,6 +295,20 @@ describe('vector emitters: the shipped outcome, reproduced from committed inputs
     }
   });
 
+  it('the desktop assembler writes a candidate the snapshot selects nothing for as a measured zero', () => {
+    const committed = vectors.find((v) => v.vector.platform === 'desktop-windows');
+    const dump = desktopDump(committed);
+    dump.element.locators = dump.element.locators.map((l) =>
+      l.strategy === 'labeled_by' ? { ...l, value: 'A label no node carries' } : l,
+    );
+    const built = buildDesktopVector(dump).vector;
+    const at = built.locators.findIndex((l) => l.strategy === 'labeled_by');
+    assert.equal('match_count' in built.locators[at], false);
+    assert.equal(built.locators[at].match_index, null);
+    assert.equal(built.matched_node_ids[at], null);
+    assert.deepEqual(metaSchemaErrors(built), []);
+  });
+
   it('the extension emitter rebuilds every committed extension vector exactly', () => {
     const extension = vectors.filter((v) => v.vector.platform === 'extension');
     assert.ok(extension.length >= 1);

@@ -56,7 +56,9 @@
   // Source of truth: lib/capture-timing.js
   // Content scripts can't use ES imports, so values are duplicated here.
   // The scroll handler below additionally duplicates SCROLL_DEBOUNCE (300) and
-  // SCROLL_MIN_DISTANCE_PX (200) inline at its setTimeout/threshold sites.
+  // SCROLL_MIN_DISTANCE_PX (200) inline at its setTimeout/threshold sites, and
+  // SCROLL_DEBOUNCE again where it tells the person's scroll input
+  // (personIsScrolling).
   const SELECT_SYNTHETIC_CLICK_WINDOW = 50;
 
   let active = false;
@@ -288,10 +290,11 @@
    * (standard non-piercing matching, document order) and report how many
    * elements matched and where the acted-on element sits among them.
    *
-   * Returns null when not measurable: no queryable document (legacy doubles),
-   * an invalid selector (querySelectorAll throws), or a zero-count result —
-   * the schema's minimum for match_count is 1, and an absent pair means
-   * "not measured, never a guess". Zero counts arise for shadow-tree targets,
+   * Returns null when not measurable: no queryable document (legacy doubles) or
+   * an invalid selector (querySelectorAll throws). A selector that matched
+   * nothing is measured: `{ match_count: 0, match_index: null }`, which
+   * {@link buildLocators} writes as `match_index: null` with no `match_count`
+   * (the format's measured zero). Zero counts arise for shadow-tree targets,
    * which document-rooted non-piercing matching cannot see.
    *
    * @param {object|null} doc — the element's ownerDocument (or a test double)
@@ -307,7 +310,7 @@
     } catch {
       return null;
     }
-    if (!list || list.length === 0) return null;
+    if (!list) return null;
     const i = Array.prototype.indexOf.call(list, el);
     return { match_count: list.length, match_index: i === -1 ? null : i };
   }
@@ -397,7 +400,7 @@
       }
       if (node.id) {
         const idStats = matchStats(doc, `#${cssEscape(node.id)}`, node);
-        if (!idStats || idStats.match_count === 1) break;
+        if (!idStats || idStats.match_count <= 1) break;
       }
       node = node.parentElement;
     }
@@ -798,9 +801,8 @@
     return found;
   }
 
-  /** Where `el` stands among `matches`, as a measured pair, or null when it matches nothing. */
+  /** Where `el` stands among `matches`, as a measured pair; no matches is the measured zero. */
   function pairOf(matches, el) {
-    if (matches.length === 0) return null;
     const i = matches.indexOf(el);
     return { match_count: matches.length, match_index: i === -1 ? null : i };
   }
@@ -868,7 +870,8 @@
    * Build the element's locator candidates (docent#132): observed facts about
    * how the element could be addressed, each with the measured
    * match_count/match_index pair where cheap to measure (absent = not
-   * measured). Entries follow the schema's declaration order; empty-valued
+   * measured; a candidate that matched nothing is match_index null with no
+   * match_count). Entries follow the schema's declaration order; empty-valued
    * candidates are omitted.
    *
    * The `text` value is the element's rendered text only (never a form
@@ -885,7 +888,9 @@
     const doc = el.ownerDocument ?? null;
     const locators = [];
     const add = (entry, stats) => {
-      if (stats) {
+      if (stats && stats.match_count === 0) {
+        entry.match_index = null;
+      } else if (stats) {
         entry.match_count = stats.match_count;
         entry.match_index = stats.match_index;
       }
@@ -905,7 +910,6 @@
           { strategy: 'test_id', attribute: attr, value: v },
           matchStats(doc, `[${attr}="${cssString(v)}"]`, el),
         );
-        break;
       }
     }
 
@@ -928,7 +932,7 @@
     }
     {
       let stats = null;
-      if (tagList && tagList.length > 0) {
+      if (tagList) {
         const i = Array.prototype.indexOf.call(tagList, el);
         stats = { match_count: tagList.length, match_index: i === -1 ? null : i };
       }
@@ -961,15 +965,13 @@
       const textVal = normalizeText(rawText);
       if (textVal && textVal.length <= 100) {
         let stats = null;
-        if (tagList && tagList.length > 0 && tagList.length <= TEXT_MEASURE_MAX) {
+        if (tagList && tagList.length <= TEXT_MEASURE_MAX) {
           const matches = [];
           for (let i = 0; i < tagList.length; i++) {
             if (normalizeText(tagList[i].innerText ?? '') === textVal) matches.push(tagList[i]);
           }
-          if (matches.length > 0) {
-            const idx = matches.indexOf(el);
-            stats = { match_count: matches.length, match_index: idx === -1 ? null : idx };
-          }
+          const idx = matches.indexOf(el);
+          stats = { match_count: matches.length, match_index: idx === -1 ? null : idx };
         }
         add({ strategy: 'text', value: textVal }, stats);
       }
@@ -1018,6 +1020,10 @@
    */
   function describeElement(el) {
     const isPassword = el.type === 'password';
+    // Never the text a person entered: an input's shows none, and a textarea's,
+    // an editable region's or an element's holding one is left out.
+    const observedText =
+      isPassword || holdsEnteredText(el) ? null : (el.innerText ?? el.value ?? '').trim();
     const selector = selectorFor(el);
     const locators = buildLocators(el, selector);
     return {
@@ -1032,13 +1038,16 @@
       language: declaredLanguage(el),
       // Never the text a person entered: an input's shows none, and a textarea's,
       // an editable region's or an element's holding one is left out.
-      text:
-        isPassword || holdsEnteredText(el)
-          ? null
-          : (el.innerText ?? el.value ?? '').trim().slice(0, 100) || null,
+      text: observedText ? observedText.slice(0, 100) : null,
       selector,
       // Password value is masked at the type site; mark the element redacted.
       ...(isPassword && { redacted: true }),
+      // The text was cut: say so, with the length it had after the trim (docent#238).
+      ...(observedText &&
+        observedText.length > 100 && {
+          text_truncated: true,
+          text_original_length: observedText.length,
+        }),
       ...(locators.length > 0 && { locators }),
     };
   }
@@ -1134,23 +1143,67 @@
   }
 
   /**
+   * Nothing known of the keys held beyond what an event reports: the browser's
+   * report is written as it is.
+   */
+  const KEYS_NOT_KNOWN = { windows: false, down: new Set(), leftCtrlLetGoWithinAltGr: false };
+
+  /**
    * The modifiers held at a trusted key, mouse or drag event (#239), each as the
-   * event reports it; `alt_graph` is the browser's AltGraph state (#825).
-   * Whether a key is a shortcut is read from Ctrl, Alt and Meta alone
-   * (`isShortcut`).
+   * event reports it; `alt_graph` is the browser's AltGraph state (#825). Save
+   * on Windows with AltGr held (#862): Windows holds a left Ctrl for AltGr
+   * itself, and the browser reports a Ctrl and an Alt held with it as the
+   * system holds them (at a key press neither, at a pointer action that left
+   * Ctrl). There a right Ctrl and a left Alt are written held where this
+   * document saw them go down (`keys.down`, by `code`), and a left Ctrl is not:
+   * the person's and Windows' own give the page the same key-down. Once a left
+   * Ctrl went up within AltGr, Windows gives programs the right Alt as an Alt,
+   * and so it is written. Whether a key is a shortcut is read from what the
+   * event reports (`isShortcut`).
    *
    * @param {{ctrlKey: boolean, shiftKey: boolean, altKey: boolean, metaKey: boolean,
    *   getModifierState(key: string): boolean}} e — the event
+   * @param {{windows: boolean, down: {has(code: string): boolean},
+   *   leftCtrlLetGoWithinAltGr: boolean}} [keys] — what this document knows of
+   *   the keys held: whether it runs on Windows, the keys it saw go down and not
+   *   up, and `leftCtrlLetGoWithinAltGr`
    * @returns {{ctrl: boolean, shift: boolean, alt: boolean, meta: boolean, alt_graph: boolean}}
    */
-  function modifiersOf(e) {
-    return {
+  function modifiersOf(e, keys = KEYS_NOT_KNOWN) {
+    const reported = {
       ctrl: e.ctrlKey,
       shift: e.shiftKey,
       alt: e.altKey,
       meta: e.metaKey,
       alt_graph: e.getModifierState('AltGraph'),
     };
+    if (!keys.windows || !reported.alt_graph) return reported;
+    const asAlt = keys.leftCtrlLetGoWithinAltGr;
+    return {
+      ...reported,
+      ctrl: keys.down.has('ControlRight'),
+      alt: asAlt || keys.down.has('AltLeft'),
+      alt_graph: !asAlt,
+    };
+  }
+
+  /**
+   * Whether a left Ctrl went up within AltGr, after key event `e`, where `was`
+   * is the answer before it and `down` the keys this document saw go down, by
+   * `code`. A left Ctrl's key-up with the right Alt seen down notes it; the
+   * right Alt let go or pressed anew ends it (#862).
+   *
+   * @param {boolean} was
+   * @param {{type: string, code: string, repeat: boolean}} e — a keydown or keyup
+   * @param {{has(code: string): boolean}} down
+   * @returns {boolean}
+   */
+  function leftCtrlLetGoWithinAltGr(was, e, down) {
+    if (e.code === 'AltRight' && (e.type === 'keyup' || !e.repeat)) return false;
+    if (e.type === 'keyup' && e.code === 'ControlLeft') {
+      return was || down.has('AltRight');
+    }
+    return was;
   }
 
   /**
@@ -1239,6 +1292,9 @@
   // it is the Option key, which enters characters of the layout. Everywhere
   // else Alt with a character key reaches for a menu and enters none.
   const ALT_ENTERS_CHARACTERS = /mac/i.test(window.navigator.platform || '');
+  // Whether the browser runs on Windows, which holds a left Ctrl for AltGr
+  // itself (modifiersOf, #862).
+  const ON_WINDOWS = /^win/i.test(window.navigator.platform || '');
 
   /**
    * Whether the element holds an entry a `type` records: a `textarea`, or an
@@ -1328,7 +1384,7 @@
    *   typing, when a key press writes the entry
    * @returns {Promise<void>} settled once the worker has answered
    */
-  const editableText = (el) => el.innerText.trim().slice(0, 500);
+  const editableText = (el) => el.innerText.trim();
 
   function writeEditableEntry(timestamp = Date.now()) {
     const el = editableTypedInto;
@@ -1351,7 +1407,12 @@
     if (atPress) editableReadAtPress = true;
     if (!atPress?.inputSince || value === now || !active) editableTypedInto = null;
     if (!active) return Promise.resolve();
-    const entry = { type: 'type', timestamp, element: describeElement(el), value };
+    const entry = {
+      type: 'type',
+      timestamp,
+      element: describeElement(el),
+      value,
+    };
     // The text taken at the press was complete before the presses that still
     // wait, and goes out ahead of them.
     const sent = atPress ? sendAction(entry) : appendAction(entry);
@@ -1695,6 +1756,15 @@
   // press, or the first of its repeats this document saw when it did not see
   // the press; later repeats change nothing.
   const keysDown = new Map();
+  // Whether a left Ctrl went up within the AltGr still held: Windows then
+  // gives programs the right Alt as an Alt (leftCtrlLetGoWithinAltGr, #862).
+  let leftCtrlLetGo = false;
+  /** What this document knows of the keys held, for `modifiersOf` (#862). */
+  const keysKnown = () => ({
+    windows: ON_WINDOWS,
+    down: keysDown,
+    leftCtrlLetGoWithinAltGr: leftCtrlLetGo,
+  });
   // The physical keys that went down while the Meta key was held, by `code`.
   const downUnderMeta = new Set();
   // A pointer press in this document is being handled: the focus the window
@@ -2033,8 +2103,9 @@
   document.addEventListener(
     'mousedown',
     (e) => {
-      if (!active) return;
       if (!e.isTrusted) return;
+      notePressForScroll(e);
+      if (!active) return;
       // A scroll still settling was made before this press of the left, the
       // middle or the right button (the buttons the desktop records too).
       if (e.button <= 2) writeSettledScroll();
@@ -2081,7 +2152,7 @@
       timestamp: Date.now(),
       x: e.clientX,
       y: e.clientY,
-      modifiers: modifiersOf(e),
+      modifiers: modifiersOf(e, keysKnown()),
       held_keys: heldKeys(),
       element: describeElement(el),
     });
@@ -2164,7 +2235,7 @@
         timestamp: Date.now(),
         x: e.clientX,
         y: e.clientY,
-        modifiers: modifiersOf(e),
+        modifiers: modifiersOf(e, keysKnown()),
         held_keys: heldKeys(),
         element: describeElement(el),
       });
@@ -2252,6 +2323,8 @@
     'keydown',
     (e) => {
       if (!e.isTrusted) return;
+      leftCtrlLetGo = leftCtrlLetGoWithinAltGr(leftCtrlLetGo, e, keysDown);
+      noteScrollInput(e);
       // A paste key marks its field also while the recording is off (ECP-15).
       if (!active) {
         if (isPasteKey(e)) markTakenPasteOrDrop(textTaker(focusPath().at(-1)));
@@ -2279,14 +2352,17 @@
       if (fieldInFocus && takesEntry(fieldInFocus) && !fieldValueAtFocus.has(fieldInFocus)) {
         fieldValueAtFocus.set(fieldInFocus, fieldInFocus.value);
       }
-      const modifiers = modifiersOf(e);
+      // What the event reports decides what the press is; what is written is
+      // what the person held (#862).
+      const reported = modifiersOf(e);
+      const modifiers = modifiersOf(e, keysKnown());
       // A key the input method takes is reported with key code 229, also where
       // the browser names it as the key it would be without the input method.
       const kind = keyPressKind(e.key, e.isComposing || e.keyCode === 229);
       // A key the input method took counts for its field until the next press.
       fieldOfTakenKey =
         kind === 'composed' && fieldInFocus && takesEntry(fieldInFocus) ? fieldInFocus : null;
-      const shortcut = isShortcut(modifiers, ALT_ENTERS_CHARACTERS);
+      const shortcut = isShortcut(reported, ALT_ENTERS_CHARACTERS);
       const focused = focusPath();
       const field = focused.at(-1) ?? null;
       const byParts = takesTextByParts(field);
@@ -2312,8 +2388,7 @@
       // host above it is sensitive. A key of the numeric keypad pressed
       // with Alt alone counts as a character key here: a run of them enters
       // the character with that code, with Num Lock on or off.
-      const altCode =
-        modifiers.alt && !modifiers.ctrl && !modifiers.meta && /^Numpad\d$/.test(e.code);
+      const altCode = reported.alt && !reported.ctrl && !reported.meta && /^Numpad\d$/.test(e.code);
       const sensitiveHost = focused.slice(0, -1).findLast(isSensitiveElement) ?? null;
       const sensitiveField = isSensitiveElement(field) && !takesNoTypedText(field) ? field : null;
       const secret = character || altCode ? (sensitiveField ?? sensitiveHost) : null;
@@ -2392,7 +2467,7 @@
         textAtPress: mayBeText ? textHeld(field) : null,
         // A key other than a plain character can change the field it is
         // pressed in (an editing key, a shortcut that pastes or cuts).
-        edits: EDITING_KEYS.includes(key) || shortcut || modifiers.alt,
+        edits: EDITING_KEYS.includes(key) || shortcut || reported.alt,
         action: {
           type: 'key',
           timestamp: Date.now(),
@@ -2471,6 +2546,7 @@
       // this document did not see go down: another document of the tab can
       // have named it. The release of a key typed as text here is not told.
       pasteKeysDown.delete(e.code);
+      leftCtrlLetGo = leftCtrlLetGoWithinAltGr(leftCtrlLetGo, e, keysDown);
       const fromElsewhere = repeatedFromElsewhere.delete(e.code);
       if (keysDown.get(e.code) !== null || fromElsewhere) reportHeldKey('up', e.code);
       keysDown.delete(e.code);
@@ -2507,8 +2583,11 @@
       pressedKeysDown.clear();
       pasteKeysDown.clear();
       keysDown.clear();
+      leftCtrlLetGo = false;
       downUnderMeta.clear();
       repeatedFromElsewhere.clear();
+      // A press held for a scroll is released elsewhere.
+      scrollPressHeld = false;
       reportHeldKey('blur');
     },
     { capture: true, passive: true },
@@ -2683,10 +2762,12 @@
       if (!e.isTrusted) return;
       if (active) resolvePendingKeys();
       const held = heldKeys();
+      const modifiers = modifiersOf(e, keysKnown());
       // The browser sends the page no key events during a drag, so a key
       // released in that time is never seen to go up: from the start of the
       // drag nothing is known to be down.
       keysDown.clear();
+      leftCtrlLetGo = false;
       repeatedFromElsewhere.clear();
       if (!active) return;
       dragSource = e.composedPath()[0];
@@ -2702,7 +2783,7 @@
       appendAction({
         type: 'drag_start',
         timestamp: Date.now(),
-        modifiers: modifiersOf(e),
+        modifiers,
         held_keys: held,
         element: describeElement(dragSourceElement),
       });
@@ -2728,6 +2809,7 @@
       // No key is known to be down at the end of a drag, wherever it started:
       // the page was sent no key events while it lasted.
       keysDown.clear();
+      leftCtrlLetGo = false;
       repeatedFromElsewhere.clear();
       reportHeldKey('clear');
       // The browser enters the dropped text after this event: what the field
@@ -2737,7 +2819,7 @@
       appendAction({
         type: 'drop',
         timestamp: Date.now(),
-        modifiers: modifiersOf(e),
+        modifiers: modifiersOf(e, keysKnown()),
         held_keys: heldKeys(),
         element: describeElement(e.target),
         source_element: dragSourceElement ? describeElement(dragSourceElement) : null,
@@ -2795,6 +2877,15 @@
   // press ends it ahead of its own action, so the scroll stands where the
   // person made it, ahead of what they did next. It is written only where the
   // distance is past the floor (>200px), to leave out minor adjustments.
+  //
+  // A scroll is the person's only where it begins while their own scroll input
+  // is in progress (core CP-6, extension ECP-12): a scrollbar or a middle button
+  // held down, a touch held, or a wheel turn, a key press or a lifted touch no
+  // longer ago than SCROLL_DEBOUNCE. A scroll that begins with none of them is
+  // the page's own and is not followed.
+
+  let scrollPressHeld = false;
+  let scrollInputAt = -Infinity;
 
   let scrollTimer = null;
   let scrollTarget = null;
@@ -2834,6 +2925,69 @@
     scrollStartX = null;
   }
 
+  /** Whether the person's own scroll input is in progress. */
+  function personIsScrolling() {
+    return scrollPressHeld || Date.now() - scrollInputAt <= 300;
+  }
+
+  /** Whether a pointer press lands on a scrollbar of the element it hits. */
+  function pressIsOnScrollbar(e) {
+    const el = e.target;
+    if (!el || el.nodeType !== 1) return false;
+    if (el === document.documentElement) {
+      return e.clientX >= el.clientWidth || e.clientY >= el.clientHeight;
+    }
+    if (el.scrollHeight <= el.clientHeight && el.scrollWidth <= el.clientWidth) return false;
+    const box = el.getBoundingClientRect();
+    const left = box.left + el.clientLeft;
+    const top = box.top + el.clientTop;
+    return (
+      e.clientX < left ||
+      e.clientX >= left + el.clientWidth ||
+      e.clientY < top ||
+      e.clientY >= top + el.clientHeight
+    );
+  }
+
+  /** The person's wheel turn, key press or lifted touch is scroll input. */
+  function noteScrollInput(e) {
+    if (e.isTrusted) scrollInputAt = Date.now();
+  }
+
+  /** A lifted touch ends the touch held; its scroll may still run on. */
+  function noteTouchLifted(e) {
+    if (!e.isTrusted) return;
+    scrollPressHeld = false;
+    scrollInputAt = Date.now();
+  }
+
+  /** A press of the middle button, or on a scrollbar, holds scroll input. */
+  function notePressForScroll(e) {
+    scrollPressHeld = e.button === 1 || (e.button === 0 && pressIsOnScrollbar(e));
+  }
+
+  document.addEventListener('wheel', noteScrollInput, { capture: true, passive: true });
+
+  document.addEventListener(
+    'touchstart',
+    (e) => {
+      if (e.isTrusted) scrollPressHeld = true;
+    },
+    { capture: true, passive: true },
+  );
+
+  document.addEventListener('touchend', noteTouchLifted, { capture: true, passive: true });
+
+  document.addEventListener('touchcancel', noteTouchLifted, { capture: true, passive: true });
+
+  document.addEventListener(
+    'mouseup',
+    (e) => {
+      if (e.isTrusted) scrollPressHeld = false;
+    },
+    { capture: true, passive: true },
+  );
+
   document.addEventListener(
     'scroll',
     (e) => {
@@ -2842,6 +2996,8 @@
         forgetScroll();
         return;
       }
+      // A scroll that begins with no input of the person's is the page's own.
+      if (scrollTarget === null && !personIsScrolling()) return;
       const el = e.target === document ? document.documentElement : e.target;
 
       if (scrollStartY === null) {

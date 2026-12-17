@@ -44,6 +44,10 @@ use std::time::{Duration, Instant};
 use enigo::{Coordinate, Direction, Enigo, Keyboard, Mouse, Settings};
 use serial_test::serial;
 
+#[path = "support/desktop_guard.rs"]
+mod desktop_guard;
+use desktop_guard::DesktopGuard;
+
 use docent_desktop_lib::capture::timing;
 use docent_desktop_lib::capture::windows::WindowsCapture;
 use docent_desktop_lib::capture::{ActionEvent, ActionPayload, CaptureLayer, ElementDescription};
@@ -484,14 +488,10 @@ impl SessionWindow {
                 );
                 assert!(!edit.0.is_null(), "Failed to create edit child");
                 if child == Child::ScrollEdit {
-                    let lines: String = (1..=80)
-                        .map(|i| {
-                            format!(
-                                "corpus line {i}
-"
-                            )
-                        })
-                        .collect();
+                    // CR LF: a multiline EDIT breaks a line only there; a
+                    // bare LF leaves the text one wrapped paragraph that fits
+                    // the box, so nothing would scroll.
+                    let lines: String = (1..=80).map(|i| format!("corpus line {i}\r\n")).collect();
                     let wide: Vec<u16> = lines.encode_utf16().chain(std::iter::once(0)).collect();
                     let _ = SetWindowTextW(edit, PCWSTR(wide.as_ptr()));
                 }
@@ -671,6 +671,7 @@ fn assert_owns_point(hwnd: HWND, x: i32, y: i32) {
 #[test]
 #[serial]
 fn d_click() {
+    let _desktop = DesktopGuard::new();
     run_mouse_session("d-click", |enigo, win, _primer| {
         let (cx, cy) = (win.cx, win.cy);
         enigo.move_mouse(cx, cy, Coordinate::Abs).unwrap();
@@ -685,6 +686,7 @@ fn d_click() {
 #[test]
 #[serial]
 fn d_double_click() {
+    let _desktop = DesktopGuard::new();
     run_mouse_session("d-double-click", |enigo, win, _primer| {
         let (cx, cy) = (win.cx, win.cy);
         enigo.move_mouse(cx, cy, Coordinate::Abs).unwrap();
@@ -701,6 +703,7 @@ fn d_double_click() {
 #[test]
 #[serial]
 fn d_context_switch() {
+    let _desktop = DesktopGuard::new();
     run_mouse_session("d-context-switch", |enigo, win, primer| {
         let ((cx, cy), (px, py)) = ((win.cx, win.cy), (primer.cx, primer.cy));
         enigo.move_mouse(cx, cy, Coordinate::Abs).unwrap();
@@ -736,6 +739,7 @@ unsafe fn fire_selection(hwnd: HWND) {
 #[test]
 #[serial]
 fn d_selection_gate() {
+    let _desktop = DesktopGuard::new();
     run_mouse_session("d-selection-gate", |enigo, win, _primer| {
         enigo.move_mouse(win.cx, win.cy, Coordinate::Abs).unwrap();
         thread::sleep(Duration::from_millis(50));
@@ -750,13 +754,13 @@ fn d_selection_gate() {
 /// Wheel scroll over content that REALLY scrolls (a multiline EDIT child,
 /// created on the window thread — a cross-thread child deadlocks parent
 /// teardown): 5 notches, far past the significance floor
-/// (SCROLL_MIN_DISTANCE_PX in src/capture/timing.rs). docent#228: current
-/// capture derives scroll actions from wheel notches and fabricates
-/// scroll_top/scroll_left as 0.0 with element: null; the truth carries the
-/// real movement (the scroll-amounts relaxation keeps 0-vs-nonzero visible).
+/// (SCROLL_MIN_DISTANCE_PX in src/capture/timing.rs). The settled scroll
+/// names the EDIT as its container and its position in percent of its range
+/// (docent#228); the scroll-amounts relaxation keeps 0-vs-nonzero visible.
 #[test]
 #[serial]
 fn d_scroll_above_floor() {
+    let _desktop = DesktopGuard::new();
     run_mouse_session_with(
         "d-scroll-above-floor",
         Child::ScrollEdit,
@@ -777,6 +781,7 @@ fn d_scroll_above_floor() {
 #[test]
 #[serial]
 fn d_scroll_floor() {
+    let _desktop = DesktopGuard::new();
     run_mouse_session_with(
         "d-scroll-floor",
         Child::ScrollEdit,
@@ -799,6 +804,7 @@ fn d_scroll_floor() {
 #[test]
 #[serial]
 fn d_type_edit() {
+    let _desktop = DesktopGuard::new();
     run_mouse_session_with("d-type-edit", Child::TypeEdit, |enigo, win, _primer| {
         enigo.move_mouse(win.cx, win.cy, Coordinate::Abs).unwrap();
         thread::sleep(Duration::from_millis(50));
@@ -825,6 +831,7 @@ fn d_type_edit() {
 #[test]
 #[serial]
 fn d_redaction() {
+    let _desktop = DesktopGuard::new();
     run_mouse_session_with("d-redaction", Child::PasswordEdit, |enigo, win, _primer| {
         enigo.move_mouse(win.cx, win.cy, Coordinate::Abs).unwrap();
         thread::sleep(Duration::from_millis(50));
@@ -845,6 +852,7 @@ fn d_redaction() {
 #[test]
 #[serial]
 fn d_coordinate() {
+    let _desktop = DesktopGuard::new();
     let (tx, rx) = mpsc::channel::<ActionEvent>();
     let mut capture = WindowsCapture::new();
     capture.set_excluded_pid(None);
@@ -1195,6 +1203,7 @@ fn write_vecdump(
 #[test]
 #[serial]
 fn v_vector_fixture() {
+    let _desktop = DesktopGuard::new();
     const FIXTURE: &str = "desktop-fixture";
     const WINDOW_TITLE: &str = "Docent Vector Fixture";
     const TARGET_AUTOMATION_ID: &str = "1002"; // the EDIT's Win32 control id

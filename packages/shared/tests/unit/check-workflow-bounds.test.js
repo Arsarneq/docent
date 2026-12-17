@@ -1773,7 +1773,7 @@ describe('the CLI’s verdicts, over copies of the committed workflows', () => {
     const { status, stderr } = run(
       tree((files) => {
         const path = '.github/workflows/test.yml';
-        files.set(path, raiseBound(files.get(path), 'extension-e2e-tests', 25, 30));
+        files.set(path, raiseBound(files.get(path), 'extension-e2e-tests', 15, 30));
       }),
     );
     assert.equal(status, 1);

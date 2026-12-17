@@ -356,25 +356,123 @@ describe('extension background Auto-Sync host (service worker)', () => {
     await setAutoSync(false);
   });
 
-  it('a stop the panel sends requests a cycle, whatever recording it names', async () => {
+  // SP-23: an authentication failure during an automatic cycle turns Auto-Sync
+  // off and stores the failed-auth outcome in place of the pass, for the
+  // settings it was taken against, so the panel prompts a re-test.
+  it('regression_noissue_an_automatic_cycle_rejected_for_its_key_turns_auto_sync_off', async () => {
     storageData[SYNC_URL_KEY] = 'https://sync.test';
     await setAutoSync(true);
+    storageData[SYNC_STATE_KEY].settings.testedSettingsFingerprint = 'tested';
+    const clearsBefore = alarmClearCalls.length;
+    syncServer = async () => ({
+      ok: false,
+      status: 401,
+      json: async () => ({}),
+      text: async () => '',
+    });
     try {
-      await tick();
-      assert.equal(fetchedManifestFrom('https://sync.test'), false, 'no cycle before the stop');
+      fireBackstopAlarm();
+      await waitFor(() => getSettings(storageData[SYNC_STATE_KEY]).autoSync === false);
+    } finally {
+      syncServer = null;
+    }
 
-      // No recording is active in this worker; the stop names a project and no
-      // recording, as a breadcrumb sends it from the project view.
+    const settings = getSettings(storageData[SYNC_STATE_KEY]);
+    assert.equal(settings.connectionTest, 'auth');
+    assert.equal(settings.testedSettingsFingerprint, 'tested');
+    // The worker tore its own trigger down; the store already reads off.
+    assert.ok(alarmClearCalls.length > clearsBefore, 'the background trigger is stopped');
+  });
+
+  // SP-21: a recording close is leaving the recording view; a capture stop
+  // the panel sends while the recording stays shown is not one.
+  it('regression_noissue_leaving_the_recording_view_requests_a_cycle_and_a_stop_does_not', async () => {
+    storageData[SYNC_URL_KEY] = 'https://sync.test';
+    await setAutoSync(true);
+    const panel = connectPanel('a-panel');
+    try {
+      panel.show('shown-recording');
       const response = await new Promise((resolve) =>
         messageListener(
-          { type: 'RECORDING_STOP', project_id: 'shown', recording_id: null },
+          { type: 'RECORDING_STOP', project_id: 'shown', recording_id: 'shown-recording' },
           {},
           resolve,
         ),
       );
       assert.equal(response.ok, true, 'capture is off, so the stop is answered ok');
+      for (let i = 0; i < 20; i++) await tick();
+      assert.equal(fetchedManifestFrom('https://sync.test'), false, 'no cycle for the stop');
+
+      panel.show(null);
       await waitFor(() => fetchedManifestFrom('https://sync.test'));
     } finally {
+      panel.close();
+      await setAutoSync(false);
+    }
+  });
+
+  it('regression_noissue_a_panel_that_leaves_for_another_recording_requests_a_cycle', async () => {
+    storageData[SYNC_URL_KEY] = 'https://sync.test';
+    await setAutoSync(true);
+    const panel = connectPanel('another-panel');
+    try {
+      panel.show('first-recording');
+      for (let i = 0; i < 20; i++) await tick();
+      assert.equal(fetchedManifestFrom('https://sync.test'), false);
+      panel.show('second-recording');
+      await waitFor(() => fetchedManifestFrom('https://sync.test'));
+    } finally {
+      panel.close();
+      await setAutoSync(false);
+    }
+  });
+
+  it('regression_noissue_a_leave_a_panel_reports_on_a_new_port_requests_a_cycle', async () => {
+    storageData[SYNC_URL_KEY] = 'https://sync.test';
+    await setAutoSync(true);
+    const first = connectPanel('reconnected-panel');
+    const again = connectPanel('reconnected-panel');
+    try {
+      first.show('shown-recording');
+      // The port dropped; the panel's next report, on a new port, leaves.
+      first.close();
+      again.show(null);
+      await waitFor(() => fetchedManifestFrom('https://sync.test'));
+    } finally {
+      again.close();
+      await setAutoSync(false);
+    }
+  });
+
+  it('regression_noissue_closing_a_panel_that_shows_a_recording_requests_no_cycle', async () => {
+    storageData[SYNC_URL_KEY] = 'https://sync.test';
+    await setAutoSync(true);
+    const panel = connectPanel('closing-panel');
+    try {
+      panel.show('shown-recording');
+      panel.close();
+      for (let i = 0; i < 20; i++) await tick();
+      assert.equal(fetchedManifestFrom('https://sync.test'), false);
+    } finally {
+      await setAutoSync(false);
+    }
+  });
+
+  it('regression_noissue_a_panel_that_reports_the_same_recording_again_requests_no_cycle', async () => {
+    storageData[SYNC_URL_KEY] = 'https://sync.test';
+    await setAutoSync(true);
+    const first = connectPanel('one-panel');
+    const again = connectPanel('one-panel');
+    try {
+      first.show('shown-recording');
+      // The port dropped and the panel opened a new one, still on the recording.
+      first.close();
+      again.show('shown-recording');
+      again.show('shown-recording');
+      for (let i = 0; i < 20; i++) await tick();
+      assert.equal(fetchedManifestFrom('https://sync.test'), false);
+    } finally {
+      again.close();
       await setAutoSync(false);
     }
   });
@@ -511,10 +609,10 @@ describe('extension background Auto-Sync host (service worker)', () => {
 /**
  * A side panel's long-lived connection to the worker. The panel reports the
  * recording its recording view shows (`recording_id`, or null on any other
- * view); closing the panel ends the connection. A worker that registers no
+ * view) with the panel's id; closing the panel ends the connection. A worker that registers no
  * connection listener receives none of it.
  */
-function connectPanel() {
+function connectPanel(panelId) {
   const messageListeners = [];
   const disconnectListeners = [];
   const port = {
@@ -526,7 +624,8 @@ function connectPanel() {
   if (connectListener) connectListener(port);
   return {
     show(recording_id) {
-      for (const fn of messageListeners) fn({ type: 'PANEL_VIEW', recording_id }, port);
+      for (const fn of messageListeners)
+        fn({ type: 'PANEL_VIEW', recording_id, panel_id: panelId }, port);
     },
     close() {
       for (const fn of disconnectListeners) fn(port);

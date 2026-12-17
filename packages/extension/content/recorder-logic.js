@@ -172,10 +172,11 @@ export function normalizeText(s) {
  * (standard non-piercing matching, document order) and report how many
  * elements matched and where the acted-on element sits among them.
  *
- * Returns null when not measurable: no queryable document (legacy doubles),
- * an invalid selector (querySelectorAll throws), or a zero-count result —
- * the schema's minimum for match_count is 1, and an absent pair means
- * "not measured, never a guess". Zero counts arise for shadow-tree targets,
+ * Returns null when not measurable: no queryable document (legacy doubles) or
+ * an invalid selector (querySelectorAll throws). A selector that matched
+ * nothing is measured: `{ match_count: 0, match_index: null }`, which
+ * {@link buildLocators} writes as `match_index: null` with no `match_count`
+ * (the format's measured zero). Zero counts arise for shadow-tree targets,
  * which document-rooted non-piercing matching cannot see.
  *
  * @param {object|null} doc — the element's ownerDocument (or a test double)
@@ -191,7 +192,7 @@ export function matchStats(doc, selector, el) {
   } catch {
     return null;
   }
-  if (!list || list.length === 0) return null;
+  if (!list) return null;
   const i = Array.prototype.indexOf.call(list, el);
   return { match_count: list.length, match_index: i === -1 ? null : i };
 }
@@ -281,7 +282,7 @@ export function selectorFor(el) {
     }
     if (node.id) {
       const idStats = matchStats(doc, `#${cssEscape(node.id)}`, node);
-      if (!idStats || idStats.match_count === 1) break;
+      if (!idStats || idStats.match_count <= 1) break;
     }
     node = node.parentElement;
   }
@@ -682,9 +683,8 @@ export function labelsOf(el) {
   return found;
 }
 
-/** Where `el` stands among `matches`, as a measured pair, or null when it matches nothing. */
+/** Where `el` stands among `matches`, as a measured pair; no matches is the measured zero. */
 function pairOf(matches, el) {
-  if (matches.length === 0) return null;
   const i = matches.indexOf(el);
   return { match_count: matches.length, match_index: i === -1 ? null : i };
 }
@@ -752,7 +752,8 @@ function labelStats(doc, el, mechanism, value) {
  * Build the element's locator candidates (docent#132): observed facts about
  * how the element could be addressed, each with the measured
  * match_count/match_index pair where cheap to measure (absent = not
- * measured). Entries follow the schema's declaration order; empty-valued
+ * measured; a candidate that matched nothing is match_index null with no
+ * match_count). Entries follow the schema's declaration order; empty-valued
  * candidates are omitted.
  *
  * The `text` value is the element's rendered text only (never a form
@@ -769,7 +770,9 @@ export function buildLocators(el, selector) {
   const doc = el.ownerDocument ?? null;
   const locators = [];
   const add = (entry, stats) => {
-    if (stats) {
+    if (stats && stats.match_count === 0) {
+      entry.match_index = null;
+    } else if (stats) {
       entry.match_count = stats.match_count;
       entry.match_index = stats.match_index;
     }
@@ -789,7 +792,6 @@ export function buildLocators(el, selector) {
         { strategy: 'test_id', attribute: attr, value: v },
         matchStats(doc, `[${attr}="${cssString(v)}"]`, el),
       );
-      break;
     }
   }
 
@@ -812,7 +814,7 @@ export function buildLocators(el, selector) {
   }
   {
     let stats = null;
-    if (tagList && tagList.length > 0) {
+    if (tagList) {
       const i = Array.prototype.indexOf.call(tagList, el);
       stats = { match_count: tagList.length, match_index: i === -1 ? null : i };
     }
@@ -845,15 +847,13 @@ export function buildLocators(el, selector) {
     const textVal = normalizeText(rawText);
     if (textVal && textVal.length <= 100) {
       let stats = null;
-      if (tagList && tagList.length > 0 && tagList.length <= TEXT_MEASURE_MAX) {
+      if (tagList && tagList.length <= TEXT_MEASURE_MAX) {
         const matches = [];
         for (let i = 0; i < tagList.length; i++) {
           if (normalizeText(tagList[i].innerText ?? '') === textVal) matches.push(tagList[i]);
         }
-        if (matches.length > 0) {
-          const idx = matches.indexOf(el);
-          stats = { match_count: matches.length, match_index: idx === -1 ? null : idx };
-        }
+        const idx = matches.indexOf(el);
+        stats = { match_count: matches.length, match_index: idx === -1 ? null : idx };
       }
       add({ strategy: 'text', value: textVal }, stats);
     }
@@ -902,6 +902,10 @@ export function declaredLanguage(el) {
  */
 export function describeElement(el) {
   const isPassword = el.type === 'password';
+  // Never the text a person entered: an input's shows none, and a textarea's,
+  // an editable region's or an element's holding one is left out.
+  const observedText =
+    isPassword || holdsEnteredText(el) ? null : (el.innerText ?? el.value ?? '').trim();
   const selector = selectorFor(el);
   const locators = buildLocators(el, selector);
   return {
@@ -916,13 +920,16 @@ export function describeElement(el) {
     language: declaredLanguage(el),
     // Never the text a person entered: an input's shows none, and a textarea's,
     // an editable region's or an element's holding one is left out.
-    text:
-      isPassword || holdsEnteredText(el)
-        ? null
-        : (el.innerText ?? el.value ?? '').trim().slice(0, 100) || null,
+    text: observedText ? observedText.slice(0, 100) : null,
     selector,
     // Password value is masked at the type site; mark the element redacted.
     ...(isPassword && { redacted: true }),
+    // The text was cut: say so, with the length it had after the trim (docent#238).
+    ...(observedText &&
+      observedText.length > 100 && {
+        text_truncated: true,
+        text_original_length: observedText.length,
+      }),
     ...(locators.length > 0 && { locators }),
   };
 }
@@ -1018,23 +1025,67 @@ export function isShortcut(modifiers, altEntersCharacters) {
 }
 
 /**
+ * Nothing known of the keys held beyond what an event reports: the browser's
+ * report is written as it is.
+ */
+const KEYS_NOT_KNOWN = { windows: false, down: new Set(), leftCtrlLetGoWithinAltGr: false };
+
+/**
  * The modifiers held at a trusted key, mouse or drag event (#239), each as the
- * event reports it; `alt_graph` is the browser's AltGraph state (#825).
- * Whether a key is a shortcut is read from Ctrl, Alt and Meta alone
- * (`isShortcut`).
+ * event reports it; `alt_graph` is the browser's AltGraph state (#825). Save
+ * on Windows with AltGr held (#862): Windows holds a left Ctrl for AltGr
+ * itself, and the browser reports a Ctrl and an Alt held with it as the
+ * system holds them (at a key press neither, at a pointer action that left
+ * Ctrl). There a right Ctrl and a left Alt are written held where this
+ * document saw them go down (`keys.down`, by `code`), and a left Ctrl is not:
+ * the person's and Windows' own give the page the same key-down. Once a left
+ * Ctrl went up within AltGr, Windows gives programs the right Alt as an Alt,
+ * and so it is written. Whether a key is a shortcut is read from what the
+ * event reports (`isShortcut`).
  *
  * @param {{ctrlKey: boolean, shiftKey: boolean, altKey: boolean, metaKey: boolean,
  *   getModifierState(key: string): boolean}} e — the event
+ * @param {{windows: boolean, down: {has(code: string): boolean},
+ *   leftCtrlLetGoWithinAltGr: boolean}} [keys] — what this document knows of
+ *   the keys held: whether it runs on Windows, the keys it saw go down and not
+ *   up, and `leftCtrlLetGoWithinAltGr`
  * @returns {{ctrl: boolean, shift: boolean, alt: boolean, meta: boolean, alt_graph: boolean}}
  */
-export function modifiersOf(e) {
-  return {
+export function modifiersOf(e, keys = KEYS_NOT_KNOWN) {
+  const reported = {
     ctrl: e.ctrlKey,
     shift: e.shiftKey,
     alt: e.altKey,
     meta: e.metaKey,
     alt_graph: e.getModifierState('AltGraph'),
   };
+  if (!keys.windows || !reported.alt_graph) return reported;
+  const asAlt = keys.leftCtrlLetGoWithinAltGr;
+  return {
+    ...reported,
+    ctrl: keys.down.has('ControlRight'),
+    alt: asAlt || keys.down.has('AltLeft'),
+    alt_graph: !asAlt,
+  };
+}
+
+/**
+ * Whether a left Ctrl went up within AltGr, after key event `e`, where `was`
+ * is the answer before it and `down` the keys this document saw go down, by
+ * `code`. A left Ctrl's key-up with the right Alt seen down notes it; the
+ * right Alt let go or pressed anew ends it (#862).
+ *
+ * @param {boolean} was
+ * @param {{type: string, code: string, repeat: boolean}} e — a keydown or keyup
+ * @param {{has(code: string): boolean}} down
+ * @returns {boolean}
+ */
+export function leftCtrlLetGoWithinAltGr(was, e, down) {
+  if (e.code === 'AltRight' && (e.type === 'keyup' || !e.repeat)) return false;
+  if (e.type === 'keyup' && e.code === 'ControlLeft') {
+    return was || down.has('AltRight');
+  }
+  return was;
 }
 
 /**

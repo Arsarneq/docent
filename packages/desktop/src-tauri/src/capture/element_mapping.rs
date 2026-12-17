@@ -44,11 +44,15 @@ pub const MAX_MATCH_SCAN: i32 = 50;
 
 /// The bounded identity scan over a match list of `len` elements:
 /// `is_target(i)` compares the element at position `i` with the acted-on
-/// one, and is asked for at most [`MAX_MATCH_SCAN`] positions. `None` for an
-/// empty list (the schema minimum for `match_count` is 1).
+/// one, and is asked for at most [`MAX_MATCH_SCAN`] positions. An empty list
+/// is a measured zero (`count` 0, `NotMatched`), which [`MeasuredPair::to_stats`]
+/// writes as `match_index: null` with no `match_count`.
 pub fn scan_for_target(len: i32, mut is_target: impl FnMut(i32) -> bool) -> Option<MeasuredPair> {
     if len <= 0 {
-        return None;
+        return Some(MeasuredPair {
+            count: 0,
+            index: MeasuredIndex::NotMatched,
+        });
     }
     for i in 0..len.min(MAX_MATCH_SCAN) {
         if is_target(i) {
@@ -69,6 +73,104 @@ pub fn scan_for_target(len: i32, mut is_target: impl FnMut(i32) -> bool) -> Opti
     })
 }
 
+/// Cap on the ancestor walk that builds the tree path: at most this many
+/// ancestors are read above the element. A window root farther up is not
+/// found, and the `tree_path` entry is then omitted.
+pub const MAX_TREE_PATH_ANCESTORS: usize = 20;
+
+/// One node of the accessibility tree, as the tree-path walk reads it. Each
+/// read is total: a failure reads as empty (or handle 0, or no parent).
+pub trait TreePathNode: Sized {
+    /// The node's path segment: `Tag:Name`, or `Tag` when the name is empty.
+    fn segment(&self) -> String;
+    /// The node's native window handle, `0` when it has none.
+    fn native_handle(&self) -> i64;
+    /// The language the node declares, empty when none.
+    fn language(&self) -> String;
+    /// The node's parent, `None` at the top or when it cannot be read.
+    fn parent(&self) -> Option<Self>;
+}
+
+/// What the tree-path walk read above an element.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TreePathWalk {
+    /// The segments from the topmost node read down to the element.
+    pub path: Vec<String>,
+    /// Index into `path` of the top-level window's node, when the walk
+    /// reached it.
+    pub window_root_offset: Option<usize>,
+    /// The top-level window's handle, resolved from the first node with a
+    /// handle; `0` when no node had one.
+    pub root_handle: i64,
+    /// The nearest declared language from the element up to its window root:
+    /// the element's own, else an ancestor's when the walk confirmed the root;
+    /// empty otherwise.
+    pub language: String,
+}
+
+/// Walks from `element` up through at most [`MAX_TREE_PATH_ANCESTORS`]
+/// ancestors. `top_level_of(handle)` gives the top-level window of a native
+/// handle; the first node whose handle is that window is the window root.
+/// Once the root is found, nodes above it are not asked for a language: the
+/// desktop is not part of the application.
+pub fn walk_tree_path<N: TreePathNode>(
+    element: &N,
+    mut top_level_of: impl FnMut(i64) -> i64,
+) -> TreePathWalk {
+    let mut path = vec![element.segment()];
+    let mut root_pre_index: Option<usize> = None;
+    let mut root_handle: i64 = 0;
+    let mut is_root = |node: &N| -> bool {
+        let handle = node.native_handle();
+        if handle == 0 {
+            return false;
+        }
+        if root_handle == 0 {
+            root_handle = top_level_of(handle);
+        }
+        handle == root_handle
+    };
+    if is_root(element) {
+        root_pre_index = Some(0);
+    }
+    let own_language = element.language();
+    let mut inherited_language = String::new();
+
+    let mut current: Option<N> = None;
+    for _ in 0..MAX_TREE_PATH_ANCESTORS {
+        let parent = match &current {
+            None => element.parent(),
+            Some(node) => node.parent(),
+        };
+        let Some(node) = parent else { break };
+        path.push(node.segment());
+        let within_window = root_pre_index.is_none();
+        if is_root(&node) && root_pre_index.is_none() {
+            root_pre_index = Some(path.len() - 1);
+        }
+        if within_window && own_language.is_empty() && inherited_language.is_empty() {
+            inherited_language = node.language();
+        }
+        current = Some(node);
+    }
+
+    path.reverse();
+    let window_root_offset = root_pre_index.map(|i| path.len() - 1 - i);
+    let language = if !own_language.is_empty() {
+        own_language
+    } else if root_pre_index.is_some() {
+        inherited_language
+    } else {
+        String::new()
+    };
+    TreePathWalk {
+        path,
+        window_root_offset,
+        root_handle,
+        language,
+    }
+}
+
 /// Per-candidate measurement results gathered by the platform layer.
 /// `None` = the candidate was not measured at all (query failed, zero-length
 /// result, or the describing path deliberately skips measurement — e.g. the
@@ -82,8 +184,15 @@ pub struct LocatorMeasurements {
 
 impl MeasuredPair {
     /// Convert to the schema-shaped stats (see [`LocatorMatch`]'s field docs
-    /// for the absent / null / index encoding).
+    /// for the absent / null / index encoding). A measured zero (`count` 0)
+    /// is `match_index: null` with no `match_count`, the format's encoding.
     fn to_stats(self) -> LocatorMatch {
+        if self.count == 0 {
+            return LocatorMatch {
+                match_count: None,
+                match_index: Some(None),
+            };
+        }
         LocatorMatch {
             match_count: Some(self.count),
             match_index: match self.index {
@@ -175,20 +284,21 @@ pub struct NativeElementProperties {
 // Text truncation
 // ---------------------------------------------------------------------------
 
-/// Maximum length for the `text` field in an element description.
-const MAX_TEXT_LENGTH: usize = 100;
+/// Maximum length for the `text` field in an element description. An entered
+/// value is never cut.
+pub(crate) const MAX_TEXT_LENGTH: usize = 100;
 
-/// Truncate `s` to at most [`MAX_TEXT_LENGTH`] characters.
+/// Cut `s` to at most [`MAX_TEXT_LENGTH`] characters.
 ///
-/// If the string is longer than the limit it is cut at a character boundary
-/// and `"…"` is appended (the total length may therefore be 101 visible
-/// characters, but the semantic intent — "this was truncated" — is preserved).
-pub(crate) fn truncate_text(s: &str) -> String {
-    if s.chars().count() <= MAX_TEXT_LENGTH {
-        s.to_string()
+/// Returns the text, cut at a character boundary with nothing added to it,
+/// and the number of characters `s` had when it was cut (`None` when nothing
+/// was cut).
+pub(crate) fn cut_text(s: &str) -> (String, Option<usize>) {
+    let length = s.chars().count();
+    if length <= MAX_TEXT_LENGTH {
+        (s.to_string(), None)
     } else {
-        let truncated: String = s.chars().take(MAX_TEXT_LENGTH).collect();
-        format!("{truncated}…")
+        (s.chars().take(MAX_TEXT_LENGTH).collect(), Some(length))
     }
 }
 
@@ -207,7 +317,7 @@ pub(crate) fn truncate_text(s: &str) -> String {
 /// - `text` is `None` for password fields; otherwise a read-only `value` (or
 ///   `name` as fallback, and always `name` for a value a person can enter)
 ///   truncated to 100 characters, or `None` if both are empty.
-/// - `value` (internal, never written) is the value truncated alike, empty
+/// - `value` (internal, never written) is the value whole, empty
 ///   for a field that holds nothing; `None` for a password field and for an
 ///   element that has no value.
 /// - `selector` is built from `tree_path` segments joined with `" > "`.
@@ -224,9 +334,9 @@ pub fn map_element(props: &NativeElementProperties) -> ElementDescription {
         None
     };
 
-    let text = if props.is_password {
+    let (text, text_original_length) = if props.is_password {
         // Never expose password text.
-        None
+        (None, None)
     } else {
         // A read-only value, else the name: a value a person can enter is
         // never the element's text (session format, element `text`).
@@ -242,16 +352,21 @@ pub fn map_element(props: &NativeElementProperties) -> ElementDescription {
         } else {
             ""
         };
-        non_empty_mapped(raw, truncate_text)
+        if raw.is_empty() {
+            (None, None)
+        } else {
+            let (text, original_length) = cut_text(raw);
+            (Some(text), original_length)
+        }
     };
 
-    // The value itself, cut as the text is: an empty one is kept, since a
-    // field that holds nothing is not an element with no value.
+    // The value itself, whole, however long. An empty one is kept, since a field that holds nothing is not
+    // an element with no value.
     let value = props
         .value
         .as_deref()
         .filter(|_| !props.is_password)
-        .map(truncate_text);
+        .map(str::to_string);
 
     let selector = build_selector(&props.tree_path);
 
@@ -262,6 +377,8 @@ pub fn map_element(props: &NativeElementProperties) -> ElementDescription {
         role,
         element_type,
         text,
+        text_truncated: text_original_length.is_some(),
+        text_original_length,
         selector,
         position_in_set: (props.position_in_set >= 1).then_some(props.position_in_set),
         size_of_set: (props.size_of_set >= 1).then_some(props.size_of_set),
@@ -361,11 +478,7 @@ pub fn map_element_fallback(control_type: &str, position: (i32, i32)) -> Element
 
     ElementDescription {
         tag: control_type.to_string(),
-        id: None,
         name: Some(name_desc.clone()),
-        role: None,
-        element_type: None,
-        text: None,
         selector: format!("{control_type}[{index}]"),
         // Fallback descriptions carry no provider facts and no locators.
         ..Default::default()
@@ -382,15 +495,6 @@ fn non_empty(s: &str) -> Option<String> {
         None
     } else {
         Some(s.to_string())
-    }
-}
-
-/// Apply `f` to `s` and return `Some(result)` when `s` is non-empty.
-fn non_empty_mapped(s: &str, f: impl FnOnce(&str) -> String) -> Option<String> {
-    if s.is_empty() {
-        None
-    } else {
-        Some(f(s))
     }
 }
 
@@ -549,8 +653,134 @@ mod tests {
     }
 
     #[test]
-    fn an_empty_match_list_is_not_measured_at_all() {
-        assert_eq!(scan(0, None), (None, 0));
+    fn an_empty_match_list_is_a_measured_zero() {
+        assert_eq!(
+            scan(0, None),
+            (
+                Some(MeasuredPair {
+                    count: 0,
+                    index: MeasuredIndex::NotMatched
+                }),
+                0
+            )
+        );
+    }
+
+    // -- walk_tree_path: the bounded ancestor walk ---------------------------
+
+    /// A stand-in tree: a chain of nodes, the element at index 0 and each
+    /// node's parent the next one. Counts the parent reads.
+    struct Chain {
+        /// Per node: its native handle and the language it declares.
+        nodes: Vec<(i64, &'static str)>,
+        parent_reads: std::rc::Rc<std::cell::Cell<usize>>,
+    }
+
+    struct ChainNode<'a> {
+        chain: &'a Chain,
+        at: usize,
+    }
+
+    impl TreePathNode for ChainNode<'_> {
+        fn segment(&self) -> String {
+            format!("Pane:n{}", self.at)
+        }
+        fn native_handle(&self) -> i64 {
+            self.chain.nodes[self.at].0
+        }
+        fn language(&self) -> String {
+            self.chain.nodes[self.at].1.to_string()
+        }
+        fn parent(&self) -> Option<Self> {
+            self.chain
+                .parent_reads
+                .set(self.chain.parent_reads.get() + 1);
+            (self.at + 1 < self.chain.nodes.len()).then(|| ChainNode {
+                chain: self.chain,
+                at: self.at + 1,
+            })
+        }
+    }
+
+    /// The top-level window's handle in every chain here.
+    const ROOT: i64 = 7;
+
+    /// A chain of `len` nodes whose window root (handle [`ROOT`]) is the node
+    /// at `root_at`, the nodes below it carrying a child handle and the one
+    /// right above the element declaring `"da"`. Returns the walk and the
+    /// number of parent reads it made.
+    fn walk(len: usize, root_at: usize) -> (TreePathWalk, usize) {
+        let nodes = (0..len)
+            .map(|i| {
+                let handle = if i == root_at {
+                    ROOT
+                } else if i < root_at {
+                    100 + i as i64
+                } else {
+                    0
+                };
+                (handle, if i == 1 { "da" } else { "" })
+            })
+            .collect();
+        let chain = Chain {
+            nodes,
+            parent_reads: Default::default(),
+        };
+        let walked = walk_tree_path(
+            &ChainNode {
+                chain: &chain,
+                at: 0,
+            },
+            |_| ROOT,
+        );
+        (walked, chain.parent_reads.get())
+    }
+
+    #[test]
+    fn a_window_root_twenty_ancestors_up_is_found_as_the_last_node_read() {
+        let (walked, parent_reads) = walk(30, 20);
+        assert_eq!(walked.path.len(), 21);
+        assert_eq!(walked.path.first().map(String::as_str), Some("Pane:n20"));
+        assert_eq!(walked.path.last().map(String::as_str), Some("Pane:n0"));
+        assert_eq!(walked.window_root_offset, Some(0));
+        assert_eq!(walked.root_handle, ROOT);
+        assert_eq!(walked.language, "da");
+        assert_eq!(parent_reads, 20, "no ancestor past the twentieth is read");
+    }
+
+    #[test]
+    fn a_window_root_twenty_one_ancestors_up_is_not_found() {
+        let (walked, parent_reads) = walk(30, 21);
+        assert_eq!(walked.path.len(), 21);
+        assert_eq!(walked.path.first().map(String::as_str), Some("Pane:n20"));
+        assert_eq!(walked.window_root_offset, None);
+        assert_eq!(
+            walked.language, "",
+            "an ancestor's language counts only below a window root the walk found"
+        );
+        assert_eq!(parent_reads, 20);
+    }
+
+    #[test]
+    fn a_walk_that_reaches_the_top_below_the_cap_keeps_every_node() {
+        let (walked, _) = walk(5, 3);
+        assert_eq!(walked.path.len(), 5);
+        assert_eq!(walked.window_root_offset, Some(1));
+    }
+
+    #[test]
+    fn an_ancestors_language_counts_only_once_the_walk_found_the_window_root() {
+        let (below_root, _) = walk(5, 3);
+        assert_eq!(below_root.language, "da");
+        let (no_root_found, _) = walk(5, 99);
+        assert_eq!(no_root_found.window_root_offset, None);
+        assert_eq!(no_root_found.language, "");
+        let (element_is_the_root, _) = walk(5, 0);
+        assert_eq!(element_is_the_root.window_root_offset, Some(4));
+        assert_eq!(
+            element_is_the_root.language, "",
+            "no node above the window root is asked for a language"
+        );
     }
 
     // -- typed_file_path and chosen_file_on_disk ---------------------------
@@ -677,38 +907,35 @@ mod tests {
         assert_eq!(path_in_address_label(""), None);
         // A drive letter must be followed by its colon and backslash.
         assert_eq!(path_in_address_label(r"Address: Docs\x"), None);
+        // A drive letter inside a word starts no path.
+        assert_eq!(path_in_address_label(r"Address: XC:\Data"), None);
     }
 
-    // -- truncate_text -----------------------------------------------------
+    // -- cut_text ----------------------------------------------------------
 
     #[test]
-    fn short_text_is_not_truncated() {
-        let short = "hello";
-        assert_eq!(truncate_text(short), "hello");
+    fn short_text_is_not_cut() {
+        assert_eq!(cut_text("hello"), ("hello".to_string(), None));
     }
 
     #[test]
-    fn exactly_100_chars_is_not_truncated() {
+    fn exactly_100_chars_is_not_cut() {
         let s: String = "a".repeat(100);
-        assert_eq!(truncate_text(&s), s);
+        assert_eq!(cut_text(&s), (s, None));
     }
 
+    // docent#238: nothing is added to a cut text, and its length is kept.
     #[test]
-    fn text_over_100_chars_is_truncated_with_ellipsis() {
+    fn text_over_100_chars_is_cut_with_nothing_added_and_its_length() {
         let s: String = "b".repeat(150);
-        let result = truncate_text(&s);
-        assert!(result.starts_with(&"b".repeat(100)));
-        assert!(result.ends_with('…'));
+        assert_eq!(cut_text(&s), ("b".repeat(100), Some(150)));
     }
 
     #[test]
-    fn multibyte_text_truncates_at_char_boundary() {
-        // 101 emoji characters — each is multi-byte in UTF-8.
+    fn multibyte_text_is_cut_at_a_char_boundary_and_counted_in_characters() {
+        // 101 emoji characters: each is multi-byte in UTF-8.
         let s: String = "😀".repeat(101);
-        let result = truncate_text(&s);
-        // Should contain exactly 100 emoji + ellipsis.
-        assert_eq!(result.chars().count(), 101); // 100 + '…'
-        assert!(result.ends_with('…'));
+        assert_eq!(cut_text(&s), ("😀".repeat(100), Some(101)));
     }
 
     // -- map_element -------------------------------------------------------
@@ -856,15 +1083,34 @@ mod tests {
         assert_eq!(el.value, None);
     }
 
+    // docent#238: the internal value is whole; only the text is cut.
     #[test]
-    fn a_long_value_is_cut_as_the_text_is() {
+    fn a_long_value_is_kept_whole_and_the_text_is_cut_and_marked() {
         let el = map_element(&NativeElementProperties {
             tag: "Edit".into(),
             value: Some("a".repeat(150)),
             value_read_only: true,
             ..Default::default()
         });
-        assert_eq!(el.value, el.text);
+        assert_eq!(el.value, Some("a".repeat(150)));
+        assert_eq!(el.text, Some("a".repeat(100)));
+        assert!(el.text_truncated);
+        assert_eq!(el.text_original_length, Some(150));
+    }
+
+    #[test]
+    fn a_text_within_the_cap_carries_no_mark() {
+        let el = map_element(&NativeElementProperties {
+            tag: "Edit".into(),
+            value: Some("a".repeat(100)),
+            value_read_only: true,
+            ..Default::default()
+        });
+        assert!(!el.text_truncated);
+        assert_eq!(el.text_original_length, None);
+        let json = serde_json::to_value(&el).unwrap();
+        assert!(json.get("text_truncated").is_none());
+        assert!(json.get("text_original_length").is_none());
     }
 
     #[test]
@@ -925,9 +1171,10 @@ mod tests {
 
         let el = map_element(&props);
         let text = el.text.unwrap();
-        // 100 chars + ellipsis
-        assert!(text.chars().count() == 101);
-        assert!(text.ends_with('…'));
+        // 100 chars, nothing added, and the cut says so (docent#238)
+        assert_eq!(text, "x".repeat(100));
+        assert!(el.text_truncated);
+        assert_eq!(el.text_original_length, Some(200));
     }
 
     // -- map_element_fallback ----------------------------------------------
@@ -1143,6 +1390,21 @@ mod tests {
     }
 
     #[test]
+    fn a_measured_zero_is_written_as_match_index_null_with_no_match_count() {
+        let mut props = full_props();
+        props.measurements.automation_id = scan_for_target(0, |_| false);
+        let el = map_element(&props);
+        let json = serde_json::to_value(&el).unwrap();
+        let first = &json.get("locators").unwrap().as_array().unwrap()[0];
+        assert!(
+            first.get("match_count").is_none(),
+            "a zero carries no count"
+        );
+        assert!(first["match_index"].is_null());
+        assert!(first.get("match_index").is_some(), "null must be PRESENT");
+    }
+
+    #[test]
     fn empty_values_omit_their_entries() {
         let props = NativeElementProperties {
             tag: "Pane".to_string(),
@@ -1199,6 +1461,17 @@ mod tests {
     fn tree_path_entry_requires_an_identified_window_root() {
         let mut props = full_props();
         props.window_root_offset = None;
+        let el = map_element(&props);
+        assert!(!el
+            .locators
+            .iter()
+            .any(|l| matches!(l, LocatorEntry::TreePath { .. })));
+    }
+
+    #[test]
+    fn tree_path_entry_requires_the_window_root_inside_the_path() {
+        let mut props = full_props();
+        props.window_root_offset = Some(props.tree_path.len());
         let el = map_element(&props);
         assert!(!el
             .locators

@@ -226,7 +226,7 @@
         },
         "value": {
           "type": "string",
-          "description": "The entered value; the session-format document states each platform's cut. Sensitive values are masked at capture — passwords, payment fields designated by their autocomplete tokens, and fields whose name/id matches the shared financial/secret/SSN pattern — and the element is flagged redacted."
+          "description": "The entered value, whole. Sensitive values are masked at capture — passwords, payment fields designated by their autocomplete tokens, and fields whose name/id matches the shared financial/secret/SSN pattern — and the element is flagged redacted."
         },
         "context_id": {
           "$ref": "#/$defs/context_id"
@@ -440,15 +440,15 @@
               "type": "null"
             }
           ],
-          "description": "The scrolled element. Null for a page-level scroll; the session-format document states each platform's source."
+          "description": "The scrolled element. Null for a page-level scroll in in-page capture; for native capture, the nearest container that scrolls at the gesture's last wheel event, null where its position was not read; the session-format document states each platform's source."
         },
         "scroll_top": {
           "type": "number",
-          "description": "Vertical scroll offset of the scrolled container (the page when element is null) when the gesture settled: the container's offset in the document's layout pixels for in-page capture; 0 for native capture today, which observes wheel input rather than container offsets; the session-format document states each platform's source."
+          "description": "Vertical position of the scrolled container (the page when element is null) when the gesture settled: the container's offset in the document's layout pixels for in-page capture; for native capture, the container's vertical position in percent of its scroll range (0 to 100), -1 where it does not scroll vertically, and 0 where the position was not read (element null); the session-format document states each platform's source."
         },
         "scroll_left": {
           "type": "number",
-          "description": "Horizontal scroll offset of the scrolled container (the page when element is null) when the gesture settled: the container's offset in the document's layout pixels for in-page capture; 0 for native capture today, which observes wheel input rather than container offsets; the session-format document states each platform's source."
+          "description": "Horizontal position of the scrolled container (the page when element is null) when the gesture settled: the container's offset in the document's layout pixels for in-page capture; for native capture, the container's horizontal position in percent of its scroll range (0 to 100), -1 where it does not scroll horizontally, and 0 where the position was not read (element null); the session-format document states each platform's source."
         },
         "delta_y": {
           "type": "number",
@@ -604,7 +604,16 @@
         },
         "text": {
           "type": ["string", "null"],
-          "description": "Visible text, truncated to 100 characters (a truncation mark may be appended); the session-format document states each platform's source and whether it marks the cut. Never text a person entered: a field's entered value is the type or select action's value; the session-format document states, per platform, which elements therefore carry null. Null for sensitive fields (password fields, and fields the shared sensitivity detection recognises) or when empty."
+          "description": "Visible text, cut at 100 characters; the session-format document states each platform's source and cut. Never text a person entered: a field's entered value is the type or select action's value; the session-format document states, per platform, which elements therefore carry null. Null for sensitive fields (password fields, and fields the shared sensitivity detection recognises) or when empty."
+        },
+        "text_truncated": {
+          "const": true,
+          "description": "Present, and true, when `text` is a cut of the text observed. Absent when nothing was cut."
+        },
+        "text_original_length": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The length the text had before the cut, in the unit the session-format document states for the platform's cut; written with `text_truncated`."
         },
         "selector": {
           "type": "string",
@@ -626,17 +635,21 @@
           "minimum": 0,
           "description": "Milliseconds between the action's timestamp and the moment this element description (including any locator match measurements) was captured, as observed by the capture layer. 0 means the element was described at the input itself. Larger values mean the description reflects the interface as it stood that long after the input — the action's effects may already have run. Null or absent when not observed."
         }
+      },
+      "dependentRequired": {
+        "text_truncated": ["text_original_length"],
+        "text_original_length": ["text_truncated"]
       }
     },
     "locator_match_count": {
       "type": "integer",
       "minimum": 1,
-      "description": "How many elements this candidate matched, measured under the scope, order, and timing stated by this schema's locator definition. Present only where it was cheap to measure at capture time; absent means not measured, never a guess — though the current producers also write no pair for a candidate measured and matching nothing, the case the format encodes as match_index null with no match_count."
+      "description": "How many elements this candidate matched, measured under the scope, order, and timing stated by this schema's locator definition. Present only where it was cheap to measure at capture time; absent means not measured, never a guess. A candidate measured and matching nothing is written as match_index null with no match_count."
     },
     "locator_match_index": {
       "type": ["integer", "null"],
       "minimum": 0,
-      "description": "Zero-based position of the acted-on element in this candidate's match list, measured together with match_count (0 <= match_index < match_count; the upper bound is stated here because it cannot be schema-enforced). Null means this candidate did not match the acted-on element at all (the current producers write it only beside a match_count). Absent means not measured — or, from the current producers, measured and matching nothing, as match_count states."
+      "description": "Zero-based position of the acted-on element in this candidate's match list, measured together with match_count (0 <= match_index < match_count; the upper bound is stated here because it cannot be schema-enforced). Null means this candidate did not match the acted-on element at all; with no match_count it means the candidate matched nothing. Absent means not measured."
     },
     "locator_masked": {
       "type": "boolean",

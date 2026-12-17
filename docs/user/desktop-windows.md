@@ -24,6 +24,10 @@ The installer is not yet code-signed ([docent#72](https://github.com/Arsarneq/do
 
 The app has no auto-updater by design, so you control which version you run. To update, download the installer from a newer release and install it over the existing installation.
 
+Installing over an existing installation, running the same installer again, installing an older version over a newer one, and uninstalling with the box below left unticked all keep your data: your projects, recordings and settings, and the API keys in Windows Credential Manager. Either installer works for this, the setup executable or the MSI.
+
+The setup executable's uninstaller offers a box to delete the application data. What that box removes has not been verified, so do not rely on it to remove your data. To remove the data yourself after uninstalling, delete the folders `%APPDATA%\com.docent.desktop` and `%LOCALAPPDATA%\com.docent.desktop`, and the two entries `apiKey.com.docent.desktop` and `syncApiKey.com.docent.desktop` under Windows Credentials in Credential Manager.
+
 ## Record a workflow
 
 The desktop app has the same workflow as the Chrome extension:
@@ -36,11 +40,11 @@ The desktop app has the same workflow as the Chrome extension:
 
 Pending actions follow the extension guide's [Pending actions](extension.md#pending-actions) table and its re-record rules, except that quitting the app discards them.
 
-Desktop capture uses the Windows UI Automation accessibility API for rich element descriptions. When an element lacks accessibility data, capture falls back to coordinates for that one action. A single recording can mix both modes. For the full capture rules, see [Desktop capture (Windows)](../architecture/application/desktop/windows/capture-principles.md).
+Desktop capture uses the Windows UI Automation accessibility API for rich element descriptions. When an element lacks accessibility data, capture falls back to coordinates for that one action. A single recording can mix both modes. For the full capture rules, see [Desktop capture (Windows)](../architecture/application/desktop/windows/capture-principles.md). If an action you took is missing from the recording, the [troubleshooting index](troubleshooting.md#capture) lists the usual causes.
 
 Steps are edited and reordered, and projects and recordings renamed, as in the extension guide's [Edit steps](extension.md#edit-steps), including with the keyboard alone.
 
-By default, Docent excludes its own process from capture. A recording then stays about the application you are demonstrating, instead of filling up with the clicks and typing you do in the Docent window. The **Exclude Docent from capture** checkbox below the target-application selector controls this, and a change takes effect immediately. The same [capture rules](../architecture/application/desktop/windows/capture-principles.md) say which windows the exclusion covers (the file dialogs and other windows Docent itself puts on screen).
+By default, Docent excludes its own process from capture. A recording then stays about the application you are demonstrating, instead of filling up with the clicks and typing you do in the Docent window. The **Exclude Docent from capture** checkbox below the target-application selector controls this, and a change takes effect immediately and is kept when you restart the app. The same [capture rules](../architecture/application/desktop/windows/capture-principles.md) say which windows the exclusion covers (the file dialogs and other windows Docent itself puts on screen).
 
 Docent records what you do, not what a program does as a result. A value that a program sets in a field for you (a form that fills itself in, a tool that sets a user name) is not recorded as text you typed, with two exceptions. A tool that enters the value by sending key presses is recorded as typing, since its keys arrive as yours do. And a value set within a second of a key pressed in that window is recorded as text entered in the field, save after a paste key, after a click made since that key, and in a field recorded key by key (below). A password field's value is masked in every case. What you did to make the program act is recorded when you did it in an application the recording covers. If you did it in an application outside the recording, the file holds neither your action nor the value, so select **All applications** as the target when you act in more than one. The Chrome extension records a value the browser fills in (an autofill) as text in the field.
 

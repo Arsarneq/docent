@@ -14,7 +14,12 @@
 
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { testConnection, settingsFingerprint } from '../../connection-test.js';
+import {
+  testConnection,
+  settingsFingerprint,
+  connectionStatusLine,
+  autoSyncHint,
+} from '../../connection-test.js';
 
 // ─── Mocked fetch (mirrors sync-client.test.js conventions) ──────────────────
 
@@ -223,5 +228,64 @@ describe('settingsFingerprint determinism and sensitivity', () => {
     const b = settingsFingerprint('beta', 'alpha');
 
     assert.notEqual(a, b);
+  });
+});
+
+// Both panels draw the Settings status line and the Auto-sync hint from these
+// (the extension guide's Test the connection and Auto-sync sections).
+describe('connectionStatusLine', () => {
+  const url = 'https://srv.test';
+  const tested = (connectionTest, key = 'k') => ({
+    connectionTest,
+    testedSettingsFingerprint: settingsFingerprint(url, key),
+  });
+
+  it('regression_noissue_reads_each_stored_result_as_the_guide_states_it', () => {
+    assert.deepEqual(connectionStatusLine(tested('pass'), url, 'k'), {
+      text: 'Connection OK.',
+      tone: 'ok',
+    });
+    assert.deepEqual(connectionStatusLine(tested('auth'), url, 'k'), {
+      text: 'Authentication failed — check your API key, then test again.',
+      tone: 'error',
+    });
+    assert.deepEqual(connectionStatusLine(tested('unreachable'), url, 'k'), {
+      text: 'Server unreachable — check the address, then test again.',
+      tone: 'error',
+    });
+  });
+
+  it('shows nothing for a result taken against other settings, none, or no server', () => {
+    assert.equal(connectionStatusLine(tested('pass', 'old'), url, 'k'), null);
+    assert.equal(connectionStatusLine({ connectionTest: null }, url, 'k'), null);
+    assert.equal(connectionStatusLine(tested('pass'), null, 'k'), null);
+  });
+});
+
+describe('autoSyncHint', () => {
+  it('says what is missing while Auto-sync cannot be turned on', () => {
+    assert.deepEqual(autoSyncHint({}, { hasServer: false, active: false, enableable: false }), {
+      text: 'Configure a sync server above to enable Auto-sync.',
+      isError: false,
+    });
+    assert.deepEqual(autoSyncHint({}, { hasServer: true, active: false, enableable: false }), {
+      text: 'Test the connection to enable Auto-sync.',
+      isError: false,
+    });
+    assert.deepEqual(
+      autoSyncHint(
+        { connectionTest: 'auth' },
+        { hasServer: true, active: false, enableable: false },
+      ),
+      {
+        text: 'Test the connection again to enable Auto-sync.',
+        isError: true,
+      },
+    );
+  });
+
+  it('shows nothing while Auto-sync is on or can be turned on', () => {
+    assert.equal(autoSyncHint({}, { hasServer: true, active: true, enableable: false }), null);
+    assert.equal(autoSyncHint({}, { hasServer: true, active: false, enableable: true }), null);
   });
 });

@@ -105,9 +105,9 @@ import {
   acceptReview,
   declineReview,
   resolveConflict,
-  buildKeepResolution,
   DELETE_RESOLUTION,
 } from '../../conflict-resolution.js';
+import { buildResolvedState } from '../../sync-conflict-ui.js';
 import { STUB_SCHEMA } from '../fixtures/stub-schema.js';
 
 // The stamp this client expects — derived from the same schema sync() uses, so a
@@ -529,7 +529,7 @@ function buildServerForCycle(projects, op, nextUuid) {
 
 /**
  * Union an arbitrary set of Unit copies (recording- or project-level) into ONE
- * Unit by step `uuid`. Used as the "other" side of {@link buildKeepResolution} so
+ * Unit by step `uuid`. Used as the "other" side of {@link buildResolvedState} so
  * a keep resolution retains every committed record from the CURRENT live unit AND
  * from both captured conflicting versions — an append-only superset that
  * `resolveConflict` accepts and that keeps all three recoverable. Project
@@ -628,7 +628,10 @@ function doResolveConflict(state, projects, ref, item, action, nextUuid) {
       action === 'keepIncoming'
         ? (item.incoming ?? live ?? item.local)
         : (live ?? item.local ?? item.incoming);
-    resolvedState = buildKeepResolution(keep, fold, { newId: nextUuid });
+    // The shared builder both platforms' sync hosts use, with the fold as the version not kept.
+    resolvedState = buildResolvedState({ ...item, local: keep, incoming: fold }, 'local', {
+      newUuid: nextUuid,
+    });
   }
 
   const result = resolveConflict(state, projects, ref, resolvedState, { now: FIXED_NOW });
@@ -821,13 +824,9 @@ describe('No committed local work is ever permanently lost', () => {
     // Resolve keep-local: append-only, so BOTH L1 and S1 stay recoverable.
     const state = await loadSyncState(store);
     const item = state.conflicts[ref];
-    const resolved = resolveConflict(
-      state,
-      projects,
-      ref,
-      buildKeepResolution(item.local, item.incoming),
-      { now: FIXED_NOW },
-    );
+    const resolved = resolveConflict(state, projects, ref, buildResolvedState(item, 'local'), {
+      now: FIXED_NOW,
+    });
     assert.equal(resolved.ok, true);
     await saveSyncState(store, state);
     projects = resolved.projects;

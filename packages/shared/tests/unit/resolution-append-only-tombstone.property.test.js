@@ -390,7 +390,7 @@ describe('Resolution preserves append-only history and never resurrects tombston
     assertResolvedRecording(rec, localRec.steps, incomingRec.steps);
   });
 
-  it('preserves append-only history and tombstones for a project-level conflict (regression example)', () => {
+  it('a project-level keep takes the chosen name and leaves each recording as this device holds it (regression example)', () => {
     // Recording r1: latest version of 'a' is a tombstone → must not surface.
     // Recording r2: a simple live step.
     const localProject = {
@@ -465,33 +465,13 @@ describe('Resolution preserves append-only history and never resurrects tombston
       now: FIXED_NOW,
     });
 
+    // A project-level Conflict is on the project's own name and metadata: the
+    // kept version's name is adopted, and each recording keeps its history and
+    // tombstones as this device holds them, a unit of its own (SP-16).
     assert.equal(result.ok, true);
     const proj = result.projects.find((p) => p.project_id === 'proj-2');
-    assert.deepStrictEqual(proj, resolvedProject);
-
-    const r1 = proj.recordings.find((r) => r.recording_id === 'r1');
-    const r2 = proj.recordings.find((r) => r.recording_id === 'r2');
-
-    // r1: tombstone (a2) is the latest version of 'a' → Active View is empty.
-    assert.deepStrictEqual(resolveActiveSteps(r1), []);
-    assertResolvedRecording(
-      r1,
-      localProject.recordings[0].steps,
-      incomingProject.recordings[0].steps,
-    );
-
-    // r2: latest version of 'x' (b2) is live → surfaces, both records retained.
-    const r2Active = resolveActiveSteps(r2);
-    assert.deepStrictEqual(
-      r2Active.map((s) => s.logical_id),
-      ['x'],
-    );
-    assert.equal(r2Active[0].uuid, 'b2');
-    assertResolvedRecording(
-      r2,
-      localProject.recordings[1].steps,
-      incomingProject.recordings[1].steps,
-    );
+    assert.equal(proj.name, 'Resolved');
+    assert.deepStrictEqual(proj.recordings, localProject.recordings);
 
     assert.equal(getItem(state, 'proj-2'), null);
   });

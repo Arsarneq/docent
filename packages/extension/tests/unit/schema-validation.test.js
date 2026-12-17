@@ -8,6 +8,7 @@
  */
 
 import { describe, it } from 'node:test';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import Ajv from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
@@ -104,6 +105,62 @@ describe('Schema validation: extension export', () => {
     ]);
     const valid = validateExtension(data);
     assert.ok(valid, `Extension schema validation failed:\n${formatErrors(validateExtension)}`);
+  });
+
+  // Regression: #238 — a cut element text is marked, and the mark and the
+  // length it comes with are written together or not at all; no entered value is cut.
+  describe('a cut text', () => {
+    const typeAction = (extra = {}, elementExtra = {}) => ({
+      type: 'type',
+      timestamp: 1,
+      capture_mode: 'dom',
+      context_id: 1,
+      value: 'a'.repeat(500),
+      element: {
+        tag: 'DIV',
+        id: null,
+        name: null,
+        role: null,
+        type: null,
+        text: null,
+        selector: '#e',
+        ...elementExtra,
+      },
+      ...extra,
+    });
+    const accepts = (action) => validateExtension(buildExtensionExport([action]));
+
+    it('has no cut mark on a type action: an entered value is written whole', () => {
+      const shared = JSON.parse(
+        readFileSync(new URL('../../../../schemas/shared.schema.json', import.meta.url), 'utf8'),
+      );
+      const props = shared.$defs.action_type.properties;
+      assert.equal('truncated' in props, false);
+      assert.equal('original_length' in props, false);
+    });
+    it('accepts a cut text with its length', () => {
+      assert.ok(
+        accepts(
+          typeAction(
+            {},
+            { text: 'a'.repeat(100), text_truncated: true, text_original_length: 150 },
+          ),
+        ),
+      );
+    });
+    it('rejects a mark that is not true, a length below 1 and a mark without its length', () => {
+      const cut = { text: 'a'.repeat(100) };
+      assert.equal(
+        accepts(typeAction({}, { ...cut, text_truncated: false, text_original_length: 150 })),
+        false,
+      );
+      assert.equal(
+        accepts(typeAction({}, { ...cut, text_truncated: true, text_original_length: 0 })),
+        false,
+      );
+      assert.equal(accepts(typeAction({}, { text_truncated: true })), false);
+      assert.equal(accepts(typeAction({}, { text_original_length: 150 })), false);
+    });
   });
 
   // Regression: #998 — a paste the browser makes with no paste key is

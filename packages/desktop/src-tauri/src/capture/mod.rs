@@ -243,8 +243,8 @@ pub struct LocatorMatch {
     pub match_count: Option<u32>,
     /// Zero-based position of the acted-on element among the matches.
     /// Outer `None` = not measured (key absent). `Some(None)` = JSON `null`
-    /// (the candidate did not match the acted-on element). `Some(Some(i))` =
-    /// the ordinal.
+    /// (the candidate did not match the acted-on element; with `match_count`
+    /// `None` it matched nothing at all). `Some(Some(i))` = the ordinal.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub match_index: Option<Option<u32>>,
 }
@@ -317,6 +317,14 @@ pub struct ElementDescription {
     #[serde(rename = "type")]
     pub element_type: Option<String>,
     pub text: Option<String>,
+    /// True when `text` is a cut of the text observed; written beside
+    /// `text_original_length` (docent#238).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub text_truncated: bool,
+    /// The length (in characters) the text had before the cut; `Some` exactly
+    /// when `text_truncated`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text_original_length: Option<usize>,
     pub selector: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub position_in_set: Option<i32>,

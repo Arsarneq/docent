@@ -37,10 +37,12 @@ use super::uia_core_api::{
     UIA_AutomationIdPropertyId, UIA_ClassNamePropertyId, UIA_ControlTypePropertyId,
     UIA_CulturePropertyId, UIA_EditControlTypeId, UIA_FrameworkIdPropertyId,
     UIA_IsControlElementPropertyId, UIA_IsKeyboardFocusablePropertyId, UIA_IsPasswordPropertyId,
-    UIA_LabeledByPropertyId, UIA_LevelPropertyId, UIA_LocalizedControlTypePropertyId,
-    UIA_NamePropertyId, UIA_NativeWindowHandlePropertyId, UIA_PositionInSetPropertyId,
-    UIA_SelectionPatternId, UIA_SizeOfSetPropertyId, UIA_ToolBarControlTypeId,
-    UIA_ValueIsReadOnlyPropertyId, UIA_ValueValuePropertyId,
+    UIA_IsScrollPatternAvailablePropertyId, UIA_LabeledByPropertyId, UIA_LevelPropertyId,
+    UIA_LocalizedControlTypePropertyId, UIA_NamePropertyId, UIA_NativeWindowHandlePropertyId,
+    UIA_PositionInSetPropertyId, UIA_ScrollHorizontalScrollPercentPropertyId,
+    UIA_ScrollHorizontallyScrollablePropertyId, UIA_ScrollVerticalScrollPercentPropertyId,
+    UIA_ScrollVerticallyScrollablePropertyId, UIA_SelectionPatternId, UIA_SizeOfSetPropertyId,
+    UIA_ToolBarControlTypeId, UIA_ValueIsReadOnlyPropertyId, UIA_ValueValuePropertyId,
 };
 use super::value_listener::{
     carried_of, CarriedValue, PasswordAnswer, Registrar, Slot, ValueListener,
@@ -61,17 +63,17 @@ use super::win32_bindings::{
     UnhookWinEvent, UnhookWindowsHookEx, WindowFromPoint, ACCESS_MASK, CHILDID_SELF, CLSCTX_ALL,
     COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
     EVENT_OBJECT_CREATE, EVENT_OBJECT_DESTROY, EVENT_OBJECT_FOCUS, EVENT_OBJECT_SELECTION,
-    EVENT_OBJECT_VALUECHANGE, EVENT_SYSTEM_FOREGROUND, GA_ROOT, GA_ROOTOWNER, GUITHREADINFO,
-    GUI_INMENUMODE, GUI_POPUPMENUMODE, GUI_SYSTEMMENUMODE, GWL_STYLE, GW_OWNER, HANDLE, HHOOK,
-    HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, HKL, HWINEVENTHOOK, HWND, INVALID_HANDLE_VALUE,
-    KBDLLHOOKSTRUCT, KEY_READ, LASTINPUTINFO, LCID, LLKHF_EXTENDED, LOCALE_ALLOW_NEUTRAL_NAMES,
-    LOCALE_NAME_MAX_LENGTH, LPARAM, LRESULT, MAPVK_VK_TO_CHAR, MSG, MSLLHOOKSTRUCT,
-    MUI_LANGUAGE_NAME, OBJID_WINDOW, PM_NOREMOVE, POINT, PROPERTYID, RRF_RT_REG_DWORD,
-    RRF_RT_REG_SZ, SMTO_ABORTIFHUNG, SMTO_BLOCK, SM_CXDOUBLECLK, SM_CYDOUBLECLK, UIA_HWND, VK_LWIN,
-    VK_RWIN, VK_SHIFT, VT_EMPTY, WH_KEYBOARD_LL, WH_MOUSE_LL, WINEVENT_OUTOFCONTEXT, WM_APP,
-    WM_IME_CONTROL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEHWHEEL,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_QUIT, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_USER, WPARAM,
-    WS_CHILD,
+    EVENT_OBJECT_SHOW, EVENT_OBJECT_VALUECHANGE, EVENT_SYSTEM_FOREGROUND, GA_ROOT, GA_ROOTOWNER,
+    GUITHREADINFO, GUI_INMENUMODE, GUI_POPUPMENUMODE, GUI_SYSTEMMENUMODE, GWL_STYLE, GW_OWNER,
+    HANDLE, HHOOK, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, HKL, HWINEVENTHOOK, HWND,
+    INVALID_HANDLE_VALUE, KBDLLHOOKSTRUCT, KEY_READ, LASTINPUTINFO, LCID, LLKHF_EXTENDED,
+    LOCALE_ALLOW_NEUTRAL_NAMES, LOCALE_NAME_MAX_LENGTH, LPARAM, LRESULT, MAPVK_VK_TO_CHAR, MSG,
+    MSLLHOOKSTRUCT, MUI_LANGUAGE_NAME, OBJID_WINDOW, PM_NOREMOVE, POINT, PROPERTYID,
+    RRF_RT_REG_DWORD, RRF_RT_REG_SZ, SMTO_ABORTIFHUNG, SMTO_BLOCK, SM_CXDOUBLECLK, SM_CYDOUBLECLK,
+    UIA_HWND, VK_LWIN, VK_RWIN, VK_SHIFT, VT_EMPTY, WH_KEYBOARD_LL, WH_MOUSE_LL,
+    WINEVENT_OUTOFCONTEXT, WM_APP, WM_IME_CONTROL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_QUIT, WM_RBUTTONDOWN,
+    WM_SYSKEYDOWN, WM_USER, WPARAM, WS_CHILD,
 };
 use super::win32_bindings::{
     IAgileObject, IUIAutomationCacheRequest, IUIAutomationPropertyChangedEventHandler,
@@ -81,8 +83,8 @@ use super::win32_bindings::{RtlGetVersion, ToUnicodeEx, OSVERSIONINFOW};
 use windows_core::{implement, Error, Interface, BOOL, BSTR, PWSTR};
 
 use super::element_mapping::{
-    map_element, scan_for_target, truncate_text, LocatorMeasurements, MeasuredPair,
-    NativeElementProperties,
+    map_element, scan_for_target, walk_tree_path, LocatorMeasurements, MeasuredPair,
+    NativeElementProperties, TreePathNode,
 };
 use super::hook_diagnostics;
 use super::hook_watch::{self, HookWatch};
@@ -98,8 +100,8 @@ use super::waiting_accents::NoList;
 use super::worker_pool::{
     fallback_drain_and_seal, worker_loop_with_timings, AccessibilityBackend, ClickPress,
     ControlLook, ControlNature, DoubleClickBounds, DoubleClickTracker, PendingDirectory, RawEvent,
-    RawEventType, SelectionControl, WindowAtInput, WorkerPool, CLICK_COMPLETES_DOUBLE_CLICK,
-    CLICK_IS_MIDDLE_BUTTON, FLUSH_BARRIER_TIMEOUT,
+    RawEventType, ScrollPosition, SelectionControl, WindowAtInput, WorkerPool,
+    CLICK_COMPLETES_DOUBLE_CLICK, CLICK_IS_MIDDLE_BUTTON, FLUSH_BARRIER_TIMEOUT,
 };
 use super::{
     ActionEvent, BarrierCompletion, BarrierReport, CaptureError, CaptureLayer, ElementDescription,
@@ -582,6 +584,13 @@ thread_local! {
     /// set on WM_LBUTTONDOWN, read when the release classifies as a click.
     static INPUT_LEFT_PRESS: std::cell::Cell<Option<ClickPress>> = const { std::cell::Cell::new(None) };
 
+    /// The element the left press under way was made on, described at the
+    /// press before it took effect (DCP-1): what a click it ends is on. Set
+    /// on a kept WM_LBUTTONDOWN (inner `None` where the pre-capture gave no
+    /// element), taken at every left release.
+    static INPUT_LEFT_PRESS_ELEMENT: std::cell::RefCell<Option<Option<super::ElementDescription>>> =
+        const { std::cell::RefCell::new(None) };
+
     /// Where the left press under way went, for its release: a window the
     /// scope filters kept, with what a drag from it records as its start, or
     /// a point outside the scope ([`classify_left_release`]). Set on every
@@ -594,12 +603,31 @@ thread_local! {
         std::cell::Cell::new(DoubleClickTracker::new())
     };
 
-    /// Set of window handles for which we've dispatched a WindowCreate event.
-    /// Only emit WindowDestroy (context_close) for windows in this set —
-    /// prevents spurious context_close for internal windows that were never
-    /// captured as context_open.
-    static INPUT_OPENED_WINDOWS: std::cell::RefCell<std::collections::HashSet<i64>> =
-        std::cell::RefCell::new(std::collections::HashSet::new());
+    /// The windows created under an input that wait for their showing, and
+    /// the windows whose WindowCreate event (`context_open`) was dispatched.
+    /// A WindowDestroy (`context_close`) is dispatched only for the latter,
+    /// so the internal windows that were never written as opened write no
+    /// close.
+    static INPUT_WINDOW_OPENS: std::cell::RefCell<super::worker_pool::WindowOpens> =
+        std::cell::RefCell::new(super::worker_pool::WindowOpens::default());
+
+    /// Opens of windows shown while the left button is down, held until its
+    /// release has dispatched the click or drag they follow: a window a
+    /// press opens (a menu) is written behind the click, not ahead of it.
+    static INPUT_OPENS_BEHIND_PRESS: std::cell::RefCell<Vec<RawEvent>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+
+    /// The top-level window of the last foreground change, the window in
+    /// front as the Input_Thread knows it; seeded when capture starts.
+    static INPUT_FRONT_ROOT: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+
+    /// The top-level window of [`INPUT_LAST_INPUT_WINDOW`], read at the
+    /// input, while the window is there.
+    static INPUT_LAST_INPUT_ROOT: std::cell::Cell<i64> = const { std::cell::Cell::new(0) };
+
+    /// Whether the most recent low-level input was a key the system takes
+    /// (DCP-14: Alt+Tab, for example).
+    static INPUT_LAST_INPUT_SYSTEM_KEY: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 
     /// Per-process self-capture verdict cache. Maps PID → should_keep, so the
     /// self-capture grounds are paid for once per process instead of once per
@@ -615,7 +643,8 @@ thread_local! {
         std::cell::RefCell::new(std::collections::HashMap::new());
 
     /// The click pre-capture the mouse hook asks (DCP-1): `ElementFromPoint`
-    /// at left mouse-up on a non-drag click and at right/middle button-down,
+    /// at left, right and middle button-down (a left press's answer is kept
+    /// for the click its release makes),
     /// run on a pre-capture describer thread and waited on for at most the
     /// budget set at start from the system's hook timeout
     /// (`timing::pre_capture_budget_ms`), so the element is described while
@@ -704,6 +733,8 @@ thread_local! {
 fn note_input(timestamp: u64, window_handle: i64) {
     INPUT_LAST_INPUT_TIMESTAMP.with(|t| t.set(timestamp));
     INPUT_LAST_INPUT_WINDOW.with(|w| w.set(window_handle));
+    INPUT_LAST_INPUT_ROOT.with(|w| w.set(input_root_of(window_handle)));
+    INPUT_LAST_INPUT_SYSTEM_KEY.with(|k| k.set(false));
 }
 
 /// True when `timestamp` falls within `window_ms` of the most recent
@@ -1569,6 +1600,7 @@ fn input_thread_main(
         unsafe { GetWindowThreadProcessId(fg_hwnd, Some(&mut fg_pid)) };
         INPUT_FOREGROUND_PID.with(|p| p.set(fg_pid));
     }
+    INPUT_FRONT_ROOT.with(|w| w.set(input_root_of(fg_hwnd.0 as i64)));
 
     // --- Register event hooks ---
     let mut win_hooks: Vec<HWINEVENTHOOK> = Vec::new();
@@ -1578,7 +1610,7 @@ fn input_thread_main(
         // WinEvent hooks for window lifecycle and accessibility events.
         for (event_min, event_max) in [
             (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
-            (EVENT_OBJECT_CREATE, EVENT_OBJECT_DESTROY),
+            (EVENT_OBJECT_CREATE, EVENT_OBJECT_SHOW),
             (EVENT_OBJECT_FOCUS, EVENT_OBJECT_FOCUS),
             (EVENT_OBJECT_VALUECHANGE, EVENT_OBJECT_VALUECHANGE),
             (EVENT_OBJECT_SELECTION, EVENT_OBJECT_SELECTION),
@@ -1712,9 +1744,14 @@ fn input_thread_main(
     INPUT_CONTEXTS.with(|c| *c.borrow_mut() = Default::default());
     INPUT_MOUSE_DOWN_POS.with(|p| p.set(None));
     INPUT_LEFT_PRESS.with(|p| p.set(None));
+    INPUT_LEFT_PRESS_ELEMENT.with(|e| *e.borrow_mut() = None);
     INPUT_LEFT_PRESS_PLACE.with(|p| *p.borrow_mut() = None);
     INPUT_SELECTIONS_BEHIND_PRESS.with(|held| held.borrow_mut().forget());
-    INPUT_OPENED_WINDOWS.with(|s| s.borrow_mut().clear());
+    INPUT_WINDOW_OPENS.with(|o| *o.borrow_mut() = Default::default());
+    INPUT_OPENS_BEHIND_PRESS.with(|held| held.borrow_mut().clear());
+    INPUT_FRONT_ROOT.with(|w| w.set(0));
+    INPUT_LAST_INPUT_ROOT.with(|w| w.set(0));
+    INPUT_LAST_INPUT_SYSTEM_KEY.with(|k| k.set(false));
     INPUT_PID_CACHE.with(|c| c.borrow_mut().clear());
     end_click_pre_capture();
     INPUT_LAST_INPUT_TIMESTAMP.with(|t| t.set(0));
@@ -2086,13 +2123,124 @@ fn input_dispatch_raw_event(mut event: RawEvent) {
     });
 }
 
+/// Dispatches the open (`context_open`) of `hwnd` where it is a window
+/// created under an input that is shown now, for the first time
+/// (`WindowOpens::shown`, DCP-7). An open that comes while the left button is
+/// down waits for the release ([`input_release_held_opens`]).
+unsafe fn input_open_shown_window(hwnd: HWND, timestamp: u64) {
+    let window_handle = hwnd.0 as i64;
+    let mut process_id: u32 = 0;
+    let read = || {
+        GetWindowThreadProcessId(hwnd, Some(&mut process_id));
+        super::worker_pool::OpenedWindow {
+            process_id,
+            titled: input_window_title(hwnd).is_some(),
+            owned: !GetWindow(hwnd, GW_OWNER as u32).0.is_null(),
+        }
+    };
+    if !INPUT_WINDOW_OPENS.with(|o| o.borrow_mut().shown(window_handle, timestamp, read)) {
+        return;
+    }
+    if !IsWindowVisible(hwnd).as_bool() {
+        // Shown and gone again already: nothing opened for the person.
+        INPUT_WINDOW_OPENS.with(|o| o.borrow_mut().destroyed(window_handle));
+        return;
+    }
+    // The activation that follows at once is this open's own.
+    INPUT_CONTEXTS.with(|c| c.borrow_mut().note_open(window_handle, timestamp));
+    let open = RawEvent {
+        event_type: RawEventType::WindowCreate,
+        sequence_id: 0,
+        timestamp,
+        screen_x: 0,
+        screen_y: 0,
+        window_handle,
+        process_id,
+        key_code: 0,
+        modifiers: (false, false, false, false),
+        ctrl_alt_read: None,
+        scroll_delta: 0.0,
+        callback_params: [i64::from(OBJID_WINDOW), i64::from(CHILDID_SELF), 0, 0],
+        key_value: 0,
+        keyboard_layout: 0,
+        keyboard_thread: 0,
+        caps_lock: false,
+        pre_captured_element: None,
+        focus_epoch: 0,
+        held: Vec::new(),
+        window_title: None,
+        window_at_input: None,
+    };
+    if INPUT_MOUSE_DOWN_POS.with(|p| p.get().is_some()) {
+        INPUT_WINDOW_OPENS.with(|o| o.borrow_mut().hold(window_handle));
+        INPUT_OPENS_BEHIND_PRESS.with(|held| held.borrow_mut().push(open));
+    } else {
+        input_dispatch_raw_event(open);
+    }
+}
+
+/// Dispatches the close (`context_close`) of `hwnd`, a window whose open was
+/// written and that is destroyed now, where DCP-7's destroy row holds
+/// (`OpenedWindow::close_is_written`).
+unsafe fn input_close_opened_window(hwnd: HWND, opened: super::worker_pool::OpenedWindow) {
+    let timestamp = current_timestamp_ms();
+    let titled_now = IsWindow(Some(hwnd))
+        .as_bool()
+        .then(|| input_window_title(hwnd).is_some());
+    let at_destroy = super::worker_pool::AtDestroy {
+        titled_now,
+        in_front: GetForegroundWindow() == hwnd,
+        correlated: input_correlated(timestamp, timing::WINDOW_LIFECYCLE_CORRELATION_MS),
+        // By the process read at the open: a destroyed window gives none.
+        in_scope: input_keeps_closing_window(opened.process_id, hwnd),
+    };
+    if !opened.close_is_written(at_destroy) {
+        return;
+    }
+    input_dispatch_raw_event(RawEvent {
+        event_type: RawEventType::WindowDestroy,
+        sequence_id: 0,
+        timestamp,
+        screen_x: 0,
+        screen_y: 0,
+        window_handle: hwnd.0 as i64,
+        process_id: opened.process_id,
+        key_code: 0,
+        modifiers: (false, false, false, false),
+        ctrl_alt_read: None,
+        scroll_delta: 0.0,
+        callback_params: [i64::from(OBJID_WINDOW), i64::from(CHILDID_SELF), 0, 0],
+        key_value: 0,
+        keyboard_layout: 0,
+        keyboard_thread: 0,
+        caps_lock: false,
+        pre_captured_element: None,
+        focus_epoch: 0,
+        held: Vec::new(),
+        window_title: None,
+        window_at_input: None,
+    });
+}
+
+/// Dispatches the opens held while the left button was down, at the
+/// release's time: they follow the click or drag the release dispatched.
+fn input_release_held_opens(timestamp: u64) {
+    INPUT_WINDOW_OPENS.with(|o| o.borrow_mut().release_held());
+    let held = INPUT_OPENS_BEHIND_PRESS.with(|held| std::mem::take(&mut *held.borrow_mut()));
+    for mut open in held {
+        open.timestamp = timestamp;
+        input_dispatch_raw_event(open);
+    }
+}
+
 /// The title of `hwnd` as the system holds it, read on the Input_Thread with
 /// a foreground event, while the window is there (docent#801). It sends the
 /// window no message, so a window whose thread does not answer cannot hold
-/// the hooks. Read into the 512-unit buffer [`get_window_title`] uses;
+/// the hooks. Read into the buffer [`get_window_title`] uses
+/// ([`TEXT_READ_UNITS`]);
 /// `None` when the window has no title or is gone.
 fn input_window_title(hwnd: HWND) -> Option<String> {
-    let mut buf = [0u16; 512];
+    let mut buf = [0u16; TEXT_READ_UNITS];
     let len = unsafe { InternalGetWindowText(hwnd, PWSTR(buf.as_mut_ptr()), buf.len() as i32) };
     (len > 0).then(|| String::from_utf16_lossy(&buf[..len as usize]))
 }
@@ -2108,6 +2256,23 @@ fn input_root_of(window_handle: i64) -> i64 {
         window_handle
     } else {
         root.0 as i64
+    }
+}
+
+/// The parent of `window_handle` (`GetAncestor(GA_PARENT)`, which names no
+/// owner; a top-level window's is the desktop window), `0` for none. Sends the
+/// window no message, so it is safe on the hooks.
+fn input_parent_of(window_handle: i64) -> i64 {
+    /// `GA_PARENT`.
+    const PARENT: u32 = 1;
+    if window_handle == 0 {
+        return 0;
+    }
+    let parent = unsafe { GetAncestor(HWND(window_handle as *mut _), PARENT) };
+    if parent.0.is_null() {
+        0
+    } else {
+        parent.0 as i64
     }
 }
 
@@ -2364,9 +2529,9 @@ fn end_click_pre_capture() {
 /// budget. `None` when the answer did not come in time, when that process
 /// still holds a describer, when no describer is free, or when nothing could
 /// be described; the click is dispatched either way, and its worker describes
-/// it when this gave no element. Called at left mouse-up on a non-drag click
-/// and at right/middle button-down, so an answer describes the element while
-/// the target window is still alive. The wait dispatches no message, so no
+/// it when this gave no element. Called at left, right and middle
+/// button-down, so an answer describes the element pressed while the target
+/// window is still alive. The wait dispatches no message, so no
 /// hook call runs inside it.
 fn input_pre_capture_element(pid: u32, x: i32, y: i32) -> Option<super::ElementDescription> {
     INPUT_PRE_CAPTURE.with(|p| {
@@ -2518,6 +2683,21 @@ fn input_should_keep_event_cached(event_pid: u32, excluded_pid: Option<u32>, hwn
     )
 }
 
+/// The scope filters' verdict on a window that is closing, by the process
+/// read at its open. It records no verdict for the process: the window can
+/// be gone, and a verdict is recorded only from a window that was read.
+fn input_keeps_closing_window(process_id: u32, hwnd: HWND) -> bool {
+    scope_filter_decision(
+        process_id,
+        input_get_included_pid(),
+        input_get_excluded_pid(),
+        |pid| INPUT_PID_CACHE.with(|cache| cache.borrow().get(&pid).copied()),
+        |_, _| {},
+        windows_should_keep_event,
+        |excl| unsafe { is_owned_by_excluded(hwnd, excl) },
+    )
+}
+
 // ---------------------------------------------------------------------------
 // Input_Thread WinEvent callback
 // ---------------------------------------------------------------------------
@@ -2561,6 +2741,41 @@ unsafe fn input_win_event_handle(
     if !input_is_active() {
         return;
     }
+    // Of the showings only a window's own is read (the open of a window
+    // created under an input, below); a part's, a caret's or the pointer's
+    // is none of the events this callback acts on.
+    if event == EVENT_OBJECT_SHOW as u32 && (id_object != OBJID_WINDOW || id_child != CHILDID_SELF)
+    {
+        return;
+    }
+
+    // A window's destroy is read against the opens before anything is asked
+    // of the window: it can be gone already, and Windows has put another
+    // window in front by then. The close of a window whose open was written
+    // is judged from what was read at that open, the scope filters by that
+    // process among it (DCP-5, DCP-14).
+    if event == EVENT_OBJECT_DESTROY as u32 {
+        if id_object == OBJID_WINDOW && id_child == CHILDID_SELF {
+            let window_handle = hwnd.0 as i64;
+            let (open_held, opened) = INPUT_WINDOW_OPENS.with(|o| {
+                let mut opens = o.borrow_mut();
+                (
+                    opens.take_held(window_handle),
+                    opens.destroyed(window_handle),
+                )
+            });
+            if open_held {
+                // Opened and destroyed within one press: neither is written.
+                INPUT_OPENS_BEHIND_PRESS.with(|held| {
+                    held.borrow_mut()
+                        .retain(|open| open.window_handle != window_handle);
+                });
+            } else if let Some(opened) = opened {
+                input_close_opened_window(hwnd, opened);
+            }
+        }
+        return;
+    }
 
     // Count every focus and foreground change, before any filter below: a
     // change into an excluded or background window still means the focused
@@ -2602,6 +2817,14 @@ unsafe fn input_win_event_handle(
 
     match event {
         x if x == EVENT_SYSTEM_FOREGROUND as u32 => {
+            let root_handle = input_root_of(window_handle);
+            let was_in_front = INPUT_FRONT_ROOT.with(|w| w.replace(root_handle));
+
+            // A window created under an input whose showing has not been
+            // reported yet is shown by now: its open comes before anything
+            // this activation writes.
+            input_open_shown_window(HWND(root_handle as *mut _), timestamp);
+
             // Only dispatch context_switch if correlated with recent user input.
             // Programmatic foreground changes (notifications, minimize/restore by
             // other apps) will not have a preceding input event within the window.
@@ -2609,18 +2832,32 @@ unsafe fn input_win_event_handle(
                 return; // Programmatic — suppress.
             }
 
-            // Resolve root window for deduplication comparison.
-            let root = GetAncestor(hwnd, GA_ROOT as u32);
-            let root_handle = if root.0.is_null() {
-                window_handle
-            } else {
-                root.0 as i64
+            // The window the input went to, where it was in front and is no
+            // longer shown: the system gives this activation after its end.
+            let left_behind = super::worker_pool::LeftBehind {
+                was_in_front,
+                input_root: INPUT_LAST_INPUT_ROOT.with(|w| w.get()),
+                input_is_system_key: INPUT_LAST_INPUT_SYSTEM_KEY.with(|k| k.get()),
+                still_shown: {
+                    let before = HWND(was_in_front as *mut _);
+                    was_in_front != 0
+                        && IsWindow(Some(before)).as_bool()
+                        && IsWindowVisible(before).as_bool()
+                },
             };
 
-            // Deduplicate: if the click-based handler already dispatched a
-            // foreground event for this same root window, skip.
-            if !INPUT_CONTEXTS.with(|c| c.borrow_mut().activation_switches(root_handle)) {
-                return; // Already dispatched by click handler.
+            // Not written: the activation the click-based handler already
+            // dispatched for this same root window, and the two cascades
+            // (the open's own activation, and the one behind a window that
+            // is gone into a window the session introduced; DCP-7).
+            if !INPUT_CONTEXTS.with(|c| {
+                c.borrow_mut().foreground_switches(
+                    root_handle,
+                    timestamp,
+                    left_behind.gone(root_handle),
+                )
+            }) {
+                return;
             }
 
             input_dispatch_raw_event(RawEvent {
@@ -2655,10 +2892,7 @@ unsafe fn input_win_event_handle(
             if !IsWindow(Some(hwnd)).as_bool() {
                 return;
             }
-            // Only emit for top-level visible windows.
-            if !IsWindowVisible(hwnd).as_bool() {
-                return;
-            }
+            // Only top-level windows with no parent.
             let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
             if style & WS_CHILD as u32 != 0 {
                 return;
@@ -2667,105 +2901,20 @@ unsafe fn input_win_event_handle(
             if !parent.0.is_null() {
                 return;
             }
-            // Only dispatch if correlated with recent user input.
-            if !input_correlated(timestamp, timing::WINDOW_LIFECYCLE_CORRELATION_MS) {
-                return; // Programmatic window creation — suppress.
+            // Windows reports the creation before the window is shown (also
+            // of a window created visible), so the open of a window created
+            // under an input is dispatched at its showing, below.
+            // A window the system shows for a key it takes (the task
+            // switcher at Alt+Tab) is none the person's input opened.
+            if INPUT_LAST_INPUT_SYSTEM_KEY.with(|k| k.get()) {
+                return;
             }
-            input_dispatch_raw_event(RawEvent {
-                event_type: RawEventType::WindowCreate,
-                sequence_id: 0,
-                timestamp,
-                screen_x: 0,
-                screen_y: 0,
-                window_handle,
-                process_id,
-                key_code: 0,
-                modifiers: (false, false, false, false),
-                ctrl_alt_read: None,
-                scroll_delta: 0.0,
-                callback_params: [id_object as i64, id_child as i64, 0, 0],
-                key_value: 0,
-                keyboard_layout: 0,
-                keyboard_thread: 0,
-                caps_lock: false,
-                pre_captured_element: None,
-                focus_epoch: 0,
-                held: Vec::new(),
-                window_title: None,
-                window_at_input: None,
-            });
-            // Track this window so we only emit context_close for it.
-            INPUT_OPENED_WINDOWS.with(|s| s.borrow_mut().insert(window_handle));
+            let input = INPUT_LAST_INPUT_TIMESTAMP.with(|t| t.get());
+            INPUT_WINDOW_OPENS.with(|o| o.borrow_mut().created(window_handle, input, timestamp));
         }
 
-        x if x == EVENT_OBJECT_DESTROY as u32
-            && id_object == OBJID_WINDOW
-            && id_child == CHILDID_SELF =>
-        {
-            // Only emit context_close for true top-level windows.
-            // Skip child windows, owned windows, and windows without
-            // titles to avoid flooding when dialogs with many
-            // sub-windows are dismissed.
-            let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
-            if style & WS_CHILD as u32 != 0 {
-                // Child window — skip.
-            } else {
-                let parent = GetParent(hwnd);
-                let has_parent = !parent.0.is_null();
-                // Check if the window is owned by another window.
-                let owner = GetWindow(hwnd, GW_OWNER as u32);
-                let has_owner = !owner.0.is_null();
-                // Check if the window has a title (titleless windows
-                // are typically internal framework windows).
-                let title = get_window_title(hwnd);
-                // Check if this window's root ancestor is the current
-                // foreground window — if so, it's an internal sub-window
-                // (e.g. file dialog folder view refreshing), not a
-                // standalone window the user closed.
-                let fg = GetForegroundWindow();
-                let root = GetAncestor(hwnd, GA_ROOT as u32);
-                let is_sub_of_foreground = !fg.0.is_null() && !root.0.is_null() && root == fg;
-
-                if !has_parent && !has_owner && !title.is_empty() && !is_sub_of_foreground {
-                    // Only emit context_close for windows we previously
-                    // emitted context_open for. This prevents spurious
-                    // context_close for internal windows (file dialog
-                    // folder views, shell sub-windows) that were never
-                    // captured as context_open.
-                    let was_opened =
-                        INPUT_OPENED_WINDOWS.with(|s| s.borrow_mut().remove(&window_handle));
-                    if !was_opened {
-                        return; // Never opened — don't close.
-                    }
-                    // Only dispatch if correlated with recent user input.
-                    if !input_correlated(timestamp, timing::WINDOW_LIFECYCLE_CORRELATION_MS) {
-                        return; // Programmatic window destruction — suppress.
-                    }
-                    input_dispatch_raw_event(RawEvent {
-                        event_type: RawEventType::WindowDestroy,
-                        sequence_id: 0,
-                        timestamp,
-                        screen_x: 0,
-                        screen_y: 0,
-                        window_handle,
-                        process_id,
-                        key_code: 0,
-                        modifiers: (false, false, false, false),
-                        ctrl_alt_read: None,
-                        scroll_delta: 0.0,
-                        callback_params: [id_object as i64, id_child as i64, 0, 0],
-                        key_value: 0,
-                        keyboard_layout: 0,
-                        keyboard_thread: 0,
-                        caps_lock: false,
-                        pre_captured_element: None,
-                        focus_epoch: 0,
-                        held: Vec::new(),
-                        window_title: None,
-                        window_at_input: None,
-                    });
-                }
-            }
+        x if x == EVENT_OBJECT_SHOW as u32 => {
+            input_open_shown_window(hwnd, timestamp);
         }
 
         x if x == EVENT_OBJECT_VALUECHANGE as u32 => {
@@ -2846,6 +2995,12 @@ unsafe fn input_win_event_handle(
                 INPUT_LAST_CLICK_TIMESTAMP.with(|t| t.get()),
                 INPUT_LAST_KEYBOARD_TIMESTAMP.with(|t| t.get()),
                 INPUT_LAST_INPUT_TIMESTAMP.with(|t| t.get()),
+                super::selection_input::in_the_clicked_window(
+                    window_handle,
+                    input_window,
+                    input_root_of(input_window),
+                    input_parent_of,
+                ),
             );
             let (key_number, click) = match input {
                 SelectionInput::Key => (
@@ -2856,6 +3011,8 @@ unsafe fn input_win_event_handle(
                 // Stamped with the release's click when it is released.
                 SelectionInput::HeldBehindPress => (0, 1),
                 SelectionInput::Other => (0, 0),
+                // The application's response to what a click started.
+                SelectionInput::ProgramAfterClick => return,
             };
             let selection = RawEvent {
                 event_type: RawEventType::Selection,
@@ -3095,6 +3252,13 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                     INPUT_LAST_CLICK_TIMESTAMP.with(|t| t.set(timestamp));
 
                     input_press_switch(point_hwnd, fg_hwnd, timestamp);
+
+                    // The element pressed, described before the press takes
+                    // effect, within the budget (DCP-1): a control that
+                    // changes what is under the pointer at its press (a
+                    // tree's expand arrow) is what the click is on.
+                    let pressed = input_pre_capture_element(pid, pt.x, pt.y);
+                    INPUT_LEFT_PRESS_ELEMENT.with(|e| *e.borrow_mut() = Some(pressed));
                 }
                 WM_LBUTTONUP => {
                     hook_diagnostics::left_up();
@@ -3112,6 +3276,7 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                     // The press this release ends, taken whatever the release
                     // records, so no later release reads it.
                     let left_press = INPUT_LEFT_PRESS.with(|p| p.take());
+                    let pressed = INPUT_LEFT_PRESS_ELEMENT.with(|e| e.borrow_mut().take());
 
                     if let LeftRelease::DragPair { source_coords } = classified {
                         // A drag between two clicks breaks a double-click.
@@ -3160,9 +3325,10 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                         // capture started: no click was made here.
                         double_click_break_pair();
                     } else {
-                        // Click detected — pre-capture the element while
-                        // the window is still alive, within the budget.
-                        let pre_element = input_pre_capture_element(pid, pt.x, pt.y);
+                        // Click detected — the element pressed, described at
+                        // the press (a click always follows a kept press,
+                        // which describes it).
+                        let pre_element = pressed.flatten();
                         let double = left_press.is_some_and(double_click_completed_by);
                         let (modifiers, ctrl_alt_read) = input_modifiers_foreground();
                         input_dispatch_raw_event(RawEvent {
@@ -3194,7 +3360,12 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                             pre_captured_element: pre_element,
                             focus_epoch: 0,
                             held: Vec::new(),
-                            window_title: None,
+                            // The top-level window's title, read while it is
+                            // there: a click described after its window
+                            // closed is named by it (DCP-13).
+                            window_title: input_window_title(HWND(
+                                input_root_of(window_handle) as *mut _
+                            )),
                             window_at_input: None,
                         });
                         INPUT_LAST_CLICK_TIMESTAMP.with(|t| t.set(timestamp));
@@ -3204,6 +3375,7 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                     // The selections the press made follow what the release
                     // dispatched, at its time and as part of its input (its
                     // click, or its drag pair).
+                    input_release_held_opens(timestamp);
                     let held = INPUT_SELECTIONS_BEHIND_PRESS
                         .with(|held| held.borrow_mut().release(timestamp));
                     for selection in held {
@@ -3301,7 +3473,12 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                             pre_captured_element: pre_element,
                             focus_epoch: 0,
                             held: Vec::new(),
-                            window_title: None,
+                            // The top-level window's title, read while it is
+                            // there: a click described after its window
+                            // closed is named by it (DCP-13).
+                            window_title: input_window_title(HWND(
+                                input_root_of(window_handle) as *mut _
+                            )),
                             window_at_input: None,
                         });
                     }
@@ -3313,14 +3490,17 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
             // the scope records (a drop alone after a drag, else nothing).
             INPUT_MOUSE_DOWN_POS.with(|p| p.set(None));
             INPUT_LEFT_PRESS.with(|p| p.set(None));
+            INPUT_LEFT_PRESS_ELEMENT.with(|e| *e.borrow_mut() = None);
             INPUT_LEFT_PRESS_PLACE.with(|p| *p.borrow_mut() = Some(PressPlace::Outside(pt)));
         } else if msg == WM_LBUTTONUP as u32 {
             // Excluded PID — clear drag state, and pair no double-click across
             // the excluded window. The press's selections follow no click.
             INPUT_MOUSE_DOWN_POS.with(|p| p.set(None));
             INPUT_LEFT_PRESS_PLACE.with(|p| *p.borrow_mut() = None);
+            input_release_held_opens(current_timestamp_ms());
             INPUT_SELECTIONS_BEHIND_PRESS.with(|held| held.borrow_mut().forget());
             INPUT_LEFT_PRESS.with(|p| p.set(None));
+            INPUT_LEFT_PRESS_ELEMENT.with(|e| *e.borrow_mut() = None);
             double_click_break_pair();
         }
     }
@@ -3498,6 +3678,8 @@ unsafe extern "system" fn input_keyboard_ll_proc(
                 // it types into no window, so it is no keyboard input for
                 // value-change correlation.
                 note_input(timestamp, foreground_handle);
+                INPUT_LAST_INPUT_SYSTEM_KEY
+                    .with(|k| k.set(super::scroll::system_takes_key(kb_struct.vkCode, modifiers)));
                 if attribution == KeyAttribution::ForegroundWindow {
                     INPUT_LAST_KEYBOARD_TIMESTAMP.with(|t| t.set(timestamp));
                     INPUT_LAST_KEYBOARD_WINDOW.with(|w| w.set(window_handle));
@@ -4371,10 +4553,6 @@ pub(crate) fn control_type_name(id: i32) -> &'static str {
     }
 }
 
-/// Cap on the ancestor walk when building the tree path (pre-existing bound,
-/// promoted to a named constant).
-const MAX_TREE_PATH_ANCESTORS: usize = 20;
-
 /// Convert a UIA element to an `ElementDescription` using the element mapping
 /// module, INCLUDING measured locator match statistics (docent#139). This is
 /// the worker path: measurement adds bounded work (up to 3 `FindAll` calls +
@@ -4509,8 +4687,8 @@ unsafe fn control_view_condition(
 
 /// Measure one candidate: ONE `FindAll(TreeScope_Subtree, …)` over the window
 /// root (window itself included), then a bounded identity scan. Returns
-/// `None` when the query failed or matched nothing (pair absent = not
-/// measured; the schema minimum for `match_count` is 1).
+/// `None` when the query failed (pair absent = not measured); a query that
+/// matched nothing is a measured zero.
 unsafe fn measure_pair(
     uia: &IUIAutomation,
     scope: &IUIAutomationElement,
@@ -4712,23 +4890,15 @@ unsafe fn top_level_hwnd(native_hwnd: i32) -> i64 {
     }
 }
 
-/// Build the tree path for a UIA element by walking up the control view,
-/// annotated with the window root (docent#139).
-///
-/// The walk itself is unchanged from the original `build_tree_path` (same
-/// segments, same cap, same selector output). Additionally, the top-level
-/// window handle is resolved from the FIRST hwnd-backed node on the walk up —
-/// the element itself for classic Win32, or the nearest host window for
-/// windowless providers (WPF/XAML children, Chromium content, DirectUI), which
-/// report `NativeWindowHandle` = 0 for themselves while the walk passes
-/// through their hwnd-backed host. The visited node whose handle IS that
-/// top-level handle marks the window-root position in the path, and the
-/// top-level window ELEMENT (via `ElementFromHandle`) becomes the measurement
-/// scope. When no hwnd-backed node is seen within the walk cap, the offset
-/// and scope are `None` — locator measurement is skipped and the `tree_path`
-/// entry is omitted, so the recorded value never contradicts the schema's
-/// "from the window root". The top-level handle itself is returned fourth (`0`
-/// when none was seen), and the declared language last (empty when none).
+/// Build the tree path for a UIA element (docent#139): [`walk_tree_path`]
+/// over the nodes of UI Automation's control view, which holds the cap, the
+/// window-root rule and the language rule. Windowless providers (WPF/XAML
+/// children, Chromium content, DirectUI) report `NativeWindowHandle` = 0 for
+/// themselves, so the top-level window is resolved from their hwnd-backed
+/// host on the walk up. Returns the path, the window root's offset in it, the
+/// top-level window ELEMENT (via `ElementFromHandle`, the measurement scope;
+/// `None` when no node had a handle), the top-level handle (`0` when none)
+/// and the declared language (empty when none).
 unsafe fn build_tree_path_with_root(
     uia: &IUIAutomation,
     element: &IUIAutomationElement,
@@ -4739,100 +4909,65 @@ unsafe fn build_tree_path_with_root(
     i64,
     String,
 ) {
-    let mut path = Vec::new();
-    // Pre-reverse index of the node identified as the top-level window.
-    let mut root_pre_index: Option<usize> = None;
-    // Resolved lazily from the first hwnd-backed node the walk visits.
-    let mut root_hwnd: i64 = 0;
-
-    // Reads a node's native handle, resolves the top-level handle from the
-    // first non-zero one, and reports whether this node IS the top-level
-    // window. Total: any failure reads as handle 0.
-    let mut note_node = |node: &IUIAutomationElement| -> bool {
-        let handle = get_i32_property(node, UIA_NativeWindowHandlePropertyId);
-        if handle == 0 {
-            return false;
-        }
-        if root_hwnd == 0 {
-            root_hwnd = top_level_hwnd(handle);
-        }
-        handle as i64 == root_hwnd
-    };
-
-    let control_type_id = get_i32_property(element, UIA_ControlTypePropertyId);
-    let name = get_string_property(element, UIA_NamePropertyId);
-    let tag = control_type_name(control_type_id);
-
-    let segment = if name.is_empty() {
-        tag.to_string()
-    } else {
-        format!("{tag}:{name}")
-    };
-    path.push(segment);
-    if note_node(element) {
-        root_pre_index = Some(0);
-    }
-    // The language of the nearest node, from the element up to its top-level
-    // window, that reports one. Once the window root is found, nodes above it
-    // are not asked: the desktop is not part of the application. An ancestor's
-    // answer counts only when the walk confirmed the window root, since
-    // without one nothing shows the ancestor was inside the window.
-    let own_language = get_culture_tag(element);
-    let mut inherited_language = String::new();
-
     let walker = uia.ControlViewWalker().ok();
-
-    if let Some(walker) = walker {
-        let mut current = element.clone();
-        for _ in 0..MAX_TREE_PATH_ANCESTORS {
-            match walker.GetParentElement(&current) {
-                Ok(parent) => {
-                    let parent_type_id = get_i32_property(&parent, UIA_ControlTypePropertyId);
-                    let parent_name = get_string_property(&parent, UIA_NamePropertyId);
-                    let parent_tag = control_type_name(parent_type_id);
-
-                    let seg = if parent_name.is_empty() {
-                        parent_tag.to_string()
-                    } else {
-                        format!("{parent_tag}:{parent_name}")
-                    };
-                    path.push(seg);
-                    let within_window = root_pre_index.is_none();
-                    if note_node(&parent) && root_pre_index.is_none() {
-                        root_pre_index = Some(path.len() - 1);
-                    }
-                    if within_window && own_language.is_empty() && inherited_language.is_empty() {
-                        inherited_language = get_culture_tag(&parent);
-                    }
-                    current = parent;
-                }
-                Err(_) => break,
-            }
-        }
-    }
-
-    path.reverse();
-    // Convert the pre-reverse index to the post-reverse offset. The offset
-    // stands on its own: it records that the root node was positively
-    // identified IN the path, independent of scope resolution below.
-    let window_root_offset = root_pre_index.map(|i| path.len() - 1 - i);
-
-    let window_root = if root_hwnd != 0 {
-        uia.ElementFromHandle(UIA_HWND(root_hwnd as isize as *mut _))
+    let walked = walk_tree_path(
+        &UiaPathNode {
+            walker: walker.as_ref(),
+            element: element.clone(),
+        },
+        |handle| top_level_hwnd(handle as i32),
+    );
+    let window_root = if walked.root_handle != 0 {
+        uia.ElementFromHandle(UIA_HWND(walked.root_handle as isize as *mut _))
             .ok()
     } else {
         None
     };
+    (
+        walked.path,
+        walked.window_root_offset,
+        window_root,
+        walked.root_handle,
+        walked.language,
+    )
+}
 
-    let language = if !own_language.is_empty() {
-        own_language
-    } else if root_pre_index.is_some() {
-        inherited_language
-    } else {
-        String::new()
-    };
+/// A UI Automation element as the tree-path walk reads it, its parents read
+/// through the control view.
+struct UiaPathNode<'a> {
+    walker: Option<&'a IUIAutomationTreeWalker>,
+    element: IUIAutomationElement,
+}
 
-    (path, window_root_offset, window_root, root_hwnd, language)
+impl TreePathNode for UiaPathNode<'_> {
+    fn segment(&self) -> String {
+        unsafe {
+            let tag = control_type_name(get_i32_property(&self.element, UIA_ControlTypePropertyId));
+            let name = get_string_property(&self.element, UIA_NamePropertyId);
+            if name.is_empty() {
+                tag.to_string()
+            } else {
+                format!("{tag}:{name}")
+            }
+        }
+    }
+
+    fn native_handle(&self) -> i64 {
+        unsafe { get_i32_property(&self.element, UIA_NativeWindowHandlePropertyId) as i64 }
+    }
+
+    fn language(&self) -> String {
+        unsafe { get_culture_tag(&self.element) }
+    }
+
+    fn parent(&self) -> Option<Self> {
+        let walker = self.walker?;
+        let parent = unsafe { walker.GetParentElement(&self.element) }.ok()?;
+        Some(UiaPathNode {
+            walker: self.walker,
+            element: parent,
+        })
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -5106,8 +5241,15 @@ unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> BOOL 
 // Utility functions
 // ---------------------------------------------------------------------------
 
+/// The units of the buffer a window title or an executable path is read
+/// into: what is read holds at most one unit less, the rest is cut (the
+/// session format's `context_switch` row states the cut).
+const TEXT_READ_UNITS: usize = 512;
+
+/// The title of `hwnd`, cut to fit [`TEXT_READ_UNITS`]; empty when it has
+/// none.
 pub(crate) unsafe fn get_window_title(hwnd: HWND) -> String {
-    let mut buf = [0u16; 512];
+    let mut buf = [0u16; TEXT_READ_UNITS];
     let len = GetWindowTextW(hwnd, PWSTR(buf.as_mut_ptr()), buf.len() as i32);
     if len > 0 {
         String::from_utf16_lossy(&buf[..len as usize])
@@ -5150,21 +5292,32 @@ fn process_exe_name(pid: u32) -> Option<String> {
             false,
             pid,
         ))?;
-        let mut buf = [0u16; 512];
-        let len = GetModuleFileNameExW(Some(h), None, PWSTR(buf.as_mut_ptr()), buf.len() as u32);
+        let name = exe_name_read_by(|buf| {
+            GetModuleFileNameExW(Some(h), None, PWSTR(buf.as_mut_ptr()), buf.len() as u32)
+        });
         let _ = CloseHandle(h);
-        if len == 0 {
-            return None;
-        }
-        let full_path = String::from_utf16_lossy(&buf[..len as usize]);
-        Some(
-            full_path
-                .rsplit('\\')
-                .next()
-                .unwrap_or(&full_path)
-                .to_string(),
-        )
+        name
     }
+}
+
+/// The last segment of the executable path `read` writes into a buffer of
+/// [`TEXT_READ_UNITS`] units, `read` giving the number of units written
+/// (`0` for none). A longer path is cut by the read, so its name is a
+/// fragment of the path.
+fn exe_name_read_by(read: impl FnOnce(&mut [u16]) -> u32) -> Option<String> {
+    let mut buf = [0u16; TEXT_READ_UNITS];
+    let len = read(&mut buf);
+    if len == 0 {
+        return None;
+    }
+    let full_path = String::from_utf16_lossy(&buf[..(len as usize).min(buf.len())]);
+    Some(
+        full_path
+            .rsplit('\\')
+            .next()
+            .unwrap_or(&full_path)
+            .to_string(),
+    )
 }
 
 pub(crate) fn current_timestamp_ms() -> u64 {
@@ -5360,6 +5513,53 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
         unsafe { uia_element_to_description(uia, &focused) }
     }
 
+    fn scroll_position_at_point(&self, x: i32, y: i32) -> Option<ScrollPosition> {
+        let uia = self.uia.as_ref()?;
+        unsafe {
+            let walker = uia.ControlViewWalker().ok()?;
+            let mut current = uia.ElementFromPoint(POINT { x, y }).ok()?;
+            for _ in 0..SELECTION_WALK_LIMIT {
+                let scrolls = property_value(&current, UIA_IsScrollPatternAvailablePropertyId)
+                    .and_then(|v| v.as_bool())
+                    == Some(true);
+                if scrolls {
+                    // An axis the container says it cannot scroll on is
+                    // UIA_ScrollPatternNoScroll (-1), whatever percent it
+                    // gives: a Win32 edit with no horizontal scroll bar
+                    // answers 0 for that axis's percent. A container that
+                    // scrolls on neither axis (a list with no overflow) is
+                    // passed over.
+                    let axis = |scrollable, percent| {
+                        if property_value(&current, scrollable).and_then(|v| v.as_bool())
+                            == Some(false)
+                        {
+                            Some(NO_SCROLL)
+                        } else {
+                            property_value(&current, percent).and_then(|v| v.as_f64())
+                        }
+                    };
+                    let vertical = axis(
+                        UIA_ScrollVerticallyScrollablePropertyId,
+                        UIA_ScrollVerticalScrollPercentPropertyId,
+                    )?;
+                    let horizontal = axis(
+                        UIA_ScrollHorizontallyScrollablePropertyId,
+                        UIA_ScrollHorizontalScrollPercentPropertyId,
+                    )?;
+                    if vertical != NO_SCROLL || horizontal != NO_SCROLL {
+                        return Some(ScrollPosition {
+                            vertical_percent: vertical,
+                            horizontal_percent: horizontal,
+                            element: uia_element_to_description(uia, &current)?,
+                        });
+                    }
+                }
+                current = walker.GetParentElement(&current).ok()?;
+            }
+            None
+        }
+    }
+
     fn focused_element_marked(&self) -> Option<ElementDescription> {
         // Nothing is marked unless this call describes an element.
         let before = self.marked.borrow_mut().take();
@@ -5499,8 +5699,8 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
             let element = uia
                 .ElementFromHandle(UIA_HWND(control as isize as *mut _))
                 .ok()?;
-            // Cut as a description's text is.
-            value_held(&element).map(|value| truncate_text(&value))
+            // Whole: an entered value is never cut.
+            value_held(&element)
         }
     }
 
@@ -5618,6 +5818,14 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
         }
     }
 
+    fn root_window_at_point(&self, x: i32, y: i32) -> i64 {
+        let at = unsafe { WindowFromPoint(POINT { x, y }) };
+        if at.0.is_null() {
+            return 0;
+        }
+        self.root_window_handle(at.0 as i64)
+    }
+
     fn window_rect(&self, window_handle: i64) -> Option<super::WindowRect> {
         top_level_rect(HWND(input_root_of(window_handle) as *mut _))
     }
@@ -5706,9 +5914,13 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
 /// `UIA_ListControlTypeId` (`UIAutomationClient.h`).
 const UIA_LIST_CONTROL_TYPE: i32 = 50008;
 
-/// How far up the tree a walk from an element to its control or its window
-/// goes at most: a bound against a provider whose parents never end, deeper
-/// than any control's items nest.
+/// `UIA_ScrollPatternNoScroll` (`UIAutomationClient.h`): the scroll percent
+/// of an axis a container does not scroll on.
+const NO_SCROLL: f64 = -1.0;
+
+/// How far up the tree a walk from an element to its control, its window or
+/// its scroll container goes at most: a bound against a provider whose
+/// parents never end, deeper than any control's items nest.
 const SELECTION_WALK_LIMIT: usize = 64;
 
 /// The control a selection in `element` is made in: the nearest list, combo
@@ -5886,6 +6098,75 @@ mod tests {
             "failed to destroy the window"
         );
         assert_eq!(super::input_window_title(hwnd), None);
+    }
+
+    /// A window title longer than the read's buffer is cut to 511 UTF-16
+    /// units, by the worker's read and by the Input_Thread's alike, as the
+    /// session format's `context_switch` row states for `title`.
+    #[test]
+    #[serial_test::serial(real_windows)]
+    fn a_title_longer_than_511_units_is_cut_to_511_by_both_title_reads() {
+        use crate::capture::win32_bindings::{CreateWindowExW, DestroyWindow};
+        let title: Vec<u16> = "t"
+            .repeat(600)
+            .encode_utf16()
+            .chain(std::iter::once(0))
+            .collect();
+        let hwnd = unsafe {
+            CreateWindowExW(
+                0,
+                windows_core::w!("STATIC"),
+                windows_core::PCWSTR(title.as_ptr()),
+                0,
+                0,
+                0,
+                100,
+                100,
+                None,
+                None,
+                None,
+                Some(std::ptr::null()),
+            )
+        };
+        assert!(!hwnd.0.is_null(), "failed to create a window");
+        let worker_read = unsafe { super::get_window_title(hwnd) };
+        let input_read = super::input_window_title(hwnd);
+        assert!(
+            unsafe { DestroyWindow(hwnd) }.as_bool(),
+            "failed to destroy the window"
+        );
+        assert_eq!(worker_read, "t".repeat(511));
+        assert_eq!(input_read, Some("t".repeat(511)));
+    }
+
+    /// An executable path longer than the read's buffer leaves a fragment of
+    /// it as the name, as the session format's `context_switch` row states
+    /// for `source`. The read stands in for `GetModuleFileNameExW`, which
+    /// cuts the path to the buffer, keeping one unit for its end mark.
+    #[test]
+    fn an_executable_path_longer_than_511_units_leaves_a_fragment_as_the_name() {
+        let path: Vec<u16> = format!("C:\\{}\\app.exe", "d".repeat(600))
+            .encode_utf16()
+            .collect();
+        let read_like_the_system = |buf: &mut [u16]| {
+            let kept = path.len().min(buf.len() - 1);
+            buf[..kept].copy_from_slice(&path[..kept]);
+            buf[kept] = 0;
+            kept as u32
+        };
+        assert_eq!(
+            super::exe_name_read_by(read_like_the_system),
+            Some("d".repeat(511 - 3))
+        );
+        assert_eq!(
+            super::exe_name_read_by(|buf: &mut [u16]| {
+                let short: Vec<u16> = "C:\\Apps\\app.exe".encode_utf16().collect();
+                buf[..short.len()].copy_from_slice(&short);
+                short.len() as u32
+            }),
+            Some("app.exe".to_string())
+        );
+        assert_eq!(super::exe_name_read_by(|_| 0), None);
     }
 
     /// What the Input_Thread reads of an event's window at the input

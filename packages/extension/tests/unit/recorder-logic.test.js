@@ -37,6 +37,7 @@ import {
   keyPressKind,
   isShortcut,
   modifiersOf,
+  leftCtrlLetGoWithinAltGr,
   isSensitiveElement,
   takesNoTypedText,
   NON_TEXT_TAGS,
@@ -218,9 +219,9 @@ describe('matchStats', () => {
     assert.deepEqual(matchStats(doc, 'button', el), { match_count: 1, match_index: null });
   });
 
-  it('returns null (not measured) for zero-count results', () => {
+  it('measures a zero-count result as a zero pair, never as not measured', () => {
     const el = createElement('button');
-    assert.equal(matchStats(makeDoc({}), 'button', el), null);
+    assert.deepEqual(matchStats(makeDoc({}), 'button', el), { match_count: 0, match_index: null });
   });
 
   it('returns null for an invalid selector instead of throwing', () => {
@@ -427,7 +428,8 @@ describe('buildLocators (#132)', () => {
     );
     // This double holds no child nodes and its document answers only the
     // selectors mapped above, so the name here is the `title` attribute and
-    // the pair is not measured: role-name-label.test.js holds the rules.
+    // the role query finds nothing: a measured zero (match_index null, no
+    // match_count). role-name-label.test.js holds the rules.
     assert.deepEqual(
       locators.find((l) => l.strategy === 'role_name'),
       {
@@ -436,6 +438,7 @@ describe('buildLocators (#132)', () => {
         role_source: 'implicit',
         name: 'Save the form',
         name_from: 'title',
+        match_index: null,
       },
     );
     for (const entry of locators.filter((l) => l.strategy !== 'role_name')) {
@@ -446,14 +449,34 @@ describe('buildLocators (#132)', () => {
     assert.equal(locators.find((l) => l.strategy === 'css').value, '#save');
   });
 
-  it('test-attribute family precedence: data-testid beats data-cy; lone data-qa records itself', () => {
+  it('writes one test_id entry per test attribute present, in precedence order', () => {
     const both = createElement('button', {
       attrs: { 'data-testid': 'a', 'data-cy': 'b' },
     });
     const loneQa = createElement('button', { attrs: { 'data-qa': 'q' } });
-    const tidBoth = buildLocators(both, 'button').find((l) => l.strategy === 'test_id');
-    assert.equal(tidBoth.attribute, 'data-testid');
-    assert.equal(tidBoth.value, 'a');
+    const tidBoth = buildLocators(both, 'button').filter((l) => l.strategy === 'test_id');
+    assert.deepEqual(
+      tidBoth.map((l) => [l.attribute, l.value]),
+      [
+        ['data-testid', 'a'],
+        ['data-cy', 'b'],
+      ],
+    );
+    const all = createElement('button', {
+      attrs: {
+        'data-cy': '5',
+        'data-qa': '4',
+        'data-test-id': '3',
+        'data-test': '2',
+        'data-testid': '1',
+      },
+    });
+    assert.deepEqual(
+      buildLocators(all, 'button')
+        .filter((l) => l.strategy === 'test_id')
+        .map((l) => l.attribute),
+      ['data-testid', 'data-test', 'data-test-id', 'data-qa', 'data-cy'],
+    );
     const tidQa = buildLocators(loneQa, 'button').find((l) => l.strategy === 'test_id');
     assert.equal(tidQa.attribute, 'data-qa');
     assert.equal(tidQa.value, 'q');
@@ -477,13 +500,20 @@ describe('buildLocators (#132)', () => {
     assert.equal(tid.match_index, null);
   });
 
-  it('ships the pair ABSENT for zero-count results (shadow-tree target)', () => {
-    const el = createElement('button', { id: 'in-shadow' });
+  it('writes a measured zero as match_index null with no match_count (shadow-tree target)', () => {
+    const el = createElement('button', {
+      id: 'in-shadow',
+      text: 'Go',
+      attrs: { 'data-testid': 't' },
+    });
     // Document-rooted matching cannot see the element: every list is empty.
     withDoc(el, makeDoc({}));
-    for (const entry of buildLocators(el, '#in-shadow')) {
-      assert.equal('match_count' in entry, false, `${entry.strategy} must not carry a pair`);
-      assert.equal('match_index' in entry, false);
+    const entries = buildLocators(el, '#in-shadow');
+    const measured = entries.filter((e) => e.strategy !== 'role_name' && e.strategy !== 'label');
+    assert.ok(measured.length >= 4, 'id, test_id, tag_name, text and css are measured');
+    for (const entry of measured) {
+      assert.equal('match_count' in entry, false, `${entry.strategy} must not carry a count`);
+      assert.equal(entry.match_index, null, `${entry.strategy} writes the measured zero`);
     }
   });
 
@@ -727,6 +757,25 @@ describe('describeElement', () => {
     assert.equal(desc.text.length, 100);
   });
 
+  // docent#238: a cut text is marked, with the length before the cut.
+  it('marks a text cut at 100 characters, with the length it had after the trim', () => {
+    const el = createElement('p', { text: `  ${'A'.repeat(150)}  ` });
+    const desc = describeElement(el);
+
+    assert.equal(desc.text, 'A'.repeat(100));
+    assert.equal(desc.text_truncated, true);
+    assert.equal(desc.text_original_length, 150);
+  });
+
+  it('marks no cut on a text of exactly 100 characters or less', () => {
+    for (const n of [1, 99, 100]) {
+      const desc = describeElement(createElement('p', { text: 'A'.repeat(n) }));
+      assert.equal(desc.text.length, n);
+      assert.equal('text_truncated' in desc, false, `${n} characters`);
+      assert.equal('text_original_length' in desc, false, `${n} characters`);
+    }
+  });
+
   it('uses value when innerText is undefined', () => {
     const el = createElement('input', { value: 'typed text' });
     el.innerText = undefined;
@@ -822,6 +871,8 @@ describe('shouldCaptureScroll', () => {
     const settle = `}, ${SCROLL_DEBOUNCE});`;
     assert.equal(occurrences(floor), 1, `recorder.js applies the floor once as: ${floor}`);
     assert.equal(occurrences(settle), 1, `recorder.js applies the settle once as: ${settle}`);
+    const input = `Date.now() - scrollInputAt <= ${SCROLL_DEBOUNCE}`;
+    assert.equal(occurrences(input), 1, `recorder.js bounds the scroll input once as: ${input}`);
   });
 
   it('the content script declares the select synthetic-click window as the timing module does', () => {
@@ -1076,6 +1127,105 @@ describe('modifiersOf', () => {
         }
       }
     }
+  });
+});
+
+describe('modifiersOf with AltGr held on Windows', () => {
+  // docent#862: Chrome on Windows reports a Ctrl and an Alt held with AltGr
+  // as the system holds them: at a key press neither, at a pointer action the
+  // left Ctrl Windows holds for AltGr. The keys this document saw go down say
+  // what the person holds beside it (session format, Modifiers).
+  const event = ({ ctrl = false, alt = false, altGraph = true }) => ({
+    ctrlKey: ctrl,
+    shiftKey: false,
+    altKey: alt,
+    metaKey: false,
+    getModifierState: (name) => name === 'AltGraph' && altGraph,
+  });
+  const keys = (down, letGo = false) => ({
+    windows: true,
+    down: new Set(down),
+    leftCtrlLetGoWithinAltGr: letGo,
+  });
+  const written = (ctrl, alt, alt_graph) => ({
+    ctrl,
+    shift: false,
+    alt,
+    meta: false,
+    alt_graph,
+  });
+  // As measured on the Danish layout: the key press, then the click.
+  const atKey = event({});
+  const atClick = event({ ctrl: true });
+
+  it('regression_862_altgr_alone_is_alt_graph_at_a_key_and_at_a_click', () => {
+    const altGr = keys(['ControlLeft', 'AltRight']);
+    assert.deepEqual(modifiersOf(atKey, altGr), written(false, false, true));
+    assert.deepEqual(modifiersOf(atClick, altGr), written(false, false, true));
+  });
+
+  it('regression_862_a_left_alt_held_with_altgr_is_alt', () => {
+    const altAndAltGr = keys(['AltLeft', 'ControlLeft', 'AltRight']);
+    assert.deepEqual(modifiersOf(atKey, altAndAltGr), written(false, true, true));
+    assert.deepEqual(modifiersOf(atClick, altAndAltGr), written(false, true, true));
+  });
+
+  it('regression_862_a_right_ctrl_held_with_altgr_is_ctrl', () => {
+    const ctrlAndAltGr = keys(['ControlRight', 'ControlLeft', 'AltRight']);
+    assert.deepEqual(modifiersOf(atKey, ctrlAndAltGr), written(true, false, true));
+    assert.deepEqual(modifiersOf(atClick, ctrlAndAltGr), written(true, false, true));
+  });
+
+  it('regression_862_a_left_ctrl_with_altgr_is_not_known_and_not_written', () => {
+    // A left Ctrl held before AltGr gives the page the same key-down as the
+    // one Windows sends in front of AltGr: nothing tells them apart, and
+    // nothing unknown is added (ECP-12 states it as a departure).
+    const either = keys(['ControlLeft', 'AltRight']);
+    assert.deepEqual(modifiersOf(atClick, either), written(false, false, true));
+  });
+
+  it('regression_862_a_left_ctrl_let_go_within_altgr_leaves_the_right_alt_as_alt', () => {
+    // Windows lets go of its own left Ctrl with the person's, and gives the
+    // program the right Alt as an Alt, as the desktop writes it.
+    const letGo = keys(['AltRight'], true);
+    assert.deepEqual(modifiersOf(atKey, letGo), written(false, true, false));
+    assert.deepEqual(modifiersOf(event({}), letGo), written(false, true, false));
+    // A right Ctrl held with it stays Ctrl.
+    assert.deepEqual(
+      modifiersOf(atKey, keys(['ControlRight', 'AltRight'], true)),
+      written(true, true, false),
+    );
+  });
+
+  it('regression_862_without_altgr_or_off_windows_the_event_s_report_is_written', () => {
+    const ctrlAndAlt = event({ ctrl: true, alt: true, altGraph: false });
+    assert.deepEqual(
+      modifiersOf(ctrlAndAlt, keys(['ControlLeft', 'AltLeft'])),
+      written(true, true, false),
+    );
+    const elsewhere = { ...keys(['AltLeft', 'AltRight'], true), windows: false };
+    assert.deepEqual(modifiersOf(atClick, elsewhere), written(true, false, true));
+  });
+
+  describe('leftCtrlLetGoWithinAltGr', () => {
+    const key = (type, code, repeat = false) => ({ type, code, repeat });
+
+    it('regression_862_a_left_ctrl_up_with_altgr_held_is_noted_until_the_right_alt_is_let_go', () => {
+      const none = new Set();
+      const held = new Set(['AltRight']);
+      // Up with the right Alt seen down and not up.
+      assert.equal(leftCtrlLetGoWithinAltGr(false, key('keyup', 'ControlLeft'), held), true);
+      // Without it, and for a right Ctrl, nothing is noted: a right Alt this
+      // document did not see go down says nothing of what Windows holds.
+      assert.equal(leftCtrlLetGoWithinAltGr(false, key('keyup', 'ControlLeft'), none), false);
+      assert.equal(leftCtrlLetGoWithinAltGr(false, key('keyup', 'ControlRight'), held), false);
+      // Other keys and a held right Alt's repeat leave it as it was.
+      assert.equal(leftCtrlLetGoWithinAltGr(true, key('keydown', 'KeyE'), held), true);
+      assert.equal(leftCtrlLetGoWithinAltGr(true, key('keydown', 'AltRight', true), held), true);
+      // The right Alt let go, or pressed anew, ends it.
+      assert.equal(leftCtrlLetGoWithinAltGr(true, key('keyup', 'AltRight'), held), false);
+      assert.equal(leftCtrlLetGoWithinAltGr(true, key('keydown', 'AltRight'), held), false);
+    });
   });
 });
 

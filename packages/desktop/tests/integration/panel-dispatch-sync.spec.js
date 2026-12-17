@@ -228,12 +228,86 @@ test.describe('Desktop Panel — Sync Settings', () => {
     await expect(page.locator('#settings-sync-api-key')).toHaveValue('');
   });
 
+  // An empty sync server URL clears both settings (the seam's member contract,
+  // shared/views/adapter.js), whatever the key field still holds.
+  test('regression_noissue_clearing_the_sync_server_clears_the_key_left_in_its_field', async ({
+    page,
+  }) => {
+    await openPanel(page, server);
+
+    await page.click('#btn-settings');
+    await page.waitForSelector('#view-settings:not(.hidden)', { timeout: 5000 });
+    await page.fill('#settings-sync-url', HTTPS_SYNC_URL);
+    await page.fill('#settings-sync-api-key', 'still-set');
+    await page.click('#btn-settings-sync-save');
+    await waitForSavedSettings(page, { syncUrl: HTTPS_SYNC_URL, syncApiKey: 'still-set' });
+
+    await page.fill('#settings-sync-url', '');
+    await page.click('#btn-settings-sync-save');
+    await waitForSavedSettings(page, { syncUrl: null, syncApiKey: null });
+  });
+
+  // A file that already holds a key beside no server, as the defect above left
+  // it, loses the key at the next Save, though the fields are unchanged.
+  test('regression_noissue_an_unchanged_save_clears_a_key_stored_beside_no_server', async ({
+    page,
+  }) => {
+    await openPanel(page, server);
+    await page.evaluate(() =>
+      window.sessionStorage.setItem(
+        '__docent_mock_saved_state',
+        JSON.stringify({ projects: [], settings: { syncUrl: null, syncApiKey: 'left-over' } }),
+      ),
+    );
+    await openPanel(page, server);
+
+    await page.click('#btn-settings');
+    await page.waitForSelector('#view-settings:not(.hidden)', { timeout: 5000 });
+    await page.click('#btn-settings-sync-save');
+    await waitForSavedSettings(page, { syncUrl: null, syncApiKey: null });
+  });
+
+  // Saving settings the user did not change leaves the passing test valid and
+  // Auto-sync on (SP-23: changing the server settings is what invalidates; the
+  // extension guide's Configure the sync server, which the desktop guide adopts).
+  test('regression_noissue_saving_unchanged_sync_settings_keeps_the_test_and_auto_sync', async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      const realFetch = window.fetch.bind(window);
+      window.fetch = (url, opts) =>
+        String(url).includes('/projects')
+          ? Promise.resolve(new Response('[]', { status: 200 }))
+          : realFetch(url, opts);
+    });
+    await openPanel(page, server);
+
+    await page.click('#btn-settings');
+    await page.waitForSelector('#view-settings:not(.hidden)', { timeout: 5000 });
+    await page.fill('#settings-sync-url', 'https://sync.example.com');
+    await page.fill('#settings-sync-api-key', 'sync-key');
+    await page.click('#btn-settings-sync-save');
+    await page.click('#btn-test-connection');
+    await expect(page.locator('#settings-connection-status')).toContainText('Connection OK');
+    const toggle = page.locator('#toggle-auto-sync');
+    await toggle.check();
+    await expect(page.locator('#settings-auto-sync-status')).toBeVisible();
+
+    await page.click('#btn-settings-sync-save');
+
+    await expect(toggle).toBeChecked();
+    await expect(page.locator('#settings-auto-sync-status')).toBeVisible();
+    const syncState = await page.evaluate(
+      () => JSON.parse(window.__TAURI__._getSavedState()).syncState?.settings ?? null,
+    );
+    expect(syncState).toMatchObject({ autoSync: true, connectionTest: 'pass' });
+  });
+
   test('saving a valid sync URL does not report an authentication failure', async ({ page }) => {
     // Regression: saving a new endpoint is a settings change, NOT an auth failure.
     // It must invalidate the Connection_Test to the untested state and prompt a
-    // re-test — never set connectionTest='auth', which wrongly surfaced
-    // "Authentication failed — re-test your connection." after a plain Save while
-    // an explicit Test connection against the same server passed.
+    // re-test — never set connectionTest='auth', which would show the
+    // authentication failure after a plain Save.
     await openPanel(page, server);
 
     await page.click('#btn-settings');
@@ -297,6 +371,152 @@ test.describe('Desktop Panel — Sync Settings', () => {
     const keepAliveCalls = await invokesOf(page, 'set_auto_sync_keepalive');
     expect(keepAliveCalls.length).toBeGreaterThan(0);
     expect(keepAliveCalls.at(-1).args.enabled).toBe(true);
+  });
+});
+
+// The connection-test status line and the Auto-sync hint read as the extension
+// guide states them (Test the connection; Auto-sync), which the desktop guide
+// adopts: the line belongs to the stored result for the current settings, so it
+// stays across a re-open, and the button needs a sync server.
+test.describe('Desktop Panel — Connection test texts', () => {
+  /** Answer the connection test's `GET /projects` with `status`. */
+  const answerProjects = (page, status) =>
+    page.addInitScript((code) => {
+      const realFetch = window.fetch.bind(window);
+      window.fetch = (url, opts) =>
+        String(url).includes('/projects')
+          ? Promise.resolve(new Response('[]', { status: code }))
+          : realFetch(url, opts);
+    }, status);
+
+  const configure = async (page) => {
+    await page.click('#btn-settings');
+    await page.waitForSelector('#view-settings:not(.hidden)', { timeout: 5000 });
+    await page.fill('#settings-sync-url', 'https://sync.example.com');
+    await page.fill('#settings-sync-api-key', 'sync-key');
+    await page.click('#btn-settings-sync-save');
+  };
+
+  const reopenSettings = async (page) => {
+    await openPanel(page, server);
+    await page.click('#btn-settings');
+    await page.waitForSelector('#view-settings:not(.hidden)', { timeout: 5000 });
+  };
+
+  test('regression_noissue_the_test_button_needs_a_sync_server', async ({ page }) => {
+    await openPanel(page, server);
+    await page.click('#btn-settings');
+    await page.waitForSelector('#view-settings:not(.hidden)', { timeout: 5000 });
+    await expect(page.locator('#btn-test-connection')).toBeDisabled();
+  });
+
+  test('regression_noissue_a_passing_test_reads_connection_ok_and_stays_after_a_reopen', async ({
+    page,
+  }) => {
+    await answerProjects(page, 200);
+    await openPanel(page, server);
+    await configure(page);
+    await page.click('#btn-test-connection');
+    await expect(page.locator('#settings-connection-status')).toHaveText('Connection OK.');
+
+    await reopenSettings(page);
+    await expect(page.locator('#settings-connection-status')).toHaveText('Connection OK.');
+  });
+
+  test('regression_noissue_a_rejected_key_reads_as_the_guide_states_and_stays_after_a_reopen', async ({
+    page,
+  }) => {
+    await answerProjects(page, 401);
+    await openPanel(page, server);
+    await configure(page);
+    await page.click('#btn-test-connection');
+    const line = 'Authentication failed — check your API key, then test again.';
+    await expect(page.locator('#settings-connection-status')).toHaveText(line);
+
+    await reopenSettings(page);
+    await expect(page.locator('#settings-connection-status')).toHaveText(line);
+  });
+
+  test('regression_noissue_an_automatic_cycle_rejected_for_its_key_turns_auto_sync_off_and_says_why', async ({
+    page,
+  }) => {
+    // The test passes; every later request is rejected for its key.
+    await page.addInitScript(() => {
+      window.__projectsStatus = 200;
+      const realFetch = window.fetch.bind(window);
+      window.fetch = (url, opts) =>
+        String(url).includes('/projects')
+          ? Promise.resolve(new Response('[]', { status: window.__projectsStatus }))
+          : realFetch(url, opts);
+    });
+    await openPanel(page, server);
+    await page.clock.install();
+    await page.clock.resume();
+    await configure(page);
+    await page.click('#btn-test-connection');
+    await expect(page.locator('#settings-connection-status')).toHaveText('Connection OK.');
+    await page.evaluate(() => {
+      window.__projectsStatus = 401;
+    });
+    await page.locator('#toggle-auto-sync').check();
+    await page.clock.fastForward(61_000);
+
+    await expect(page.locator('#toggle-auto-sync')).not.toBeChecked({ timeout: 15000 });
+    await expect(page.locator('#settings-connection-status')).toHaveText(
+      'Authentication failed — check your API key, then test again.',
+    );
+    await expect(page.locator('#settings-auto-sync-hint')).toHaveText(
+      'Test the connection again to enable Auto-sync.',
+    );
+  });
+
+  test('regression_noissue_a_test_in_flight_reads_testing_and_holds_its_button_across_a_reopen', async ({
+    page,
+  }) => {
+    // The connection test's request is never answered.
+    await page.addInitScript(() => {
+      const realFetch = window.fetch.bind(window);
+      window.fetch = (url, opts) =>
+        String(url).includes('/projects') ? new Promise(() => {}) : realFetch(url, opts);
+    });
+    await openPanel(page, server);
+    await configure(page);
+    await page.click('#btn-test-connection');
+    await expect(page.locator('#settings-connection-status')).toHaveText('Testing…');
+    await expect(page.locator('#btn-test-connection')).toBeDisabled();
+
+    await page.click('#btn-settings-back');
+    await page.click('#btn-settings');
+    await page.waitForSelector('#view-settings:not(.hidden)', { timeout: 5000 });
+    await expect(page.locator('#settings-connection-status')).toHaveText('Testing…');
+    await expect(page.locator('#btn-test-connection')).toBeDisabled();
+  });
+
+  test('regression_noissue_a_rejected_key_in_a_manual_test_does_not_say_auto_sync_was_turned_off', async ({
+    page,
+  }) => {
+    // Auto-sync was never on: the hint says what to do, not that it was turned off.
+    await answerProjects(page, 401);
+    await openPanel(page, server);
+    await configure(page);
+    await page.click('#btn-test-connection');
+    await expect(page.locator('#settings-connection-status')).toHaveText(
+      'Authentication failed — check your API key, then test again.',
+    );
+    const hint = page.locator('#settings-auto-sync-hint');
+    await expect(hint).toBeVisible();
+    await expect(hint).toHaveText('Test the connection again to enable Auto-sync.');
+    await expect(hint).toHaveClass(/is-error/);
+  });
+
+  test('regression_noissue_an_unreachable_server_reads_as_the_guide_states', async ({ page }) => {
+    await answerProjects(page, 500);
+    await openPanel(page, server);
+    await configure(page);
+    await page.click('#btn-test-connection');
+    await expect(page.locator('#settings-connection-status')).toHaveText(
+      'Server unreachable — check the address, then test again.',
+    );
   });
 });
 

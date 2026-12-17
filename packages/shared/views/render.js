@@ -140,7 +140,7 @@ export function renderProjectList(projects) {
       </div>
       <div class="card-item-actions">
         <button class="btn btn--ghost btn--sm" data-action="open">Open</button>
-        <button class="btn btn--ghost btn--sm btn--danger" data-action="delete" title="Delete">
+        <button class="btn btn--ghost btn--sm btn--danger" data-action="delete" title="Delete" aria-label="Delete">
           ${SVG_DELETE}
         </button>
       </div>
@@ -177,7 +177,7 @@ export function renderRecordingList(recordings) {
         </div>
         <div class="card-item-actions">
           <button class="btn btn--ghost btn--sm" data-action="open">Open</button>
-          <button class="btn btn--ghost btn--sm btn--danger" data-action="delete" title="Delete">
+          <button class="btn btn--ghost btn--sm btn--danger" data-action="delete" title="Delete" aria-label="Delete">
             ${SVG_DELETE}
           </button>
         </div>
@@ -215,13 +215,13 @@ export function renderStepList(steps) {
       <span class="step-number">${index + 1}</span>
       <span class="step-narration step-narration--link" role="button" tabindex="0" title="View actions. Alt+Up or Alt+Down moves the step.">${label}</span>
       <div class="step-actions">
-        <button class="btn btn--ghost btn--sm" data-action="edit" title="Re-record">
+        <button class="btn btn--ghost btn--sm" data-action="edit" title="Re-record" aria-label="Re-record">
           ${SVG_EDIT}
         </button>
-        <button class="btn btn--ghost btn--sm" data-action="history" title="History">
+        <button class="btn btn--ghost btn--sm" data-action="history" title="History" aria-label="History">
           ${SVG_HISTORY}
         </button>
-        <button class="btn btn--ghost btn--sm btn--danger" data-action="delete" title="Delete">
+        <button class="btn btn--ghost btn--sm btn--danger" data-action="delete" title="Delete" aria-label="Delete">
           ${SVG_DELETE}
         </button>
       </div>

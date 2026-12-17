@@ -15,7 +15,7 @@ How to record and send workflows with the Docent Chrome extension. It needs Chro
 3. Click **Done this step** (labeled **Commit** in simple mode).
 4. Repeat for each step.
 
-Captured actions collect in the **Captured actions** list until you commit the step ([Pending actions](#pending-actions) gives the rules). For the full capture rules (what is recorded, and the actions the extension leaves out), see [Extension capture](../architecture/application/extension/capture-principles.md).
+Captured actions collect in the **Captured actions** list until you commit the step ([Pending actions](#pending-actions) gives the rules). For the full capture rules (what is recorded, and the actions the extension leaves out), see [Extension capture](../architecture/application/extension/capture-principles.md). If an action you took is missing from the recording, the [troubleshooting index](troubleshooting.md#capture) lists the usual causes.
 
 A paste is recorded as the key you pasted with (Ctrl+V, for example), or as a **paste into** line naming the field when you choose Paste in the browser's own menu; a drop is recorded as the drag. The text they put in the field is not recorded. Typing in a field that took a paste or a drop is then recorded key by key, one line per key, while the page stays open, and not as the field's text; in a password field it is still one masked entry. That holds also for a paste or a drop made while the recording is paused, which is itself not recorded. A paste made before the extension started recording in that page, or in a page you have since reloaded, is not seen, and typing in that field is recorded as its text, pasted part included. [Capture Principles CP-21](../architecture/system/capture-principles.md#distinguishing-action-from-effect) says why.
 
@@ -49,6 +49,18 @@ Each browser window has its own side panel. Each panel works on the project and 
 
 To record into this panel's recording again, open it again from its project.
 
+## Storage warning
+
+The extension keeps projects and captured actions in the browser's storage, which has a quota of 10 MiB. A banner on every view warns before it runs out:
+
+| Banner                                                                                | Appears                                                  | Capture                                                                                 |
+| ------------------------------------------------------------------------------------- | -------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| "Storage is almost full — capture paused. Export or delete a project to free space."  | At 8 MiB in use                                          | Paused: an action you perform meanwhile is not captured. **Keep recording** resumes it. |
+| "Storage is almost full — still recording. Export or delete a project to free space." | After you choose **Keep recording**                      | Running.                                                                                |
+| "Storage is full — capture stopped. Export or delete a project to free space."        | When the browser refuses a write because storage is full | Stopped. **Keep recording** is not offered.                                             |
+
+Docent never deletes anything to make room, so only your own actions free space: export the projects you want to keep, then delete projects or recordings you no longer need, or clear pending actions. The banners clear, and capture resumes, once usage is below 7.5 MiB. The [persistence document](../architecture/system/persistence.md#storage-pressure) has the bands.
+
 ## Edit steps
 
 | Control         | Action                                              |
@@ -60,6 +72,8 @@ To record into this panel's recording again, open it again from its project.
 | Drag            | Reorder steps                                       |
 
 With the keyboard: press Tab to a step's text and Enter to view its recorded actions, and Alt+Up or Alt+Down to move the step one place up or down. To rename a project or a recording, click its title, or press Tab to it and Enter; a box asks for the new name.
+
+A project and a recording each have a **Metadata** list of key and value rows. A value with a comma is saved as a list of its parts, and rows that share a key are saved as one list of all their values. A row you have not edited keeps the value it was saved with.
 
 ## Export
 
@@ -110,7 +124,7 @@ Sync keeps projects in step with a sync server, so recordings made on one machin
 3. Optionally enter an **API key**, sent as `Authorization: Bearer <key>`.
 4. Click **Save**.
 
-Saving a changed URL or API key invalidates the previous connection test and turns Auto-sync off until a fresh test passes. Saving unchanged settings leaves the previous test valid.
+Saving a changed URL or API key invalidates the previous connection test and turns Auto-sync off until a fresh test passes. Saving unchanged settings leaves the previous test valid. Saving with an empty URL removes the sync server and its API key.
 
 ### Test the connection
 
@@ -133,7 +147,7 @@ Auto-sync runs in the background, with the side panel closed and across browser 
 A sync follows the main recording events, with bursts of events folded together:
 
 - committing a step;
-- closing a recording (leaving its view; in the extension, pausing capture also requests one);
+- closing a recording (leaving its view; closing the side panel is not leaving it, and the backstop sync below carries what follows);
 - creating or deleting a project or recording.
 
 A backstop sync runs about once a minute. It also carries every other kind of edit and brings in other machines' changes. While you are recording, automatic syncs stay quiet. An authentication failure during any sync turns Auto-sync off. Test the connection again to re-enable it.
@@ -192,6 +206,7 @@ The review view shows the incoming version. **Accept** applies it to your data a
 The conflict view shows **Your version** and **Incoming version** side by side. In a delete-vs-change conflict, the absent side reads "Deleted (no version on this side)". Choose **Keep your version** or **Keep incoming version**. The kept version becomes the active one:
 
 - When both sides carry a version, the recording's step history keeps the committed steps of both. A replaced step's earlier versions stay reachable through its History view.
+- When both sides carry a version of a project, keeping one changes only the project's name and metadata. Each recording stays as it is on this device and keeps its own badge.
 - Keeping a deleted side removes the recording or project. A project you deleted on this device then comes back on a later sync, as [What a sync does](#what-a-sync-does) says; a project deleted on the server stays removed.
 
 Accepting a deletion is always an explicit choice: a conflict never resolves to one on its own.

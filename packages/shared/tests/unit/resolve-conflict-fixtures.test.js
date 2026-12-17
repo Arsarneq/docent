@@ -44,6 +44,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { resolveConflict, DELETE_RESOLUTION } from '../../conflict-resolution.js';
+import { buildResolvedState } from '../../sync-conflict-ui.js';
 import { createEmptySyncState, upsertConflict, getItem } from '../../sync-store.js';
 import { getBaseline, advanceBaseline } from '../../sync-baseline.js';
 import { digestProject } from '../../sync-digest.js';
@@ -516,5 +517,134 @@ describe('resolveConflict — project-level delete-vs-change', () => {
       null,
       'an accepted project deletion clears its baseline',
     );
+  });
+});
+
+// SP-16: keeping a version of a recording keeps both sides' step records and
+// makes the kept side's active steps the active ones step by step; keeping a
+// version of a project leaves every recording as this device holds it; either
+// way the kept side's name and metadata become the active ones; the other side's are not kept in the
+// adopted state. Both platforms' sync hosts translate a keep choice through buildResolvedState.
+describe('buildResolvedState — what a kept version keeps', () => {
+  const ids = () => {
+    let n = 100;
+    return () => String(n++).padStart(4, '0');
+  };
+
+  it('regression_noissue_keeps_both_sides_steps_and_only_the_kept_sides_name_and_metadata', () => {
+    const mine = {
+      ...buildRecording('r1', [step('0001', 'L1', 1)]),
+      name: 'Mine',
+      metadata: { owner: 'me' },
+    };
+    const theirs = {
+      ...buildRecording('r1', [step('0002', 'L1', 1)]),
+      name: 'Theirs',
+      metadata: { owner: 'them', team: 'x' },
+    };
+    const item = { project_id: 'p1', recording_id: 'r1', local: mine, incoming: theirs };
+    const kept = buildResolvedState(item, 'local', { newUuid: () => '0003' });
+
+    assert.equal(kept.name, 'Mine');
+    assert.deepStrictEqual(kept.metadata, { owner: 'me' });
+    assertAppendOnly(kept.steps, mine.steps, theirs.steps);
+    assert.ok(!JSON.stringify(kept).includes('Theirs'), "the other side's name is not kept");
+  });
+
+  it('regression_343_a_step_only_the_other_side_has_is_left_deleted', () => {
+    const mine = buildRecording('r1', [step('0001', 'L1', 1)]);
+    const theirs = buildRecording('r1', [step('0001', 'L1', 1), step('0002', 'L2', 2)]);
+    const item = { project_id: 'p1', recording_id: 'r1', local: mine, incoming: theirs };
+    const kept = buildResolvedState(item, 'local', { newUuid: ids() });
+
+    assertActiveView(kept, [['L1', '0001']]);
+    assertAppendOnly(kept.steps, mine.steps, theirs.steps);
+  });
+
+  it('regression_343_a_step_the_kept_side_deleted_stays_deleted_after_a_newer_edit_on_the_other_side', () => {
+    const mine = buildRecording('r1', [step('0001', 'L1', 1), step('0002', 'L1', 1, true)]);
+    const theirs = buildRecording('r1', [step('0001', 'L1', 1), step('0003', 'L1', 1)]);
+    const item = { project_id: 'p1', recording_id: 'r1', local: mine, incoming: theirs };
+    const kept = buildResolvedState(item, 'local', { newUuid: ids() });
+
+    assertActiveView(kept, []);
+    assertAppendOnly(kept.steps, mine.steps, theirs.steps);
+  });
+
+  it('regression_343_a_kept_project_takes_the_kept_sides_own_name_and_metadata', () => {
+    const mine = { ...buildProject('p1', []), name: 'Mine', metadata: { owner: 'me' } };
+    const theirs = { ...buildProject('p1', []), name: 'Theirs', metadata: { owner: 'them' } };
+    const item = { project_id: 'p1', recording_id: null, local: mine, incoming: theirs };
+
+    const kept = buildResolvedState(item, 'incoming', { newUuid: ids() });
+
+    assert.equal(kept.name, 'Theirs');
+    assert.deepStrictEqual(kept.metadata, { owner: 'them' });
+  });
+
+  // A project-level Conflict is on the project's own name and metadata; each
+  // recording is a unit of its own, settled by its own classification.
+  const keepProject = (side) => {
+    const shared = buildRecording('r1', [step('0001', 'L1', 1)]);
+    const deletedHere = buildRecording('r2', [step('0002', 'M1', 1)]);
+    const addedThere = buildRecording('r3', [step('0003', 'N1', 1)]);
+    const mine = { ...buildProject('p1', [shared]), name: 'Mine', metadata: { owner: 'me' } };
+    const theirs = {
+      ...buildProject('p1', [shared, deletedHere, addedThere]),
+      name: 'Theirs',
+      metadata: { owner: 'them' },
+    };
+    // The live project: r2 deleted here, r3 added by the cycle that found the Conflict.
+    const live = { ...mine, recordings: [shared, addedThere] };
+    const m = jsonNormalize({ mine, theirs, live });
+    const state = createEmptySyncState();
+    upsertConflict(state, 'p1', m.mine, m.theirs, FIXED_NOW);
+    const item = state.conflicts.p1;
+    const result = resolveConflict(
+      state,
+      [m.live],
+      'p1',
+      buildResolvedState(item, side, { newUuid: ids() }),
+      { now: FIXED_NOW },
+    );
+    return { result, live: m.live };
+  };
+
+  it('keeping a version of a project that is no longer here, or with no name, applies nothing', () => {
+    const mine = { ...buildProject('p1', []), name: 'Mine' };
+    const theirs = { ...buildProject('p1', []), name: 'Theirs' };
+    for (const [projects, resolved] of [
+      [[], mine],
+      [[mine], { ...mine, name: undefined }],
+    ]) {
+      const m = jsonNormalize({ mine, theirs, projects, resolved });
+      const state = createEmptySyncState();
+      upsertConflict(state, 'p1', m.mine, m.theirs, FIXED_NOW);
+      const result = resolveConflict(state, m.projects, 'p1', m.resolved, { now: FIXED_NOW });
+      assert.equal(result.ok, false);
+      assert.equal(result.reason, 'apply-failed');
+      assert.equal(result.projects, m.projects, 'projects are returned unchanged');
+      assert.ok(getItem(state, 'p1'), 'the Conflict stays');
+    }
+  });
+
+  it('regression_343_keeping_your_version_of_a_project_leaves_every_recording_as_this_device_holds_it', () => {
+    const { result, live } = keepProject('local');
+
+    assert.equal(result.ok, true);
+    const project = findProject(result.projects, 'p1');
+    assert.equal(project.name, 'Mine');
+    assert.deepStrictEqual(project.metadata, { owner: 'me' });
+    assert.deepStrictEqual(project.recordings, live.recordings);
+  });
+
+  it('regression_343_keeping_the_incoming_version_of_a_project_takes_its_name_and_metadata_and_no_recording', () => {
+    const { result, live } = keepProject('incoming');
+
+    assert.equal(result.ok, true);
+    const project = findProject(result.projects, 'p1');
+    assert.equal(project.name, 'Theirs');
+    assert.deepStrictEqual(project.metadata, { owner: 'them' });
+    assert.deepStrictEqual(project.recordings, live.recordings);
   });
 });

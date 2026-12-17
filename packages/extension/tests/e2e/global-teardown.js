@@ -43,6 +43,7 @@ const TRACKED_FILES = [
   { match: 'lib/frame-trust.js', src: 'lib/frame-trust.js' },
   { match: 'lib/held-keys-relay.js', src: 'lib/held-keys-relay.js' },
   { match: 'lib/navigation-logic.js', src: 'lib/navigation-logic.js' },
+  { match: 'lib/page-opened-tabs.js', src: 'lib/page-opened-tabs.js' },
   { match: 'lib/redaction-logic.js', src: 'lib/redaction-logic.js' },
   { match: 'lib/storage-quota.js', src: 'lib/storage-quota.js' },
   { match: 'sidepanel/control-channel-host.js', src: 'sidepanel/control-channel-host.js' },

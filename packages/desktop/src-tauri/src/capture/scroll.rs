@@ -176,24 +176,32 @@ impl ScrollAccumulator {
     /// Returns `Some(ScrollResult)` if a scroll action should be emitted
     /// (debounce elapsed AND threshold exceeded), or `None` if not.
     pub fn try_flush(&mut self, now: u64) -> Option<ScrollResult> {
-        if self.buffer.is_empty() {
-            return None;
-        }
-
-        let last_ts = self.buffer.last().unwrap().timestamp;
+        let last_ts = self.buffer.last()?.timestamp;
         if !debounce_elapsed(now, last_ts, DEBOUNCE_MS) {
             return None; // Still within debounce window.
         }
+        let result = self.result();
+        // Clear the buffer regardless of threshold.
+        self.buffer.clear();
+        result
+    }
 
-        // Debounce elapsed — sum deltas and check threshold.
+    /// The scroll `try_flush(now)` would emit, without taking it: `Some`
+    /// where the debounce has elapsed by `now` and the threshold is exceeded.
+    pub fn settled(&self, now: u64) -> Option<ScrollResult> {
+        let last_ts = self.buffer.last()?.timestamp;
+        if !debounce_elapsed(now, last_ts, DEBOUNCE_MS) {
+            return None;
+        }
+        self.result()
+    }
+
+    /// The summed deltas of the buffered events where they exceed the
+    /// threshold on either axis.
+    fn result(&self) -> Option<ScrollResult> {
         let (total_dx, total_dy) = self.buffer.iter().fold((0.0_f64, 0.0_f64), |(dx, dy), e| {
             (dx + e.delta_x, dy + e.delta_y)
         });
-
-        // Clear the buffer regardless of threshold.
-        self.buffer.clear();
-
-        // Apply threshold filter.
         if total_dx.abs() > MIN_SCROLL_DISTANCE_PX || total_dy.abs() > MIN_SCROLL_DISTANCE_PX {
             Some(ScrollResult {
                 total_delta_x: total_dx,
@@ -501,12 +509,25 @@ mod tests {
         let events = vec![RawScrollEvent {
             timestamp: 1000,
             delta_x: 0.0,
-            delta_y: 200.0,
+            delta_y: MIN_SCROLL_DISTANCE_PX,
         }];
         let results = process_scroll_events(&events);
         assert!(
             results.is_empty(),
-            "exactly 200 wheel-delta units should be discarded (≤ 200)"
+            "a displacement exactly at the floor should be discarded"
+        );
+    }
+
+    #[test]
+    fn horizontal_displacement_at_floor_is_discarded() {
+        let events = vec![RawScrollEvent {
+            timestamp: 1000,
+            delta_x: MIN_SCROLL_DISTANCE_PX,
+            delta_y: 0.0,
+        }];
+        assert!(
+            process_scroll_events(&events).is_empty(),
+            "a horizontal displacement exactly at the floor should be discarded"
         );
     }
 
@@ -515,7 +536,7 @@ mod tests {
         let events = vec![RawScrollEvent {
             timestamp: 1000,
             delta_x: 0.0,
-            delta_y: 200.1,
+            delta_y: MIN_SCROLL_DISTANCE_PX + 0.1,
         }];
         let results = process_scroll_events(&events);
         assert_eq!(results.len(), 1);
@@ -650,6 +671,35 @@ mod tests {
         let result = acc.try_flush(1300);
         assert!(result.is_none());
         assert!(!acc.has_pending());
+    }
+
+    #[test]
+    fn accumulator_discards_a_horizontal_displacement_at_floor() {
+        let mut acc = ScrollAccumulator::new();
+        acc.push(RawScrollEvent {
+            timestamp: 1000,
+            delta_x: MIN_SCROLL_DISTANCE_PX,
+            delta_y: 0.0,
+        });
+        assert!(acc.settled(1300).is_none());
+        assert!(acc.try_flush(1300).is_none());
+        assert!(!acc.has_pending());
+    }
+
+    #[test]
+    fn accumulator_last_timestamp_is_the_newest_waiting_event() {
+        let mut acc = ScrollAccumulator::new();
+        assert_eq!(acc.last_timestamp(), None);
+        for timestamp in [1000, 1100] {
+            acc.push(RawScrollEvent {
+                timestamp,
+                delta_x: 0.0,
+                delta_y: 120.0,
+            });
+        }
+        assert_eq!(acc.last_timestamp(), Some(1100));
+        acc.clear();
+        assert_eq!(acc.last_timestamp(), None);
     }
 
     #[test]
