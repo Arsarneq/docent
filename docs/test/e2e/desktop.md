@@ -59,8 +59,26 @@ npm run test:e2e:desktop
 
 - Each time a capture stops, the app writes one block to stderr, except for a capture held from its start to its stop, as a re-record's capture is where it stops with the re-record: it writes none. A capture that measures at any time while it runs writes its block even where no event came, every step then `-`. The capture that records before a re-record opens stops as it opens, and its block holds what it measured. An app ended while it records writes none, and an event a worker is still handling when the stop's wait for the workers runs out is not in the block.
 - Each line is a step and its largest duration in ms, or `-` where none was measured, and the counts of the looks at the focused control ahead of any key, by how they ended. The words are those of [`timing_lines.rs`](../../../packages/desktop/src-tauri/src/capture/timing_lines.rs).
-- A key's `settle` line is the whole of settling the key on the control it was pressed in. The `settle-` lines after it are the calls inside it that can wait on the system or on a program, one line a call: the focus count read (`settle-focus-count`), the check that the key's window is in front (`settle-foreground`), the focused control asked for (`settle-focused-control`), the title of the key's window (`settle-title`), the look at what the control is (`settle-nature`) and the control's description (`settle-describe`). Each line holds its own largest duration, which need not be of the same key, so the `settle-` lines do not add up to `settle`, as the steps of a subject do not add up to its `total`.
-- The `key-hook` lines are the keyboard hook's read of the input method at a key press, which runs on the hook before the key reaches the typing worker and is in no `key` line: finding the control's input-method window (`input-method-window`), the question whether the input method is on (`open-status`), the question for its conversion mode (`conversion-mode`), and the whole read (`total`). A read is measured for each key press a `key` line can hold: none for a press of Shift, Ctrl or Alt alone, none for a key attributed to no window, where the hook reads nothing, and none while the timings are held.
+- A key's `settle` line is the whole of settling the key on the control it was pressed in. The `settle-` lines after it are the calls inside it that can wait on the system or on a program, one line a call. Each line holds its own largest duration, which need not be of the same key, so the `settle-` lines do not add up to `settle`, as the steps of a subject do not add up to its `total`.
+
+  | Line                     | The call it times                           |
+  | ------------------------ | ------------------------------------------- |
+  | `settle-focus-count`     | The focus count read                        |
+  | `settle-foreground`      | The check that the key's window is in front |
+  | `settle-focused-control` | The focused control asked for               |
+  | `settle-title`           | The title of the key's window               |
+  | `settle-nature`          | The look at what the control is             |
+  | `settle-describe`        | The control's description                   |
+
+- The `key-hook` lines are the keyboard hook's read of the input method at a key press, which runs on the hook before the key reaches the typing worker and is in no `key` line. A read is measured for each key press of a recorded window, except a press of Shift, Ctrl or Alt alone, and except while the timings are held. A key attributed to no window has a `key` line and no `key-hook` line: the hook reads nothing for it.
+
+  | Line                  | What it times                               |
+  | --------------------- | ------------------------------------------- |
+  | `input-method-window` | Finding the control's input-method window   |
+  | `open-status`         | The question whether the input method is on |
+  | `conversion-mode`     | The question for its conversion mode        |
+  | `total`               | The whole read                              |
+
 - Every key and value change of a recorded window is measured, in any field, and so is a key attributed to no window (a key the system takes while an excluded window is in front, DCP-14). Not measured: anything in a re-record's capture, which is held from the opening of the re-record to the next start of a capture that is not a re-record's, a pause during the re-record included; a key or value change of a window that is not recorded (Docent's own when it is excluded among them); and a press of Shift, Ctrl or Alt alone. Where a re-record is cancelled while it records, its capture goes on as the recording's and measures again at once, so an event of the take a worker begins handling after the cancel is measured.
 - The block shows whether at least one key and at least one value change took each step, never how many, in what order or how far apart. A masked field shows as masked there, by which steps are filled, as it does in a recording.
 - A release build has no console, so the block is seen only where the app's stderr is redirected, as this suite's fixture does into `app.log`. The fixture sets the switch for every app it starts, and as a test ends it pauses a capture that still records, so a test that fails while it records keeps the block in its `app.log`, unless that capture writes none (above) or the block does not come within 5 s of the pause, which the job log then says. This pause at the end is checked by no test, since no test fails on purpose.

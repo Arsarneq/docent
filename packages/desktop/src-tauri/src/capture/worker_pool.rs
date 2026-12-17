@@ -3883,7 +3883,9 @@ fn settle_key_on_its_control<B: AccessibilityBackend>(
     let title = if same_person {
         None
     } else {
-        Some(timing.timed(Step::SettleTitle, || backend.window_title(raw.window_handle)))
+        Some(timing.timed(Step::SettleTitle, || {
+            backend.window_title(raw.window_handle)
+        }))
     };
     if let Some(known) = controls
         .get_mut(&control)
@@ -3919,7 +3921,9 @@ fn settle_key_on_its_control<B: AccessibilityBackend>(
         }
     }
     let title = title.unwrap_or_else(|| {
-        timing.timed(Step::SettleTitle, || backend.window_title(raw.window_handle))
+        timing.timed(Step::SettleTitle, || {
+            backend.window_title(raw.window_handle)
+        })
     });
     let known = KnownControl {
         element: None,

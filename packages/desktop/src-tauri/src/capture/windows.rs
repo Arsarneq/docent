@@ -1554,6 +1554,7 @@ impl CaptureLayer for WindowsCapture {
 /// # Requirements
 ///
 /// 1.1–1.5, 10.1–10.4
+#[allow(clippy::too_many_arguments)]
 fn input_thread_main(
     active: Arc<AtomicBool>,
     excluded_pid: Arc<AtomicU32>,
@@ -3865,7 +3866,12 @@ unsafe fn input_method_state_of(
         return None;
     }
     let mut timing = INPUT_TIMINGS
-        .with(|t| t.borrow().as_ref().filter(|_| timed).map(|on| on.start(Subject::KeyHook)))
+        .with(|t| {
+            t.borrow()
+                .as_ref()
+                .filter(|_| timed)
+                .map(|on| on.start(Subject::KeyHook))
+        })
         .unwrap_or_default();
     let started = Instant::now();
     let window = if control != 0 {
@@ -3888,7 +3894,9 @@ unsafe fn input_method_state_of(
             InputMethodQuestion::OpenStatus => (IMC_GETOPENSTATUS, Step::OpenStatus),
             InputMethodQuestion::ConversionMode => (IMC_GETCONVERSIONMODE, Step::ConversionMode),
         };
-        timing.timed(step, || ask_input_method(input_method_window, command, timeout_ms))
+        timing.timed(step, || {
+            ask_input_method(input_method_window, command, timeout_ms)
+        })
     });
     let outcome = match state {
         None => InputMethodReadOutcome::NoAnswer,
