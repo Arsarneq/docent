@@ -35,6 +35,7 @@ import {
   takesTextByParts,
   PART_ENTRY_INPUT_TYPES,
   keyPressKind,
+  isKeysOwnText,
   isShortcut,
   modifiersOf,
   leftCtrlLetGoWithinAltGr,
@@ -963,6 +964,29 @@ describe('mayTakeText', () => {
       assert.equal(mayTakeText({ tagName, isContentEditable: false }), false, tagName);
     }
     assert.equal(mayTakeText(null), false);
+  });
+});
+
+describe('isKeysOwnText', () => {
+  it('takes the tab character for the own text of Tab', () => {
+    assert.equal(isKeysOwnText('Tab', 'insertText', '\t'), true);
+  });
+
+  it('takes a paragraph and a line break for the own text of Enter', () => {
+    assert.equal(isKeysOwnText('Enter', 'insertParagraph', null), true);
+    assert.equal(isKeysOwnText('Enter', 'insertLineBreak', null), true);
+  });
+
+  it("takes no other text for a key's own", () => {
+    // An accent entered with the key is the dead key's text, not the key's.
+    assert.equal(isKeysOwnText('Tab', 'insertText', '´'), false);
+    assert.equal(isKeysOwnText('Enter', 'insertText', '´'), false);
+    assert.equal(isKeysOwnText('Tab', 'insertParagraph', null), false);
+    assert.equal(isKeysOwnText('Enter', 'insertText', '\t'), false);
+    assert.equal(isKeysOwnText('Tab', 'insertCompositionText', '\t'), false);
+    // A key that removes text enters none.
+    assert.equal(isKeysOwnText('Backspace', 'deleteContentBackward', null), false);
+    assert.equal(isKeysOwnText('Escape', 'insertText', '\t'), false);
   });
 });
 

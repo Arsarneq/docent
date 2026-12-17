@@ -1008,6 +1008,24 @@ export function keyPressKind(key, isComposing) {
 }
 
 /**
+ * Whether text the browser entered is what a key that is no character key
+ * enters by itself: Tab its tab character, Enter a paragraph or a line
+ * break. With a dead key waiting the browser enters it where it otherwise
+ * would not (in the field Tab moved the focus to; behind an Enter the page
+ * cancelled). It is the key's effect, and no text the person typed.
+ *
+ * @param {string} key — the key's name, as its `key` action carries it
+ * @param {string} inputType — the `input` event's type
+ * @param {string|null} data — the `input` event's data
+ * @returns {boolean}
+ */
+export function isKeysOwnText(key, inputType, data) {
+  if (key === 'Tab') return inputType === 'insertText' && data === '\t';
+  if (key === 'Enter') return inputType === 'insertParagraph' || inputType === 'insertLineBreak';
+  return false;
+}
+
+/**
  * Whether the modifiers held make a character key a shortcut that enters no
  * character: Meta, Ctrl without Alt, or Alt without Ctrl. Ctrl and Alt
  * together is AltGr, which enters characters of the layout. Alt alone reaches
