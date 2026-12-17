@@ -1348,6 +1348,9 @@
     fieldsEditedByKey.delete(el);
     entryLastWritten.set(el, value);
     entryMadeAgain.delete(el);
+    // An entry as it stood at an earlier key press says nothing of what the
+    // field holds now.
+    if (value === el.value) valueLeftByKeyBehind.delete(el);
     // The text being composed in the field is in the entry written: the
     // composition's end enters it again only if it is composed on from here.
     if (composition?.field === el) {
@@ -1725,7 +1728,9 @@
   }
 
   // What a field held once the browser had entered a waiting key's own text
-  // in it: no entry of the person's while the field still holds that.
+  // in it: no entry of the person's while the field still holds that, until
+  // text is entered in the field again, an entry of it is written, or it
+  // takes the focus anew.
   const valueLeftByKeyBehind = new WeakMap();
 
   /**
@@ -2771,6 +2776,7 @@
       fieldsChangedByInput.delete(e.target);
       entryLastWritten.delete(e.target);
       entryMadeAgain.delete(e.target);
+      valueLeftByKeyBehind.delete(e.target);
     },
     { capture: true, passive: true },
   );
@@ -3071,6 +3077,7 @@
       // The own text of a key that waits behind a dead key is that key's
       // effect: no typing in the field or the editable content it lands in.
       if (enteredByKeyBehind(e)) return;
+      valueLeftByKeyBehind.delete(e.target);
       pendingKeysBecameText(e);
       if (takesEntry(e.target)) fieldsChangedByInput.add(e.target);
       if (e.inputType === 'insertCompositionText') {

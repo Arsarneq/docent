@@ -2048,7 +2048,7 @@ test.describe('Every key press that is not text', () => {
     context,
   }) => {
     // The dead key and then Tab in an empty text field: the focus moves to
-    // the text area, and the browser enters Tab's character there.
+    // the next field, and the browser enters Tab's character there.
     const session = await context.newCDPSession(testPage);
     const dead = { key: 'Dead', code: 'Equal', windowsVirtualKeyCode: 221 };
     const tab = { key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 };
@@ -2056,6 +2056,8 @@ test.describe('Every key press that is not text', () => {
     await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...dead });
     await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...dead });
     await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...tab });
+    // On this page the field behind the text field is a read-only one, which
+    // takes no character: the text area stands in for the next field.
     await testPage.evaluate(() => document.querySelector('#area').focus());
     // The browser drops the first character behind a keydown it acted on,
     // the accent's; Tab's own follows and is sent.
@@ -2063,11 +2065,20 @@ test.describe('Every key press that is not text', () => {
     await session.send('Input.dispatchKeyEvent', { type: 'char', ...tab, text: '\t' });
     await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...tab });
     expect(await testPage.locator('#area').inputValue()).toBe('\t');
-    // The text area loses the focus: nothing was typed into it.
+    // The text area loses the focus: nothing was typed into it. Emptied with
+    // the keys afterwards, it holds an entry the person made.
+    await testPage.locator('#btn').click();
+    await testPage.focus('#area');
+    await testPage.keyboard.press('Control+a');
+    await testPage.keyboard.press('Delete');
     await testPage.locator('#btn').click();
     expect(await written(serviceWorker, testPage)).toEqual([
       ['key', 'Dead'],
       ['key', 'Tab'],
+      ['click', undefined],
+      ['key', 'a'],
+      ['key', 'Delete'],
+      ['type', ''],
       ['click', undefined],
     ]);
   });
