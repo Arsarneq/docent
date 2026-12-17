@@ -14,6 +14,7 @@
 import { test, expect } from './coverage-fixture.js';
 import {
   createProject,
+  fireCaptureActions,
   installTauriMockServer,
   openPanel,
   seedRecordedStep,
@@ -155,6 +156,49 @@ for (const theme of THEMES)
         actions: null,
         narration: null,
       });
+
+      const violations = await runAxe(page);
+      expect(violations, formatViolations(violations)).toHaveLength(0);
+    });
+
+    // Regression: #1080 — the warning's red text on the soft accent
+    // background was below 4.5 to 1 in the light theme, and no scan showed it.
+    // https://github.com/Arsarneq/docent/issues/1080
+    test('regression_1080_recording_view_with_the_silent_hooks_warning_has_no_violations', async ({
+      page,
+    }) => {
+      await openThemedPanel(page, theme);
+      await seedRecordedStep(page, {
+        project: 'Silent A11y',
+        recording: 'Flow',
+        actions: null,
+        narration: null,
+      });
+      await fireCaptureActions(page, [{ type: 'hook_silent', silent_ms: 3000, timestamp: 1 }]);
+      await expect(page.locator('#capture-warning')).toBeVisible();
+
+      const violations = await runAxe(page);
+      expect(violations, formatViolations(violations)).toHaveLength(0);
+    });
+
+    // The same red on the same soft background, in the other places the shared
+    // stylesheet uses the pair (#1080). The views that show them need a deleted
+    // step version, a sync conflict or the extension's full storage, so the
+    // elements are put into the open panel as the panel's own code writes them
+    // and judged with its stylesheet.
+    test('regression_1080_red_text_on_the_soft_accent_background_has_no_violations', async ({
+      page,
+    }) => {
+      await openThemedPanel(page, theme);
+      await page.evaluate(() => {
+        document.querySelector('#view-projects').insertAdjacentHTML(
+          'afterbegin',
+          `<p><span class="badge badge--deleted">deleted</span></p>
+           <p><button type="button" class="attention-badge attention-badge--conflict">Conflict</button></p>
+           <div class="storage-quota-banner exceeded">Storage is full.</div>`,
+        );
+      });
+      await expect(page.locator('.storage-quota-banner.exceeded')).toBeVisible();
 
       const violations = await runAxe(page);
       expect(violations, formatViolations(violations)).toHaveLength(0);
