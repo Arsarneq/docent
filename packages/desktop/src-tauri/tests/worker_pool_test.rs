@@ -12811,8 +12811,7 @@ fn a_capture_held_while_it_runs_keeps_what_came_before() {
     assert_eq!(measured_in(&blocks), Some((true, false)), "got {blocks:?}");
 }
 
-/// Measuring again while it runs, as a re-record cancelled while
-/// recording leaves its capture running, a capture measures what comes
+/// Told to measure again while it runs, a capture measures what comes
 /// after and nothing before.
 #[test]
 fn a_capture_measuring_again_while_it_runs_measures_what_comes_after() {

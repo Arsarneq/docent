@@ -1302,14 +1302,21 @@ async function discardRerecordActions() {
 }
 
 btnRerecordCancel.addEventListener('click', async () => {
-  // Restore recording state to what it was before entering re-record
-  const wasRecordingBefore = previousRecordingView;
-  if (!wasRecordingBefore) await stopCapture();
+  // Restore recording state to what it was before entering re-record. The
+  // capture is stopped first in every case: the stop ends typing still open in
+  // its field, so the discard below takes it with the re-record (#980). A
+  // capture that was running before the re-record then runs again, before the
+  // re-record ends: while it is open, a program driving the panel is refused,
+  // so none acts between the stop and the start.
+  const resume = previousRecordingView && isRecording;
+  const stopped = await stopCapture();
   await discardRerecordActions();
+  const resumed = resume && stopped?.ok ? await startCapture() : null;
   endRerecord();
   settleFocus('recording');
   updateRecordingUI();
   updateCommitButton();
+  if (resumed && !resumed.ok) alertFailed('Resume', resumed);
 });
 
 // The commit buttons (both narration and simple mode) already pass

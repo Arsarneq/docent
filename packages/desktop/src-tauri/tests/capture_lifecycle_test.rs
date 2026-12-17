@@ -372,8 +372,7 @@ fn a_capture_started_while_its_timings_are_held_writes_no_block() {
 }
 
 /// A capture started while its timings are held and told to measure again
-/// while it runs, as a re-record cancelled while it records leaves its
-/// capture running, writes its block at its stop.
+/// while it runs writes its block at its stop.
 #[test]
 #[serial]
 fn a_capture_told_to_measure_again_while_it_runs_writes_its_block() {

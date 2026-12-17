@@ -176,4 +176,47 @@ test.describe('Desktop Re-record — leaving drains before it discards', () => {
     await page.fill('#narration-input', 'a2');
     await expect(page.locator('#btn-commit-step')).toBeDisabled();
   });
+  // Regression: #980 — Cancel on a re-record opened while recording left the
+  // capture running and cleared at once, so what the capture still held (typing
+  // open in its field) arrived after the clear and became a pending action of
+  // the next step.
+  // https://github.com/Arsarneq/docent/issues/980
+  test('regression_980_what_the_capture_still_holds_at_cancel_does_not_land_in_the_next_step', async ({
+    page,
+  }) => {
+    await openPanel(page, server);
+    await seedRecordedStep(page, {
+      project: 'P',
+      recording: 'A',
+      actions: [click('a')],
+      narration: 'a1',
+    });
+    await expect(page.locator('#recording-badge')).toHaveText('Recording');
+    await page.locator('[data-action="edit"]').first().click();
+    await expect(page.locator('#rerecord-banner')).toBeVisible();
+
+    await page.evaluate(
+      (drained) => {
+        window.__drainOnNextStop = drained;
+      },
+      { ...click('held for the re-record'), timestamp: Date.now() },
+    );
+    const before = await invokedCommands(page);
+    await page.click('#btn-rerecord-cancel');
+    await expect(page.locator('#rerecord-banner')).toBeHidden();
+    // Past the drain's delivery, whichever order the panel took.
+    await page.waitForTimeout(300);
+
+    // The capture was ended, so what it held was drained and discarded, and it
+    // runs again as the recording's own.
+    const since = (await invokedCommands(page)).slice(before.length);
+    expect(since.filter((c) => c === 'stop_capture' || c === 'start_capture')).toEqual([
+      'stop_capture',
+      'start_capture',
+    ]);
+    await expect(page.locator('#recording-badge')).toHaveText('Recording');
+    await expect(page.locator('#pending-action-count')).toHaveText('0');
+    await page.fill('#narration-input', 'a2');
+    await expect(page.locator('#btn-commit-step')).toBeDisabled();
+  });
 });
