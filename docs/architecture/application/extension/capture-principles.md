@@ -194,6 +194,8 @@ ECP-12 lists the presses that are lost, and ECP-9 states what a character key on
 | A press ECP-13's first row writes nothing for                                    | Nothing for that press: the press after it decides, by the two rows above                                                                  |
 | No key before a pointer press or one of the other ends ECP-13's fourth row names | The dead key as a `key`, ahead of that action                                                                                              |
 
+With a dead key waiting, the browser can also enter what the key behind it enters by itself where it otherwise enters none: Tab's tab character in the field the focus moves to, a paragraph or a line break behind an Enter the page cancelled. That is the key's effect (core [CP-6](../../../architecture/system/capture-principles.md#what-is-not-a-user-action)) and no `type`; a field that holds it has no entry until the person types in it.
+
 In editable content the text typed before the dead key is a `type` of its own, ahead of the dead key and the key behind it. Where ECP-15 marks the field or editable content, the dead key and the key after it are each the `key` it was.
 
 The desktop records the same (desktop capture [DCP-17](../desktop/windows/capture-principles.md#dead-keys)).

@@ -2037,6 +2037,127 @@ test.describe('Every key press that is not text', () => {
     ]);
   });
 
+  // A dead key waiting makes the browser send the next key's `keypress` where
+  // it sends none otherwise, and enter what that keypress stands for. That is
+  // the key's effect, and no text the person typed: no `type` is owed for it.
+
+  // https://github.com/Arsarneq/docent/issues/771
+  test('regression_771_a_tab_character_the_browser_enters_behind_a_dead_key_is_no_type', async ({
+    testPage,
+    serviceWorker,
+    context,
+  }) => {
+    // The dead key and then Tab in an empty text field: the focus moves to
+    // the text area, and the browser enters Tab's character there.
+    const session = await context.newCDPSession(testPage);
+    const dead = { key: 'Dead', code: 'Equal', windowsVirtualKeyCode: 221 };
+    const tab = { key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 };
+    await testPage.focus('#text');
+    await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...dead });
+    await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...dead });
+    await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...tab });
+    await testPage.evaluate(() => document.querySelector('#area').focus());
+    // The browser drops the first character behind a keydown it acted on,
+    // the accent's; Tab's own follows and is sent.
+    await session.send('Input.dispatchKeyEvent', { type: 'char', ...tab, text: '´' });
+    await session.send('Input.dispatchKeyEvent', { type: 'char', ...tab, text: '\t' });
+    await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...tab });
+    expect(await testPage.locator('#area').inputValue()).toBe('\t');
+    // The text area loses the focus: nothing was typed into it.
+    await testPage.locator('#btn').click();
+    expect(await written(serviceWorker, testPage)).toEqual([
+      ['key', 'Dead'],
+      ['key', 'Tab'],
+      ['click', undefined],
+    ]);
+  });
+
+  // https://github.com/Arsarneq/docent/issues/776
+  test('regression_776_a_paragraph_the_browser_enters_behind_a_dead_key_in_emptied_editable_content_is_no_type', async ({
+    testPage,
+    serviceWorker,
+    context,
+  }) => {
+    // `c`, the dead key and Enter in editable content whose page cancels
+    // Enter and empties the element (a chat box). The browser sends Enter's
+    // `keypress` and a paragraph `input` all the same.
+    const session = await context.newCDPSession(testPage);
+    const dead = { key: 'Dead', code: 'Equal', windowsVirtualKeyCode: 221 };
+    const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 };
+    await testPage.evaluate(() => {
+      const box = document.querySelector('#editable');
+      box.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        box.textContent = '';
+      });
+      globalThis.inputTypes = [];
+      box.addEventListener('input', (e) => globalThis.inputTypes.push(e.inputType));
+    });
+    await testPage.focus('#editable');
+    await testPage.keyboard.type('c');
+    await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...dead });
+    await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...dead });
+    await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...enter });
+    // The browser drops the first character behind a keydown that was
+    // cancelled, the accent's; Enter's own follows and is sent.
+    await session.send('Input.dispatchKeyEvent', { type: 'char', ...enter, text: '´' });
+    await session.send('Input.dispatchKeyEvent', { type: 'char', ...enter, text: '\r' });
+    await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...enter });
+    expect(await testPage.evaluate(() => globalThis.inputTypes)).toEqual([
+      'insertText',
+      'insertParagraph',
+    ]);
+    await testPage.locator('#btn').click();
+    const actions = (await written(serviceWorker, testPage)).filter(([type]) => type !== 'click');
+    expect(actions).toEqual([
+      ['type', 'c'],
+      ['key', 'Dead'],
+      ['key', 'Enter'],
+    ]);
+  });
+
+  test('regression_776_a_line_break_the_browser_enters_behind_a_dead_key_in_an_emptied_text_area_is_no_type', async ({
+    testPage,
+    serviceWorker,
+    context,
+  }) => {
+    // The same chat box built on a text area: the line break the browser
+    // enters behind the cancelled Enter is all the text area holds, and what
+    // the person types after it is an entry again.
+    const session = await context.newCDPSession(testPage);
+    const dead = { key: 'Dead', code: 'Equal', windowsVirtualKeyCode: 221 };
+    const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 };
+    await testPage.evaluate(() => {
+      const box = document.querySelector('#area');
+      box.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        box.value = '';
+      });
+    });
+    await testPage.focus('#area');
+    await testPage.keyboard.type('c');
+    await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...dead });
+    await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...dead });
+    await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...enter });
+    await session.send('Input.dispatchKeyEvent', { type: 'char', ...enter, text: '´' });
+    await session.send('Input.dispatchKeyEvent', { type: 'char', ...enter, text: '\r' });
+    await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...enter });
+    expect(await testPage.locator('#area').inputValue()).toBe('\n');
+    await testPage.locator('#btn').click();
+    await testPage.focus('#area');
+    await testPage.keyboard.type('d');
+    await testPage.locator('#btn').click();
+    const actions = (await written(serviceWorker, testPage)).filter(([type]) => type !== 'click');
+    expect(actions).toEqual([
+      ['type', 'c'],
+      ['key', 'Dead'],
+      ['key', 'Enter'],
+      ['type', '\nd'],
+    ]);
+  });
+
   test('regression_702_keys_that_wait_when_capture_goes_off_are_not_carried_into_the_next', async ({
     testPage,
     serviceWorker,
