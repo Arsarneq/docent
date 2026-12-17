@@ -115,7 +115,9 @@ surface; what rides it is the capture documents' territory. The adapter
 splices each arriving action into the in-memory pending list by
 `sequence_id` and applies the redaction chokepoint before anything is stored
 ([DCP-2](capture-principles.md#architecture),
-[DCP-11](capture-principles.md#sensitive-value-redaction)); the
+[DCP-11](capture-principles.md#sensitive-value-redaction)), and the panel
+shows the action's row in its list of captured actions at the place the
+action took in the pending list; the
 `barrier_complete` sentinel is consumed by the adapter to resolve a commit's
 bounded wait and never enters the pending list or an export
 ([capture principles](capture-principles.md), DCP-2); a `hook_silent` notice

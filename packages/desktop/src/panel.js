@@ -649,7 +649,7 @@ adapter.onPendingCountChange((count) => {
 
 // Live action list: render each action as it's captured
 adapter.onActionEvent((action) => {
-  appendLiveAction(action);
+  showLiveAction(action);
 });
 
 // The capture hooks went silent while the person worked (DCP-22): a warning
@@ -661,13 +661,20 @@ adapter.onCaptureNotice((notice) => {
   if (notice.kind === 'hook_silent' && isRecording) captureWarning.classList.remove('hidden');
 });
 
-function appendLiveAction(action) {
+// An action can arrive behind one made after it, and the adapter then places
+// it in the pending list by its sequence id (#760). Its row goes to the same
+// place, so the list reads in the order the step will hold. Where the rows do
+// not stand one to one with the pending list, the row goes last.
+function showLiveAction(action) {
   const html = renderStepDetailHtml([action]);
   pendingActionsSection.classList.remove('hidden');
   const li = document.createElement('template');
   li.innerHTML = html[0].trim();
-  pendingActionList.appendChild(li.content.firstChild);
-  pendingActionCount.textContent = pendingActionList.children.length;
+  const rows = pendingActionList.children;
+  const pending = adapter.getPendingActions();
+  const at = rows.length === pending.length - 1 ? pending.indexOf(action) : -1;
+  pendingActionList.insertBefore(li.content.firstChild, at >= 0 ? (rows[at] ?? null) : null);
+  pendingActionCount.textContent = rows.length;
 }
 
 function clearLiveActionList() {
