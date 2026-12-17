@@ -1144,6 +1144,42 @@ test.describe('Side Panel — Two panels open', () => {
     await second.close();
   });
 
+  // Cancel on a re-record stops the capture and starts it again where it was
+  // running (#980). The worker can refuse that start after it accepted the stop
+  // (the recording stopped being the active one in between); the refusal is
+  // given here as the worker words it, at the panel's own message call, since
+  // no second panel can be timed between the two messages.
+  test('a restart the worker refuses after Cancel on a re-record is told to the person', async ({
+    panelPage,
+    serviceWorker,
+  }) => {
+    await createProject(panelPage, 'Shown here');
+    await createRecording(panelPage, 'Flow A');
+    await simulateActions(serviceWorker, [CLICK]);
+    await panelPage.fill('#narration-input', 'Original');
+    await expect(panelPage.locator('#btn-commit-step')).toBeEnabled();
+    await panelPage.click('#btn-commit-step');
+    await expect(panelPage.locator('#step-count')).toHaveText('1');
+    await panelPage.locator('#step-list [data-action="edit"]').first().click();
+    await expect(panelPage.locator('#rerecord-banner')).toBeVisible();
+    await expect(panelPage.locator('#recording-badge')).toHaveText('Recording');
+
+    await panelPage.evaluate(() => {
+      const real = chrome.runtime.sendMessage.bind(chrome.runtime);
+      chrome.runtime.sendMessage = (message, ...rest) =>
+        message?.type === 'RECORDING_START'
+          ? Promise.resolve({ ok: false, error: 'No active recording' })
+          : real(message, ...rest);
+    });
+
+    expect(await nextDialogText(panelPage, () => panelPage.click('#btn-rerecord-cancel'))).toBe(
+      'Resume failed: No active recording',
+    );
+    await expect(panelPage.locator('#rerecord-banner')).toBeHidden();
+    await expect(panelPage.locator('#recording-badge')).toHaveText('Paused');
+    expect(await capturing(serviceWorker)).toBe(false);
+  });
+
   test('regression_661_opening_a_recording_another_panel_deleted_says_so', async ({
     panelPage,
     context,

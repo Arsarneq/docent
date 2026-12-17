@@ -1567,20 +1567,21 @@ btnRerecordCancel.addEventListener('click', async () => {
   // has no capture to stop.
   if (isRecording) await stopWithCompleteness();
   else if (!wasRecordingBefore) await invoke('stop_capture');
+  isRecording = false;
   discardRerecord();
   settleFocus('recording');
 
-  if (resume) {
-    // The capture runs again as the recording's own, and measures again.
-    await startPlainCapture();
-  } else if (!wasRecordingBefore) {
-    isRecording = false;
-  } else {
-    // Paused during the re-record: the next capture is the recording's own.
-    await invoke('set_capture_timings_measuring', { measuring: true });
+  try {
+    if (resume) {
+      // The capture runs again as the recording's own, and measures again.
+      await startPlainCapture();
+      isRecording = true;
+    }
+  } finally {
+    // A start that fails leaves the badge saying what is true: not recording.
+    updateRecordingUI();
+    updateCommitButton();
   }
-  updateRecordingUI();
-  updateCommitButton();
 });
 
 // The commit buttons (both narration and simple mode) already pass

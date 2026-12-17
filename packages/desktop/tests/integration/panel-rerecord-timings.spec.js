@@ -4,8 +4,7 @@
  * A re-record's take is hidden by the recording, so its capture measures no
  * timings. The panel tells the backend through `set_capture_timings_measuring`
  * not to measure as a re-record opens, and to measure again before each start
- * of a capture that is not a re-record's, and as a re-record cancelled while it
- * records leaves its capture running. Each spec reads the panel's command
+ * of a capture that is not a re-record's. Each spec reads the panel's command
  * traffic as a trace: every start and stop of the capture, stamped with
  * whether the panel had last told the backend to measure.
  */
