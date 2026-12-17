@@ -1126,6 +1126,24 @@
   }
 
   /**
+   * Whether text the browser entered is what a key that is no character key
+   * enters by itself: Tab its tab character, Enter a paragraph or a line
+   * break. With a dead key waiting the browser enters it where it otherwise
+   * would not (in the field Tab moved the focus to; behind an Enter the page
+   * cancelled). It is the key's effect, and no text the person typed.
+   *
+   * @param {string} key — the key's name, as its `key` action carries it
+   * @param {string} inputType — the `input` event's type
+   * @param {string|null} data — the `input` event's data
+   * @returns {boolean}
+   */
+  function isKeysOwnText(key, inputType, data) {
+    if (key === 'Tab') return inputType === 'insertText' && data === '\t';
+    if (key === 'Enter') return inputType === 'insertParagraph' || inputType === 'insertLineBreak';
+    return false;
+  }
+
+  /**
    * Whether the modifiers held make a character key a shortcut that enters no
    * character: Meta, Ctrl without Alt, or Alt without Ctrl. Ctrl and Alt
    * together is AltGr, which enters characters of the layout. Alt alone reaches
@@ -1330,6 +1348,9 @@
     fieldsEditedByKey.delete(el);
     entryLastWritten.set(el, value);
     entryMadeAgain.delete(el);
+    // An entry as it stood at an earlier key press says nothing of what the
+    // field holds now.
+    if (value === el.value) valueLeftByKeyBehind.delete(el);
     // The text being composed in the field is in the entry written: the
     // composition's end enters it again only if it is composed on from here.
     if (composition?.field === el) {
@@ -1704,6 +1725,31 @@
       resolvePendingKeys();
     }
     releaseHeldBehindPendingKeys();
+  }
+
+  // What a field held once the browser had entered a waiting key's own text
+  // in it: no entry of the person's while the field still holds that, until
+  // text is entered in the field again, an entry of it is written, or it
+  // takes the focus anew.
+  const valueLeftByKeyBehind = new WeakMap();
+
+  /**
+   * Whether the text the browser entered is the own text of a key that waits
+   * behind a dead key (`isKeysOwnText`). In a field, what it holds from here
+   * on is what its entry is compared with, as at taking the focus.
+   *
+   * @param {InputEvent} e
+   * @returns {boolean}
+   */
+  function enteredByKeyBehind(e) {
+    const own = pendingKeys.some(
+      (press) => press.behindDead && isKeysOwnText(press.key, e.inputType, e.data),
+    );
+    if (own && takesEntry(e.target)) {
+      fieldValueAtFocus.set(e.target, e.target.value);
+      valueLeftByKeyBehind.set(e.target, e.target.value);
+    }
+    return own;
   }
 
   /** Capture went off: nothing that waited is written. */
@@ -2675,6 +2721,9 @@
         // An entry already written, ahead of the key that followed it,
         // is not written again.
         if (entryLastWritten.get(el) === el.value) return;
+        // What a key behind a dead key left in the field is that key's
+        // effect, and no entry.
+        if (valueLeftByKeyBehind.get(el) === el.value) return;
         // Suppress change events caused by blur from clicking a submit button within the same form.
         // When the user clicks submit, the input blurs and fires change. But the user's
         // intent is captured by the click — the type was already captured earlier (or will
@@ -2727,6 +2776,7 @@
       fieldsChangedByInput.delete(e.target);
       entryLastWritten.delete(e.target);
       entryMadeAgain.delete(e.target);
+      valueLeftByKeyBehind.delete(e.target);
     },
     { capture: true, passive: true },
   );
@@ -3024,6 +3074,10 @@
     (e) => {
       if (!active) return;
       if (!e.isTrusted) return;
+      // The own text of a key that waits behind a dead key is that key's
+      // effect: no typing in the field or the editable content it lands in.
+      if (enteredByKeyBehind(e)) return;
+      valueLeftByKeyBehind.delete(e.target);
       pendingKeysBecameText(e);
       if (takesEntry(e.target)) fieldsChangedByInput.add(e.target);
       if (e.inputType === 'insertCompositionText') {
