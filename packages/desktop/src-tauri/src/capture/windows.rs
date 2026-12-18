@@ -2875,7 +2875,7 @@ unsafe fn input_win_event_handle(
         // then: it is the composing program's all the same (DCP-9).
         let commits_composition = event == EVENT_OBJECT_VALUECHANGE as u32
             && id_object == OBJID_CLIENT
-            && id_child == CHILDID_SELF as i32
+            && id_child == CHILDID_SELF
             && INPUT_PENDING_COMPOSITION.with(|p| p.borrow().is_pending_on(hwnd.0 as i64));
         if fg_pid != 0 && process_id != fg_pid && !commits_composition {
             return;
@@ -3007,7 +3007,7 @@ unsafe fn input_win_event_handle(
             // control's (a window that draws many fields reports a part's
             // otherwise).
             let commits = id_object == OBJID_CLIENT
-                && id_child == CHILDID_SELF as i32
+                && id_child == CHILDID_SELF
                 && INPUT_PENDING_COMPOSITION
                     .with(|pending| pending.borrow_mut().take_commit(hwnd.0 as i64));
             // Only dispatch value-change if correlated with recent keyboard input
