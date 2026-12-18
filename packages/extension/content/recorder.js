@@ -1574,13 +1574,15 @@
   // key enters nothing until the next key is pressed in its field (`dead`).
   // With a character key it is text or a key together with that press. A key
   // of another kind waits behind it (`behindDead`) while the browser handles
-  // that key: where the bare accent is entered then (`input` with inputType
-  // `insertText` in the dead key's own field), the dead key is text and only
-  // the key behind it is a `key`; otherwise both are keys, in the order
-  // pressed (#769). The field holding other text does not make such a dead
-  // key text: the key behind it can change the field by itself. The timer and a release leave a run and a dead key with
-  // nothing behind it waiting, and a press that does not belong with them
-  // ends the wait.
+  // that key: both are keys, in the order pressed, whether or not the
+  // browser enters the bare accent or the key's own text then, which is what
+  // the two keys made it do and no text the person typed (#774,
+  // `enteredByKeysThatWait`). In a sensitive element the dead key stays the
+  // element's masked entry where the accent is entered. The field holding
+  // other text does not make such a dead key text: the key behind it can
+  // change the field by itself. The timer and a release leave a run and a
+  // dead key with nothing behind it waiting, and a press that does not
+  // belong with them ends the wait.
   let pendingKeys = [];
   // The actions the browser caused while it handled a waiting press, other
   // than entries: written behind the press once it is known what it was.
@@ -1686,15 +1688,24 @@
     writingPendingKeys = true;
     try {
       for (const [at, press] of resolved.entries()) {
-        // A dead key with a key behind it is text only by the `input` for
-        // its accent in its own field (`pendingKeysBecameText`): the key
-        // behind it can change the field by itself.
-        const keyBehind = press.dead && resolved.slice(at + 1).some((later) => later.behindDead);
+        // A dead key with a key behind it is a key whatever its field holds
+        // by now: the key behind it can change the field by itself, and the
+        // accent the browser enters with it is the two keys' effect. So is a
+        // dead key at which the browser entered the accent of a dead key
+        // before it that was written as a `key` (`enteredByKeysThatWait`).
+        const keyBehind =
+          press.dead &&
+          (press.keyBehindDeadKey || resolved.slice(at + 1).some((later) => later.behindDead));
         const fieldChanged =
           press.textAtPress !== null && textHeld(press.field) !== press.textAtPress;
         if (fieldChanged && !keyBehind) {
           noteTextEntered(press.field);
         } else {
+          // Only behind a key that is no character key can the accent of a
+          // dead key written as a `key` still wait in the browser; the accent
+          // of a dead key at which the browser entered text waits no more.
+          if (press.keyBehindDeadKey) deadKeyWrittenIn = null;
+          else if (keyBehind) deadKeyWrittenIn = press.field;
           writeKeyPress(press);
         }
       }
@@ -1713,7 +1724,8 @@
    * character key after it.
    */
   const waitsForMore = (press, at, all) =>
-    press.byParts || (press.dead && all.slice(at).every((later) => later.dead));
+    press.byParts ||
+    (press.dead && !press.keyBehindDeadKey && all.slice(at).every((later) => later.dead));
 
   /** The browser entered text: the waiting presses it stands for were text. */
   function pendingKeysBecameText(e) {
@@ -1728,9 +1740,10 @@
       if (press.byParts) return press.field !== target && press.el !== e.target;
       // The key behind a dead key is no text: the text is the dead key's.
       if (press.behindDead) return true;
-      // With a key behind it, a dead key is text only where the typed text
-      // lands in its own field: that key's own character can land in the
-      // field the focus moved to (#769).
+      // With a key behind it, a dead key is text only in a sensitive element
+      // (anywhere else the text never reaches here, `enteredByKeysThatWait`),
+      // and there only where the typed text lands in its own field: that
+      // key's own character can land in the field the focus moved to (#769).
       if (press.dead && keyBehind) return !(typed && press.field === target);
       return press.dead ? !typed && !composed : !typed;
     });
@@ -1757,28 +1770,65 @@
   // takes the focus anew.
   const valueLeftByKeyBehind = new WeakMap();
 
+  // The field or editable content in which a dead key was last written as a
+  // `key`, while no character key has been pressed and no text typed since:
+  // its accent may still wait, and the browser can enter it at the next dead
+  // key pressed there (#773). Null otherwise.
+  let deadKeyWrittenIn = null;
+  // The key pressed behind a dead key that waited (`{ code, key }`), until
+  // it is released or another key is pressed: the browser can enter the
+  // accent and the key's own text in separate tasks, the later one after the
+  // presses were written. Null otherwise.
+  let keyBehindDeadKeyDown = null;
+
   /**
-   * Whether the text the browser entered is the own text of a key that waits
-   * behind a dead key (`isKeysOwnText`). In a field, what it holds from here
-   * on is what its entry is compared with, as at taking the focus.
+   * Whether the text the browser entered is what the keys that wait made it
+   * enter, and no text the person typed. Two cases, outside a sensitive
+   * element:
+   *   - a key waits behind a dead key, and the text is that key's own
+   *     (`isKeysOwnText`) or typed text (the dead key's bare accent, #774);
+   *   - a dead key waits alone, pressed where a dead key before it was
+   *     written as a `key` with no character key since, and the text is typed
+   *     text in that place (both accents, #773): that dead key is a `key` too.
+   * In a field, what it holds from here on is what its entry is compared
+   * with, as at taking the focus.
    *
    * @param {InputEvent} e
    * @returns {boolean}
    */
-  function enteredByKeyBehind(e) {
-    const own = pendingKeys.some(
-      (press) => press.behindDead && isKeysOwnText(press.key, e.inputType, e.data),
-    );
-    if (own && takesEntry(e.target)) {
+  function enteredByKeysThatWait(e) {
+    const typed = e.inputType === 'insertText';
+    const target = e.composedPath?.()[0] ?? e.target;
+    const alone = pendingKeys.length === 1 ? pendingKeys[0] : null;
+    // On a sensitive element nothing here applies, whether it was one at the
+    // press or is one by now (ECP-9 states what is recorded there).
+    const open =
+      !pendingKeys.some((press) => press.secret || isSensitiveElement(press.field)) &&
+      !keyBehindDeadKeyDown?.secret &&
+      ![target, e.target].some(isSensitiveElement);
+    const behind =
+      keyBehindDeadKeyDown !== null &&
+      (typed || isKeysOwnText(keyBehindDeadKeyDown.key, e.inputType, e.data));
+    const again =
+      typed &&
+      alone !== null &&
+      alone.dead &&
+      alone.field === deadKeyWrittenIn &&
+      (alone.field === target || alone.el === e.target);
+    const entered = open && (behind || again);
+    if (entered && again) alone.keyBehindDeadKey = true;
+    if (entered && takesEntry(e.target)) {
       fieldValueAtFocus.set(e.target, e.target.value);
       valueLeftByKeyBehind.set(e.target, e.target.value);
     }
-    return own;
+    return entered;
   }
 
   /** Capture went off: nothing that waited is written. */
   function forgetPendingKeys() {
     pendingKeys = [];
+    deadKeyWrittenIn = null;
+    keyBehindDeadKeyDown = null;
     heldBehindPendingKeys = [];
     editableAtKeyBehind = null;
     editableReadAtPress = false;
@@ -2488,8 +2538,12 @@
         ? (press) => press.byParts && press.field === field
         : keyBehindWaits
           ? undefined
-          : (press) => press.dead && press.field === field;
+          : (press) => press.dead && !press.keyBehindDeadKey && press.field === field;
       resolvePendingKeys(goesOn);
+      // A character key that is no dead key: no accent of a dead key written
+      // as a `key` waits past it.
+      if (mayBeText && !dead) deadKeyWrittenIn = null;
+      keyBehindDeadKeyDown = null;
       // The entry the person made in the field is complete before this press,
       // and the browser's `change` for it comes only while it handles the
       // press (Enter's submission, the blur Tab causes), or later. Noted here
@@ -2600,6 +2654,16 @@
       markKeyEvent();
       if (mayBeText || press.behindDead) pendingKeys.push(press);
       else writeKeyPress(press);
+      if (press.behindDead) {
+        // In a sensitive element nothing changes: the dead key there is the
+        // element's masked entry.
+        const dead = pendingKeys.find((waiting) => waiting.dead);
+        keyBehindDeadKeyDown = {
+          code: e.code,
+          key,
+          secret: Boolean(press.secret || dead?.secret || (dead && isSensitiveElement(dead.field))),
+        };
+      }
       // The paste key marks the field at the key, behind what it wrote ahead
       // of itself: a page that stops the paste leaves the field marked too.
       if (pasteKey) markTakenPasteOrDrop(textTaker(field));
@@ -2654,6 +2718,7 @@
       if (!e.isTrusted) return;
       // A press released with no text entered was a key.
       if (active) resolvePendingKeys(waitsForMore);
+      if (keyBehindDeadKeyDown?.code === e.code) keyBehindDeadKeyDown = null;
       // An Alt let go while it still waits was pressed alone: it is a key.
       // A dead key that waits is left waiting, as at any press of a modifier.
       const aloneAlt = altAlone?.code === e.code ? altAlone.press : null;
@@ -3165,10 +3230,11 @@
     (e) => {
       if (!active) return;
       if (!e.isTrusted) return;
-      // The own text of a key that waits behind a dead key is that key's
-      // effect: no typing in the field or the editable content it lands in.
-      if (enteredByKeyBehind(e)) return;
+      // What the keys that wait made the browser enter is their effect: no
+      // typing in the field or the editable content it lands in.
+      if (enteredByKeysThatWait(e)) return;
       valueLeftByKeyBehind.delete(e.target);
+      if (e.inputType === 'insertText') deadKeyWrittenIn = null;
       pendingKeysBecameText(e);
       if (takesEntry(e.target)) fieldsChangedByInput.add(e.target);
       if (e.inputType === 'insertCompositionText') {
