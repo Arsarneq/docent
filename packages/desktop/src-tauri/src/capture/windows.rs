@@ -3504,6 +3504,10 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                     // lists) must correlate like any other user action.
                     note_input(timestamp, window_handle);
                     let delta = (mouse_struct.mouseData >> 16) as i16 as f64;
+                    // The keys held at the wheel: an application can move
+                    // another way for a wheel turned with Shift or Ctrl held
+                    // (docent#1096).
+                    let (modifiers, ctrl_alt_read) = input_modifiers_foreground();
                     input_dispatch_raw_event(RawEvent {
                         event_type: RawEventType::Scroll,
                         sequence_id: 0,
@@ -3513,8 +3517,8 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                         window_handle,
                         process_id: pid,
                         key_code: 0,
-                        modifiers: (false, false, false, false),
-                        ctrl_alt_read: None,
+                        modifiers,
+                        ctrl_alt_read: Some(ctrl_alt_read),
                         scroll_delta: delta,
                         callback_params: [0, 0, 0, 0],
                         key_value: 0,
@@ -3531,6 +3535,10 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                 WM_MOUSEHWHEEL => {
                     note_input(timestamp, window_handle);
                     let delta = (mouse_struct.mouseData >> 16) as i16 as f64;
+                    // The keys held at the wheel: an application can move
+                    // another way for a wheel turned with Shift or Ctrl held
+                    // (docent#1096).
+                    let (modifiers, ctrl_alt_read) = input_modifiers_foreground();
                     input_dispatch_raw_event(RawEvent {
                         event_type: RawEventType::Scroll,
                         sequence_id: 0,
@@ -3540,8 +3548,8 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                         window_handle,
                         process_id: pid,
                         key_code: 0,
-                        modifiers: (false, false, false, false),
-                        ctrl_alt_read: None,
+                        modifiers,
+                        ctrl_alt_read: Some(ctrl_alt_read),
                         scroll_delta: delta,
                         callback_params: [1, 0, 0, 0], // 1 = horizontal axis
                         key_value: 0,

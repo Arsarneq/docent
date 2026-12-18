@@ -680,6 +680,9 @@ pub struct PendingBuffers {
     /// The screen point of the last wheel event in `scroll_acc`: where the
     /// scrolled container is read once the scroll has settled (docent#228).
     pub scroll_point: Option<(i32, i32)>,
+    /// The modifier keys held at the last wheel event in `scroll_acc`: the
+    /// scroll's `modifiers` (docent#1096).
+    pub scroll_modifiers: Option<Modifiers>,
     /// The `type` of the field being typed into, held until the typing ends.
     pub pending_type: Option<PendingTypeEvent>,
     /// Typing keys waiting for the value change that makes them text.
@@ -1294,6 +1297,14 @@ impl PendingBuffers {
         let sequence_id = self.scroll_sequence_id.take();
         let (context_id, window_rect) = std::mem::take(&mut self.scroll_window);
         self.scroll_point = None;
+        // Every wheel event sets the keys held; the default is never reached.
+        let modifiers = self.scroll_modifiers.take().unwrap_or(Modifiers {
+            ctrl: false,
+            shift: false,
+            alt: false,
+            meta: false,
+            alt_graph: false,
+        });
         if let Some(result) = flushed {
             let (element, scroll_top, scroll_left) = match position {
                 Some(read) => (
@@ -1317,6 +1328,7 @@ impl PendingBuffers {
                     scroll_left,
                     delta_y: result.total_delta_y,
                     delta_x: result.total_delta_x,
+                    modifiers,
                 },
             });
         }
@@ -4959,6 +4971,7 @@ fn process_raw_event<B: AccessibilityBackend>(
         }
         RawEventType::Scroll => {
             let is_horizontal = raw.callback_params[0] == 1;
+            let modifiers = modifiers_of(raw, backend);
             let mut buffers = lock_buffers(pending);
             // The scroll held settled before this wheel event where the person
             // left the debounce between the two, however late this worker gets
@@ -4971,7 +4984,14 @@ fn process_raw_event<B: AccessibilityBackend>(
                     super::timing::SCROLL_DEBOUNCE_MS,
                 )
             });
-            if settled {
+            // A change in the keys held ends the scroll too (#1096): each
+            // scroll states the keys held at all of its wheel events.
+            let keys_changed = buffers.scroll_acc.last_timestamp().is_some()
+                && buffers
+                    .scroll_modifiers
+                    .as_ref()
+                    .is_some_and(|held| *held != modifiers);
+            if settled || keys_changed {
                 buffers.write_scroll(u64::MAX, raw.timestamp, action_sender);
             }
             buffers.scroll_acc.push(RawScrollEvent {
@@ -4982,6 +5002,7 @@ fn process_raw_event<B: AccessibilityBackend>(
             buffers.scroll_sequence_id = Some(raw.sequence_id);
             buffers.scroll_window = (context_id, window_rect.clone());
             buffers.scroll_point = Some((raw.screen_x, raw.screen_y));
+            buffers.scroll_modifiers = Some(modifiers);
         }
         RawEventType::DragStart { source_coords: _ } => {
             handle_drag_start(

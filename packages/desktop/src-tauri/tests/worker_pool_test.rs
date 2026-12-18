@@ -15028,6 +15028,100 @@ fn regression_228_a_settled_scroll_carries_its_container_and_the_position_read()
     );
 }
 
+/// The modifiers of the one scroll among `events`.
+fn the_scroll_modifiers(events: &[ActionEvent]) -> Modifiers {
+    let scrolls: Vec<_> = events
+        .iter()
+        .filter_map(|e| match &e.payload {
+            ActionPayload::Scroll { modifiers, .. } => Some(modifiers.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(scrolls.len(), 1, "one scroll expected, got {scrolls:?}");
+    scrolls.into_iter().next().unwrap()
+}
+
+/// Wheel events at one point, each with the modifiers given as the hook
+/// reads them: (ctrl, shift, alt, meta).
+fn send_wheel_with(harness: &WorkerTestHarness, held: &[(bool, bool, bool, bool)]) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    for (i, &modifiers) in held.iter().enumerate() {
+        let mut raw = make_raw_event(RawEventType::Scroll, 100);
+        raw.sequence_id = i as u64 + 1;
+        raw.timestamp = now + i as u64 * 20;
+        raw.screen_x = 640;
+        raw.screen_y = 360;
+        raw.scroll_delta = -120.0;
+        raw.modifiers = modifiers;
+        harness.send_event(raw);
+    }
+}
+
+const NO_KEY: (bool, bool, bool, bool) = (false, false, false, false);
+const SHIFT_HELD: (bool, bool, bool, bool) = (false, true, false, false);
+const CTRL_HELD: (bool, bool, bool, bool) = (true, false, false, false);
+
+// Regression: #1096 — a wheel turned with Shift held, which Chrome scrolls
+// sideways, was written as a vertical scroll with nothing saying Shift was
+// held, so the file could not say what the person did.
+// https://github.com/Arsarneq/docent/issues/1096
+#[test]
+fn regression_1096_a_wheel_turned_with_shift_held_writes_shift() {
+    let harness = WorkerTestHarness::new(MockBackend::new());
+    send_wheel_with(&harness, &[SHIFT_HELD; 3]);
+    thread::sleep(Duration::from_millis(600));
+    let events = harness.shutdown();
+
+    let modifiers = the_scroll_modifiers(&events);
+    assert!(
+        modifiers.shift,
+        "Shift was held at the wheel: {modifiers:?}"
+    );
+    assert!(!modifiers.ctrl && !modifiers.alt && !modifiers.meta && !modifiers.alt_graph);
+}
+
+/// The modifiers and vertical delta of every scroll written, in order.
+fn the_scrolls_keys(events: &[ActionEvent]) -> Vec<(Modifiers, f64)> {
+    events
+        .iter()
+        .filter_map(|e| match &e.payload {
+            ActionPayload::Scroll {
+                modifiers, delta_y, ..
+            } => Some((modifiers.clone(), *delta_y)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// #1096: a change in the keys held ends the scroll. Shift held for two
+/// notches and let go for two more, within the debounce, is two scrolls, each
+/// with the keys held at its own notches, so a consumer turns two notches
+/// with Shift and two without.
+#[test]
+fn regression_1096_a_change_in_the_keys_held_ends_the_scroll() {
+    let harness = WorkerTestHarness::new(MockBackend::new());
+    send_wheel_with(&harness, &[SHIFT_HELD, SHIFT_HELD, NO_KEY, NO_KEY]);
+    thread::sleep(Duration::from_millis(600));
+    let scrolls = the_scrolls_keys(&harness.shutdown());
+
+    assert_eq!(scrolls.len(), 2, "two scrolls expected, got {scrolls:?}");
+    assert!(scrolls[0].0.shift, "the first two notches had Shift held");
+    assert!(!scrolls[1].0.shift, "the last two notches had no key held");
+    assert_eq!(scrolls[0].1, scrolls[1].1, "two notches each");
+}
+
+/// #1096: notches with the same keys held stay one scroll.
+#[test]
+fn regression_1096_the_same_keys_held_stay_one_scroll() {
+    let harness = WorkerTestHarness::new(MockBackend::new());
+    send_wheel_with(&harness, &[CTRL_HELD; 4]);
+    thread::sleep(Duration::from_millis(600));
+    assert!(the_scroll_modifiers(&harness.shutdown()).ctrl);
+}
+
 /// docent#228: where no scroll container is found at the point, the scroll
 /// names no element and its position is the 0 the docs state as not read.
 #[test]
