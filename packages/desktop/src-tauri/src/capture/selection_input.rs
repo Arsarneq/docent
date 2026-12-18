@@ -153,6 +153,7 @@ mod tests {
             held: Vec::new(),
             window_title: None,
             window_at_input: None,
+            file_dialog_at_input: None,
         }
     }
 

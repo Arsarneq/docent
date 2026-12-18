@@ -230,6 +230,25 @@ pub struct RawEvent {
     /// nothing was read then (other platforms, and events built in tests),
     /// and the worker reads them from `window_handle` when it gets there.
     pub window_at_input: Option<WindowAtInput>,
+    /// The file dialog a left click on its Save or Open button confirms, as
+    /// [`AccessibilityBackend::read_file_dialog_path`] answers, read by a
+    /// pre-capture describer while the mouse hook held the button's release
+    /// (DCP-1, DCP-6), so before the dialog could close. `None` for every
+    /// other event, and where no answer came within the budget; the worker
+    /// then reads the dialog itself, which the release may have closed.
+    pub file_dialog_at_input: Option<(String, String)>,
+}
+
+/// Whether `element` is a file dialog's confirm button as DCP-6 names it: a
+/// `Button` named "Save" or "Open" (case aside). Read by the mouse hook at a
+/// left release, to read the dialog before it closes, and by the click's
+/// worker.
+pub fn is_file_dialog_confirm_button(element: &super::ElementDescription) -> bool {
+    element.tag == "Button"
+        && element
+            .name
+            .as_deref()
+            .is_some_and(|name| matches!(name.to_lowercase().as_str(), "save" | "open"))
 }
 
 /// The window an event happened in, as it stood when the input came: its
@@ -5242,12 +5261,7 @@ fn handle_click<B: AccessibilityBackend>(
 
     // File dialog proxy (DCP-6), confirmed one of two ways. A click on a
     // button named "Save" or "Open": the dialog is read at that click.
-    let is_confirm_button = element_desc.tag == "Button"
-        && element_desc
-            .name
-            .as_deref()
-            .is_some_and(|name| matches!(name.to_lowercase().as_str(), "save" | "open"));
-    let pick = if is_confirm_button {
+    let pick = if is_file_dialog_confirm_button(&element_desc) {
         read_file_dialog(raw, backend, context_id, &window_rect)
     } else if completes_double_click(raw) {
         // A double-click on a file in the item view: its second press closes
@@ -7017,6 +7031,7 @@ pub fn switch_before_event(
         held: Vec::new(),
         window_title,
         window_at_input: None,
+        file_dialog_at_input: None,
     }
 }
 
@@ -7391,6 +7406,7 @@ mod tests {
             held: Vec::new(),
             window_title: None,
             window_at_input: None,
+            file_dialog_at_input: None,
         };
 
         pool.dispatch(key()); // worker 0 takes the typing role and wedges
@@ -7591,6 +7607,7 @@ mod tests {
             held: Vec::new(),
             window_title: None,
             window_at_input: None,
+            file_dialog_at_input: None,
         }
     }
 
@@ -8016,6 +8033,7 @@ mod tests {
             held: Vec::new(),
             window_title: None,
             window_at_input: None,
+            file_dialog_at_input: None,
         }
     }
 
@@ -8043,6 +8061,7 @@ mod tests {
             held: Vec::new(),
             window_title: None,
             window_at_input: None,
+            file_dialog_at_input: None,
         }
     }
 

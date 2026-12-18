@@ -19,6 +19,8 @@
  * stays on Notepad.
  */
 
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { test, expect, bringToFront, sendInput } from '../helpers/desktop.js';
 import {
   expectModifiers,
@@ -319,4 +321,51 @@ test('a dead key and AltGr on the Danish layout in Notepad export exactly those 
   // The schema and the sufficiency lint (SL-1): the start point is a stated
   // gap for a recording that starts in a window already in front.
   expectLintClean(file);
+});
+
+// Regression: #1109 — a left click on a file dialog's Save button wrote the
+// click and no file_dialog: the release closes the dialog before the click's
+// worker read it.
+// https://github.com/Arsarneq/docent/issues/1109
+test('regression_1109 a click on the Save As dialog Save button exports the file saved', async ({
+  app,
+  notepad,
+  scratch,
+}, testInfo) => {
+  const { panel } = app;
+  await startRecording(panel, notepad, 'Save As');
+
+  // Ctrl+S on an untitled Notepad opens Save As with the File name box
+  // focused; the full path typed there names the file. The Save button is the
+  // dialog's IDOK child, found by its control id where the runner's UI
+  // Automation client does not read classic controls (driver README, Limits).
+  const path = join(scratch, 'delete_me_1109.txt');
+  const SAVE_AS = { window: { process: 'notepad.exe', title: '^Save As$' }, within: 10_000 };
+  sendInput([
+    NOTEPAD,
+    { chars: 'saved', scan: true },
+    { key: 'ctrl+s', scan: true },
+    SAVE_AS,
+    { text: path },
+    { click: { id: '1', control: 'Button' } },
+  ]);
+  await expect.poll(() => existsSync(path), { timeout: 10_000 }).toBe(true);
+
+  const { actions } = await commitAndExport(app, 'Save the text as a file', testInfo);
+
+  // The click on Save and, beside it, the file it saved, as the dialog's
+  // File name text showed it (DCP-6; DCP-13, the text as shown for a Save
+  // As), in the dialog's context and naming Notepad (session-format,
+  // file_dialog).
+  const at = actions.findIndex((a) => a.type === 'click' && a.element?.name === 'Save');
+  expect(at, `a click on Save among ${actions.map((a) => a.type)}`).toBeGreaterThan(-1);
+  const click = actions[at];
+  expectClick(click, { name: 'Save', tag: 'Button' });
+  const dialogs = actions.filter((a) => a.type === 'file_dialog');
+  expect(dialogs).toHaveLength(1);
+  expect(actions[at + 1]).toBe(dialogs[0]);
+  expect(dialogs[0].dialog_type).toBe('save_as');
+  expect(dialogs[0].file_path.toLowerCase()).toBe(path.toLowerCase());
+  expect(['notepad.exe', `pid:${notepad.pid}`]).toContain(dialogs[0].source);
+  expect(dialogs[0].context_id).toBe(click.context_id);
 });

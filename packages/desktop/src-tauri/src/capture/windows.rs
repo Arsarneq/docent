@@ -2122,6 +2122,7 @@ fn input_dispatch_marking_value_change(
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     });
 }
 
@@ -2216,6 +2217,7 @@ unsafe fn input_open_shown_window(hwnd: HWND, timestamp: u64) {
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     };
     if INPUT_MOUSE_DOWN_POS.with(|p| p.get().is_some()) {
         INPUT_WINDOW_OPENS.with(|o| o.borrow_mut().hold(window_handle));
@@ -2265,6 +2267,7 @@ unsafe fn input_close_opened_window(hwnd: HWND, opened: super::worker_pool::Open
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     });
 }
 
@@ -2981,6 +2984,7 @@ unsafe fn input_win_event_handle(
                 held: Vec::new(),
                 window_title: input_window_title(hwnd),
                 window_at_input: None,
+                file_dialog_at_input: None,
             });
         }
 
@@ -3086,6 +3090,7 @@ unsafe fn input_win_event_handle(
                 held: Vec::new(),
                 window_title: None,
                 window_at_input: None,
+                file_dialog_at_input: None,
             });
         }
 
@@ -3162,6 +3167,7 @@ unsafe fn input_win_event_handle(
                 held: Vec::new(),
                 window_title: None,
                 window_at_input: None,
+                file_dialog_at_input: None,
             };
             // A selection made while the button is down follows the click or
             // drag pair the release dispatches (DCP-7): it waits for it.
@@ -3260,6 +3266,7 @@ unsafe fn input_press_switch(point_hwnd: HWND, fg_hwnd: HWND, timestamp: u64) {
         held: Vec::new(),
         window_title: input_window_title(clicked_root),
         window_at_input: None,
+        file_dialog_at_input: None,
     });
 }
 
@@ -3447,6 +3454,7 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                             held: down_held,
                             window_title: None,
                             window_at_input: source_at,
+                            file_dialog_at_input: None,
                         });
                         input_dispatch_drop(timestamp, pt, window_handle, pid, Some(source_coords));
                     } else if classified == LeftRelease::DropAlone {
@@ -3501,6 +3509,7 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                                 input_root_of(window_handle) as *mut _
                             )),
                             window_at_input: None,
+                            file_dialog_at_input: None,
                         });
                         INPUT_LAST_CLICK_TIMESTAMP.with(|t| t.set(timestamp));
                         hook_diagnostics::left_click_dispatched();
@@ -3548,6 +3557,7 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                         held: Vec::new(),
                         window_title: None,
                         window_at_input: None,
+                        file_dialog_at_input: None,
                     });
                 }
                 WM_MOUSEHWHEEL => {
@@ -3579,6 +3589,7 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                         held: Vec::new(),
                         window_title: None,
                         window_at_input: None,
+                        file_dialog_at_input: None,
                     });
                 }
                 // The middle and right buttons record on the press itself, each
@@ -3622,6 +3633,7 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                                 input_root_of(window_handle) as *mut _
                             )),
                             window_at_input: None,
+                            file_dialog_at_input: None,
                         });
                     }
                 }
@@ -3681,6 +3693,7 @@ unsafe fn input_dispatch_drop(
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     });
 }
 
@@ -3947,6 +3960,7 @@ unsafe extern "system" fn input_keyboard_ll_proc(
                     held: Vec::new(),
                     window_title: None,
                     window_at_input: None,
+                    file_dialog_at_input: None,
                 };
                 // An Alt's key-down is kept until its release says whether
                 // it was pressed alone; any other key-down ends that.
@@ -8903,6 +8917,7 @@ mod file_dialog_read_tests {
             held: Vec::new(),
             window_title: None,
             window_at_input: None,
+            file_dialog_at_input: None,
         }
     }
 
