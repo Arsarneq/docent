@@ -588,7 +588,7 @@ Four terms hold below:
 - a control of Docent's own process;
 - a control whose window does not answer within 50 ms (a busy or hung program), so that a change into such a window does not hold up the keys typed after it.
 
-**Described at its focus change.** When a program reports that an element of the foreground program took the focus, that element is described then. A keystroke that the second table below would leave with no element is recorded on it, outside the cases listed next. So a key that closes its own window (Escape in a dialog) and a key described after the person pressed on still name the element they went to. Nothing is written for the description. The element is the one the report names; where the accessibility interfaces give none for the report, it is the focused element, read while the window is in front and no focus change took place since the report. Its `described_after_ms` is the gap from the press to the moment the keystroke was recorded on it; the description itself can have been made before the press.
+**Described at its focus change.** When a program reports that an element of the foreground program took the focus, that element is described then. A keystroke that the second table below would leave with no element is recorded on it, outside the cases listed next. So a key that closes its own window (Escape in a dialog) and a key described after the person pressed on still name the element they went to. Nothing is written for the description. Where the report names a control with a window of its own that holds nothing else that can take the focus, the element is that control. For any other report (one that names a part of a window) it is the focused element, read while the window is in front and no focus change took place since the report. Its `described_after_ms` is the gap from the press to the moment the keystroke was recorded on it; the description itself can have been made before the press.
 
 A keystroke takes no such element, and the second table's last row holds, in exactly these cases:
 
@@ -597,7 +597,7 @@ A keystroke takes no such element, and the second table's last row holds, in exa
 - the element is in another top-level window than the keystroke's (a menu or a drop-down list in a window of its own);
 - the element is of a window the scope filters leave out (DCP-5), Docent's own among them;
 - its window does not answer within 50 ms, or the accessibility interfaces give no description of it;
-- the report named no element the interfaces give, and the focus or the window in front changed before the focused element was read;
+- the report named no such control, and the focus or the window in front changed before the focused element was read;
 - the description had not come half a second after the first keystroke that needed it, or sixteen later such reports came before the keystroke was recorded (a program slow to answer, a burst of focus changes).
 
 **A control that changed.** A field that became a password field is masked (DCP-11), and a control that came to hold other focusable elements is no control, from its first keystroke after one of these three, and no other:

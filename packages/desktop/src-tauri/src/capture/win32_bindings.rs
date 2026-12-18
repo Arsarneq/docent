@@ -3,25 +3,6 @@
 // `rustup update stable`, then
 // `cargo +stable run --locked --manifest-path packages/desktop/src-tauri/tools/bindgen/Cargo.toml`.
 #[inline]
-pub unsafe fn AccessibleObjectFromEvent(
-    hwnd: HWND,
-    dwid: u32,
-    dwchildid: u32,
-    ppacc: *mut Option<IAccessible>,
-    pvarchild: *mut VARIANT,
-) -> windows_core::HRESULT {
-    windows_core::link!("oleacc.dll" "system" fn AccessibleObjectFromEvent(hwnd : HWND, dwid : u32, dwchildid : u32, ppacc : *mut *mut core::ffi::c_void, pvarchild : *mut VARIANT) -> windows_core::HRESULT);
-    unsafe {
-        AccessibleObjectFromEvent(
-            hwnd,
-            dwid,
-            dwchildid,
-            core::mem::transmute(ppacc),
-            pvarchild,
-        )
-    }
-}
-#[inline]
 pub unsafe fn AttachThreadInput(
     idattach: u32,
     idattachto: u32,

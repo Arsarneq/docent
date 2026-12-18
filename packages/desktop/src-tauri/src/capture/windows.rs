@@ -48,7 +48,6 @@ use super::value_listener::{
     carried_of, CarriedValue, PasswordAnswer, Registrar, Slot, ValueListener,
 };
 use super::variant::Variant;
-use super::win32_bindings::{AccessibleObjectFromEvent, IAccessible};
 use super::win32_bindings::{
     CUIAutomation, CallNextHookEx, CloseHandle, CoCreateInstance, CoInitializeEx, CoUninitialize,
     DispatchMessageW, EnumWindows, GetAncestor, GetAsyncKeyState, GetClassNameW,
@@ -5827,28 +5826,16 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
             if window == 0 || !IsWindow(Some(hwnd)).as_bool() {
                 return None;
             }
-            let element = if super::worker_pool::focus_names_a_part(object, child) {
-                let mut accessible: Option<IAccessible> = None;
-                let mut named = VARIANT::default();
-                let found = AccessibleObjectFromEvent(
-                    hwnd,
-                    object as i32 as u32,
-                    child as i32 as u32,
-                    &mut accessible,
-                    &mut named,
-                );
-                // SAFETY: an out-value of the call, owned here and cleared once.
-                let named = Variant::from_raw(named);
-                if found.is_err() {
-                    return None;
-                }
-                uia.ElementFromIAccessible(accessible.as_ref()?, named.as_i32().unwrap_or(0))
-                    .ok()?
-            } else {
-                match self.control_element(window)? {
-                    (element, ControlNature::Own { .. }) => element,
-                    _ => return None,
-                }
+            // A part of a window has no handle to be read by: UI Automation
+            // gives no element for the accessible object of a control it
+            // serves itself (`ElementFromIAccessible` refuses those), so the
+            // caller reads the focused element for such a report.
+            if super::worker_pool::focus_names_a_part(object, child) {
+                return None;
+            }
+            let element = match self.control_element(window)? {
+                (element, ControlNature::Own { .. }) => element,
+                _ => return None,
             };
             uia_element_to_description(uia, &element)
         }

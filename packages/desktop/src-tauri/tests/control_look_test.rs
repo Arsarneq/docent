@@ -299,22 +299,17 @@ fn the_focused_control_is_read_without_asking_a_program() {
 // child, as the WinEvent carries them.
 
 /// A report that names a part of a window (the second item of the list, which
-/// has no window of its own) is described as that part.
+/// has no window of its own) gives no element by its handle: the list is not
+/// taken for its item, and the worker reads the focused element instead.
 #[test]
 #[serial]
-fn regression_996_a_focus_report_that_names_a_part_is_described_as_that_part() {
+fn a_focus_report_that_names_a_part_is_not_described_as_its_window() {
     let _desktop = DesktopGuard::new();
     let dialog = Dialog::open();
     let backend = Backend::new();
 
-    let element = backend
-        .0
-        .describe_focus_event(dialog.list, CLIENT, 2)
-        .expect("the item the report names was not described");
-    assert_eq!(element.tag, "ListItem", "got {element:?}");
-    assert_eq!(element.name.as_deref(), Some("Beta"));
-    assert!(!element.selector.is_empty());
-    assert!(!element.locators.is_empty(), "its locator candidates");
+    let element = backend.0.describe_focus_event(dialog.list, CLIENT, 2);
+    assert!(element.is_none(), "got {element:?}");
 }
 
 /// A report that names its window as a whole is the control, where the
