@@ -143,7 +143,9 @@ pub struct RawEvent {
     /// handle of the control that held the keyboard focus at the key (`0` when
     /// none was read, see `settle_key_on_its_control`); `part_focus` the
     /// number of the latest focus change that named a part of that control
-    /// (see [`PartFocusNote`]), with [`KEY_IN_OPEN_MENU`] in bit 62 where the
+    /// (see [`PartFocusNote`]), with [`KEY_PRESSED_ALONE`] in bit 61 on an
+    /// Alt's key-down dispatched again at its release, and
+    /// [`KEY_IN_OPEN_MENU`] in bit 62 where the
     /// system reported a menu of the key's program open at the key; and
     /// `layout_char`, in the low 32 bits, what the
     /// keyboard layout gives a punctuation key with no modifier, the dead-key
@@ -2163,7 +2165,8 @@ const UNIDENTIFIED_KEY: &str = "Unidentified";
 /// - Shift, Control and Alt by the empty name, which a caller skips, by
 ///   whichever code they come: generic, left or right. A press of one is no
 ///   `key` (DCP-9, DCP-13), and a key pressed while one is held states it in
-///   its own modifiers;
+///   its own modifiers. An Alt's key-down marked as pressed alone
+///   ([`KEY_PRESSED_ALONE`]) is the one such press with a name, `Alt`;
 /// - the space bar `Space` where no layout was read;
 /// - a key with a name of its own by that name
 ///   ([`super::key_value::named_key`]), the mode keys by the language of the
@@ -3599,7 +3602,8 @@ impl ContextIntroductions {
     /// - A `context_switch` or `context_open` (a foreground or window-create
     ///   event) introduces its window and needs no switch; a close introduces
     ///   nothing.
-    /// - A lone Shift, Ctrl or Alt press, which the worker drops (DCP-13),
+    /// - A press of Shift, Ctrl or Alt the worker drops (DCP-13: every one
+    ///   but an Alt marked as pressed alone, which is an action),
     ///   and an event with no window, count for nothing.
     /// - Any other event is an action. The session's first, where it comes
     ///   before any switch or open, is in the session's first context, which
@@ -5678,7 +5682,7 @@ fn handle_keyboard<B: AccessibilityBackend>(
     window_rect: Option<WindowRect>,
 ) {
     // Skip the empty name: every Shift, Control or Alt keydown, generic,
-    // left or right;
+    // left or right, but an Alt's marked as pressed alone, which has a name;
     // a key pressed while they are held reads them into its own modifiers.
     // The empty name is given by the key's code alone, whatever its layout.
     if is_modifier_only_key(&key_name(raw)) {

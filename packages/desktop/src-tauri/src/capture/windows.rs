@@ -3726,8 +3726,10 @@ unsafe extern "system" fn input_keyboard_ll_proc(
                     _ => {
                         // The read is the same for every key. The capture
                         // timings leave out the read at a press of Shift,
-                        // Ctrl or Alt alone, as the worker leaves the press
-                        // out: the recording writes nothing for it.
+                        // Ctrl or Alt, as the worker leaves the press out.
+                        // An Alt pressed alone is written from this press
+                        // dispatched again at its release, with this read
+                        // and no timed read of its own.
                         let alone = super::worker_pool::is_shift_ctrl_or_alt(kb_struct.vkCode);
                         input_method_state_of(control, hwnd, !alone)
                     }
