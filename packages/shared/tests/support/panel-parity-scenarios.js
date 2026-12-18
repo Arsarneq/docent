@@ -141,11 +141,15 @@ export function definePanelParityScenarios({ test, expect }) {
         await panel.capture(clickOn(selector));
       }
       await expect(pendingCount(page)).toHaveText('3');
-      await expect(page.locator('#pending-action-list .step-detail-index')).toHaveText([
-        '1',
-        '2',
-        '3',
-      ]);
+      const numbers = page.locator('#pending-action-list .step-detail-index');
+      await expect(numbers).toHaveText(['1', '2', '3']);
+
+      // The next step's list starts again at 1.
+      await page.fill('#narration-input', 'n');
+      await page.click('#btn-commit-step');
+      await expect(pendingCount(page)).toHaveText('0');
+      await panel.capture(clickOn('#n4'));
+      await expect(numbers).toHaveText(['1']);
     });
 
     // A re-recorded step keeps its number and its place in the list.
