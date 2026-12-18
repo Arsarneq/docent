@@ -856,3 +856,78 @@ test.describe('Desktop Panel — Adapter Capture Lifecycle', () => {
     await expect(page.locator('.step-detail-item')).toHaveCount(3);
   });
 });
+
+test.describe('Desktop Panel: the live list of a step', () => {
+  // The capture's workers deliver their actions as each has them, so an action
+  // can reach the panel behind one made after it. The pending list places it by
+  // its sequence id; the list the person sees has to place it the same way.
+  test('regression_760_an_action_delivered_late_is_listed_where_it_was_made', async ({ page }) => {
+    await openPanel(page, server);
+    await seedRecordedStep(page, {
+      project: 'Two programs',
+      recording: 'R',
+      actions: null,
+      narration: null,
+    });
+    const click = (sequence_id, context_id, text) => ({
+      type: 'click',
+      timestamp: Date.now(),
+      capture_mode: 'accessibility',
+      context_id,
+      sequence_id,
+      element: { text, tag: 'Button', selector: `#${text}` },
+    });
+    await fireCaptureActions(page, [
+      click(1, 1, 'First'),
+      click(3, 2, 'Third'),
+      click(2, 1, 'Second'),
+    ]);
+
+    const listed = page.locator('#pending-action-list > *');
+    await expect(listed).toHaveCount(3);
+    const texts = await listed.allTextContents();
+    expect(texts.map((t) => t.match(/First|Second|Third/)?.[0])).toEqual([
+      'First',
+      'Second',
+      'Third',
+    ]);
+  });
+
+  // The rows are a view of the pending actions. Where the two have come apart,
+  // the next action brings the whole list back to what is pending.
+  test('a list that fell behind the pending actions is rebuilt at the next action', async ({
+    page,
+  }) => {
+    await openPanel(page, server);
+    await seedRecordedStep(page, {
+      project: 'Fell behind',
+      recording: 'R',
+      actions: null,
+      narration: null,
+    });
+    const click = (sequence_id, text) => ({
+      type: 'click',
+      timestamp: Date.now(),
+      capture_mode: 'accessibility',
+      context_id: 1,
+      sequence_id,
+      element: { text, tag: 'Button', selector: `#${text}` },
+    });
+    await fireCaptureActions(page, [click(1, 'First'), click(3, 'Third')]);
+    const listed = page.locator('#pending-action-list > *');
+    await expect(listed).toHaveCount(2);
+    await page.evaluate(() => document.querySelector('#pending-action-list').firstChild.remove());
+
+    // The newest pending action, which a list not behind would take as one row.
+    await fireCaptureActions(page, [click(4, 'Fourth')]);
+
+    await expect(listed).toHaveCount(3);
+    const texts = await listed.allTextContents();
+    expect(texts.map((t) => t.match(/First|Third|Fourth/)?.[0])).toEqual([
+      'First',
+      'Third',
+      'Fourth',
+    ]);
+    await expect(page.locator('#pending-action-count')).toHaveText('3');
+  });
+});

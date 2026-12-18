@@ -71,9 +71,9 @@ use super::win32_bindings::{
     MSLLHOOKSTRUCT, MUI_LANGUAGE_NAME, OBJID_WINDOW, PM_NOREMOVE, POINT, PROPERTYID,
     RRF_RT_REG_DWORD, RRF_RT_REG_SZ, SMTO_ABORTIFHUNG, SMTO_BLOCK, SM_CXDOUBLECLK, SM_CYDOUBLECLK,
     UIA_HWND, VK_LWIN, VK_RWIN, VK_SHIFT, VT_EMPTY, WH_KEYBOARD_LL, WH_MOUSE_LL,
-    WINEVENT_OUTOFCONTEXT, WM_APP, WM_IME_CONTROL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_QUIT, WM_RBUTTONDOWN,
-    WM_SYSKEYDOWN, WM_USER, WPARAM, WS_CHILD,
+    WINEVENT_OUTOFCONTEXT, WM_APP, WM_IME_CONTROL, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_QUIT,
+    WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_USER, WPARAM, WS_CHILD,
 };
 use super::win32_bindings::{
     IAgileObject, IUIAutomationCacheRequest, IUIAutomationPropertyChangedEventHandler,
@@ -95,7 +95,7 @@ use super::pre_capture::{
 use super::scroll::KeyAttribution;
 use super::selection_input::SelectionInput;
 use super::timing;
-use super::timing_lines::Timings;
+use super::timing_lines::{Step, Subject, Timings};
 use super::waiting_accents::NoList;
 use super::worker_pool::{
     fallback_drain_and_seal, worker_loop_with_timings, AccessibilityBackend, ClickPress,
@@ -143,6 +143,17 @@ enum BridgeMessage {
         thread: u32,
         key_code: u32,
         held: u8,
+    },
+    /// A program reported a focus change in a recorded window of the
+    /// foreground program
+    /// ([`super::worker_pool::WorkerMessage::DescribeFocus`]): the window the
+    /// report came for, its object and child ids, and the focus epoch right
+    /// behind the report. FIFO-ordered ahead of every key pressed after it.
+    FocusReported {
+        window: i64,
+        object: i64,
+        child: i64,
+        epoch: u64,
     },
     /// `stop()` or a failed start ends the bridge: it returns the pool for
     /// shutdown without waiting for the Input_Thread to drop its sender, so a
@@ -663,6 +674,10 @@ thread_local! {
     /// timeout (`timing::input_method_read_timeout_ms`); 0 until then, and
     /// where the hook does not read.
     static INPUT_METHOD_QUESTION_LIMIT_MS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// The capture's timings, for the keyboard hook to note its read of the
+    /// input method in; `None` until the session's start sets them.
+    static INPUT_TIMINGS: std::cell::RefCell<Option<Timings>> =
+        const { std::cell::RefCell::new(None) };
 
     /// Timestamp of the most recent low-level input event (button press or
     /// release, key press, or wheel). Used to correlate WinEvent callbacks
@@ -687,6 +702,12 @@ thread_local! {
     /// key-down for a key already in it is a press key repeat generated.
     static INPUT_HELD_KEYS: std::cell::RefCell<super::held_keys::HeldKeys> =
         const { std::cell::RefCell::new(super::held_keys::HeldKeys::new()) };
+
+    /// The Alt key-down that may turn out to be pressed alone, from its
+    /// press to its release (DCP-13; see
+    /// [`super::worker_pool::AltAlone`]).
+    static INPUT_ALT_ALONE: std::cell::RefCell<super::worker_pool::AltAlone> =
+        const { std::cell::RefCell::new(super::worker_pool::AltAlone::new()) };
 
     /// Whose left Ctrl is down, the person's or Windows' own for AltGr, as
     /// the keyboard hook saw the left Ctrl and the right Alt go down and up
@@ -1029,6 +1050,12 @@ fn spawn_bridge(mut pool: WorkerPool) -> (std::sync::mpsc::Sender<BridgeMessage>
                     key_code,
                     held,
                 } => pool.unrecorded_key(layout, thread, key_code, held),
+                BridgeMessage::FocusReported {
+                    window,
+                    object,
+                    child,
+                    epoch,
+                } => pool.describe_focus(window, object, child, epoch),
                 BridgeMessage::Shutdown => break,
             }
         }
@@ -1292,6 +1319,7 @@ impl CaptureLayer for WindowsCapture {
         // never capture or flush.
         let (hooks_ready_tx, hooks_ready_rx) =
             std::sync::mpsc::channel::<Result<(), CaptureError>>();
+        let timings_for_input = self.timings.clone();
 
         let input_handle = thread::spawn(move || -> Result<(), CaptureError> {
             let thread_id = unsafe { GetCurrentThreadId() };
@@ -1329,6 +1357,7 @@ impl CaptureLayer for WindowsCapture {
                 raw_tx,
                 flush_requests,
                 hooks_ready_tx,
+                timings_for_input,
             )
         });
         self.input_thread = Some(input_handle);
@@ -1548,6 +1577,7 @@ impl CaptureLayer for WindowsCapture {
 /// # Requirements
 ///
 /// 1.1–1.5, 10.1–10.4
+#[allow(clippy::too_many_arguments)]
 fn input_thread_main(
     active: Arc<AtomicBool>,
     excluded_pid: Arc<AtomicU32>,
@@ -1556,6 +1586,7 @@ fn input_thread_main(
     raw_tx: std::sync::mpsc::Sender<BridgeMessage>,
     flush_requests: FlushQueue,
     hooks_ready: std::sync::mpsc::Sender<Result<(), CaptureError>>,
+    timings: Timings,
 ) -> Result<(), CaptureError> {
     // --- COM initialisation (STA, needed for the message pump) ---
     unsafe {
@@ -1586,6 +1617,7 @@ fn input_thread_main(
     INPUT_EXCLUDED_PID.with(|p| *p.borrow_mut() = Some(excluded_pid));
     INPUT_INCLUDED_PID.with(|p| *p.borrow_mut() = Some(included_pid));
     INPUT_FLUSH_REQUESTS.with(|q| *q.borrow_mut() = Some(flush_requests));
+    INPUT_TIMINGS.with(|t| *t.borrow_mut() = Some(timings));
 
     // Start the click pre-capture's describers (DCP-1). Without them a click
     // is dispatched with no element and its worker describes it (DCP-13).
@@ -2321,6 +2353,25 @@ fn input_dropped_window_event(event: u32) {
     });
 }
 
+/// Tell the pool of a focus change a program reported in a recorded window of
+/// the foreground program ([`BridgeMessage::FocusReported`]), so the element
+/// the report names is described now, apart from the keys (DCP-16). Nothing
+/// is asked of the window here.
+///
+/// Called on the WinEvent callback: one send, like an event's own.
+fn input_send_focus_report(window: i64, object: i64, child: i64, epoch: u64) {
+    INPUT_RAW_SENDER.with(|s| {
+        if let Some(sender) = s.borrow().as_ref() {
+            let _ = sender.send(BridgeMessage::FocusReported {
+                window,
+                object,
+                child,
+                epoch,
+            });
+        }
+    });
+}
+
 /// Tell the pool of a key that went down in a window the recording keeps
 /// nothing of ([`BridgeMessage::UnrecordedKey`]). The key can be a dead key,
 /// or take a waiting accent away, like any other: the typing worker takes
@@ -2783,6 +2834,10 @@ unsafe fn input_win_event_handle(
     if event == EVENT_OBJECT_FOCUS as u32 || event == EVENT_SYSTEM_FOREGROUND as u32 {
         focus_epoch_advance();
     }
+    // The epoch right behind this report: a key stamped with it was pressed
+    // with no focus change counted between the report and the press. Every
+    // advance is made on this thread, so none can fall between the two lines.
+    let epoch_at_report = FOCUS_EPOCH.load(Ordering::SeqCst);
     // Beside the count: a focus change that names a part of a window is
     // noted for that window, so a keystroke into the window tells a worker
     // that what the window holds may have changed.
@@ -2814,6 +2869,17 @@ unsafe fn input_win_event_handle(
 
     let timestamp = current_timestamp_ms();
     let window_handle = hwnd.0 as i64;
+
+    // A focus change in a recorded window of the foreground program: the
+    // element the report names is described now, by a worker (DCP-16).
+    if event == EVENT_OBJECT_FOCUS as u32 {
+        input_send_focus_report(
+            window_handle,
+            i64::from(id_object),
+            i64::from(id_child),
+            epoch_at_report,
+        );
+    }
 
     match event {
         x if x == EVENT_SYSTEM_FOREGROUND as u32 => {
@@ -3181,6 +3247,16 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
             WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN
         ) {
             focus_epoch_advance_by_person();
+        }
+        // An Alt held while a button is pressed or a wheel is turned is a
+        // modifier of that input, and was not pressed alone.
+        if matches!(
+            msg as i32,
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN
+        ) || msg == WM_MOUSEWHEEL as u32
+            || msg == WM_MOUSEHWHEEL as u32
+        {
+            INPUT_ALT_ALONE.with(|alt| alt.borrow_mut().other_input());
         }
 
         // A drag starts where the pointer first passes the threshold from a
@@ -3698,7 +3774,16 @@ unsafe extern "system" fn input_keyboard_ll_proc(
                 // with no window.
                 let input_method = match attribution {
                     KeyAttribution::NoWindow => None,
-                    _ => input_method_state_of(control, hwnd),
+                    _ => {
+                        // The read is the same for every key. The capture
+                        // timings leave out the read at a press of Shift,
+                        // Ctrl or Alt, as the worker leaves the press out.
+                        // An Alt pressed alone is written from this press
+                        // dispatched again at its release, with this read
+                        // and no timed read of its own.
+                        let alone = super::worker_pool::is_shift_ctrl_or_alt(kb_struct.vkCode);
+                        input_method_state_of(control, hwnd, !alone)
+                    }
                 };
                 // The key's number among its window's keys, counted here,
                 // where the key is sure to be sent: a worker that read a
@@ -3711,7 +3796,7 @@ unsafe extern "system" fn input_keyboard_ll_proc(
                     KeyAttribution::NoWindow => 0,
                     _ => KEYS_DISPATCHED.for_key(window_handle, kb_struct.vkCode),
                 };
-                input_dispatch_raw_event(RawEvent {
+                let key_down = RawEvent {
                     event_type: RawEventType::Keyboard,
                     sequence_id: 0,
                     timestamp,
@@ -3780,8 +3865,15 @@ unsafe extern "system" fn input_keyboard_ll_proc(
                     held: Vec::new(),
                     window_title: None,
                     window_at_input: None,
-                });
+                };
+                // An Alt's key-down is kept until its release says whether
+                // it was pressed alone; any other key-down ends that.
+                INPUT_ALT_ALONE.with(|alt| alt.borrow_mut().key_down(&key_down, repeat));
+                input_dispatch_raw_event(key_down);
             } else {
+                // No Alt whose keys the recording keeps nothing of is
+                // written as pressed alone.
+                INPUT_ALT_ALONE.with(|alt| alt.borrow_mut().other_input());
                 // A key the recording keeps nothing of: it still goes into
                 // the accents that wait.
                 let (keyboard_layout, caps_lock) = foreground_layout_and_caps_lock(thread_id);
@@ -3804,6 +3896,15 @@ unsafe extern "system" fn input_keyboard_ll_proc(
             // pressed in an excluded window moves the focus all the same.
             if super::worker_pool::key_may_move_focus(kb_struct.vkCode, modifiers) {
                 focus_epoch_advance_by_person();
+            }
+        } else if msg == WM_KEYUP as u32 || msg == WM_SYSKEYUP as u32 {
+            // The release of an Alt pressed with nothing held and with no
+            // other input since: the press acted by itself, and is
+            // dispatched again, marked, to be written (DCP-13).
+            let kb_struct = &*(l_param.0 as *const KBDLLHOOKSTRUCT);
+            let alone = INPUT_ALT_ALONE.with(|alt| alt.borrow_mut().key_up(kb_struct.vkCode));
+            if let Some(alone) = alone {
+                input_dispatch_raw_event(alone);
             }
         }
     }
@@ -3833,9 +3934,15 @@ const IMC_GETCONVERSIONMODE: usize = 0x0001;
 /// answer, is [`super::held_keys::read_input_method`]'s to state. The wait
 /// dispatches no message to this thread (`SMTO_BLOCK`), so no hook call runs
 /// inside it.
+///
+/// Where `timed`, the capture timings keep how long finding the
+/// input-method window and each ask took, and the whole read. With the
+/// timings off nothing is kept. With them on, keeping takes the timings'
+/// lock, which a worker holds only while it notes its own numbers.
 unsafe fn input_method_state_of(
     control: i64,
     foreground: HWND,
+    timed: bool,
 ) -> Option<super::held_keys::InputMethodState> {
     use super::held_keys::InputMethodQuestion;
     use hook_diagnostics::InputMethodReadOutcome;
@@ -3843,6 +3950,14 @@ unsafe fn input_method_state_of(
     if timeout_ms == 0 {
         return None;
     }
+    let mut timing = INPUT_TIMINGS
+        .with(|t| {
+            t.borrow()
+                .as_ref()
+                .filter(|_| timed)
+                .map(|on| on.start(Subject::KeyHook))
+        })
+        .unwrap_or_default();
     let started = Instant::now();
     let window = if control != 0 {
         HWND(control as *mut core::ffi::c_void)
@@ -3852,18 +3967,21 @@ unsafe fn input_method_state_of(
     let input_method_window = if window.0.is_null() {
         window
     } else {
-        ImmGetDefaultIMEWnd(window)
+        timing.timed(Step::InputMethodWindow, || ImmGetDefaultIMEWnd(window))
     };
     if input_method_window.0.is_null() {
         hook_diagnostics::input_method_read(started.elapsed(), InputMethodReadOutcome::NoWindow);
+        timing.keep();
         return None;
     }
     let state = super::held_keys::read_input_method(|question| {
-        let command = match question {
-            InputMethodQuestion::OpenStatus => IMC_GETOPENSTATUS,
-            InputMethodQuestion::ConversionMode => IMC_GETCONVERSIONMODE,
+        let (command, step) = match question {
+            InputMethodQuestion::OpenStatus => (IMC_GETOPENSTATUS, Step::OpenStatus),
+            InputMethodQuestion::ConversionMode => (IMC_GETCONVERSIONMODE, Step::ConversionMode),
         };
-        ask_input_method(input_method_window, command, timeout_ms)
+        timing.timed(step, || {
+            ask_input_method(input_method_window, command, timeout_ms)
+        })
     });
     let outcome = match state {
         None => InputMethodReadOutcome::NoAnswer,
@@ -3871,6 +3989,7 @@ unsafe fn input_method_state_of(
         Some(_) => InputMethodReadOutcome::Answered,
     };
     hook_diagnostics::input_method_read(started.elapsed(), outcome);
+    timing.keep();
     state
 }
 
@@ -5686,6 +5805,38 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
                 Some((_, ControlNature::Shared)) => ControlLook::Shared,
                 _ => ControlLook::Gone,
             }
+        }
+    }
+
+    /// A report that names its window as a whole is the window's own
+    /// element where the window holds the focus only itself; where it holds
+    /// other focusable elements the report does not say which has the focus,
+    /// and no element is given. Nor is one given for a report that names a
+    /// part of a window: the caller reads the focused element for those.
+    fn describe_focus_event(
+        &self,
+        window: i64,
+        object: i64,
+        child: i64,
+    ) -> Option<ElementDescription> {
+        let uia = self.uia.as_ref()?;
+        let hwnd = HWND(window as *mut _);
+        unsafe {
+            if window == 0 || !IsWindow(Some(hwnd)).as_bool() {
+                return None;
+            }
+            // A part of a window has no handle to be read by: UI Automation
+            // gives no element for the accessible object of a control it
+            // serves itself (`ElementFromIAccessible` refuses those), so the
+            // caller reads the focused element for such a report.
+            if super::worker_pool::focus_names_a_part(object, child) {
+                return None;
+            }
+            let element = match self.control_element(window)? {
+                (element, ControlNature::Own { .. }) => element,
+                _ => return None,
+            };
+            uia_element_to_description(uia, &element)
         }
     }
 

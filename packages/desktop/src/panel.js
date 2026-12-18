@@ -649,7 +649,7 @@ adapter.onPendingCountChange((count) => {
 
 // Live action list: render each action as it's captured
 adapter.onActionEvent((action) => {
-  appendLiveAction(action);
+  showLiveAction(action);
 });
 
 // The capture hooks went silent while the person worked (DCP-22): a warning
@@ -661,13 +661,24 @@ adapter.onCaptureNotice((notice) => {
   if (notice.kind === 'hook_silent' && isRecording) captureWarning.classList.remove('hidden');
 });
 
-function appendLiveAction(action) {
-  const html = renderStepDetailHtml([action]);
+// The rows are a view of the pending actions. An action can arrive behind one
+// made after it, and the adapter then places it in the pending list by its
+// sequence id (#760), so only an action that is the newest pending one, with a
+// row for each one before it, gets its row added last. Any other brings the
+// whole list back to what is pending.
+function showLiveAction(action) {
   pendingActionsSection.classList.remove('hidden');
-  const li = document.createElement('template');
-  li.innerHTML = html[0].trim();
-  pendingActionList.appendChild(li.content.firstChild);
-  pendingActionCount.textContent = pendingActionList.children.length;
+  const rows = pendingActionList.children;
+  const pending = adapter.getPendingActions();
+  const row = (one) => renderStepDetailHtml([one])[0].trim();
+  if (rows.length === pending.length - 1 && pending[pending.length - 1] === action) {
+    const li = document.createElement('template');
+    li.innerHTML = row(action);
+    pendingActionList.appendChild(li.content.firstChild);
+  } else {
+    pendingActionList.innerHTML = pending.map(row).join('');
+  }
+  pendingActionCount.textContent = rows.length;
 }
 
 function clearLiveActionList() {
@@ -1559,24 +1570,29 @@ function discardRerecord() {
 
 btnRerecordCancel.addEventListener('click', async () => {
   const wasRecordingBefore = previousRecordingView;
-  // A capture the cancel ends is stopped first and waited for (DCP-2: what its
-  // stop drains arrives apart from the stop's result), so the discard below
-  // also discards what the stop drains.
-  if (!wasRecordingBefore) {
-    if (isRecording) await stopWithCompleteness();
-    else await invoke('stop_capture');
-  }
+  const resume = wasRecordingBefore && isRecording;
+  // The capture is stopped first and waited for (DCP-2: what its stop drains
+  // arrives apart from the stop's result), so the discard below also discards
+  // what the stop drains: typing still open in its field belongs to the
+  // re-record (#980). A re-record paused after a recording that was running
+  // has no capture to stop.
+  if (isRecording) await stopWithCompleteness();
+  else if (!wasRecordingBefore) await invoke('stop_capture');
+  isRecording = false;
   discardRerecord();
   settleFocus('recording');
 
-  if (!wasRecordingBefore) {
-    isRecording = false;
-  } else {
-    // The capture keeps running as the recording's own: it measures again.
-    await invoke('set_capture_timings_measuring', { measuring: true });
+  try {
+    if (resume) {
+      // The capture runs again as the recording's own, and measures again.
+      await startPlainCapture();
+      isRecording = true;
+    }
+  } finally {
+    // A start that fails leaves the badge saying what is true: not recording.
+    updateRecordingUI();
+    updateCommitButton();
   }
-  updateRecordingUI();
-  updateCommitButton();
 });
 
 // The commit buttons (both narration and simple mode) already pass
