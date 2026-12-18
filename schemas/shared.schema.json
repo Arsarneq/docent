@@ -633,7 +633,7 @@
         "described_after_ms": {
           "type": ["integer", "null"],
           "minimum": 0,
-          "description": "Milliseconds between the action's timestamp and the moment this element description (including any locator match measurements) was captured, as observed by the capture layer. 0 means the element was described at the input itself. Larger values mean the description reflects the interface as it stood that long after the input — the action's effects may already have run. Null or absent when not observed."
+          "description": "Milliseconds between the action's timestamp and the moment this element description (including any locator match measurements) was captured, as observed by the capture layer. 0 means the element was described at the input itself. Larger values mean the description reflects the interface as it stood that long after the input — the action's effects may already have run. On a key action whose element was described before the key was pressed (at the focus change before it, or for a keystroke before it), the value is the time from the press to the moment the key was recorded on that element, and the description reflects the interface as it stood before the press. Null or absent when not observed."
         }
       },
       "dependentRequired": {

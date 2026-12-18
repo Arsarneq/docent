@@ -16,6 +16,9 @@
  *
  * Colors are derived from Chrome's own system color palette so the panel
  * feels native in both themes.
+ *
+ * Text on --color-accent-soft takes the -on-soft colors: the accent and the
+ * danger color themselves are below 4.5 to 1 on it in the light theme.
  */
 
 /* Auto: follow the browser */
@@ -32,7 +35,7 @@
   --color-text: light-dark(#202124, #e8eaed);
   --color-muted: light-dark(#5f6368, #9aa0a6);
   --color-danger: light-dark(#d93025, #f28b82);
-  --color-recording: light-dark(#c5221f, #f28b82);
+  --color-danger-on-soft: light-dark(#c5221f, #f28b82);
   --color-accent-on-soft: light-dark(#1558b0, #8ab4f8);
   --color-on-accent: light-dark(#fff, #202124);
 }
@@ -50,7 +53,7 @@
   --color-text: #202124;
   --color-muted: #5f6368;
   --color-danger: #d93025;
-  --color-recording: #c5221f;
+  --color-danger-on-soft: #c5221f;
   --color-accent-on-soft: #1558b0;
   --color-on-accent: #fff;
 }
@@ -68,7 +71,7 @@
   --color-text: #e8eaed;
   --color-muted: #9aa0a6;
   --color-danger: #f28b82;
-  --color-recording: #f28b82;
+  --color-danger-on-soft: #f28b82;
   --color-accent-on-soft: #8ab4f8;
   --color-on-accent: #202124;
 }
@@ -237,7 +240,7 @@ header {
 
 .badge--recording {
   background: var(--color-accent-soft);
-  color: var(--color-recording);
+  color: var(--color-danger-on-soft);
 }
 
 .badge--recording svg {
@@ -248,7 +251,7 @@ header {
 
 .badge--deleted {
   background: var(--color-accent-soft);
-  color: var(--color-danger);
+  color: var(--color-danger-on-soft);
   font-size: 10px;
   margin-left: 6px;
 }
@@ -1026,7 +1029,7 @@ input[type='password']:focus {
   margin-bottom: 12px;
   font-size: 12px;
   font-weight: 500;
-  color: var(--color-accent);
+  color: var(--color-accent-on-soft);
 }
 
 /* ── Storage-quota warning banner (#127) ──────────────────────────────────── */
@@ -1043,13 +1046,13 @@ input[type='password']:focus {
   margin-bottom: 12px;
   font-size: 12px;
   font-weight: 500;
-  color: var(--color-accent);
+  color: var(--color-accent-on-soft);
 }
 
 /* Hard quota failure (QuotaExceededError) — escalate to the danger palette. */
 .storage-quota-banner.exceeded {
   border-color: var(--color-danger);
-  color: var(--color-danger);
+  color: var(--color-danger-on-soft);
 }
 
 /* ── Desktop capture warning (DCP-22) ─────────────────────────────────────── */
@@ -1060,7 +1063,7 @@ input[type='password']:focus {
   border-bottom: 1px solid var(--color-danger);
   font-size: 12px;
   font-weight: 500;
-  color: var(--color-danger);
+  color: var(--color-danger-on-soft);
 }
 
 /* ── Desktop-specific controls ────────────────────────────────────────────── */
@@ -1157,7 +1160,7 @@ input[type='password']:focus {
 
 .attention-badge--conflict {
   background: var(--color-accent-soft);
-  color: var(--color-danger);
+  color: var(--color-danger-on-soft);
   border-color: var(--color-danger);
 }
 
@@ -1197,7 +1200,7 @@ input[type='password']:focus {
 
 .sync-workflow-redirect {
   font-size: 12px;
-  color: var(--color-danger);
+  color: var(--color-danger-on-soft);
   background: var(--color-accent-soft);
   padding: 6px 10px;
   border-radius: var(--radius);

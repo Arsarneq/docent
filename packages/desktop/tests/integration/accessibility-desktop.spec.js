@@ -14,6 +14,7 @@
 import { test, expect } from './coverage-fixture.js';
 import {
   createProject,
+  fireCaptureActions,
   installTauriMockServer,
   openPanel,
   seedRecordedStep,
@@ -34,7 +35,9 @@ async function settleFades(page) {
     // after the list is taken and the scan reads it mid-way.
     window.getComputedStyle(document.documentElement).color;
     const fades = document.getAnimations().filter((a) => a instanceof window.CSSTransition);
-    await Promise.all(fades.map((a) => a.finished));
+    // A fade that is cancelled (its element is hidden mid-way) rejects; it
+    // paints nothing more, so it has ended as far as the scan goes.
+    await Promise.all(fades.map((a) => a.finished.catch(() => {})));
   });
 }
 
@@ -155,6 +158,71 @@ for (const theme of THEMES)
         actions: null,
         narration: null,
       });
+
+      const violations = await runAxe(page);
+      expect(violations, formatViolations(violations)).toHaveLength(0);
+    });
+
+    // Regression: #1080 — the warning's red text on the soft accent
+    // background was below 4.5 to 1 in the light theme, and no scan showed it.
+    // https://github.com/Arsarneq/docent/issues/1080
+    test('regression_1080_recording_view_with_the_silent_hooks_warning_has_no_violations', async ({
+      page,
+    }) => {
+      await openThemedPanel(page, theme);
+      await seedRecordedStep(page, {
+        project: 'Silent A11y',
+        recording: 'Flow',
+        actions: null,
+        narration: null,
+      });
+      await fireCaptureActions(page, [{ type: 'hook_silent', silent_ms: 3000, timestamp: 1 }]);
+      await expect(page.locator('#capture-warning')).toBeVisible();
+
+      const violations = await runAxe(page);
+      expect(violations, formatViolations(violations)).toHaveLength(0);
+    });
+
+    // The re-record banner's accent text on the soft accent background was
+    // below 4.5 to 1 in the light theme too (#1080).
+    test('regression_1080_recording_view_during_a_re_record_has_no_violations', async ({
+      page,
+    }) => {
+      await openThemedPanel(page, theme);
+      await seedRecordedStep(page, {
+        project: 'Test Project',
+        recording: 'Flow',
+        actions: [OK_CLICK],
+        narration: 'Click OK',
+      });
+      await page.locator('[data-action="edit"]').first().click();
+      await expect(page.locator('#rerecord-banner')).toBeVisible();
+
+      const violations = await runAxe(page);
+      expect(violations, formatViolations(violations)).toHaveLength(0);
+    });
+
+    // The other texts the shared stylesheet puts on the soft accent background
+    // (#1080). The views that show them need a deleted step version, a sync
+    // conflict, a sync item opened in the wrong view or the extension's
+    // storage near or at its limit, so the elements are put into the open
+    // panel as the panel's own code writes them and judged with its stylesheet.
+    test('regression_1080_text_on_the_soft_accent_background_has_no_violations', async ({
+      page,
+    }) => {
+      await openThemedPanel(page, theme);
+      await page.evaluate(() => {
+        document.querySelector('#view-projects').insertAdjacentHTML(
+          'afterbegin',
+          `<p><span class="badge badge--deleted">deleted</span></p>
+           <p><button type="button" class="attention-badge attention-badge--review">Review</button></p>
+           <p><button type="button" class="attention-badge attention-badge--conflict">Conflict</button></p>
+           <div class="storage-quota-banner">Storage is almost full.</div>
+           <div class="storage-quota-banner exceeded">Storage is full.</div>
+           <p class="sync-workflow-redirect" role="status">This item is a conflict; showing the conflict resolution view instead.</p>`,
+        );
+      });
+      await expect(page.locator('.sync-workflow-redirect')).toBeVisible();
 
       const violations = await runAxe(page);
       expect(violations, formatViolations(violations)).toHaveLength(0);
