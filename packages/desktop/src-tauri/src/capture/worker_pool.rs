@@ -2448,6 +2448,14 @@ pub trait AccessibilityBackend: Send + 'static {
         None
     }
 
+    /// Whether the control with window handle `control` answers, right now,
+    /// that it is a password field; `false` when it is gone or gives no answer.
+    /// Asked before its value is read, so a field a program made a password
+    /// field after it was described is not read as a plain one.
+    fn control_is_password(&self, _control: i64) -> bool {
+        false
+    }
+
     /// Whether the window `control` answers a message within
     /// [`PROMPT_ANSWER_MS`] (a program not hung). Asked before the look ahead
     /// of the keys ([`WorkerMessage::LookAtFocus`]), which no key waits on, so
@@ -5814,9 +5822,25 @@ fn handle_value_change<B: AccessibilityBackend>(
         } else {
             carried_for(last_key, backend)
         };
-        if matches!(carried, FromEvent::Password) {
+        // With no event to carry it, the field is asked whether it is a
+        // password field now, before its value is read: a program may have
+        // made it one after it was described (DCP-11). The ask is timed with
+        // the read, so a field that answers it is one fills no value step, as
+        // a masked field fills none.
+        let asked = !is_password && !matches!(carried, FromEvent::Password | FromEvent::Value(_));
+        let ask_started = state.timing.mark();
+        let password_now = asked && backend.control_is_password(key_control);
+        if matches!(carried, FromEvent::Password) || password_now {
             as_password_field(&mut element);
             remember_as_password_field(&mut state.typing_focus, &element);
+            // The control is one from now on, for the keys pressed in it after.
+            if let Some(known) = state
+                .controls
+                .get_mut(&key_control)
+                .and_then(|k| k.element.as_mut())
+            {
+                as_password_field(known);
+            }
             is_password = true;
         }
         let value = if is_password {
@@ -5827,7 +5851,11 @@ fn handle_value_change<B: AccessibilityBackend>(
             element.value = Some(value.clone());
             value
         } else {
-            let started = state.timing.mark();
+            let started = if asked {
+                ask_started
+            } else {
+                state.timing.mark()
+            };
             let read = backend.control_value(key_control);
             state.timing.took(Step::Value, started);
             match read {
@@ -7294,9 +7322,14 @@ fn handle_keyboard<B: AccessibilityBackend>(
     let value_at_dead_key = if !dead {
         None
     } else if control != 0 {
-        // Part of naming the dead key: what its accent may join.
+        // Part of naming the dead key: what its accent may join. A password
+        // field's value is never read.
         let started = state.timing.mark();
-        let value = backend.control_value(control);
+        let value = if backend.control_is_password(control) {
+            None
+        } else {
+            backend.control_value(control)
+        };
         state.timing.took(Step::Name, started);
         value
     } else if described_now {

@@ -7332,6 +7332,21 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
         }
     }
 
+    fn control_is_password(&self, control: i64) -> bool {
+        let Some(uia) = self.uia.as_ref() else {
+            return false;
+        };
+        let hwnd = HWND(control as *mut _);
+        unsafe {
+            if control == 0 || !IsWindow(Some(hwnd)).as_bool() {
+                return false;
+            }
+            uia.ElementFromHandle(UIA_HWND(control as isize as *mut _))
+                .map(|element| get_is_password(&element))
+                .unwrap_or(false)
+        }
+    }
+
     fn window_title(&self, window_handle: i64) -> String {
         let hwnd = HWND(window_handle as *mut _);
         unsafe { get_window_title(hwnd) }

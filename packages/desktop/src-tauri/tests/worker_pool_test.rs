@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::Arc;
 
+use docent_desktop_lib::capture::action_mapping::PASSWORD_MASK;
 use docent_desktop_lib::capture::key_value::{answer_param, Held, LayoutAnswer};
 use docent_desktop_lib::capture::value_listener::{
     Carried as CarriedEvent, CarriedValue, FieldKey, Slot,
@@ -5223,6 +5224,9 @@ struct Controls {
     /// The value listener's slot, holding the events of the field watched
     /// last (see `watch_value`).
     slot: Arc<Slot>,
+    /// The controls that answer, when asked now, that they are password
+    /// fields, whatever their description said.
+    password: Vec<i64>,
     /// Events of a field received only after the worker's ask for a carried
     /// value numbered as given (counted from 1), each kept as `carry` keeps
     /// it once that ask is answered.
@@ -5447,6 +5451,10 @@ impl AccessibilityBackend for MovingFocusBackend {
             return Some(value.to_string());
         }
         controls.own.get(&control).and_then(|e| e.text.clone())
+    }
+
+    fn control_is_password(&self, control: i64) -> bool {
+        self.controls.lock().unwrap().password.contains(&control)
     }
 
     fn keys_dispatched(&self, window: i64) -> u64 {
@@ -11753,6 +11761,94 @@ fn on_field(actions: &[&str]) -> Vec<String> {
     actions.iter().map(|a| format!("{a} {IN_FIELD}")).collect()
 }
 
+/// A program made the field a password field after it was described as a
+/// plain one (no event told the desktop): the value change is read from the
+/// field as it is now, a password field, so the key is one masked `type`,
+/// whether the field answers a value read or refuses it, and its character is
+/// written nowhere.
+#[test]
+fn regression_noissue_a_field_that_became_a_password_field_after_its_description_writes_a_masked_type(
+) {
+    for reads in [vec![Some(("s", 1))], vec![None]] {
+        let controls = Controls {
+            reads: reads.into_iter().collect(),
+            password: vec![FIELD],
+            ..field_controls("")
+        };
+        let (backend, _scene, _queries, controls) =
+            MovingFocusBackend::with_controls(save_button_focused(), controls);
+        let harness = WorkerTestHarness::new(backend);
+        let t = now_ms();
+        harness.send_event(numbered_in_field(packet_key(1, t, u16::from(b's')), 1));
+        harness.send_event(control_value_change(2, t + 1, FIELD));
+        thread::sleep(Duration::from_millis(300));
+        let actions = typed_actions_of(&harness.shutdown());
+        let masked = format!("type {PASSWORD_MASK}");
+        assert_eq!(
+            actions,
+            on_field(&[masked.as_str()]),
+            "one masked type, no key naming the character"
+        );
+        assert_eq!(
+            controls.lock().unwrap().value_reads,
+            0,
+            "the value is not read"
+        );
+    }
+}
+
+/// Once the field has answered that it is a password field, it is one for
+/// the keys after: a key whose value change never comes (the capture stops
+/// first) is part of the masked `type`, not a key naming its character.
+#[test]
+fn regression_noissue_a_key_after_a_field_answered_it_is_a_password_field_is_masked() {
+    let controls = Controls {
+        password: vec![FIELD],
+        ..field_controls("")
+    };
+    let (backend, _scene, _queries, controls) =
+        MovingFocusBackend::with_controls(save_button_focused(), controls);
+    let harness = WorkerTestHarness::new(backend);
+    let t = now_ms();
+    harness.send_event(numbered_in_field(packet_key(1, t, u16::from(b's')), 1));
+    harness.send_event(control_value_change(2, t + 1, FIELD));
+    harness.send_event(numbered_in_field(packet_key(3, t + 2, u16::from(b'e')), 2));
+    thread::sleep(Duration::from_millis(300));
+    let actions = typed_actions_of(&harness.shutdown());
+    assert!(
+        actions.iter().all(|a| !a.starts_with("key ")),
+        "no key names a character: {actions:?}"
+    );
+    assert_eq!(
+        controls.lock().unwrap().value_reads,
+        0,
+        "the value is not read"
+    );
+}
+
+/// A dead key in a field that answers it is a password field does not read
+/// the field's value to name what its accent may join.
+#[test]
+fn regression_noissue_a_dead_key_in_a_field_that_answers_password_reads_no_value() {
+    let controls = Controls {
+        password: vec![FIELD],
+        ..field_controls("")
+    };
+    let (backend, _scene, _queries, controls) =
+        MovingFocusBackend::with_controls(save_button_focused(), controls);
+    let harness = WorkerTestHarness::new(backend);
+    let mut key = dead_key(1);
+    key.callback_params[1] = FIELD;
+    harness.send_event(key);
+    thread::sleep(Duration::from_millis(300));
+    harness.shutdown();
+    assert_eq!(
+        controls.lock().unwrap().value_reads,
+        0,
+        "the value is not read"
+    );
+}
+
 // Regression: #761 — the value of the second `a` was read after the
 // Backspace had landed, and the `type` written at the Backspace held "a"
 // where the person had "aa".
@@ -14283,6 +14379,33 @@ fn a_key_that_is_dead_only_unshifted_is_no_dead_key_when_pressed_with_shift() {
             "asked: {asked}"
         );
     }
+}
+
+/// A field a program made a password field after it was described shows in
+/// the block as a masked field does: its value change fills no value step,
+/// since the ask whether it is a password field is timed with the read it
+/// spares.
+#[test]
+fn a_field_that_answers_it_is_a_password_field_fills_no_value_step() {
+    let controls = Controls {
+        password: vec![FIELD],
+        ..field_with_reads(&[("s", 1)])
+    };
+    let (backend, _scene, _queries, _controls) =
+        MovingFocusBackend::with_controls(save_button_focused(), controls);
+    let block = block_of(backend, |harness| {
+        let t = now_ms();
+        harness.send_event(numbered_in_field(packet_key(1, t, u16::from(b's')), 1));
+        harness.send_event(control_value_change(2, t + 1, FIELD));
+    });
+    let value = block
+        .lines()
+        .find(|l| l.starts_with("capture-timings value-change value "));
+    assert!(value.is_some_and(|l| l.ends_with(" -")), "{block:?}");
+    let total = block
+        .lines()
+        .find(|l| l.starts_with("capture-timings value-change total "));
+    assert!(total.is_some_and(|l| !l.ends_with(" -")), "{block:?}");
 }
 
 /// A key that is dead with Shift or with AltGr held (the Danish acute key

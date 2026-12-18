@@ -339,6 +339,31 @@ fn the_value_is_read_from_the_control_as_it_is_now() {
     );
 }
 
+/// Whether a control is a password field is read as it is now: a field the
+/// program made one after it was created answers that it is one.
+#[test]
+#[serial]
+fn a_field_made_a_password_field_in_place_answers_that_it_is_one() {
+    let _desktop = DesktopGuard::new();
+    // EM_SETPASSWORDCHAR: the edit control's own message for a password character.
+    const EM_SETPASSWORDCHAR: u32 = 0x00CC;
+    let dialog = Dialog::open();
+    let backend = Backend::new();
+
+    assert!(backend.0.control_is_password(dialog.password));
+    assert!(!backend.0.control_is_password(dialog.field));
+    assert!(!backend.0.control_is_password(0));
+    unsafe {
+        let _ = SendMessageW(
+            HWND(dialog.field as *mut _),
+            EM_SETPASSWORDCHAR,
+            WPARAM(usize::from(b'*')),
+            LPARAM(0),
+        );
+    }
+    assert!(backend.0.control_is_password(dialog.field));
+}
+
 /// A control that has no value gives none, where an emptied field gives an
 /// empty one.
 #[test]

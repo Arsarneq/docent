@@ -82,8 +82,9 @@ pub enum Step {
     /// none. On the path through the focus a value change's value is read
     /// inside the description.
     Describe,
-    /// The key named by its layout, and at a dead key the value of its field
-    /// read from its control.
+    /// The key named by its layout, and at a dead key the ask whether its
+    /// field is a password field and, unless it is, its value read from its
+    /// control.
     Name,
     /// The modifiers read.
     Modifiers,
@@ -93,8 +94,10 @@ pub enum Step {
     Languages,
     /// The held actions: the lock, the flushes and the sends.
     Buffers,
-    /// The value read from the control for a value change. On the path
-    /// through the focus the value is read inside [`Step::Describe`].
+    /// The value read from the control for a value change, with the ask
+    /// before it whether the control is a password field; a control that
+    /// answers it is one fills no value step. On the path through the focus
+    /// the value is read inside [`Step::Describe`].
     Value,
     /// The focus count read.
     FocusCount,
