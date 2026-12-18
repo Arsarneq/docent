@@ -6696,13 +6696,28 @@ fn handle_keyboard<B: AccessibilityBackend>(
         let behind_dead_keys = waiting > 0
             && waiting == buffers.pending_keys.len()
             && buffers.dead_keys_wait_in(context_id, &key_element);
+        // A key that enters text by itself (Tab, Enter), with no key
+        // buffered, is the same: its own text is its effect and no `type`
+        // (docent#1116). What the field held before it is the value last
+        // taken for the field.
+        let own_text = own_text_of(&key);
         if behind_dead_keys {
             buffers.dead_keys_written = Some(DeadKeysWritten {
                 context_id,
                 element: key_element.clone(),
                 accents: buffers.waiting_accents.iter().flatten().copied().collect(),
-                own_text: own_text_of(&key),
+                own_text,
                 before: buffers.value_at_dead_key.clone(),
+                no_key_since: true,
+                dead_key_then_text: None,
+            });
+        } else if !own_text.is_empty() && buffers.pending_keys.is_empty() {
+            buffers.dead_keys_written = Some(DeadKeysWritten {
+                context_id,
+                element: key_element.clone(),
+                accents: Vec::new(),
+                own_text,
+                before: None,
                 no_key_since: true,
                 dead_key_then_text: None,
             });

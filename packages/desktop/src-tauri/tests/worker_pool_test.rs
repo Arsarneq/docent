@@ -12466,6 +12466,82 @@ fn a_dead_key_and_the_key_behind_it_are_keys_where_the_program_drops_the_accent(
     );
 }
 
+/// Typing `c`, then a key that is no typing key whose own text the program
+/// enters in the field (`after`), and then `more` typed (`""` for none).
+fn typed_then_key_with_its_own_text(vk: u32, after: &str, more: &str) -> Vec<String> {
+    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(in_dialog(layout_key(1, now_ms(), 0x43)));
+    field_holds(&scene, "c");
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(in_dialog(layout_key(3, now_ms(), vk)));
+    field_holds(&scene, after);
+    harness.send_event(in_dialog(value_change(4, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    let mut seq = 4;
+    let mut held = after.to_string();
+    for character in more.chars() {
+        seq += 1;
+        harness.send_event(in_dialog(layout_key(
+            seq,
+            now_ms(),
+            character.to_ascii_uppercase() as u32,
+        )));
+        held.push(character);
+        field_holds(&scene, &held);
+        seq += 1;
+        harness.send_event(in_dialog(value_change(seq, now_ms(), DIALOG)));
+        thread::sleep(Duration::from_millis(150));
+    }
+    thread::sleep(Duration::from_millis(900));
+    types_and_keys(&harness.shutdown())
+}
+
+// Regression: #1116 — a Tab pressed in Notepad after typing was written as
+// its `key` and again as a second `type` holding the text and the tab
+// character the key entered by itself.
+// https://github.com/Arsarneq/docent/issues/1116
+#[test]
+fn regression_1116_a_tab_that_enters_a_tab_character_is_its_key_and_no_type() {
+    assert_eq!(
+        typed_then_key_with_its_own_text(0x09, "c\t", ""),
+        vec!["type c", "key Tab"]
+    );
+}
+
+// Regression: #1116 — the same for Enter and the line break it enters in a
+// field of several lines.
+// https://github.com/Arsarneq/docent/issues/1116
+#[test]
+fn regression_1116_an_enter_that_enters_a_line_break_is_its_key_and_no_type() {
+    assert_eq!(
+        typed_then_key_with_its_own_text(0x0D, "c\r\n", ""),
+        vec!["type c", "key Enter"]
+    );
+}
+
+/// Text typed after a Tab that entered its tab character is the field's
+/// `type`, holding the field's whole value.
+#[test]
+fn text_typed_after_a_tab_that_entered_its_tab_character_is_the_whole_value() {
+    assert_eq!(
+        typed_then_key_with_its_own_text(0x09, "c\t", "d"),
+        vec!["type c", "key Tab", "type c\td"]
+    );
+}
+
+/// A Tab whose change of the field is more than its own text (it replaced
+/// the text selected) is its `key` and the field's `type`: the key does not
+/// state what it replaced.
+#[test]
+fn a_tab_that_replaced_the_text_selected_is_its_key_and_the_type() {
+    assert_eq!(
+        typed_then_key_with_its_own_text(0x09, "\t", ""),
+        vec!["type c", "key Tab", "type \t"]
+    );
+}
+
 /// A field that held the accent already: the file is the same whether the
 /// value after the dead key and Tab holds one more of it or as many as
 /// before.
@@ -12616,11 +12692,11 @@ fn a_value_that_lost_text_behind_a_dead_key_and_the_key_behind_it_is_a_type() {
     }
 }
 
-/// Only the key pressed behind the dead key has its own text taken for the
-/// two keys' effect. The line break of an Enter pressed after it is written
-/// as behind any key that enters no text (DCP-9).
+/// An Enter pressed after the key behind the dead key: its line break is its
+/// own effect too, as behind any key that enters text by itself (DCP-9), and
+/// no `type`.
 #[test]
-fn the_text_of_a_key_pressed_after_the_key_behind_a_dead_key_is_a_type() {
+fn the_text_of_a_key_pressed_after_the_key_behind_a_dead_key_is_its_own_effect() {
     let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
     let harness = WorkerTestHarness::new(backend);
     harness.send_event(dead_key(1));
@@ -12636,7 +12712,7 @@ fn the_text_of_a_key_pressed_after_the_key_behind_a_dead_key_is_a_type() {
     harness.event_tx.send(WorkerMessage::EndTyping).unwrap();
     assert_eq!(
         types_and_keys(&harness.shutdown()),
-        vec!["key Dead", "key Enter", "key Enter", "type \u{b4}\r\n\r\n"]
+        vec!["key Dead", "key Enter", "key Enter"]
     );
 }
 

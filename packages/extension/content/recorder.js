@@ -1780,6 +1780,11 @@
   // accent and the key's own text in separate tasks, the later one after the
   // presses were written. Null otherwise.
   let keyBehindDeadKeyDown = null;
+  // A key that enters text by itself (Tab, Enter), written as a `key` with
+  // no dead key waiting (`{ code, key, secret }`), until it is released or
+  // another key is pressed: the text the browser enters for it is its effect
+  // (#1116). Null otherwise.
+  let keyWithOwnTextDown = null;
 
   /**
    * Whether the text the browser entered is what the keys that wait made it
@@ -1809,13 +1814,17 @@
     const behind =
       keyBehindDeadKeyDown !== null &&
       (typed || isKeysOwnText(keyBehindDeadKeyDown.key, e.inputType, e.data));
+    const own =
+      keyWithOwnTextDown !== null &&
+      !keyWithOwnTextDown.secret &&
+      isKeysOwnText(keyWithOwnTextDown.key, e.inputType, e.data);
     const again =
       typed &&
       alone !== null &&
       alone.dead &&
       alone.field === deadKeyWrittenIn &&
       (alone.field === target || alone.el === e.target);
-    const entered = open && (behind || again);
+    const entered = open && (behind || again || own);
     if (entered && again) alone.keyBehindDeadKey = true;
     if (entered && takesEntry(e.target)) {
       fieldValueAtFocus.set(e.target, e.target.value);
@@ -1829,6 +1838,7 @@
     pendingKeys = [];
     deadKeyWrittenIn = null;
     keyBehindDeadKeyDown = null;
+    keyWithOwnTextDown = null;
     heldBehindPendingKeys = [];
     editableAtKeyBehind = null;
     editableReadAtPress = false;
@@ -2547,6 +2557,7 @@
       // as a `key` waits past it.
       if (mayBeText && !dead) deadKeyWrittenIn = null;
       keyBehindDeadKeyDown = null;
+      keyWithOwnTextDown = null;
       // The entry the person made in the field is complete before this press,
       // and the browser's `change` for it comes only while it handles the
       // press (Enter's submission, the blur Tab causes), or later. Noted here
@@ -2657,6 +2668,9 @@
       markKeyEvent();
       if (mayBeText || press.behindDead) pendingKeys.push(press);
       else writeKeyPress(press);
+      if (!mayBeText && !press.behindDead && (key === 'Tab' || key === 'Enter')) {
+        keyWithOwnTextDown = { code: e.code, key, secret: Boolean(secret) };
+      }
       if (press.behindDead) {
         // In a sensitive element nothing changes: the dead key there is the
         // element's masked entry.
@@ -2722,6 +2736,7 @@
       // A press released with no text entered was a key.
       if (active) resolvePendingKeys(waitsForMore);
       if (keyBehindDeadKeyDown?.code === e.code) keyBehindDeadKeyDown = null;
+      if (keyWithOwnTextDown?.code === e.code) keyWithOwnTextDown = null;
       // An Alt let go while it still waits was pressed alone: it is a key.
       // A dead key that waits is left waiting, as at any press of a modifier.
       const aloneAlt = altAlone?.code === e.code ? altAlone.press : null;

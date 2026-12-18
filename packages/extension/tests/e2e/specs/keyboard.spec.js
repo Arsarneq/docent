@@ -2251,14 +2251,13 @@ test.describe('Every key press that is not text', () => {
     ]);
   });
 
-  test('the_text_of_a_key_pressed_after_the_key_behind_a_dead_key_is_a_type', async ({
+  test('the_text_of_a_key_pressed_after_the_key_behind_a_dead_key_is_its_own_effect', async ({
     testPage,
     serviceWorker,
     context,
   }) => {
-    // Only the key pressed behind the dead key has its own text taken for
-    // the two keys' effect: the line break of the Enter after it is the text
-    // area's entry, as behind any Enter.
+    // The line break of the Enter pressed after the key behind the dead key
+    // is that Enter's own effect, as behind any Enter, and no entry.
     const session = await context.newCDPSession(testPage);
     const dead = { key: 'Dead', code: 'Equal', windowsVirtualKeyCode: 221 };
     const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 };
@@ -2276,9 +2275,8 @@ test.describe('Every key press that is not text', () => {
       ['key', 'Dead'],
       ['key', 'Enter'],
       ['key', 'Enter'],
-      ['type', await testPage.inputValue('#area')],
     ]);
-    expect(actions[3][1]).toBe('´\n\n');
+    expect(await testPage.inputValue('#area')).toBe('´\n\n');
   });
 
   test('a_dead_key_behind_one_written_at_a_click_is_a_key_where_accents_waited', async ({
@@ -3629,6 +3627,8 @@ test.describe('The entry a key ends', () => {
       <button id="submit" type="submit">Go</button>
     </form>
     <textarea id="area"></textarea>
+    <textarea id="tabs" onkeydown="if (event.key === 'Tab') { event.preventDefault(); document.execCommand('insertText', false, '\\t'); }"></textarea>
+    <div id="editable" contenteditable="true"></div>
     <input id="prefilled" type="text" value="start">
     <button id="elsewhere">Elsewhere</button>
   </body></html>`;
@@ -3663,6 +3663,38 @@ test.describe('The entry a key ends', () => {
     ]);
     expect(actions[1].timestamp).toBeLessThanOrEqual(actions[2].timestamp);
   });
+
+  // Regression: #1116 — the text a key enters by itself (Enter's line break,
+  // Tab's tab character) was written again as a second `type` behind the
+  // key, holding the text typed before and the key's own text.
+  // https://github.com/Arsarneq/docent/issues/1116
+  for (const [name, selector, key, more, typed] of [
+    ['an_Enter_in_a_text_area', '#area', 'Enter', '', null],
+    ['an_Enter_in_editable_content', '#editable', 'Enter', '', null],
+    ['a_Tab_the_page_enters_as_a_tab_character', '#tabs', 'Tab', '', null],
+    ['text_typed_after_an_Enter_in_a_text_area', '#area', 'Enter', 'd', 'c\nd'],
+  ]) {
+    test(`regression_1116_${name}_is_its_key_and_no_type_for_its_own_text`, async ({
+      testPage,
+      serviceWorker,
+    }) => {
+      await testPage.click(selector);
+      await testPage.keyboard.type('c');
+      await testPage.keyboard.press(key);
+      await testPage.keyboard.type(more);
+      await testPage.click('#elsewhere');
+      await waitForActionsToSettle(serviceWorker, testPage);
+
+      const actions = await getPendingActions(serviceWorker);
+      expect(summary(actions)).toEqual([
+        ['click', selector],
+        ['type', 'c', selector],
+        ['key', key, selector],
+        ...(typed === null ? [] : [['type', typed, selector]]),
+        ['click', '#elsewhere'],
+      ]);
+    });
+  }
 
   test('regression_703_text_typed_before_Tab_is_written_before_the_Tab', async ({
     testPage,

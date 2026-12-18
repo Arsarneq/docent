@@ -281,6 +281,8 @@ Three cases stay open:
 
 Every `key` is written once per press, a repeated key too. DCP-11 states the masked `type` of a key that enters text on a field the panel finds sensitive or on no element.
 
+**Text a key enters by itself.** Tab and Enter are no typing keys, and a program can enter their own text in the field (Tab's tab character, Enter's line break). A value change of the field the key was pressed in, with no key buffered at its press and no key pressed since, where the field gained one run of that key's own text and nothing else, is the key's effect and no `type` (core CP-6). Any other change behind it (text it replaced, text taken out) is the field's `type`. Text typed afterwards is typing as any other (DCP-17 states the same behind a dead key).
+
 A typing key pressed with no shortcut modifier is a printable keystroke. A key not yet in the file, because its value change or the end of the typing has not come, is called buffered below, and a value change that turns buffered keys into the `type` supersedes them. Three clauses hold where the value does not account for every key: DCP-16 (the element), DCP-17 (dead keys) and DCP-18 (a value read too late).
 
 **A field that took a paste or a drop.** These mark a field that takes typed text, a closed list:
