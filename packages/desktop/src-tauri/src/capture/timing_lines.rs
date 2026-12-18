@@ -1,12 +1,14 @@
-// Capture timings: how long the steps of the typing worker took, kept while
-// a capture runs with the capture timings switch on and written to stderr as
+// Capture timings: how long the steps of the typing worker took, and the
+// keyboard hook's read of the input method at a key press, kept while a
+// capture runs with the capture timings switch on and written to stderr as
 // one block when the capture stops (docs/test/e2e/desktop.md, Running the
 // suite). Off by default.
 //
 // For each subject and each of its steps the block gives the largest duration
 // measured, or [`UNSEEN`] where none was, and for the looks ahead of any key
 // how many ended each way. Every duration starts inside the handling of one
-// event: nothing is measured from the time an event arrived. The block holds
+// event, on the worker or on the hook: nothing is measured from the time an
+// event arrived. The block holds
 // fixed words and numbers only: what is kept is numbers and the enums below,
 // so no key, character, value, title or element can reach it. What is and is
 // not measured, and what the block shows, are stated in that doc.
@@ -26,6 +28,9 @@ pub const UNSEEN: &str = "-";
 /// What a duration is of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Subject {
+    /// The keyboard hook's read of the input method at a key press, before
+    /// the key reaches the typing worker.
+    KeyHook,
     /// A keystroke the typing worker handled.
     Key,
     /// A value change the typing worker handled.
@@ -35,16 +40,43 @@ pub enum Subject {
     LookAhead,
 }
 
-const SUBJECTS: [Subject; 3] = [Subject::Key, Subject::ValueChange, Subject::LookAhead];
+const SUBJECTS: [Subject; 4] = [
+    Subject::KeyHook,
+    Subject::Key,
+    Subject::ValueChange,
+    Subject::LookAhead,
+];
 
-/// A step a worker took, each a call that can wait on the system or on a
-/// program, and the whole of the handling.
+/// A step a worker or the keyboard hook took, each a call that can wait on
+/// the system or on a program, and the whole of the handling. A key's
+/// settling has a step for its whole too, beside the steps of the calls
+/// inside it: each step keeps its own largest duration, so the whole cannot
+/// be added up from them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Step {
     /// The event's window: its root and its rectangle.
     Window,
-    /// The key settled on the control it was pressed in.
+    /// The control's input-method window found.
+    InputMethodWindow,
+    /// The input-method window asked whether its input method is on.
+    OpenStatus,
+    /// The input-method window asked for its conversion mode.
+    ConversionMode,
+    /// The key settled on the control it was pressed in: the whole of it,
+    /// the six steps after this one inside it.
     Settle,
+    /// Inside the settling: the focus count read.
+    SettleFocusCount,
+    /// Inside the settling: the check that the key's window is in front.
+    SettleForeground,
+    /// Inside the settling: the focused control asked for.
+    SettleFocusedControl,
+    /// Inside the settling: the title of the key's window.
+    SettleTitle,
+    /// Inside the settling: the look at what the control is.
+    SettleNature,
+    /// Inside the settling: the control described and noted.
+    SettleDescribe,
     /// The focused element: the check that the element remembered or marked
     /// is still the focused one, or its description, or the stand-in for
     /// none. On the path through the focus a value change's value is read
@@ -83,9 +115,21 @@ pub enum Step {
 /// The steps of each subject, in the block's order.
 const fn steps_of(subject: Subject) -> &'static [Step] {
     match subject {
+        Subject::KeyHook => &[
+            Step::InputMethodWindow,
+            Step::OpenStatus,
+            Step::ConversionMode,
+            Step::Total,
+        ],
         Subject::Key => &[
             Step::Window,
             Step::Settle,
+            Step::SettleFocusCount,
+            Step::SettleForeground,
+            Step::SettleFocusedControl,
+            Step::SettleTitle,
+            Step::SettleNature,
+            Step::SettleDescribe,
             Step::Describe,
             Step::Name,
             Step::Modifiers,
@@ -146,6 +190,7 @@ const LOOKS: [Look; 7] = [
 
 const fn subject_word(subject: Subject) -> &'static str {
     match subject {
+        Subject::KeyHook => "key-hook",
         Subject::Key => "key",
         Subject::ValueChange => "value-change",
         Subject::LookAhead => "look-ahead",
@@ -155,7 +200,16 @@ const fn subject_word(subject: Subject) -> &'static str {
 const fn step_word(step: Step) -> &'static str {
     match step {
         Step::Window => "window",
+        Step::InputMethodWindow => "input-method-window",
+        Step::OpenStatus => "open-status",
+        Step::ConversionMode => "conversion-mode",
         Step::Settle => "settle",
+        Step::SettleFocusCount => "settle-focus-count",
+        Step::SettleForeground => "settle-foreground",
+        Step::SettleFocusedControl => "settle-focused-control",
+        Step::SettleTitle => "settle-title",
+        Step::SettleNature => "settle-nature",
+        Step::SettleDescribe => "settle-describe",
         Step::Describe => "describe",
         Step::Name => "name",
         Step::Modifiers => "modifiers",
@@ -385,6 +439,14 @@ impl Timing {
         }
     }
 
+    /// `call`'s answer, with `step` noted as taking as long as the call did.
+    pub fn timed<T>(&mut self, step: Step, call: impl FnOnce() -> T) -> T {
+        let started = self.mark();
+        let answer = call();
+        self.took(step, started);
+        answer
+    }
+
     /// Notes how the look ahead ended.
     pub fn ended(&mut self, look: Look) {
         if let Some(measuring) = self.0.as_mut() {
@@ -442,6 +504,60 @@ mod tests {
                 .lines()
                 .any(|l| l == "capture-timings key settle 30.0"),
             "{block}"
+        );
+    }
+
+    /// The block's lines, in their order, as a capture that measured nothing
+    /// writes them: the hook's read of the input method, then a key with a
+    /// line for the whole of its settling and one for each call inside it
+    /// that can wait, then a value change and the look ahead.
+    #[test]
+    fn the_block_has_a_line_for_each_wait_of_a_key() {
+        let block = Kept::default().block();
+        let lines: Vec<&str> = block.lines().collect();
+        assert_eq!(
+            lines,
+            [
+                "capture-timings key-hook input-method-window -",
+                "capture-timings key-hook open-status -",
+                "capture-timings key-hook conversion-mode -",
+                "capture-timings key-hook total -",
+                "capture-timings key window -",
+                "capture-timings key settle -",
+                "capture-timings key settle-focus-count -",
+                "capture-timings key settle-foreground -",
+                "capture-timings key settle-focused-control -",
+                "capture-timings key settle-title -",
+                "capture-timings key settle-nature -",
+                "capture-timings key settle-describe -",
+                "capture-timings key describe -",
+                "capture-timings key name -",
+                "capture-timings key modifiers -",
+                "capture-timings key held -",
+                "capture-timings key languages -",
+                "capture-timings key buffers -",
+                "capture-timings key total -",
+                "capture-timings value-change window -",
+                "capture-timings value-change value -",
+                "capture-timings value-change describe -",
+                "capture-timings value-change buffers -",
+                "capture-timings value-change total -",
+                "capture-timings look-ahead focus-count -",
+                "capture-timings look-ahead focused-control -",
+                "capture-timings look-ahead root -",
+                "capture-timings look-ahead process -",
+                "capture-timings look-ahead answer -",
+                "capture-timings look-ahead title -",
+                "capture-timings look-ahead describe -",
+                "capture-timings look-ahead total -",
+                "capture-timings look-ahead described 0",
+                "capture-timings look-ahead skipped no-focus-count 0",
+                "capture-timings look-ahead skipped no-focused-control 0",
+                "capture-timings look-ahead skipped known 0",
+                "capture-timings look-ahead skipped own-process 0",
+                "capture-timings look-ahead skipped no-answer 0",
+                "capture-timings look-ahead skipped gone 0",
+            ]
         );
     }
 }
