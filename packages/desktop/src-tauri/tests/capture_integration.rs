@@ -2311,11 +2311,11 @@ mod capture_behaviour {
         unsafe { set_focus(second) };
         thread::sleep(Duration::from_millis(600));
 
-        // Escape, and the window closes at once, as a dialog does on it.
+        // Escape, and the window closes at once, as a dialog does on it: the
+        // top-level window goes with its fields, so the focus never rests on
+        // the window itself on the way.
         enigo.key(enigo::Key::Escape, Direction::Press).unwrap();
         unsafe {
-            let _ = destroy_window(first);
-            let _ = destroy_window(second);
             let _ = destroy_window(parent);
         }
         enigo.key(enigo::Key::Escape, Direction::Release).unwrap();
