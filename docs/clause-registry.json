@@ -955,6 +955,7 @@
         "held_selections_follow_the_release_at_its_time_and_as_its_click",
         "a_press_whose_release_is_left_out_leaves_no_selection_for_the_next_click",
         "regression_684_a_late_selection_after_a_click_in_another_window_is_the_programs",
+        "regression_684_a_selection_soon_after_a_click_in_another_window_is_the_programs",
         "regression_noissue_an_arrow_key_in_a_combo_box_is_its_select_and_no_type",
         "an_arrow_key_in_a_combo_box_writes_no_type_when_the_value_change_comes_first",
         "typing_before_the_arrow_key_keeps_its_type",
