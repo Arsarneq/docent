@@ -244,7 +244,7 @@ The switch carries the timestamp of the action it stands ahead of.
 Three events take no switch and introduce no window:
 
 - a close;
-- a press of Shift, Ctrl or Alt, which is not written (DCP-13);
+- a press of Shift, Ctrl or Alt that is not written (DCP-13);
 - a key attributed to no window (DCP-14), which has no window to introduce.
 
 An action in a window introduced earlier carries that window's `context_id` with no switch before it (after a wheel over an inactive window, a key in the window in front, for example).
@@ -270,7 +270,7 @@ Three cases stay open:
 
 | The person presses                                                                                                                                            | What the file holds                                                                                         |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| Shift, Ctrl or Alt                                                                                                                                            | Nothing (DCP-13)                                                                                            |
+| Shift, Ctrl or Alt, other than an Alt pressed alone (DCP-13)                                                                                                  | Nothing (DCP-13)                                                                                            |
 | A key that enters text in a password field (DCP-11's signal; which keys, below)                                                                               | The field's masked `type`, whether or not the field reports a value change, and never a `key` for it        |
 | A shortcut, a key that is no typing key, or a typing key on a control that takes no typed text (a letter on a button)                                         | The `key`. A value change on such a control (the field a button clears) is no `type`                        |
 | A typing key in a field that took a paste or a drop, or that cannot be told from one (below)                                                                  | The `key`. A value change of the field is no `type`                                                         |
@@ -313,7 +313,7 @@ Every other key counts as text there: a character, `Space`, `Dead`, `Unidentifie
 
 **When the `type` is written.** When the typing in the field ends, ahead of the action that ended it. The typing ends at one of these, a closed list:
 
-- a key that is no printable keystroke: a key that is no typing key, or a shortcut. A press of Shift, Ctrl or Alt ends nothing (DCP-13);
+- a key that is no printable keystroke: a key that is no typing key, or a shortcut. A press of Shift, Ctrl or Alt that is not written ends nothing (DCP-13);
 - a printable keystroke in another element;
 - a pointer press (a click, a right-click or a drag);
 - a `context_switch` written for an activation or ahead of an action (DCP-6, DCP-7, DCP-20), save the one ahead of a first action in an inactive window (below);
@@ -371,7 +371,7 @@ The panel joins the masked typing of a sensitive field by the same place, read f
 | After the dead key                                                                                                                             | What the file holds                                                                |
 | ---------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
 | A typing key that enters text                                                                                                                  | The text, in the field's `type`, and no `key` for the dead key                     |
-| Shift, Ctrl or Alt                                                                                                                             | Nothing for that press (DCP-13): the press after it decides                        |
+| Shift, Ctrl or Alt, where DCP-13 writes nothing for the press                                                                                  | Nothing for that press: the press after it decides                                 |
 | The dead key again, or a key that is no typing key (Enter), where the program enters the bare accent and the field gained it (the count below) | The accent in the field's `type`, and no `key` for the dead key                    |
 | Anything else, the end of the typing included                                                                                                  | The dead key as a `key`, behind the keys pressed before it that are still buffered |
 
@@ -687,7 +687,7 @@ After a typing worker gives its role up at a commit, two things hold for deliver
 
 **DCP-13.** This platform's exceptions within the surface (core [CP-15](../../../../architecture/system/capture-principles.md#capture-surface)):
 
-- A press of Shift, Ctrl or Alt is not written, as [the `key` action](../../../../technical/session-format.md#the-key-action) states, but for an Alt pressed alone: one pressed with no Shift, Ctrl or Win held and released with no key or pointer button pressed and no wheel turned in between. Windows hands the keyboard to the window's menu bar at that release, so the press acted by itself, and it is written at the release as a `key` `Alt` with the time of the press, on the element that had the focus at the press. A press of Win is recorded, as `Meta` (the entry on input methods below holds for it as for every key).
+- A press of Shift, Ctrl or Alt is not written, as [the `key` action](../../../../technical/session-format.md#the-key-action) states, but for an Alt pressed alone, which the first row of that table states: it is a `key` `Alt` on the element that had the focus at the press (the entry on input methods below holds for it as for every key). A press of Win is recorded, as `Meta` (the entry on input methods below holds for it as for every key).
 - A key press whose keyboard layout could not be asked is written with `key`
   `Unidentified` where the key has no name of its own (a letter, a digit, a
   punctuation key), where the extension writes the character; a departure
