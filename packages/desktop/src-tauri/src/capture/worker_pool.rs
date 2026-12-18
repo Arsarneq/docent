@@ -422,11 +422,6 @@ pub enum WorkerMessage {
     /// the key before it (DCP-9). Sent to the typing worker only, on its FIFO
     /// channel.
     PointerPressed,
-    /// A wheel event was dispatched: a key held behind a dead key
-    /// ([`PendingBuffers::key_behind_dead_keys`]) is written now, ahead of
-    /// the scroll it becomes. Sent to the typing worker only; with no key
-    /// held it does nothing.
-    WriteHeldKey,
     /// A press of a key or of a mouse button was dispatched (see
     /// [`ends_scroll`]): the scroll still settling was made before it, and is
     /// written now, timed at the press (Unix milliseconds). Sent to the typing
@@ -611,13 +606,10 @@ pub struct PendingBuffers {
     /// What the field held when the first of those dead keys was pressed,
     /// where it was read then.
     pub value_at_dead_key: Option<String>,
-    /// A key that is no typing key, pressed behind dead keys that wait and
-    /// held until it is known what they were: a program can enter the bare
-    /// accent as a character with such a key (docent#769). The buffered keys
-    /// are then those dead keys and no other. It is written behind them when
-    /// a value taken for the field decides it, when its wait for one is over,
-    /// or ahead of whatever is written next.
-    pub key_behind_dead_keys: Option<ActionEvent>,
+    /// Dead keys were written as keys with a key that is no typing key
+    /// behind them, and the text of no character key has been taken since
+    /// ([`DeadKeysWritten`]).
+    pub dead_keys_written: Option<DeadKeysWritten>,
     /// How many of `pending_keys`, from the first, are written as keys after
     /// the pending `type`: their value change came, and its value was read after a later key of the
     /// window had been dispatched, so it was not taken (docent#761), or it
@@ -651,7 +643,9 @@ pub struct PendingBuffers {
 /// the element the report named is the one the key went to, whatever has the
 /// focus when a worker gets to the key. The description is made by a worker
 /// other than the typing worker, and read by the typing worker for a key
-/// that names no element otherwise.
+/// that names no element otherwise, and for a key that enters no text whose
+/// focused element was read behind a reported focus change
+/// ([`FocusLooks::element_come`]).
 #[derive(Debug, Default)]
 pub struct FocusLooks {
     /// Oldest first, at most [`FocusLooks::KEPT`].
@@ -706,6 +700,32 @@ impl FocusLooks {
         self.answered.notify_all();
     }
 
+    /// The element described at the focus change counted as `epoch`, where
+    /// the description has come and it is in the top-level window
+    /// `context_id`. Never waits, and gives up no description on its way.
+    fn element_come(&self, context_id: Option<i64>, epoch: u64) -> Option<ElementDescription> {
+        let context = context_id?;
+        if epoch == 0 {
+            return None;
+        }
+        match self.lock().iter().find(|(e, _)| *e == epoch) {
+            Some((_, FocusLook::Answered(found))) => Self::in_window(found, context),
+            _ => None,
+        }
+    }
+
+    /// The element of a description that has come, where it is in the
+    /// top-level window `context`.
+    fn in_window(
+        found: &Option<(i64, Box<ElementDescription>)>,
+        context: i64,
+    ) -> Option<ElementDescription> {
+        found
+            .as_ref()
+            .filter(|(root, _)| *root == context)
+            .map(|(_, element)| (**element).clone())
+    }
+
     /// Whether a description for `epoch` can still be taken by a key.
     fn awaits(&self, epoch: u64) -> bool {
         self.lock()
@@ -728,10 +748,7 @@ impl FocusLooks {
             match looks.iter_mut().find(|(e, _)| *e == epoch) {
                 None => return None,
                 Some((_, FocusLook::Answered(found))) => {
-                    return found
-                        .as_ref()
-                        .filter(|(root, _)| *root == context)
-                        .map(|(_, element)| (**element).clone());
+                    return Self::in_window(found, context);
                 }
                 Some((_, look @ FocusLook::Awaited)) => {
                     let left = deadline.saturating_duration_since(std::time::Instant::now());
@@ -747,6 +764,87 @@ impl FocusLooks {
                 }
             }
         }
+    }
+}
+
+/// Dead keys written as keys with a key that is no typing key behind them,
+/// in one field. Their accents can still wait in the program, which enters
+/// them with that key or with a dead key pressed next: what the field gains
+/// then, of those accents and that key's own text and nothing else, is the
+/// keys' effect and no `type` (docent#773, docent#774).
+pub struct DeadKeysWritten {
+    context_id: Option<i64>,
+    element: ElementDescription,
+    /// The accents of those dead keys, as the layout names them.
+    accents: Vec<char>,
+    /// What the key behind them enters by itself: Tab's tab character,
+    /// Enter's line break.
+    own_text: &'static [char],
+    /// What the field held before any of it, where known.
+    before: Option<String>,
+    /// No key has been pressed since the key behind the dead keys: what the
+    /// field gains now can be that key's doing. A key pressed later enters
+    /// its own text, which is none of this.
+    no_key_since: bool,
+    /// One dead key was pressed since, and then a character key before any
+    /// value came: that dead key's accent, its sequence number, and what the
+    /// field held at its press. Whether it took the accents that waited (a
+    /// key) or waits for the character key itself (text) shows in the value
+    /// that comes.
+    dead_key_then_text: Option<(char, Option<u64>, Option<String>)>,
+}
+
+impl DeadKeysWritten {
+    fn is_in(&self, context_id: Option<i64>, element: &ElementDescription) -> bool {
+        self.context_id == context_id && same_field(&self.element, element)
+    }
+
+    /// Whether `value` holds `accent` more often than `before` did by at
+    /// least one more than these accents account for: a dead key with that
+    /// accent, pressed since, had its own accent entered beside them.
+    fn gained_beside(&self, accent: char, before: &str, value: &str) -> bool {
+        let waited = self.accents.iter().filter(|a| **a == accent).count();
+        let gained = value
+            .matches(accent)
+            .count()
+            .saturating_sub(before.matches(accent).count());
+        waited > 0 && gained > waited
+    }
+
+    /// Whether `value` is `before` with one run of text entered in it that
+    /// holds only these accents, `more` and the key's own text.
+    fn accounts_for(&self, before: &str, value: &str, more: Option<char>) -> bool {
+        let before: Vec<char> = before.chars().collect();
+        let value: Vec<char> = value.chars().collect();
+        if value.len() <= before.len() {
+            return false;
+        }
+        let head = before
+            .iter()
+            .zip(&value)
+            .take_while(|(held, now)| held == now)
+            .count();
+        let tail = before[head..]
+            .iter()
+            .rev()
+            .zip(value[head..].iter().rev())
+            .take_while(|(held, now)| held == now)
+            .count();
+        head + tail == before.len()
+            && value[head..value.len() - tail].iter().all(|entered| {
+                self.accents.contains(entered)
+                    || self.own_text.contains(entered)
+                    || more == Some(*entered)
+            })
+    }
+}
+
+/// What a key that is no typing key enters by itself in a field.
+fn own_text_of(key: &str) -> &'static [char] {
+    match key {
+        "Tab" => &['\t'],
+        "Enter" => &['\r', '\n'],
+        _ => &[],
     }
 }
 
@@ -789,13 +887,9 @@ impl PendingBuffers {
         }
     }
 
-    /// Write every buffered key as a key, and behind them the key held
-    /// behind waiting dead keys.
+    /// Write every buffered key as a key.
     fn write_keys(&mut self, action_sender: &mpsc::Sender<ActionEvent>) {
         flush_pending_keys(&mut self.pending_keys, action_sender);
-        if let Some(key) = self.key_behind_dead_keys.take() {
-            let _ = action_sender.send(key);
-        }
         self.pending_keys_last_timestamp = 0;
         self.keys_after_type = 0;
         self.no_dead_key_waits();
@@ -900,12 +994,91 @@ impl PendingBuffers {
         })
     }
 
-    /// The key held behind waiting dead keys is written now, behind them:
-    /// what is written next must not come ahead of it.
-    fn write_key_behind_dead_keys(&mut self, action_sender: &mpsc::Sender<ActionEvent>) {
-        if self.key_behind_dead_keys.is_some() {
-            self.write_keys(action_sender);
+    /// Whether `value`, taken for `element` of `context_id`, is the effect of
+    /// dead keys written as keys and the key behind them
+    /// ([`DeadKeysWritten`]), and so no `type`: with no key buffered, what
+    /// the program entered with that key; with one dead key buffered and no
+    /// other key, what it entered at that dead key, which is then written as
+    /// a key too, and no accent waits any more. Where a character key was
+    /// pressed behind that dead key before a value came, the value is that
+    /// character's text and a `type` (so `false`), and the dead key is
+    /// written as a key ahead of it where the field gained its accent beside
+    /// those that waited. `last` is the value last taken for the field.
+    fn takes_effect_of_dead_keys(
+        &mut self,
+        context_id: Option<i64>,
+        element: &ElementDescription,
+        value: &str,
+        last: Option<&str>,
+        action_sender: &mpsc::Sender<ActionEvent>,
+    ) -> bool {
+        let Some(written) = self
+            .dead_keys_written
+            .as_mut()
+            .filter(|written| written.is_in(context_id, element))
+        else {
+            return false;
+        };
+        // A dead key pressed there and then a character key, before any value
+        // came: where the field gained that dead key's accent beside those
+        // that waited, the dead key took them and is a key, written ahead of
+        // the text the character key enters. Otherwise it is that text.
+        if let Some((accent, sequence_id, before)) = written.dead_key_then_text.take() {
+            // Counted from before the first of the dead keys written: the
+            // field read at this dead key's press can hold its accents already.
+            let before = written.before.clone().or(before);
+            let is_key = before
+                .as_deref()
+                .or(last)
+                .is_some_and(|before| written.gained_beside(accent, before, value))
+                && self.pending_type.is_none()
+                && self
+                    .pending_keys
+                    .first()
+                    .is_some_and(|key| key.sequence_id == sequence_id);
+            self.dead_keys_written = None;
+            if is_key {
+                // A value read too late can have counted it among the keys
+                // behind the last value taken; it is none of them.
+                let key = self.pending_keys.remove(0);
+                self.keys_after_type = self.keys_after_type.saturating_sub(1);
+                let _ = action_sender.send(key);
+            }
+            return false;
         }
+        let at_dead_key =
+            self.pending_keys.len() == 1 && self.pending_dead_keys == 1 && !self.dead_keys_are_keys;
+        if !at_dead_key && !(self.pending_keys.is_empty() && written.no_key_since) {
+            return false;
+        }
+        // What the field held behind the keys written, before the dead key
+        // pressed since: the field read at that dead key's press can hold
+        // its accents already, so it is taken only where nothing else is
+        // known.
+        let before = written
+            .before
+            .as_deref()
+            .or(if at_dead_key {
+                self.value_at_dead_key.as_deref()
+            } else {
+                None
+            })
+            .or(last);
+        let more = if at_dead_key {
+            self.waiting_accents.first().copied().flatten()
+        } else {
+            None
+        };
+        if !before.is_some_and(|before| written.accounts_for(before, value, more)) {
+            return false;
+        }
+        if at_dead_key {
+            self.dead_keys_written = None;
+            self.write_keys(action_sender);
+        } else {
+            written.before = Some(value.to_string());
+        }
+        true
     }
 
     /// Discard the buffered keys a value read in time made text. A dead key
@@ -1288,7 +1461,6 @@ impl WorkerPool {
             });
         }
         if matches!(event.event_type, RawEventType::Scroll) {
-            self.tell_typing_worker(WorkerMessage::WriteHeldKey);
             self.scroll_dispatched = true;
         }
         if self.scroll_dispatched && ends_scroll(&event) {
@@ -2834,6 +3006,12 @@ fn takes_no_typed_text(element: &ElementDescription) -> bool {
 /// [`RawEvent::focus_epoch`]).
 pub const FOCUS_EPOCH_PERSON_STEP: u64 = 1 << 32;
 
+/// The programs' half of a focus epoch: the focus and foreground changes
+/// programs reported.
+fn program_half(epoch: u64) -> u64 {
+    epoch % FOCUS_EPOCH_PERSON_STEP
+}
+
 /// Whether the person did something that can move the focus between the
 /// dispatch of `raw` and the moment `epoch_now` was read: a mouse-down or a
 /// focus-moving key other than `raw` itself (a focus-moving key starts the
@@ -3161,10 +3339,6 @@ pub fn worker_loop_with_timings<B: AccessibilityBackend>(
                     }
                 }
             }
-            Ok(WorkerMessage::WriteHeldKey) => {
-                // In-memory buffer mutation only — no backend calls inside.
-                lock_buffers(&pending).write_key_behind_dead_keys(&action_sender);
-            }
             Ok(WorkerMessage::EndScroll(at)) => {
                 // In-memory buffer mutation only — no backend calls inside.
                 lock_buffers(&pending).write_scroll(u64::MAX, at, &action_sender);
@@ -3263,9 +3437,6 @@ pub fn worker_loop_with_timings<B: AccessibilityBackend>(
                         WorkerMessage::EndTyping | WorkerMessage::PointerPressed => {
                             lock_buffers(&pending)
                                 .end_typing(current_timestamp_ms(), &action_sender);
-                        }
-                        WorkerMessage::WriteHeldKey => {
-                            lock_buffers(&pending).write_key_behind_dead_keys(&action_sender);
                         }
                         WorkerMessage::EndScroll(at) => {
                             lock_buffers(&pending).write_scroll(u64::MAX, at, &action_sender);
@@ -4440,6 +4611,9 @@ struct FocusedNow {
     /// The person clicked or pressed a focus-moving key since the event: the
     /// element is, as far as anyone can tell, not the event's.
     person_moved_focus: bool,
+    /// A program reported a focus or foreground change since the event's
+    /// dispatch: the element can be the one the focus moved to.
+    reported_change: bool,
 }
 
 /// Describe the focused element for a keystroke or value change of
@@ -4475,6 +4649,9 @@ fn describe_focused_for<B: AccessibilityBackend>(
         element,
         focus_stands: counted && epoch_before == raw.focus_epoch && epoch_after == raw.focus_epoch,
         person_moved_focus: counted && person_moved_focus_between(raw, epoch_after),
+        reported_change: counted
+            && (program_half(epoch_before) != program_half(raw.focus_epoch)
+                || program_half(epoch_after) != program_half(raw.focus_epoch)),
     })
 }
 
@@ -4564,14 +4741,6 @@ fn process_raw_event<B: AccessibilityBackend>(
                 key.pointer_after = true;
             }
         }
-    }
-    // A key held behind dead keys is written ahead of this event's action. A
-    // value change is what it waits for, and a key settles it itself.
-    if !matches!(
-        raw.event_type,
-        RawEventType::ValueChange | RawEventType::Keyboard
-    ) {
-        lock_buffers(pending).write_key_behind_dead_keys(action_sender);
     }
     match &raw.event_type {
         RawEventType::Click => {
@@ -5399,6 +5568,25 @@ fn record_type_value(
     if repeats_last {
         return true;
     }
+    // What the program enters because of dead keys written as keys and the
+    // key behind them is their effect and no `type` (docent#773, docent#774).
+    // A password field's value change is its masked `type` as ever.
+    if !is_password {
+        let last = last_value
+            .as_ref()
+            .filter(|last| last.is_of(context_id, &element))
+            .map(|last| last.value.clone());
+        if buffers.takes_effect_of_dead_keys(
+            context_id,
+            &element,
+            &value,
+            last.as_deref(),
+            action_sender,
+        ) {
+            *last_value = Some(LastValue::of(context_id, &element, &value));
+            return true;
+        }
+    }
     // Dead keys that wait in this field and whose accent the program entered
     // are part of this text. What the field held before them is the value
     // read at the first of them, or else the value last taken for the field.
@@ -5413,10 +5601,6 @@ fn record_type_value(
         });
         buffers.take_dead_keys_entered(before.as_deref(), &value);
     }
-    // The key held behind dead keys ended the typing before this value: the
-    // dead keys still buffered entered nothing and are keys, and it is
-    // written behind them, ahead of the `type` this value starts.
-    buffers.write_key_behind_dead_keys(action_sender);
     *last_value = Some(LastValue::of(context_id, &element, &value));
 
     buffer_type_value(
@@ -6035,7 +6219,10 @@ fn handle_keyboard<B: AccessibilityBackend>(
     // that moved the focus without reporting it gets a fresh description.
     // Otherwise the focused element is asked for, and taken only while the
     // key's window is still in front; a key whose window closed or was left
-    // names no element rather than whatever has focus at this moment.
+    // names no element rather than whatever has focus at this moment. A key
+    // that enters no text, read behind a reported focus change, takes the
+    // element described at its own focus change in place of the one read
+    // (below, once the key is named).
     //
     // Before any of that: the key carries the handle of the control that held
     // the focus when it was pressed, and where that settles the element no
@@ -6082,7 +6269,10 @@ fn handle_keyboard<B: AccessibilityBackend>(
     // The key names the element described at its focus change, and nothing
     // read for the key itself.
     let mut at_focus_change = false;
-    let (mut element, mark, mut unknowable) = match (on_control, remembered) {
+    // The focused element was read for the key after a program reported a
+    // focus change behind the press: it can be the one the focus moved to.
+    let mut behind_reported_change = false;
+    let (mut element, mut mark, mut unknowable) = match (on_control, remembered) {
         (Some(element), _) => (element, None, false),
         (None, Some((element, mark))) => (element, Some(mark), false),
         (None, None) => {
@@ -6097,7 +6287,9 @@ fn handle_keyboard<B: AccessibilityBackend>(
                     element: Some(element),
                     focus_stands,
                     person_moved_focus: false,
+                    reported_change,
                 }) => {
+                    behind_reported_change = reported_change;
                     if focus_stands {
                         state.typing_focus = Some(TypingFocus {
                             context_id,
@@ -6126,9 +6318,6 @@ fn handle_keyboard<B: AccessibilityBackend>(
     };
     // The gap to the moment this worker settled the key's element.
     stamp_described_after(&mut element, raw.timestamp);
-    let described_at = raw
-        .timestamp
-        .saturating_add(element.described_after_ms.unwrap_or(0));
     // What the layout gives the key and the keys held at it: asked only now,
     // off the keyboard hook and with the element settled. The first ask of a
     // layout builds its table, which takes long enough for the focus to move.
@@ -6146,6 +6335,27 @@ fn handle_keyboard<B: AccessibilityBackend>(
         stamp_described_after(&mut element, raw.timestamp);
         unknowable = true;
     }
+    // A key that enters no text, read behind a reported focus change: the
+    // element described at the key's own focus change is the one it was
+    // pressed on, where that description has come and names another element
+    // than the one read now. The key has an element already, so a
+    // description still on its way is not waited for. The element read now
+    // is not the key's then: its mark is dropped, so a value change of the
+    // focused element is not taken for the key's.
+    if behind_reported_change && !enters_text_in_password_field(raw, &key) {
+        if let Some(pressed_on) = state
+            .focus_looks
+            .element_come(context_id, raw.focus_epoch)
+            .filter(|pressed_on| !same_field(pressed_on, &element))
+        {
+            element = pressed_on;
+            stamp_described_after(&mut element, raw.timestamp);
+            mark = None;
+        }
+    }
+    let described_at = raw
+        .timestamp
+        .saturating_add(element.described_after_ms.unwrap_or(0));
     let key_element = element.clone();
     // A paste key marks the field it was pressed in, whether or not the
     // program pasted anything (DCP-9): any control that can take typed text,
@@ -6283,6 +6493,9 @@ fn handle_keyboard<B: AccessibilityBackend>(
     // In-memory buffer mutation only — short lock, no backend calls inside.
     let started = state.timing.mark();
     let mut buffers = lock_buffers(pending);
+    if let Some(written) = buffers.dead_keys_written.as_mut() {
+        written.no_key_since = false;
+    }
     if buffered {
         // A `type` pending for another element is not this key's: it is
         // written now, so that it cannot count this key superseded when it is
@@ -6310,9 +6523,26 @@ fn handle_keyboard<B: AccessibilityBackend>(
         if buffers.dead_keys_are_keys {
             buffers.write_keys(action_sender);
         }
-        // Dead keys with a key held behind them got no value for it: they
-        // and it are keys, ahead of this one.
-        buffers.write_key_behind_dead_keys(action_sender);
+        // A character key ends what the dead keys written as keys account
+        // for: the text it enters is a `type`. Behind one dead key pressed
+        // since, the next value still says whether that dead key was a key.
+        if !dead {
+            let dead_key = (buffers.pending_keys.len() == 1 && buffers.undecided_dead_keys() == 1)
+                .then(|| {
+                    Some((
+                        buffers.waiting_accents.first().copied().flatten()?,
+                        buffers.pending_keys[0].sequence_id,
+                        buffers.value_at_dead_key.clone(),
+                    ))
+                })
+                .flatten();
+            match buffers.dead_keys_written.as_mut() {
+                Some(written) if dead_key.is_some() && written.is_in(context_id, &key_element) => {
+                    written.dead_key_then_text = dead_key;
+                }
+                _ => buffers.dead_keys_written = None,
+            }
+        }
         // Buffer printable keys — they may be superseded by a type event.
         buffers.pending_keys.push(event);
         buffers.pending_keys_last_timestamp = raw.timestamp;
@@ -6321,24 +6551,25 @@ fn handle_keyboard<B: AccessibilityBackend>(
         // Control key — flush pending type and pending keys, then emit.
         buffers.flush_pending_type_only(action_sender);
         // Behind dead keys that wait in this field, with no other key
-        // buffered, the key is held with them: a value the field reports for
-        // it says whether the program entered their accent as text.
+        // buffered, the dead keys and this key are keys, and what the
+        // program enters in the field because of them is no `type`.
         let waiting = buffers.undecided_dead_keys();
         let behind_dead_keys = waiting > 0
             && waiting == buffers.pending_keys.len()
-            && buffers.key_behind_dead_keys.is_none()
-            && buffers.pending_keys.iter().all(|dead_key| {
-                dead_key.context_id == context_id
-                    && matches!(&dead_key.payload,
-                        ActionPayload::Key { element, .. } if same_field(element, &key_element))
-            });
+            && buffers.dead_keys_wait_in(context_id, &key_element);
         if behind_dead_keys {
-            buffers.key_behind_dead_keys = Some(event);
-            buffers.pending_keys_last_timestamp = raw.timestamp;
-        } else {
-            buffers.write_keys(action_sender);
-            let _ = action_sender.send(event);
+            buffers.dead_keys_written = Some(DeadKeysWritten {
+                context_id,
+                element: key_element.clone(),
+                accents: buffers.waiting_accents.iter().flatten().copied().collect(),
+                own_text: own_text_of(&key),
+                before: buffers.value_at_dead_key.clone(),
+                no_key_since: true,
+                dead_key_then_text: None,
+            });
         }
+        buffers.write_keys(action_sender);
+        let _ = action_sender.send(event);
     }
     drop(buffers);
     state.timing.took(Step::Buffers, started);
@@ -6547,14 +6778,6 @@ fn write_keys_that_took_no_text(
     // behind them that no value change reached are written as any are.
     // While a dead key waits for the key after it, the wait writes nothing;
     // one the end of the typing made a key is written with the others.
-    // Dead keys with a key held behind them: no value came for that key
-    // within the wait, so the program entered nothing and all are keys.
-    if buffers.key_behind_dead_keys.is_some()
-        && debounce_elapsed(now, buffers.pending_keys_last_timestamp, KEY_TEXT_WAIT_MS)
-    {
-        buffers.write_keys(action_sender);
-        return;
-    }
     if buffers.pending_keys.len() > buffers.keys_after_type
         && buffers.undecided_dead_keys() == 0
         && buffers.pending_keys_last_timestamp > 0
@@ -6995,7 +7218,6 @@ mod tests {
                     }
                     Ok(WorkerMessage::EndTyping)
                     | Ok(WorkerMessage::PointerPressed)
-                    | Ok(WorkerMessage::WriteHeldKey)
                     | Ok(WorkerMessage::EndScroll(_))
                     | Ok(
                         WorkerMessage::UnrecordedKey { .. }
@@ -7102,7 +7324,6 @@ mod tests {
                     }
                     Ok(WorkerMessage::EndTyping)
                     | Ok(WorkerMessage::PointerPressed)
-                    | Ok(WorkerMessage::WriteHeldKey)
                     | Ok(WorkerMessage::EndScroll(_))
                     | Ok(WorkerMessage::UnrecordedKey { .. })
                     | Ok(WorkerMessage::MarkDropTarget(_))
