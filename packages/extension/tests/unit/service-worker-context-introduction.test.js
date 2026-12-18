@@ -177,6 +177,23 @@ describe('SERVICE WORKER: the switch ahead of a tab the recording has not introd
     assert.deepEqual(recordingLints(), []);
   });
 
+  it('the switch written ahead of an action takes the tab location masked as a navigate url is', async () => {
+    const url = TABS[TAB_C].url;
+    TABS[TAB_C].url = 'https://c.example/callback?access_token=s3cret#id_token=s3cret';
+    try {
+      await clickIn(TAB_A, 'a1');
+      await clickIn(TAB_C, 'c1');
+      const ahead = storage.pendingActions.filter(
+        (a) => a.type === 'context_switch' && a.context_id === TAB_C,
+      );
+      assert.equal(ahead.length, 1);
+      assert.equal(ahead[0].source.includes('s3cret'), false, ahead[0].source);
+      assert.equal(ahead[0].source.startsWith('https://c.example/callback?access_token='), true);
+    } finally {
+      TABS[TAB_C].url = url;
+    }
+  });
+
   it("the recording's first action takes no switch, and an introduced tab takes none again", async () => {
     await clickIn(TAB_A, 'a1');
     await clickIn(TAB_A, 'a2');

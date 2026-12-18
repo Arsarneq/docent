@@ -18,7 +18,7 @@
     },
     "frame_src": {
       "type": ["string", "null"],
-      "description": "Iframe URL if the action occurred inside an iframe. Null for the top frame; absent on the actions the worker records (navigate, always a top-frame navigation, and the context lifecycle)."
+      "description": "Iframe URL if the action occurred inside an iframe, masked as a navigate url is. Null for the top frame; absent on the actions the worker records (navigate, always a top-frame navigation, and the context lifecycle)."
     },
     "action_navigate": {
       "properties": {

@@ -1185,9 +1185,10 @@ describe('SERVICE WORKER: APPEND_ACTION sender validation', () => {
     }
 
     // Stamp identity from the TRUSTED sender, not the message: a compromised frame
-    // cannot spoof another tab's context_id. frame_src is left as reported — it is
-    // descriptive context (cross-origin tests assert on it) and dropping legitimate
-    // frame data would violate the conservative-fidelity rule.
+    // cannot spoof another tab's context_id. frame_src is kept as reported, masked
+    // only as a navigate url is at the chokepoint — it is descriptive context
+    // (cross-origin tests assert on it) and dropping legitimate frame data would
+    // violate the conservative-fidelity rule.
     if (action && typeof action === 'object') {
       action.context_id = sender.tab.id;
     }
@@ -2288,5 +2289,38 @@ describe('SERVICE WORKER: redactSensitive masks a token a navigate url carries o
       const out = redactSensitive({ type: 'navigate', url }).url;
       for (const leak of ['AAA', 'SECRET']) assert.ok(!out.includes(leak), `${leak} in ${out}`);
     }
+  });
+});
+
+describe('SERVICE WORKER: redactSensitive masks a token in every location a stored action carries', () => {
+  const mask = encodeURIComponent('••••••••');
+  const tokened = 'https://app.test/cb?page=2&token=t1#access_token=t2&state=s';
+  const masked = `https://app.test/cb?page=2&token=${mask}#access_token=${mask}&state=s`;
+
+  it('masks the location a context_switch names, as a navigate url', () => {
+    const action = redactSensitive({ type: 'context_switch', source: tokened, title: 'T' });
+    assert.equal(action.source, masked);
+    assert.equal(action.title, 'T');
+  });
+
+  it('masks the location a context_open names, and keeps a null one', () => {
+    assert.equal(redactSensitive({ type: 'context_open', source: tokened }).source, masked);
+    assert.equal(redactSensitive({ type: 'context_open', source: null }).source, null);
+  });
+
+  it('masks the iframe location any action carries, and keeps a null one', () => {
+    const click = redactSensitive({
+      type: 'click',
+      frame_src: tokened,
+      element: { tag: 'BUTTON' },
+    });
+    assert.equal(click.frame_src, masked);
+    assert.equal(redactSensitive({ type: 'click', frame_src: null }).frame_src, null);
+  });
+
+  it('leaves a location with no sensitive value as it was', () => {
+    const plain = 'https://app.test/a?page=2#top';
+    assert.equal(redactSensitive({ type: 'context_switch', source: plain }).source, plain);
+    assert.equal(redactSensitive({ type: 'click', frame_src: plain }).frame_src, plain);
   });
 });

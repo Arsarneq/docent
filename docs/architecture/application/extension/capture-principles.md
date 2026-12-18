@@ -395,7 +395,9 @@ Locator candidates are stored as described, save that a sensitive element's valu
 **ECP-10.** Captured URLs are redacted by query-parameter name — the
 **tokened-URL redaction** the [core rules](../../../architecture/system/capture-principles.md)
 name as browser-only: the values of known-sensitive parameters in a `navigate`
-action's `url` are masked before storage, and other parameters are preserved
+action's `url`, in the tab URL a `context_switch` or `context_open` records as
+its `source` and in an action's `frame_src` are masked before storage, the same
+way in each, and other parameters are preserved
 so the workflow stays reproducible. The exact masked-parameter names are
 enumerated by the schema's `url` description and pinned to the shared
 detection set by a composition test.

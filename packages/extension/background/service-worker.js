@@ -869,9 +869,10 @@ async function validateAndAppend(action, sender) {
   }
 
   // Stamp identity from the TRUSTED sender, not the message: a compromised frame
-  // cannot spoof another tab's context_id. frame_src is left as reported — it is
-  // descriptive context (cross-origin tests assert on it) and dropping legitimate
-  // frame data would violate the conservative-fidelity rule.
+  // cannot spoof another tab's context_id. frame_src is kept as reported, masked
+  // only as a navigate url is at the chokepoint — it is descriptive context
+  // (cross-origin tests assert on it) and dropping legitimate frame data would
+  // violate the conservative-fidelity rule.
   if (action && typeof action === 'object') {
     action.context_id = sender.tab.id;
   }

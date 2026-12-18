@@ -110,6 +110,11 @@ export function keyEntersText(action, altEntersCharacters = ALT_ENTERS_CHARACTER
   return key === 'Space' || key === 'Dead' || [...key].length === 1;
 }
 
+/** A URL with the values of its sensitive parameters, and a userinfo password, masked. */
+function maskUrl(url) {
+  return redactUrl(redactUrlSecrets(url));
+}
+
 /**
  * Mask what an action would reveal of a sensitive element, in place.
  *
@@ -143,7 +148,17 @@ export function redactSensitive(action) {
     action.value = SENSITIVE_MASK;
   }
   if (action.type === 'navigate' && typeof action.url === 'string') {
-    action.url = redactUrl(redactUrlSecrets(action.url));
+    action.url = maskUrl(action.url);
+  }
+  // A context's location and an iframe's are URLs too: the same masking holds.
+  if (
+    (action.type === 'context_switch' || action.type === 'context_open') &&
+    typeof action.source === 'string'
+  ) {
+    action.source = maskUrl(action.source);
+  }
+  if (typeof action.frame_src === 'string') {
+    action.frame_src = maskUrl(action.frame_src);
   }
   return action;
 }

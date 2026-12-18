@@ -574,7 +574,7 @@
       "doc": "docs/architecture/application/extension/capture-principles.md",
       "clause": "ECP-10",
       "tag": "check-exists",
-      "check-ref": "The url masked-parameter enumeration is pinned to the shared detection set by the schema composition test (packages/shared/tests/unit/schema-composition.test.js; npm run test:shared), and redactUrl is unit-tested (npm run test:shared).",
+      "check-ref": "The url masked-parameter enumeration is pinned to the shared detection set by the schema composition test (packages/shared/tests/unit/schema-composition.test.js; npm run test:shared), and redactUrl is unit-tested (npm run test:shared); that redactSensitive, the worker's chokepoint, masks a navigate url, a context_switch or context_open source and an action's frame_src the same way is pinned by packages/extension/tests/unit/service-worker.test.js (npm run test:extension).",
       "test-cases": ["the navigate url description enumerates exactly the masked query-param set"]
     },
     {
