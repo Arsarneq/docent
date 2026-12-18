@@ -322,6 +322,103 @@ impl AltAlone {
 /// that has the focus (DCP-9), and writes nothing.
 pub const VALUE_CHANGE_WITH_NO_KEY: i64 = 1;
 
+/// `callback_params[2]` of a value change that commits an input method
+/// composition pending on its control ([`PendingComposition`]): it is the
+/// field's `type`, and neither a pointer press after the last key nor the
+/// time since that key makes it mark the field (desktop capture DCP-9, text
+/// an input method commits).
+pub const VALUE_CHANGE_COMMITS_COMPOSITION: i64 = 2;
+
+/// The Input_Thread's note of the control an input method composition is
+/// pending on (desktop capture DCP-9, text an input method commits): from a
+/// printable keystroke pressed there with no menu open and the input method
+/// read as on, until that control's next value change, the composition's
+/// commit. It ends with no commit at Escape on that control, at a key with the
+/// input method read as off there, at a key on another control, at a pointer
+/// press on the control itself and when the control's window is destroyed,
+/// so no later change of the field is taken for a commit. Kept and read on the
+/// Input_Thread only.
+#[derive(Debug, Default)]
+pub struct PendingComposition {
+    control: i64,
+}
+
+impl PendingComposition {
+    /// `VK_PROCESSKEY`: the code a key the input method took can arrive
+    /// under; it stands for a typing key.
+    const PROCESS_KEY: u32 = 0xE5;
+    /// `VK_ESCAPE`: it gives a composition up.
+    const ESCAPE: u32 = 0x1B;
+
+    /// Note a key-down of `vk` on `control` with the input method read as on
+    /// or not (`input_method_open`; `None` where it was not read). `plain`: the key was pressed with no
+    /// shortcut modifier and no menu open, so a typing key is a printable
+    /// keystroke ([`is_typing_key_code`] or the input method's own code). A
+    /// printable keystroke with the input method on starts or goes on with a
+    /// composition on `control`; on the control the composition is pending
+    /// on, Escape, a key with the input method off, or a key that is not
+    /// `plain` (a shortcut, Alt, or a key with a menu open, so a paste or a
+    /// menu command is never its commit) ends it, and any other key (the
+    /// Enter that confirms, a Backspace that edits) leaves it to its commit;
+    /// a key on another control ends it. Called on the keyboard hook: no
+    /// allocation, no lock.
+    pub fn key_down(
+        &mut self,
+        control: i64,
+        input_method_open: Option<bool>,
+        vk: u32,
+        plain: bool,
+    ) {
+        if control == 0 {
+            return;
+        }
+        let typing = plain && (is_typing_key_code(vk) || vk == Self::PROCESS_KEY);
+        if input_method_open == Some(true) && typing {
+            self.control = control;
+        } else if control != self.control
+            || vk == Self::ESCAPE
+            || input_method_open == Some(false)
+            || !plain
+        {
+            // A key whose state was not read (`None`) ends nothing: a
+            // program busy composing may not answer in time (measured on
+            // hosted Windows: keys in the middle of one went unread).
+            self.control = 0;
+        }
+    }
+
+    /// Note a pointer press on `control`: a press on the control the
+    /// composition is pending on ends it; a press elsewhere is the move away
+    /// the commit comes with.
+    pub fn pointer_press_on(&mut self, control: i64) {
+        if control != 0 && control == self.control {
+            self.control = 0;
+        }
+    }
+
+    /// Note that the window `window` was destroyed: a composition pending on
+    /// it ends, so no window given its handle later inherits it.
+    pub fn window_gone(&mut self, window: i64) {
+        self.pointer_press_on(window);
+    }
+
+    /// Whether a composition is pending on `control`; asking ends nothing.
+    pub fn is_pending_on(&self, control: i64) -> bool {
+        control != 0 && control == self.control
+    }
+
+    /// Whether a value change of `control` commits the composition pending
+    /// on it; a commit ends the composition.
+    pub fn take_commit(&mut self, control: i64) -> bool {
+        if self.is_pending_on(control) {
+            self.control = 0;
+            true
+        } else {
+            false
+        }
+    }
+}
+
 /// Whether `raw` is a click the middle button's press records.
 pub fn is_middle_button_click(raw: &RawEvent) -> bool {
     matches!(raw.event_type, RawEventType::Click)
@@ -583,6 +680,9 @@ pub struct PendingBuffers {
     /// The screen point of the last wheel event in `scroll_acc`: where the
     /// scrolled container is read once the scroll has settled (docent#228).
     pub scroll_point: Option<(i32, i32)>,
+    /// The modifier keys held at the last wheel event in `scroll_acc`: the
+    /// scroll's `modifiers` (docent#1096).
+    pub scroll_modifiers: Option<Modifiers>,
     /// The `type` of the field being typed into, held until the typing ends.
     pub pending_type: Option<PendingTypeEvent>,
     /// Typing keys waiting for the value change that makes them text.
@@ -643,7 +743,9 @@ pub struct PendingBuffers {
 /// the element the report named is the one the key went to, whatever has the
 /// focus when a worker gets to the key. The description is made by a worker
 /// other than the typing worker, and read by the typing worker for a key
-/// that names no element otherwise.
+/// that names no element otherwise, and for a key that enters no text whose
+/// focused element was read behind a reported focus change
+/// ([`FocusLooks::element_come`]).
 #[derive(Debug, Default)]
 pub struct FocusLooks {
     /// Oldest first, at most [`FocusLooks::KEPT`].
@@ -698,6 +800,32 @@ impl FocusLooks {
         self.answered.notify_all();
     }
 
+    /// The element described at the focus change counted as `epoch`, where
+    /// the description has come and it is in the top-level window
+    /// `context_id`. Never waits, and gives up no description on its way.
+    fn element_come(&self, context_id: Option<i64>, epoch: u64) -> Option<ElementDescription> {
+        let context = context_id?;
+        if epoch == 0 {
+            return None;
+        }
+        match self.lock().iter().find(|(e, _)| *e == epoch) {
+            Some((_, FocusLook::Answered(found))) => Self::in_window(found, context),
+            _ => None,
+        }
+    }
+
+    /// The element of a description that has come, where it is in the
+    /// top-level window `context`.
+    fn in_window(
+        found: &Option<(i64, Box<ElementDescription>)>,
+        context: i64,
+    ) -> Option<ElementDescription> {
+        found
+            .as_ref()
+            .filter(|(root, _)| *root == context)
+            .map(|(_, element)| (**element).clone())
+    }
+
     /// Whether a description for `epoch` can still be taken by a key.
     fn awaits(&self, epoch: u64) -> bool {
         self.lock()
@@ -720,10 +848,7 @@ impl FocusLooks {
             match looks.iter_mut().find(|(e, _)| *e == epoch) {
                 None => return None,
                 Some((_, FocusLook::Answered(found))) => {
-                    return found
-                        .as_ref()
-                        .filter(|(root, _)| *root == context)
-                        .map(|(_, element)| (**element).clone());
+                    return Self::in_window(found, context);
                 }
                 Some((_, look @ FocusLook::Awaited)) => {
                     let left = deadline.saturating_duration_since(std::time::Instant::now());
@@ -1172,6 +1297,14 @@ impl PendingBuffers {
         let sequence_id = self.scroll_sequence_id.take();
         let (context_id, window_rect) = std::mem::take(&mut self.scroll_window);
         self.scroll_point = None;
+        // Every wheel event sets the keys held; the default is never reached.
+        let modifiers = self.scroll_modifiers.take().unwrap_or(Modifiers {
+            ctrl: false,
+            shift: false,
+            alt: false,
+            meta: false,
+            alt_graph: false,
+        });
         if let Some(result) = flushed {
             let (element, scroll_top, scroll_left) = match position {
                 Some(read) => (
@@ -1195,6 +1328,7 @@ impl PendingBuffers {
                     scroll_left,
                     delta_y: result.total_delta_y,
                     delta_x: result.total_delta_x,
+                    modifiers,
                 },
             });
         }
@@ -2981,6 +3115,12 @@ fn takes_no_typed_text(element: &ElementDescription) -> bool {
 /// [`RawEvent::focus_epoch`]).
 pub const FOCUS_EPOCH_PERSON_STEP: u64 = 1 << 32;
 
+/// The programs' half of a focus epoch: the focus and foreground changes
+/// programs reported.
+fn program_half(epoch: u64) -> u64 {
+    epoch % FOCUS_EPOCH_PERSON_STEP
+}
+
 /// Whether the person did something that can move the focus between the
 /// dispatch of `raw` and the moment `epoch_now` was read: a mouse-down or a
 /// focus-moving key other than `raw` itself (a focus-moving key starts the
@@ -3709,6 +3849,13 @@ fn key_in_open_menu(raw: &RawEvent) -> bool {
 fn marks_only(raw: &RawEvent) -> bool {
     matches!(raw.event_type, RawEventType::ValueChange)
         && raw.callback_params[2] & VALUE_CHANGE_WITH_NO_KEY != 0
+}
+
+/// Whether a value change commits an input method composition pending on
+/// its control ([`VALUE_CHANGE_COMMITS_COMPOSITION`]).
+fn commits_composition(raw: &RawEvent) -> bool {
+    matches!(raw.event_type, RawEventType::ValueChange)
+        && raw.callback_params[2] & VALUE_CHANGE_COMMITS_COMPOSITION != 0
 }
 
 /// Whether a focus change a program reported names a part of a window rather
@@ -4590,6 +4737,9 @@ struct FocusedNow {
     /// The person clicked or pressed a focus-moving key since the event: the
     /// element is, as far as anyone can tell, not the event's.
     person_moved_focus: bool,
+    /// A program reported a focus or foreground change since the event's
+    /// dispatch: the element can be the one the focus moved to.
+    reported_change: bool,
 }
 
 /// Describe the focused element for a keystroke or value change of
@@ -4625,6 +4775,9 @@ fn describe_focused_for<B: AccessibilityBackend>(
         element,
         focus_stands: counted && epoch_before == raw.focus_epoch && epoch_after == raw.focus_epoch,
         person_moved_focus: counted && person_moved_focus_between(raw, epoch_after),
+        reported_change: counted
+            && (program_half(epoch_before) != program_half(raw.focus_epoch)
+                || program_half(epoch_after) != program_half(raw.focus_epoch)),
     })
 }
 
@@ -4828,6 +4981,7 @@ fn process_raw_event<B: AccessibilityBackend>(
         }
         RawEventType::Scroll => {
             let is_horizontal = raw.callback_params[0] == 1;
+            let modifiers = modifiers_of(raw, backend);
             let mut buffers = lock_buffers(pending);
             // The scroll held settled before this wheel event where the person
             // left the debounce between the two, however late this worker gets
@@ -4840,7 +4994,14 @@ fn process_raw_event<B: AccessibilityBackend>(
                     super::timing::SCROLL_DEBOUNCE_MS,
                 )
             });
-            if settled {
+            // A change in the keys held ends the scroll too (#1096): each
+            // scroll states the keys held at all of its wheel events.
+            let keys_changed = buffers.scroll_acc.last_timestamp().is_some()
+                && buffers
+                    .scroll_modifiers
+                    .as_ref()
+                    .is_some_and(|held| *held != modifiers);
+            if settled || keys_changed {
                 buffers.write_scroll(u64::MAX, raw.timestamp, action_sender);
             }
             buffers.scroll_acc.push(RawScrollEvent {
@@ -4851,6 +5012,7 @@ fn process_raw_event<B: AccessibilityBackend>(
             buffers.scroll_sequence_id = Some(raw.sequence_id);
             buffers.scroll_window = (context_id, window_rect.clone());
             buffers.scroll_point = Some((raw.screen_x, raw.screen_y));
+            buffers.scroll_modifiers = Some(modifiers);
         }
         RawEventType::DragStart { source_coords: _ } => {
             handle_drag_start(
@@ -5159,8 +5321,12 @@ fn handle_value_change<B: AccessibilityBackend>(
     // A value change behind a key pressed with a menu open, or behind a
     // pointer press that came after the key, marks its field: the menu
     // command or the press is the person's action, the change its effect.
-    let pointer_after = last_key.is_some_and(|k| k.pointer_after);
-    let marks_field = pointer_after || last_key.is_some_and(|k| k.in_menu);
+    // The commit of a composition pending on the field is the field's typing,
+    // whatever press came after its keys (DCP-9, text an input method
+    // commits).
+    let commits = commits_composition(raw);
+    let pointer_after = !commits && last_key.is_some_and(|k| k.pointer_after);
+    let marks_field = pointer_after || (!commits && last_key.is_some_and(|k| k.in_menu));
     // The keystroke was recorded on its control: its value change is the one
     // that control reports about itself, and the value is read from the
     // control, whatever holds the focus by now. A value change from anywhere
@@ -6192,7 +6358,10 @@ fn handle_keyboard<B: AccessibilityBackend>(
     // that moved the focus without reporting it gets a fresh description.
     // Otherwise the focused element is asked for, and taken only while the
     // key's window is still in front; a key whose window closed or was left
-    // names no element rather than whatever has focus at this moment.
+    // names no element rather than whatever has focus at this moment. A key
+    // that enters no text, read behind a reported focus change, takes the
+    // element described at its own focus change in place of the one read
+    // (below, once the key is named).
     //
     // Before any of that: the key carries the handle of the control that held
     // the focus when it was pressed, and where that settles the element no
@@ -6239,7 +6408,10 @@ fn handle_keyboard<B: AccessibilityBackend>(
     // The key names the element described at its focus change, and nothing
     // read for the key itself.
     let mut at_focus_change = false;
-    let (mut element, mark, mut unknowable) = match (on_control, remembered) {
+    // The focused element was read for the key after a program reported a
+    // focus change behind the press: it can be the one the focus moved to.
+    let mut behind_reported_change = false;
+    let (mut element, mut mark, mut unknowable) = match (on_control, remembered) {
         (Some(element), _) => (element, None, false),
         (None, Some((element, mark))) => (element, Some(mark), false),
         (None, None) => {
@@ -6254,7 +6426,9 @@ fn handle_keyboard<B: AccessibilityBackend>(
                     element: Some(element),
                     focus_stands,
                     person_moved_focus: false,
+                    reported_change,
                 }) => {
+                    behind_reported_change = reported_change;
                     if focus_stands {
                         state.typing_focus = Some(TypingFocus {
                             context_id,
@@ -6283,9 +6457,6 @@ fn handle_keyboard<B: AccessibilityBackend>(
     };
     // The gap to the moment this worker settled the key's element.
     stamp_described_after(&mut element, raw.timestamp);
-    let described_at = raw
-        .timestamp
-        .saturating_add(element.described_after_ms.unwrap_or(0));
     // What the layout gives the key and the keys held at it: asked only now,
     // off the keyboard hook and with the element settled. The first ask of a
     // layout builds its table, which takes long enough for the focus to move.
@@ -6303,6 +6474,27 @@ fn handle_keyboard<B: AccessibilityBackend>(
         stamp_described_after(&mut element, raw.timestamp);
         unknowable = true;
     }
+    // A key that enters no text, read behind a reported focus change: the
+    // element described at the key's own focus change is the one it was
+    // pressed on, where that description has come and names another element
+    // than the one read now. The key has an element already, so a
+    // description still on its way is not waited for. The element read now
+    // is not the key's then: its mark is dropped, so a value change of the
+    // focused element is not taken for the key's.
+    if behind_reported_change && !enters_text_in_password_field(raw, &key) {
+        if let Some(pressed_on) = state
+            .focus_looks
+            .element_come(context_id, raw.focus_epoch)
+            .filter(|pressed_on| !same_field(pressed_on, &element))
+        {
+            element = pressed_on;
+            stamp_described_after(&mut element, raw.timestamp);
+            mark = None;
+        }
+    }
+    let described_at = raw
+        .timestamp
+        .saturating_add(element.described_after_ms.unwrap_or(0));
     let key_element = element.clone();
     // A paste key marks the field it was pressed in, whether or not the
     // program pasted anything (DCP-9): any control that can take typed text,

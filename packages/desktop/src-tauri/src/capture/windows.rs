@@ -68,7 +68,7 @@ use super::win32_bindings::{
     HANDLE, HHOOK, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, HKL, HWINEVENTHOOK, HWND,
     INVALID_HANDLE_VALUE, KBDLLHOOKSTRUCT, KEY_READ, LASTINPUTINFO, LCID, LLKHF_EXTENDED,
     LOCALE_ALLOW_NEUTRAL_NAMES, LOCALE_NAME_MAX_LENGTH, LPARAM, LRESULT, MAPVK_VK_TO_CHAR, MSG,
-    MSLLHOOKSTRUCT, MUI_LANGUAGE_NAME, OBJID_WINDOW, PM_NOREMOVE, POINT, PROPERTYID,
+    MSLLHOOKSTRUCT, MUI_LANGUAGE_NAME, OBJID_CLIENT, OBJID_WINDOW, PM_NOREMOVE, POINT, PROPERTYID,
     RRF_RT_REG_DWORD, RRF_RT_REG_SZ, SMTO_ABORTIFHUNG, SMTO_BLOCK, SM_CXDOUBLECLK, SM_CYDOUBLECLK,
     UIA_HWND, VK_LWIN, VK_RWIN, VK_SHIFT, VT_EMPTY, WH_KEYBOARD_LL, WH_MOUSE_LL,
     WINEVENT_OUTOFCONTEXT, WM_APP, WM_IME_CONTROL, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN,
@@ -586,6 +586,11 @@ thread_local! {
     /// keystroke is stamped with the number of its control's latest one.
     static INPUT_PART_FOCUS: std::cell::RefCell<super::worker_pool::PartFocusNote> =
         std::cell::RefCell::new(super::worker_pool::PartFocusNote::default());
+
+    /// The control an input method composition is pending on (DCP-9, text an
+    /// input method commits): its next value change is the commit.
+    static INPUT_PENDING_COMPOSITION: std::cell::RefCell<super::worker_pool::PendingComposition> =
+        std::cell::RefCell::new(super::worker_pool::PendingComposition::default());
 
     /// The contexts this capture session has introduced (DCP-20): an event in
     /// a window not introduced yet has a foreground event dispatched before
@@ -2817,6 +2822,9 @@ unsafe fn input_win_event_handle(
     if event == EVENT_OBJECT_DESTROY as u32 {
         if id_object == OBJID_WINDOW && id_child == CHILDID_SELF {
             let window_handle = hwnd.0 as i64;
+            // A control a composition was pending on is gone: no window given
+            // its handle later inherits the composition (DCP-9).
+            INPUT_PENDING_COMPOSITION.with(|p| p.borrow_mut().window_gone(window_handle));
             let (open_held, opened) = INPUT_WINDOW_OPENS.with(|o| {
                 let mut opens = o.borrow_mut();
                 (
@@ -2871,7 +2879,14 @@ unsafe fn input_win_event_handle(
         INPUT_FOREGROUND_PID.with(|p| p.set(process_id));
     } else {
         let fg_pid = INPUT_FOREGROUND_PID.with(|p| p.get());
-        if fg_pid != 0 && process_id != fg_pid {
+        // The commit of a composition pending on a control comes once the
+        // person has clicked into another program, which is in front by
+        // then: it is the composing program's all the same (DCP-9).
+        let commits_composition = event == EVENT_OBJECT_VALUECHANGE as u32
+            && id_object == OBJID_CLIENT
+            && id_child == CHILDID_SELF
+            && INPUT_PENDING_COMPOSITION.with(|p| p.borrow().is_pending_on(hwnd.0 as i64));
+        if fg_pid != 0 && process_id != fg_pid && !commits_composition {
             return;
         }
     }
@@ -3002,16 +3017,29 @@ unsafe fn input_win_event_handle(
         }
 
         x if x == EVENT_OBJECT_VALUECHANGE as u32 => {
+            // The commit of an input method composition pending on the
+            // control is the person's typing, however long after its keys and
+            // whatever window the person went on to (DCP-7, DCP-9): the input
+            // method commits when the person clicks or moves away.
+            // Only the control's own value change, as the worker reads a
+            // control's (a window that draws many fields reports a part's
+            // otherwise).
+            let commits = id_object == OBJID_CLIENT
+                && id_child == CHILDID_SELF
+                && INPUT_PENDING_COMPOSITION
+                    .with(|pending| pending.borrow_mut().take_commit(hwnd.0 as i64));
             // Only dispatch value-change if correlated with recent keyboard input
             // that targeted the SAME window (root ancestor). This prevents
             // Ctrl+S in Notepad from correlating with value changes in the
             // Save As dialog that opens afterwards.
             let last_keyboard = INPUT_LAST_KEYBOARD_TIMESTAMP.with(|t| t.get());
-            if !timing::is_correlated(
-                timestamp,
-                last_keyboard,
-                timing::VALUE_CHANGE_CORRELATION_MS,
-            ) {
+            if !commits
+                && !timing::is_correlated(
+                    timestamp,
+                    last_keyboard,
+                    timing::VALUE_CHANGE_CORRELATION_MS,
+                )
+            {
                 // No recent keyboard input: nothing to write, but it can
                 // mark the field that has the focus (DCP-9).
                 input_dispatch_marking_value_change(hwnd, window_handle, process_id, timestamp);
@@ -3019,7 +3047,7 @@ unsafe fn input_win_event_handle(
             }
             // Check that the keyboard input targeted the same root window.
             let last_kb_window = INPUT_LAST_KEYBOARD_WINDOW.with(|w| w.get());
-            if !in_the_input_root(window_handle, last_kb_window, input_root_of) {
+            if !commits && !in_the_input_root(window_handle, last_kb_window, input_root_of) {
                 // Keyboard was in a different root window: this value change
                 // is from a newly opened dialog, not from user typing. Nothing
                 // to write, but it can mark the field that has the focus (DCP-9).
@@ -3039,7 +3067,16 @@ unsafe fn input_win_event_handle(
                 modifiers: (false, false, false, false),
                 ctrl_alt_read: None,
                 scroll_delta: 0.0,
-                callback_params: [id_object as i64, id_child as i64, 0, 0],
+                callback_params: [
+                    id_object as i64,
+                    id_child as i64,
+                    if commits {
+                        super::worker_pool::VALUE_CHANGE_COMMITS_COMPOSITION
+                    } else {
+                        0
+                    },
+                    0,
+                ],
                 key_value: 0,
                 keyboard_layout: 0,
                 keyboard_thread: 0,
@@ -3188,6 +3225,9 @@ unsafe fn input_press_switch(point_hwnd: HWND, fg_hwnd: HWND, timestamp: u64) {
     if point_hwnd.0.is_null() {
         return;
     }
+    // A press on the control a composition is pending on ends it; a press
+    // elsewhere is the move away its commit comes with (DCP-9).
+    INPUT_PENDING_COMPOSITION.with(|p| p.borrow_mut().pointer_press_on(point_hwnd.0 as i64));
     let clicked_handle = input_root_of(point_hwnd.0 as i64);
     let fg_handle = input_root_of(fg_hwnd.0 as i64);
     if !INPUT_CONTEXTS.with(|c| c.borrow_mut().press_switches(clicked_handle, fg_handle)) {
@@ -3482,6 +3522,10 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                     // lists) must correlate like any other user action.
                     note_input(timestamp, window_handle);
                     let delta = (mouse_struct.mouseData >> 16) as i16 as f64;
+                    // The keys held at the wheel: an application can move
+                    // another way for a wheel turned with Shift or Ctrl held
+                    // (docent#1096).
+                    let (modifiers, ctrl_alt_read) = input_modifiers_foreground();
                     input_dispatch_raw_event(RawEvent {
                         event_type: RawEventType::Scroll,
                         sequence_id: 0,
@@ -3491,8 +3535,8 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                         window_handle,
                         process_id: pid,
                         key_code: 0,
-                        modifiers: (false, false, false, false),
-                        ctrl_alt_read: None,
+                        modifiers,
+                        ctrl_alt_read: Some(ctrl_alt_read),
                         scroll_delta: delta,
                         callback_params: [0, 0, 0, 0],
                         key_value: 0,
@@ -3509,6 +3553,10 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                 WM_MOUSEHWHEEL => {
                     note_input(timestamp, window_handle);
                     let delta = (mouse_struct.mouseData >> 16) as i16 as f64;
+                    // The keys held at the wheel: an application can move
+                    // another way for a wheel turned with Shift or Ctrl held
+                    // (docent#1096).
+                    let (modifiers, ctrl_alt_read) = input_modifiers_foreground();
                     input_dispatch_raw_event(RawEvent {
                         event_type: RawEventType::Scroll,
                         sequence_id: 0,
@@ -3518,8 +3566,8 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                         window_handle,
                         process_id: pid,
                         key_code: 0,
-                        modifiers: (false, false, false, false),
-                        ctrl_alt_read: None,
+                        modifiers,
+                        ctrl_alt_read: Some(ctrl_alt_read),
                         scroll_delta: delta,
                         callback_params: [1, 0, 0, 0], // 1 = horizontal axis
                         key_value: 0,
@@ -3803,6 +3851,22 @@ unsafe extern "system" fn input_keyboard_ll_proc(
                         input_method_state_of(control, hwnd, !alone)
                     }
                 };
+                // A typing key with the input method on composes on its
+                // control, whose next value change is then the commit.
+                // A shortcut, or a key with a menu open, composes nothing
+                // and ends a composition. Ctrl with Alt is AltGr: plain.
+                let plain = {
+                    let (ctrl, _shift, alt, meta) = modifiers;
+                    !meta && ctrl == alt && !in_menu
+                };
+                INPUT_PENDING_COMPOSITION.with(|pending| {
+                    pending.borrow_mut().key_down(
+                        control,
+                        input_method.map(|state| state.open),
+                        kb_struct.vkCode,
+                        plain,
+                    )
+                });
                 // The key's number among its window's keys, counted here,
                 // where the key is sure to be sent: a worker that read a
                 // field's value takes it only while no later key of the
@@ -4699,9 +4763,28 @@ pub(crate) unsafe fn uia_element_to_description(
     uia: &IUIAutomation,
     element: &IUIAutomationElement,
 ) -> Option<ElementDescription> {
-    let (mut props, control_type_id, window_root, _) = gather_native_properties(uia, element);
+    describe_in_view(uia, element, UiaView::Control)
+}
+
+/// The UI Automation view an element is described in: its tree path walked
+/// and its locator candidates counted in it (locator resolution, desktop).
+/// The Control view for every element but a scroll's container, which the
+/// Raw view holds where the Control view leaves it out (desktop DCP-13).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UiaView {
+    Control,
+    Raw,
+}
+
+/// [`uia_element_to_description`] in `view`.
+unsafe fn describe_in_view(
+    uia: &IUIAutomation,
+    element: &IUIAutomationElement,
+    view: UiaView,
+) -> Option<ElementDescription> {
+    let (mut props, control_type_id, window_root, _) = gather_native_properties(uia, element, view);
     if let Some(root) = window_root {
-        props.measurements = measure_candidates(uia, &root, element, control_type_id, &props);
+        props.measurements = measure_candidates(uia, &root, element, control_type_id, &props, view);
     }
     Some(map_element(&props))
 }
@@ -4717,7 +4800,7 @@ pub(crate) unsafe fn uia_element_to_description_unmeasured(
     element: &IUIAutomationElement,
 ) -> Option<ElementDescription> {
     let (props, _control_type_id, _window_root, _window_handle) =
-        gather_native_properties(uia, element);
+        gather_native_properties(uia, element, UiaView::Control);
     Some(map_element(&props))
 }
 
@@ -4727,10 +4810,11 @@ pub(crate) unsafe fn uia_element_to_description_unmeasured(
 /// window-root position. Returns the raw control-type id (measurement
 /// conditions match on it), the top-level window element (the measurement
 /// scope), when resolvable, and the top-level window handle (`0` when none
-/// resolved).
+/// resolved). The tree path is walked in `view`.
 unsafe fn gather_native_properties(
     uia: &IUIAutomation,
     element: &IUIAutomationElement,
+    view: UiaView,
 ) -> (
     NativeElementProperties,
     i32,
@@ -4754,7 +4838,7 @@ unsafe fn gather_native_properties(
     let level = get_i32_property(element, UIA_LevelPropertyId);
 
     let (tree_path, window_root_offset, window_root, window_handle, language) =
-        build_tree_path_with_root(uia, element);
+        build_tree_path_with_root(uia, element, view);
 
     let props = NativeElementProperties {
         tag: control_type_name(control_type_id).to_string(),
@@ -4810,8 +4894,23 @@ fn bstr_variant(value: &str) -> Variant {
     Variant::from(BSTR::from(value))
 }
 
-/// AND a candidate's property condition with `IsControlElement == true`,
-/// emulating the Control view for `FindAll` (which has no view parameter).
+/// A cache request whose tree filter is the Raw view: given to a call that
+/// takes one, it makes the call see every element, those the Control view
+/// leaves out included.
+unsafe fn raw_view_request(uia: &IUIAutomation) -> Option<IUIAutomationCacheRequest> {
+    let request = uia.CreateCacheRequest().ok()?;
+    if request
+        .SetTreeFilter(&uia.RawViewCondition().ok()?)
+        .is_err()
+    {
+        return None;
+    }
+    Some(request)
+}
+
+/// AND a candidate's property condition with `IsControlElement == true`:
+/// the Control view, which `FindAll` searches already, stated in the
+/// condition itself.
 unsafe fn control_view_condition(
     uia: &IUIAutomation,
     condition: &IUIAutomationCondition,
@@ -4825,15 +4924,29 @@ unsafe fn control_view_condition(
 /// Measure one candidate: ONE `FindAll(TreeScope_Subtree, …)` over the window
 /// root (window itself included), then a bounded identity scan. Returns
 /// `None` when the query failed (pair absent = not measured); a query that
-/// matched nothing is a measured zero.
+/// matched nothing is a measured zero. In the Control view the condition is
+/// narrowed to control elements; in the Raw view the search runs with a
+/// cache request whose tree filter is the Raw view, as `FindAll` alone
+/// searches the Control view and finds no element it leaves out.
 unsafe fn measure_pair(
     uia: &IUIAutomation,
     scope: &IUIAutomationElement,
     target: &IUIAutomationElement,
     condition: &IUIAutomationCondition,
+    view: UiaView,
 ) -> Option<MeasuredPair> {
-    let cond = control_view_condition(uia, condition)?;
-    let found = scope.FindAll(TreeScope_Subtree, &cond).ok()?;
+    let found = match view {
+        UiaView::Control => {
+            let cond = control_view_condition(uia, condition)?;
+            scope.FindAll(TreeScope_Subtree, &cond).ok()?
+        }
+        UiaView::Raw => {
+            let request = raw_view_request(uia)?;
+            scope
+                .FindAllBuildCache(TreeScope_Subtree, condition, &request)
+                .ok()?
+        }
+    };
     let len = found.Length().ok()?;
     scan_for_target(len, |i| {
         found.GetElement(i).is_ok_and(|el| {
@@ -4855,6 +4968,7 @@ unsafe fn measure_candidates(
     target: &IUIAutomationElement,
     control_type_id: i32,
     props: &NativeElementProperties,
+    view: UiaView,
 ) -> LocatorMeasurements {
     let mut m = LocatorMeasurements::default();
 
@@ -4863,7 +4977,7 @@ unsafe fn measure_candidates(
             UIA_AutomationIdPropertyId,
             bstr_variant(&props.automation_id).as_raw(),
         ) {
-            m.automation_id = measure_pair(uia, scope, target, &cond);
+            m.automation_id = measure_pair(uia, scope, target, &cond, view);
         }
     }
 
@@ -4876,7 +4990,7 @@ unsafe fn measure_candidates(
             uia.CreatePropertyCondition(UIA_NamePropertyId, bstr_variant(&props.name).as_raw());
         if let (Ok(type_cond), Ok(name_cond)) = (type_cond, name_cond) {
             if let Ok(cond) = uia.CreateAndCondition(&type_cond, &name_cond) {
-                m.role_name = measure_pair(uia, scope, target, &cond);
+                m.role_name = measure_pair(uia, scope, target, &cond, view);
             }
         }
     }
@@ -4886,7 +5000,7 @@ unsafe fn measure_candidates(
             UIA_ClassNamePropertyId,
             bstr_variant(&props.class_name).as_raw(),
         ) {
-            m.class_name = measure_pair(uia, scope, target, &cond);
+            m.class_name = measure_pair(uia, scope, target, &cond, view);
         }
     }
 
@@ -5028,7 +5142,7 @@ unsafe fn top_level_hwnd(native_hwnd: i32) -> i64 {
 }
 
 /// Build the tree path for a UIA element (docent#139): [`walk_tree_path`]
-/// over the nodes of UI Automation's control view, which holds the cap, the
+/// over the nodes of `view`, which holds the cap, the
 /// window-root rule and the language rule. Windowless providers (WPF/XAML
 /// children, Chromium content, DirectUI) report `NativeWindowHandle` = 0 for
 /// themselves, so the top-level window is resolved from their hwnd-backed
@@ -5039,6 +5153,7 @@ unsafe fn top_level_hwnd(native_hwnd: i32) -> i64 {
 unsafe fn build_tree_path_with_root(
     uia: &IUIAutomation,
     element: &IUIAutomationElement,
+    view: UiaView,
 ) -> (
     Vec<String>,
     Option<usize>,
@@ -5046,7 +5161,10 @@ unsafe fn build_tree_path_with_root(
     i64,
     String,
 ) {
-    let walker = uia.ControlViewWalker().ok();
+    let walker = match view {
+        UiaView::Control => uia.ControlViewWalker().ok(),
+        UiaView::Raw => uia.RawViewWalker().ok(),
+    };
     let walked = walk_tree_path(
         &UiaPathNode {
             walker: walker.as_ref(),
@@ -5070,7 +5188,7 @@ unsafe fn build_tree_path_with_root(
 }
 
 /// A UI Automation element as the tree-path walk reads it, its parents read
-/// through the control view.
+/// through the walker of the view it is described in.
 struct UiaPathNode<'a> {
     walker: Option<&'a IUIAutomationTreeWalker>,
     element: IUIAutomationElement,
@@ -5653,8 +5771,16 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
     fn scroll_position_at_point(&self, x: i32, y: i32) -> Option<ScrollPosition> {
         let uia = self.uia.as_ref()?;
         unsafe {
-            let walker = uia.ControlViewWalker().ok()?;
-            let mut current = uia.ElementFromPoint(POINT { x, y }).ok()?;
+            // Both the element at the point and its ancestors are taken in
+            // the Raw view: a provider can leave a container that scrolls
+            // out of the Control view (Chromium does with a web page's
+            // scroll box), and ElementFromPoint alone gives the nearest
+            // Control-view element, passing over it (desktop DCP-13).
+            let walker = uia.RawViewWalker().ok()?;
+            let request = raw_view_request(uia)?;
+            let mut current = uia
+                .ElementFromPointBuildCache(POINT { x, y }, &request)
+                .ok()?;
             for _ in 0..SELECTION_WALK_LIMIT {
                 let scrolls = property_value(&current, UIA_IsScrollPatternAvailablePropertyId)
                     .and_then(|v| v.as_bool())
@@ -5687,7 +5813,7 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
                         return Some(ScrollPosition {
                             vertical_percent: vertical,
                             horizontal_percent: horizontal,
-                            element: uia_element_to_description(uia, &current)?,
+                            element: describe_in_view(uia, &current, UiaView::Raw)?,
                         });
                     }
                 }
