@@ -3241,7 +3241,8 @@
     }
     if (message?.type !== 'END_TYPING') return false;
     // The worker ends the typing at a pointer press in another frame of the
-    // tab: an Alt held at it is a modifier.
+    // tab, where an Alt held is a modifier, and at a step commit, which a
+    // press in the panel makes.
     altAlone = null;
     if (!active) {
       sendResponse({ ok: true, heldReports: { ...heldReports } });
