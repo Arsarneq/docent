@@ -4058,8 +4058,7 @@ impl ContextIntroductions {
 /// shell's own hidden window in front for a moment between Start search and
 /// the program it starts (docent#1088).
 pub fn shown_on_screen(visible: bool, cloaked: bool, rect: Option<&WindowRect>) -> bool {
-    let _ = (visible, cloaked, rect);
-    true
+    visible && !cloaked && rect.is_some_and(|r| r.width > 0 && r.height > 0)
 }
 
 /// The window that was in front before a foreground change, and the input
