@@ -144,6 +144,17 @@ enum BridgeMessage {
         key_code: u32,
         held: u8,
     },
+    /// A program reported a focus change in a recorded window of the
+    /// foreground program
+    /// ([`super::worker_pool::WorkerMessage::DescribeFocus`]): the window the
+    /// report came for, its object and child ids, and the focus epoch right
+    /// behind the report. FIFO-ordered ahead of every key pressed after it.
+    FocusReported {
+        window: i64,
+        object: i64,
+        child: i64,
+        epoch: u64,
+    },
     /// `stop()` or a failed start ends the bridge: it returns the pool for
     /// shutdown without waiting for the Input_Thread to drop its sender, so a
     /// stalled Input_Thread cannot keep the bridge, and the stop, waiting.
@@ -1039,6 +1050,12 @@ fn spawn_bridge(mut pool: WorkerPool) -> (std::sync::mpsc::Sender<BridgeMessage>
                     key_code,
                     held,
                 } => pool.unrecorded_key(layout, thread, key_code, held),
+                BridgeMessage::FocusReported {
+                    window,
+                    object,
+                    child,
+                    epoch,
+                } => pool.describe_focus(window, object, child, epoch),
                 BridgeMessage::Shutdown => break,
             }
         }
@@ -2336,6 +2353,25 @@ fn input_dropped_window_event(event: u32) {
     });
 }
 
+/// Tell the pool of a focus change a program reported in a recorded window of
+/// the foreground program ([`BridgeMessage::FocusReported`]), so the element
+/// the report names is described now, apart from the keys (DCP-16). Nothing
+/// is asked of the window here.
+///
+/// Called on the WinEvent callback: one send, like an event's own.
+fn input_send_focus_report(window: i64, object: i64, child: i64, epoch: u64) {
+    INPUT_RAW_SENDER.with(|s| {
+        if let Some(sender) = s.borrow().as_ref() {
+            let _ = sender.send(BridgeMessage::FocusReported {
+                window,
+                object,
+                child,
+                epoch,
+            });
+        }
+    });
+}
+
 /// Tell the pool of a key that went down in a window the recording keeps
 /// nothing of ([`BridgeMessage::UnrecordedKey`]). The key can be a dead key,
 /// or take a waiting accent away, like any other: the typing worker takes
@@ -2798,6 +2834,10 @@ unsafe fn input_win_event_handle(
     if event == EVENT_OBJECT_FOCUS as u32 || event == EVENT_SYSTEM_FOREGROUND as u32 {
         focus_epoch_advance();
     }
+    // The epoch right behind this report: a key stamped with it was pressed
+    // with no focus change counted between the report and the press. Every
+    // advance is made on this thread, so none can fall between the two lines.
+    let epoch_at_report = FOCUS_EPOCH.load(Ordering::SeqCst);
     // Beside the count: a focus change that names a part of a window is
     // noted for that window, so a keystroke into the window tells a worker
     // that what the window holds may have changed.
@@ -2829,6 +2869,17 @@ unsafe fn input_win_event_handle(
 
     let timestamp = current_timestamp_ms();
     let window_handle = hwnd.0 as i64;
+
+    // A focus change in a recorded window of the foreground program: the
+    // element the report names is described now, by a worker (DCP-16).
+    if event == EVENT_OBJECT_FOCUS as u32 {
+        input_send_focus_report(
+            window_handle,
+            i64::from(id_object),
+            i64::from(id_child),
+            epoch_at_report,
+        );
+    }
 
     match event {
         x if x == EVENT_SYSTEM_FOREGROUND as u32 => {
@@ -5754,6 +5805,38 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
                 Some((_, ControlNature::Shared)) => ControlLook::Shared,
                 _ => ControlLook::Gone,
             }
+        }
+    }
+
+    /// A report that names its window as a whole is the window's own
+    /// element where the window holds the focus only itself; where it holds
+    /// other focusable elements the report does not say which has the focus,
+    /// and no element is given. Nor is one given for a report that names a
+    /// part of a window: the caller reads the focused element for those.
+    fn describe_focus_event(
+        &self,
+        window: i64,
+        object: i64,
+        child: i64,
+    ) -> Option<ElementDescription> {
+        let uia = self.uia.as_ref()?;
+        let hwnd = HWND(window as *mut _);
+        unsafe {
+            if window == 0 || !IsWindow(Some(hwnd)).as_bool() {
+                return None;
+            }
+            // A part of a window has no handle to be read by: UI Automation
+            // gives no element for the accessible object of a control it
+            // serves itself (`ElementFromIAccessible` refuses those), so the
+            // caller reads the focused element for such a report.
+            if super::worker_pool::focus_names_a_part(object, child) {
+                return None;
+            }
+            let element = match self.control_element(window)? {
+                (element, ControlNature::Own { .. }) => element,
+                _ => return None,
+            };
+            uia_element_to_description(uia, &element)
         }
     }
 
