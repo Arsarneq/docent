@@ -8021,8 +8021,16 @@ impl AccessibilityBackend for FileDialogBackend {
             "license.txt - Notepad".to_string()
         }
     }
-    fn process_name(&self, _window_handle: i64) -> String {
-        "notepad.exe".to_string()
+    fn process_name(&self, window_handle: i64) -> String {
+        // A window that has closed names no process.
+        if window_handle == CLOSED_SAVE_BUTTON {
+            String::new()
+        } else {
+            "notepad.exe".to_string()
+        }
+    }
+    fn process_name_of(&self, _process_id: u32) -> Option<String> {
+        Some("notepad.exe".to_string())
     }
     fn read_file_dialog_path(&self, window_handle: i64) -> Option<(String, String)> {
         self.reads.fetch_add(1, Ordering::SeqCst);

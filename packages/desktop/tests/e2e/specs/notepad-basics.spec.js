@@ -1,8 +1,8 @@
 /**
  * Notepad basics: a person types in Notepad, clicks into it, uses its
- * Format menu and closes it without saving, presses Alt alone, and types a
- * dead key and AltGr on the Danish layout, and the built app's export says
- * exactly that.
+ * Format menu and closes it without saving, presses Alt alone, types a
+ * dead key and AltGr on the Danish layout, and saves a file from the Save As
+ * dialog, and the built app's export says exactly that.
  *
  * The expected recording was written from the specs before the code was read
  * (capture-principles DCP-6, DCP-7, DCP-9, DCP-10, DCP-11, DCP-13, DCP-14,
@@ -336,7 +336,7 @@ test('regression_1109 a click on the Save As dialog Save button exports the file
   await startRecording(panel, notepad, 'Save As');
 
   // Ctrl+S on an untitled Notepad opens Save As with the File name box
-  // focused; the full path typed there names the file. The Save button is the
+  // focused; the full path typed there, by key presses, names the file. The Save button is the
   // dialog's IDOK child, found by its control id where the runner's UI
   // Automation client does not read classic controls (driver README, Limits).
   const path = join(scratch, 'delete_me_1109.txt');
@@ -346,12 +346,12 @@ test('regression_1109 a click on the Save As dialog Save button exports the file
     { chars: 'saved', scan: true },
     { key: 'ctrl+s', scan: true },
     SAVE_AS,
-    { text: path },
+    { chars: path, scan: true },
     { click: { id: '1', control: 'Button' } },
   ]);
   await expect.poll(() => existsSync(path), { timeout: 10_000 }).toBe(true);
 
-  const { actions } = await commitAndExport(app, 'Save the text as a file', testInfo);
+  const { file, actions } = await commitAndExport(app, 'Save the text as a file', testInfo);
 
   // The click on Save and, beside it, the file it saved, as the dialog's
   // File name text showed it (DCP-6; DCP-13, the text as shown for a Save
@@ -368,4 +368,8 @@ test('regression_1109 a click on the Save As dialog Save button exports the file
   expect(dialogs[0].file_path.toLowerCase()).toBe(path.toLowerCase());
   expect(['notepad.exe', `pid:${notepad.pid}`]).toContain(dialogs[0].source);
   expect(dialogs[0].context_id).toBe(click.context_id);
+
+  // The schema and the sufficiency lint (SL-1): the start point is a stated
+  // gap for a recording that starts in a window already in front.
+  expectLintClean(file);
 });

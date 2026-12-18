@@ -243,6 +243,14 @@ public static class Win32Find {
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetMenuString(IntPtr m, uint item, StringBuilder s, int n, uint flags);
   [DllImport("user32.dll")] static extern bool GetMenuItemRect(IntPtr h, IntPtr m, uint item, out RECT r);
   [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+  // The visible top-level windows, owned ones included (a common file dialog
+  // is owned by its application's window, and UI Automation shows it under
+  // that window rather than among the desktop's children).
+  public static System.Collections.Generic.List<IntPtr> Tops() {
+    var found = new System.Collections.Generic.List<IntPtr>();
+    EnumWindows((h, l) => { if (IsWindowVisible(h)) found.Add(h); return true; }, IntPtr.Zero);
+    return found;
+  }
   public static string ClassOf(IntPtr h) { var s = new StringBuilder(256); GetClassName(h, s, 256); return s.ToString(); }
   static int[] Box(RECT r) { return new int[] { r.L, r.T, r.R, r.B }; }
   // Visible child windows of a top-level window with this control id (and
@@ -317,8 +325,15 @@ $dpi = [DriverInput]::DpiAware()
 function Get-Window($h) {
   $fpid = [uint32]0
   [DriverInput]::GetWindowThreadProcessId($h, [ref]$fpid) | Out-Null
-  $name = ''
-  try { $name = (Get-Process -Id $fpid -ErrorAction Stop).ProcessName.ToLowerInvariant() + '.exe' } catch { $name = '?' }
+  # Each process's name once per run: the owned-window search reads every
+  # visible window's.
+  if ($null -eq $script:processNames) { $script:processNames = @{} }
+  if ($script:processNames.ContainsKey($fpid)) { $name = $script:processNames[$fpid] }
+  else {
+    $name = ''
+    try { $name = (Get-Process -Id $fpid -ErrorAction Stop).ProcessName.ToLowerInvariant() + '.exe' } catch { $name = '?' }
+    $script:processNames[$fpid] = $name
+  }
   return @{ process = $name; title = [DriverInput]::Title($h) }
 }
 function Get-Foreground { return Get-Window ([DriverInput]::GetForegroundWindow()) }
@@ -360,6 +375,21 @@ function Resolve-Target($e) {
           $found += $c.BoundingRectangle
         }
       } catch { $script:readErrors += 1; $script:lastReadError = $_.Exception.Message }   # an element that went away while it was read
+    }
+    # Owned windows the guard names (a common file dialog), which UI
+    # Automation does not list among the desktop's children.
+    foreach ($h in [Win32Find]::Tops()) {
+      if ($tops -contains $h) { continue }
+      try {
+        if (-not (Test-Guard $e (Get-Window $h))) { continue }
+        $tops += $h
+        foreach ($el in $AE::FromHandle($h).FindAll([System.Windows.Automation.TreeScope]::Subtree, $cond)) {
+          $c = $el.Current
+          if ($t.control -and $c.ControlType.ProgrammaticName -ne "ControlType.$($t.control)") { continue }
+          if ($c.BoundingRectangle.IsEmpty -or $c.IsOffscreen) { continue }
+          $found += $c.BoundingRectangle
+        }
+      } catch { $script:readErrors += 1; $script:lastReadError = $_.Exception.Message }
     }
     if ($found.Count -le $pick) {
       $w32 = @(Find-Win32 $t $tops)
