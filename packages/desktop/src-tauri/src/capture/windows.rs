@@ -5428,24 +5428,24 @@ unsafe fn control_text(hwnd: HWND) -> Option<String> {
 }
 
 /// The File name box's text of the common file dialog `dialog`, by Win32:
-/// the edit box inside the File name combo box (control id 0x047C, cmb13),
-/// else the dialog's File name edit box (0x0480, edt1). `None` when neither
-/// is there, does not answer, or is empty.
+/// the edit box (control id 1001, the id its UIA tree also names) inside a
+/// combo box, as both the Open and the Save As dialog show it; else the
+/// combo box of the older layout (0x047C, cmb13) or its edit box (0x0480,
+/// edt1). `None` when none is there, answers, or holds text.
 unsafe fn win32_file_name_text(dialog: HWND) -> Option<String> {
     let windows = unsafe { descendant_windows(dialog) };
-    let with_id = |id: i32| {
+    let in_combo_box = windows.iter().copied().find(|&h| unsafe {
+        GetDlgCtrlID(h) == 1001
+            && get_class_name(h) == "Edit"
+            && get_class_name(GetParent(h)) == "ComboBox"
+    });
+    let older = || {
         windows
             .iter()
             .copied()
-            .find(|&h| unsafe { GetDlgCtrlID(h) } == id)
+            .find(|&h| matches!(unsafe { GetDlgCtrlID(h) }, 0x047C | 0x0480))
     };
-    let edit = match with_id(0x047C) {
-        Some(combo) => unsafe { descendant_windows(combo) }
-            .into_iter()
-            .find(|&h| unsafe { get_class_name(h) } == "Edit")
-            .unwrap_or(combo),
-        None => with_id(0x0480)?,
-    };
+    let edit = in_combo_box.or_else(older)?;
     unsafe { control_text(edit) }.filter(|text| !text.is_empty())
 }
 
@@ -8911,21 +8911,31 @@ mod file_dialog_read_tests {
         backend.cleanup();
     }
 
-    /// The Win32 reads of a real Open dialog give the File name as the
-    /// dialog shows it and the folder it shows, the same as the dialog's UIA
-    /// tree does (docent#1109).
+    /// The Win32 reads of a real Open and Save As dialog give the File name
+    /// and the folder the dialog's UIA tree gives (docent#1109).
     #[test]
     #[serial_test::serial(real_windows)]
-    fn the_win32_reads_of_a_file_dialog_give_its_file_name_and_folder() {
-        let opened = open_test_dialog(DialogKind::Open, "win32", &[FILE], FILE);
-        let dialog = HWND(input_root_of(opened.child) as *mut _);
-        let read = poll(Duration::from_secs(20), || unsafe {
-            Some((
-                win32_file_name_text(dialog)?,
-                win32_dialog_directory(dialog)?,
-            ))
-        });
-        assert_eq!(read, Some((FILE.to_string(), opened.dir.clone())));
+    fn the_win32_reads_of_a_file_dialog_give_what_its_uia_tree_gives() {
+        for kind in [DialogKind::Open, DialogKind::SaveAs] {
+            let opened = open_test_dialog(kind, "win32", &[FILE], FILE);
+            let mut backend = WindowsAccessibilityBackend::new();
+            backend.init().unwrap();
+            let dialog = HWND(input_root_of(opened.child) as *mut _);
+            let by_uia = poll(Duration::from_secs(20), || unsafe {
+                let uia = backend.uia.as_ref()?;
+                let element = uia.ElementFromHandle(UIA_HWND(dialog.0)).ok()?;
+                Some((
+                    file_name_box_text(uia, &element)?,
+                    read_file_dialog_directory(uia, &element)?,
+                ))
+            });
+            let by_win32 =
+                unsafe { win32_file_name_text(dialog).zip(win32_dialog_directory(dialog)) };
+            assert!(by_uia.is_some(), "the UIA tree read nothing");
+            assert_eq!(by_win32, by_uia);
+            assert_eq!(by_win32.map(|(_, dir)| dir), Some(opened.dir.clone()));
+            backend.cleanup();
+        }
     }
 
     /// The read the mouse hook asks a pre-capture describer for at the
