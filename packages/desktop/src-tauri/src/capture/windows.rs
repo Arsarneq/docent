@@ -9008,6 +9008,14 @@ mod file_dialog_read_tests {
                 timed(&|| format!("{} windows", unsafe { descendant_windows(dialog) }.len())),
                 timed(&|| format!("{:?}", unsafe { win32_file_name_text(dialog) })),
                 timed(&|| format!("{:?}", unsafe { win32_dialog_directory(dialog) })),
+                timed(&|| {
+                    let toolbars: Vec<String> = unsafe { descendant_windows(dialog) }
+                        .into_iter()
+                        .filter(|&h| unsafe { get_class_name(h) } == "ToolbarWindow32")
+                        .map(|h| unsafe { control_text(h) }.unwrap_or_default())
+                        .collect();
+                    format!("toolbar texts {toolbars:?}")
+                }),
                 timed(&|| format!("{:?}", backend.read_file_dialog_path(opened.child))),
             ]
         };
