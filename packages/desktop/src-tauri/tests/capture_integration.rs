@@ -3281,6 +3281,303 @@ mod side_effects_missing {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
+// SCROLL CONTAINERS IN A WEB PAGE — a Chromium browser's scroll boxes
+// ═══════════════════════════════════════════════════════════════════════════════
+
+mod scroll_in_a_web_page {
+    use super::*;
+    use docent_desktop_lib::capture::win32_bindings::{
+        CUIAutomation, CoCreateInstance, CoInitializeEx, EnumWindows, GetWindowTextW,
+        IUIAutomation, IUIAutomationElement, IsWindowVisible, TreeScope_Descendants, CLSCTX_ALL,
+        COINIT_MULTITHREADED, LPARAM, UIA_HWND,
+    };
+    use std::process::{Child, Command};
+    use windows_core::{BOOL, PWSTR};
+
+    /// The page's title, which the browser's window title starts with.
+    const TITLE: &str = "docent nested scroll";
+
+    /// An outer scroll box holding two inner ones, each labelled by its first
+    /// text: box a holds no text below its label, so a point in its middle is
+    /// over the box itself; box b is lines of text from top to bottom, so a
+    /// point at its left stays over text however far it scrolls. Neither
+    /// inner box overflows sideways.
+    const PAGE: &str = "<!doctype html><html><head><title>docent nested scroll</title>\
+        <style>body{margin:0;font:16px sans-serif}.box{height:140px;width:320px;overflow:auto;margin-bottom:10px}</style>\
+        </head><body>\
+        <div style=\"position:absolute;left:20px;top:20px;height:420px;width:420px;overflow:auto\">\
+        <div class=\"box\">box a<div style=\"height:1500px\"></div></div>\
+        <div class=\"box\">box b<br>LINES</div>\
+        <div style=\"height:1500px\"></div></div>\
+        <div style=\"height:3000px\"></div></body></html>";
+
+    /// The browser the test drives: Chrome where it is installed, else Edge,
+    /// which every supported Windows carries. Both are Chromium, whose
+    /// accessibility tree the bug and the fix are about.
+    fn browser() -> std::path::PathBuf {
+        let candidates = [
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+        ];
+        candidates
+            .iter()
+            .map(std::path::PathBuf::from)
+            .find(|p| p.exists())
+            .expect(
+                "SETUP FAILURE (environment, not capture): neither Chrome nor Edge is installed",
+            )
+    }
+
+    /// The browser started on its own throwaway profile, stopped with every
+    /// process under it and its profile deleted when dropped, also when the
+    /// test panics.
+    struct Browser {
+        child: Child,
+        /// The test's folder: the page and the browser's profile.
+        folder: std::path::PathBuf,
+    }
+
+    impl Drop for Browser {
+        fn drop(&mut self) {
+            let _ = Command::new("taskkill")
+                .args(["/F", "/T", "/PID", &self.child.id().to_string()])
+                .output();
+            let _ = self.child.wait();
+            thread::sleep(Duration::from_millis(500));
+            let _ = std::fs::remove_dir_all(&self.folder);
+        }
+    }
+
+    fn start_browser() -> Browser {
+        let dir = std::env::temp_dir().join(format!("docent-nested-scroll-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let lines: String = (1..=120).map(|i| format!("line {i}<br>")).collect();
+        let page = dir.join("page.html");
+        std::fs::write(&page, PAGE.replace("LINES", &lines)).unwrap();
+        let profile = dir.join("profile");
+        let exe = browser();
+        eprintln!("browser: {}", exe.display());
+        let url = format!("file:///{}", page.display().to_string().replace('\\', "/"));
+        let child = Command::new(&exe)
+            .arg(format!("--user-data-dir={}", profile.display()))
+            .args([
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--new-window",
+                "--window-position=0,0",
+                "--window-size=900,700",
+                &url,
+            ])
+            .spawn()
+            .expect("start the browser");
+        Browser { child, folder: dir }
+    }
+
+    /// The visible top-level window whose title starts with the page's.
+    fn page_window() -> Option<HWND> {
+        unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            let found = unsafe { &mut *(lparam.0 as *mut Option<HWND>) };
+            if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+                return BOOL(1);
+            }
+            let mut text = [0u16; 256];
+            let len = unsafe { GetWindowTextW(hwnd, PWSTR(text.as_mut_ptr()), text.len() as i32) };
+            if String::from_utf16_lossy(&text[..len.max(0) as usize]).starts_with(TITLE) {
+                *found = Some(hwnd);
+                return BOOL(0);
+            }
+            BOOL(1)
+        }
+        let mut found: Option<HWND> = None;
+        unsafe {
+            let _ = EnumWindows(
+                Some(visit),
+                LPARAM(&mut found as *mut Option<HWND> as isize),
+            );
+        }
+        found
+    }
+
+    /// The screen rectangle (left, top, right, bottom) of the scroll box
+    /// whose label is `label`: the raw-view parent of the text element of
+    /// that name. Asking for it is also what turns on the browser's
+    /// accessibility tree, so it is retried until the tree answers.
+    fn box_rect(uia: &IUIAutomation, window: HWND, label: &str) -> (i32, i32, i32, i32) {
+        let start = Instant::now();
+        loop {
+            let found = unsafe {
+                (|| -> Option<(i32, i32, i32, i32)> {
+                    let root = uia.ElementFromHandle(UIA_HWND(window.0)).ok()?;
+                    let all = root
+                        .FindAll(TreeScope_Descendants, &uia.CreateTrueCondition().ok()?)
+                        .ok()?;
+                    let walker = uia.RawViewWalker().ok()?;
+                    for i in 0..all.Length().ok()? {
+                        let el: IUIAutomationElement = all.GetElement(i).ok()?;
+                        if String::from_utf16_lossy(&el.CurrentName().ok()?) == label {
+                            let parent = walker.GetParentElement(&el).ok()?;
+                            let r = parent.CurrentBoundingRectangle().ok()?;
+                            return Some((r.left, r.top, r.right, r.bottom));
+                        }
+                    }
+                    None
+                })()
+            };
+            if let Some(rect) = found {
+                return rect;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(30),
+                "SETUP FAILURE (environment, not capture): the page's box '{label}' never appeared in UI Automation"
+            );
+            thread::sleep(Duration::from_millis(300));
+        }
+    }
+
+    /// Turn the wheel 3 notches down at `(x, y)` and let the scroll settle
+    /// with no input after it.
+    fn wheel_at(enigo: &mut Enigo, x: i32, y: i32) {
+        enigo.move_mouse(x, y, Coordinate::Abs).unwrap();
+        thread::sleep(Duration::from_millis(100));
+        enigo.scroll(3, enigo::Axis::Vertical).unwrap();
+        // Longer than the 300 ms a scroll settles in.
+        thread::sleep(Duration::from_millis(1200));
+    }
+
+    /// A settled scroll's container, its position and its tree path.
+    fn container(event: &ActionEvent) -> (ElementSummary, f64, f64) {
+        let ActionPayload::Scroll {
+            element,
+            scroll_top,
+            scroll_left,
+            ..
+        } = &event.payload
+        else {
+            unreachable!("scrolls() keeps scroll actions only")
+        };
+        let element = element.as_ref().expect("the scroll names its container");
+        let class_name = element.locators.iter().find_map(|l| match l {
+            docent_desktop_lib::capture::LocatorEntry::ClassName { value, stats } => {
+                Some((value.clone(), stats.match_count, stats.match_index))
+            }
+            _ => None,
+        });
+        let tree_path = element
+            .locators
+            .iter()
+            .find_map(|l| match l {
+                docent_desktop_lib::capture::LocatorEntry::TreePath { value } => {
+                    Some(value.clone())
+                }
+                _ => None,
+            })
+            .unwrap_or_default();
+        (
+            ElementSummary {
+                tag: element.tag.clone(),
+                tree_path,
+                class_name,
+            },
+            *scroll_top,
+            *scroll_left,
+        )
+    }
+
+    #[derive(Debug)]
+    struct ElementSummary {
+        tag: String,
+        tree_path: String,
+        /// The `class_name` candidate: its value, match count and index.
+        class_name: Option<(String, Option<u32>, Option<Option<u32>>)>,
+    }
+
+    /// A wheel over a scroll box of a web page in Chromium names that box
+    /// (a Group the browser leaves out of UI Automation's Control view) and
+    /// its position, never the page's Document, which did not move: over
+    /// the box's own area (box a) and over text inside it (box b). Each box
+    /// scrolls only down, so it is -1 sideways.
+    #[test]
+    #[serial]
+    fn a_wheel_over_a_web_pages_scroll_box_names_the_box_and_its_position() {
+        let _desktop = DesktopGuard::new();
+        let _browser = start_browser();
+        let start = Instant::now();
+        let window = loop {
+            if let Some(w) = page_window() {
+                break w;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(30),
+                "SETUP FAILURE (environment, not capture): the browser's page window never appeared"
+            );
+            thread::sleep(Duration::from_millis(300));
+        };
+        let uia: IUIAutomation = unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED as u32);
+            CoCreateInstance(&CUIAutomation, None, CLSCTX_ALL as u32).expect("create IUIAutomation")
+        };
+        let a = box_rect(&uia, window, "box a");
+        let b = box_rect(&uia, window, "box b");
+        crate::assert_took_foreground(window);
+
+        let (tx, rx) = mpsc::channel::<ActionEvent>();
+        let mut capture = WindowsCapture::new();
+        capture.set_excluded_pid(None);
+        capture.start(tx).unwrap();
+        thread::sleep(Duration::from_millis(300));
+
+        let mut enigo = Enigo::new(&Settings::default()).unwrap();
+        // Box a: right of its middle, clear of its label at the top left,
+        // over the box alone.
+        wheel_at(&mut enigo, (a.0 + a.2) / 2 + 60, (a.1 + a.3) / 2);
+        // Box b: near its left edge, where its lines of text run.
+        wheel_at(&mut enigo, b.0 + 15, (b.1 + b.3) / 2);
+
+        capture.stop().unwrap();
+        let events: Vec<_> = rx.try_iter().collect();
+        let scroll_events = scrolls(&events);
+        assert_eq!(
+            scroll_events.len(),
+            2,
+            "two scrolls expected: {scroll_events:?}"
+        );
+        for ((event, which), index) in scroll_events.iter().zip(["box a", "box b"]).zip([0, 1]) {
+            let (element, scroll_top, scroll_left) = container(event);
+            // The page's Document, the control-view lookup's answer, fails here.
+            assert_eq!(
+                element.tag, "Group",
+                "{which}: the container is the scroll box, not the page: {element:?}"
+            );
+            // Counted in the Raw view, where both boxes are: the class the
+            // page gives them matches two elements, this box at its place.
+            // Counted in the Control view, which leaves them out, it matches
+            // none of them.
+            assert_eq!(
+                element.class_name,
+                Some(("box".to_string(), Some(2), Some(Some(index)))),
+                "{which}: the box's class is counted in the Raw view: {element:?}"
+            );
+            assert!(
+                element.tree_path.contains("Document") && element.tree_path.ends_with("Group"),
+                "{which}: the box's raw-view path runs through the page's Document: {element:?}"
+            );
+            // The outer box, which did not move, would be at 0.
+            assert!(
+                scroll_top > 0.0 && scroll_top <= 100.0,
+                "{which}: scroll_top is the box's position in percent, down its range: {scroll_top}"
+            );
+            assert_eq!(
+                scroll_left, -1.0,
+                "{which}: the box does not scroll sideways"
+            );
+        }
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
 // MISSING CAPTURE BEHAVIOUR TESTS
 // ═══════════════════════════════════════════════════════════════════════════════
 
