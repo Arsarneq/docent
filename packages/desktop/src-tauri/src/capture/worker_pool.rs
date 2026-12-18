@@ -1101,6 +1101,30 @@ impl PendingBuffers {
         self.no_dead_key_waits();
     }
 
+    /// The field of `element` was found to be a password field at a key, with
+    /// keys typed into it still buffered (no value change came for them):
+    /// discard them, since they are part of its masked `type` (DCP-11). Keys
+    /// of other controls stay as they are.
+    fn discard_keys_of_field(&mut self, element: &ElementDescription) -> bool {
+        let of_field = |event: &ActionEvent| matches!(&event.payload, ActionPayload::Key { element: e, .. } if same_field(e, element));
+        let before = self.pending_keys.len();
+        let after_type = self.keys_after_type.min(before);
+        let kept_after_type = self.pending_keys[..after_type]
+            .iter()
+            .filter(|event| !of_field(event))
+            .count();
+        self.pending_keys.retain(|event| !of_field(event));
+        let discarded = self.pending_keys.len() != before;
+        if discarded {
+            self.keys_after_type = kept_after_type;
+            self.no_dead_key_waits();
+            if self.pending_keys.is_empty() {
+                self.pending_keys_last_timestamp = 0;
+            }
+        }
+        discarded
+    }
+
     /// No dead key waits at the end of the buffered keys any more.
     fn no_dead_key_waits(&mut self) {
         self.pending_dead_keys = 0;
@@ -2453,6 +2477,15 @@ pub trait AccessibilityBackend: Send + 'static {
     /// Asked before its value is read, so a field a program made a password
     /// field after it was described is not read as a plain one.
     fn control_is_password(&self, _control: i64) -> bool {
+        false
+    }
+
+    /// Whether the window of the control with window handle `control` carries
+    /// the password style right now: window-manager state, read with no
+    /// message to the program, so it is asked at every key pressed in a
+    /// control described as no password field, outside an open menu. `false`
+    /// when the control is gone or is no edit control.
+    fn control_has_password_style(&self, _control: i64) -> bool {
         false
     }
 
@@ -7213,6 +7246,53 @@ fn handle_keyboard<B: AccessibilityBackend>(
             mark = None;
         }
     }
+    // An edit control a program turned into a password field in place, after
+    // it was described as a plain one, shows it in its window's style before
+    // any value change of it comes (DCP-11). The style of the control the key
+    // was pressed in, on either path, is read at every key pressed in a
+    // control described as no password field, timed with the description:
+    // where it carries the style, the field's keys still waiting are its
+    // masked type, and so is this key where it enters text.
+    let pressed_in = key_control(raw);
+    if pressed_in != 0
+        && element.element_type.as_deref() != Some("password")
+        && !key_in_open_menu(raw)
+    {
+        let started = state.timing.mark();
+        let turned_by_style = backend.control_has_password_style(pressed_in);
+        state.timing.took(Step::Describe, started);
+        if turned_by_style {
+            as_password_field(&mut element);
+            remember_as_password_field(&mut state.typing_focus, &element);
+            if let Some(known) = state
+                .controls
+                .get_mut(&pressed_in)
+                .and_then(|k| k.element.as_mut())
+            {
+                as_password_field(known);
+            }
+            // The field's keys still waiting are its masked type now, whatever
+            // this key is.
+            let started = state.timing.mark();
+            let mut buffers = lock_buffers(pending);
+            if buffers.discard_keys_of_field(&element) {
+                state.last_value = Some(LastValue::of(context_id, &element, PASSWORD_MASK));
+                buffers.write_keys(action_sender);
+                buffer_type_value(
+                    &mut buffers,
+                    action_sender,
+                    element.clone(),
+                    PASSWORD_MASK.to_string(),
+                    true,
+                    raw,
+                    context_id,
+                    window_rect.clone(),
+                );
+            }
+            drop(buffers);
+            state.timing.took(Step::Buffers, started);
+        }
+    }
     let described_at = raw
         .timestamp
         .saturating_add(element.described_after_ms.unwrap_or(0));
@@ -7814,8 +7894,37 @@ pub const SWITCH_BEFORE_ITS_ACTION: i64 = 1;
 // Tests
 // ---------------------------------------------------------------------------
 
+/// Whether a window of class `class` is an edit control, whose style bit
+/// `ES_PASSWORD` says it is a password field: the system's Edit, a Windows
+/// Forms text box built on it, and a rich edit control. The same bit means
+/// something else in a window of any other class.
+// Read only by the Windows backend and the tests.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn edit_class_takes_password_style(class: &str) -> bool {
+    let class = class.to_ascii_lowercase();
+    class == "edit" || (class.starts_with("windowsforms10.edit.")) || class.starts_with("richedit")
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn edit_classes_take_the_password_style_and_no_other_class_does() {
+        for class in [
+            "Edit",
+            "EDIT",
+            "WindowsForms10.EDIT.app.0.141b42a_r9_ad1",
+            "RichEdit20W",
+            "RICHEDIT50W",
+        ] {
+            assert!(edit_class_takes_password_style(class), "{class}");
+        }
+        for class in [
+            "Button", "ListBox", "ComboBox", "Static", "", "Editor", "NotEdit",
+        ] {
+            assert!(!edit_class_takes_password_style(class), "{class}");
+        }
+    }
+
     use super::*;
     use std::sync::mpsc;
 

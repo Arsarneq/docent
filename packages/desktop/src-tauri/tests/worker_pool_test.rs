@@ -5227,6 +5227,9 @@ struct Controls {
     /// The controls that answer, when asked now, that they are password
     /// fields, whatever their description said.
     password: Vec<i64>,
+    /// The controls whose window carries the password style now, whatever
+    /// their description said (an edit control a program turned in place).
+    password_style: Vec<i64>,
     /// Events of a field received only after the worker's ask for a carried
     /// value numbered as given (counted from 1), each kept as `carry` keeps
     /// it once that ask is answered.
@@ -5455,6 +5458,14 @@ impl AccessibilityBackend for MovingFocusBackend {
 
     fn control_is_password(&self, control: i64) -> bool {
         self.controls.lock().unwrap().password.contains(&control)
+    }
+
+    fn control_has_password_style(&self, control: i64) -> bool {
+        self.controls
+            .lock()
+            .unwrap()
+            .password_style
+            .contains(&control)
     }
 
     fn keys_dispatched(&self, window: i64) -> u64 {
@@ -11795,6 +11806,160 @@ fn regression_noissue_a_field_that_became_a_password_field_after_its_description
             "the value is not read"
         );
     }
+}
+
+/// A program turned an edit control into a password field in place after it
+/// was described as a plain one, and no value change of it comes: the keys
+/// typed into it are its masked `type` from the first, read from the window's
+/// style at each key, and no key names a character nor is its value read.
+#[test]
+fn regression_noissue_keys_typed_into_an_edit_control_turned_password_in_place_are_its_masked_type()
+{
+    let controls = Controls {
+        password_style: vec![FIELD],
+        ..field_controls("")
+    };
+    let (backend, _scene, _queries, controls) =
+        MovingFocusBackend::with_controls(save_button_focused(), controls);
+    let harness = WorkerTestHarness::new(backend);
+    let t = now_ms();
+    for (i, c) in b"sef".iter().copied().enumerate() {
+        let n = i as u64 + 1;
+        harness.send_event(numbered_in_field(packet_key(n, t + n, u16::from(c)), n));
+    }
+    thread::sleep(Duration::from_millis(300));
+    let actions = typed_actions_of(&harness.shutdown());
+    let masked = format!("type {PASSWORD_MASK}");
+    assert_eq!(actions, on_field(&[masked.as_str()]), "one masked type");
+    assert_eq!(
+        controls.lock().unwrap().value_reads,
+        0,
+        "the value is not read"
+    );
+}
+
+/// A program turned an edit control into a password field in place while
+/// the person typed into it: the keys of that field still buffered when a key
+/// first finds the style (no value change came for them) are part of its
+/// masked `type`, not keys naming their characters.
+#[test]
+fn regression_noissue_keys_buffered_before_an_edit_control_turned_password_join_its_masked_type() {
+    let (backend, _scene, _queries, controls) =
+        MovingFocusBackend::with_controls(save_button_focused(), field_controls(""));
+    let harness = WorkerTestHarness::new(backend);
+    let t = now_ms();
+    harness.send_event(numbered_in_field(packet_key(1, t, u16::from(b'a')), 1));
+    harness.send_event(numbered_in_field(packet_key(2, t + 1, u16::from(b'b')), 2));
+    thread::sleep(Duration::from_millis(100));
+    controls.lock().unwrap().password_style.push(FIELD);
+    harness.send_event(numbered_in_field(packet_key(3, t + 2, u16::from(b'c')), 3));
+    thread::sleep(Duration::from_millis(300));
+    let actions = typed_actions_of(&harness.shutdown());
+    let masked = format!("type {PASSWORD_MASK}");
+    assert_eq!(actions, on_field(&[masked.as_str()]), "one masked type");
+}
+
+/// The same where the key's control cannot be described and its element is
+/// the focused one: the control it was pressed in carries the style, so its
+/// keys are the field's masked `type` all the same.
+#[test]
+fn regression_noissue_keys_named_by_the_focus_in_an_edit_control_turned_password_are_masked() {
+    let (backend, _scene, _queries, _controls) = MovingFocusBackend::with_controls(
+        FocusScene {
+            epoch: 1,
+            foreground: DIALOG,
+            element: scene_element("Edit", "Dialog > Edit:File name", Some("")),
+        },
+        Controls {
+            focused: FIELD,
+            password_style: vec![FIELD],
+            ..Default::default()
+        },
+    );
+    let harness = WorkerTestHarness::new(backend);
+    let t = now_ms();
+    for (i, c) in b"sef".iter().copied().enumerate() {
+        let n = i as u64 + 1;
+        harness.send_event(numbered_in_field(packet_key(n, t + n, u16::from(c)), n));
+    }
+    thread::sleep(Duration::from_millis(300));
+    let actions = typed_actions_of(&harness.shutdown());
+    assert!(
+        actions.iter().all(|a| !a.starts_with("key ")),
+        "no key names a character: {actions:?}"
+    );
+    assert!(
+        actions
+            .iter()
+            .any(|a| a.starts_with(&format!("type {PASSWORD_MASK}"))),
+        "a masked type: {actions:?}"
+    );
+}
+
+/// A character code entered with Alt and the keypad into an edit control a
+/// program turned into a password field in place is part of its masked
+/// `type`, as in any password field: no key spells the code.
+#[test]
+fn regression_noissue_an_alt_code_typed_into_an_edit_control_turned_password_is_masked() {
+    let controls = Controls {
+        password_style: vec![FIELD],
+        ..field_controls("")
+    };
+    let (backend, _scene, _queries, _controls) =
+        MovingFocusBackend::with_controls(save_button_focused(), controls);
+    let harness = WorkerTestHarness::new(backend);
+    let t = now_ms();
+    for (i, key_code) in [0x60, 0x69, 0x67].into_iter().enumerate() {
+        let n = i as u64 + 1;
+        let mut key = numbered_in_field(layout_key(n, t + n, key_code), n);
+        key.modifiers = (false, false, true, false);
+        harness.send_event(key);
+    }
+    thread::sleep(Duration::from_millis(300));
+    let actions = typed_actions_of(&harness.shutdown());
+    assert!(
+        actions.iter().all(|a| !a.starts_with("key ")),
+        "no key spells the code: {actions:?}"
+    );
+}
+
+/// Keys of the field still waiting when a key that enters no text first
+/// finds the style (a Backspace) are the field's masked `type`, not keys.
+#[test]
+fn regression_noissue_keys_waiting_when_a_backspace_finds_an_edit_control_turned_password_are_masked(
+) {
+    let (backend, _scene, _queries, controls) =
+        MovingFocusBackend::with_controls(save_button_focused(), field_controls(""));
+    let harness = WorkerTestHarness::new(backend);
+    let t = now_ms();
+    harness.send_event(numbered_in_field(packet_key(1, t, u16::from(b'a')), 1));
+    harness.send_event(numbered_in_field(packet_key(2, t + 1, u16::from(b'b')), 2));
+    thread::sleep(Duration::from_millis(100));
+    controls.lock().unwrap().password_style.push(FIELD);
+    harness.send_event(numbered_in_field(layout_key(3, t + 2, 0x08), 3)); // Backspace
+    harness.send_event(numbered_in_field(packet_key(4, t + 3, u16::from(b'c')), 4));
+    thread::sleep(Duration::from_millis(300));
+    let actions = typed_actions_of(&harness.shutdown());
+    assert!(
+        !actions
+            .iter()
+            .any(|a| a.starts_with("key a ") || a.starts_with("key b ")),
+        "no key names a character typed: {actions:?}"
+    );
+}
+
+/// An edit control whose window carries no password style is typed into as
+/// before: its keys and its value change are written as they were typed.
+#[test]
+fn regression_noissue_an_edit_control_with_no_password_style_keeps_its_keys() {
+    let (backend, _scene, _queries, _controls) =
+        MovingFocusBackend::with_controls(save_button_focused(), field_controls(""));
+    let harness = WorkerTestHarness::new(backend);
+    let t = now_ms();
+    harness.send_event(numbered_in_field(packet_key(1, t, u16::from(b's')), 1));
+    thread::sleep(Duration::from_millis(300));
+    let actions = typed_actions_of(&harness.shutdown());
+    assert_eq!(actions, on_field(&["key s"]));
 }
 
 /// Once the field has answered that it is a password field, it is one for

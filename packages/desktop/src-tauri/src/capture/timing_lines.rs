@@ -80,7 +80,9 @@ pub enum Step {
     /// The focused element: the check that the element remembered or marked
     /// is still the focused one, or its description, or the stand-in for
     /// none. On the path through the focus a value change's value is read
-    /// inside the description.
+    /// inside the description. For a key pressed in a control described as
+    /// no password field, it takes in the read of the control's password
+    /// style.
     Describe,
     /// The key named by its layout, and at a dead key the ask whether its
     /// field is a password field and, unless it is, its value read from its

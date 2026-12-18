@@ -66,18 +66,18 @@ use super::win32_bindings::{
     TranslateMessage, TreeScope_Descendants, TreeScope_Subtree, UnhookWinEvent,
     UnhookWindowsHookEx, WindowFromPoint, ACCESS_MASK, CHILDID_SELF, CLSCTX_ALL,
     COINIT_APARTMENTTHREADED, COINIT_MULTITHREADED, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
-    EVENT_OBJECT_CREATE, EVENT_OBJECT_DESTROY, EVENT_OBJECT_FOCUS, EVENT_OBJECT_SELECTION,
-    EVENT_OBJECT_SHOW, EVENT_OBJECT_VALUECHANGE, EVENT_SYSTEM_FOREGROUND, GA_ROOT, GA_ROOTOWNER,
-    GUITHREADINFO, GUI_INMENUMODE, GUI_POPUPMENUMODE, GUI_SYSTEMMENUMODE, GWL_STYLE, GW_OWNER,
-    HANDLE, HHOOK, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, HKL, HWINEVENTHOOK, HWND,
-    INVALID_HANDLE_VALUE, KBDLLHOOKSTRUCT, KEY_READ, LASTINPUTINFO, LCID, LLKHF_EXTENDED,
-    LOCALE_ALLOW_NEUTRAL_NAMES, LOCALE_NAME_MAX_LENGTH, LPARAM, LRESULT, MAPVK_VK_TO_CHAR, MSG,
-    MSLLHOOKSTRUCT, MUI_LANGUAGE_NAME, OBJID_CLIENT, OBJID_WINDOW, PM_NOREMOVE, POINT, PROPERTYID,
-    RRF_RT_REG_DWORD, RRF_RT_REG_SZ, SMTO_ABORTIFHUNG, SMTO_BLOCK, SM_CXDOUBLECLK, SM_CYDOUBLECLK,
-    UIA_HWND, VK_LWIN, VK_RWIN, VK_SHIFT, VT_EMPTY, WH_KEYBOARD_LL, WH_MOUSE_LL,
-    WINEVENT_OUTOFCONTEXT, WM_APP, WM_IME_CONTROL, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_QUIT,
-    WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_USER, WPARAM, WS_CHILD,
+    ES_PASSWORD, EVENT_OBJECT_CREATE, EVENT_OBJECT_DESTROY, EVENT_OBJECT_FOCUS,
+    EVENT_OBJECT_SELECTION, EVENT_OBJECT_SHOW, EVENT_OBJECT_VALUECHANGE, EVENT_SYSTEM_FOREGROUND,
+    GA_ROOT, GA_ROOTOWNER, GUITHREADINFO, GUI_INMENUMODE, GUI_POPUPMENUMODE, GUI_SYSTEMMENUMODE,
+    GWL_STYLE, GW_OWNER, HANDLE, HHOOK, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, HKL,
+    HWINEVENTHOOK, HWND, INVALID_HANDLE_VALUE, KBDLLHOOKSTRUCT, KEY_READ, LASTINPUTINFO, LCID,
+    LLKHF_EXTENDED, LOCALE_ALLOW_NEUTRAL_NAMES, LOCALE_NAME_MAX_LENGTH, LPARAM, LRESULT,
+    MAPVK_VK_TO_CHAR, MSG, MSLLHOOKSTRUCT, MUI_LANGUAGE_NAME, OBJID_CLIENT, OBJID_WINDOW,
+    PM_NOREMOVE, POINT, PROPERTYID, RRF_RT_REG_DWORD, RRF_RT_REG_SZ, SMTO_ABORTIFHUNG, SMTO_BLOCK,
+    SM_CXDOUBLECLK, SM_CYDOUBLECLK, UIA_HWND, VK_LWIN, VK_RWIN, VK_SHIFT, VT_EMPTY, WH_KEYBOARD_LL,
+    WH_MOUSE_LL, WINEVENT_OUTOFCONTEXT, WM_APP, WM_IME_CONTROL, WM_KEYDOWN, WM_KEYUP,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_NULL, WM_QUIT, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_USER, WPARAM, WS_CHILD,
 };
 use super::win32_bindings::{EnumChildWindows, GetDlgCtrlID, WM_GETTEXT};
 use super::win32_bindings::{
@@ -108,11 +108,11 @@ use super::timing;
 use super::timing_lines::{Step, Subject, Timings};
 use super::waiting_accents::NoList;
 use super::worker_pool::{
-    fallback_drain_and_seal, is_file_dialog_confirm_button, worker_loop_with_timings,
-    AccessibilityBackend, ClickPress, ControlLook, ControlNature, DoubleClickBounds,
-    DoubleClickTracker, PendingDirectory, RawEvent, RawEventType, ScrollPosition, SelectionControl,
-    WindowAtInput, WorkerPool, CLICK_COMPLETES_DOUBLE_CLICK, CLICK_IS_MIDDLE_BUTTON,
-    FLUSH_BARRIER_TIMEOUT,
+    edit_class_takes_password_style, fallback_drain_and_seal, is_file_dialog_confirm_button,
+    worker_loop_with_timings, AccessibilityBackend, ClickPress, ControlLook, ControlNature,
+    DoubleClickBounds, DoubleClickTracker, PendingDirectory, RawEvent, RawEventType,
+    ScrollPosition, SelectionControl, WindowAtInput, WorkerPool, CLICK_COMPLETES_DOUBLE_CLICK,
+    CLICK_IS_MIDDLE_BUTTON, FLUSH_BARRIER_TIMEOUT,
 };
 use super::{
     ActionEvent, BarrierCompletion, BarrierReport, CaptureError, CaptureLayer, ElementDescription,
@@ -7344,6 +7344,17 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
             uia.ElementFromHandle(UIA_HWND(control as isize as *mut _))
                 .map(|element| get_is_password(&element))
                 .unwrap_or(false)
+        }
+    }
+
+    fn control_has_password_style(&self, control: i64) -> bool {
+        let hwnd = HWND(control as *mut _);
+        unsafe {
+            if control == 0 || !IsWindow(Some(hwnd)).as_bool() {
+                return false;
+            }
+            edit_class_takes_password_style(&get_class_name(hwnd))
+                && GetWindowLongW(hwnd, GWL_STYLE) & ES_PASSWORD != 0
         }
     }
 

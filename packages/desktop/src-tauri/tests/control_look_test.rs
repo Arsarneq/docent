@@ -364,6 +364,33 @@ fn a_field_made_a_password_field_in_place_answers_that_it_is_one() {
     assert!(backend.0.control_is_password(dialog.field));
 }
 
+/// An edit control's password style is read from its window as it is now:
+/// one the program made a password field after it was created carries it,
+/// and a window of another class never does.
+#[test]
+#[serial]
+fn an_edit_control_made_a_password_field_in_place_carries_the_password_style() {
+    let _desktop = DesktopGuard::new();
+    // EM_SETPASSWORDCHAR: the edit control's own message for a password character.
+    const EM_SETPASSWORDCHAR: u32 = 0x00CC;
+    let dialog = Dialog::open();
+    let backend = Backend::new();
+
+    assert!(backend.0.control_has_password_style(dialog.password));
+    assert!(!backend.0.control_has_password_style(dialog.field));
+    assert!(!backend.0.control_has_password_style(dialog.window));
+    assert!(!backend.0.control_has_password_style(0));
+    unsafe {
+        let _ = SendMessageW(
+            HWND(dialog.field as *mut _),
+            EM_SETPASSWORDCHAR,
+            WPARAM(usize::from(b'*')),
+            LPARAM(0),
+        );
+    }
+    assert!(backend.0.control_has_password_style(dialog.field));
+}
+
 /// A control that has no value gives none, where an emptied field gives an
 /// empty one.
 #[test]
