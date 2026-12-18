@@ -351,7 +351,7 @@ impl PendingComposition {
     const ESCAPE: u32 = 0x1B;
 
     /// Note a key-down of `vk` on `control` with the input method read as on
-    /// or not (`input_method_open`). `plain`: the key was pressed with no
+    /// or not (`input_method_open`; `None` where it was not read). `plain`: the key was pressed with no
     /// shortcut modifier and no menu open, so a typing key is a printable
     /// keystroke ([`is_typing_key_code`] or the input method's own code). A
     /// printable keystroke with the input method on starts or goes on with a
@@ -362,13 +362,27 @@ impl PendingComposition {
     /// Enter that confirms, a Backspace that edits) leaves it to its commit;
     /// a key on another control ends it. Called on the keyboard hook: no
     /// allocation, no lock.
-    pub fn key_down(&mut self, control: i64, input_method_open: bool, vk: u32, plain: bool) {
+    pub fn key_down(
+        &mut self,
+        control: i64,
+        input_method_open: Option<bool>,
+        vk: u32,
+        plain: bool,
+    ) {
         if control == 0 {
             return;
         }
-        if input_method_open && plain && (is_typing_key_code(vk) || vk == Self::PROCESS_KEY) {
+        let typing = plain && (is_typing_key_code(vk) || vk == Self::PROCESS_KEY);
+        if input_method_open == Some(true) && typing {
             self.control = control;
-        } else if control != self.control || vk == Self::ESCAPE || !input_method_open || !plain {
+        } else if control != self.control
+            || vk == Self::ESCAPE
+            || input_method_open == Some(false)
+            || !plain
+        {
+            // A key whose state was not read (`None`) ends nothing: a
+            // program busy composing may not answer in time (measured on
+            // hosted Windows: keys in the middle of one went unread).
             self.control = 0;
         }
     }
