@@ -1329,8 +1329,8 @@ test.describe('Every key press that is not text', () => {
     });
     // A key pressed after it holds no Alt.
     await testPage.keyboard.press('F2');
-    const after = (await getPendingActions(serviceWorker)).at(-1);
     await waitForActionsToSettle(serviceWorker, testPage);
+    const after = (await getPendingActions(serviceWorker)).at(-1);
     expect([after.key, after.modifiers.alt, after.held_keys]).toEqual(['F2', false, []]);
   });
 
@@ -1372,6 +1372,39 @@ test.describe('Every key press that is not text', () => {
       ['key', 'F2', true],
       ['click', null, true],
     ]);
+  });
+
+  test('regression_759_an_alt_held_at_a_pointer_press_the_page_keeps_from_the_mouse_is_no_key', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    // A page that cancels the pointer press is sent no mouse press for it,
+    // and still its click.
+    await testPage.evaluate(() => {
+      document.addEventListener('pointerdown', (e) => e.preventDefault(), true);
+    });
+    await testPage.focus('#btn');
+    await testPage.keyboard.down('Alt');
+    await testPage.click('#btn');
+    await testPage.keyboard.up('Alt');
+    await waitForActionsToSettle(serviceWorker, testPage);
+    const actions = await getPendingActions(serviceWorker);
+    expect(actions.map((a) => [a.type, a.key ?? null, a.modifiers.alt])).toEqual([
+      ['click', null, true],
+    ]);
+  });
+
+  test('regression_759_an_alt_held_at_a_wheel_turn_is_no_key', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await testPage.focus('#btn');
+    await testPage.mouse.move(50, 50);
+    await testPage.keyboard.down('Alt');
+    await testPage.mouse.wheel(0, 50);
+    await testPage.waitForTimeout(100);
+    await testPage.keyboard.up('Alt');
+    expect((await written(serviceWorker, testPage)).filter(([type]) => type === 'key')).toEqual([]);
   });
 
   test('regression_759_an_alt_pressed_alone_in_a_password_field_is_a_key', async ({

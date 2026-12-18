@@ -935,8 +935,8 @@ export function describeElement(el) {
 }
 
 /**
- * The modifier keys that do nothing pressed alone. One pressed alone is no key
- * press to write: an action states the modifiers held at it. The Meta key is
+ * The modifier keys. One pressed alone is no key press to write, but an Alt
+ * (altWaitingAlone): an action states the modifiers held at it. The Meta key is
  * not among them: the system acts on its press by itself, so it is written.
  */
 export const MODIFIER_KEYS = ['Shift', 'Control', 'Alt', 'AltGraph'];
@@ -987,7 +987,8 @@ export function takesTextByParts(el) {
  * What a key press is, by its key value (#702):
  *
  *   - `modifier`: Shift, Ctrl, Alt or AltGr. Pressed alone it is no press to
- *     write: an action states the modifiers held at it;
+ *     write, but an Alt (altWaitingAlone): an action states the modifiers
+ *     held at it;
  *   - `composed`: a key the input method takes (`Process`, an empty key
  *     value, or any key pressed while a composition is open), whose text
  *     arrives as the composition;

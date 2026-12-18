@@ -1053,8 +1053,8 @@
   }
 
   /**
-   * The modifier keys that do nothing pressed alone. One pressed alone is no key
-   * press to write: an action states the modifiers held at it. The Meta key is
+   * The modifier keys. One pressed alone is no key press to write, but an Alt
+   * (altWaitingAlone): an action states the modifiers held at it. The Meta key is
    * not among them: the system acts on its press by itself, so it is written.
    */
   const MODIFIER_KEYS = ['Shift', 'Control', 'Alt', 'AltGraph'];
@@ -1105,7 +1105,8 @@
    * What a key press is, by its key value (#702):
    *
    *   - `modifier`: Shift, Ctrl, Alt or AltGr. Pressed alone it is no press to
-   *     write: an action states the modifiers held at it;
+   *     write, but an Alt (altWaitingAlone): an action states the modifiers
+   *     held at it;
    *   - `composed`: a key the input method takes (`Process`, an empty key
    *     value, or any key pressed while a composition is open), whose text
    *     arrives as the composition;
@@ -2250,6 +2251,9 @@
   document.addEventListener(
     'click',
     (e) => {
+      // A click the page was sent with no press before it (a page that keeps
+      // its pointer press from becoming a mouse press) is a pointer press too.
+      if (e.isTrusted) altAlone = null;
       if (!active) return;
       if (!e.isTrusted) return;
       // A click with no pointer, sent while the browser handles a written key
@@ -2324,6 +2328,7 @@
   document.addEventListener(
     'contextmenu',
     (e) => {
+      if (e.isTrusted) altAlone = null;
       if (!active) return;
       if (!e.isTrusted) return;
       // A menu asked for with a key (the Menu key, Shift+F10) is that key's
@@ -2347,9 +2352,9 @@
   // ─── Keyboard capture ─────────────────────────────────────────────────────────
   // Writes every key press that is not text as a `key`, on the focused element
   // or on the body when nothing is focused: named keys (Enter, Backspace, F2),
-  // shortcuts, and character keys that entered no text. Shift, Ctrl, Alt and
-  // AltGr pressed alone, and keys the input method takes, are no press to
-  // write. Each press is written with the browser's own repeat flag, so a held
+  // shortcuts, and character keys that entered no text. Shift, Ctrl and AltGr
+  // pressed alone, and keys the input method takes, are no press to write; an
+  // Alt pressed alone is written when it is let go (`altAlone`). Each press is written with the browser's own repeat flag, so a held
   // key's generated presses are told from the physical one.
 
   /**
@@ -2519,7 +2524,7 @@
       // it was here: its time, its element, and no modifier, the Alt being
       // the key (#759).
       const altEl = document.activeElement;
-      if (altWaits !== null && !e.repeat && altEl) {
+      if (altWaits !== null && !e.repeat && !e.isComposing && altEl) {
         altAlone = {
           code: altWaits,
           press: {
@@ -2649,14 +2654,11 @@
       if (!e.isTrusted) return;
       // A press released with no text entered was a key.
       if (active) resolvePendingKeys(waitsForMore);
-      // An Alt let go while it still waits was pressed alone: it is a key,
-      // behind every press that waited before it.
+      // An Alt let go while it still waits was pressed alone: it is a key.
+      // A dead key that waits is left waiting, as at any press of a modifier.
       const aloneAlt = altAlone?.code === e.code ? altAlone.press : null;
-      if (altAlone && altWaitingAlone(altAlone.code, e, keysDown) === null) altAlone = null;
-      if (active && aloneAlt) {
-        resolvePendingKeys();
-        writeKeyPress(aloneAlt);
-      }
+      if (aloneAlt) altAlone = null;
+      if (active && aloneAlt) writeKeyPress(aloneAlt);
       // A release ends the key's time among the held keys whether or not the
       // recording is on: a key released while it is off is not down after it.
       // The worker is told of the release of a key named as held, and of one
@@ -3098,7 +3100,19 @@
   document.addEventListener(
     'touchstart',
     (e) => {
-      if (e.isTrusted) scrollPressHeld = true;
+      if (!e.isTrusted) return;
+      scrollPressHeld = true;
+      altAlone = null;
+    },
+    { capture: true, passive: true },
+  );
+
+  // A pointer press ends the wait of an Alt held at it, also where the page
+  // keeps it from becoming the mouse press the listeners above are sent (#759).
+  document.addEventListener(
+    'pointerdown',
+    (e) => {
+      if (e.isTrusted) altAlone = null;
     },
     { capture: true, passive: true },
   );
@@ -3226,6 +3240,9 @@
       return false;
     }
     if (message?.type !== 'END_TYPING') return false;
+    // The worker ends the typing at a pointer press in another frame of the
+    // tab: an Alt held at it is a modifier.
+    altAlone = null;
     if (!active) {
       sendResponse({ ok: true, heldReports: { ...heldReports } });
       return false;
