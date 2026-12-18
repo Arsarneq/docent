@@ -1,7 +1,8 @@
 /**
  * Notepad basics: a person types in Notepad, clicks into it, uses its
- * Format menu and closes it without saving, and types a dead key and AltGr
- * on the Danish layout, and the built app's export says exactly that.
+ * Format menu and closes it without saving, presses Alt alone, and types a
+ * dead key and AltGr on the Danish layout, and the built app's export says
+ * exactly that.
  *
  * The expected recording was written from the specs before the code was read
  * (capture-principles DCP-6, DCP-7, DCP-9, DCP-10, DCP-11, DCP-13, DCP-14,
@@ -105,6 +106,48 @@ test('typing in Notepad and closing it unsaved exports exactly those actions', a
     file,
     new Set([`rec[0].step[0].action[4]:key`, `rec[0].step[0].action[${answer}]:key`]),
   );
+});
+
+test('regression_759 an Alt pressed alone in Notepad is exported as the key Alt', async ({
+  app,
+  notepad,
+}, testInfo) => {
+  const { panel } = app;
+  await startRecording(panel, notepad, 'Alt alone');
+
+  // Alt pressed and released alone puts the keyboard on Notepad's menu bar;
+  // Escape gives it back to the editor, where the next letter lands.
+  sendInput([
+    NOTEPAD,
+    { chars: 'ab', scan: true },
+    { key: 'alt', scan: true },
+    { key: 'esc', scan: true },
+    { chars: 'c', scan: true },
+  ]);
+
+  const { doc, file, actions } = await commitAndExport(
+    app,
+    'Type, press Alt alone, leave the menu bar and type on',
+    testInfo,
+  );
+  expect(doc.project.name).toBe('Alt alone');
+
+  // The Alt is a key the program acted on, so it is written, once, with the
+  // modifiers before it (none) and after the typing it ended (session-format,
+  // the `key` table's row for an Alt pressed alone; DCP-13, DCP-9).
+  expect(actions.map((a) => a.type)).toEqual(['type', 'key', 'key', 'type']);
+  const [a1, a2, a3, a4] = actions;
+  const ctxA = a1.context_id;
+  expect(Number.isInteger(ctxA)).toBe(true);
+  expectType(a1, 'ab', ctxA);
+  expectKey(a2, { key: 'Alt', code: 'AltLeft', context: ctxA });
+  expectKey(a3, { key: 'Escape', code: 'Escape', context: ctxA });
+  expectType(a4, 'abc', ctxA);
+
+  // The schema and the sufficiency lint (SL-1). Escape is pressed while the
+  // menu bar holds the keyboard, so what it is described on is Notepad's to
+  // decide: an element-locators failure may come on it and nowhere else.
+  expectLintClean(file, new Set([`rec[0].step[0].action[2]:key`]));
 });
 
 test('clicks, Unicode typing, a long repeat and the Format menu in Notepad export exactly those actions', async ({

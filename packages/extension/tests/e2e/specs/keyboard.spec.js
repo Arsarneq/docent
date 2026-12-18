@@ -1299,9 +1299,121 @@ test.describe('Every key press that is not text', () => {
     testPage,
     serviceWorker,
   }) => {
+    // Shift and Ctrl act on nothing by themselves. An Alt pressed alone does
+    // (the cases below), and an Alt pressed with another modifier held is a
+    // modifier like them.
     await testPage.focus('#btn');
-    for (const key of ['Shift', 'Control', 'Alt']) await testPage.keyboard.press(key);
+    for (const key of ['Shift', 'Control']) await testPage.keyboard.press(key);
+    await testPage.keyboard.press('Control+Alt');
+    await testPage.keyboard.press('Shift+Alt');
     expect(await written(serviceWorker, testPage)).toEqual([]);
+  });
+
+  test('regression_759_an_alt_pressed_and_released_alone_is_a_key', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await testPage.focus('#btn');
+    await testPage.keyboard.press('Alt');
+    await waitForActionsToSettle(serviceWorker, testPage);
+    const actions = await getPendingActions(serviceWorker);
+    expect(
+      actions.map((a) => [a.type, a.key, a.code, a.repeat, a.held_keys, a.element.tag]),
+    ).toEqual([['key', 'Alt', 'AltLeft', false, [], 'BUTTON']]);
+    expect(actions[0].modifiers).toEqual({
+      ctrl: false,
+      shift: false,
+      alt: false,
+      meta: false,
+      alt_graph: false,
+    });
+    // A key pressed after it holds no Alt.
+    await testPage.keyboard.press('F2');
+    await waitForActionsToSettle(serviceWorker, testPage);
+    const after = (await getPendingActions(serviceWorker)).at(-1);
+    expect([after.key, after.modifiers.alt, after.held_keys]).toEqual(['F2', false, []]);
+  });
+
+  test('regression_759_an_alt_pressed_alone_carries_the_time_of_its_press_and_ends_the_typing', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await testPage.focus('#text');
+    await testPage.keyboard.type('ab');
+    const before = Date.now();
+    await testPage.keyboard.down('Alt');
+    await testPage.waitForTimeout(300);
+    const held = Date.now();
+    await testPage.keyboard.up('Alt');
+    await waitForActionsToSettle(serviceWorker, testPage);
+    const actions = await getPendingActions(serviceWorker);
+    expect(actions.map((a) => [a.type, a.key ?? a.value])).toEqual([
+      ['type', 'ab'],
+      ['key', 'Alt'],
+    ]);
+    expect(actions[1].timestamp).toBeGreaterThanOrEqual(before);
+    expect(actions[1].timestamp).toBeLessThan(held);
+  });
+
+  test('regression_759_an_alt_held_with_a_key_or_a_pointer_press_is_a_modifier_and_no_key', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await testPage.focus('#btn');
+    await testPage.keyboard.down('Alt');
+    await testPage.keyboard.press('F2');
+    await testPage.keyboard.up('Alt');
+    await testPage.keyboard.down('Alt');
+    await testPage.click('#btn');
+    await testPage.keyboard.up('Alt');
+    await waitForActionsToSettle(serviceWorker, testPage);
+    const actions = await getPendingActions(serviceWorker);
+    expect(actions.map((a) => [a.type, a.key ?? null, a.modifiers.alt])).toEqual([
+      ['key', 'F2', true],
+      ['click', null, true],
+    ]);
+  });
+
+  test('regression_759_an_alt_held_at_a_pointer_press_the_page_keeps_from_the_mouse_is_no_key', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    // A page that cancels the pointer press is sent no mouse press for it,
+    // and still its click.
+    await testPage.evaluate(() => {
+      document.addEventListener('pointerdown', (e) => e.preventDefault(), true);
+    });
+    await testPage.focus('#btn');
+    await testPage.keyboard.down('Alt');
+    await testPage.click('#btn');
+    await testPage.keyboard.up('Alt');
+    await waitForActionsToSettle(serviceWorker, testPage);
+    const actions = await getPendingActions(serviceWorker);
+    expect(actions.map((a) => [a.type, a.key ?? null, a.modifiers.alt])).toEqual([
+      ['click', null, true],
+    ]);
+  });
+
+  test('regression_759_an_alt_held_at_a_wheel_turn_is_no_key', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await testPage.focus('#btn');
+    await testPage.mouse.move(50, 50);
+    await testPage.keyboard.down('Alt');
+    await testPage.mouse.wheel(0, 50);
+    await testPage.waitForTimeout(100);
+    await testPage.keyboard.up('Alt');
+    expect((await written(serviceWorker, testPage)).filter(([type]) => type === 'key')).toEqual([]);
+  });
+
+  test('regression_759_an_alt_pressed_alone_in_a_password_field_is_a_key', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await testPage.focus('#pw');
+    await testPage.keyboard.press('Alt');
+    expect(await written(serviceWorker, testPage)).toEqual([['key', 'Alt']]);
   });
 
   test('regression_702_the_meta_key_is_a_key_and_never_a_held_key', async ({
@@ -1771,13 +1883,17 @@ test.describe('Every key press that is not text', () => {
 
   // A dead key and then a key that is no character key. Where the browser
   // enters the bare accent with that key, the accent's character arrives
-  // while the key is handled, after its keydown: the dead key is text of the
-  // field and is no `key` beside it (#769). The key that followed is a `key`.
+  // while the key is handled, between its keydown and its keypress. The
+  // person pressed two keys, and the accent is what the browser made of
+  // them: both are keys in the order pressed, and the accent is no `type`.
+  // Regression: #774 — the file held `type` "c", `key` Enter, `type` "c´":
+  // no action for the dead key, and its accent as text behind the Enter.
+  // https://github.com/Arsarneq/docent/issues/774
   for (const [name, field] of [
     ['a_text_field', '#text'],
     ['a_text_area', '#area'],
   ]) {
-    test(`regression_769_a_dead_key_whose_accent_is_entered_with_the_next_key_is_text_in_${name}`, async ({
+    test(`regression_774_a_dead_key_and_the_key_behind_it_are_keys_where_the_browser_enters_the_accent_in_${name}`, async ({
       testPage,
       serviceWorker,
       context,
@@ -1798,8 +1914,8 @@ test.describe('Every key press that is not text', () => {
       const actions = (await written(serviceWorker, testPage)).filter(([type]) => type !== 'click');
       expect(actions).toEqual([
         ['type', 'c'],
+        ['key', 'Dead'],
         ['key', 'Enter'],
-        ['type', field === '#area' ? 'c´\n' : 'c´'],
       ]);
     });
   }
@@ -1807,15 +1923,17 @@ test.describe('Every key press that is not text', () => {
   // Editable content has its text read when its entry is written. A key
   // behind a dead key is written after the page has handled it, so the text
   // is taken at that key's press: a page that sends and empties its editable
-  // content at Enter (a chat box) still has what was typed in the file.
+  // content at Enter (a chat box) still has what was typed in the file. The
+  // accent the browser enters with the Enter is no `type`, whether the page
+  // emptied the element first or left it.
   for (const [name, empties, expected] of [
     [
       'a_page_that_empties_it_at_that_key',
       true,
       [
         ['type', 'c'],
+        ['key', 'Dead'],
         ['key', 'Enter'],
-        ['type', '´'],
       ],
     ],
     [
@@ -1823,8 +1941,8 @@ test.describe('Every key press that is not text', () => {
       false,
       [
         ['type', 'c'],
+        ['key', 'Dead'],
         ['key', 'Enter'],
-        ['type', 'c´'],
       ],
     ],
   ]) {
@@ -1862,7 +1980,7 @@ test.describe('Every key press that is not text', () => {
   // that waited at that keypress, and no press made after it. The browser
   // can hand the page the next keys ahead of that task; here the task is
   // held back in the recorder's own world, so the order is the same each run.
-  test('regression_789_a_dead_key_pressed_before_the_timer_of_the_key_before_it_is_text', async ({
+  test('regression_789_a_dead_key_pressed_before_the_timer_of_the_key_before_it_waits_for_the_key_behind_it', async ({
     testPage,
     serviceWorker,
     context,
@@ -1903,8 +2021,8 @@ test.describe('Every key press that is not text', () => {
     const actions = (await written(serviceWorker, testPage)).filter(([type]) => type !== 'click');
     expect(actions).toEqual([
       ['type', 'c'],
+      ['key', 'Dead'],
       ['key', 'Enter'],
-      ['type', 'c´'],
     ]);
   });
 
@@ -2034,6 +2152,408 @@ test.describe('Every key press that is not text', () => {
       ['key', 'ArrowLeft'],
       ['key', 'Dead'],
       ['key', 'a'],
+    ]);
+  });
+
+  // Regression: #773 — a dead key, ArrowLeft and the dead key again: the
+  // browser entered both accents at the second dead key, and the file held
+  // `key` Dead, `key` ArrowLeft, `type` "a´´b": the accent of a dead key that
+  // is a `key` was also in a `type`, and the second dead key was no action.
+  // https://github.com/Arsarneq/docent/issues/773
+  test('regression_773_a_dead_key_behind_a_dead_key_that_is_a_key_is_a_key_whatever_the_browser_enters', async ({
+    testPage,
+    serviceWorker,
+    context,
+  }) => {
+    // The events are those real Chrome sent on a Danish layout: nothing at
+    // the first dead key and at ArrowLeft, and two keypresses with the accent
+    // under the keydown of the second dead key.
+    const session = await context.newCDPSession(testPage);
+    const dead = { key: 'Dead', code: 'Equal', windowsVirtualKeyCode: 221 };
+    await testPage.focus('#text');
+    await testPage.keyboard.type('ab');
+    await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...dead });
+    await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...dead });
+    await testPage.keyboard.press('ArrowLeft');
+    await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...dead });
+    await session.send('Input.dispatchKeyEvent', { type: 'char', ...dead, text: '´' });
+    await session.send('Input.dispatchKeyEvent', { type: 'char', ...dead, text: '´' });
+    await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...dead });
+    expect(await testPage.inputValue('#text')).toBe('a´´b');
+    await testPage.locator('#btn').click();
+    // Text typed in the field afterwards is its `type` as before.
+    await testPage.focus('#text');
+    await testPage.keyboard.type('x');
+    await testPage.locator('#btn').click();
+    const actions = (await written(serviceWorker, testPage)).filter(([type]) => type !== 'click');
+    expect(actions.slice(0, 4)).toEqual([
+      ['type', 'ab'],
+      ['key', 'Dead'],
+      ['key', 'ArrowLeft'],
+      ['key', 'Dead'],
+    ]);
+    // It holds the field's whole value, the accents the browser entered too.
+    expect(actions.slice(4)).toEqual([['type', await testPage.inputValue('#text')]]);
+    expect(actions[4][1]).toContain('x');
+  });
+
+  test('a_dead_key_pressed_twice_with_nothing_between_is_the_text_the_browser_enters', async ({
+    testPage,
+    serviceWorker,
+    context,
+  }) => {
+    // No key that is no typing key stands between the two: the accents are
+    // what the person typed, and neither dead key is a `key`.
+    const session = await context.newCDPSession(testPage);
+    const dead = { key: 'Dead', code: 'Equal', windowsVirtualKeyCode: 221 };
+    await testPage.focus('#text');
+    await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...dead });
+    await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...dead });
+    await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...dead });
+    await session.send('Input.dispatchKeyEvent', { type: 'char', ...dead, text: '´' });
+    await session.send('Input.dispatchKeyEvent', { type: 'char', ...dead, text: '´' });
+    await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...dead });
+    await testPage.locator('#btn').click();
+    const actions = (await written(serviceWorker, testPage)).filter(([type]) => type !== 'click');
+    expect(actions).toEqual([['type', '´´']]);
+  });
+
+  test('a_dead_key_pressed_twice_behind_a_dead_key_that_took_the_waiting_accent_is_text', async ({
+    testPage,
+    serviceWorker,
+    context,
+  }) => {
+    // What the browser entered at the second dead key leaves no accent
+    // waiting: the two dead keys pressed after it are text as anywhere.
+    const session = await context.newCDPSession(testPage);
+    const dead = { key: 'Dead', code: 'Equal', windowsVirtualKeyCode: 221 };
+    const twice = async () => {
+      await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...dead });
+      await session.send('Input.dispatchKeyEvent', { type: 'char', ...dead, text: '´' });
+      await session.send('Input.dispatchKeyEvent', { type: 'char', ...dead, text: '´' });
+      await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...dead });
+    };
+    await testPage.focus('#text');
+    await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...dead });
+    await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...dead });
+    await testPage.keyboard.press('ArrowLeft');
+    await twice();
+    await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...dead });
+    await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...dead });
+    await twice();
+    await testPage.locator('#btn').click();
+    const actions = (await written(serviceWorker, testPage)).filter(([type]) => type !== 'click');
+    expect(actions).toEqual([
+      ['key', 'Dead'],
+      ['key', 'ArrowLeft'],
+      ['key', 'Dead'],
+      ['type', '´´´´'],
+    ]);
+  });
+
+  test('the_text_of_a_key_pressed_after_the_key_behind_a_dead_key_is_a_type', async ({
+    testPage,
+    serviceWorker,
+    context,
+  }) => {
+    // Only the key pressed behind the dead key has its own text taken for
+    // the two keys' effect: the line break of the Enter after it is the text
+    // area's entry, as behind any Enter.
+    const session = await context.newCDPSession(testPage);
+    const dead = { key: 'Dead', code: 'Equal', windowsVirtualKeyCode: 221 };
+    const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 };
+    await testPage.focus('#area');
+    await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...dead });
+    await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...dead });
+    await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...enter });
+    await session.send('Input.dispatchKeyEvent', { type: 'char', ...enter, text: '´' });
+    await session.send('Input.dispatchKeyEvent', { type: 'char', ...enter, text: '\r' });
+    await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...enter });
+    await testPage.keyboard.press('Enter');
+    await testPage.locator('#btn').click();
+    const actions = (await written(serviceWorker, testPage)).filter(([type]) => type !== 'click');
+    expect(actions).toEqual([
+      ['key', 'Dead'],
+      ['key', 'Enter'],
+      ['key', 'Enter'],
+      ['type', await testPage.inputValue('#area')],
+    ]);
+    expect(actions[3][1]).toBe('´\n\n');
+  });
+
+  test('a_dead_key_behind_one_written_at_a_click_is_a_key_where_accents_waited', async ({
+    testPage,
+    serviceWorker,
+    context,
+  }) => {
+    // Behind a dead key and an arrow, a dead key written at a click, and then
+    // a dead key at which the browser enters both accents: that last one is
+    // alone when the text comes, so it is a `key` and the text is no `type`.
+    const session = await context.newCDPSession(testPage);
+    const dead = { key: 'Dead', code: 'Equal', windowsVirtualKeyCode: 221 };
+    await testPage.focus('#text');
+    await testPage.keyboard.type('a');
+    await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...dead });
+    await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...dead });
+    await testPage.keyboard.press('ArrowLeft');
+    await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...dead });
+    await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...dead });
+    await testPage.locator('#text').click();
+    await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...dead });
+    await session.send('Input.dispatchKeyEvent', { type: 'char', ...dead, text: '´' });
+    await session.send('Input.dispatchKeyEvent', { type: 'char', ...dead, text: '´' });
+    await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...dead });
+    await testPage.locator('#btn').click();
+    const actions = (await written(serviceWorker, testPage)).filter(([type]) => type !== 'click');
+    expect(actions).toEqual([
+      ['type', 'a'],
+      ['key', 'Dead'],
+      ['key', 'ArrowLeft'],
+      ['key', 'Dead'],
+      ['key', 'Dead'],
+    ]);
+  });
+
+  test('a_dead_key_written_at_a_click_leaves_the_dead_key_after_it_to_the_text_entered', async ({
+    testPage,
+    serviceWorker,
+    context,
+  }) => {
+    // Only a key that is no typing key behind a dead key makes the dead key
+    // pressed next a `key`. A dead key written at a click does not: what the
+    // browser enters at the next one is the field's `type`, with no second
+    // `key` beside it.
+    const session = await context.newCDPSession(testPage);
+    const dead = { key: 'Dead', code: 'Equal', windowsVirtualKeyCode: 221 };
+    await testPage.focus('#text');
+    await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...dead });
+    await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...dead });
+    await testPage.locator('#text').click();
+    await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...dead });
+    await session.send('Input.dispatchKeyEvent', { type: 'char', ...dead, text: '´' });
+    await session.send('Input.dispatchKeyEvent', { type: 'char', ...dead, text: '´' });
+    await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...dead });
+    await testPage.locator('#btn').click();
+    const actions = (await written(serviceWorker, testPage)).filter(([type]) => type !== 'click');
+    expect(actions).toEqual([
+      ['key', 'Dead'],
+      ['type', '´´'],
+    ]);
+  });
+
+  test('a_field_turned_into_a_password_field_behind_a_dead_key_writes_no_key_for_the_dead_key', async ({
+    testPage,
+    serviceWorker,
+    context,
+  }) => {
+    // The field is a password field when the browser enters the accent at
+    // Enter: what is recorded is a password field's, and the dead key is not
+    // named.
+    const session = await context.newCDPSession(testPage);
+    const dead = { key: 'Dead', code: 'Equal', windowsVirtualKeyCode: 221 };
+    const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 };
+    await testPage.focus('#text');
+    await testPage.keyboard.type('c');
+    await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...dead });
+    await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...dead });
+    await testPage.evaluate(() => {
+      document.querySelector('#text').type = 'password';
+    });
+    await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...enter });
+    await session.send('Input.dispatchKeyEvent', { type: 'char', ...enter, text: '´' });
+    await session.send('Input.dispatchKeyEvent', { type: 'char', ...enter, text: '\r' });
+    await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...enter });
+    await testPage.locator('#btn').click();
+    const actions = (await written(serviceWorker, testPage)).filter(([type]) => type !== 'click');
+    expect(actions.filter(([type, value]) => type === 'key' && value === 'Dead')).toEqual([]);
+    expect(JSON.stringify(actions)).not.toContain('´');
+    expect(actions.filter(([type]) => type === 'type').at(-1)).toEqual(['type', '••••••••']);
+  });
+
+  test('a_dead_key_an_arrow_and_a_dead_key_in_a_password_field_write_no_key_for_a_dead_key', async ({
+    testPage,
+    serviceWorker,
+    context,
+  }) => {
+    const session = await context.newCDPSession(testPage);
+    const dead = { key: 'Dead', code: 'Equal', windowsVirtualKeyCode: 221 };
+    await testPage.focus('#pw');
+    await testPage.keyboard.type('ab');
+    await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...dead });
+    await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...dead });
+    await testPage.keyboard.press('ArrowLeft');
+    await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...dead });
+    await session.send('Input.dispatchKeyEvent', { type: 'char', ...dead, text: '´' });
+    await session.send('Input.dispatchKeyEvent', { type: 'char', ...dead, text: '´' });
+    await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...dead });
+    await testPage.locator('#btn').click();
+    const actions = (await written(serviceWorker, testPage)).filter(([type]) => type !== 'click');
+    expect(JSON.stringify(actions)).not.toContain('´');
+    expect(actions).toEqual([
+      ['type', '••••••••'],
+      ['key', 'ArrowLeft'],
+      ['type', '••••••••'],
+    ]);
+  });
+
+  test('a_dead_key_and_enter_in_a_password_field_write_no_key_for_the_dead_key', async ({
+    testPage,
+    serviceWorker,
+    context,
+  }) => {
+    // A password field is as it was: a dead key there is never named, with
+    // or without the accent the browser enters at the Enter.
+    const session = await context.newCDPSession(testPage);
+    const dead = { key: 'Dead', code: 'Equal', windowsVirtualKeyCode: 221 };
+    const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 };
+    await testPage.focus('#pw');
+    await testPage.keyboard.type('c');
+    await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...dead });
+    await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...dead });
+    await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...enter });
+    await session.send('Input.dispatchKeyEvent', { type: 'char', ...enter, text: '´' });
+    await session.send('Input.dispatchKeyEvent', { type: 'char', ...enter, text: '\r' });
+    await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...enter });
+    await testPage.locator('#btn').click();
+    const actions = (await written(serviceWorker, testPage)).filter(([type]) => type !== 'click');
+    expect(actions.filter(([type, value]) => type === 'key' && value === 'Dead')).toEqual([]);
+    expect(JSON.stringify(actions)).not.toContain('´');
+    expect(actions).toEqual([
+      ['type', '••••••••'],
+      ['key', 'Enter'],
+      ['type', '••••••••'],
+    ]);
+  });
+
+  // A dead key waiting makes the browser send the next key's `keypress` where
+  // it sends none otherwise, and enter what that keypress stands for. That is
+  // the key's effect, and no text the person typed: no `type` is owed for it.
+
+  // https://github.com/Arsarneq/docent/issues/771
+  test('regression_771_a_tab_character_the_browser_enters_behind_a_dead_key_is_no_type', async ({
+    testPage,
+    serviceWorker,
+    context,
+  }) => {
+    // The dead key and then Tab in an empty text field: the focus moves to
+    // the next field, and the browser enters Tab's character there.
+    const session = await context.newCDPSession(testPage);
+    const dead = { key: 'Dead', code: 'Equal', windowsVirtualKeyCode: 221 };
+    const tab = { key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 };
+    await testPage.focus('#text');
+    await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...dead });
+    await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...dead });
+    await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...tab });
+    // On this page the field behind the text field is a read-only one, which
+    // takes no character: the text area stands in for the next field.
+    await testPage.evaluate(() => document.querySelector('#area').focus());
+    // The browser drops the first character behind a keydown it acted on,
+    // the accent's; Tab's own follows and is sent.
+    await session.send('Input.dispatchKeyEvent', { type: 'char', ...tab, text: '´' });
+    await session.send('Input.dispatchKeyEvent', { type: 'char', ...tab, text: '\t' });
+    await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...tab });
+    expect(await testPage.locator('#area').inputValue()).toBe('\t');
+    // The text area loses the focus: nothing was typed into it. Emptied with
+    // the keys afterwards, it holds an entry the person made.
+    await testPage.locator('#btn').click();
+    await testPage.focus('#area');
+    await testPage.keyboard.press('Control+a');
+    await testPage.keyboard.press('Delete');
+    await testPage.locator('#btn').click();
+    expect(await written(serviceWorker, testPage)).toEqual([
+      ['key', 'Dead'],
+      ['key', 'Tab'],
+      ['click', undefined],
+      ['key', 'a'],
+      ['key', 'Delete'],
+      ['type', ''],
+      ['click', undefined],
+    ]);
+  });
+
+  // https://github.com/Arsarneq/docent/issues/776
+  test('regression_776_a_paragraph_the_browser_enters_behind_a_dead_key_in_emptied_editable_content_is_no_type', async ({
+    testPage,
+    serviceWorker,
+    context,
+  }) => {
+    // `c`, the dead key and Enter in editable content whose page cancels
+    // Enter and empties the element (a chat box). The browser sends Enter's
+    // `keypress` and a paragraph `input` all the same.
+    const session = await context.newCDPSession(testPage);
+    const dead = { key: 'Dead', code: 'Equal', windowsVirtualKeyCode: 221 };
+    const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 };
+    await testPage.evaluate(() => {
+      const box = document.querySelector('#editable');
+      box.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        box.textContent = '';
+      });
+      globalThis.inputTypes = [];
+      box.addEventListener('input', (e) => globalThis.inputTypes.push(e.inputType));
+    });
+    await testPage.focus('#editable');
+    await testPage.keyboard.type('c');
+    await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...dead });
+    await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...dead });
+    await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...enter });
+    // The browser drops the first character behind a keydown that was
+    // cancelled, the accent's; Enter's own follows and is sent.
+    await session.send('Input.dispatchKeyEvent', { type: 'char', ...enter, text: '´' });
+    await session.send('Input.dispatchKeyEvent', { type: 'char', ...enter, text: '\r' });
+    await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...enter });
+    expect(await testPage.evaluate(() => globalThis.inputTypes)).toEqual([
+      'insertText',
+      'insertParagraph',
+    ]);
+    await testPage.locator('#btn').click();
+    const actions = (await written(serviceWorker, testPage)).filter(([type]) => type !== 'click');
+    expect(actions).toEqual([
+      ['type', 'c'],
+      ['key', 'Dead'],
+      ['key', 'Enter'],
+    ]);
+  });
+
+  test('regression_776_a_line_break_the_browser_enters_behind_a_dead_key_in_an_emptied_text_area_is_no_type', async ({
+    testPage,
+    serviceWorker,
+    context,
+  }) => {
+    // The same chat box built on a text area: the line break the browser
+    // enters behind the cancelled Enter is all the text area holds, and what
+    // the person types after it is an entry again.
+    const session = await context.newCDPSession(testPage);
+    const dead = { key: 'Dead', code: 'Equal', windowsVirtualKeyCode: 221 };
+    const enter = { key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 };
+    await testPage.evaluate(() => {
+      const box = document.querySelector('#area');
+      box.addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault();
+        box.value = '';
+      });
+    });
+    await testPage.focus('#area');
+    await testPage.keyboard.type('c');
+    await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...dead });
+    await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...dead });
+    await session.send('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...enter });
+    await session.send('Input.dispatchKeyEvent', { type: 'char', ...enter, text: '´' });
+    await session.send('Input.dispatchKeyEvent', { type: 'char', ...enter, text: '\r' });
+    await session.send('Input.dispatchKeyEvent', { type: 'keyUp', ...enter });
+    expect(await testPage.locator('#area').inputValue()).toBe('\n');
+    await testPage.locator('#btn').click();
+    await testPage.focus('#area');
+    await testPage.keyboard.type('d');
+    await testPage.locator('#btn').click();
+    const actions = (await written(serviceWorker, testPage)).filter(([type]) => type !== 'click');
+    expect(actions).toEqual([
+      ['type', 'c'],
+      ['key', 'Dead'],
+      ['key', 'Enter'],
+      ['type', '\nd'],
     ]);
   });
 
