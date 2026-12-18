@@ -75,6 +75,7 @@ use super::win32_bindings::{
     WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_QUIT,
     WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_USER, WPARAM, WS_CHILD,
 };
+use super::win32_bindings::{EnumChildWindows, GetDlgCtrlID, WM_GETTEXT};
 use super::win32_bindings::{
     IAgileObject, IUIAutomationCacheRequest, IUIAutomationPropertyChangedEventHandler,
     IUIAutomationPropertyChangedEventHandler_Impl, TreeScope_Element, VARIANT,
@@ -5387,6 +5388,79 @@ pub(crate) unsafe fn find_child_value_by_automation_id(
     None
 }
 
+/// The descendant windows of `parent`, in the order Windows lists them.
+unsafe fn descendant_windows(parent: HWND) -> Vec<HWND> {
+    unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let found = unsafe { &mut *(lparam.0 as *mut Vec<HWND>) };
+        found.push(hwnd);
+        BOOL(1)
+    }
+    let mut found: Vec<HWND> = Vec::new();
+    unsafe {
+        let _ = EnumChildWindows(
+            Some(parent),
+            Some(visit),
+            LPARAM(&mut found as *mut Vec<HWND> as isize),
+        );
+    }
+    found
+}
+
+/// The text of a control of another process (`WM_GETTEXT`, which the system
+/// copies across processes), answered within
+/// [`PROMPT_ANSWER_MS`](super::worker_pool::PROMPT_ANSWER_MS) by a thread the
+/// system does not count as hung; `None` when it does not answer in time.
+unsafe fn control_text(hwnd: HWND) -> Option<String> {
+    let mut buffer = [0u16; 1024];
+    let mut copied = 0usize;
+    let answered = unsafe {
+        SendMessageTimeoutW(
+            hwnd,
+            WM_GETTEXT as u32,
+            WPARAM(buffer.len()),
+            LPARAM(buffer.as_mut_ptr() as isize),
+            SMTO_ABORTIFHUNG as u32,
+            super::worker_pool::PROMPT_ANSWER_MS,
+            Some(&mut copied),
+        )
+    };
+    (answered.0 != 0).then(|| String::from_utf16_lossy(&buffer[..copied.min(buffer.len())]))
+}
+
+/// The File name box's text of the common file dialog `dialog`, by Win32:
+/// the edit box inside the File name combo box (control id 0x047C, cmb13),
+/// else the dialog's File name edit box (0x0480, edt1). `None` when neither
+/// is there, does not answer, or is empty.
+unsafe fn win32_file_name_text(dialog: HWND) -> Option<String> {
+    let windows = unsafe { descendant_windows(dialog) };
+    let with_id = |id: i32| {
+        windows
+            .iter()
+            .copied()
+            .find(|&h| unsafe { GetDlgCtrlID(h) } == id)
+    };
+    let edit = match with_id(0x047C) {
+        Some(combo) => unsafe { descendant_windows(combo) }
+            .into_iter()
+            .find(|&h| unsafe { get_class_name(h) } == "Edit")
+            .unwrap_or(combo),
+        None => with_id(0x0480)?,
+    };
+    unsafe { control_text(edit) }.filter(|text| !text.is_empty())
+}
+
+/// The folder the common file dialog `dialog` shows, by Win32: the text of
+/// its address bar's breadcrumb toolbar, the folder behind a label
+/// ([`path_in_address_label`](super::element_mapping::path_in_address_label)).
+/// `None` when no toolbar holds such a text.
+unsafe fn win32_dialog_directory(dialog: HWND) -> Option<String> {
+    unsafe { descendant_windows(dialog) }
+        .into_iter()
+        .filter(|&h| unsafe { get_class_name(h) } == "ToolbarWindow32")
+        .filter_map(|h| unsafe { control_text(h) })
+        .find_map(|text| super::element_mapping::path_in_address_label(&text).map(str::to_string))
+}
+
 /// The file dialog `window_handle` is in, read with `uia`: its type, from
 /// the dialog's title, and the File name box's text joined to the dialog's
 /// folder (`read_file_dialog_path`'s answer). `None` when the window is in no
@@ -5415,21 +5489,30 @@ fn file_dialog_path(uia: &IUIAutomation, window_handle: i64) -> Option<(String, 
         return None;
     };
 
-    // Read the file path from the dialog's UIA tree.
-    unsafe {
-        let dialog_element = uia.ElementFromHandle(UIA_HWND(hwnd.0)).ok()?;
-
-        // The File name box's text: the name as the dialog shows it,
-        // without the extension where the system hides extensions.
-        let filename = file_name_box_text(uia, &dialog_element)?;
-
-        // Try to read the current directory from the breadcrumb/address bar.
-        let directory = read_file_dialog_directory(uia, &dialog_element);
-
-        let file_path = super::element_mapping::typed_file_path(directory.as_deref(), &filename);
-
-        Some((dialog_type.to_string(), file_path))
-    }
+    // The File name text and the folder, each by a Win32 message to the
+    // dialog's own window where it answers (a few milliseconds), else from the
+    // dialog's UIA tree (several descendant searches): the release read has
+    // the hook's budget (docent#1109).
+    let mut uia_dialog = None;
+    let mut dialog_element = || unsafe {
+        if uia_dialog.is_none() {
+            uia_dialog = uia.ElementFromHandle(UIA_HWND(hwnd.0)).ok();
+        }
+        uia_dialog.clone()
+    };
+    let filename = match unsafe { win32_file_name_text(hwnd) } {
+        Some(text) => text,
+        None => unsafe { file_name_box_text(uia, &dialog_element()?)? },
+    };
+    // A full path names its own folder.
+    let directory = if super::element_mapping::is_full_path(&filename) {
+        None
+    } else {
+        unsafe { win32_dialog_directory(hwnd) }
+            .or_else(|| unsafe { read_file_dialog_directory(uia, &dialog_element()?) })
+    };
+    let file_path = super::element_mapping::typed_file_path(directory.as_deref(), &filename);
+    Some((dialog_type.to_string(), file_path))
 }
 
 /// Read the current directory from a file dialog's address bar / breadcrumb.
@@ -8828,6 +8911,23 @@ mod file_dialog_read_tests {
         backend.cleanup();
     }
 
+    /// The Win32 reads of a real Open dialog give the File name as the
+    /// dialog shows it and the folder it shows, the same as the dialog's UIA
+    /// tree does (docent#1109).
+    #[test]
+    #[serial_test::serial(real_windows)]
+    fn the_win32_reads_of_a_file_dialog_give_its_file_name_and_folder() {
+        let opened = open_test_dialog(DialogKind::Open, "win32", &[FILE], FILE);
+        let dialog = HWND(input_root_of(opened.child) as *mut _);
+        let read = poll(Duration::from_secs(20), || unsafe {
+            Some((
+                win32_file_name_text(dialog)?,
+                win32_dialog_directory(dialog)?,
+            ))
+        });
+        assert_eq!(read, Some((FILE.to_string(), opened.dir.clone())));
+    }
+
     /// The read the mouse hook asks a pre-capture describer for at the
     /// release of a Save button (DCP-1, DCP-6) answers within the budget a
     /// session takes from the system's default hook timeout, on a real Save
@@ -8835,8 +8935,10 @@ mod file_dialog_read_tests {
     #[test]
     #[serial_test::serial(real_windows)]
     fn regression_1109_the_release_read_of_a_save_as_dialog_answers_within_the_default_budget() {
-        let path_dir = std::env::temp_dir();
-        let typed = format!("{}\\docent-1109-saved.txt", path_dir.to_string_lossy());
+        let typed = std::env::temp_dir()
+            .join("docent-1109-saved.txt")
+            .to_string_lossy()
+            .into_owned();
         let opened = open_test_dialog(DialogKind::SaveAs, "release", &[], &typed);
         let mut backend = WindowsAccessibilityBackend::new();
         backend.init().unwrap();
