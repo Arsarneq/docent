@@ -15,8 +15,8 @@ use std::thread;
 
 use docent_desktop_lib::capture::win32_bindings::{
     CreateWindowExW, DestroyWindow, DispatchMessageW, GetCurrentThreadId, GetMessageW,
-    PostThreadMessageW, SetWindowTextW, TranslateMessage, ES_PASSWORD, HWND, LPARAM, MSG, WM_QUIT,
-    WPARAM, WS_BORDER, WS_CHILD, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    PostThreadMessageW, SendMessageW, SetWindowTextW, TranslateMessage, ES_PASSWORD, HWND,
+    LBS_NOTIFY, LPARAM, MSG, WM_QUIT, WPARAM, WS_BORDER, WS_CHILD, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
 };
 use docent_desktop_lib::capture::windows::WindowsAccessibilityBackend;
 use docent_desktop_lib::capture::worker_pool::{AccessibilityBackend, ControlLook, ControlNature};
@@ -27,19 +27,21 @@ mod desktop_guard;
 use desktop_guard::DesktopGuard;
 use windows_core::w;
 
-/// A window with two fields of its own, kept alive and answering on its own
-/// thread until it is dropped.
+/// A window with two fields of its own and a list of three items, kept alive
+/// and answering on its own thread until it is dropped.
 struct Dialog {
     window: i64,
     field: i64,
     password: i64,
+    /// A list box: its items are parts of it, with no window of their own.
+    list: i64,
     thread_id: u32,
     thread: Option<thread::JoinHandle<()>>,
 }
 
 impl Dialog {
     fn open() -> Self {
-        let (tx, rx) = mpsc::channel::<(i64, i64, i64, u32)>();
+        let (tx, rx) = mpsc::channel::<(i64, i64, i64, i64, u32)>();
         let thread = thread::spawn(move || unsafe {
             let window = CreateWindowExW(
                 0,
@@ -49,7 +51,7 @@ impl Dialog {
                 120,
                 120,
                 420,
-                160,
+                260,
                 None,
                 None,
                 None,
@@ -76,10 +78,34 @@ impl Dialog {
             };
             let field = child(w!("report"), 0, 10);
             let password = child(w!("hidden"), ES_PASSWORD, 44);
+            let list = CreateWindowExW(
+                0,
+                w!("LISTBOX"),
+                w!(""),
+                (WS_CHILD | WS_VISIBLE | WS_BORDER | LBS_NOTIFY) as u32,
+                10,
+                78,
+                380,
+                120,
+                Some(window),
+                None,
+                None,
+                Some(std::ptr::null()),
+            );
+            assert!(!list.0.is_null(), "the list was not created");
+            for item in [w!("Alpha"), w!("Beta"), w!("Gamma")] {
+                SendMessageW(
+                    list,
+                    LB_ADDSTRING,
+                    WPARAM(0),
+                    LPARAM(item.as_ptr() as isize),
+                );
+            }
             tx.send((
                 window.0 as i64,
                 field.0 as i64,
                 password.0 as i64,
+                list.0 as i64,
                 GetCurrentThreadId(),
             ))
             .expect("the window's handles were not handed back");
@@ -93,12 +119,13 @@ impl Dialog {
             }
             let _ = DestroyWindow(window);
         });
-        let (window, field, password, thread_id) =
+        let (window, field, password, list, thread_id) =
             rx.recv().expect("the window's thread did not start");
         Self {
             window,
             field,
             password,
+            list,
             thread_id,
             thread: Some(thread),
         }
@@ -120,6 +147,12 @@ impl Drop for Dialog {
         self.close();
     }
 }
+
+/// `LB_ADDSTRING`: add an item to a list box.
+const LB_ADDSTRING: u32 = 0x0180;
+
+/// `OBJID_CLIENT`: the object id of a window's client area in a focus report.
+const CLIENT: i64 = -4;
 
 /// A backend set up the way a worker sets its own up.
 struct Backend(WindowsAccessibilityBackend);
@@ -259,4 +292,84 @@ fn the_focused_control_is_read_without_asking_a_program() {
     let started = std::time::Instant::now();
     let _ = backend.0.focused_control();
     assert!(started.elapsed() < std::time::Duration::from_millis(100));
+}
+
+// What the backend gives for a focus change a program reported (desktop
+// capture DCP-16, docent#996): the report names a window, an object and a
+// child, as the WinEvent carries them.
+
+/// A report that names a part of a window (the second item of the list, which
+/// has no window of its own) is described as that part.
+#[test]
+#[serial]
+fn regression_996_a_focus_report_that_names_a_part_is_described_as_that_part() {
+    let _desktop = DesktopGuard::new();
+    let dialog = Dialog::open();
+    let backend = Backend::new();
+
+    let element = backend
+        .0
+        .describe_focus_event(dialog.list, CLIENT, 2)
+        .expect("the item the report names was not described");
+    assert_eq!(element.tag, "ListItem", "got {element:?}");
+    assert_eq!(element.name.as_deref(), Some("Beta"));
+    assert!(!element.selector.is_empty());
+    assert!(!element.locators.is_empty(), "its locator candidates");
+}
+
+/// A report that names its window as a whole is the control, where the
+/// control holds the focus only itself.
+#[test]
+#[serial]
+fn a_focus_report_that_names_a_control_as_a_whole_is_described_as_the_control() {
+    let _desktop = DesktopGuard::new();
+    let dialog = Dialog::open();
+    let backend = Backend::new();
+
+    let field = backend
+        .0
+        .describe_focus_event(dialog.field, CLIENT, 0)
+        .expect("the field was not described");
+    assert_eq!(field.tag, "Edit");
+    assert_ne!(field.element_type.as_deref(), Some("password"));
+    let password = backend
+        .0
+        .describe_focus_event(dialog.password, CLIENT, 0)
+        .expect("the password field was not described");
+    assert_eq!(password.element_type.as_deref(), Some("password"));
+}
+
+/// A report that names as a whole a window that holds other focusable
+/// elements does not say which of them has the focus: no element.
+#[test]
+#[serial]
+fn a_focus_report_that_names_a_window_holding_others_gives_no_element() {
+    let _desktop = DesktopGuard::new();
+    let dialog = Dialog::open();
+    let backend = Backend::new();
+
+    assert!(backend
+        .0
+        .describe_focus_event(dialog.window, CLIENT, 0)
+        .is_none());
+}
+
+/// A report whose window is gone gives no element, a part or the whole.
+#[test]
+#[serial]
+fn a_focus_report_of_a_window_that_is_gone_gives_no_element() {
+    let _desktop = DesktopGuard::new();
+    let mut dialog = Dialog::open();
+    let backend = Backend::new();
+    dialog.close();
+
+    assert!(backend
+        .0
+        .describe_focus_event(dialog.list, CLIENT, 2)
+        .is_none());
+    assert!(backend
+        .0
+        .describe_focus_event(dialog.field, CLIENT, 0)
+        .is_none());
+    assert!(backend.0.describe_focus_event(0, CLIENT, 0).is_none());
 }

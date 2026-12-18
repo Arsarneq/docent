@@ -1,3 +1,4 @@
+Windows.Win32.AccessibleObjectFromEvent
 Windows.Win32.AttachThreadInput
 Windows.Win32.BringWindowToTop
 Windows.Win32.CHILDID_SELF
