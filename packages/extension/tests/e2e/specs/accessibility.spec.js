@@ -321,8 +321,10 @@ for (const theme of THEMES)
       expect(resultViolations, formatViolations(resultViolations)).toHaveLength(0);
     });
 
-    // The banner's text colors are what #1080 broke on the soft accent
-    // background; the desktop panel's scan holds them, so this one does too.
+    // Regression: #1080 — the re-record banner's text colors failed contrast
+    // on the soft accent background; the desktop panel's scan holds them, so
+    // this one does too.
+    // https://github.com/Arsarneq/docent/issues/1080
     test('regression_1080_recording_view_during_a_re_record_has_no_violations', async ({
       panelPage,
       serviceWorker,
@@ -377,10 +379,13 @@ test('regression_1038_scan_reads_the_theme_after_its_fade', async ({ panelPage }
   expect(violations, formatViolations(violations)).toHaveLength(0);
 });
 
-// The scan waits for every fade to end. A fade whose element is hidden while
-// it runs is cancelled, and its promise rejects: that fade paints nothing more,
+// Regression (no issue): the scan's wait for fades failed with an AbortError
+// when a fade was cancelled while it waited. A fade whose element is hidden
+// while it runs is cancelled and its promise rejects; it paints nothing more,
 // so it has ended as far as the scan goes, and the wait must not fail.
-test('a fade cancelled while the scan waits does not fail the scan', async ({ panelPage }) => {
+test('regression_noissue_a_fade_cancelled_while_the_scan_waits_does_not_fail_the_scan', async ({
+  panelPage,
+}) => {
   await panelPage.evaluate(() => {
     const sheet = document.styleSheets[0];
     sheet.insertRule('.btn { transition-duration: 3s !important; }', sheet.cssRules.length);
@@ -389,8 +394,18 @@ test('a fade cancelled while the scan waits does not fail the scan', async ({ pa
   // The wait takes its list of fades first, then the buttons are hidden while
   // their 3 s fades run.
   const settled = settleFades(panelPage);
-  await panelPage.evaluate(() => {
+  const running = await panelPage.evaluate(() => {
+    const fading = document
+      .getAnimations()
+      .filter(
+        (a) =>
+          a instanceof window.CSSTransition &&
+          a.playState === 'running' &&
+          a.effect?.target?.classList?.contains('btn'),
+      ).length;
     for (const b of document.querySelectorAll('.btn')) b.style.display = 'none';
+    return fading;
   });
+  expect(running, 'a button fade was running when the buttons were hidden').toBeGreaterThan(0);
   await expect(settled).resolves.toBeUndefined();
 });
