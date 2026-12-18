@@ -449,8 +449,9 @@ use docent_desktop_lib::capture::worker_pool::{
     dispatch_introducing, focus_names_a_part, key_number_param, selection_params, worker_loop,
     worker_loop_with_timings, AccessibilityBackend, AltAlone, AtDestroy, ContextIntroductions,
     ControlLook, ControlNature, LeftBehind, OpenedWindow, PartFocusNote, PendingBuffers,
-    ScrollPosition, SelectionControl, WindowOpens, FOCUS_EPOCH_PERSON_STEP, KEY_IN_OPEN_MENU,
-    KEY_PRESSED_ALONE, VALUE_CHANGE_WITH_NO_KEY,
+    PendingComposition, ScrollPosition, SelectionControl, WindowOpens, FOCUS_EPOCH_PERSON_STEP,
+    KEY_IN_OPEN_MENU, KEY_PRESSED_ALONE, VALUE_CHANGE_COMMITS_COMPOSITION,
+    VALUE_CHANGE_WITH_NO_KEY,
 };
 use docent_desktop_lib::capture::{
     ActionPayload, CaptureError, CaptureMode, ElementDescription, Modifiers,
@@ -4613,6 +4614,190 @@ fn a_value_change_arriving_after_the_click_is_no_type_and_marks_the_field() {
         types_and_keys(&events),
         vec!["type a", "key b", "key c"],
         "got {events:?}"
+    );
+}
+
+/// The value change that commits an input method composition pending on the
+/// field is the field's `type`, also where it reaches the worker after the
+/// click that moved the person away: the input method committed the text the
+/// person composed, so the click is not its cause and the field is not marked
+/// (DCP-9, text an input method commits).
+#[test]
+fn a_composition_committed_after_the_click_is_the_fields_type() {
+    let gate = closed_gate();
+    open_gate(&gate);
+    let live = Arc::new(Mutex::new(String::new()));
+    let harness = WorkerTestHarness::new(TypingBackend::edit_live(&gate, &live));
+
+    let mut seq = 0;
+    type_character(&live, 'a', &mut seq, |raw| harness.send_event(raw));
+    let t = now_ms();
+    harness.send_event(layout_key(3, t, 0x42));
+    let mut click = make_raw_event(RawEventType::Click, 1234);
+    click.sequence_id = 4;
+    click.timestamp = t + 1;
+    harness.send_event(click);
+    live.lock().unwrap().push('b');
+    let mut commit = value_change(5, t + 2, 1234);
+    commit.callback_params[2] = VALUE_CHANGE_COMMITS_COMPOSITION;
+    harness.send_event(commit);
+    thread::sleep(Duration::from_millis(100));
+    let mut seq = 5;
+    type_character(&live, 'c', &mut seq, |raw| harness.send_event(raw));
+    let events = harness.shutdown();
+
+    assert_eq!(
+        types_and_keys(&events),
+        // The commit takes the field's value, and the field is not marked:
+        // the key typed after it goes on with the same `type`.
+        vec!["type a", "type abc"],
+        "got {events:?}"
+    );
+}
+
+/// A composition is pending on a control from a printable keystroke pressed
+/// there with no menu open and the input method read as on, until that
+/// control's next value change, which is its commit, and only that one
+/// (DCP-9, text an input method commits).
+#[test]
+fn a_composition_is_pending_from_a_typing_key_with_the_input_method_on_to_its_commit() {
+    const N: u32 = 0x4E;
+    const SPACE: u32 = 0x20;
+    const END: u32 = 0x23;
+    const PROCESS_KEY: u32 = 0xE5;
+
+    let mut pending = PendingComposition::default();
+    assert!(!pending.take_commit(7), "nothing is pending at first");
+
+    pending.key_down(7, Some(true), N, true);
+    assert!(
+        pending.is_pending_on(7),
+        "a composition is pending on the control"
+    );
+    assert!(!pending.is_pending_on(8));
+    assert!(pending.is_pending_on(7), "asking ends nothing");
+    assert!(
+        !pending.take_commit(8),
+        "another control's change commits nothing"
+    );
+    assert!(
+        pending.take_commit(7),
+        "the control's next change is the commit"
+    );
+    assert!(!pending.take_commit(7), "and only that one");
+    assert!(!pending.is_pending_on(7), "the commit ends the composition");
+
+    pending.key_down(7, Some(false), N, true);
+    assert!(
+        !pending.take_commit(7),
+        "a key with the input method off composes nothing"
+    );
+
+    pending.key_down(7, Some(true), END, true);
+    assert!(
+        !pending.take_commit(7),
+        "a key that is no typing key composes nothing"
+    );
+
+    pending.key_down(7, Some(true), SPACE, true);
+    pending.key_down(9, Some(true), PROCESS_KEY, true);
+    assert!(
+        !pending.take_commit(7),
+        "the pending composition moved with the typing"
+    );
+    assert!(pending.take_commit(9));
+
+    pending.key_down(0, Some(true), N, true);
+    assert!(
+        !pending.take_commit(0),
+        "a key on no control composes nothing"
+    );
+}
+
+/// What ends a composition with no commit, so that no later change of the
+/// field is taken for one: a shortcut or a key with a menu open starts none;
+/// Escape gives it up; a key with the input method off, or a key on another
+/// control, ends it; a pointer press on the field itself, and the field's
+/// window closing, end it (DCP-9).
+#[test]
+fn a_composition_ends_with_no_commit_at_escape_a_press_on_its_field_or_its_window_closing() {
+    const N: u32 = 0x4E;
+    const C: u32 = 0x43;
+    const ESCAPE: u32 = 0x1B;
+    const BACKSPACE: u32 = 0x08;
+    const END: u32 = 0x23;
+    const SPACE: u32 = 0x20;
+
+    let mut pending = PendingComposition::default();
+    pending.key_down(7, Some(true), C, false);
+    assert!(
+        !pending.is_pending_on(7),
+        "a shortcut or a key in an open menu composes nothing"
+    );
+
+    pending.key_down(7, Some(true), N, true);
+    pending.key_down(7, Some(true), C, false);
+    assert!(
+        !pending.is_pending_on(7),
+        "a shortcut or a key in an open menu ends a composition, so a paste or a menu command is no commit"
+    );
+    pending.key_down(7, Some(true), N, true);
+    pending.key_down(7, None, N, true);
+    pending.key_down(7, None, SPACE, true);
+    assert!(
+        pending.is_pending_on(7),
+        "a key whose input method state was not read (the program busy composing) ends nothing"
+    );
+    pending.key_down(8, None, N, true);
+    assert!(
+        !pending.is_pending_on(7),
+        "an unread key on another control still ends it"
+    );
+    pending.key_down(7, None, N, true);
+    assert!(
+        !pending.is_pending_on(7),
+        "an unread key starts no composition"
+    );
+
+    pending.key_down(7, Some(true), N, true);
+    pending.key_down(7, Some(true), ESCAPE, true);
+    assert!(!pending.is_pending_on(7), "Escape gives the composition up");
+
+    pending.key_down(7, Some(true), N, true);
+    pending.key_down(7, Some(true), BACKSPACE, true);
+    assert!(pending.is_pending_on(7), "Backspace edits the composition");
+    pending.key_down(7, Some(false), BACKSPACE, true);
+    assert!(
+        !pending.is_pending_on(7),
+        "a key with the input method off ends it"
+    );
+
+    pending.key_down(7, Some(true), N, true);
+    pending.key_down(8, Some(true), END, true);
+    assert!(
+        !pending.is_pending_on(7),
+        "a key on another control ends it"
+    );
+
+    pending.key_down(7, Some(true), N, true);
+    pending.pointer_press_on(8);
+    assert!(
+        pending.is_pending_on(7),
+        "a press elsewhere is the move away"
+    );
+    pending.pointer_press_on(7);
+    assert!(
+        !pending.is_pending_on(7),
+        "a press on the field itself ends it"
+    );
+
+    pending.key_down(7, Some(true), N, true);
+    pending.window_gone(8);
+    assert!(pending.is_pending_on(7));
+    pending.window_gone(7);
+    assert!(
+        !pending.is_pending_on(7),
+        "the field's window closing ends it"
     );
 }
 
@@ -15489,6 +15674,26 @@ mod described_at_its_focus_change {
         let (harness, _scene, _) = worker(dialog_closed(), Some(part("Edit", "File name")));
         report(&harness, AT_REPORT);
         harness.send_event(key_under(1, 0x41, AT_REPORT)); // a
+        thread::sleep(Duration::from_millis(300));
+        let events = harness.shutdown();
+
+        assert_eq!(
+            typed_actions_of(&events),
+            vec!["type •••••••• on "],
+            "got {events:?}"
+        );
+    }
+
+    /// A dead key counts as a key that enters text, as in a password field
+    /// (DCP-9): on an element described at its focus change it stays the
+    /// masked `type` on no element too, and no `key` (DCP-17).
+    #[test]
+    fn a_dead_key_on_a_field_described_at_its_focus_change_stays_masked_on_no_element() {
+        let (harness, _scene, _) = worker(dialog_closed(), Some(part("Edit", "File name")));
+        report(&harness, AT_REPORT);
+        let mut dead = super::dead_key(1);
+        dead.focus_epoch = AT_REPORT;
+        harness.send_event(dead);
         thread::sleep(Duration::from_millis(300));
         let events = harness.shutdown();
 

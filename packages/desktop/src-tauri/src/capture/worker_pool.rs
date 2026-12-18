@@ -322,6 +322,103 @@ impl AltAlone {
 /// that has the focus (DCP-9), and writes nothing.
 pub const VALUE_CHANGE_WITH_NO_KEY: i64 = 1;
 
+/// `callback_params[2]` of a value change that commits an input method
+/// composition pending on its control ([`PendingComposition`]): it is the
+/// field's `type`, and neither a pointer press after the last key nor the
+/// time since that key makes it mark the field (desktop capture DCP-9, text
+/// an input method commits).
+pub const VALUE_CHANGE_COMMITS_COMPOSITION: i64 = 2;
+
+/// The Input_Thread's note of the control an input method composition is
+/// pending on (desktop capture DCP-9, text an input method commits): from a
+/// printable keystroke pressed there with no menu open and the input method
+/// read as on, until that control's next value change, the composition's
+/// commit. It ends with no commit at Escape on that control, at a key with the
+/// input method read as off there, at a key on another control, at a pointer
+/// press on the control itself and when the control's window is destroyed,
+/// so no later change of the field is taken for a commit. Kept and read on the
+/// Input_Thread only.
+#[derive(Debug, Default)]
+pub struct PendingComposition {
+    control: i64,
+}
+
+impl PendingComposition {
+    /// `VK_PROCESSKEY`: the code a key the input method took can arrive
+    /// under; it stands for a typing key.
+    const PROCESS_KEY: u32 = 0xE5;
+    /// `VK_ESCAPE`: it gives a composition up.
+    const ESCAPE: u32 = 0x1B;
+
+    /// Note a key-down of `vk` on `control` with the input method read as on
+    /// or not (`input_method_open`; `None` where it was not read). `plain`: the key was pressed with no
+    /// shortcut modifier and no menu open, so a typing key is a printable
+    /// keystroke ([`is_typing_key_code`] or the input method's own code). A
+    /// printable keystroke with the input method on starts or goes on with a
+    /// composition on `control`; on the control the composition is pending
+    /// on, Escape, a key with the input method off, or a key that is not
+    /// `plain` (a shortcut, Alt, or a key with a menu open, so a paste or a
+    /// menu command is never its commit) ends it, and any other key (the
+    /// Enter that confirms, a Backspace that edits) leaves it to its commit;
+    /// a key on another control ends it. Called on the keyboard hook: no
+    /// allocation, no lock.
+    pub fn key_down(
+        &mut self,
+        control: i64,
+        input_method_open: Option<bool>,
+        vk: u32,
+        plain: bool,
+    ) {
+        if control == 0 {
+            return;
+        }
+        let typing = plain && (is_typing_key_code(vk) || vk == Self::PROCESS_KEY);
+        if input_method_open == Some(true) && typing {
+            self.control = control;
+        } else if control != self.control
+            || vk == Self::ESCAPE
+            || input_method_open == Some(false)
+            || !plain
+        {
+            // A key whose state was not read (`None`) ends nothing: a
+            // program busy composing may not answer in time (measured on
+            // hosted Windows: keys in the middle of one went unread).
+            self.control = 0;
+        }
+    }
+
+    /// Note a pointer press on `control`: a press on the control the
+    /// composition is pending on ends it; a press elsewhere is the move away
+    /// the commit comes with.
+    pub fn pointer_press_on(&mut self, control: i64) {
+        if control != 0 && control == self.control {
+            self.control = 0;
+        }
+    }
+
+    /// Note that the window `window` was destroyed: a composition pending on
+    /// it ends, so no window given its handle later inherits it.
+    pub fn window_gone(&mut self, window: i64) {
+        self.pointer_press_on(window);
+    }
+
+    /// Whether a composition is pending on `control`; asking ends nothing.
+    pub fn is_pending_on(&self, control: i64) -> bool {
+        control != 0 && control == self.control
+    }
+
+    /// Whether a value change of `control` commits the composition pending
+    /// on it; a commit ends the composition.
+    pub fn take_commit(&mut self, control: i64) -> bool {
+        if self.is_pending_on(control) {
+            self.control = 0;
+            true
+        } else {
+            false
+        }
+    }
+}
+
 /// Whether `raw` is a click the middle button's press records.
 pub fn is_middle_button_click(raw: &RawEvent) -> bool {
     matches!(raw.event_type, RawEventType::Click)
@@ -3754,6 +3851,13 @@ fn marks_only(raw: &RawEvent) -> bool {
         && raw.callback_params[2] & VALUE_CHANGE_WITH_NO_KEY != 0
 }
 
+/// Whether a value change commits an input method composition pending on
+/// its control ([`VALUE_CHANGE_COMMITS_COMPOSITION`]).
+fn commits_composition(raw: &RawEvent) -> bool {
+    matches!(raw.event_type, RawEventType::ValueChange)
+        && raw.callback_params[2] & VALUE_CHANGE_COMMITS_COMPOSITION != 0
+}
+
 /// Whether a focus change a program reported names a part of a window rather
 /// than the window as a whole. A window as a whole is named by its own object
 /// (`OBJID_WINDOW`) or its client area (`OBJID_CLIENT`) with no child. A
@@ -5207,8 +5311,12 @@ fn handle_value_change<B: AccessibilityBackend>(
     // A value change behind a key pressed with a menu open, or behind a
     // pointer press that came after the key, marks its field: the menu
     // command or the press is the person's action, the change its effect.
-    let pointer_after = last_key.is_some_and(|k| k.pointer_after);
-    let marks_field = pointer_after || last_key.is_some_and(|k| k.in_menu);
+    // The commit of a composition pending on the field is the field's typing,
+    // whatever press came after its keys (DCP-9, text an input method
+    // commits).
+    let commits = commits_composition(raw);
+    let pointer_after = !commits && last_key.is_some_and(|k| k.pointer_after);
+    let marks_field = pointer_after || (!commits && last_key.is_some_and(|k| k.in_menu));
     // The keystroke was recorded on its control: its value change is the one
     // that control reports about itself, and the value is read from the
     // control, whatever holds the focus by now. A value change from anywhere
