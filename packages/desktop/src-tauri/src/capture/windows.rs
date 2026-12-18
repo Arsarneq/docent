@@ -2561,8 +2561,10 @@ fn spawn_click_pre_capture() -> std::io::Result<ClickPreCapture> {
                     uia_element_to_description_unmeasured(uia, &element)
                         .map(|element| ClickAnswer::Element(Box::new(element)))
                 }
-                ClickAsk::FileDialog(window_handle) => file_dialog_path(uia, window_handle)
-                    .map(|(kind, path)| ClickAnswer::FileDialog(kind, path)),
+                ClickAsk::FileDialog(window_handle) => {
+                    file_dialog_path(uia, window_handle, FolderRead::Win32Only)
+                        .map(|(kind, path)| ClickAnswer::FileDialog(kind, path))
+                }
             }
         },
     )
@@ -5461,11 +5463,27 @@ unsafe fn win32_dialog_directory(dialog: HWND) -> Option<String> {
         .find_map(|text| super::element_mapping::path_in_address_label(&text).map(str::to_string))
 }
 
+/// How [`file_dialog_path`] reads the dialog's folder where the Win32 read
+/// of its address bar gives none.
+#[derive(Clone, Copy)]
+enum FolderRead {
+    /// From the dialog's UIA tree too, which can take hundreds of
+    /// milliseconds (a worker's read).
+    AnyWay,
+    /// Not at all: the read the mouse hook waits on at a release, within the
+    /// budget (DCP-1).
+    Win32Only,
+}
+
 /// The file dialog `window_handle` is in, read with `uia`: its type, from
 /// the dialog's title, and the File name box's text joined to the dialog's
 /// folder (`read_file_dialog_path`'s answer). `None` when the window is in no
 /// file dialog or no File name could be read.
-fn file_dialog_path(uia: &IUIAutomation, window_handle: i64) -> Option<(String, String)> {
+fn file_dialog_path(
+    uia: &IUIAutomation,
+    window_handle: i64,
+    folder: FolderRead,
+) -> Option<(String, String)> {
     // A click names the control under the pointer (the Open button, the item
     // view), a child of the dialog: the dialog is its root window.
     let hwnd = HWND(input_root_of(window_handle) as *mut _);
@@ -5508,8 +5526,10 @@ fn file_dialog_path(uia: &IUIAutomation, window_handle: i64) -> Option<(String, 
     let directory = if super::element_mapping::is_full_path(&filename) {
         None
     } else {
-        unsafe { win32_dialog_directory(hwnd) }
-            .or_else(|| unsafe { read_file_dialog_directory(uia, &dialog_element()?) })
+        unsafe { win32_dialog_directory(hwnd) }.or_else(|| match folder {
+            FolderRead::AnyWay => unsafe { read_file_dialog_directory(uia, &dialog_element()?) },
+            FolderRead::Win32Only => None,
+        })
     };
     let file_path = super::element_mapping::typed_file_path(directory.as_deref(), &filename);
     Some((dialog_type.to_string(), file_path))
@@ -6263,7 +6283,7 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
 
     fn read_file_dialog_path(&self, window_handle: i64) -> Option<(String, String)> {
         let uia = self.uia.as_ref()?;
-        file_dialog_path(uia, window_handle)
+        file_dialog_path(uia, window_handle, FolderRead::AnyWay)
     }
 
     fn file_on_disk(&self, shown_path: &str) -> Option<String> {
