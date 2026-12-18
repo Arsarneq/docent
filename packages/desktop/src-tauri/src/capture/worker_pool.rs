@@ -4369,7 +4369,18 @@ fn look_and_time<B: AccessibilityBackend>(
 /// One description less waits in the worker's queue. A description sent to
 /// the worker directly was not counted, so the count stops at zero.
 fn uncount_description(queue_len: &AtomicU64) {
-    let _ = queue_len.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
+    let mut waiting = queue_len.load(Ordering::SeqCst);
+    while waiting > 0 {
+        match queue_len.compare_exchange_weak(
+            waiting,
+            waiting - 1,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        ) {
+            Ok(_) => break,
+            Err(now) => waiting = now,
+        }
+    }
 }
 
 /// The element a focus change a program reported names
