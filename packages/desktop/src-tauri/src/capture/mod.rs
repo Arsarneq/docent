@@ -584,6 +584,8 @@ pub enum ActionPayload {
         scroll_left: f64,
         delta_y: f64,
         delta_x: f64,
+        /// The modifier keys held at the scroll's last wheel event.
+        modifiers: Modifiers,
     },
     /// Window focus changed (analogous to browser tab switch).
     ContextSwitch {

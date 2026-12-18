@@ -583,6 +583,9 @@ pub struct PendingBuffers {
     /// The screen point of the last wheel event in `scroll_acc`: where the
     /// scrolled container is read once the scroll has settled (docent#228).
     pub scroll_point: Option<(i32, i32)>,
+    /// The modifier keys held at the last wheel event in `scroll_acc`: the
+    /// scroll's `modifiers` (docent#1096).
+    pub scroll_modifiers: Option<Modifiers>,
     /// The `type` of the field being typed into, held until the typing ends.
     pub pending_type: Option<PendingTypeEvent>,
     /// Typing keys waiting for the value change that makes them text.
@@ -1197,6 +1200,13 @@ impl PendingBuffers {
         let sequence_id = self.scroll_sequence_id.take();
         let (context_id, window_rect) = std::mem::take(&mut self.scroll_window);
         self.scroll_point = None;
+        let modifiers = self.scroll_modifiers.take().unwrap_or(Modifiers {
+            ctrl: false,
+            shift: false,
+            alt: false,
+            meta: false,
+            alt_graph: false,
+        });
         if let Some(result) = flushed {
             let (element, scroll_top, scroll_left) = match position {
                 Some(read) => (
@@ -1220,6 +1230,7 @@ impl PendingBuffers {
                     scroll_left,
                     delta_y: result.total_delta_y,
                     delta_x: result.total_delta_x,
+                    modifiers,
                 },
             });
         }
@@ -4878,6 +4889,7 @@ fn process_raw_event<B: AccessibilityBackend>(
             buffers.scroll_sequence_id = Some(raw.sequence_id);
             buffers.scroll_window = (context_id, window_rect.clone());
             buffers.scroll_point = Some((raw.screen_x, raw.screen_y));
+            buffers.scroll_modifiers = Some(modifiers_of(raw, backend));
         }
         RawEventType::DragStart { source_coords: _ } => {
             handle_drag_start(

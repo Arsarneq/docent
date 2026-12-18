@@ -3077,11 +3077,16 @@
 
   let scrollPressHeld = false;
   let scrollInputAt = -Infinity;
+  // The modifier keys held at the person's last scroll input (#1096).
+  let scrollInputModifiers = null;
 
   let scrollTimer = null;
   let scrollTarget = null;
   let scrollStartY = null;
   let scrollStartX = null;
+  // The modifier keys held at the last scroll input the scroll moved on: taken
+  // at each of its scroll events, so a key that ends the scroll leaves them.
+  let scrollModifiers = null;
 
   /** Write the scroll still settling, if any, and end it. */
   function writeSettledScroll() {
@@ -3089,6 +3094,7 @@
     const el = scrollTarget;
     const startY = scrollStartY;
     const startX = scrollStartX;
+    const modifiers = scrollModifiers ?? NO_KEYS_HELD;
     forgetScroll();
     if (!active) return;
     const deltaY = Math.abs(el.scrollTop - startY);
@@ -3102,6 +3108,7 @@
         scroll_left: el.scrollLeft,
         delta_y: el.scrollTop - startY,
         delta_x: el.scrollLeft - startX,
+        modifiers,
       });
       markUserAction();
     }
@@ -3114,6 +3121,7 @@
     scrollTarget = null;
     scrollStartY = null;
     scrollStartX = null;
+    scrollModifiers = null;
   }
 
   /** Whether the person's own scroll input is in progress. */
@@ -3144,6 +3152,7 @@
   function noteScrollInput(e) {
     if (!e.isTrusted) return;
     scrollInputAt = Date.now();
+    noteScrollInputModifiers(e);
     // An Alt held at a wheel turn is a modifier (#759).
     if (e.type === 'wheel') altAlone = null;
   }
@@ -3153,11 +3162,33 @@
     if (!e.isTrusted) return;
     scrollPressHeld = false;
     scrollInputAt = Date.now();
+    noteScrollInputModifiers(e);
+  }
+
+  const NO_KEYS_HELD = { ctrl: false, shift: false, alt: false, meta: false, alt_graph: false };
+
+  /**
+   * Keep the modifier keys held at scroll input `e`. A touch event reports the
+   * four keys but has no `getModifierState`, so it reports no AltGr.
+   */
+  function noteScrollInputModifiers(e) {
+    const event =
+      typeof e.getModifierState === 'function'
+        ? e
+        : {
+            ctrlKey: e.ctrlKey,
+            shiftKey: e.shiftKey,
+            altKey: e.altKey,
+            metaKey: e.metaKey,
+            getModifierState: () => false,
+          };
+    scrollInputModifiers = modifiersOf(event, keysKnown());
   }
 
   /** A press of the middle button, or on a scrollbar, holds scroll input. */
   function notePressForScroll(e) {
     scrollPressHeld = e.button === 1 || (e.button === 0 && pressIsOnScrollbar(e));
+    if (scrollPressHeld) noteScrollInputModifiers(e);
   }
 
   document.addEventListener('wheel', noteScrollInput, { capture: true, passive: true });
@@ -3167,6 +3198,7 @@
     (e) => {
       if (!e.isTrusted) return;
       scrollPressHeld = true;
+      noteScrollInputModifiers(e);
       altAlone = null;
     },
     { capture: true, passive: true },
@@ -3211,6 +3243,7 @@
         scrollStartX = el.scrollLeft;
       }
       scrollTarget = el;
+      scrollModifiers = scrollInputModifiers;
 
       clearTimeout(scrollTimer);
       scrollTimer = setTimeout(() => {

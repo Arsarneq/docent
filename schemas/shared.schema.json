@@ -458,6 +458,10 @@
           "type": "number",
           "description": "Net horizontal displacement of the settled scroll sequence: the change in the scrolled container's horizontal offset (in the document's layout pixels) for in-page capture, or the sum of the sequence's raw horizontal wheel deltas as reported by the platform's input layer (native wheel-delta units, not pixels; sign follows the platform's wheel convention) for native capture; the session-format document states each platform's measurement and its anchor."
         },
+        "modifiers": {
+          "$ref": "#/$defs/modifiers",
+          "description": "The modifier keys held at the scroll's last scroll input; the session-format document states each platform's input. Absent in a recording made before the field existed."
+        },
         "context_id": {
           "$ref": "#/$defs/context_id"
         },
