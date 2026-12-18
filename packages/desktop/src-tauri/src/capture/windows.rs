@@ -8976,16 +8976,28 @@ mod file_dialog_read_tests {
             thread::sleep(Duration::from_millis(300));
         }
         let unbounded = {
-            let started = Instant::now();
-            let _ = backend.read_file_dialog_path(opened.child);
-            started.elapsed()
+            let dialog = HWND(input_root_of(opened.child) as *mut _);
+            let timed = |f: &dyn Fn() -> String| {
+                let started = Instant::now();
+                let answer = f();
+                format!("{answer} in {:?}", started.elapsed())
+            };
+            [
+                timed(&|| unsafe { get_class_name(dialog) }),
+                timed(&|| unsafe { get_window_title(dialog) }),
+                timed(&|| format!("{} windows", unsafe { descendant_windows(dialog) }.len())),
+                timed(&|| format!("{:?}", unsafe { win32_file_name_text(dialog) })),
+                timed(&|| format!("{:?}", unsafe { win32_dialog_directory(dialog) })),
+                timed(&|| format!("{:?}", backend.read_file_dialog_path(opened.child))),
+            ]
         };
+        eprintln!("release read parts: {unbounded:?}; asks: {answers:?}");
         for (read, took) in &answers {
             assert_eq!(
                 read.as_ref().map(|(kind, _)| kind.as_str()),
                 Some("save_as"),
                 "every release read answers within {budget_ms} ms: {answers:?}; \
-                 one read with no bound took {unbounded:?}"
+                 the parts with no bound: {unbounded:?}"
             );
             assert!(
                 took.as_millis() <= u128::from(budget_ms) + 50,
