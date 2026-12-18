@@ -447,10 +447,10 @@ use docent_desktop_lib::capture::timing::{
 };
 use docent_desktop_lib::capture::worker_pool::{
     dispatch_introducing, focus_names_a_part, key_number_param, selection_params, worker_loop,
-    worker_loop_with_timings, AccessibilityBackend, AtDestroy, ContextIntroductions, ControlLook,
-    ControlNature, LeftBehind, OpenedWindow, PartFocusNote, PendingBuffers, ScrollPosition,
-    SelectionControl, WindowOpens, FOCUS_EPOCH_PERSON_STEP, KEY_IN_OPEN_MENU,
-    VALUE_CHANGE_WITH_NO_KEY,
+    worker_loop_with_timings, AccessibilityBackend, AltAlone, AtDestroy, ContextIntroductions,
+    ControlLook, ControlNature, LeftBehind, OpenedWindow, PartFocusNote, PendingBuffers,
+    ScrollPosition, SelectionControl, WindowOpens, FOCUS_EPOCH_PERSON_STEP, KEY_IN_OPEN_MENU,
+    KEY_PRESSED_ALONE, VALUE_CHANGE_WITH_NO_KEY,
 };
 use docent_desktop_lib::capture::{
     ActionPayload, CaptureError, CaptureMode, ElementDescription, Modifiers,
@@ -6862,6 +6862,117 @@ fn regression_998_a_typing_key_into_a_password_field_with_a_menu_open_is_its_mas
         vec!["type ••••••••"],
         "got {events:?}"
     );
+}
+
+/// The key code of the Alt key, generic and left.
+const ALT: u32 = 0x12;
+const LEFT_ALT: u32 = 0xA4;
+
+/// An Alt pressed and released with no other input between acts by itself
+/// (it opens the menu bar), so it is a `key`; its press alone, as every press
+/// of Alt, writes nothing (DCP-13; docent#759,
+/// https://github.com/Arsarneq/docent/issues/759).
+#[test]
+fn regression_759_an_alt_pressed_and_released_alone_is_a_key() {
+    let (backend, _scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let harness = WorkerTestHarness::new(backend);
+
+    let pressed_at = now_ms();
+    harness.send_event(in_dialog(layout_key(1, pressed_at, LEFT_ALT)));
+    thread::sleep(Duration::from_millis(150));
+    let mut alone = in_dialog(layout_key(2, pressed_at, LEFT_ALT));
+    alone.callback_params[2] |= KEY_PRESSED_ALONE;
+    harness.send_event(alone);
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+    assert_eq!(types_and_keys(&events), vec!["key Alt"], "got {events:?}");
+    let ActionPayload::Key { modifiers, .. } = &events[0].payload else {
+        panic!("a key: {events:?}");
+    };
+    assert!(
+        !modifiers.alt && !modifiers.ctrl && !modifiers.shift && !modifiers.meta,
+        "the Alt is the key, and no modifier of itself: {modifiers:?}"
+    );
+    assert_eq!(events[0].timestamp, pressed_at, "the time of the press");
+}
+
+/// Which Alt key-down the release finds pressed alone: one with nothing held
+/// at it and no key or pointer input since.
+mod alt_pressed_alone {
+    use super::*;
+
+    fn alt_down(key_code: u32) -> RawEvent {
+        layout_key(7, 1_000, key_code)
+    }
+
+    #[test]
+    fn an_alt_released_with_nothing_between_is_handed_back_marked() {
+        let mut alt = AltAlone::default();
+        alt.key_down(&alt_down(LEFT_ALT), false);
+        let alone = alt.key_up(LEFT_ALT).expect("pressed alone");
+        assert_eq!(alone.key_code, LEFT_ALT);
+        assert_eq!(alone.timestamp, 1_000, "the press, with its own time");
+        assert_ne!(alone.callback_params[2] & KEY_PRESSED_ALONE, 0);
+        assert!(alt.key_up(LEFT_ALT).is_none(), "handed back once");
+    }
+
+    #[test]
+    fn a_key_pressed_while_the_alt_is_down_makes_it_a_modifier() {
+        let mut alt = AltAlone::default();
+        alt.key_down(&alt_down(ALT), false);
+        alt.key_down(&layout_key(8, 1_010, 0x46), false);
+        assert!(alt.key_up(ALT).is_none());
+    }
+
+    #[test]
+    fn a_pointer_press_or_a_wheel_while_the_alt_is_down_makes_it_a_modifier() {
+        let mut alt = AltAlone::default();
+        alt.key_down(&alt_down(ALT), false);
+        alt.other_input();
+        assert!(alt.key_up(ALT).is_none());
+    }
+
+    #[test]
+    fn the_repeats_of_a_held_alt_change_nothing() {
+        let mut alt = AltAlone::default();
+        alt.key_down(&alt_down(ALT), false);
+        alt.key_down(&alt_down(ALT), true);
+        assert!(alt.key_up(ALT).is_some(), "still alone after its repeats");
+
+        alt.key_down(&alt_down(ALT), false);
+        alt.key_down(&layout_key(8, 1_010, 0x46), false);
+        alt.key_down(&alt_down(ALT), true);
+        assert!(
+            alt.key_up(ALT).is_none(),
+            "a repeat does not make it alone again"
+        );
+    }
+
+    #[test]
+    fn an_alt_pressed_with_a_modifier_held_is_not_alone() {
+        // Ctrl with Alt is AltGr, Shift with Alt switches the layout, and the
+        // Windows key with Alt is the system's.
+        for held in [
+            (true, false, false, false),
+            (false, true, false, false),
+            (false, false, false, true),
+        ] {
+            let mut alt = AltAlone::default();
+            let mut down = alt_down(ALT);
+            down.modifiers = held;
+            alt.key_down(&down, false);
+            assert!(alt.key_up(ALT).is_none(), "held {held:?}");
+        }
+    }
+
+    #[test]
+    fn the_release_of_another_key_hands_back_nothing_and_keeps_the_alt() {
+        let mut alt = AltAlone::default();
+        alt.key_down(&alt_down(ALT), false);
+        assert!(alt.key_up(0x46).is_none());
+        assert!(alt.key_up(ALT).is_some());
+    }
 }
 
 /// A one-worker pool over `scene`, so the dispatcher and the typing worker

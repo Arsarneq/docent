@@ -687,7 +687,7 @@ After a typing worker gives its role up at a commit, two things hold for deliver
 
 **DCP-13.** This platform's exceptions within the surface (core [CP-15](../../../../architecture/system/capture-principles.md#capture-surface)):
 
-- A press of Shift, Ctrl or Alt is not written, as [the `key` action](../../../../technical/session-format.md#the-key-action) states; a press of Win is recorded, as `Meta` (the entry on input methods below holds for it as for every key).
+- A press of Shift, Ctrl or Alt is not written, as [the `key` action](../../../../technical/session-format.md#the-key-action) states, but for an Alt pressed alone: one pressed with no Shift, Ctrl or Win held and released with no key or pointer button pressed and no wheel turned in between. Windows hands the keyboard to the window's menu bar at that release, so the press acted by itself, and it is written at the release as a `key` `Alt` with the time of the press, on the element that had the focus at the press. A press of Win is recorded, as `Meta` (the entry on input methods below holds for it as for every key).
 - A key press whose keyboard layout could not be asked is written with `key`
   `Unidentified` where the key has no name of its own (a letter, a digit, a
   punctuation key), where the extension writes the character; a departure

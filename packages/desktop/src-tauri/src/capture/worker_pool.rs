@@ -259,6 +259,61 @@ pub const CLICK_IS_MIDDLE_BUTTON: i64 = 2;
 /// key (on Windows the thread's menu-mode flags): the key works the menu.
 pub const KEY_IN_OPEN_MENU: i64 = 1 << 62;
 
+/// The mark, in a keystroke's `callback_params[2]` beside
+/// [`KEY_IN_OPEN_MENU`], that the key-down is an Alt's the person released
+/// with no other input between ([`AltAlone`]): the press acted by itself, and
+/// is written as a `key` (DCP-13).
+pub const KEY_PRESSED_ALONE: i64 = 1 << 61;
+
+/// The Alt key-down that may turn out to be pressed alone, kept by the
+/// Input_Thread from the press to the release. An Alt held while another key
+/// or a pointer button is pressed is a modifier, stated by that action; an
+/// Alt pressed and released with nothing between acts by itself (the system
+/// hands the keyboard to the window's menu bar), and its release hands the
+/// press back marked [`KEY_PRESSED_ALONE`] to be dispatched. Called on the
+/// hooks: no lock, and no allocation (a keystroke owns nothing on the heap).
+#[derive(Debug, Default)]
+pub struct AltAlone {
+    waiting: Option<RawEvent>,
+}
+
+impl AltAlone {
+    /// No Alt waiting.
+    pub const fn new() -> Self {
+        Self { waiting: None }
+    }
+
+    /// A key-down the keyboard hook dispatches, `repeat` where the key was
+    /// already down.
+    pub fn key_down(&mut self, raw: &RawEvent, repeat: bool) {
+        if !is_alt(raw.key_code) {
+            self.waiting = None;
+        } else if !repeat {
+            // Ctrl with Alt is AltGr, Shift with Alt switches the layout and
+            // the Windows key with Alt is the system's: an Alt pressed under
+            // any of them does not act by itself.
+            let (ctrl, shift, _alt, meta) = raw.modifiers;
+            self.waiting = (!ctrl && !shift && !meta).then(|| raw.clone());
+        }
+    }
+
+    /// A pointer button pressed or a wheel turned.
+    pub fn other_input(&mut self) {
+        self.waiting = None;
+    }
+
+    /// A key-up of `key_code`: the Alt key-down it ends, where that was
+    /// pressed alone.
+    pub fn key_up(&mut self, key_code: u32) -> Option<RawEvent> {
+        if !is_alt(key_code) {
+            return None;
+        }
+        let mut alone = self.waiting.take()?;
+        alone.callback_params[2] |= KEY_PRESSED_ALONE;
+        Some(alone)
+    }
+}
+
 /// The mark, in a value change's `callback_params[2]`, that no key was pressed
 /// in its window in the second before it (DCP-7): it only marks the field
 /// that has the focus (DCP-9), and writes nothing.
@@ -2117,6 +2172,9 @@ const UNIDENTIFIED_KEY: &str = "Unidentified";
 ///   a dead key, and `Unidentified` where the layout gave nothing or was not
 ///   read. No name is guessed from the key's code.
 fn key_name(raw: &RawEvent) -> String {
+    if alt_pressed_alone(raw) {
+        return ALT_KEY.to_string();
+    }
     key_name_of(
         raw.key_code,
         raw.callback_params[0],
@@ -2418,6 +2476,22 @@ pub const SYSTEM_MAY_TAKE: u8 = 0x10;
 /// keyboard hook too: no allocation, no lock.
 pub(crate) const fn is_shift_ctrl_or_alt(key_code: u32) -> bool {
     matches!(key_code, 0x10..=0x12 | 0xA0..=0xA5)
+}
+
+/// Whether a virtual-key code is an Alt key's, generic or left or right.
+const fn is_alt(key_code: u32) -> bool {
+    matches!(key_code, 0x12 | 0xA4 | 0xA5)
+}
+
+/// The `key` value of an Alt pressed alone ([`KEY_PRESSED_ALONE`]).
+const ALT_KEY: &str = "Alt";
+
+/// Whether a keystroke is an Alt key-down marked as pressed alone
+/// ([`KEY_PRESSED_ALONE`]).
+fn alt_pressed_alone(raw: &RawEvent) -> bool {
+    matches!(raw.event_type, RawEventType::Keyboard)
+        && is_alt(raw.key_code)
+        && raw.callback_params[2] & KEY_PRESSED_ALONE != 0
 }
 
 /// Take a key-down that is no part of the recording into the accents that
@@ -3250,7 +3324,7 @@ fn key_control(raw: &RawEvent) -> i64 {
 /// control, as the Input_Thread noted it when the key was pressed
 /// (`callback_params[2]`, see [`PartFocusNote`]); `0` when there was none.
 fn key_part_focus(raw: &RawEvent) -> i64 {
-    raw.callback_params[2] & !KEY_IN_OPEN_MENU
+    raw.callback_params[2] & !(KEY_IN_OPEN_MENU | KEY_PRESSED_ALONE)
 }
 
 /// Whether a keystroke was pressed while its program had a menu open
