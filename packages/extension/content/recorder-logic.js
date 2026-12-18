@@ -1107,6 +1107,29 @@ export function leftCtrlLetGoWithinAltGr(was, e, down) {
 }
 
 /**
+ * The Alt that waits to be known as pressed alone, by its `code`, after key
+ * event `e`, where `waiting` is the answer before it and `down` the keys this
+ * document saw go down. An Alt pressed with no Ctrl, Shift, Meta or other Alt
+ * held waits; its repeats leave it waiting; any other key press ends the wait,
+ * and so does its own release, before which the caller reads the wait: an Alt
+ * let go while it still waits was pressed alone (#759). A pointer press and a
+ * wheel turn end the wait too, which is the caller's to note. The right Alt
+ * the browser names `AltGraph` is no Alt here.
+ *
+ * @param {string|null} waiting
+ * @param {{type: string, code: string, key: string, repeat: boolean, ctrlKey?: boolean, shiftKey?: boolean, metaKey?: boolean}} e — a keydown or keyup
+ * @param {{has(code: string): boolean}} down
+ * @returns {string|null}
+ */
+export function altWaitingAlone(waiting, e, down) {
+  if (e.type === 'keyup') return e.code === waiting ? null : waiting;
+  if (e.repeat && e.code === waiting) return waiting;
+  if (e.key !== 'Alt' || e.repeat) return null;
+  const otherAlt = e.code === 'AltLeft' ? 'AltRight' : 'AltLeft';
+  return e.ctrlKey || e.shiftKey || e.metaKey || down.has(otherAlt) ? null : e.code;
+}
+
+/**
  * The `autocomplete` tokens and the name pattern of a sensitive element: a
  * copy of the shared rule's (`shared/lib/field-sensitivity.js`), which a
  * content script cannot import. A test holds the two equal.

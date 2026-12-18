@@ -1225,6 +1225,29 @@
   }
 
   /**
+   * The Alt that waits to be known as pressed alone, by its `code`, after key
+   * event `e`, where `waiting` is the answer before it and `down` the keys this
+   * document saw go down. An Alt pressed with no Ctrl, Shift, Meta or other Alt
+   * held waits; its repeats leave it waiting; any other key press ends the wait,
+   * and so does its own release, before which the caller reads the wait: an Alt
+   * let go while it still waits was pressed alone (#759). A pointer press and a
+   * wheel turn end the wait too, which is the caller's to note. The right Alt
+   * the browser names `AltGraph` is no Alt here.
+   *
+   * @param {string|null} waiting
+   * @param {{type: string, code: string, key: string, repeat: boolean, ctrlKey?: boolean, shiftKey?: boolean, metaKey?: boolean}} e — a keydown or keyup
+   * @param {{has(code: string): boolean}} down
+   * @returns {string|null}
+   */
+  function altWaitingAlone(waiting, e, down) {
+    if (e.type === 'keyup') return e.code === waiting ? null : waiting;
+    if (e.repeat && e.code === waiting) return waiting;
+    if (e.key !== 'Alt' || e.repeat) return null;
+    const otherAlt = e.code === 'AltLeft' ? 'AltRight' : 'AltLeft';
+    return e.ctrlKey || e.shiftKey || e.metaKey || down.has(otherAlt) ? null : e.code;
+  }
+
+  /**
    * The `autocomplete` tokens and the name pattern of a sensitive element: a
    * copy of the shared rule's (`shared/lib/field-sensitivity.js`), which a
    * content script cannot import. A test holds the two equal.
@@ -1805,6 +1828,10 @@
   // Whether a left Ctrl went up within the AltGr still held: Windows then
   // gives programs the right Alt as an Alt (leftCtrlLetGoWithinAltGr, #862).
   let leftCtrlLetGo = false;
+  // The Alt that waits to be known as pressed alone (altWaitingAlone, #759):
+  // its `code`, and the press as it is written if the Alt is let go while it
+  // still waits. Null while none waits.
+  let altAlone = null;
   /** What this document knows of the keys held, for `modifiersOf` (#862). */
   const keysKnown = () => ({
     windows: ON_WINDOWS,
@@ -2150,6 +2177,8 @@
     'mousedown',
     (e) => {
       if (!e.isTrusted) return;
+      // An Alt held at a pointer press is a modifier (#759).
+      altAlone = null;
       notePressForScroll(e);
       if (!active) return;
       // A scroll still settling was made before this press of the left, the
@@ -2370,6 +2399,9 @@
     (e) => {
       if (!e.isTrusted) return;
       leftCtrlLetGo = leftCtrlLetGoWithinAltGr(leftCtrlLetGo, e, keysDown);
+      // Read before this press is among the keys down: the other Alt held.
+      const altWaits = altWaitingAlone(altAlone?.code ?? null, e, keysDown);
+      if (altWaits === null || !active) altAlone = null;
       noteScrollInput(e);
       // A paste key marks its field also while the recording is off (ECP-15).
       if (!active) {
@@ -2482,7 +2514,38 @@
       if (entersText && fieldInFocus && takesEntry(fieldInFocus)) {
         fieldsEditedByKey.add(fieldInFocus);
       }
-      // No press to write: a modifier alone, and a key the input method takes.
+      // An Alt pressed with no other modifier held is written when it is let
+      // go with no key, pointer press or wheel turn in between, as the press
+      // it was here: its time, its element, and no modifier, the Alt being
+      // the key (#759).
+      const altEl = document.activeElement;
+      if (altWaits !== null && !e.repeat && altEl) {
+        altAlone = {
+          code: altWaits,
+          press: {
+            el: altEl,
+            field,
+            entry,
+            code: e.code,
+            key: 'Alt',
+            // Let go by the time it is written: never named as held.
+            downByThis: false,
+            secret: null,
+            edits: false,
+            action: {
+              type: 'key',
+              timestamp: Date.now(),
+              key: 'Alt',
+              modifiers: { ...modifiers, alt: false },
+              repeat: false,
+              code: e.code,
+              held_keys: heldKeys(e.code),
+              element: describeElement(altEl),
+            },
+          },
+        };
+      }
+      // No press to write here: a modifier, and a key the input method takes.
       if (kind === 'modifier' || kind === 'composed') return;
       // A key the input method does not take: no composition is open any
       // more, also where the browser sent no end for it (a page that took
@@ -2586,6 +2649,14 @@
       if (!e.isTrusted) return;
       // A press released with no text entered was a key.
       if (active) resolvePendingKeys(waitsForMore);
+      // An Alt let go while it still waits was pressed alone: it is a key,
+      // behind every press that waited before it.
+      const aloneAlt = altAlone?.code === e.code ? altAlone.press : null;
+      if (altAlone && altWaitingAlone(altAlone.code, e, keysDown) === null) altAlone = null;
+      if (active && aloneAlt) {
+        resolvePendingKeys();
+        writeKeyPress(aloneAlt);
+      }
       // A release ends the key's time among the held keys whether or not the
       // recording is on: a key released while it is off is not down after it.
       // The worker is told of the release of a key named as held, and of one
@@ -2630,6 +2701,9 @@
       pasteKeysDown.clear();
       keysDown.clear();
       leftCtrlLetGo = false;
+      // An Alt still held as the window is left was pressed with whatever
+      // took the window away (Alt+Tab), which this document is not told.
+      altAlone = null;
       downUnderMeta.clear();
       repeatedFromElsewhere.clear();
       // A press held for a scroll is released elsewhere.
@@ -3001,7 +3075,10 @@
 
   /** The person's wheel turn, key press or lifted touch is scroll input. */
   function noteScrollInput(e) {
-    if (e.isTrusted) scrollInputAt = Date.now();
+    if (!e.isTrusted) return;
+    scrollInputAt = Date.now();
+    // An Alt held at a wheel turn is a modifier (#759).
+    if (e.type === 'wheel') altAlone = null;
   }
 
   /** A lifted touch ends the touch held; its scroll may still run on. */
