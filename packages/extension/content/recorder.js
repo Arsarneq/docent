@@ -3171,24 +3171,17 @@
   }
 
   /**
-   * Keep the modifier keys held at scroll input `e`. A touch event reports the
-   * four keys but has no `getModifierState`, so it reports no AltGr.
+   * Keep the modifier keys held at scroll input `e`. A touch event reports
+   * no AltGr (it has no `getModifierState`), so at a touch they are not stated.
    */
   function noteScrollInputModifiers(e) {
-    const event =
-      typeof e.getModifierState === 'function'
-        ? e
-        : {
-            ctrlKey: e.ctrlKey,
-            shiftKey: e.shiftKey,
-            altKey: e.altKey,
-            metaKey: e.metaKey,
-            getModifierState: () => false,
-          };
-    const modifiers = modifiersOf(event, keysKnown());
+    const modifiers = typeof e.getModifierState === 'function' ? modifiersOf(e, keysKnown()) : null;
     // A change in the keys held ends the scroll: each scroll states the keys
-    // held at all of its input.
-    if (scrollTarget !== null && !sameKeys(scrollModifiers, modifiers)) writeSettledScroll();
+    // held at all of its input. A key press ends it on its own, and its
+    // repeat is no new press.
+    if (e.type !== 'keydown' && scrollTarget !== null && !sameKeys(scrollModifiers, modifiers)) {
+      writeSettledScroll();
+    }
     scrollInputModifiers = modifiers;
   }
 

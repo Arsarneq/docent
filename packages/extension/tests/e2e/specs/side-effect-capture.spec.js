@@ -437,6 +437,37 @@ test.describe('Scrolls the page makes', () => {
     expect(scrolls[0]).not.toHaveProperty('modifiers');
   });
 
+  // A held key's repeat is no new press: the scroll a character held down in a
+  // sensitive field answers stays one scroll, stating no modifiers.
+  test('a scroll that answers a character held down in a sensitive field stays one scroll', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await testPage.evaluate((scrollInFrames) => {
+      const run = new Function(`return (${scrollInFrames})`)();
+      const pw = document.createElement('input');
+      pw.type = 'password';
+      pw.id = 'pw';
+      pw.addEventListener('keydown', (e) => {
+        if (!e.repeat) run({ id: null, frames: 30 });
+      });
+      document.body.prepend(pw);
+    }, SCROLL_IN_FRAMES.toString());
+    await testPage.focus('#pw');
+    await testPage.waitForTimeout(SETTLED_MS);
+    await clearPendingActions(serviceWorker);
+    await testPage.keyboard.down('KeyA');
+    for (let i = 0; i < 5; i++) {
+      await testPage.waitForTimeout(40);
+      await testPage.keyboard.down('KeyA');
+    }
+    await testPage.keyboard.up('KeyA');
+    await testPage.waitForTimeout(SETTLED_MS);
+    const scrolls = (await getPendingActions(serviceWorker)).filter((a) => a.type === 'scroll');
+    expect(scrolls).toHaveLength(1);
+    expect(scrolls[0]).not.toHaveProperty('modifiers');
+  });
+
   test("a scroll the person makes by dragging a container's scrollbar is written", async ({
     testPage,
     serviceWorker,
