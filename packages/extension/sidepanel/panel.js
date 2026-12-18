@@ -356,7 +356,8 @@ adapter.onActionEvent((action) => {
 });
 
 function appendLiveAction(action) {
-  const html = renderStepDetailHtml([action]);
+  // Numbered by its place in the list, as the step's detail view numbers it.
+  const html = renderStepDetailHtml([action], pendingActionList.children.length + 1);
   pendingActionsSection.classList.remove('hidden');
   const li = document.createElement('template');
   li.innerHTML = html[0].trim();

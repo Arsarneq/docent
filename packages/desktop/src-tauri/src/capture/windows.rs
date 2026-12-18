@@ -752,7 +752,9 @@ thread_local! {
     /// Timestamp of the most recent left click — stamped at WM_LBUTTONDOWN (a
     /// selection can fire between down and up) and again when WM_LBUTTONUP
     /// classifies a click. A selection within `timing::CLICK_REDUNDANCY_MS` of
-    /// it is the click's (DCP-7).
+    /// it is the click's, save one in another window than the one clicked
+    /// with no input since, which is the program's (DCP-7,
+    /// `selection_input`).
     static INPUT_LAST_CLICK_TIMESTAMP: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 
     /// Selections made while the left button was down, held until its
