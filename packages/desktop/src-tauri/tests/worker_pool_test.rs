@@ -150,7 +150,6 @@ proptest! {
                         }
                         Ok(WorkerMessage::Flush(_)) => {}
                         Ok(WorkerMessage::EndTyping | WorkerMessage::PointerPressed)
-                    | Ok(WorkerMessage::WriteHeldKey)
                     | Ok(WorkerMessage::EndScroll(_))
                             | Ok(WorkerMessage::UnrecordedKey { .. }
                             | WorkerMessage::AccentsNotKnown
@@ -322,7 +321,6 @@ proptest! {
                         }
                         Ok(WorkerMessage::Flush(_)) => {}
                         Ok(WorkerMessage::EndTyping | WorkerMessage::PointerPressed)
-                    | Ok(WorkerMessage::WriteHeldKey)
                     | Ok(WorkerMessage::EndScroll(_))
                             | Ok(WorkerMessage::UnrecordedKey { .. }
                             | WorkerMessage::AccentsNotKnown
@@ -1084,7 +1082,6 @@ fn worker_panic_respawns_and_redistributes() {
                         }
                         Ok(WorkerMessage::Flush(_)) => {}
                         Ok(WorkerMessage::EndTyping | WorkerMessage::PointerPressed)
-                        | Ok(WorkerMessage::WriteHeldKey)
                         | Ok(WorkerMessage::EndScroll(_))
                         | Ok(
                             WorkerMessage::UnrecordedKey { .. }
@@ -1166,7 +1163,6 @@ fn repeatedly_failing_workers_get_respawned_and_shutdown_completes() {
                     }
                     Ok(WorkerMessage::Flush(_)) => {}
                     Ok(WorkerMessage::EndTyping | WorkerMessage::PointerPressed)
-                    | Ok(WorkerMessage::WriteHeldKey)
                     | Ok(WorkerMessage::EndScroll(_))
                     | Ok(
                         WorkerMessage::UnrecordedKey { .. }
@@ -3874,7 +3870,6 @@ proptest! {
                         }
                         Ok(WorkerMessage::Flush(_)) => {}
                         Ok(WorkerMessage::EndTyping | WorkerMessage::PointerPressed)
-                    | Ok(WorkerMessage::WriteHeldKey)
                     | Ok(WorkerMessage::EndScroll(_))
                             | Ok(WorkerMessage::UnrecordedKey { .. }
                             | WorkerMessage::AccentsNotKnown
@@ -4443,7 +4438,6 @@ fn messages_sent_for(events: Vec<RawEvent>) -> Vec<Vec<&'static str>> {
                     Ok(WorkerMessage::EndTyping | WorkerMessage::PointerPressed) => {
                         sent.lock().unwrap().push("end typing")
                     }
-                    Ok(WorkerMessage::WriteHeldKey) => sent.lock().unwrap().push("write held key"),
                     Ok(WorkerMessage::EndScroll(_)) => sent.lock().unwrap().push("end scroll"),
                     Ok(WorkerMessage::LookAtFocus) => sent.lock().unwrap().push("look at focus"),
                     Ok(
@@ -4510,37 +4504,6 @@ fn a_window_that_comes_to_the_front_has_the_typing_worker_look_at_its_focus() {
         ]);
         assert!(
             sent.iter().all(|w| !w.contains(&"look at focus")),
-            "{name}: got {sent:?}"
-        );
-    }
-}
-
-/// A scroll is written with no place in the order of the events, by the
-/// worker that took the wheel. A key held behind a dead key must stand ahead
-/// of it, so the dispatcher tells the typing worker to write that key, behind
-/// the keys dispatched before the wheel; no other event sends that.
-#[test]
-fn a_wheel_event_has_the_typing_worker_write_the_key_it_holds() {
-    let sent = messages_sent_for(vec![
-        layout_key(1, 1000, 0x41),
-        make_raw_event(RawEventType::Scroll, 1234),
-    ]);
-    assert!(
-        sent.iter()
-            .any(|worker| worker.starts_with(&["event", "write held key"])),
-        "got {sent:?}"
-    );
-    for (name, event_type) in typing_enders().into_iter().chain([
-        ("key", RawEventType::Keyboard),
-        ("value change", RawEventType::ValueChange),
-        ("selection", RawEventType::Selection),
-    ]) {
-        let sent = messages_sent_for(vec![
-            layout_key(1, 1000, 0x41),
-            make_raw_event(event_type, 1234),
-        ]);
-        assert!(
-            sent.iter().all(|w| !w.contains(&"write held key")),
             "{name}: got {sent:?}"
         );
     }
@@ -5873,11 +5836,11 @@ fn a_value_reported_again_under_a_title_that_changed_below_the_window_is_written
 }
 
 /// A dead key, then Tab, and the program enters the bare accent with the tab,
-/// the page title below the window changing at the value: the dead key is
-/// part of the text the program entered, and Tab is a `key` (desktop capture
-/// DCP-17).
+/// the page title below the window changing at the value: the field is the
+/// one the two keys were pressed in, so they are keys and what the program
+/// entered is no `type` (desktop capture DCP-17).
 #[test]
-fn a_dead_key_under_a_title_that_changes_below_the_window_is_part_of_the_text() {
+fn a_dead_key_and_the_key_behind_it_are_keys_under_a_title_that_changes_below_the_window() {
     let (backend, scene, _) = MovingFocusBackend::new(field_under_title(""));
     let harness = WorkerTestHarness::new(backend);
 
@@ -5890,8 +5853,8 @@ fn a_dead_key_under_a_title_that_changes_below_the_window_is_part_of_the_text() 
 
     thread::sleep(Duration::from_millis(900));
     let events = harness.shutdown();
-    assert_eq!(type_values_of(&events), vec!["\u{b4}\t"], "got {events:?}");
-    assert_eq!(key_names_of(&events), vec!["Tab"], "got {events:?}");
+    assert!(type_values_of(&events).is_empty(), "got {events:?}");
+    assert_eq!(key_names_of(&events), vec!["Dead", "Tab"], "got {events:?}");
 }
 
 /// Where the backend cannot say whether the focused element is still the
@@ -6450,69 +6413,61 @@ fn regression_744_a_dead_key_is_a_key_when_no_character_follows() {
     );
 }
 
-/// A key that is no typing key follows a dead key, and the program enters the
-/// bare accent as a character with it (Notepad at Tab: the accent and a tab
-/// character). The `type` holds what was entered, so the dead key is part of
-/// that text and is no `key` beside it (docent#769). The key that followed is
-/// a `key` as always.
+// Regression: #774 — a key that is no typing key followed a dead key, the
+// program entered the bare accent with it (Notepad at Tab: the accent and a
+// tab character), and the file held the key and then a `type` with the
+// accent: no action for the dead key, and its accent as text behind the key.
+// The person pressed two keys, and what the program entered is their effect.
+// https://github.com/Arsarneq/docent/issues/774
 #[test]
-fn regression_769_a_dead_key_whose_accent_the_program_enters_is_text() {
+fn regression_774_a_dead_key_and_the_key_behind_it_are_keys_where_the_program_enters_the_accent() {
     let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
     let harness = WorkerTestHarness::new(backend);
 
     harness.send_event(dead_key(1));
     thread::sleep(Duration::from_millis(150));
     harness.send_event(in_dialog(layout_key(2, now_ms(), 0x09)));
-    {
-        let mut scene = scene.lock().unwrap();
-        scene.element.text = Some("\u{b4}\t".to_string());
-        scene.element.value = Some("\u{b4}\t".to_string());
-    }
+    field_holds(&scene, "\u{b4}\t");
     harness.send_event(in_dialog(value_change(3, now_ms(), DIALOG)));
 
     thread::sleep(Duration::from_millis(900));
     let events = harness.shutdown();
 
-    assert_eq!(type_values_of(&events), vec!["\u{b4}\t"], "got {events:?}");
-    assert_eq!(key_names_of(&events), vec!["Tab"], "got {events:?}");
+    assert_eq!(
+        types_and_keys(&events),
+        vec!["key Dead", "key Tab"],
+        "got {events:?}"
+    );
 }
 
-/// The same behind typed text and with a pause before the key that is no
-/// typing key (Enter): the text typed first is its own `type`, and the
-/// accent the program entered at Enter is in the next one, with no `key` for
-/// the dead key (docent#769).
+// Regression: #774 — the same behind typed text and with a pause before the
+// key that is no typing key (Enter): the file held `type` "c", `key` Enter
+// and a `type` with the accent the program entered at Enter. The text typed
+// first is its own `type`, then the two keys in the order pressed.
+// https://github.com/Arsarneq/docent/issues/774
 #[test]
-fn regression_769_a_dead_key_behind_typed_text_whose_accent_the_program_enters_is_text() {
+fn regression_774_a_dead_key_behind_typed_text_and_the_key_behind_it_are_keys() {
     let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
     let harness = WorkerTestHarness::new(backend);
 
     harness.send_event(in_dialog(layout_key(1, now_ms(), 0x43)));
-    {
-        let mut scene = scene.lock().unwrap();
-        scene.element.text = Some("c".to_string());
-        scene.element.value = Some("c".to_string());
-    }
+    field_holds(&scene, "c");
     harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
     thread::sleep(Duration::from_millis(900));
     harness.send_event(dead_key(3));
     thread::sleep(Duration::from_millis(900));
     harness.send_event(in_dialog(layout_key(4, now_ms(), 0x0D)));
-    {
-        let mut scene = scene.lock().unwrap();
-        scene.element.text = Some("c\u{b4}\r\n".to_string());
-        scene.element.value = Some("c\u{b4}\r\n".to_string());
-    }
+    field_holds(&scene, "c\u{b4}\r\n");
     harness.send_event(in_dialog(value_change(5, now_ms(), DIALOG)));
 
     thread::sleep(Duration::from_millis(900));
     let events = harness.shutdown();
 
     assert_eq!(
-        type_values_of(&events),
-        vec!["c", "c\u{b4}\r\n"],
+        types_and_keys(&events),
+        vec!["type c", "key Dead", "key Enter"],
         "got {events:?}"
     );
-    assert_eq!(key_names_of(&events), vec!["Enter"], "got {events:?}");
 }
 
 /// A dead key still waiting when the typing ends (a pointer press, a window
@@ -8345,7 +8300,6 @@ fn a_click_completing_a_double_click_routes_to_the_previous_clicks_worker() {
                     Ok(WorkerMessage::Event(raw)) => got.lock().unwrap().push(raw.sequence_id),
                     Ok(WorkerMessage::Flush(_))
                     | Ok(WorkerMessage::EndTyping | WorkerMessage::PointerPressed)
-                    | Ok(WorkerMessage::WriteHeldKey)
                     | Ok(WorkerMessage::EndScroll(_))
                     | Ok(
                         WorkerMessage::UnrecordedKey { .. }
@@ -11366,8 +11320,8 @@ fn a_key_kept_at_a_dropped_value_change_waits_through_a_pause() {
 /// no key after the pending `type`: what it was is not decided yet. `c` and
 /// its value, a dead key, a value change that gives no value, then Enter,
 /// with which the program enters the accent. The `type` pending since `c` is
-/// written at Enter with no `key` for the dead key behind it, and the dead
-/// key is part of the text entered then (docent#769).
+/// written at Enter, and the dead key is written once, behind it, as the key
+/// Enter makes it (docent#774).
 #[test]
 fn a_dead_key_waiting_at_a_dropped_value_change_is_no_key_after_the_type() {
     let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
@@ -11392,7 +11346,7 @@ fn a_dead_key_waiting_at_a_dropped_value_change_is_no_key_after_the_type() {
     thread::sleep(Duration::from_millis(900));
     assert_eq!(
         types_and_keys(&harness.shutdown()),
-        vec!["type c", "key Enter", "type c\u{b4}\r\n"]
+        vec!["type c", "key Dead", "key Enter"]
     );
 }
 
@@ -12238,20 +12192,17 @@ fn a_dead_key_and_the_key_behind_it_are_written_ahead_of_a_click() {
     assert_eq!(order, vec!["key Dead", "key Tab", "click"]);
 }
 
-/// The typing worker, told to write the key it holds behind a dead key (a
-/// wheel was turned), writes the dead key and that key at once, in the order
-/// pressed; with no key held it writes nothing, and a dead key goes on
-/// waiting.
+/// A dead key waits for the key behind it. A key that is no typing key
+/// settles it at once: both are written when that key is pressed, in the
+/// order pressed, with no wait for a value of the field.
 #[test]
-fn the_key_held_behind_a_dead_key_is_written_when_the_worker_is_told() {
+fn a_dead_key_and_the_key_behind_it_are_written_when_that_key_is_pressed() {
     let (backend, _scene, _) = MovingFocusBackend::new(file_name_field(""));
     let harness = WorkerTestHarness::new(backend);
     harness.send_event(dead_key(1));
-    harness.event_tx.send(WorkerMessage::WriteHeldKey).unwrap();
     thread::sleep(Duration::from_millis(150));
     assert!(harness.action_rx.try_recv().is_err(), "a dead key waits");
     harness.send_event(in_dialog(layout_key(2, now_ms(), 0x25)));
-    harness.event_tx.send(WorkerMessage::WriteHeldKey).unwrap();
     thread::sleep(Duration::from_millis(150));
     let mut written = Vec::new();
     while let Ok(event) = harness.action_rx.try_recv() {
@@ -12263,10 +12214,10 @@ fn the_key_held_behind_a_dead_key_is_written_when_the_worker_is_told() {
 
 /// A dead key, a key that is no typing key, and a value that holds no more
 /// of the accent than before (the program took the key and dropped the
-/// accent): the dead key entered nothing and is a `key`, ahead of the key
-/// behind it.
+/// accent): the same two keys, and no `type` for what the key behind the
+/// dead key entered by itself (its tab character).
 #[test]
-fn a_dead_key_whose_accent_the_program_does_not_enter_is_a_key() {
+fn a_dead_key_and_the_key_behind_it_are_keys_where_the_program_drops_the_accent() {
     let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
     let harness = WorkerTestHarness::new(backend);
     harness.send_event(in_dialog(layout_key(1, now_ms(), 0x43)));
@@ -12280,19 +12231,16 @@ fn a_dead_key_whose_accent_the_program_does_not_enter_is_a_key() {
     thread::sleep(Duration::from_millis(900));
     assert_eq!(
         types_and_keys(&harness.shutdown()),
-        vec!["type c", "key Dead", "key Tab", "type c\t"]
+        vec!["type c", "key Dead", "key Tab"]
     );
 }
 
-/// A field that held the accent already: the value after the dead key and
-/// Tab holds one more of it, so the dead key is text; a value that holds as
-/// many as before leaves it a `key`.
+/// A field that held the accent already: the file is the same whether the
+/// value after the dead key and Tab holds one more of it or as many as
+/// before.
 #[test]
-fn a_dead_key_is_text_only_where_the_field_gained_its_accent() {
-    for (after, expected) in [
-        ("\u{b4}\u{b4}\t", vec!["key Tab", "type \u{b4}\u{b4}\t"]),
-        ("\u{b4}\t", vec!["key Dead", "key Tab", "type \u{b4}\t"]),
-    ] {
+fn a_dead_key_and_the_key_behind_it_are_keys_whatever_the_field_gained() {
+    for after in ["\u{b4}\u{b4}\t", "\u{b4}\t"] {
         let (backend, scene, _) = MovingFocusBackend::new(file_name_field("\u{b4}"));
         field_holds(&scene, "\u{b4}");
         let harness = WorkerTestHarness::new(backend);
@@ -12302,8 +12250,325 @@ fn a_dead_key_is_text_only_where_the_field_gained_its_accent() {
         field_holds(&scene, after);
         harness.send_event(in_dialog(value_change(3, now_ms(), DIALOG)));
         thread::sleep(Duration::from_millis(900));
-        assert_eq!(types_and_keys(&harness.shutdown()), expected, "{after:?}");
+        assert_eq!(
+            types_and_keys(&harness.shutdown()),
+            vec!["key Dead", "key Tab"],
+            "{after:?}"
+        );
     }
+}
+
+// Regression: #773 — a dead key, ArrowLeft and the dead key again: the
+// program entered both accents at the second dead key, and the file held
+// the dead keys as keys and a `type` with their accents beside them.
+// https://github.com/Arsarneq/docent/issues/773
+#[test]
+fn regression_773_a_dead_key_behind_a_dead_key_that_is_a_key_is_a_key_whatever_the_program_enters()
+{
+    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(in_dialog(layout_key(1, now_ms(), 0x41)));
+    field_holds(&scene, "a");
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_key(3));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(in_dialog(layout_key(4, now_ms(), 0x25)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_key(5));
+    field_holds(&scene, "\u{b4}\u{b4}a");
+    harness.send_event(in_dialog(value_change(6, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(900));
+    harness.event_tx.send(WorkerMessage::EndTyping).unwrap();
+    assert_eq!(
+        types_and_keys(&harness.shutdown()),
+        vec!["type a", "key Dead", "key ArrowLeft", "key Dead"]
+    );
+}
+
+/// What the program entered at that second dead key leaves no accent
+/// waiting, so a dead key pressed twice after it is the text the program
+/// enters, as anywhere (desktop capture DCP-17).
+#[test]
+fn a_dead_key_pressed_twice_behind_a_dead_key_that_took_the_waiting_accent_is_text() {
+    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(dead_key(1));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(in_dialog(layout_key(2, now_ms(), 0x25)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_key(3));
+    field_holds(&scene, "\u{b4}\u{b4}");
+    harness.send_event(in_dialog(value_change(4, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_key(5));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_key(6));
+    field_holds(&scene, "\u{b4}\u{b4}\u{b4}\u{b4}");
+    harness.send_event(in_dialog(value_change(7, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(900));
+    harness.event_tx.send(WorkerMessage::EndTyping).unwrap();
+    assert_eq!(
+        types_and_keys(&harness.shutdown()),
+        vec![
+            "key Dead",
+            "key ArrowLeft",
+            "key Dead",
+            "type \u{b4}\u{b4}\u{b4}\u{b4}"
+        ]
+    );
+}
+
+/// Only what the program enters of the accent and of the key's own text is
+/// the two keys' effect. Text that comes into the field behind them by
+/// another way (a panel that inserts a character) is the field's `type`.
+#[test]
+fn text_that_comes_behind_a_dead_key_and_the_key_behind_it_by_no_key_is_a_type() {
+    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(dead_key(1));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(in_dialog(layout_key(2, now_ms(), 0x25)));
+    thread::sleep(Duration::from_millis(150));
+    field_holds(&scene, "X");
+    harness.send_event(in_dialog(value_change(3, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(900));
+    harness.event_tx.send(WorkerMessage::EndTyping).unwrap();
+    assert_eq!(
+        types_and_keys(&harness.shutdown()),
+        vec!["key Dead", "key ArrowLeft", "type X"]
+    );
+}
+
+/// A key behind a dead key that takes text out of the field (Backspace), and
+/// a key pressed after the two that does (Delete): the value behind it is
+/// written as behind any key that enters no text (DCP-9), since it is not
+/// the accent or the key's own text entered.
+#[test]
+fn a_value_that_lost_text_behind_a_dead_key_and_the_key_behind_it_is_a_type() {
+    for (keys, expected) in [
+        (
+            vec![0x08u32],
+            vec!["type ab", "key Dead", "key Backspace", "type a"],
+        ),
+        (
+            vec![0x25, 0x2E],
+            vec![
+                "type ab",
+                "key Dead",
+                "key ArrowLeft",
+                "key Delete",
+                "type a",
+            ],
+        ),
+    ] {
+        let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+        let harness = WorkerTestHarness::new(backend);
+        harness.send_event(in_dialog(layout_key(1, now_ms(), 0x41)));
+        harness.send_event(in_dialog(layout_key(2, now_ms(), 0x42)));
+        field_holds(&scene, "ab");
+        harness.send_event(in_dialog(value_change(3, now_ms(), DIALOG)));
+        thread::sleep(Duration::from_millis(150));
+        harness.send_event(dead_key(4));
+        thread::sleep(Duration::from_millis(150));
+        let mut seq = 5;
+        for vk in keys {
+            harness.send_event(in_dialog(layout_key(seq, now_ms(), vk)));
+            seq += 1;
+            thread::sleep(Duration::from_millis(150));
+        }
+        field_holds(&scene, "a");
+        harness.send_event(in_dialog(value_change(seq, now_ms(), DIALOG)));
+        thread::sleep(Duration::from_millis(900));
+        harness.event_tx.send(WorkerMessage::EndTyping).unwrap();
+        assert_eq!(types_and_keys(&harness.shutdown()), expected);
+    }
+}
+
+/// Only the key pressed behind the dead key has its own text taken for the
+/// two keys' effect. The line break of an Enter pressed after it is written
+/// as behind any key that enters no text (DCP-9).
+#[test]
+fn the_text_of_a_key_pressed_after_the_key_behind_a_dead_key_is_a_type() {
+    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(dead_key(1));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(in_dialog(layout_key(2, now_ms(), 0x0D)));
+    field_holds(&scene, "\u{b4}\r\n");
+    harness.send_event(in_dialog(value_change(3, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(in_dialog(layout_key(4, now_ms(), 0x0D)));
+    field_holds(&scene, "\u{b4}\r\n\r\n");
+    harness.send_event(in_dialog(value_change(5, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(900));
+    harness.event_tx.send(WorkerMessage::EndTyping).unwrap();
+    assert_eq!(
+        types_and_keys(&harness.shutdown()),
+        vec!["key Dead", "key Enter", "key Enter", "type \u{b4}\r\n\r\n"]
+    );
+}
+
+/// Behind a dead key and an arrow, a dead key written at the end of the
+/// typing, and then a dead key at which the program enters both accents:
+/// that last one is alone when the text comes, so it is a key and the text
+/// is no `type`.
+#[test]
+fn a_dead_key_behind_one_written_at_the_end_of_the_typing_is_a_key_where_accents_waited() {
+    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(in_dialog(layout_key(1, now_ms(), 0x41)));
+    field_holds(&scene, "a");
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_key(3));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(in_dialog(layout_key(4, now_ms(), 0x25)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_key(5));
+    thread::sleep(Duration::from_millis(150));
+    harness.event_tx.send(WorkerMessage::EndTyping).unwrap();
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_key(6));
+    field_holds(&scene, "\u{b4}\u{b4}a");
+    harness.send_event(in_dialog(value_change(7, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(900));
+    harness.event_tx.send(WorkerMessage::EndTyping).unwrap();
+    assert_eq!(
+        types_and_keys(&harness.shutdown()),
+        vec![
+            "type a",
+            "key Dead",
+            "key ArrowLeft",
+            "key Dead",
+            "key Dead"
+        ]
+    );
+}
+
+/// Two dead keys pressed behind a dead key and Enter are a dead key pressed
+/// twice: the text the program enters at the second is the field's `type`.
+#[test]
+fn two_dead_keys_behind_a_dead_key_and_the_key_behind_it_are_text() {
+    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(dead_key(1));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(in_dialog(layout_key(2, now_ms(), 0x0D)));
+    field_holds(&scene, "\u{b4}\r\n");
+    harness.send_event(in_dialog(value_change(3, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_key(4));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_key(5));
+    field_holds(&scene, "\u{b4}\r\n\u{b4}\u{b4}");
+    harness.send_event(in_dialog(value_change(6, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(900));
+    harness.event_tx.send(WorkerMessage::EndTyping).unwrap();
+    assert_eq!(
+        types_and_keys(&harness.shutdown()),
+        vec!["key Dead", "key Enter", "type \u{b4}\r\n\u{b4}\u{b4}"]
+    );
+}
+
+/// A dead key written as a key because the typing ended makes nothing of the
+/// dead key pressed next: what the program enters at that one is the field's
+/// `type`, as for a dead key pressed twice.
+#[test]
+fn a_dead_key_written_at_the_end_of_the_typing_leaves_the_next_dead_key_to_the_text_entered() {
+    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(in_dialog(layout_key(1, now_ms(), 0x41)));
+    field_holds(&scene, "a");
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_key(3));
+    thread::sleep(Duration::from_millis(150));
+    harness.event_tx.send(WorkerMessage::EndTyping).unwrap();
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_key(4));
+    field_holds(&scene, "a\u{b4}\u{b4}");
+    harness.send_event(in_dialog(value_change(5, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(900));
+    harness.event_tx.send(WorkerMessage::EndTyping).unwrap();
+    assert_eq!(
+        types_and_keys(&harness.shutdown()),
+        vec!["type a", "key Dead", "type a\u{b4}\u{b4}"]
+    );
+}
+
+/// In a password field nothing of this applies: a dead key there is the
+/// field's masked `type` as any key that enters text, never a `key`, and no
+/// accent is in the file (DCP-9, DCP-11).
+#[test]
+fn a_dead_key_and_enter_in_a_password_field_write_no_key_for_the_dead_key() {
+    let (backend, _scene, _) = MovingFocusBackend::new(password_field());
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(dead_key(1));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(in_dialog(layout_key(2, now_ms(), 0x0D)));
+    harness.send_event(in_dialog(value_change(3, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(900));
+    harness.event_tx.send(WorkerMessage::EndTyping).unwrap();
+    let events = harness.shutdown();
+    assert!(!format!("{events:?}").contains('\u{b4}'), "got {events:?}");
+    assert_eq!(
+        types_and_keys(&events),
+        vec![
+            "type \u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}",
+            "key Enter"
+        ],
+        "got {events:?}"
+    );
+}
+
+/// A dead key pressed twice where the field gained no accent: two keys.
+#[test]
+fn a_dead_key_pressed_twice_is_two_keys_where_the_field_gained_no_accent() {
+    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(in_dialog(layout_key(1, now_ms(), 0x41)));
+    field_holds(&scene, "a");
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_key(3));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_key(4));
+    harness.send_event(in_dialog(value_change(5, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(900));
+    harness.event_tx.send(WorkerMessage::EndTyping).unwrap();
+    assert_eq!(
+        types_and_keys(&harness.shutdown()),
+        vec!["type a", "key Dead", "key Dead"]
+    );
+}
+
+/// Text typed in the field after such keys is its `type` as before, holding
+/// the field's whole value, and a dead key pressed twice after it is text
+/// again.
+#[test]
+fn text_typed_behind_a_dead_key_and_the_key_behind_it_is_its_type() {
+    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(dead_key(1));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(in_dialog(layout_key(2, now_ms(), 0x25)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(in_dialog(layout_key(3, now_ms(), 0x58)));
+    field_holds(&scene, "x");
+    harness.send_event(in_dialog(value_change(4, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(900));
+    harness.send_event(dead_key(5));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_key(6));
+    field_holds(&scene, "x\u{b4}\u{b4}");
+    harness.send_event(in_dialog(value_change(7, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(900));
+    harness.event_tx.send(WorkerMessage::EndTyping).unwrap();
+    assert_eq!(
+        types_and_keys(&harness.shutdown()),
+        vec!["key Dead", "key ArrowLeft", "type x\u{b4}\u{b4}"]
+    );
 }
 
 #[test]
