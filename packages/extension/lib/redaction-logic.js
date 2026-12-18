@@ -28,6 +28,7 @@
 import {
   maskSensitiveElements,
   redactUrl,
+  redactUrlSecrets,
   SENSITIVE_MASK,
 } from '../shared/lib/field-sensitivity.js';
 
@@ -142,7 +143,7 @@ export function redactSensitive(action) {
     action.value = SENSITIVE_MASK;
   }
   if (action.type === 'navigate' && typeof action.url === 'string') {
-    action.url = redactUrl(action.url);
+    action.url = redactUrl(redactUrlSecrets(action.url));
   }
   return action;
 }

@@ -2266,3 +2266,27 @@ describe('SERVICE WORKER: messages from a panel that is not the last to open a p
     });
   });
 });
+
+describe('SERVICE WORKER: redactSensitive masks a token a navigate url carries outside its query pairs', () => {
+  it('masks a fragment token, a semicolon pair and userinfo, and keeps the other bytes', () => {
+    const mask = encodeURIComponent('••••••••');
+    const action = redactSensitive({
+      type: 'navigate',
+      url: 'https://u:pw@app.test/cb?a=1;token=t1&page=2#access_token=t2&state=s',
+    });
+    assert.equal(
+      action.url,
+      `https://u:${mask}@app.test/cb?a=1;token=${mask}&page=2#access_token=${mask}&state=s`,
+    );
+  });
+
+  it('masks a semicolon or second-question-mark pair beside an ordinary sensitive pair', () => {
+    for (const url of [
+      'https://app.test/a?x=1&token=AAA&y=2;sig=SECRET',
+      'https://app.test/a?token=AAA&y=2?sig=SECRET',
+    ]) {
+      const out = redactSensitive({ type: 'navigate', url }).url;
+      for (const leak of ['AAA', 'SECRET']) assert.ok(!out.includes(leak), `${leak} in ${out}`);
+    }
+  });
+});

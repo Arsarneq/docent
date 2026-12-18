@@ -450,3 +450,71 @@ export function redactUrl(url) {
   });
   return changed ? `${url.slice(0, start + 1)}${masked.join('&')}${url.slice(end)}` : url;
 }
+
+/**
+ * Return `url` with the VALUE of a known-sensitive name masked where
+ * {@link redactUrl} does not look: in the fragment (`#access_token=…`, or a
+ * route's own query, `#/route?token=…`), after a `;` or a second `?` in the
+ * query, behind a percent-encoded `=`, and as the password of userinfo
+ * (`user:secret@host`), and after an encoded separator (`%26`, `%3B`, `%3F`) as in a nested redirect url. Only the value is replaced, with the same mask
+ * {@link redactUrl} writes; every other byte is kept. Names are matched
+ * case-insensitively after decoding, against {@link SENSITIVE_PARAMS}.
+ * A user name with no password is kept. A non-string or unparseable URL is
+ * returned unchanged (never throws), and a second run changes nothing.
+ *
+ * @param {string} url
+ * @returns {string}
+ */
+export function redactUrlSecrets(url) {
+  const decodeUrlName = (name) => {
+    try {
+      return decodeURIComponent(name);
+    } catch {
+      return name;
+    }
+  };
+  if (typeof url !== 'string' || url === '') return url;
+  try {
+    new URL(url);
+  } catch {
+    return url;
+  }
+  const mask = encodeURIComponent(SENSITIVE_MASK);
+  const maskPairs = (text) =>
+    text
+      .split(/(&|;|\?|%26|%3b|%3f)/i)
+      .map((part, i) => {
+        if (i % 2 === 1) return part;
+        const literal = part.indexOf('=');
+        const encoded = part.search(/%3d/i);
+        const at = literal !== -1 && (encoded === -1 || literal < encoded) ? literal : encoded;
+        if (at === -1) return part;
+        if (
+          !SENSITIVE_PARAMS.has(
+            decodeUrlName(part.slice(0, at))
+              .replace(/^[/!#]+/, '')
+              .toLowerCase(),
+          )
+        )
+          return part;
+        const eqLength = at === literal ? 1 : 3;
+        return `${part.slice(0, at + eqLength)}${mask}`;
+      })
+      .join('');
+  const authority = /^([a-z][a-z0-9+.-]*:\/\/)([^/?#\\]*)@/i.exec(url);
+  let head = '';
+  let rest = url;
+  if (authority) {
+    const colon = authority[2].indexOf(':');
+    const userinfo = colon === -1 ? authority[2] : `${authority[2].slice(0, colon + 1)}${mask}`;
+    head = `${authority[1]}${userinfo}@`;
+    rest = url.slice(authority[0].length);
+  }
+  const hash = rest.indexOf('#');
+  const beforeHash = hash === -1 ? rest : rest.slice(0, hash);
+  const query = beforeHash.indexOf('?');
+  const path = query === -1 ? beforeHash : beforeHash.slice(0, query);
+  const queryText = query === -1 ? '' : `?${maskPairs(beforeHash.slice(query + 1))}`;
+  const fragment = hash === -1 ? '' : `#${maskPairs(rest.slice(hash + 1))}`;
+  return `${head}${path}${queryText}${fragment}`;
+}

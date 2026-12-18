@@ -15,6 +15,7 @@ import {
   isSensitiveField,
   maskSensitiveElements,
   redactUrl,
+  redactUrlSecrets,
   SENSITIVE_MASK,
 } from '../../lib/field-sensitivity.js';
 
@@ -869,5 +870,105 @@ describe('maskSensitiveElements — each element of an action is judged on its o
       { ...roleName('content'), name: SENSITIVE_MASK, masked: true },
       roleName('aria-label'),
     ]);
+  });
+});
+
+describe('redactUrlSecrets — masks a sensitive value outside a query pair', () => {
+  const MASK = encodeURIComponent(SENSITIVE_MASK);
+
+  it('masks a token in the fragment and keeps every other byte', () => {
+    assert.equal(
+      redactUrlSecrets('https://app.test/cb#access_token=abc&state=xyz&token_type=bearer'),
+      `https://app.test/cb#access_token=${MASK}&state=xyz&token_type=bearer`,
+    );
+  });
+
+  it('masks a token inside a route-style fragment', () => {
+    assert.equal(
+      redactUrlSecrets('https://app.test/#/reset?token=abc&id=9'),
+      `https://app.test/#/reset?token=${MASK}&id=9`,
+    );
+  });
+
+  it('masks a token after a semicolon in the query or the fragment', () => {
+    assert.equal(
+      redactUrlSecrets('https://app.test/a?x=1;token=abc;y=2#k=1;sig=def'),
+      `https://app.test/a?x=1;token=${MASK};y=2#k=1;sig=${MASK}`,
+    );
+  });
+
+  it('masks a token after a second question mark', () => {
+    assert.equal(
+      redactUrlSecrets('https://app.test/a??token=abc'),
+      `https://app.test/a??token=${MASK}`,
+    );
+  });
+
+  it('masks a token whose equals sign is percent-encoded', () => {
+    assert.equal(
+      redactUrlSecrets('https://app.test/a?token%3Dabc&q=1'),
+      `https://app.test/a?token%3D${MASK}&q=1`,
+    );
+  });
+
+  it('matches names case-insensitively and after decoding the name', () => {
+    assert.equal(
+      redactUrlSecrets('https://app.test/#Access%5FToken=abc'),
+      `https://app.test/#Access%5FToken=${MASK}`,
+    );
+  });
+
+  it('masks the password in userinfo and keeps the user name', () => {
+    assert.equal(
+      redactUrlSecrets('https://user:secret@app.test/a?q=1'),
+      `https://user:${MASK}@app.test/a?q=1`,
+    );
+  });
+
+  it('keeps a user name with no password, and a path or fragment with no sensitive name', () => {
+    for (const url of [
+      'https://user@app.test/a',
+      'https://app.test/a/token=abc',
+      'https://app.test/#/route/section-2',
+      'https://app.test/a?page=2#top',
+      'https://app.test/#key',
+    ]) {
+      assert.equal(redactUrlSecrets(url), url);
+    }
+  });
+
+  it('masks a pair inside an encoded nested url or after an encoded separator', () => {
+    assert.equal(
+      redactUrlSecrets('https://app.test/a?redirect=https%3A%2F%2Fb.test%2Fcb%3Ftoken%3DSECRET'),
+      `https://app.test/a?redirect=https%3A%2F%2Fb.test%2Fcb%3Ftoken%3D${MASK}`,
+    );
+    assert.equal(
+      redactUrlSecrets('https://app.test/a?next=%2Fcb%26token%3DSECRET'),
+      `https://app.test/a?next=%2Fcb%26token%3D${MASK}`,
+    );
+  });
+
+  it('masks a token in a route or hashbang fragment that puts a prefix before the name', () => {
+    assert.equal(
+      redactUrlSecrets('https://app.test/#/access_token=SECRET&state=s'),
+      `https://app.test/#/access_token=${MASK}&state=s`,
+    );
+    assert.equal(
+      redactUrlSecrets('https://app.test/#!access_token=SECRET'),
+      `https://app.test/#!access_token=${MASK}`,
+    );
+  });
+
+  it('masks all of a password that holds an at sign, and reads no userinfo past a backslash', () => {
+    assert.equal(redactUrlSecrets('https://u:p@ss@app.test/a'), `https://u:${MASK}@app.test/a`);
+    assert.equal(redactUrlSecrets('https://app.test:443\\a:b@x/'), 'https://app.test:443\\a:b@x/');
+  });
+
+  it('is safe to run again and returns non-URL input unchanged', () => {
+    const once = redactUrlSecrets('https://u:p@app.test/a?x=1;token=abc#sig=d');
+    assert.equal(redactUrlSecrets(once), once);
+    assert.equal(redactUrlSecrets('not a url'), 'not a url');
+    assert.equal(redactUrlSecrets(''), '');
+    assert.equal(redactUrlSecrets(undefined), undefined);
   });
 });
