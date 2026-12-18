@@ -12568,6 +12568,69 @@ fn a_dead_key_pressed_twice_is_two_keys_where_the_field_gained_no_accent() {
     );
 }
 
+/// The hand run of #773 on Windows: `a`, `b`, the dead key, ArrowLeft, the
+/// dead key and at once `x`, the field's value read only after the `x`. The
+/// field gained both accents, so the second dead key took the accent that
+/// waited and is a key; `x` is the text typed behind it.
+#[test]
+fn regression_773_a_character_key_pressed_before_the_value_of_the_second_dead_key_is_read() {
+    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(in_dialog(layout_key(1, now_ms(), 0x41)));
+    harness.send_event(in_dialog(layout_key(2, now_ms(), 0x42)));
+    field_holds(&scene, "ab");
+    harness.send_event(in_dialog(value_change(3, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_key(4));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(in_dialog(layout_key(5, now_ms(), 0x25)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_key(6));
+    harness.send_event(in_dialog(layout_key(7, now_ms(), 0x58)));
+    field_holds(&scene, "a\u{b4}\u{b4}xb");
+    harness.send_event(in_dialog(value_change(8, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(900));
+    harness.event_tx.send(WorkerMessage::EndTyping).unwrap();
+    assert_eq!(
+        types_and_keys(&harness.shutdown()),
+        vec![
+            "type ab",
+            "key Dead",
+            "key ArrowLeft",
+            "key Dead",
+            "type a\u{b4}\u{b4}xb"
+        ]
+    );
+}
+
+/// The same keys in a program that dropped the first accent at the arrow:
+/// the field gained one accent, entered with the `x`, so the second dead key
+/// is text as a dead key before a character key is anywhere.
+#[test]
+fn a_dead_key_and_a_character_key_are_text_where_no_accent_waited_behind_the_keys() {
+    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(in_dialog(layout_key(1, now_ms(), 0x41)));
+    harness.send_event(in_dialog(layout_key(2, now_ms(), 0x42)));
+    field_holds(&scene, "ab");
+    harness.send_event(in_dialog(value_change(3, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_key(4));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(in_dialog(layout_key(5, now_ms(), 0x25)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_key(6));
+    harness.send_event(in_dialog(layout_key(7, now_ms(), 0x58)));
+    field_holds(&scene, "a\u{b4}xb");
+    harness.send_event(in_dialog(value_change(8, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(900));
+    harness.event_tx.send(WorkerMessage::EndTyping).unwrap();
+    assert_eq!(
+        types_and_keys(&harness.shutdown()),
+        vec!["type ab", "key Dead", "key ArrowLeft", "type a\u{b4}xb"]
+    );
+}
+
 /// Text typed in the field after such keys is its `type` as before, holding
 /// the field's whole value, and a dead key pressed twice after it is text
 /// again.
