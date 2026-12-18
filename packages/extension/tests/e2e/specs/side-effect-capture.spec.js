@@ -363,6 +363,80 @@ test.describe('Scrolls the page makes', () => {
     expect(scrolls[0].modifiers.shift, 'Shift went down after the scroll').toBe(false);
   });
 
+  // A change in the keys held ends the scroll, so each scroll states the keys
+  // held at all of its input: Shift let go between the notches makes two.
+  test('regression_1096_a_change_in_the_keys_held_ends_the_scroll', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await testPage.evaluate(() => {
+      document.body.style.width = '6000px';
+    });
+    await testPage.mouse.move(400, 500);
+    await testPage.keyboard.down('Shift');
+    for (let i = 0; i < 5; i++) {
+      await testPage.mouse.wheel(0, 100);
+      await testPage.waitForTimeout(30);
+    }
+    await testPage.keyboard.up('Shift');
+    for (let i = 0; i < 5; i++) {
+      await testPage.mouse.wheel(0, 100);
+      await testPage.waitForTimeout(30);
+    }
+    await testPage.waitForTimeout(SETTLED_MS);
+    const scrolls = (await getPendingActions(serviceWorker)).filter((a) => a.type === 'scroll');
+    expect(scrolls.map((a) => a.modifiers?.shift)).toEqual([true, false]);
+  });
+
+  // A key that scrolls is scroll input too: Shift+Space scrolls the page up.
+  test('regression_1096_a_scroll_by_a_key_states_its_modifiers', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await testPage.evaluate(() => {
+      document.scrollingElement.scrollTop = 3000;
+    });
+    await testPage.mouse.click(600, 300);
+    await testPage.waitForTimeout(SETTLED_MS);
+    await clearPendingActions(serviceWorker);
+    await testPage.keyboard.press('Shift+Space');
+    await testPage.waitForTimeout(SETTLED_MS);
+    const top = await testPage.evaluate(() => document.scrollingElement.scrollTop);
+    expect(top, 'precondition: the key scrolled the page up past the floor').toBeLessThan(2800);
+    const scrolls = (await getPendingActions(serviceWorker)).filter((a) => a.type === 'scroll');
+    expect(scrolls).toHaveLength(1);
+    expect(scrolls[0].modifiers.shift).toBe(true);
+  });
+
+  // A character typed into a sensitive field is never written under its own
+  // name, so the keys held at it are not written on the scroll it causes
+  // either: the scroll a page makes in answer to it states no modifiers.
+  test('a scroll that answers a character typed into a sensitive field states no modifiers', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    await testPage.evaluate((scrollInFrames) => {
+      const run = new Function(`return (${scrollInFrames})`)();
+      const pw = document.createElement('input');
+      pw.type = 'password';
+      pw.id = 'pw';
+      pw.addEventListener('keydown', (e) => {
+        if (e.key === 'A') run({ id: null, frames: 10 });
+      });
+      document.body.prepend(pw);
+    }, SCROLL_IN_FRAMES.toString());
+    await testPage.focus('#pw');
+    await testPage.waitForTimeout(SETTLED_MS);
+    await clearPendingActions(serviceWorker);
+    await testPage.keyboard.press('Shift+KeyA');
+    await testPage.waitForTimeout(SETTLED_MS);
+    const top = await testPage.evaluate(() => document.scrollingElement.scrollTop);
+    expect(top, 'precondition: the page scrolled past the floor').toBeGreaterThan(200);
+    const scrolls = (await getPendingActions(serviceWorker)).filter((a) => a.type === 'scroll');
+    expect(scrolls, 'precondition: the scroll the key caused is written').toHaveLength(1);
+    expect(scrolls[0]).not.toHaveProperty('modifiers');
+  });
+
   test("a scroll the person makes by dragging a container's scrollbar is written", async ({
     testPage,
     serviceWorker,

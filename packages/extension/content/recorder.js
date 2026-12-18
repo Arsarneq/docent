@@ -2525,6 +2525,9 @@
       const sensitiveHost = focused.slice(0, -1).findLast(isSensitiveElement) ?? null;
       const sensitiveField = isSensitiveElement(field) && !takesNoTypedText(field) ? field : null;
       const secret = character || altCode ? (sensitiveField ?? sensitiveHost) : null;
+      // The keys held at a masked character are not written on the scroll it
+      // causes either.
+      if (secret) scrollInputModifiers = null;
       // A press before this one that still waits has had its chance: the
       // browser enters a key's text before the next key. A run goes on with
       // a press that belongs to it. A dead key waits for the next key press
@@ -3064,7 +3067,8 @@
   // ─── Scroll capture ───────────────────────────────────────────────────────────
   // A scroll gesture is one action, written once it settles (core CP-16): no
   // scroll event for SCROLL_DEBOUNCE (300 ms), a press of a key or of the pointer,
-  // or the end of typing the worker asks for at a stop and a step commit. A
+  // a scroll input with other modifier keys held (#1096), or the end of typing
+  // the worker asks for at a stop and a step commit. A
   // press ends it ahead of its own action, so the scroll stands where the
   // person made it, ahead of what they did next. It is written only where the
   // distance is past the floor (>200px), to leave out minor adjustments.
@@ -3077,7 +3081,8 @@
 
   let scrollPressHeld = false;
   let scrollInputAt = -Infinity;
-  // The modifier keys held at the person's last scroll input (#1096).
+  // The modifier keys held at the person's last scroll input (#1096); null
+  // where they are not stated: a character key masked as a sensitive entry's.
   let scrollInputModifiers = null;
 
   let scrollTimer = null;
@@ -3094,7 +3099,7 @@
     const el = scrollTarget;
     const startY = scrollStartY;
     const startX = scrollStartX;
-    const modifiers = scrollModifiers ?? NO_KEYS_HELD;
+    const modifiers = scrollModifiers;
     forgetScroll();
     if (!active) return;
     const deltaY = Math.abs(el.scrollTop - startY);
@@ -3108,7 +3113,7 @@
         scroll_left: el.scrollLeft,
         delta_y: el.scrollTop - startY,
         delta_x: el.scrollLeft - startX,
-        modifiers,
+        ...(modifiers && { modifiers }),
       });
       markUserAction();
     }
@@ -3165,8 +3170,6 @@
     noteScrollInputModifiers(e);
   }
 
-  const NO_KEYS_HELD = { ctrl: false, shift: false, alt: false, meta: false, alt_graph: false };
-
   /**
    * Keep the modifier keys held at scroll input `e`. A touch event reports the
    * four keys but has no `getModifierState`, so it reports no AltGr.
@@ -3182,7 +3185,17 @@
             metaKey: e.metaKey,
             getModifierState: () => false,
           };
-    scrollInputModifiers = modifiersOf(event, keysKnown());
+    const modifiers = modifiersOf(event, keysKnown());
+    // A change in the keys held ends the scroll: each scroll states the keys
+    // held at all of its input.
+    if (scrollTarget !== null && !sameKeys(scrollModifiers, modifiers)) writeSettledScroll();
+    scrollInputModifiers = modifiers;
+  }
+
+  /** Whether two sets of modifier keys, either null where not stated, are the same. */
+  function sameKeys(a, b) {
+    if (a === null || b === null) return a === b;
+    return Object.keys(a).every((key) => a[key] === b[key]);
   }
 
   /** A press of the middle button, or on a scrollbar, holds scroll input. */

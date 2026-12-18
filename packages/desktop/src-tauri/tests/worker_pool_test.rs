@@ -14898,22 +14898,43 @@ fn regression_1096_a_wheel_turned_with_shift_held_writes_shift() {
     assert!(!modifiers.ctrl && !modifiers.alt && !modifiers.meta && !modifiers.alt_graph);
 }
 
-/// #1096: the scroll states the modifiers of its last wheel event, as its
-/// element is the container under that event: Ctrl let go before the last
-/// notch is not held at it.
-#[test]
-fn regression_1096_a_scroll_states_the_modifiers_of_its_last_wheel_event() {
-    let harness = WorkerTestHarness::new(MockBackend::new());
-    send_wheel_with(&harness, &[CTRL_HELD, CTRL_HELD, NO_KEY]);
-    thread::sleep(Duration::from_millis(600));
-    let events = harness.shutdown();
-    assert!(!the_scroll_modifiers(&events).ctrl);
+/// The modifiers and vertical delta of every scroll written, in order.
+fn the_scrolls_keys(events: &[ActionEvent]) -> Vec<(Modifiers, f64)> {
+    events
+        .iter()
+        .filter_map(|e| match &e.payload {
+            ActionPayload::Scroll {
+                modifiers, delta_y, ..
+            } => Some((modifiers.clone(), *delta_y)),
+            _ => None,
+        })
+        .collect()
+}
 
+/// #1096: a change in the keys held ends the scroll. Shift held for two
+/// notches and let go for two more, within the debounce, is two scrolls, each
+/// with the keys held at its own notches, so a consumer turns two notches
+/// with Shift and two without.
+#[test]
+fn regression_1096_a_change_in_the_keys_held_ends_the_scroll() {
     let harness = WorkerTestHarness::new(MockBackend::new());
-    send_wheel_with(&harness, &[NO_KEY, NO_KEY, CTRL_HELD]);
+    send_wheel_with(&harness, &[SHIFT_HELD, SHIFT_HELD, NO_KEY, NO_KEY]);
     thread::sleep(Duration::from_millis(600));
-    let events = harness.shutdown();
-    assert!(the_scroll_modifiers(&events).ctrl);
+    let scrolls = the_scrolls_keys(&harness.shutdown());
+
+    assert_eq!(scrolls.len(), 2, "two scrolls expected, got {scrolls:?}");
+    assert!(scrolls[0].0.shift, "the first two notches had Shift held");
+    assert!(!scrolls[1].0.shift, "the last two notches had no key held");
+    assert_eq!(scrolls[0].1, scrolls[1].1, "two notches each");
+}
+
+/// #1096: notches with the same keys held stay one scroll.
+#[test]
+fn regression_1096_the_same_keys_held_stay_one_scroll() {
+    let harness = WorkerTestHarness::new(MockBackend::new());
+    send_wheel_with(&harness, &[CTRL_HELD; 4]);
+    thread::sleep(Duration::from_millis(600));
+    assert!(the_scroll_modifiers(&harness.shutdown()).ctrl);
 }
 
 /// docent#228: where no scroll container is found at the point, the scroll
