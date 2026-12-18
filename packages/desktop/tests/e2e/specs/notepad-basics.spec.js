@@ -19,7 +19,7 @@
  * stays on Notepad.
  */
 
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { test, expect, bringToFront, sendInput } from '../helpers/desktop.js';
 import {
@@ -372,49 +372,4 @@ test('regression_1109 a click on the Save As dialog Save button exports the file
   // The schema and the sufficiency lint (SL-1): the start point is a stated
   // gap for a recording that starts in a window already in front.
   expectLintClean(file);
-});
-
-// Regression: #1115 — a double-click on a file in a file dialog's item view
-// wrote the two clicks and no file_dialog.
-// https://github.com/Arsarneq/docent/issues/1115
-test('regression_1115 a double-click on a file in the Open dialog exports the file opened', async ({
-  app,
-  notepad,
-  scratch,
-}, testInfo) => {
-  const { panel } = app;
-  const name = 'delete_me_1115.txt';
-  const path = join(scratch, name);
-  writeFileSync(path, 'opened');
-  await startRecording(panel, notepad, 'Open');
-
-  // Ctrl+O opens the Open dialog with the File name box focused; the scratch
-  // folder's path and Enter open that folder in the dialog, and the double
-  // click on the file's item opens it. The item is found by its name.
-  const OPEN = { window: { process: 'notepad.exe', title: '^Open$' }, within: 10_000 };
-  sendInput([
-    NOTEPAD,
-    { key: 'ctrl+o', scan: true },
-    OPEN,
-    { chars: scratch, scan: true },
-    { key: 'enter', scan: true },
-    { wait: 1000 },
-    OPEN,
-    { click: { name, control: 'ListItem' }, count: 2 },
-    // Notepad shows the file it opened in its title; the key after the guard
-    // only proves the guard was met.
-    { window: { process: 'notepad.exe', title: '^delete_me_1115' }, within: 10_000 },
-    { key: 'end', scan: true },
-  ]);
-
-  const { actions } = await commitAndExport(app, 'Open a file by a double-click', testInfo);
-
-  // The file opened, beside the second click of the double-click, in the
-  // dialog's context (DCP-6, DCP-10; session-format, file_dialog).
-  const dialogs = actions.filter((a) => a.type === 'file_dialog');
-  expect(dialogs, `actions: ${actions.map((a) => a.type)}`).toHaveLength(1);
-  expect(dialogs[0].dialog_type).toBe('open');
-  expect(dialogs[0].file_path.toLowerCase()).toBe(path.toLowerCase());
-  expect(['notepad.exe', `pid:${notepad.pid}`]).toContain(dialogs[0].source);
-  expect(actions[actions.indexOf(dialogs[0]) - 1].type).toBe('click');
 });

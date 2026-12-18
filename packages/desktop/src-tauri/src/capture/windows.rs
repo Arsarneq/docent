@@ -8828,6 +8828,61 @@ mod file_dialog_read_tests {
         backend.cleanup();
     }
 
+    /// The read the mouse hook asks a pre-capture describer for at the
+    /// release of a Save button (DCP-1, DCP-6) answers within the budget a
+    /// session takes from the system's default hook timeout, on a real Save
+    /// As dialog whose File name holds a full path (docent#1109).
+    #[test]
+    #[serial_test::serial(real_windows)]
+    fn regression_1109_the_release_read_of_a_save_as_dialog_answers_within_the_default_budget() {
+        let path_dir = std::env::temp_dir();
+        let typed = format!("{}\\docent-1109-saved.txt", path_dir.to_string_lossy());
+        let opened = open_test_dialog(DialogKind::SaveAs, "release", &[], &typed);
+        let mut backend = WindowsAccessibilityBackend::new();
+        backend.init().unwrap();
+        // The dialog is read once it has loaded, so the timing below is of a
+        // dialog a person could click Save in.
+        let loaded = poll(Duration::from_secs(20), || {
+            backend.read_file_dialog_path(opened.child)
+        });
+        assert!(loaded.is_some(), "the dialog never read");
+
+        let budget_ms = timing::pre_capture_budget_ms(timing::HOOK_TIMEOUT_DEFAULT_MS);
+        INPUT_PRE_CAPTURE_BUDGET.with(|b| b.set(Duration::from_millis(budget_ms)));
+        let pre = spawn_click_pre_capture().expect("a describer starts");
+        assert_eq!(pre.wait_ready(Duration::from_secs(10)), Readiness::Built);
+        let pid = std::process::id() as u64;
+        let mut answers = Vec::new();
+        for _ in 0..5 {
+            let started = Instant::now();
+            let answer = pre.ask(pid, ClickAsk::FileDialog(opened.child));
+            let read = match answer {
+                Some(Some(ClickAnswer::FileDialog(kind, path))) => Some((kind, path)),
+                _ => None,
+            };
+            answers.push((read, started.elapsed()));
+            thread::sleep(Duration::from_millis(300));
+        }
+        let unbounded = {
+            let started = Instant::now();
+            let _ = backend.read_file_dialog_path(opened.child);
+            started.elapsed()
+        };
+        for (read, took) in &answers {
+            assert_eq!(
+                read.as_ref().map(|(kind, _)| kind.as_str()),
+                Some("save_as"),
+                "every release read answers within {budget_ms} ms: {answers:?}; \
+                 one read with no bound took {unbounded:?}"
+            );
+            assert!(
+                took.as_millis() <= u128::from(budget_ms) + 50,
+                "{answers:?}"
+            );
+        }
+        backend.cleanup();
+    }
+
     /// An empty File name box reads as no file: the box's label ("File
     /// name:", its Name) is not its text. Read once the dialog's folder and
     /// box are both readable, so the none is the box's and not a dialog
