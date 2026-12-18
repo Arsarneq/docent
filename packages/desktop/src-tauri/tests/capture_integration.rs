@@ -75,6 +75,8 @@ const SS_NOTIFY_STYLE: u32 = 0x0000_0100;
 struct ResponsiveWindow {
     /// Owning thread id — target of the `WM_QUIT` that stops the pump.
     thread_id: u32,
+    /// The window, as a number: a handle is not `Send`.
+    hwnd: isize,
     handle: Option<std::thread::JoinHandle<()>>,
     /// The window's screen rectangle as created: left, top, width, height.
     rect: (i32, i32, i32, i32),
@@ -98,7 +100,7 @@ impl ResponsiveWindow {
         const VK_F4_KEY: usize = 0x73;
 
         let title = title.to_string();
-        let (tx, rx) = smpsc::channel::<u32>();
+        let (tx, rx) = smpsc::channel::<(u32, isize)>();
         let handle = thread::spawn(move || unsafe {
             let title_wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
             let hwnd = crate::expect_hwnd(
@@ -119,7 +121,7 @@ impl ResponsiveWindow {
                 "Failed to create target window",
             );
             let _ = SetForegroundWindow(hwnd);
-            tx.send(GetCurrentThreadId())
+            tx.send((GetCurrentThreadId(), hwnd.0 as isize))
                 .expect("failed to hand back thread id");
 
             // Continuous, blocking pump. A thread parked in GetMessageW still
@@ -143,14 +145,20 @@ impl ResponsiveWindow {
             let _ = DestroyWindow(hwnd);
         });
 
-        let thread_id = rx.recv().expect("window thread failed to start");
+        let (thread_id, hwnd) = rx.recv().expect("window thread failed to start");
         // Let the window settle and become foreground before input is driven.
         thread::sleep(Duration::from_millis(100));
         Self {
             thread_id,
+            hwnd,
             handle: Some(handle),
             rect,
         }
+    }
+
+    /// The window's handle.
+    fn hwnd(&self) -> HWND {
+        HWND(self.hwnd as *mut core::ffi::c_void)
     }
 
     /// The screen point at the middle of the window.
@@ -5163,7 +5171,7 @@ mod taskbar_chrome {
 mod alt_graph {
     use super::*;
     use docent_desktop_lib::capture::win32_bindings::{
-        FindWindowW, GetKeyboardLayout, GetKeyboardLayoutList, LoadKeyboardLayoutW, PostMessageW,
+        GetKeyboardLayout, GetKeyboardLayoutList, LoadKeyboardLayoutW, PostMessageW,
         UnloadKeyboardLayout, HKL, LPARAM, WPARAM,
     };
 
@@ -5187,11 +5195,10 @@ mod alt_graph {
     impl ActiveLayout {
         /// Makes layout `id` active for `window`, and panics, saying so, where
         /// the window's thread does not take it.
-        fn make(id: &str, language: usize, window: &ResponsiveWindow, title: &str) -> Self {
+        fn make(id: &str, language: usize, window: &ResponsiveWindow) -> Self {
             let wide: Vec<u16> = id.encode_utf16().chain(Some(0)).collect();
-            let title_wide: Vec<u16> = title.encode_utf16().chain(Some(0)).collect();
             // SAFETY: the list is read into a buffer of the size the first
-            // call reports; the strings are NUL-terminated and outlive the
+            // call reports; the string is NUL-terminated and outlives the
             // calls.
             unsafe {
                 let before = GetKeyboardLayout(window.thread_id);
@@ -5206,18 +5213,12 @@ mod alt_graph {
                 assert_eq!(hkl.0 as usize & 0xFFFF, language, "layout {id}");
                 // The window's own thread is asked too: with per-window input
                 // languages the process-wide activation can leave it alone.
-                let hwnd = FindWindowW(
-                    windows_core::w!("STATIC"),
-                    windows_core::PCWSTR(title_wide.as_ptr()),
+                let _ = PostMessageW(
+                    Some(window.hwnd()),
+                    WM_INPUTLANGCHANGEREQUEST,
+                    WPARAM(0),
+                    LPARAM(hkl.0 as isize),
                 );
-                if !hwnd.0.is_null() {
-                    let _ = PostMessageW(
-                        Some(hwnd),
-                        WM_INPUTLANGCHANGEREQUEST,
-                        WPARAM(0),
-                        LPARAM(hkl.0 as isize),
-                    );
-                }
                 let start = Instant::now();
                 while GetKeyboardLayout(window.thread_id) != hkl
                     && start.elapsed() < Duration::from_secs(2)
@@ -5288,7 +5289,11 @@ mod alt_graph {
     }
 
     /// Runs `drive` against a test window with layout `id` active and
-    /// returns what was captured.
+    /// returns what was captured. The window is made the foreground window
+    /// first, and the test stops if it cannot be: Windows reads a right Alt
+    /// by the layout of the foreground window, and adds its own left Ctrl
+    /// only when that layout has AltGr (docent#1087); and the captured keys
+    /// a test counts are those of presses that reached the test window.
     pub(super) fn capture_with_layout(
         id: &str,
         language: usize,
@@ -5302,7 +5307,8 @@ mod alt_graph {
         thread::sleep(Duration::from_millis(200));
 
         let window = ResponsiveWindow::new(title);
-        let layout = ActiveLayout::make(id, language, &window, title);
+        assert_took_foreground(window.hwnd());
+        let layout = ActiveLayout::make(id, language, &window);
         let mut enigo = Enigo::new(&Settings::default()).unwrap();
         drive(&mut enigo, &window);
         thread::sleep(Duration::from_millis(500));
