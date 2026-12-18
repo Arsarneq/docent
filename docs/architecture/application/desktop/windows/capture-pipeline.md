@@ -34,7 +34,7 @@ The pre-capture describers read what a press or its release needs read while the
 
 ## Pre-capture at a click
 
-The mouse hook asks a pre-capture describer for the pressed element and waits for the answer within a budget (DCP-1). The file dialog a left click on its Save or Open button confirms is read the same way at the release, with a budget of its own of the same length: the dialog gets the release only once the hook returns, so it is still open (DCP-6). That read takes the File name text and the folder by window messages, which answer within the budget, and not through the accessibility tree, which on a slow machine does not; where the address bar gives no folder then, the File name text is the path. The budget is set when the capture session starts (`src/capture/timing.rs`):
+The mouse hook asks a pre-capture describer for the pressed element and waits for the answer within a budget (DCP-1). The file dialog a left click on its Save or Open button confirms is read the same way at the release, with a budget of its own of the same length: the dialog gets the release only once the hook returns, so it is still open (DCP-6). The budget is set when the capture session starts (`src/capture/timing.rs`):
 
 | The user's `LowLevelHooksTimeout` setting, as read at the session's start | Hook timeout used                                                                                          |
 | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |

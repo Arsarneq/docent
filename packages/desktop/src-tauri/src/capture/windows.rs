@@ -2562,7 +2562,7 @@ fn spawn_click_pre_capture() -> std::io::Result<ClickPreCapture> {
                         .map(|element| ClickAnswer::Element(Box::new(element)))
                 }
                 ClickAsk::FileDialog(window_handle) => {
-                    file_dialog_path(uia, window_handle, FolderRead::Win32Only)
+                    file_dialog_path(uia, window_handle, DialogRead::Win32Only)
                         .map(|(kind, path)| ClickAnswer::FileDialog(kind, path))
                 }
             }
@@ -5411,7 +5411,8 @@ unsafe fn descendant_windows(parent: HWND) -> Vec<HWND> {
 /// The text of a control of another process (`WM_GETTEXT`, which the system
 /// copies across processes), answered within
 /// [`PROMPT_ANSWER_MS`](super::worker_pool::PROMPT_ANSWER_MS) by a thread the
-/// system does not count as hung; `None` when it does not answer in time.
+/// system does not count as hung; `None` when it does not answer in time, or
+/// its text fills the buffer and so may be cut short.
 unsafe fn control_text(hwnd: HWND) -> Option<String> {
     let mut buffer = [0u16; 1024];
     let mut copied = 0usize;
@@ -5426,7 +5427,9 @@ unsafe fn control_text(hwnd: HWND) -> Option<String> {
             Some(&mut copied),
         )
     };
-    (answered.0 != 0).then(|| String::from_utf16_lossy(&buffer[..copied.min(buffer.len())]))
+    // A text that fills the buffer may have been cut short: unread.
+    (answered.0 != 0 && copied < buffer.len() - 1)
+        .then(|| String::from_utf16_lossy(&buffer[..copied]))
 }
 
 /// The File name box's text of the common file dialog `dialog`, by Win32:
@@ -5463,10 +5466,10 @@ unsafe fn win32_dialog_directory(dialog: HWND) -> Option<String> {
         .find_map(|text| super::element_mapping::path_in_address_label(&text).map(str::to_string))
 }
 
-/// How [`file_dialog_path`] reads the dialog's folder where the Win32 read
-/// of its address bar gives none.
+/// How [`file_dialog_path`] reads the File name and the folder where a
+/// Win32 read of the dialog gives none.
 #[derive(Clone, Copy)]
-enum FolderRead {
+enum DialogRead {
     /// From the dialog's UIA tree too, which can take hundreds of
     /// milliseconds (a worker's read).
     AnyWay,
@@ -5482,7 +5485,7 @@ enum FolderRead {
 fn file_dialog_path(
     uia: &IUIAutomation,
     window_handle: i64,
-    folder: FolderRead,
+    read: DialogRead,
 ) -> Option<(String, String)> {
     // A click names the control under the pointer (the Open button, the item
     // view), a child of the dialog: the dialog is its root window.
@@ -5508,9 +5511,10 @@ fn file_dialog_path(
     };
 
     // The File name text and the folder, each by a Win32 message to the
-    // dialog's own window where it answers (a few milliseconds), else from the
-    // dialog's UIA tree (several descendant searches): the release read has
-    // the hook's budget (docent#1109).
+    // dialog's own window where it answers (well under a millisecond on the
+    // test runner), else, for a worker's read, from the dialog's UIA tree
+    // (several descendant searches): the release read has the hook's budget
+    // (docent#1109).
     let mut uia_dialog = None;
     let mut dialog_element = || unsafe {
         if uia_dialog.is_none() {
@@ -5520,15 +5524,18 @@ fn file_dialog_path(
     };
     let filename = match unsafe { win32_file_name_text(hwnd) } {
         Some(text) => text,
-        None => unsafe { file_name_box_text(uia, &dialog_element()?)? },
+        None => match read {
+            DialogRead::AnyWay => unsafe { file_name_box_text(uia, &dialog_element()?)? },
+            DialogRead::Win32Only => return None,
+        },
     };
     // A full path names its own folder.
     let directory = if super::element_mapping::is_full_path(&filename) {
         None
     } else {
-        unsafe { win32_dialog_directory(hwnd) }.or_else(|| match folder {
-            FolderRead::AnyWay => unsafe { read_file_dialog_directory(uia, &dialog_element()?) },
-            FolderRead::Win32Only => None,
+        unsafe { win32_dialog_directory(hwnd) }.or_else(|| match read {
+            DialogRead::AnyWay => unsafe { read_file_dialog_directory(uia, &dialog_element()?) },
+            DialogRead::Win32Only => None,
         })
     };
     let file_path = super::element_mapping::typed_file_path(directory.as_deref(), &filename);
@@ -6283,7 +6290,7 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
 
     fn read_file_dialog_path(&self, window_handle: i64) -> Option<(String, String)> {
         let uia = self.uia.as_ref()?;
-        file_dialog_path(uia, window_handle, FolderRead::AnyWay)
+        file_dialog_path(uia, window_handle, DialogRead::AnyWay)
     }
 
     fn file_on_disk(&self, shown_path: &str) -> Option<String> {
@@ -8961,23 +8968,26 @@ mod file_dialog_read_tests {
     /// The read the mouse hook asks a pre-capture describer for at the
     /// release of a Save button (DCP-1, DCP-6) answers within the budget a
     /// session takes from the system's default hook timeout, on a real Save
-    /// As dialog whose File name holds a full path (docent#1109).
+    /// As dialog whose File name holds a bare name, so the folder is read from
+    /// its address bar (docent#1109).
     #[test]
     #[serial_test::serial(real_windows)]
     fn regression_1109_the_release_read_of_a_save_as_dialog_answers_within_the_default_budget() {
-        let typed = std::env::temp_dir()
-            .join("docent-1109-saved.txt")
-            .to_string_lossy()
-            .into_owned();
-        let opened = open_test_dialog(DialogKind::SaveAs, "release", &[], &typed);
+        let opened = open_test_dialog(DialogKind::SaveAs, "release", &[], "docent-1109-saved");
+        let expected = (
+            "save_as".to_string(),
+            format!("{}\\docent-1109-saved", opened.dir),
+        );
         let mut backend = WindowsAccessibilityBackend::new();
         backend.init().unwrap();
         // The dialog is read once it has loaded, so the timing below is of a
         // dialog a person could click Save in.
         let loaded = poll(Duration::from_secs(20), || {
-            backend.read_file_dialog_path(opened.child)
+            backend
+                .read_file_dialog_path(opened.child)
+                .filter(|read| *read == expected)
         });
-        assert!(loaded.is_some(), "the dialog never read");
+        assert!(loaded.is_some(), "the dialog never read as {expected:?}");
 
         let budget_ms = timing::pre_capture_budget_ms(timing::HOOK_TIMEOUT_DEFAULT_MS);
         INPUT_PRE_CAPTURE_BUDGET.with(|b| b.set(Duration::from_millis(budget_ms)));
@@ -9022,8 +9032,8 @@ mod file_dialog_read_tests {
         eprintln!("release read parts: {unbounded:?}; asks: {answers:?}");
         for (read, took) in &answers {
             assert_eq!(
-                read.as_ref().map(|(kind, _)| kind.as_str()),
-                Some("save_as"),
+                read.as_ref(),
+                Some(&expected),
                 "every release read answers within {budget_ms} ms: {answers:?}; \
                  the parts with no bound: {unbounded:?}"
             );
