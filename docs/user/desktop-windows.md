@@ -26,7 +26,7 @@ The app has no auto-updater by design, so you control which version you run. To 
 
 Installing over an existing installation, running the same installer again, installing an older version over a newer one, and uninstalling with the box below left unticked all keep your data: your projects, recordings and settings, and the API keys in Windows Credential Manager. Either installer works for this, the setup executable or the MSI.
 
-The setup executable's uninstaller offers a box to delete the application data. Ticked, it deletes your projects, recordings and settings. It does not delete your API keys: they stay in Windows Credential Manager after any uninstall, with or without the box.
+The setup executable's uninstaller offers a box to delete the application data. From desktop-v2.2.0, ticked, it deletes the two data folders' contents: your projects, recordings and settings, and any session file the app set aside. With desktop-v2.0.0 and desktop-v2.1.0 the box deletes nothing. It does not delete your API keys: they stay in Windows Credential Manager after any uninstall, with or without the box.
 
 To remove the API keys, open Credential Manager, choose Windows Credentials, and remove the two entries `apiKey.com.docent.desktop` and `syncApiKey.com.docent.desktop`. To remove the rest of the data yourself after an uninstall without the box, also delete the folders `%APPDATA%\com.docent.desktop` and `%LOCALAPPDATA%\com.docent.desktop`.
 
@@ -73,5 +73,5 @@ One behavior is desktop-specific. While Auto-sync is on, closing the window hide
 The app keeps its data on your machine:
 
 - **Projects, recordings, and settings** persist in `%APPDATA%/com.docent.desktop/session.json`. If that file is missing, the app starts with no projects. The app never writes over a session file it cannot read. It moves such a file aside, beside the original as `session.unreadable-<time>.json`, starts with no projects, and tells you where the file was kept, so nothing in it is lost. If the file cannot be moved either, the app leaves it where it is, tells you, and saves nothing until you restart it. If a change cannot be written to the file, the app says "Save failed:" with the reason. The change still shows in the app, but it is not in the file until a later save succeeds; if none does before you quit, it is lost.
-- **API keys** (the dispatch and sync keys entered in Settings) are stored in Windows Credential Manager, never in the session file.
+- **API keys** (the dispatch and sync keys entered in Settings) are stored in Windows Credential Manager, never in the session file. An uninstall leaves them there; [Updates](#updates) says how to remove them.
 - **Uncommitted captured actions** live only in the running app. Quitting discards them; committed steps are already saved in the session file.
