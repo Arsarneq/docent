@@ -15083,6 +15083,249 @@ mod described_at_its_focus_change {
         );
     }
 
+    /// The dialog in front after a program reported a focus change behind
+    /// the key pressed under [`AT_REPORT`]: the key's own step, then the
+    /// report, and `element` has the focus.
+    fn focus_arrived_at(element: ElementDescription) -> FocusScene {
+        FocusScene {
+            epoch: AT_REPORT + FOCUS_EPOCH_PERSON_STEP + 1,
+            foreground: DIALOG,
+            element,
+        }
+    }
+
+    // Regression for docent#996: a Tab pressed on "File name:" in a save
+    // dialog and described after the program had reported the focus at the
+    // next control was recorded on that next control, though the field it
+    // was pressed on had been described at its own focus change.
+    #[test]
+    fn regression_996_a_key_described_after_a_reported_focus_change_names_the_element_it_was_pressed_on(
+    ) {
+        let (harness, _scene, _) = worker(
+            focus_arrived_at(part("ComboBox", "Save as type")),
+            Some(part("Edit", "File name")),
+        );
+        report(&harness, AT_REPORT);
+        harness.send_event(key_under(1, 0x09, AT_REPORT)); // Tab
+        thread::sleep(Duration::from_millis(300));
+        let events = harness.shutdown();
+
+        assert_eq!(
+            typed_actions_of(&events),
+            vec!["key Tab on Dialog > Edit:File name"],
+            "got {events:?}"
+        );
+        let element = the_key_element(&events);
+        assert_eq!(element.locators.len(), 1, "its locator candidates");
+        assert!(element.described_after_ms.is_some());
+    }
+
+    /// With no element described at the key's own focus change, the key is
+    /// recorded on the focused element as the worker finds it.
+    #[test]
+    fn a_key_behind_a_reported_focus_change_with_no_description_names_the_focused_element() {
+        let (harness, _scene, _) = worker(focus_arrived_at(part("ComboBox", "Save as type")), None);
+        harness.send_event(key_under(1, 0x09, AT_REPORT));
+        thread::sleep(Duration::from_millis(300));
+        let events = harness.shutdown();
+
+        assert_eq!(
+            typed_actions_of(&events),
+            vec!["key Tab on Dialog > ComboBox:Save as type"],
+            "got {events:?}"
+        );
+    }
+
+    /// A key that enters text is not recorded on the element described at
+    /// its focus change: that element was not read for the key.
+    #[test]
+    fn a_text_key_behind_a_reported_focus_change_does_not_take_the_described_element() {
+        // A text key takes no step of its own: the report alone moved the
+        // count.
+        let reported = FocusScene {
+            epoch: AT_REPORT + 1,
+            foreground: DIALOG,
+            element: part("ComboBox", "Save as type"),
+        };
+        let (harness, _scene, _) = worker(reported, Some(part("Edit", "File name")));
+        report(&harness, AT_REPORT);
+        harness.send_event(key_under(1, 0x41, AT_REPORT)); // a
+        thread::sleep(Duration::from_millis(300));
+        let events = harness.shutdown();
+
+        assert_eq!(
+            typed_actions_of(&events),
+            vec!["key a on Dialog > ComboBox:Save as type"],
+            "got {events:?}"
+        );
+    }
+
+    /// The key's own step alone is no reported focus change: the key keeps
+    /// the focused element, and with it the value changes behind it.
+    #[test]
+    fn a_key_with_no_reported_focus_change_since_its_press_names_the_focused_element() {
+        let own_step_only = FocusScene {
+            epoch: AT_REPORT + FOCUS_EPOCH_PERSON_STEP,
+            foreground: DIALOG,
+            element: part("ComboBox", "Save as type"),
+        };
+        let (harness, _scene, _) = worker(own_step_only, Some(part("Edit", "File name")));
+        report(&harness, AT_REPORT);
+        harness.send_event(key_under(1, 0x09, AT_REPORT));
+        thread::sleep(Duration::from_millis(300));
+        let events = harness.shutdown();
+
+        assert_eq!(
+            typed_actions_of(&events),
+            vec!["key Tab on Dialog > ComboBox:Save as type"],
+            "got {events:?}"
+        );
+    }
+
+    /// Where the element described at the focus change is the one that has
+    /// the focus, the key is recorded on the element read for it, and a
+    /// value change behind it is still that element's `type`.
+    #[test]
+    fn a_key_whose_described_element_still_has_the_focus_keeps_its_value_change() {
+        let still_there = focus_arrived_at(scene_element(
+            "Edit",
+            "Dialog > Edit:File name",
+            Some("typed"),
+        ));
+        let (harness, _scene, _) = worker(still_there, Some(part("Edit", "File name")));
+        report(&harness, AT_REPORT);
+        harness.send_event(key_under(1, 0x08, AT_REPORT)); // Backspace
+        let mut change = in_dialog(value_change(2, now_ms(), DIALOG));
+        change.focus_epoch = AT_REPORT + FOCUS_EPOCH_PERSON_STEP + 1;
+        harness.send_event(change);
+        thread::sleep(Duration::from_millis(900));
+        let events = harness.shutdown();
+
+        assert_eq!(
+            typed_actions_of(&events),
+            vec![
+                "key Backspace on Dialog > Edit:File name",
+                "type typed on Dialog > Edit:File name"
+            ],
+            "got {events:?}"
+        );
+    }
+
+    /// A value change behind a key recorded on the element of its focus
+    /// change is the focused element's, not the key's: it writes no `type`.
+    #[test]
+    fn a_value_change_behind_a_key_recorded_on_the_element_it_was_pressed_on_writes_no_type() {
+        let next = focus_arrived_at(scene_element("Edit", "Dialog > Edit:Next", Some("typed")));
+        let (harness, _scene, _) = worker(next, Some(part("Edit", "File name")));
+        report(&harness, AT_REPORT);
+        harness.send_event(key_under(1, 0x08, AT_REPORT)); // Backspace
+        let mut change = in_dialog(value_change(2, now_ms(), DIALOG));
+        change.focus_epoch = AT_REPORT + FOCUS_EPOCH_PERSON_STEP + 1;
+        harness.send_event(change);
+        thread::sleep(Duration::from_millis(900));
+        let events = harness.shutdown();
+
+        assert_eq!(
+            typed_actions_of(&events),
+            vec!["key Backspace on Dialog > Edit:File name"],
+            "got {events:?}"
+        );
+    }
+
+    /// A paste key recorded on the element it was pressed on marks that
+    /// element, and the mark covers the window's fields: typing afterwards
+    /// in the field that has the focus, whose value can hold what a program
+    /// pasted there, writes no `type` with that value.
+    #[test]
+    fn a_paste_key_recorded_on_the_element_it_was_pressed_on_keeps_the_pasted_text_out() {
+        let next = focus_arrived_at(scene_element(
+            "Edit",
+            "Dialog > Edit:Next",
+            Some("pasted textx"),
+        ));
+        let (harness, _scene, _) = worker(next, Some(part("Edit", "File name")));
+        report(&harness, AT_REPORT);
+        let mut paste = key_under(1, 0x56, AT_REPORT); // Ctrl+V
+        paste.modifiers = (true, false, false, false);
+        harness.send_event(paste);
+        thread::sleep(Duration::from_millis(200));
+        let arrived = AT_REPORT + FOCUS_EPOCH_PERSON_STEP + 1;
+        harness.send_event(key_under(2, 0x58, arrived)); // x
+        let mut change = in_dialog(value_change(3, now_ms(), DIALOG));
+        change.focus_epoch = arrived;
+        harness.send_event(change);
+        thread::sleep(Duration::from_millis(900));
+        let events = harness.shutdown();
+
+        let written = typed_actions_of(&events);
+        assert_eq!(
+            written.first().map(String::as_str),
+            Some("key v on Dialog > Edit:File name"),
+            "got {events:?}"
+        );
+        assert!(
+            written.iter().all(|action| !action.contains("pasted text")),
+            "got {events:?}"
+        );
+    }
+
+    /// An element described in another top-level window is not the key's.
+    #[test]
+    fn a_key_behind_a_reported_focus_change_takes_no_element_of_another_window() {
+        let (harness, _scene, _) = worker(focus_arrived_at(part("ComboBox", "Save as type")), None);
+        let looks = Arc::clone(&harness.pending.lock().unwrap().focus_looks);
+        looks.expect(AT_REPORT);
+        looks.answer(AT_REPORT, OTHER_WINDOW, Some(part("Edit", "Elsewhere")));
+        harness.send_event(key_under(1, 0x09, AT_REPORT));
+        thread::sleep(Duration::from_millis(300));
+        let events = harness.shutdown();
+
+        assert_eq!(
+            typed_actions_of(&events),
+            vec!["key Tab on Dialog > ComboBox:Save as type"],
+            "got {events:?}"
+        );
+    }
+
+    /// A key that has the focused element does not wait for a description
+    /// still on its way: it is written on the focused element at once, and
+    /// the description stays for a key that needs it.
+    #[test]
+    fn a_key_that_has_the_focused_element_does_not_wait_for_a_description_on_its_way() {
+        let (harness, scene, _) = worker(focus_arrived_at(part("ComboBox", "Save as type")), None);
+        let looks = Arc::clone(&harness.pending.lock().unwrap().focus_looks);
+        looks.expect(AT_REPORT);
+        let started = std::time::Instant::now();
+        harness.send_event(key_under(1, 0x09, AT_REPORT));
+        let mut events = Vec::new();
+        while events.is_empty() && started.elapsed() < Duration::from_secs(3) {
+            events.extend(harness.drain_actions());
+        }
+        let waited = started.elapsed();
+        // The description comes, the dialog closes: the next key under the
+        // count takes it.
+        looks.answer(AT_REPORT, DIALOG, Some(part("Edit", "File name")));
+        *scene.lock().unwrap() = dialog_closed();
+        harness.send_event(key_under(2, 0x1B, AT_REPORT));
+        thread::sleep(Duration::from_millis(300));
+        events.extend(harness.shutdown());
+
+        // A key that waited would take the half second and the drain's own
+        // quiet time on top.
+        assert!(
+            waited < Duration::from_millis(600),
+            "no wait for the description, waited {waited:?}"
+        );
+        assert_eq!(
+            typed_actions_of(&events),
+            vec![
+                "key Tab on Dialog > ComboBox:Save as type",
+                "key Escape on Dialog > Edit:File name"
+            ],
+            "got {events:?}"
+        );
+    }
+
     /// Where the accessibility interfaces give no element for the report, the
     /// focused element is the report's while the count stands and the window
     /// is in front.
