@@ -4692,9 +4692,10 @@ fn a_composition_committed_after_the_click_is_the_fields_type() {
     );
 }
 
-/// A composition is pending on a control from a typing key pressed there with
-/// the input method read as on until that control's next value change, which
-/// is its commit, and only that one (DCP-9).
+/// A composition is pending on a control from a printable keystroke pressed
+/// there with no menu open and the input method read as on, until that
+/// control's next value change, which is its commit, and only that one
+/// (DCP-9, text an input method commits).
 #[test]
 fn a_composition_is_pending_from_a_typing_key_with_the_input_method_on_to_its_commit() {
     const N: u32 = 0x4E;
@@ -4705,7 +4706,7 @@ fn a_composition_is_pending_from_a_typing_key_with_the_input_method_on_to_its_co
     let mut pending = PendingComposition::default();
     assert!(!pending.take_commit(7), "nothing is pending at first");
 
-    pending.key_down(7, true, N);
+    pending.key_down(7, true, N, true);
     assert!(
         pending.is_pending_on(7),
         "a composition is pending on the control"
@@ -4723,30 +4724,96 @@ fn a_composition_is_pending_from_a_typing_key_with_the_input_method_on_to_its_co
     assert!(!pending.take_commit(7), "and only that one");
     assert!(!pending.is_pending_on(7), "the commit ends the composition");
 
-    pending.key_down(7, false, N);
+    pending.key_down(7, false, N, true);
     assert!(
         !pending.take_commit(7),
         "a key with the input method off composes nothing"
     );
 
-    pending.key_down(7, true, END);
+    pending.key_down(7, true, END, true);
     assert!(
         !pending.take_commit(7),
         "a key that is no typing key composes nothing"
     );
 
-    pending.key_down(7, true, SPACE);
-    pending.key_down(9, true, PROCESS_KEY);
+    pending.key_down(7, true, SPACE, true);
+    pending.key_down(9, true, PROCESS_KEY, true);
     assert!(
         !pending.take_commit(7),
         "the pending composition moved with the typing"
     );
     assert!(pending.take_commit(9));
 
-    pending.key_down(0, true, N);
+    pending.key_down(0, true, N, true);
     assert!(
         !pending.take_commit(0),
         "a key on no control composes nothing"
+    );
+}
+
+/// What ends a composition with no commit, so that no later change of the
+/// field is taken for one: a shortcut or a key with a menu open starts none;
+/// Escape gives it up; a key with the input method off, or a key on another
+/// control, ends it; a pointer press on the field itself, and the field's
+/// window closing, end it (DCP-9).
+#[test]
+fn a_composition_ends_with_no_commit_at_escape_a_press_on_its_field_or_its_window_closing() {
+    const N: u32 = 0x4E;
+    const C: u32 = 0x43;
+    const ESCAPE: u32 = 0x1B;
+    const BACKSPACE: u32 = 0x08;
+
+    let mut pending = PendingComposition::default();
+    pending.key_down(7, true, C, false);
+    assert!(
+        !pending.is_pending_on(7),
+        "a shortcut or a key in an open menu composes nothing"
+    );
+
+    pending.key_down(7, true, N, true);
+    pending.key_down(7, true, C, false);
+    assert!(
+        pending.is_pending_on(7),
+        "a shortcut leaves a composition as it was"
+    );
+    pending.key_down(7, true, ESCAPE, true);
+    assert!(!pending.is_pending_on(7), "Escape gives the composition up");
+
+    pending.key_down(7, true, N, true);
+    pending.key_down(7, true, BACKSPACE, true);
+    assert!(pending.is_pending_on(7), "Backspace edits the composition");
+    pending.key_down(7, false, BACKSPACE, true);
+    assert!(
+        !pending.is_pending_on(7),
+        "a key with the input method off ends it"
+    );
+
+    pending.key_down(7, true, N, true);
+    pending.key_down(8, false, N, true);
+    assert!(
+        !pending.is_pending_on(7),
+        "a key on another control ends it"
+    );
+
+    pending.key_down(7, true, N, true);
+    pending.pointer_press_on(8);
+    assert!(
+        pending.is_pending_on(7),
+        "a press elsewhere is the move away"
+    );
+    pending.pointer_press_on(7);
+    assert!(
+        !pending.is_pending_on(7),
+        "a press on the field itself ends it"
+    );
+
+    pending.key_down(7, true, N, true);
+    pending.window_gone(8);
+    assert!(pending.is_pending_on(7));
+    pending.window_gone(7);
+    assert!(
+        !pending.is_pending_on(7),
+        "the field's window closing ends it"
     );
 }
 

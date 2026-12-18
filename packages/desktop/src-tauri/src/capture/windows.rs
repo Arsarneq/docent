@@ -68,7 +68,7 @@ use super::win32_bindings::{
     HANDLE, HHOOK, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, HKL, HWINEVENTHOOK, HWND,
     INVALID_HANDLE_VALUE, KBDLLHOOKSTRUCT, KEY_READ, LASTINPUTINFO, LCID, LLKHF_EXTENDED,
     LOCALE_ALLOW_NEUTRAL_NAMES, LOCALE_NAME_MAX_LENGTH, LPARAM, LRESULT, MAPVK_VK_TO_CHAR, MSG,
-    MSLLHOOKSTRUCT, MUI_LANGUAGE_NAME, OBJID_WINDOW, PM_NOREMOVE, POINT, PROPERTYID,
+    MSLLHOOKSTRUCT, MUI_LANGUAGE_NAME, OBJID_CLIENT, OBJID_WINDOW, PM_NOREMOVE, POINT, PROPERTYID,
     RRF_RT_REG_DWORD, RRF_RT_REG_SZ, SMTO_ABORTIFHUNG, SMTO_BLOCK, SM_CXDOUBLECLK, SM_CYDOUBLECLK,
     UIA_HWND, VK_LWIN, VK_RWIN, VK_SHIFT, VT_EMPTY, WH_KEYBOARD_LL, WH_MOUSE_LL,
     WINEVENT_OUTOFCONTEXT, WM_APP, WM_IME_CONTROL, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN,
@@ -2813,6 +2813,9 @@ unsafe fn input_win_event_handle(
     if event == EVENT_OBJECT_DESTROY as u32 {
         if id_object == OBJID_WINDOW && id_child == CHILDID_SELF {
             let window_handle = hwnd.0 as i64;
+            // A control a composition was pending on is gone: no window given
+            // its handle later inherits the composition (DCP-9).
+            INPUT_PENDING_COMPOSITION.with(|p| p.borrow_mut().window_gone(window_handle));
             let (open_held, opened) = INPUT_WINDOW_OPENS.with(|o| {
                 let mut opens = o.borrow_mut();
                 (
@@ -2871,6 +2874,8 @@ unsafe fn input_win_event_handle(
         // person has clicked into another program, which is in front by
         // then: it is the composing program's all the same (DCP-9).
         let commits_composition = event == EVENT_OBJECT_VALUECHANGE as u32
+            && id_object == OBJID_CLIENT
+            && id_child == CHILDID_SELF as i32
             && INPUT_PENDING_COMPOSITION.with(|p| p.borrow().is_pending_on(hwnd.0 as i64));
         if fg_pid != 0 && process_id != fg_pid && !commits_composition {
             return;
@@ -2998,8 +3003,13 @@ unsafe fn input_win_event_handle(
             // control is the person's typing, however long after its keys and
             // whatever window the person went on to (DCP-7, DCP-9): the input
             // method commits when the person clicks or moves away.
-            let commits = INPUT_PENDING_COMPOSITION
-                .with(|pending| pending.borrow_mut().take_commit(hwnd.0 as i64));
+            // Only the control's own value change, as the worker reads a
+            // control's (a window that draws many fields reports a part's
+            // otherwise).
+            let commits = id_object == OBJID_CLIENT
+                && id_child == CHILDID_SELF as i32
+                && INPUT_PENDING_COMPOSITION
+                    .with(|pending| pending.borrow_mut().take_commit(hwnd.0 as i64));
             // Only dispatch value-change if correlated with recent keyboard input
             // that targeted the SAME window (root ancestor). This prevents
             // Ctrl+S in Notepad from correlating with value changes in the
@@ -3197,6 +3207,9 @@ unsafe fn input_press_switch(point_hwnd: HWND, fg_hwnd: HWND, timestamp: u64) {
     if point_hwnd.0.is_null() {
         return;
     }
+    // A press on the control a composition is pending on ends it; a press
+    // elsewhere is the move away its commit comes with (DCP-9).
+    INPUT_PENDING_COMPOSITION.with(|p| p.borrow_mut().pointer_press_on(point_hwnd.0 as i64));
     let clicked_handle = input_root_of(point_hwnd.0 as i64);
     let fg_handle = input_root_of(fg_hwnd.0 as i64);
     if !INPUT_CONTEXTS.with(|c| c.borrow_mut().press_switches(clicked_handle, fg_handle)) {
@@ -3814,11 +3827,17 @@ unsafe extern "system" fn input_keyboard_ll_proc(
                 };
                 // A typing key with the input method on composes on its
                 // control, whose next value change is then the commit.
+                // A shortcut, or a key with a menu open, composes nothing.
+                let plain = {
+                    let (ctrl, _shift, alt, meta) = modifiers;
+                    !meta && ctrl == alt && !in_menu
+                };
                 INPUT_PENDING_COMPOSITION.with(|pending| {
                     pending.borrow_mut().key_down(
                         control,
                         input_method.is_some_and(|state| state.open),
                         kb_struct.vkCode,
+                        plain,
                     )
                 });
                 // The key's number among its window's keys, counted here,
