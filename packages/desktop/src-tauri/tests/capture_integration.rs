@@ -37,7 +37,8 @@ use docent_desktop_lib::capture::windows::WindowsCapture;
 #[path = "support/desktop_guard.rs"]
 mod desktop_guard;
 use desktop_guard::{
-    ask_for_foreground, describe_window, put_the_desktop_in_front, window_title, DesktopGuard,
+    ask_for_foreground, describe_shown_windows, describe_window, put_the_desktop_in_front,
+    window_title, DesktopGuard,
 };
 
 /// STATIC's default window procedure answers `WM_NCHITTEST` with
@@ -3343,8 +3344,12 @@ mod scroll_in_a_web_page {
     /// test panics.
     struct Browser {
         child: Child,
+        /// The browser program started.
+        exe: std::path::PathBuf,
         /// The test's folder: the page and the browser's profile.
         folder: std::path::PathBuf,
+        /// The browser's own log, chrome_debug.log in its profile folder.
+        log: std::path::PathBuf,
     }
 
     impl Drop for Browser {
@@ -3377,11 +3382,80 @@ mod scroll_in_a_web_page {
                 "--new-window",
                 "--window-position=0,0",
                 "--window-size=900,700",
+                // The browser's own log, chrome_debug.log in the profile
+                // folder, which a setup failure prints the end of.
+                "--enable-logging",
                 &url,
             ])
             .spawn()
             .expect("start the browser");
-        Browser { child, folder: dir }
+        Browser {
+            child,
+            exe,
+            folder: dir,
+            log: profile.join("chrome_debug.log"),
+        }
+    }
+
+    /// Waits up to 30 s for [`page_window`] and prints how long it took; a
+    /// setup failure if it never comes, with [`why_no_page_window`]
+    /// (docent#1110).
+    fn wait_for_page_window(browser: &mut Browser) -> HWND {
+        let start = Instant::now();
+        let waited = loop {
+            if let Some(window) = page_window() {
+                eprintln!(
+                    "the browser's page window appeared after {:?}",
+                    start.elapsed()
+                );
+                return window;
+            }
+            let waited = start.elapsed();
+            if waited >= Duration::from_secs(30) {
+                break waited;
+            }
+            thread::sleep(Duration::from_millis(300));
+        };
+        panic!("{}", why_no_page_window(browser, waited));
+    }
+
+    /// The setup failure for a page window that never appeared within
+    /// `waited`, saying what there was instead: whether the started browser
+    /// process still runs or how it exited, every process on the machine
+    /// running the browser's program (not only the started one's), every
+    /// shown top-level window, and the end of the browser's own log.
+    fn why_no_page_window(browser: &mut Browser, waited: Duration) -> String {
+        let process = match browser.child.try_wait() {
+            Ok(None) => format!("still running (pid {})", browser.child.id()),
+            Ok(Some(status)) => format!("exited: {status}"),
+            Err(error) => format!("not known: {error}"),
+        };
+        let image = browser
+            .exe
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let processes = Command::new("tasklist")
+            .args(["/FI", &format!("IMAGENAME eq {image}")])
+            .output()
+            .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+            .unwrap_or_else(|error| format!("tasklist did not run: {error}"));
+        let log = std::fs::read_to_string(&browser.log)
+            .map(|log| {
+                let lines: Vec<&str> = log.lines().collect();
+                lines[lines.len().saturating_sub(40)..].join("\n")
+            })
+            .unwrap_or_else(|error| format!("no log read: {error}"));
+        format!(
+            "SETUP FAILURE (environment, not capture): the browser's page window never appeared \
+             within {waited:?} (no shown top-level window titled {TITLE:?}...)\n\
+             browser {} process: {process}\n\
+             every {image} process on the machine, not only the started browser's:\n{processes}\n\
+             shown top-level windows:\n{}\n\
+             the end of its log:\n{log}",
+            browser.exe.display(),
+            describe_shown_windows().join("\n"),
+        )
     }
 
     /// The visible top-level window whose title starts with the page's.
@@ -3511,18 +3585,8 @@ mod scroll_in_a_web_page {
     #[serial]
     fn a_wheel_over_a_web_pages_scroll_box_names_the_box_and_its_position() {
         let _desktop = DesktopGuard::new();
-        let _browser = start_browser();
-        let start = Instant::now();
-        let window = loop {
-            if let Some(w) = page_window() {
-                break w;
-            }
-            assert!(
-                start.elapsed() < Duration::from_secs(30),
-                "SETUP FAILURE (environment, not capture): the browser's page window never appeared"
-            );
-            thread::sleep(Duration::from_millis(300));
-        };
+        let mut browser = start_browser();
+        let window = wait_for_page_window(&mut browser);
         let uia: IUIAutomation = unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED as u32);
             CoCreateInstance(&CUIAutomation, None, CLSCTX_ALL as u32).expect("create IUIAutomation")
@@ -5337,6 +5401,35 @@ mod alt_graph {
             .collect()
     }
 
+    /// Every captured action, one line each in the order captured: its
+    /// type, key, code, modifiers, value and element tag, then the hook's
+    /// counts for the session, for a failure that has to say what was
+    /// written in place of a press it did not find (docent#1111).
+    fn what_was_captured(events: &[ActionEvent]) -> String {
+        let mut lines: Vec<String> = events
+            .iter()
+            .map(|event| {
+                let v = serde_json::to_value(event).unwrap();
+                format!(
+                    "  {} type {} key {} code {} modifiers {} value {} element {}",
+                    v["timestamp"],
+                    v["type"],
+                    v["key"],
+                    v["code"],
+                    v["modifiers"],
+                    v["value"],
+                    v["element"]["tag"],
+                )
+            })
+            .collect();
+        lines.insert(0, format!("captured, {} action(s):", events.len()));
+        lines.push(format!(
+            "hook: {:?}",
+            docent_desktop_lib::capture::hook_diagnostics::snapshot()
+        ));
+        lines.join("\n")
+    }
+
     /// One step of the input a test sends.
     #[derive(Clone, Copy)]
     enum Step {
@@ -5415,17 +5508,21 @@ mod alt_graph {
         });
         assert!(
             reads.iter().all(|down| *down),
-            "Windows holds no left Ctrl of its own with the injected AltGr on layout {id}: {reads:?}"
+            "Windows holds no left Ctrl of its own with the injected AltGr on layout {id}: {reads:?}\n{}",
+            what_was_captured(&events)
         );
         assert_eq!(
             e_presses(&events),
             want_keys,
-            "each press of E, captured once, with its own modifiers"
+            "each press of E, captured once, with its own modifiers\n{}",
+            what_was_captured(&events)
         );
         let got_clicks: Vec<_> = clicks(&events).into_iter().map(modifiers_of).collect();
         assert_eq!(
-            got_clicks, want_clicks,
-            "each click, captured once, with its own modifiers"
+            got_clicks,
+            want_clicks,
+            "each click, captured once, with its own modifiers\n{}",
+            what_was_captured(&events)
         );
     }
 
@@ -5602,7 +5699,12 @@ mod alt_graph {
             });
         let held = reads[0];
         println!("left Ctrl held after AltGr's release, by Windows' state: {held}");
-        assert_eq!(e_presses(&events), vec![expected(held, false, false)]);
+        assert_eq!(
+            e_presses(&events),
+            vec![expected(held, false, false)],
+            "the press of E, captured once, with its own modifiers\n{}",
+            what_was_captured(&events)
+        );
     }
 }
 
