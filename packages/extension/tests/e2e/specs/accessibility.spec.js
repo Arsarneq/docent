@@ -76,7 +76,9 @@ async function settleFades(page) {
     // after the list is taken and the scan reads it mid-way.
     window.getComputedStyle(document.documentElement).color;
     const fades = document.getAnimations().filter((a) => a instanceof window.CSSTransition);
-    await Promise.all(fades.map((a) => a.finished));
+    // A fade that is cancelled (its element is hidden mid-way) rejects; it
+    // paints nothing more, so it has ended as far as the scan goes.
+    await Promise.all(fades.map((a) => a.finished.catch(() => {})));
   });
 }
 
@@ -318,6 +320,46 @@ for (const theme of THEMES)
       const resultViolations = await runAxe(panelPage);
       expect(resultViolations, formatViolations(resultViolations)).toHaveLength(0);
     });
+
+    // The banner's text colors are what #1080 broke on the soft accent
+    // background; the desktop panel's scan holds them, so this one does too.
+    test('regression_1080_recording_view_during_a_re_record_has_no_violations', async ({
+      panelPage,
+      serviceWorker,
+    }) => {
+      await createProjectAndRecording(panelPage, serviceWorker);
+      await panelPage.locator('#step-list [data-action="edit"]').first().click();
+      await expect(panelPage.locator('#rerecord-banner')).toBeVisible();
+
+      const violations = await runAxe(panelPage);
+      expect(violations, formatViolations(violations)).toHaveLength(0);
+    });
+
+    // The storage banner in both bands, written the way the panel receives it
+    // from the worker (docent#127); the exceeded band has its own color.
+    for (const band of ['warn', 'exceeded']) {
+      test(`the storage-quota banner in the ${band} band has no violations`, async ({
+        panelPage,
+        serviceWorker,
+      }) => {
+        await serviceWorker.evaluate(
+          (b) =>
+            chrome.storage.local.set({
+              docentStorageQuota: {
+                band: b,
+                paused: true,
+                override: false,
+                bytesInUse: b === 'warn' ? 9e6 : 1.05e7,
+              },
+            }),
+          band,
+        );
+        await expect(panelPage.locator('#storage-quota-banner')).toBeVisible();
+
+        const violations = await runAxe(panelPage);
+        expect(violations, formatViolations(violations)).toHaveLength(0);
+      });
+    }
   });
 
 // Regression: #1038 — the scan read a button's colors mid-fade after a theme
@@ -333,4 +375,22 @@ test('regression_1038_scan_reads_the_theme_after_its_fade', async ({ panelPage }
   await setTheme(panelPage, 'dark');
   const violations = await runAxe(panelPage);
   expect(violations, formatViolations(violations)).toHaveLength(0);
+});
+
+// The scan waits for every fade to end. A fade whose element is hidden while
+// it runs is cancelled, and its promise rejects: that fade paints nothing more,
+// so it has ended as far as the scan goes, and the wait must not fail.
+test('a fade cancelled while the scan waits does not fail the scan', async ({ panelPage }) => {
+  await panelPage.evaluate(() => {
+    const sheet = document.styleSheets[0];
+    sheet.insertRule('.btn { transition-duration: 3s !important; }', sheet.cssRules.length);
+  });
+  await setTheme(panelPage, 'dark');
+  // The wait takes its list of fades first, then the buttons are hidden while
+  // their 3 s fades run.
+  const settled = settleFades(panelPage);
+  await panelPage.evaluate(() => {
+    for (const b of document.querySelectorAll('.btn')) b.style.display = 'none';
+  });
+  await expect(settled).resolves.toBeUndefined();
 });
