@@ -71,9 +71,9 @@ use super::win32_bindings::{
     MSLLHOOKSTRUCT, MUI_LANGUAGE_NAME, OBJID_WINDOW, PM_NOREMOVE, POINT, PROPERTYID,
     RRF_RT_REG_DWORD, RRF_RT_REG_SZ, SMTO_ABORTIFHUNG, SMTO_BLOCK, SM_CXDOUBLECLK, SM_CYDOUBLECLK,
     UIA_HWND, VK_LWIN, VK_RWIN, VK_SHIFT, VT_EMPTY, WH_KEYBOARD_LL, WH_MOUSE_LL,
-    WINEVENT_OUTOFCONTEXT, WM_APP, WM_IME_CONTROL, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_QUIT, WM_RBUTTONDOWN,
-    WM_SYSKEYDOWN, WM_USER, WPARAM, WS_CHILD,
+    WINEVENT_OUTOFCONTEXT, WM_APP, WM_IME_CONTROL, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_QUIT,
+    WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_USER, WPARAM, WS_CHILD,
 };
 use super::win32_bindings::{
     IAgileObject, IUIAutomationCacheRequest, IUIAutomationPropertyChangedEventHandler,
@@ -691,6 +691,12 @@ thread_local! {
     /// key-down for a key already in it is a press key repeat generated.
     static INPUT_HELD_KEYS: std::cell::RefCell<super::held_keys::HeldKeys> =
         const { std::cell::RefCell::new(super::held_keys::HeldKeys::new()) };
+
+    /// The Alt key-down that may turn out to be pressed alone, from its
+    /// press to its release (DCP-13; see
+    /// [`super::worker_pool::AltAlone`]).
+    static INPUT_ALT_ALONE: std::cell::RefCell<super::worker_pool::AltAlone> =
+        const { std::cell::RefCell::new(super::worker_pool::AltAlone::new()) };
 
     /// Whose left Ctrl is down, the person's or Windows' own for AltGr, as
     /// the keyboard hook saw the left Ctrl and the right Alt go down and up
@@ -3191,6 +3197,16 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
         ) {
             focus_epoch_advance_by_person();
         }
+        // An Alt held while a button is pressed or a wheel is turned is a
+        // modifier of that input, and was not pressed alone.
+        if matches!(
+            msg as i32,
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN
+        ) || msg == WM_MOUSEWHEEL as u32
+            || msg == WM_MOUSEHWHEEL as u32
+        {
+            INPUT_ALT_ALONE.with(|alt| alt.borrow_mut().other_input());
+        }
 
         // A drag starts where the pointer first passes the threshold from a
         // kept left press; what is held there is the drag start's to state.
@@ -3710,8 +3726,10 @@ unsafe extern "system" fn input_keyboard_ll_proc(
                     _ => {
                         // The read is the same for every key. The capture
                         // timings leave out the read at a press of Shift,
-                        // Ctrl or Alt alone, as the worker leaves the press
-                        // out: the recording writes nothing for it.
+                        // Ctrl or Alt, as the worker leaves the press out.
+                        // An Alt pressed alone is written from this press
+                        // dispatched again at its release, with this read
+                        // and no timed read of its own.
                         let alone = super::worker_pool::is_shift_ctrl_or_alt(kb_struct.vkCode);
                         input_method_state_of(control, hwnd, !alone)
                     }
@@ -3727,7 +3745,7 @@ unsafe extern "system" fn input_keyboard_ll_proc(
                     KeyAttribution::NoWindow => 0,
                     _ => KEYS_DISPATCHED.for_key(window_handle, kb_struct.vkCode),
                 };
-                input_dispatch_raw_event(RawEvent {
+                let key_down = RawEvent {
                     event_type: RawEventType::Keyboard,
                     sequence_id: 0,
                     timestamp,
@@ -3796,8 +3814,15 @@ unsafe extern "system" fn input_keyboard_ll_proc(
                     held: Vec::new(),
                     window_title: None,
                     window_at_input: None,
-                });
+                };
+                // An Alt's key-down is kept until its release says whether
+                // it was pressed alone; any other key-down ends that.
+                INPUT_ALT_ALONE.with(|alt| alt.borrow_mut().key_down(&key_down, repeat));
+                input_dispatch_raw_event(key_down);
             } else {
+                // No Alt whose keys the recording keeps nothing of is
+                // written as pressed alone.
+                INPUT_ALT_ALONE.with(|alt| alt.borrow_mut().other_input());
                 // A key the recording keeps nothing of: it still goes into
                 // the accents that wait.
                 let (keyboard_layout, caps_lock) = foreground_layout_and_caps_lock(thread_id);
@@ -3820,6 +3845,15 @@ unsafe extern "system" fn input_keyboard_ll_proc(
             // pressed in an excluded window moves the focus all the same.
             if super::worker_pool::key_may_move_focus(kb_struct.vkCode, modifiers) {
                 focus_epoch_advance_by_person();
+            }
+        } else if msg == WM_KEYUP as u32 || msg == WM_SYSKEYUP as u32 {
+            // The release of an Alt pressed with nothing held and with no
+            // other input since: the press acted by itself, and is
+            // dispatched again, marked, to be written (DCP-13).
+            let kb_struct = &*(l_param.0 as *const KBDLLHOOKSTRUCT);
+            let alone = INPUT_ALT_ALONE.with(|alt| alt.borrow_mut().key_up(kb_struct.vkCode));
+            if let Some(alone) = alone {
+                input_dispatch_raw_event(alone);
             }
         }
     }

@@ -143,7 +143,9 @@ pub struct RawEvent {
     /// handle of the control that held the keyboard focus at the key (`0` when
     /// none was read, see `settle_key_on_its_control`); `part_focus` the
     /// number of the latest focus change that named a part of that control
-    /// (see [`PartFocusNote`]), with [`KEY_IN_OPEN_MENU`] in bit 62 where the
+    /// (see [`PartFocusNote`]), with [`KEY_PRESSED_ALONE`] in bit 61 on an
+    /// Alt's key-down dispatched again at its release, and
+    /// [`KEY_IN_OPEN_MENU`] in bit 62 where the
     /// system reported a menu of the key's program open at the key; and
     /// `layout_char`, in the low 32 bits, what the
     /// keyboard layout gives a punctuation key with no modifier, the dead-key
@@ -258,6 +260,62 @@ pub const CLICK_IS_MIDDLE_BUTTON: i64 = 2;
 /// number, that the system reported a menu of the key's program open at the
 /// key (on Windows the thread's menu-mode flags): the key works the menu.
 pub const KEY_IN_OPEN_MENU: i64 = 1 << 62;
+
+/// The mark, in a keystroke's `callback_params[2]` beside
+/// [`KEY_IN_OPEN_MENU`], that the key-down is an Alt's the person released
+/// with no other input between ([`AltAlone`]): the press acted by itself, and
+/// is written as a `key` (DCP-13).
+pub const KEY_PRESSED_ALONE: i64 = 1 << 61;
+
+/// The Alt key-down that may turn out to be pressed alone, kept by the
+/// Input_Thread from the press to the release. An Alt held while another key
+/// or a pointer button is pressed is a modifier, stated by that action; an
+/// Alt pressed and released with nothing between acts by itself (the system
+/// hands the keyboard to the window's menu bar), and its release hands the
+/// press back marked [`KEY_PRESSED_ALONE`] to be dispatched. Called on the
+/// hooks: no lock, and no allocation (a keystroke owns nothing on the heap).
+#[derive(Debug, Default)]
+pub struct AltAlone {
+    waiting: Option<RawEvent>,
+}
+
+impl AltAlone {
+    /// No Alt waiting.
+    pub const fn new() -> Self {
+        Self { waiting: None }
+    }
+
+    /// A key-down the keyboard hook dispatches, `repeat` where the key was
+    /// already down.
+    pub fn key_down(&mut self, raw: &RawEvent, repeat: bool) {
+        if !is_alt(raw.key_code) {
+            self.waiting = None;
+        } else if !repeat {
+            // Ctrl with Alt is AltGr, Shift with Alt switches the layout,
+            // the Windows key with Alt is the system's, and under the other
+            // Alt this one is one more key pressed while that is held: an
+            // Alt pressed under any of them does not act by itself.
+            let (ctrl, shift, alt, meta) = raw.modifiers;
+            self.waiting = (!ctrl && !shift && !alt && !meta).then(|| raw.clone());
+        }
+    }
+
+    /// A pointer button pressed or a wheel turned.
+    pub fn other_input(&mut self) {
+        self.waiting = None;
+    }
+
+    /// A key-up of `key_code`: the Alt key-down it ends, where that was
+    /// pressed alone.
+    pub fn key_up(&mut self, key_code: u32) -> Option<RawEvent> {
+        if self.waiting.as_ref()?.key_code != key_code {
+            return None;
+        }
+        let mut alone = self.waiting.take()?;
+        alone.callback_params[2] |= KEY_PRESSED_ALONE;
+        Some(alone)
+    }
+}
 
 /// The mark, in a value change's `callback_params[2]`, that no key was pressed
 /// in its window in the second before it (DCP-7): it only marks the field
@@ -2107,7 +2165,8 @@ const UNIDENTIFIED_KEY: &str = "Unidentified";
 /// - Shift, Control and Alt by the empty name, which a caller skips, by
 ///   whichever code they come: generic, left or right. A press of one is no
 ///   `key` (DCP-9, DCP-13), and a key pressed while one is held states it in
-///   its own modifiers;
+///   its own modifiers. An Alt's key-down marked as pressed alone
+///   ([`KEY_PRESSED_ALONE`]) is the one such press with a name, `Alt`;
 /// - the space bar `Space` where no layout was read;
 /// - a key with a name of its own by that name
 ///   ([`super::key_value::named_key`]), the mode keys by the language of the
@@ -2117,6 +2176,9 @@ const UNIDENTIFIED_KEY: &str = "Unidentified";
 ///   a dead key, and `Unidentified` where the layout gave nothing or was not
 ///   read. No name is guessed from the key's code.
 fn key_name(raw: &RawEvent) -> String {
+    if alt_pressed_alone(raw) {
+        return ALT_KEY.to_string();
+    }
     key_name_of(
         raw.key_code,
         raw.callback_params[0],
@@ -2420,6 +2482,22 @@ pub(crate) const fn is_shift_ctrl_or_alt(key_code: u32) -> bool {
     matches!(key_code, 0x10..=0x12 | 0xA0..=0xA5)
 }
 
+/// Whether a virtual-key code is an Alt key's, generic or left or right.
+const fn is_alt(key_code: u32) -> bool {
+    matches!(key_code, 0x12 | 0xA4 | 0xA5)
+}
+
+/// The `key` value of an Alt pressed alone ([`KEY_PRESSED_ALONE`]).
+const ALT_KEY: &str = "Alt";
+
+/// Whether a keystroke is an Alt key-down marked as pressed alone
+/// ([`KEY_PRESSED_ALONE`]).
+fn alt_pressed_alone(raw: &RawEvent) -> bool {
+    matches!(raw.event_type, RawEventType::Keyboard)
+        && is_alt(raw.key_code)
+        && raw.callback_params[2] & KEY_PRESSED_ALONE != 0
+}
+
 /// Take a key-down that is no part of the recording into the accents that
 /// wait ([`WorkerMessage::UnrecordedKey`]). Nothing is written or kept of
 /// it but what waits afterwards.
@@ -2640,12 +2718,14 @@ fn input_method_at(raw: &RawEvent) -> super::InputMethodAtKey {
 
 /// The key names that enter no character: every key with a name of its own
 /// ([`super::key_value::named_key`]) except `Process`, the key an input method
-/// took, which stands for a typing key. Shift, Control and Alt are named by
-/// no key ([`key_name`]).
+/// took, which stands for a typing key, and with `Alt`, the name of an Alt
+/// pressed alone ([`KEY_PRESSED_ALONE`]). No other press of Shift, Control or
+/// Alt is named ([`key_name`]).
 /// The function keys (`F1` to `F24`) join them by their form. The adapter's
 /// sensitive-field rule keeps the same list
 /// (`packages/desktop/src/adapter-tauri.js`).
 const NON_TEXT_KEY_NAMES: &[&str] = &[
+    "Alt",
     "Backspace",
     "Tab",
     "Enter",
@@ -3250,7 +3330,7 @@ fn key_control(raw: &RawEvent) -> i64 {
 /// control, as the Input_Thread noted it when the key was pressed
 /// (`callback_params[2]`, see [`PartFocusNote`]); `0` when there was none.
 fn key_part_focus(raw: &RawEvent) -> i64 {
-    raw.callback_params[2] & !KEY_IN_OPEN_MENU
+    raw.callback_params[2] & !(KEY_IN_OPEN_MENU | KEY_PRESSED_ALONE)
 }
 
 /// Whether a keystroke was pressed while its program had a menu open
@@ -3522,7 +3602,8 @@ impl ContextIntroductions {
     /// - A `context_switch` or `context_open` (a foreground or window-create
     ///   event) introduces its window and needs no switch; a close introduces
     ///   nothing.
-    /// - A lone Shift, Ctrl or Alt press, which the worker drops (DCP-13),
+    /// - A press of Shift, Ctrl or Alt the worker drops (DCP-13: every one
+    ///   but an Alt marked as pressed alone, which is an action),
     ///   and an event with no window, count for nothing.
     /// - Any other event is an action. The session's first, where it comes
     ///   before any switch or open, is in the session's first context, which
@@ -5601,7 +5682,7 @@ fn handle_keyboard<B: AccessibilityBackend>(
     window_rect: Option<WindowRect>,
 ) {
     // Skip the empty name: every Shift, Control or Alt keydown, generic,
-    // left or right;
+    // left or right, but an Alt's marked as pressed alone, which has a name;
     // a key pressed while they are held reads them into its own modifiers.
     // The empty name is given by the key's code alone, whatever its layout.
     if is_modifier_only_key(&key_name(raw)) {
@@ -8402,8 +8483,9 @@ mod tests {
     }
 
     /// The keys that enter no character are a closed list: exactly the names
-    /// of the keys with a name of their own, `Process` excepted. A name no
-    /// key is given has no place on it.
+    /// of the keys with a name of their own, `Process` excepted, and `Alt`,
+    /// the name an Alt pressed alone is written by. A name no key is given
+    /// has no place on it.
     #[test]
     fn the_keys_that_enter_no_character_are_the_keys_with_a_name_of_their_own() {
         use crate::capture::key_value::named_key;
@@ -8411,6 +8493,7 @@ mod tests {
             .into_iter()
             .flat_map(|language| (0..=0xFF_u32).filter_map(move |vk| named_key(vk, language)))
             .filter(|name| *name != "Process" && !is_function_key_name(name))
+            .chain([ALT_KEY])
             .collect();
         named.sort_unstable();
         named.dedup();

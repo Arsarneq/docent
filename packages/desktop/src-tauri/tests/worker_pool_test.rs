@@ -447,10 +447,10 @@ use docent_desktop_lib::capture::timing::{
 };
 use docent_desktop_lib::capture::worker_pool::{
     dispatch_introducing, focus_names_a_part, key_number_param, selection_params, worker_loop,
-    worker_loop_with_timings, AccessibilityBackend, AtDestroy, ContextIntroductions, ControlLook,
-    ControlNature, LeftBehind, OpenedWindow, PartFocusNote, PendingBuffers, ScrollPosition,
-    SelectionControl, WindowOpens, FOCUS_EPOCH_PERSON_STEP, KEY_IN_OPEN_MENU,
-    VALUE_CHANGE_WITH_NO_KEY,
+    worker_loop_with_timings, AccessibilityBackend, AltAlone, AtDestroy, ContextIntroductions,
+    ControlLook, ControlNature, LeftBehind, OpenedWindow, PartFocusNote, PendingBuffers,
+    ScrollPosition, SelectionControl, WindowOpens, FOCUS_EPOCH_PERSON_STEP, KEY_IN_OPEN_MENU,
+    KEY_PRESSED_ALONE, VALUE_CHANGE_WITH_NO_KEY,
 };
 use docent_desktop_lib::capture::{
     ActionPayload, CaptureError, CaptureMode, ElementDescription, Modifiers,
@@ -6864,6 +6864,165 @@ fn regression_998_a_typing_key_into_a_password_field_with_a_menu_open_is_its_mas
     );
 }
 
+/// The key codes of the Alt key: generic, left and right.
+const VK_MENU: u32 = 0x12;
+const VK_LMENU: u32 = 0xA4;
+const VK_RMENU: u32 = 0xA5;
+
+/// An Alt pressed and released with no other input between acts by itself
+/// (it opens the menu bar), so it is a `key`; the unmarked press the hook sends
+/// first, as every such press of Alt, writes nothing (DCP-13; docent#759,
+/// https://github.com/Arsarneq/docent/issues/759).
+#[test]
+fn regression_759_an_alt_pressed_and_released_alone_is_a_key() {
+    let (backend, _scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let harness = WorkerTestHarness::new(backend);
+
+    let pressed_at = now_ms();
+    harness.send_event(in_dialog(layout_key(1, pressed_at, VK_LMENU)));
+    thread::sleep(Duration::from_millis(150));
+    let mut alone = in_dialog(layout_key(2, pressed_at, VK_LMENU));
+    alone.callback_params[2] |= KEY_PRESSED_ALONE;
+    harness.send_event(alone);
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+    assert_eq!(types_and_keys(&events), vec!["key Alt"], "got {events:?}");
+    let ActionPayload::Key { modifiers, .. } = &events[0].payload else {
+        panic!("a key: {events:?}");
+    };
+    assert!(
+        !modifiers.alt && !modifiers.ctrl && !modifiers.shift && !modifiers.meta,
+        "the Alt is the key, and no modifier of itself: {modifiers:?}"
+    );
+    assert_eq!(events[0].timestamp, pressed_at, "the time of the press");
+    let ActionPayload::Key { element, .. } = &events[0].payload else {
+        panic!("a key: {events:?}");
+    };
+    assert_eq!(
+        element.selector, "Dialog > Edit:File name",
+        "the element that had the focus at the press"
+    );
+}
+
+/// An Alt pressed alone enters no character: in a password field it is the
+/// `key`, and no masked `type` (DCP-9, DCP-11; docent#759,
+/// https://github.com/Arsarneq/docent/issues/759).
+#[test]
+fn regression_759_an_alt_pressed_alone_in_a_password_field_is_a_key_and_no_type() {
+    let (backend, _scene, _) = MovingFocusBackend::new(password_field());
+    let harness = WorkerTestHarness::new(backend);
+
+    let mut alone = in_dialog(layout_key(1, now_ms(), VK_LMENU));
+    alone.callback_params[2] |= KEY_PRESSED_ALONE;
+    harness.send_event(alone);
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+    assert_eq!(types_and_keys(&events), vec!["key Alt"], "got {events:?}");
+}
+
+/// Which Alt key-down the release finds pressed alone: one with nothing held
+/// at it and no key or pointer input since.
+mod alt_pressed_alone {
+    use super::*;
+
+    fn alt_down(key_code: u32) -> RawEvent {
+        layout_key(7, 1_000, key_code)
+    }
+
+    #[test]
+    fn an_alt_released_with_nothing_between_is_handed_back_marked() {
+        let mut alt = AltAlone::default();
+        alt.key_down(&alt_down(VK_LMENU), false);
+        let alone = alt.key_up(VK_LMENU).expect("pressed alone");
+        assert_eq!(alone.key_code, VK_LMENU);
+        assert_eq!(alone.timestamp, 1_000, "the press, with its own time");
+        assert_ne!(alone.callback_params[2] & KEY_PRESSED_ALONE, 0);
+        assert!(alt.key_up(VK_LMENU).is_none(), "handed back once");
+    }
+
+    #[test]
+    fn a_key_pressed_while_the_alt_is_down_makes_it_a_modifier() {
+        let mut alt = AltAlone::default();
+        alt.key_down(&alt_down(VK_MENU), false);
+        alt.key_down(&layout_key(8, 1_010, 0x46), false);
+        assert!(alt.key_up(VK_MENU).is_none());
+    }
+
+    #[test]
+    fn a_pointer_press_or_a_wheel_while_the_alt_is_down_makes_it_a_modifier() {
+        let mut alt = AltAlone::default();
+        alt.key_down(&alt_down(VK_MENU), false);
+        alt.other_input();
+        assert!(alt.key_up(VK_MENU).is_none());
+    }
+
+    #[test]
+    fn the_repeats_of_a_held_alt_change_nothing() {
+        let mut alt = AltAlone::default();
+        alt.key_down(&alt_down(VK_MENU), false);
+        alt.key_down(&alt_down(VK_MENU), true);
+        assert!(
+            alt.key_up(VK_MENU).is_some(),
+            "still alone after its repeats"
+        );
+
+        alt.key_down(&alt_down(VK_MENU), false);
+        alt.key_down(&layout_key(8, 1_010, 0x46), false);
+        alt.key_down(&alt_down(VK_MENU), true);
+        assert!(
+            alt.key_up(VK_MENU).is_none(),
+            "a repeat does not make it alone again"
+        );
+    }
+
+    #[test]
+    fn an_alt_pressed_with_a_modifier_held_is_not_alone() {
+        // Ctrl with Alt is AltGr, Shift with Alt switches the layout, and the
+        // Windows key with Alt is the system's.
+        for held in [
+            (true, false, false, false),
+            (false, true, false, false),
+            (false, false, false, true),
+        ] {
+            let mut alt = AltAlone::default();
+            let mut down = alt_down(VK_MENU);
+            down.modifiers = held;
+            alt.key_down(&down, false);
+            assert!(alt.key_up(VK_MENU).is_none(), "held {held:?}");
+        }
+    }
+
+    #[test]
+    fn an_alt_pressed_while_the_other_alt_is_down_is_not_alone_and_ends_the_first() {
+        let mut alt = AltAlone::default();
+        alt.key_down(&alt_down(VK_LMENU), false);
+        let mut right = alt_down(VK_RMENU);
+        right.modifiers = (false, false, true, false);
+        alt.key_down(&right, false);
+        assert!(alt.key_up(VK_LMENU).is_none());
+        assert!(alt.key_up(VK_RMENU).is_none());
+    }
+
+    #[test]
+    fn only_the_release_of_the_alt_that_waits_hands_it_back() {
+        let mut alt = AltAlone::default();
+        alt.key_down(&alt_down(VK_RMENU), false);
+        assert!(alt.key_up(VK_LMENU).is_none());
+        let alone = alt.key_up(VK_RMENU).expect("pressed alone");
+        assert_eq!(alone.key_code, VK_RMENU);
+    }
+
+    #[test]
+    fn the_release_of_another_key_hands_back_nothing_and_keeps_the_alt() {
+        let mut alt = AltAlone::default();
+        alt.key_down(&alt_down(VK_MENU), false);
+        assert!(alt.key_up(0x46).is_none());
+        assert!(alt.key_up(VK_MENU).is_some());
+    }
+}
+
 /// A one-worker pool over `scene`, so the dispatcher and the typing worker
 /// both act on what a test dispatches, with the scene to change and the
 /// actions written.
@@ -9125,7 +9284,7 @@ fn a_window_introduced_by_a_switch_or_an_open_takes_no_further_switch() {
     assert!(contexts.switch_before(&key_in(778, 0x41), 778, 778));
 }
 
-/// A lone Shift, Ctrl or Alt press is dropped by the worker (DCP-13), so it
+/// A Shift, Ctrl or Alt press that is not written is dropped by the worker (DCP-13), so it
 /// neither introduces a window nor is the session's first context: the next
 /// key is.
 #[test]
@@ -12678,10 +12837,9 @@ fn keys_and_value_changes_typed_into_a_masked_field_are_measured() {
     }
 }
 
-/// A press of Shift, Ctrl or Alt alone is not measured: the recording writes
-/// nothing for it.
+/// A press of Shift, Ctrl or Alt that is not written is not measured.
 #[test]
-fn a_press_of_shift_ctrl_or_alt_alone_is_not_measured() {
+fn a_press_of_shift_ctrl_or_alt_that_is_not_written_is_not_measured() {
     let (backend, _scene, _) = MovingFocusBackend::new(file_name_field(""));
     let block = block_of(backend, |harness| {
         let t = now_ms();

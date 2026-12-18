@@ -455,7 +455,7 @@ impl Timing {
     }
 
     /// Leaves the event out of the timings: one a recording holds nothing
-    /// for, a press of Shift, Ctrl or Alt alone.
+    /// for, a press of Shift, Ctrl or Alt that is not written.
     pub fn leave_out(&mut self) {
         self.0 = None;
     }
