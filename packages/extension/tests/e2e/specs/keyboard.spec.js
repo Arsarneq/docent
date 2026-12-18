@@ -3664,37 +3664,107 @@ test.describe('The entry a key ends', () => {
     expect(actions[1].timestamp).toBeLessThanOrEqual(actions[2].timestamp);
   });
 
+  /**
+   * Type `c` in `selector`, select `select` characters back from its end
+   * (none for 0), press `key`, type `more`, and click elsewhere: the actions
+   * written, summarized.
+   */
+  async function typedThenKey(testPage, serviceWorker, selector, key, more, select = 0) {
+    await testPage.click(selector);
+    await testPage.keyboard.type('c');
+    for (let i = 0; i < select; i++) await testPage.keyboard.press('Shift+ArrowLeft');
+    await testPage.keyboard.press(key);
+    await testPage.keyboard.type(more);
+    await testPage.click('#elsewhere');
+    await waitForActionsToSettle(serviceWorker, testPage);
+    return summary(await getPendingActions(serviceWorker));
+  }
+
   // Regression: #1116 — the text a key enters by itself (Enter's line break,
   // Tab's tab character) was written again as a second `type` behind the
   // key, holding the text typed before and the key's own text.
   // https://github.com/Arsarneq/docent/issues/1116
-  for (const [name, selector, key, more, typed] of [
-    ['an_Enter_in_a_text_area', '#area', 'Enter', '', null],
-    ['an_Enter_in_editable_content', '#editable', 'Enter', '', null],
-    ['a_Tab_the_page_enters_as_a_tab_character', '#tabs', 'Tab', '', null],
-    ['text_typed_after_an_Enter_in_a_text_area', '#area', 'Enter', 'd', 'c\nd'],
-  ]) {
-    test(`regression_1116_${name}_is_its_key_and_no_type_for_its_own_text`, async ({
-      testPage,
-      serviceWorker,
-    }) => {
-      await testPage.click(selector);
-      await testPage.keyboard.type('c');
-      await testPage.keyboard.press(key);
-      await testPage.keyboard.type(more);
-      await testPage.click('#elsewhere');
-      await waitForActionsToSettle(serviceWorker, testPage);
+  test('regression_1116_an_Enter_in_a_text_area_is_its_key_and_no_type_for_its_line_break', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    expect(await typedThenKey(testPage, serviceWorker, '#area', 'Enter', '')).toEqual([
+      ['click', '#area'],
+      ['type', 'c', '#area'],
+      ['key', 'Enter', '#area'],
+      ['click', '#elsewhere'],
+    ]);
+  });
 
-      const actions = await getPendingActions(serviceWorker);
-      expect(summary(actions)).toEqual([
-        ['click', selector],
-        ['type', 'c', selector],
-        ['key', key, selector],
-        ...(typed === null ? [] : [['type', typed, selector]]),
-        ['click', '#elsewhere'],
-      ]);
-    });
-  }
+  // Regression: #1116 — the same for the paragraph Enter enters in editable
+  // content, which wrote the text typed before a second time.
+  // https://github.com/Arsarneq/docent/issues/1116
+  test('regression_1116_an_Enter_in_editable_content_is_its_key_and_no_type_for_its_paragraph', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    expect(await typedThenKey(testPage, serviceWorker, '#editable', 'Enter', '')).toEqual([
+      ['click', '#editable'],
+      ['type', 'c', '#editable'],
+      ['key', 'Enter', '#editable'],
+      ['click', '#elsewhere'],
+    ]);
+  });
+
+  // Regression: #1116 — the same for the tab character a page enters for Tab.
+  // https://github.com/Arsarneq/docent/issues/1116
+  test('regression_1116_a_Tab_the_page_enters_as_a_tab_character_is_its_key_and_no_type', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    expect(await typedThenKey(testPage, serviceWorker, '#tabs', 'Tab', '')).toEqual([
+      ['click', '#tabs'],
+      ['type', 'c', '#tabs'],
+      ['key', 'Tab', '#tabs'],
+      ['click', '#elsewhere'],
+    ]);
+  });
+
+  test('text_typed_after_an_Enter_in_a_text_area_is_the_whole_value', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    expect(await typedThenKey(testPage, serviceWorker, '#area', 'Enter', 'd')).toEqual([
+      ['click', '#area'],
+      ['type', 'c', '#area'],
+      ['key', 'Enter', '#area'],
+      ['type', 'c\nd', '#area'],
+      ['click', '#elsewhere'],
+    ]);
+  });
+
+  test('an_Enter_that_replaced_the_text_selected_is_its_key_and_the_type', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    expect(await typedThenKey(testPage, serviceWorker, '#area', 'Enter', '', 1)).toEqual([
+      ['click', '#area'],
+      ['type', 'c', '#area'],
+      ['key', 'ArrowLeft', '#area'],
+      ['key', 'Enter', '#area'],
+      ['type', '\n', '#area'],
+      ['click', '#elsewhere'],
+    ]);
+  });
+
+  test('a_Tab_the_page_enters_over_the_text_selected_is_its_key_and_the_type', async ({
+    testPage,
+    serviceWorker,
+  }) => {
+    expect(await typedThenKey(testPage, serviceWorker, '#tabs', 'Tab', '', 1)).toEqual([
+      ['click', '#tabs'],
+      ['type', 'c', '#tabs'],
+      ['key', 'ArrowLeft', '#tabs'],
+      ['key', 'Tab', '#tabs'],
+      ['type', '\t', '#tabs'],
+      ['click', '#elsewhere'],
+    ]);
+  });
 
   test('regression_703_text_typed_before_Tab_is_written_before_the_Tab', async ({
     testPage,

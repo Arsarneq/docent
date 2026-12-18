@@ -12542,6 +12542,32 @@ fn a_tab_that_replaced_the_text_selected_is_its_key_and_the_type() {
     );
 }
 
+/// An Enter pressed first in a field that held text before any typing there:
+/// its line break is its effect and no `type`, the field's text before it
+/// being read at the press.
+#[test]
+fn an_enter_pressed_first_in_a_field_holding_text_is_its_key_and_no_type() {
+    let (backend, scene, _) = MovingFocusBackend::new(file_name_field("abc"));
+    field_holds(&scene, "abc");
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(in_dialog(layout_key(1, now_ms(), 0x0D)));
+    thread::sleep(Duration::from_millis(150));
+    field_holds(&scene, "abc\r\n");
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(900));
+    assert_eq!(types_and_keys(&harness.shutdown()), vec!["key Enter"]);
+}
+
+/// A field that gained two tab characters for one Tab: more than the key's
+/// own text, so the field's `type`.
+#[test]
+fn a_tab_that_entered_two_tab_characters_is_its_key_and_the_type() {
+    assert_eq!(
+        typed_then_key_with_its_own_text(0x09, "c\t\t", ""),
+        vec!["type c", "key Tab", "type c\t\t"]
+    );
+}
+
 /// A field that held the accent already: the file is the same whether the
 /// value after the dead key and Tab holds one more of it or as many as
 /// before.

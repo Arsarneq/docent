@@ -1814,9 +1814,14 @@
     const behind =
       keyBehindDeadKeyDown !== null &&
       (typed || isKeysOwnText(keyBehindDeadKeyDown.key, e.inputType, e.data));
+    // A key that enters text by itself, in the field it was pressed in and
+    // with nothing selected there: what it replaced would be lost (#1116).
     const own =
       keyWithOwnTextDown !== null &&
       !keyWithOwnTextDown.secret &&
+      !keyWithOwnTextDown.replaces &&
+      keyWithOwnTextDown.taker !== null &&
+      [target, e.target].some((el) => textTaker(el) === keyWithOwnTextDown.taker) &&
       isKeysOwnText(keyWithOwnTextDown.key, e.inputType, e.data);
     const again =
       typed &&
@@ -2023,6 +2028,26 @@
   function textTaker(el) {
     const host = el?.isContentEditable === true ? editingHost(el) : el;
     return mayTakeText(host) ? host : null;
+  }
+
+  /**
+   * Whether nothing is selected in `el`, where it takes text: a text a key
+   * enters there inserts it and replaces nothing. A field whose selection
+   * cannot be read counts as one with text selected.
+   *
+   * @param {Element|null} el
+   * @returns {boolean}
+   */
+  function selectionCollapsedIn(el) {
+    const taker = textTaker(el);
+    if (!taker) return false;
+    if (taker.isContentEditable) {
+      const root = taker.getRootNode();
+      const selection = root.getSelection?.() ?? document.getSelection();
+      return selection?.isCollapsed ?? false;
+    }
+    const start = taker.selectionStart;
+    return typeof start === 'number' && start === taker.selectionEnd;
   }
 
   /** Mark `field` as having taken a paste or a drop; nothing is written. */
@@ -2669,7 +2694,13 @@
       if (mayBeText || press.behindDead) pendingKeys.push(press);
       else writeKeyPress(press);
       if (!mayBeText && !press.behindDead && (key === 'Tab' || key === 'Enter')) {
-        keyWithOwnTextDown = { code: e.code, key, secret: Boolean(secret) };
+        keyWithOwnTextDown = {
+          code: e.code,
+          key,
+          secret: Boolean(secret),
+          taker: textTaker(field),
+          replaces: !selectionCollapsedIn(field),
+        };
       }
       if (press.behindDead) {
         // In a sensitive element nothing changes: the dead key there is the
