@@ -5811,9 +5811,8 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
     /// A report that names its window as a whole is the window's own
     /// element where the window holds the focus only itself; where it holds
     /// other focusable elements the report does not say which has the focus,
-    /// and no element is given. A report that names a part is the
-    /// accessible object of the event (`AccessibleObjectFromEvent`), as UI
-    /// Automation gives it.
+    /// and no element is given. Nor is one given for a report that names a
+    /// part of a window: the caller reads the focused element for those.
     fn describe_focus_event(
         &self,
         window: i64,
