@@ -1053,8 +1053,8 @@
   }
 
   /**
-   * The modifier keys that do nothing pressed alone. One pressed alone is no key
-   * press to write: an action states the modifiers held at it. The Meta key is
+   * The modifier keys. One pressed alone is no key press to write, but an Alt
+   * (altWaitingAlone): an action states the modifiers held at it. The Meta key is
    * not among them: the system acts on its press by itself, so it is written.
    */
   const MODIFIER_KEYS = ['Shift', 'Control', 'Alt', 'AltGraph'];
@@ -1105,7 +1105,8 @@
    * What a key press is, by its key value (#702):
    *
    *   - `modifier`: Shift, Ctrl, Alt or AltGr. Pressed alone it is no press to
-   *     write: an action states the modifiers held at it;
+   *     write, but an Alt (altWaitingAlone): an action states the modifiers
+   *     held at it;
    *   - `composed`: a key the input method takes (`Process`, an empty key
    *     value, or any key pressed while a composition is open), whose text
    *     arrives as the composition;
@@ -1222,6 +1223,29 @@
       return was || down.has('AltRight');
     }
     return was;
+  }
+
+  /**
+   * The Alt that waits to be known as pressed alone, by its `code`, after key
+   * event `e`, where `waiting` is the answer before it and `down` the keys this
+   * document saw go down. An Alt pressed with no Ctrl, Shift, Meta or other Alt
+   * held waits; its repeats leave it waiting; any other key press ends the wait,
+   * and so does its own release, before which the caller reads the wait: an Alt
+   * let go while it still waits was pressed alone (#759). A pointer press and a
+   * wheel turn end the wait too, which is the caller's to note. The right Alt
+   * the browser names `AltGraph` is no Alt here.
+   *
+   * @param {string|null} waiting
+   * @param {{type: string, code: string, key: string, repeat: boolean, ctrlKey?: boolean, shiftKey?: boolean, metaKey?: boolean}} e — a keydown or keyup
+   * @param {{has(code: string): boolean}} down
+   * @returns {string|null}
+   */
+  function altWaitingAlone(waiting, e, down) {
+    if (e.type === 'keyup') return e.code === waiting ? null : waiting;
+    if (e.repeat && e.code === waiting) return waiting;
+    if (e.key !== 'Alt' || e.repeat) return null;
+    const otherAlt = e.code === 'AltLeft' ? 'AltRight' : 'AltLeft';
+    return e.ctrlKey || e.shiftKey || e.metaKey || down.has(otherAlt) ? null : e.code;
   }
 
   /**
@@ -1805,6 +1829,10 @@
   // Whether a left Ctrl went up within the AltGr still held: Windows then
   // gives programs the right Alt as an Alt (leftCtrlLetGoWithinAltGr, #862).
   let leftCtrlLetGo = false;
+  // The Alt that waits to be known as pressed alone (altWaitingAlone, #759):
+  // its `code`, and the press as it is written if the Alt is let go while it
+  // still waits. Null while none waits.
+  let altAlone = null;
   /** What this document knows of the keys held, for `modifiersOf` (#862). */
   const keysKnown = () => ({
     windows: ON_WINDOWS,
@@ -2150,6 +2178,8 @@
     'mousedown',
     (e) => {
       if (!e.isTrusted) return;
+      // An Alt held at a pointer press is a modifier (#759).
+      altAlone = null;
       notePressForScroll(e);
       if (!active) return;
       // A scroll still settling was made before this press of the left, the
@@ -2221,6 +2251,9 @@
   document.addEventListener(
     'click',
     (e) => {
+      // A click the page was sent with no press before it (a page that keeps
+      // its pointer press from becoming a mouse press) is a pointer press too.
+      if (e.isTrusted) altAlone = null;
       if (!active) return;
       if (!e.isTrusted) return;
       // A click with no pointer, sent while the browser handles a written key
@@ -2295,6 +2328,7 @@
   document.addEventListener(
     'contextmenu',
     (e) => {
+      if (e.isTrusted) altAlone = null;
       if (!active) return;
       if (!e.isTrusted) return;
       // A menu asked for with a key (the Menu key, Shift+F10) is that key's
@@ -2318,9 +2352,9 @@
   // ─── Keyboard capture ─────────────────────────────────────────────────────────
   // Writes every key press that is not text as a `key`, on the focused element
   // or on the body when nothing is focused: named keys (Enter, Backspace, F2),
-  // shortcuts, and character keys that entered no text. Shift, Ctrl, Alt and
-  // AltGr pressed alone, and keys the input method takes, are no press to
-  // write. Each press is written with the browser's own repeat flag, so a held
+  // shortcuts, and character keys that entered no text. Shift, Ctrl and AltGr
+  // pressed alone, and keys the input method takes, are no press to write; an
+  // Alt pressed alone is written when it is let go (`altAlone`). Each press is written with the browser's own repeat flag, so a held
   // key's generated presses are told from the physical one.
 
   /**
@@ -2370,6 +2404,9 @@
     (e) => {
       if (!e.isTrusted) return;
       leftCtrlLetGo = leftCtrlLetGoWithinAltGr(leftCtrlLetGo, e, keysDown);
+      // Read before this press is among the keys down: the other Alt held.
+      const altWaits = altWaitingAlone(altAlone?.code ?? null, e, keysDown);
+      if (altWaits === null || !active) altAlone = null;
       noteScrollInput(e);
       // A paste key marks its field also while the recording is off (ECP-15).
       if (!active) {
@@ -2482,7 +2519,38 @@
       if (entersText && fieldInFocus && takesEntry(fieldInFocus)) {
         fieldsEditedByKey.add(fieldInFocus);
       }
-      // No press to write: a modifier alone, and a key the input method takes.
+      // An Alt pressed with no other modifier held is written when it is let
+      // go with no key, pointer press or wheel turn in between, as the press
+      // it was here: its time, its element, and no modifier, the Alt being
+      // the key (#759).
+      const altEl = document.activeElement;
+      if (altWaits !== null && !e.repeat && !e.isComposing && altEl) {
+        altAlone = {
+          code: altWaits,
+          press: {
+            el: altEl,
+            field,
+            entry,
+            code: e.code,
+            key: 'Alt',
+            // Let go by the time it is written: never named as held.
+            downByThis: false,
+            secret: null,
+            edits: false,
+            action: {
+              type: 'key',
+              timestamp: Date.now(),
+              key: 'Alt',
+              modifiers: { ...modifiers, alt: false },
+              repeat: false,
+              code: e.code,
+              held_keys: heldKeys(e.code),
+              element: describeElement(altEl),
+            },
+          },
+        };
+      }
+      // No press to write here: a modifier, and a key the input method takes.
       if (kind === 'modifier' || kind === 'composed') return;
       // A key the input method does not take: no composition is open any
       // more, also where the browser sent no end for it (a page that took
@@ -2586,6 +2654,11 @@
       if (!e.isTrusted) return;
       // A press released with no text entered was a key.
       if (active) resolvePendingKeys(waitsForMore);
+      // An Alt let go while it still waits was pressed alone: it is a key.
+      // A dead key that waits is left waiting, as at any press of a modifier.
+      const aloneAlt = altAlone?.code === e.code ? altAlone.press : null;
+      if (aloneAlt) altAlone = null;
+      if (active && aloneAlt) writeKeyPress(aloneAlt);
       // A release ends the key's time among the held keys whether or not the
       // recording is on: a key released while it is off is not down after it.
       // The worker is told of the release of a key named as held, and of one
@@ -2630,6 +2703,9 @@
       pasteKeysDown.clear();
       keysDown.clear();
       leftCtrlLetGo = false;
+      // An Alt still held as the window is left was pressed with whatever
+      // took the window away (Alt+Tab), which this document is not told.
+      altAlone = null;
       downUnderMeta.clear();
       repeatedFromElsewhere.clear();
       // A press held for a scroll is released elsewhere.
@@ -3001,7 +3077,10 @@
 
   /** The person's wheel turn, key press or lifted touch is scroll input. */
   function noteScrollInput(e) {
-    if (e.isTrusted) scrollInputAt = Date.now();
+    if (!e.isTrusted) return;
+    scrollInputAt = Date.now();
+    // An Alt held at a wheel turn is a modifier (#759).
+    if (e.type === 'wheel') altAlone = null;
   }
 
   /** A lifted touch ends the touch held; its scroll may still run on. */
@@ -3021,7 +3100,19 @@
   document.addEventListener(
     'touchstart',
     (e) => {
-      if (e.isTrusted) scrollPressHeld = true;
+      if (!e.isTrusted) return;
+      scrollPressHeld = true;
+      altAlone = null;
+    },
+    { capture: true, passive: true },
+  );
+
+  // A pointer press ends the wait of an Alt held at it, also where the page
+  // keeps it from becoming the mouse press the listeners above are sent (#759).
+  document.addEventListener(
+    'pointerdown',
+    (e) => {
+      if (e.isTrusted) altAlone = null;
     },
     { capture: true, passive: true },
   );
@@ -3149,6 +3240,10 @@
       return false;
     }
     if (message?.type !== 'END_TYPING') return false;
+    // The worker ends the typing at a pointer press in another frame of the
+    // tab, where an Alt held is a modifier, and at a step commit, which a
+    // press in the panel makes.
+    altAlone = null;
     if (!active) {
       sendResponse({ ok: true, heldReports: { ...heldReports } });
       return false;
