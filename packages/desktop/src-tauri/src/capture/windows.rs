@@ -4681,9 +4681,28 @@ pub(crate) unsafe fn uia_element_to_description(
     uia: &IUIAutomation,
     element: &IUIAutomationElement,
 ) -> Option<ElementDescription> {
-    let (mut props, control_type_id, window_root, _) = gather_native_properties(uia, element);
+    describe_in_view(uia, element, UiaView::Control)
+}
+
+/// The UI Automation view an element is described in: its tree path walked
+/// and its locator candidates counted in it (locator resolution, desktop).
+/// The Control view for every element but a scroll's container, which the
+/// Raw view holds where the Control view leaves it out (desktop DCP-13).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UiaView {
+    Control,
+    Raw,
+}
+
+/// [`uia_element_to_description`] in `view`.
+unsafe fn describe_in_view(
+    uia: &IUIAutomation,
+    element: &IUIAutomationElement,
+    view: UiaView,
+) -> Option<ElementDescription> {
+    let (mut props, control_type_id, window_root, _) = gather_native_properties(uia, element, view);
     if let Some(root) = window_root {
-        props.measurements = measure_candidates(uia, &root, element, control_type_id, &props);
+        props.measurements = measure_candidates(uia, &root, element, control_type_id, &props, view);
     }
     Some(map_element(&props))
 }
@@ -4699,7 +4718,7 @@ pub(crate) unsafe fn uia_element_to_description_unmeasured(
     element: &IUIAutomationElement,
 ) -> Option<ElementDescription> {
     let (props, _control_type_id, _window_root, _window_handle) =
-        gather_native_properties(uia, element);
+        gather_native_properties(uia, element, UiaView::Control);
     Some(map_element(&props))
 }
 
@@ -4709,10 +4728,11 @@ pub(crate) unsafe fn uia_element_to_description_unmeasured(
 /// window-root position. Returns the raw control-type id (measurement
 /// conditions match on it), the top-level window element (the measurement
 /// scope), when resolvable, and the top-level window handle (`0` when none
-/// resolved).
+/// resolved). The tree path is walked in `view`.
 unsafe fn gather_native_properties(
     uia: &IUIAutomation,
     element: &IUIAutomationElement,
+    view: UiaView,
 ) -> (
     NativeElementProperties,
     i32,
@@ -4736,7 +4756,7 @@ unsafe fn gather_native_properties(
     let level = get_i32_property(element, UIA_LevelPropertyId);
 
     let (tree_path, window_root_offset, window_root, window_handle, language) =
-        build_tree_path_with_root(uia, element);
+        build_tree_path_with_root(uia, element, view);
 
     let props = NativeElementProperties {
         tag: control_type_name(control_type_id).to_string(),
@@ -4792,8 +4812,23 @@ fn bstr_variant(value: &str) -> Variant {
     Variant::from(BSTR::from(value))
 }
 
-/// AND a candidate's property condition with `IsControlElement == true`,
-/// emulating the Control view for `FindAll` (which has no view parameter).
+/// A cache request whose tree filter is the Raw view: given to a call that
+/// takes one, it makes the call see every element, those the Control view
+/// leaves out included.
+unsafe fn raw_view_request(uia: &IUIAutomation) -> Option<IUIAutomationCacheRequest> {
+    let request = uia.CreateCacheRequest().ok()?;
+    if request
+        .SetTreeFilter(&uia.RawViewCondition().ok()?)
+        .is_err()
+    {
+        return None;
+    }
+    Some(request)
+}
+
+/// AND a candidate's property condition with `IsControlElement == true`:
+/// the Control view, which `FindAll` searches already, stated in the
+/// condition itself.
 unsafe fn control_view_condition(
     uia: &IUIAutomation,
     condition: &IUIAutomationCondition,
@@ -4807,15 +4842,29 @@ unsafe fn control_view_condition(
 /// Measure one candidate: ONE `FindAll(TreeScope_Subtree, …)` over the window
 /// root (window itself included), then a bounded identity scan. Returns
 /// `None` when the query failed (pair absent = not measured); a query that
-/// matched nothing is a measured zero.
+/// matched nothing is a measured zero. In the Control view the condition is
+/// narrowed to control elements; in the Raw view the search runs with a
+/// cache request whose tree filter is the Raw view, as `FindAll` alone
+/// searches the Control view and finds no element it leaves out.
 unsafe fn measure_pair(
     uia: &IUIAutomation,
     scope: &IUIAutomationElement,
     target: &IUIAutomationElement,
     condition: &IUIAutomationCondition,
+    view: UiaView,
 ) -> Option<MeasuredPair> {
-    let cond = control_view_condition(uia, condition)?;
-    let found = scope.FindAll(TreeScope_Subtree, &cond).ok()?;
+    let found = match view {
+        UiaView::Control => {
+            let cond = control_view_condition(uia, condition)?;
+            scope.FindAll(TreeScope_Subtree, &cond).ok()?
+        }
+        UiaView::Raw => {
+            let request = raw_view_request(uia)?;
+            scope
+                .FindAllBuildCache(TreeScope_Subtree, condition, &request)
+                .ok()?
+        }
+    };
     let len = found.Length().ok()?;
     scan_for_target(len, |i| {
         found.GetElement(i).is_ok_and(|el| {
@@ -4837,6 +4886,7 @@ unsafe fn measure_candidates(
     target: &IUIAutomationElement,
     control_type_id: i32,
     props: &NativeElementProperties,
+    view: UiaView,
 ) -> LocatorMeasurements {
     let mut m = LocatorMeasurements::default();
 
@@ -4845,7 +4895,7 @@ unsafe fn measure_candidates(
             UIA_AutomationIdPropertyId,
             bstr_variant(&props.automation_id).as_raw(),
         ) {
-            m.automation_id = measure_pair(uia, scope, target, &cond);
+            m.automation_id = measure_pair(uia, scope, target, &cond, view);
         }
     }
 
@@ -4858,7 +4908,7 @@ unsafe fn measure_candidates(
             uia.CreatePropertyCondition(UIA_NamePropertyId, bstr_variant(&props.name).as_raw());
         if let (Ok(type_cond), Ok(name_cond)) = (type_cond, name_cond) {
             if let Ok(cond) = uia.CreateAndCondition(&type_cond, &name_cond) {
-                m.role_name = measure_pair(uia, scope, target, &cond);
+                m.role_name = measure_pair(uia, scope, target, &cond, view);
             }
         }
     }
@@ -4868,7 +4918,7 @@ unsafe fn measure_candidates(
             UIA_ClassNamePropertyId,
             bstr_variant(&props.class_name).as_raw(),
         ) {
-            m.class_name = measure_pair(uia, scope, target, &cond);
+            m.class_name = measure_pair(uia, scope, target, &cond, view);
         }
     }
 
@@ -5010,7 +5060,7 @@ unsafe fn top_level_hwnd(native_hwnd: i32) -> i64 {
 }
 
 /// Build the tree path for a UIA element (docent#139): [`walk_tree_path`]
-/// over the nodes of UI Automation's control view, which holds the cap, the
+/// over the nodes of `view`, which holds the cap, the
 /// window-root rule and the language rule. Windowless providers (WPF/XAML
 /// children, Chromium content, DirectUI) report `NativeWindowHandle` = 0 for
 /// themselves, so the top-level window is resolved from their hwnd-backed
@@ -5021,6 +5071,7 @@ unsafe fn top_level_hwnd(native_hwnd: i32) -> i64 {
 unsafe fn build_tree_path_with_root(
     uia: &IUIAutomation,
     element: &IUIAutomationElement,
+    view: UiaView,
 ) -> (
     Vec<String>,
     Option<usize>,
@@ -5028,7 +5079,10 @@ unsafe fn build_tree_path_with_root(
     i64,
     String,
 ) {
-    let walker = uia.ControlViewWalker().ok();
+    let walker = match view {
+        UiaView::Control => uia.ControlViewWalker().ok(),
+        UiaView::Raw => uia.RawViewWalker().ok(),
+    };
     let walked = walk_tree_path(
         &UiaPathNode {
             walker: walker.as_ref(),
@@ -5052,7 +5106,7 @@ unsafe fn build_tree_path_with_root(
 }
 
 /// A UI Automation element as the tree-path walk reads it, its parents read
-/// through the control view.
+/// through the walker of the view it is described in.
 struct UiaPathNode<'a> {
     walker: Option<&'a IUIAutomationTreeWalker>,
     element: IUIAutomationElement,
@@ -5635,8 +5689,16 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
     fn scroll_position_at_point(&self, x: i32, y: i32) -> Option<ScrollPosition> {
         let uia = self.uia.as_ref()?;
         unsafe {
-            let walker = uia.ControlViewWalker().ok()?;
-            let mut current = uia.ElementFromPoint(POINT { x, y }).ok()?;
+            // Both the element at the point and its ancestors are taken in
+            // the Raw view: a provider can leave a container that scrolls
+            // out of the Control view (Chromium does with a web page's
+            // scroll box), and ElementFromPoint alone gives the nearest
+            // Control-view element, passing over it (desktop DCP-13).
+            let walker = uia.RawViewWalker().ok()?;
+            let request = raw_view_request(uia)?;
+            let mut current = uia
+                .ElementFromPointBuildCache(POINT { x, y }, &request)
+                .ok()?;
             for _ in 0..SELECTION_WALK_LIMIT {
                 let scrolls = property_value(&current, UIA_IsScrollPatternAvailablePropertyId)
                     .and_then(|v| v.as_bool())
@@ -5669,7 +5731,7 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
                         return Some(ScrollPosition {
                             vertical_percent: vertical,
                             horizontal_percent: horizontal,
-                            element: uia_element_to_description(uia, &current)?,
+                            element: describe_in_view(uia, &current, UiaView::Raw)?,
                         });
                     }
                 }

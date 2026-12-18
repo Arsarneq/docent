@@ -643,7 +643,9 @@ pub struct PendingBuffers {
 /// the element the report named is the one the key went to, whatever has the
 /// focus when a worker gets to the key. The description is made by a worker
 /// other than the typing worker, and read by the typing worker for a key
-/// that names no element otherwise.
+/// that names no element otherwise, and for a key that enters no text whose
+/// focused element was read behind a reported focus change
+/// ([`FocusLooks::element_come`]).
 #[derive(Debug, Default)]
 pub struct FocusLooks {
     /// Oldest first, at most [`FocusLooks::KEPT`].
@@ -698,6 +700,32 @@ impl FocusLooks {
         self.answered.notify_all();
     }
 
+    /// The element described at the focus change counted as `epoch`, where
+    /// the description has come and it is in the top-level window
+    /// `context_id`. Never waits, and gives up no description on its way.
+    fn element_come(&self, context_id: Option<i64>, epoch: u64) -> Option<ElementDescription> {
+        let context = context_id?;
+        if epoch == 0 {
+            return None;
+        }
+        match self.lock().iter().find(|(e, _)| *e == epoch) {
+            Some((_, FocusLook::Answered(found))) => Self::in_window(found, context),
+            _ => None,
+        }
+    }
+
+    /// The element of a description that has come, where it is in the
+    /// top-level window `context`.
+    fn in_window(
+        found: &Option<(i64, Box<ElementDescription>)>,
+        context: i64,
+    ) -> Option<ElementDescription> {
+        found
+            .as_ref()
+            .filter(|(root, _)| *root == context)
+            .map(|(_, element)| (**element).clone())
+    }
+
     /// Whether a description for `epoch` can still be taken by a key.
     fn awaits(&self, epoch: u64) -> bool {
         self.lock()
@@ -720,10 +748,7 @@ impl FocusLooks {
             match looks.iter_mut().find(|(e, _)| *e == epoch) {
                 None => return None,
                 Some((_, FocusLook::Answered(found))) => {
-                    return found
-                        .as_ref()
-                        .filter(|(root, _)| *root == context)
-                        .map(|(_, element)| (**element).clone());
+                    return Self::in_window(found, context);
                 }
                 Some((_, look @ FocusLook::Awaited)) => {
                     let left = deadline.saturating_duration_since(std::time::Instant::now());
@@ -2981,6 +3006,12 @@ fn takes_no_typed_text(element: &ElementDescription) -> bool {
 /// [`RawEvent::focus_epoch`]).
 pub const FOCUS_EPOCH_PERSON_STEP: u64 = 1 << 32;
 
+/// The programs' half of a focus epoch: the focus and foreground changes
+/// programs reported.
+fn program_half(epoch: u64) -> u64 {
+    epoch % FOCUS_EPOCH_PERSON_STEP
+}
+
 /// Whether the person did something that can move the focus between the
 /// dispatch of `raw` and the moment `epoch_now` was read: a mouse-down or a
 /// focus-moving key other than `raw` itself (a focus-moving key starts the
@@ -4580,6 +4611,9 @@ struct FocusedNow {
     /// The person clicked or pressed a focus-moving key since the event: the
     /// element is, as far as anyone can tell, not the event's.
     person_moved_focus: bool,
+    /// A program reported a focus or foreground change since the event's
+    /// dispatch: the element can be the one the focus moved to.
+    reported_change: bool,
 }
 
 /// Describe the focused element for a keystroke or value change of
@@ -4615,6 +4649,9 @@ fn describe_focused_for<B: AccessibilityBackend>(
         element,
         focus_stands: counted && epoch_before == raw.focus_epoch && epoch_after == raw.focus_epoch,
         person_moved_focus: counted && person_moved_focus_between(raw, epoch_after),
+        reported_change: counted
+            && (program_half(epoch_before) != program_half(raw.focus_epoch)
+                || program_half(epoch_after) != program_half(raw.focus_epoch)),
     })
 }
 
@@ -6182,7 +6219,10 @@ fn handle_keyboard<B: AccessibilityBackend>(
     // that moved the focus without reporting it gets a fresh description.
     // Otherwise the focused element is asked for, and taken only while the
     // key's window is still in front; a key whose window closed or was left
-    // names no element rather than whatever has focus at this moment.
+    // names no element rather than whatever has focus at this moment. A key
+    // that enters no text, read behind a reported focus change, takes the
+    // element described at its own focus change in place of the one read
+    // (below, once the key is named).
     //
     // Before any of that: the key carries the handle of the control that held
     // the focus when it was pressed, and where that settles the element no
@@ -6229,7 +6269,10 @@ fn handle_keyboard<B: AccessibilityBackend>(
     // The key names the element described at its focus change, and nothing
     // read for the key itself.
     let mut at_focus_change = false;
-    let (mut element, mark, mut unknowable) = match (on_control, remembered) {
+    // The focused element was read for the key after a program reported a
+    // focus change behind the press: it can be the one the focus moved to.
+    let mut behind_reported_change = false;
+    let (mut element, mut mark, mut unknowable) = match (on_control, remembered) {
         (Some(element), _) => (element, None, false),
         (None, Some((element, mark))) => (element, Some(mark), false),
         (None, None) => {
@@ -6244,7 +6287,9 @@ fn handle_keyboard<B: AccessibilityBackend>(
                     element: Some(element),
                     focus_stands,
                     person_moved_focus: false,
+                    reported_change,
                 }) => {
+                    behind_reported_change = reported_change;
                     if focus_stands {
                         state.typing_focus = Some(TypingFocus {
                             context_id,
@@ -6273,9 +6318,6 @@ fn handle_keyboard<B: AccessibilityBackend>(
     };
     // The gap to the moment this worker settled the key's element.
     stamp_described_after(&mut element, raw.timestamp);
-    let described_at = raw
-        .timestamp
-        .saturating_add(element.described_after_ms.unwrap_or(0));
     // What the layout gives the key and the keys held at it: asked only now,
     // off the keyboard hook and with the element settled. The first ask of a
     // layout builds its table, which takes long enough for the focus to move.
@@ -6293,6 +6335,27 @@ fn handle_keyboard<B: AccessibilityBackend>(
         stamp_described_after(&mut element, raw.timestamp);
         unknowable = true;
     }
+    // A key that enters no text, read behind a reported focus change: the
+    // element described at the key's own focus change is the one it was
+    // pressed on, where that description has come and names another element
+    // than the one read now. The key has an element already, so a
+    // description still on its way is not waited for. The element read now
+    // is not the key's then: its mark is dropped, so a value change of the
+    // focused element is not taken for the key's.
+    if behind_reported_change && !enters_text_in_password_field(raw, &key) {
+        if let Some(pressed_on) = state
+            .focus_looks
+            .element_come(context_id, raw.focus_epoch)
+            .filter(|pressed_on| !same_field(pressed_on, &element))
+        {
+            element = pressed_on;
+            stamp_described_after(&mut element, raw.timestamp);
+            mark = None;
+        }
+    }
+    let described_at = raw
+        .timestamp
+        .saturating_add(element.described_after_ms.unwrap_or(0));
     let key_element = element.clone();
     // A paste key marks the field it was pressed in, whether or not the
     // program pasted anything (DCP-9): any control that can take typed text,
