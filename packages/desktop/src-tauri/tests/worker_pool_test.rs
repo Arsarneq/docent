@@ -12631,6 +12631,102 @@ fn a_dead_key_and_a_character_key_are_text_where_no_accent_waited_behind_the_key
     );
 }
 
+/// `a`, `b`, a dead key, ArrowLeft, the dead key and `x` in a field read
+/// through its control, with the field's value as `reads` give it at each
+/// key's number. The value change of the second dead key is taken up before
+/// the `x` where `before_x`, and behind it otherwise; one more follows.
+fn dead_key_arrow_dead_key_and_a_character(
+    reads: &[(&'static str, u64)],
+    before_x: bool,
+) -> Vec<String> {
+    let dead_in_field = |seq: u64, number: u64| {
+        let mut dead = dead_key(seq);
+        dead.callback_params[1] = FIELD;
+        numbered_in_field(dead, number)
+    };
+    let (backend, _scene, _queue, _controls) =
+        MovingFocusBackend::with_controls(save_button_focused(), field_with_reads(reads));
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(numbered_in_field(layout_key(1, now_ms(), 0x41), 1));
+    harness.send_event(control_value_change(2, now_ms(), FIELD));
+    harness.send_event(numbered_in_field(layout_key(3, now_ms(), 0x42), 2));
+    harness.send_event(control_value_change(4, now_ms(), FIELD));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_in_field(5, 3));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(numbered_in_field(layout_key(6, now_ms(), 0x25), 4));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_in_field(7, 5));
+    let x = numbered_in_field(layout_key(9, now_ms(), 0x58), 6);
+    if before_x {
+        harness.send_event(control_value_change(8, now_ms(), FIELD));
+        harness.send_event(x);
+    } else {
+        harness.send_event(x);
+        harness.send_event(control_value_change(8, now_ms(), FIELD));
+    }
+    harness.send_event(control_value_change(10, now_ms(), FIELD));
+    thread::sleep(Duration::from_millis(900));
+    harness.event_tx.send(WorkerMessage::EndTyping).unwrap();
+    types_and_keys(&harness.shutdown())
+}
+
+/// The value change of the second dead key is read only after the `x` was
+/// dispatched, so its value is not taken; the value read in time behind it
+/// still shows that dead key's accent beside the one that waited, and the
+/// dead key is a key ahead of the `type`.
+#[test]
+fn regression_773_the_value_of_the_second_dead_key_read_after_the_character_key_was_dispatched() {
+    assert_eq!(
+        dead_key_arrow_dead_key_and_a_character(
+            &[
+                ("a", 1),
+                ("ab", 2),
+                ("ab", 3),
+                ("ab", 5),
+                ("a\u{b4}\u{b4}b", 6),
+                ("a\u{b4}\u{b4}xb", 6)
+            ],
+            true
+        ),
+        vec![
+            "type ab",
+            "key Dead",
+            "key ArrowLeft",
+            "key Dead",
+            "type a\u{b4}\u{b4}xb"
+        ]
+    );
+}
+
+/// The program is ahead of the reader: the field read at the second dead
+/// key's press already holds what the program entered at it. What the field
+/// gained is counted from before the first dead key, so the second is a key
+/// all the same.
+#[test]
+fn regression_773_the_field_read_at_the_second_dead_key_already_holds_its_accents() {
+    assert_eq!(
+        dead_key_arrow_dead_key_and_a_character(
+            &[
+                ("a", 1),
+                ("ab", 2),
+                ("ab", 3),
+                ("a\u{b4}\u{b4}b", 5),
+                ("a\u{b4}\u{b4}b", 6),
+                ("a\u{b4}\u{b4}xb", 6)
+            ],
+            false
+        ),
+        vec![
+            "type ab",
+            "key Dead",
+            "key ArrowLeft",
+            "key Dead",
+            "type a\u{b4}\u{b4}xb"
+        ]
+    );
+}
+
 /// Text typed in the field after such keys is its `type` as before, holding
 /// the field's whole value, and a dead key pressed twice after it is text
 /// again.
