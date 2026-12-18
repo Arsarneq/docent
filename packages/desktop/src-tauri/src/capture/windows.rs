@@ -95,7 +95,7 @@ use super::pre_capture::{
 use super::scroll::KeyAttribution;
 use super::selection_input::SelectionInput;
 use super::timing;
-use super::timing_lines::Timings;
+use super::timing_lines::{Step, Subject, Timings};
 use super::waiting_accents::NoList;
 use super::worker_pool::{
     fallback_drain_and_seal, worker_loop_with_timings, AccessibilityBackend, ClickPress,
@@ -663,6 +663,10 @@ thread_local! {
     /// timeout (`timing::input_method_read_timeout_ms`); 0 until then, and
     /// where the hook does not read.
     static INPUT_METHOD_QUESTION_LIMIT_MS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// The capture's timings, for the keyboard hook to note its read of the
+    /// input method in; `None` until the session's start sets them.
+    static INPUT_TIMINGS: std::cell::RefCell<Option<Timings>> =
+        const { std::cell::RefCell::new(None) };
 
     /// Timestamp of the most recent low-level input event (button press or
     /// release, key press, or wheel). Used to correlate WinEvent callbacks
@@ -1292,6 +1296,7 @@ impl CaptureLayer for WindowsCapture {
         // never capture or flush.
         let (hooks_ready_tx, hooks_ready_rx) =
             std::sync::mpsc::channel::<Result<(), CaptureError>>();
+        let timings_for_input = self.timings.clone();
 
         let input_handle = thread::spawn(move || -> Result<(), CaptureError> {
             let thread_id = unsafe { GetCurrentThreadId() };
@@ -1329,6 +1334,7 @@ impl CaptureLayer for WindowsCapture {
                 raw_tx,
                 flush_requests,
                 hooks_ready_tx,
+                timings_for_input,
             )
         });
         self.input_thread = Some(input_handle);
@@ -1548,6 +1554,7 @@ impl CaptureLayer for WindowsCapture {
 /// # Requirements
 ///
 /// 1.1–1.5, 10.1–10.4
+#[allow(clippy::too_many_arguments)]
 fn input_thread_main(
     active: Arc<AtomicBool>,
     excluded_pid: Arc<AtomicU32>,
@@ -1556,6 +1563,7 @@ fn input_thread_main(
     raw_tx: std::sync::mpsc::Sender<BridgeMessage>,
     flush_requests: FlushQueue,
     hooks_ready: std::sync::mpsc::Sender<Result<(), CaptureError>>,
+    timings: Timings,
 ) -> Result<(), CaptureError> {
     // --- COM initialisation (STA, needed for the message pump) ---
     unsafe {
@@ -1586,6 +1594,7 @@ fn input_thread_main(
     INPUT_EXCLUDED_PID.with(|p| *p.borrow_mut() = Some(excluded_pid));
     INPUT_INCLUDED_PID.with(|p| *p.borrow_mut() = Some(included_pid));
     INPUT_FLUSH_REQUESTS.with(|q| *q.borrow_mut() = Some(flush_requests));
+    INPUT_TIMINGS.with(|t| *t.borrow_mut() = Some(timings));
 
     // Start the click pre-capture's describers (DCP-1). Without them a click
     // is dispatched with no element and its worker describes it (DCP-13).
@@ -3698,7 +3707,14 @@ unsafe extern "system" fn input_keyboard_ll_proc(
                 // with no window.
                 let input_method = match attribution {
                     KeyAttribution::NoWindow => None,
-                    _ => input_method_state_of(control, hwnd),
+                    _ => {
+                        // The read is the same for every key. The capture
+                        // timings leave out the read at a press of Shift,
+                        // Ctrl or Alt alone, as the worker leaves the press
+                        // out: the recording writes nothing for it.
+                        let alone = super::worker_pool::is_shift_ctrl_or_alt(kb_struct.vkCode);
+                        input_method_state_of(control, hwnd, !alone)
+                    }
                 };
                 // The key's number among its window's keys, counted here,
                 // where the key is sure to be sent: a worker that read a
@@ -3833,9 +3849,15 @@ const IMC_GETCONVERSIONMODE: usize = 0x0001;
 /// answer, is [`super::held_keys::read_input_method`]'s to state. The wait
 /// dispatches no message to this thread (`SMTO_BLOCK`), so no hook call runs
 /// inside it.
+///
+/// Where `timed`, the capture timings keep how long finding the
+/// input-method window and each ask took, and the whole read. With the
+/// timings off nothing is kept. With them on, keeping takes the timings'
+/// lock, which a worker holds only while it notes its own numbers.
 unsafe fn input_method_state_of(
     control: i64,
     foreground: HWND,
+    timed: bool,
 ) -> Option<super::held_keys::InputMethodState> {
     use super::held_keys::InputMethodQuestion;
     use hook_diagnostics::InputMethodReadOutcome;
@@ -3843,6 +3865,14 @@ unsafe fn input_method_state_of(
     if timeout_ms == 0 {
         return None;
     }
+    let mut timing = INPUT_TIMINGS
+        .with(|t| {
+            t.borrow()
+                .as_ref()
+                .filter(|_| timed)
+                .map(|on| on.start(Subject::KeyHook))
+        })
+        .unwrap_or_default();
     let started = Instant::now();
     let window = if control != 0 {
         HWND(control as *mut core::ffi::c_void)
@@ -3852,18 +3882,21 @@ unsafe fn input_method_state_of(
     let input_method_window = if window.0.is_null() {
         window
     } else {
-        ImmGetDefaultIMEWnd(window)
+        timing.timed(Step::InputMethodWindow, || ImmGetDefaultIMEWnd(window))
     };
     if input_method_window.0.is_null() {
         hook_diagnostics::input_method_read(started.elapsed(), InputMethodReadOutcome::NoWindow);
+        timing.keep();
         return None;
     }
     let state = super::held_keys::read_input_method(|question| {
-        let command = match question {
-            InputMethodQuestion::OpenStatus => IMC_GETOPENSTATUS,
-            InputMethodQuestion::ConversionMode => IMC_GETCONVERSIONMODE,
+        let (command, step) = match question {
+            InputMethodQuestion::OpenStatus => (IMC_GETOPENSTATUS, Step::OpenStatus),
+            InputMethodQuestion::ConversionMode => (IMC_GETCONVERSIONMODE, Step::ConversionMode),
         };
-        ask_input_method(input_method_window, command, timeout_ms)
+        timing.timed(step, || {
+            ask_input_method(input_method_window, command, timeout_ms)
+        })
     });
     let outcome = match state {
         None => InputMethodReadOutcome::NoAnswer,
@@ -3871,6 +3904,7 @@ unsafe fn input_method_state_of(
         Some(_) => InputMethodReadOutcome::Answered,
     };
     hook_diagnostics::input_method_read(started.elapsed(), outcome);
+    timing.keep();
     state
 }
 
