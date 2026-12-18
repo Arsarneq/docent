@@ -42,8 +42,8 @@ pub const SELECTION_CORRELATION_MS: u64 = VALUE_CHANGE_CORRELATION_MS;
 /// Click-redundancy window. A selection WinEvent arriving within this many ms
 /// of the most recent left click (stamped at left button-down and again when
 /// the release classifies as a click) is the click's own effect. With no key
-/// pressed since, it is the click's, written beside it only in a list or a
-/// combo box
+/// pressed since and in the control clicked, it is the click's, written beside
+/// it only in a list or a combo box
 /// (DCP-7, [`super::selection_input`]). The boundary is inclusive; the gate is
 /// [`is_click_redundant`].
 pub const CLICK_REDUNDANCY_MS: u64 = 200;
