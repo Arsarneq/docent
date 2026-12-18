@@ -918,14 +918,15 @@ test.describe('Desktop Panel: the live list of a step', () => {
     await expect(listed).toHaveCount(2);
     await page.evaluate(() => document.querySelector('#pending-action-list').firstChild.remove());
 
-    await fireCaptureActions(page, [click(2, 'Second')]);
+    // The newest pending action, which a list not behind would take as one row.
+    await fireCaptureActions(page, [click(4, 'Fourth')]);
 
     await expect(listed).toHaveCount(3);
     const texts = await listed.allTextContents();
-    expect(texts.map((t) => t.match(/First|Second|Third/)?.[0])).toEqual([
+    expect(texts.map((t) => t.match(/First|Third|Fourth/)?.[0])).toEqual([
       'First',
-      'Second',
       'Third',
+      'Fourth',
     ]);
     await expect(page.locator('#pending-action-count')).toHaveText('3');
   });
