@@ -340,7 +340,7 @@ Nothing else ends the typing. Six things that might seem to:
 | A pointer press, a switch, a left-out window coming to the front, or a value change that ends it | The pending `type`, then the keys after its value (DCP-18), ahead of that action. The keys no value change has reached stay buffered. Behind a switch, a left-out window coming to the front or a value change that ended it, a value change taken for their element within the 500 ms starts the field's next `type`, behind the action, and without one they are `key` actions. Behind a pointer press they are `key` actions, in a password field its masked `type`, and a value change that comes then is no `type` and marks the field (above) |
 | A key, a printable keystroke in another element, a step commit, a stop or a respawn              | The pending `type`, then every buffered key as a `key` at once. A value change that comes later still starts the field's next `type`                                                                                                                                                                                                                                                                                                                                                                                                                |
 
-DCP-17 states what the file holds for a buffered dead key and for a key held behind one.
+DCP-17 states what the file holds for a buffered dead key and for the key pressed behind one.
 
 Three examples of a value change that comes after the action that ended the typing:
 
@@ -368,14 +368,27 @@ The panel joins the masked typing of a sensitive field by the same place, read f
 
 **DCP-17.** A dead key enters nothing by itself. A dead key is a key the keyboard layout of the foreground window says is one as pressed: with the modifiers and the Caps Lock state of the press where the key's name was read from the layout's table, so the name and the dead key agree, and otherwise with Shift or AltGr where held, Caps Lock playing no part. Asking the layout does not touch an accent pending in the application, and what a key is does not depend on how far the application has got with the keys before it. In a field DCP-9 marks, a dead key is a `key`, and so is the key pressed after it, save in a password field, where a key that enters text is the field's masked `type` (DCP-9). In any other field the file holds one of these, and no other; where two rows fit, the upper one decides:
 
-| After the dead key                                                                                                                             | What the file holds                                                                                                       |
-| ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
-| A typing key that enters text                                                                                                                  | The text, in the field's `type`, and no `key` for the dead key                                                            |
-| Shift, Ctrl or Alt                                                                                                                             | Nothing for the dead key at that press: the press after it decides. An Alt pressed alone is written all the same (DCP-13) |
-| The dead key again, or a key that is no typing key (Enter), where the program enters the bare accent and the field gained it (the count below) | The accent in the field's `type`, and no `key` for the dead key                                                           |
-| Anything else, the end of the typing included                                                                                                  | The dead key as a `key`, behind the keys pressed before it that are still buffered                                        |
+| After the dead key                                                                                     | What the file holds                                                                                                                                                                                     |
+| ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A typing key that enters text                                                                          | The text, in the field's `type`, and no `key` for the dead key                                                                                                                                          |
+| Shift, Ctrl or Alt                                                                                     | Nothing for the dead key at that press: the press after it decides. An Alt pressed alone is written all the same (DCP-13)                                                                               |
+| The dead key again, where the program enters the bare accent and the field gained it (the count below) | The accent in the field's `type`, and no `key` for the dead key                                                                                                                                         |
+| A key that is no typing key (Enter, Tab, an arrow)                                                     | The dead key as a `key`, behind the keys pressed before it that are still buffered, then that key as the `key` it was. What the program enters because of the two is no `type` (stated below the table) |
+| Anything else, the end of the typing included                                                          | The dead key as a `key`, behind the keys pressed before it that are still buffered                                                                                                                      |
 
-While the last key buffered in the field is a dead key with no key held behind it, DCP-9's 500 ms writes nothing, and a value change that comes is the text of the keys before it.
+While the last key buffered in the field is a dead key, DCP-9's 500 ms writes nothing, and a value change that comes is the text of the keys before it.
+
+**Behind a dead key and a key that is no typing key.** Where that key was pressed in the dead key's field with no other key buffered, the file is the same whether or not the program enters the bare accent with it. The two keys are what the person pressed, and what the program enters because of them is their effect (core CP-6). From that press until a character key is pressed, a closed list:
+
+| A value change of that field                                                                                                                                                                                                                    | What the file holds                                                                                       |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| With no key pressed since that key, where the field gained one run of text made only of the dead keys' accents and that key's own text (Tab's tab character, Enter's line break)                                                                | No `type`                                                                                                 |
+| At a dead key pressed since, the only key buffered, where the field gained one run of text made only of those accents and its own (the program enters the accent that waited and the key's own)                                                 | That dead key as a `key`, and no `type`. A dead key pressed after it is as in any field (the first table) |
+| Any other: text taken out (Backspace behind the dead key), other text entered, the text of a key pressed later (a second Enter), an accent the layout does not name, two dead keys buffered together, or a field whose text before is not known | As anywhere: DCP-9 for a value change behind a key that enters no text, the first table for the dead keys |
+
+Text typed there afterwards is the field's `type` as anywhere, holding the field's whole value. In a password field nothing of this applies: what is recorded there is as DCP-9 and DCP-11 state. Where the key was pressed in another field, or with another key buffered, all of them are written at once as keys, and a value change behind them is as DCP-9 states.
+
+A `key` named `Dead` does not say which accent the key gives, on the desktop as in the extension (extension capture principles, ECP-14, states why).
 
 **The bare accent.** The accent is the character the layout names for the dead key. The buffered dead keys with an accent are text as often as the value taken for the field holds that accent more than the field did before:
 
@@ -393,15 +406,7 @@ The count is made only while all three hold:
 
 Otherwise the dead keys are written as keys beside the text. So are dead keys in a field read only after the program applied later keys: the value read then holds their accents already, so none counts as gained.
 
-**A key that is no typing key, held behind buffered dead keys.** A closed list:
-
-| The key is pressed                                                                                                                                                         | What the file holds                                                                                                                                 |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
-| In the dead keys' field, with no other key buffered, and a value is taken for the field                                                                                    | The value decides what the dead keys were. The key is the `key` it was, behind the dead keys that are keys and ahead of the `type` the value starts |
-| The same, and no such value comes within 500 ms of that key, or the next key or any other action comes first (a turn of the wheel included, whose scroll is written later) | The dead keys and the key, as keys in the order pressed                                                                                             |
-| In another field, or with another key buffered                                                                                                                             | All of them at once, as keys                                                                                                                        |
-
-**The extension.** The extension tells the same from the text the browser enters in the dead key's field (extension capture principles, ECP-14). The desktop has no such event and counts the accent in the value.
+**The extension.** The extension writes the same (extension capture principles, ECP-14). It is told what text the browser enters and at which key; the desktop has no such event, so it counts the accent in the value and compares what the field gained.
 
 **Where the layout is not known.** A key pressed with Shift or AltGr is then taken for an ordinary key, and one that is dead with them is written as a `key` after DCP-9's 500 ms; a departure (core CP-18). That holds in these four cases, a closed list:
 
@@ -647,12 +652,11 @@ Exactly these seven cases stay open. In each, a keystroke can be recorded on an 
 
 ## Worker delivery guarantees
 
-**DCP-12.** Every completed action a worker holds survives any commit or stop: it is in the file once, whatever happens to the worker. That is the completeness invariant of DCP-2 in its strongest form. A worker holds four things, a closed list:
+**DCP-12.** Every completed action a worker holds survives any commit or stop: it is in the file once, whatever happens to the worker. That is the completeness invariant of DCP-2 in its strongest form. A worker holds three things, a closed list:
 
 - the scroll being accumulated (core CP-16);
 - the `type` of the field being typed into (DCP-9);
-- the buffered keys (DCP-9);
-- a key held behind buffered dead keys (DCP-17).
+- the buffered keys (DCP-9).
 
 | What happens                                                                                  | What the file holds                                             |
 | --------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
