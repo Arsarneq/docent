@@ -761,11 +761,29 @@ pub struct DeadKeysWritten {
     /// field gains now can be that key's doing. A key pressed later enters
     /// its own text, which is none of this.
     no_key_since: bool,
+    /// One dead key was pressed since, and then a character key before any
+    /// value came: that dead key's accent, its sequence number, and what the
+    /// field held at its press. Whether it took the accents that waited (a
+    /// key) or waits for the character key itself (text) shows in the value
+    /// that comes.
+    dead_key_then_text: Option<(char, Option<u64>, Option<String>)>,
 }
 
 impl DeadKeysWritten {
     fn is_in(&self, context_id: Option<i64>, element: &ElementDescription) -> bool {
         self.context_id == context_id && same_field(&self.element, element)
+    }
+
+    /// Whether `value` holds `accent` more often than `before` did by at
+    /// least one more than these accents account for: a dead key with that
+    /// accent, pressed since, had its own accent entered beside them.
+    fn gained_beside(&self, accent: char, before: &str, value: &str) -> bool {
+        let waited = self.accents.iter().filter(|a| **a == accent).count();
+        let gained = value
+            .matches(accent)
+            .count()
+            .saturating_sub(before.matches(accent).count());
+        waited > 0 && gained > waited
     }
 
     /// Whether `value` is `before` with one run of text entered in it that
@@ -973,6 +991,28 @@ impl PendingBuffers {
         else {
             return false;
         };
+        // A dead key pressed there and then a character key, before any value
+        // came: where the field gained that dead key's accent beside those
+        // that waited, the dead key took them and is a key, written ahead of
+        // the text the character key enters. Otherwise it is that text.
+        if let Some((accent, sequence_id, before)) = written.dead_key_then_text.take() {
+            let before = before.or_else(|| written.before.clone());
+            let is_key = before
+                .as_deref()
+                .or(last)
+                .is_some_and(|before| written.gained_beside(accent, before, value))
+                && self.keys_after_type == 0
+                && self
+                    .pending_keys
+                    .first()
+                    .is_some_and(|key| key.sequence_id == sequence_id);
+            self.dead_keys_written = None;
+            if is_key {
+                let key = self.pending_keys.remove(0);
+                let _ = action_sender.send(key);
+            }
+            return false;
+        }
         let at_dead_key =
             self.pending_keys.len() == 1 && self.pending_dead_keys == 1 && !self.dead_keys_are_keys;
         if !at_dead_key && !(self.pending_keys.is_empty() && written.no_key_since) {
@@ -6409,7 +6449,21 @@ fn handle_keyboard<B: AccessibilityBackend>(
         // A character key ends what the dead keys written as keys account
         // for: the text it enters is a `type`.
         if !dead {
-            buffers.dead_keys_written = None;
+            let dead_key = (buffers.pending_keys.len() == 1 && buffers.undecided_dead_keys() == 1)
+                .then(|| {
+                    Some((
+                        buffers.waiting_accents.first().copied().flatten()?,
+                        buffers.pending_keys[0].sequence_id,
+                        buffers.value_at_dead_key.clone(),
+                    ))
+                })
+                .flatten();
+            match buffers.dead_keys_written.as_mut() {
+                Some(written) if dead_key.is_some() && written.is_in(context_id, &key_element) => {
+                    written.dead_key_then_text = dead_key;
+                }
+                _ => buffers.dead_keys_written = None,
+            }
         }
         // Buffer printable keys — they may be superseded by a type event.
         buffers.pending_keys.push(event);
@@ -6433,6 +6487,7 @@ fn handle_keyboard<B: AccessibilityBackend>(
                 own_text: own_text_of(&key),
                 before: buffers.value_at_dead_key.clone(),
                 no_key_since: true,
+                dead_key_then_text: None,
             });
         }
         buffers.write_keys(action_sender);
