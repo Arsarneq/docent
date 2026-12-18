@@ -670,13 +670,13 @@ function showLiveAction(action) {
   pendingActionsSection.classList.remove('hidden');
   const rows = pendingActionList.children;
   const pending = adapter.getPendingActions();
-  const row = (one) => renderStepDetailHtml([one])[0].trim();
+  const row = (one, number) => renderStepDetailHtml([one], number)[0].trim();
   if (rows.length === pending.length - 1 && pending[pending.length - 1] === action) {
     const li = document.createElement('template');
-    li.innerHTML = row(action);
+    li.innerHTML = row(action, pending.length);
     pendingActionList.appendChild(li.content.firstChild);
   } else {
-    pendingActionList.innerHTML = pending.map(row).join('');
+    pendingActionList.innerHTML = pending.map((one, i) => row(one, i + 1)).join('');
   }
   pendingActionCount.textContent = rows.length;
 }

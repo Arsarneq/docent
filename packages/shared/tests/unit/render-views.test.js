@@ -292,6 +292,14 @@ describe('renderStepDetail', () => {
     assert.ok(result[0].includes('Submit'));
   });
 
+  it('numbers the rows from the number of the first action given', () => {
+    const actions = [{ type: 'click' }, { type: 'scroll' }];
+    const result = renderStepDetail(actions, 4);
+
+    assert.match(result[0], /<span class="step-detail-index">4<\/span>/);
+    assert.match(result[1], /<span class="step-detail-index">5<\/span>/);
+  });
+
   it('renders multiple actions with correct indices', () => {
     const actions = [
       { type: 'click', element: { text: 'Login' } },
