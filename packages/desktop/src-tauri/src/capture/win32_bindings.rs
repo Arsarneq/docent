@@ -132,6 +132,16 @@ pub unsafe fn DispatchMessageW(lpmsg: *const MSG) -> LRESULT {
     unsafe { DispatchMessageW(lpmsg) }
 }
 #[inline]
+pub unsafe fn DwmGetWindowAttribute(
+    hwnd: HWND,
+    dwattribute: u32,
+    pvattribute: *mut core::ffi::c_void,
+    cbattribute: u32,
+) -> windows_core::HRESULT {
+    windows_core::link!("dwmapi.dll" "system" fn DwmGetWindowAttribute(hwnd : HWND, dwattribute : u32, pvattribute : *mut core::ffi::c_void, cbattribute : u32) -> windows_core::HRESULT);
+    unsafe { DwmGetWindowAttribute(hwnd, dwattribute, pvattribute as _, cbattribute) }
+}
+#[inline]
 pub unsafe fn EnumWindows(lpenumfunc: WNDENUMPROC, lparam: LPARAM) -> windows_core::BOOL {
     windows_core::link!("user32.dll" "system" fn EnumWindows(lpenumfunc : WNDENUMPROC, lparam : LPARAM) -> windows_core::BOOL);
     unsafe { EnumWindows(lpenumfunc, lparam) }
@@ -848,6 +858,8 @@ pub struct DECIMAL_1_0 {
 pub struct DPI_AWARENESS_CONTEXT(pub *mut core::ffi::c_void);
 pub const DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2: DPI_AWARENESS_CONTEXT =
     DPI_AWARENESS_CONTEXT(-4 as _);
+pub const DWMWA_CLOAKED: DWMWINDOWATTRIBUTE = 14;
+pub type DWMWINDOWATTRIBUTE = i32;
 pub const ES_AUTOVSCROLL: i32 = 64;
 pub const ES_MULTILINE: i32 = 4;
 pub const ES_PASSWORD: i32 = 32;

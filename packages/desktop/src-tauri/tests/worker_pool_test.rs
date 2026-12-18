@@ -450,10 +450,11 @@ use docent_desktop_lib::capture::worker_pool::{
     worker_loop_with_timings, AccessibilityBackend, AltAlone, AtDestroy, ContextIntroductions,
     ControlLook, ControlNature, LeftBehind, OpenedWindow, PartFocusNote, PendingBuffers,
     ScrollPosition, SelectionControl, WindowOpens, FOCUS_EPOCH_PERSON_STEP, KEY_IN_OPEN_MENU,
+    shown_on_screen,
     KEY_PRESSED_ALONE, VALUE_CHANGE_WITH_NO_KEY,
 };
 use docent_desktop_lib::capture::{
-    ActionPayload, CaptureError, CaptureMode, ElementDescription, Modifiers,
+    ActionPayload, CaptureError, CaptureMode, ElementDescription, Modifiers, WindowRect,
 };
 
 /// A mock accessibility backend for testing the worker_loop.
@@ -9415,6 +9416,28 @@ fn the_window_left_behind_is_gone_only_where_the_input_went_to_it_and_it_is_no_l
     .gone(NOTEPAD));
     // A second report of the same window's activation leaves nothing behind.
     assert!(!closed.gone(B));
+}
+
+// Regression for docent#1088: after Enter in Start search, Windows puts the
+// shell's own window in front for a moment before the program it starts
+// (explorer.exe, class `ApplicationManager_DesktopShellWindow`: not visible,
+// cloaked by the shell, 0 by 0, read on a Windows 10 PC). The person cannot
+// see or act in it, so a foreground change into it is no context (DCP-7) and
+// it was written as a `context_switch` with no title and no `window_rect`.
+#[test]
+fn regression_1088_a_window_is_on_screen_only_when_visible_uncloaked_and_with_an_area() {
+    let rect = WindowRect {
+        x: 48,
+        y: 400,
+        width: 784,
+        height: 640,
+    };
+    assert!(shown_on_screen(true, false, Some(&rect)));
+    // The shell's window behind Start search, as read on the PC.
+    assert!(!shown_on_screen(false, true, None));
+    assert!(!shown_on_screen(false, false, Some(&rect)));
+    assert!(!shown_on_screen(true, true, Some(&rect)));
+    assert!(!shown_on_screen(true, false, None));
 }
 
 /// A titled, unowned window of process 42, as read at its open.

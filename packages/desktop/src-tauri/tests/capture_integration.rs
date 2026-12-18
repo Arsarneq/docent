@@ -5729,7 +5729,7 @@ mod windows_a_click_opens_and_closes {
     use docent_desktop_lib::capture::win32_bindings::{
         DefWindowProcW, GetForegroundWindow, GetWindowRect, IsWindow, RegisterClassW,
         SetForegroundWindow, LPARAM, LRESULT, RECT, WM_LBUTTONDOWN, WM_LBUTTONUP, WNDCLASSW,
-        WPARAM, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+        WPARAM, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
     };
     use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 
@@ -6094,5 +6094,99 @@ mod windows_a_click_opens_and_closes {
             "no switch into the window behind the closed one: {events:#?}"
         );
         assert!(context_closes(&events).is_empty(), "{events:#?}");
+    }
+
+    /// The hidden window [`fronts_a_hidden_window_proc`] puts in front; `0`
+    /// for none.
+    static HIDDEN_WINDOW: AtomicIsize = AtomicIsize::new(0);
+
+    /// A window that, at the button's release, puts a hidden window of no
+    /// area in front: what the shell does with its own hidden window between
+    /// Start search and the program it starts (docent#1088).
+    unsafe extern "system" fn fronts_a_hidden_window_proc(
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        if message == WM_LBUTTONUP as u32 {
+            let hidden = HWND(HIDDEN_WINDOW.load(Ordering::SeqCst) as *mut _);
+            if !hidden.0.is_null() {
+                let _ = SetForegroundWindow(hidden);
+            }
+        }
+        DefWindowProcW(hwnd, message, wparam, lparam)
+    }
+
+    /// A top-level window that is never shown and has no area.
+    fn hidden_window() -> HWND {
+        on_window_thread(|| unsafe {
+            let _ = RegisterClassW(&WNDCLASSW {
+                lpfnWndProc: Some(plain_proc),
+                lpszClassName: windows_core::w!("DocentPlainWindowTest"),
+                ..Default::default()
+            });
+        });
+        unsafe {
+            expect_hwnd(
+                create_window(
+                    0,
+                    windows_core::w!("DocentPlainWindowTest"),
+                    windows_core::w!(""),
+                    WS_POPUP,
+                    0,
+                    0,
+                    0,
+                    0,
+                    None,
+                    None,
+                    None,
+                    None,
+                ),
+                "Failed to create the hidden window",
+            )
+        }
+    }
+
+    // Regression for docent#1088: after Enter in Start search, Windows puts
+    // the shell's own hidden window in front for a moment, and the activation,
+    // correlated with the Enter, was written as a `context_switch` with no
+    // title and no `window_rect`, into a window nobody can see or act in.
+    #[test]
+    #[serial]
+    fn regression_1088_a_hidden_window_put_in_front_after_an_input_takes_no_switch() {
+        let _desktop = DesktopGuard::new();
+        let hidden = hidden_window();
+        HIDDEN_WINDOW.store(hidden.0 as isize, Ordering::SeqCst);
+        let clicked = window_of_class(
+            windows_core::w!("DocentFrontsAHiddenWindowTest"),
+            windows_core::w!("Fronts A Hidden Window"),
+            fronts_a_hidden_window_proc,
+            CLICKED,
+        );
+        thread::sleep(Duration::from_millis(300));
+        let (capture, rx) = started_capture();
+
+        click_at(center(CLICKED));
+        thread::sleep(Duration::from_millis(600));
+        let in_front = unsafe { GetForegroundWindow() };
+
+        HIDDEN_WINDOW.store(0, Ordering::SeqCst);
+        destroy_if_there(hidden);
+        destroy_if_there(clicked);
+        let events = stop_capture_bounded(capture, &rx);
+        assert_eq!(
+            in_front.0,
+            hidden.0,
+            "SETUP FAILURE (environment, not capture): the hidden window did not come in front (in front: {}): {events:#?}",
+            describe_window(in_front)
+        );
+        assert_eq!(clicks(&events).len(), 1, "one click: {events:#?}");
+        assert!(
+            context_switches(&events)
+                .iter()
+                .all(|s| s.context_id != Some(hidden.0 as i64)),
+            "no switch into the hidden window: {events:#?}"
+        );
     }
 }

@@ -13,9 +13,11 @@ Windows.Win32.CoUninitialize
 Windows.Win32.CreateToolhelp32Snapshot
 Windows.Win32.CreateWindowExW
 Windows.Win32.DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+Windows.Win32.DWMWA_CLOAKED
 Windows.Win32.DefWindowProcW
 Windows.Win32.DestroyWindow
 Windows.Win32.DispatchMessageW
+Windows.Win32.DwmGetWindowAttribute
 Windows.Win32.ES_AUTOVSCROLL
 Windows.Win32.ES_MULTILINE
 Windows.Win32.ES_PASSWORD
