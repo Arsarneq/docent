@@ -5110,7 +5110,8 @@ fn read_file_pick<B: AccessibilityBackend>(
     Some(pick)
 }
 
-/// The file dialog `raw`'s window is in, as the backend reads it now, with the
+/// The file dialog `raw`'s window is in, as the mouse hook read it at the
+/// click's release where it did, else as the backend reads it now, with the
 /// opening application and the click's context: `None` when the window is in
 /// no file dialog or no File name could be read.
 fn read_file_dialog<B: AccessibilityBackend>(
@@ -5119,11 +5120,20 @@ fn read_file_dialog<B: AccessibilityBackend>(
     context_id: Option<i64>,
     window_rect: &Option<WindowRect>,
 ) -> Option<FilePick> {
-    let (dialog_type, file_path) = backend.read_file_dialog_path(raw.window_handle)?;
+    // A read the mouse hook made at the click's release (DCP-6) stands for
+    // the dialog as it was, which the release may have closed by now.
+    let (dialog_type, file_path) = match raw.file_dialog_at_input.clone() {
+        Some(read) => read,
+        None => backend.read_file_dialog_path(raw.window_handle)?,
+    };
     Some(FilePick {
         dialog_type,
         file_path,
-        source: backend.process_name(raw.window_handle),
+        // The process outlives a dialog that has closed, whose window no
+        // longer names it.
+        source: backend
+            .process_name_of(raw.process_id)
+            .unwrap_or_else(|| backend.process_name(raw.window_handle)),
         context_id,
         window_rect: window_rect.clone(),
     })
@@ -5260,7 +5270,9 @@ fn handle_click<B: AccessibilityBackend>(
     }
 
     // File dialog proxy (DCP-6), confirmed one of two ways. A click on a
-    // button named "Save" or "Open": the dialog is read at that click.
+    // button named "Save" or "Open": the dialog as the mouse hook read it
+    // while it held the button's release, before the release could close it;
+    // else as it is now.
     let pick = if is_file_dialog_confirm_button(&element_desc) {
         read_file_dialog(raw, backend, context_id, &window_rect)
     } else if completes_double_click(raw) {

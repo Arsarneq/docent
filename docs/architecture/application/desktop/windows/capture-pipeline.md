@@ -30,11 +30,11 @@ pre-capture describers
 4. **Emission.** Sends the actions to the frontend.
 5. **Frontend.** Puts each action in its place in the pending list (DCP-2).
 
-The pre-capture describers describe a pressed element while the mouse hook still holds the press ([pre-capture at a click](#pre-capture-at-a-click)). The value listener is a thread role of [DCP-1](capture-principles.md#architecture).
+The pre-capture describers read what a press or its release needs read while the mouse hook still holds it ([pre-capture at a click](#pre-capture-at-a-click)). The value listener is a thread role of [DCP-1](capture-principles.md#architecture).
 
 ## Pre-capture at a click
 
-The mouse hook asks a pre-capture describer for the pressed element and waits for the answer within a budget (DCP-1). The budget is set when the capture session starts (`src/capture/timing.rs`):
+The mouse hook asks a pre-capture describer for the pressed element and waits for the answer within a budget (DCP-1). The file dialog a left click on its Save or Open button confirms is read the same way at the release, with a budget of its own of the same length: the dialog gets the release only once the hook returns, so it is still open (DCP-6). The budget is set when the capture session starts (`src/capture/timing.rs`):
 
 | The user's `LowLevelHooksTimeout` setting, as read at the session's start | Hook timeout used                                                                                          |
 | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
