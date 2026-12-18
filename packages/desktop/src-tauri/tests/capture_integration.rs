@@ -5237,7 +5237,7 @@ mod alt_graph {
 // A program that sends input (an on-screen keyboard, a remote-desktop client,
 // an automation tool) can send Shift, Ctrl and Alt by their generic
 // virtual-key codes, `VK_SHIFT`, `VK_CONTROL` and `VK_MENU`, with no scan
-// code. A press of Shift, Ctrl or Alt is written as no `key` (DCP-9, DCP-13),
+// code. A press of Shift, Ctrl or Alt, other than an Alt pressed alone, is written as no `key` (DCP-9, DCP-13),
 // and a key pressed while one is held states it in its `modifiers`. These
 // tests send that input with `SendInput` itself, since enigo fills in a scan
 // code. A low-level keyboard hook of their own must be handed a key-down for

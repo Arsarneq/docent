@@ -6870,8 +6870,8 @@ const VK_LMENU: u32 = 0xA4;
 const VK_RMENU: u32 = 0xA5;
 
 /// An Alt pressed and released with no other input between acts by itself
-/// (it opens the menu bar), so it is a `key`; its press alone, as every press
-/// of Alt, writes nothing (DCP-13; docent#759,
+/// (it opens the menu bar), so it is a `key`; the unmarked press the hook sends
+/// first, as every such press of Alt, writes nothing (DCP-13; docent#759,
 /// https://github.com/Arsarneq/docent/issues/759).
 #[test]
 fn regression_759_an_alt_pressed_and_released_alone_is_a_key() {
@@ -9284,7 +9284,7 @@ fn a_window_introduced_by_a_switch_or_an_open_takes_no_further_switch() {
     assert!(contexts.switch_before(&key_in(778, 0x41), 778, 778));
 }
 
-/// A lone Shift, Ctrl or Alt press is dropped by the worker (DCP-13), so it
+/// A Shift, Ctrl or Alt press that is not written is dropped by the worker (DCP-13), so it
 /// neither introduces a window nor is the session's first context: the next
 /// key is.
 #[test]
@@ -12837,10 +12837,9 @@ fn keys_and_value_changes_typed_into_a_masked_field_are_measured() {
     }
 }
 
-/// A press of Shift, Ctrl or Alt alone is not measured: the recording writes
-/// nothing for it.
+/// A press of Shift, Ctrl or Alt that is not written is not measured.
 #[test]
-fn a_press_of_shift_ctrl_or_alt_alone_is_not_measured() {
+fn a_press_of_shift_ctrl_or_alt_that_is_not_written_is_not_measured() {
     let (backend, _scene, _) = MovingFocusBackend::new(file_name_field(""));
     let block = block_of(backend, |harness| {
         let t = now_ms();
