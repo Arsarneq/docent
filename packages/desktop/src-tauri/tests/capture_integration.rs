@@ -2269,6 +2269,77 @@ mod capture_behaviour {
         )
     }
 
+    // Regression for docent#996: a key that closes its own window was
+    // described after the window was gone and named no element. The program
+    // reported the focus change that brought the focus to the field before
+    // the key, and the field is described then, so the key names it whether
+    // the worker gets to the key before the window closes or after.
+    #[test]
+    #[serial]
+    fn regression_996_a_key_that_closes_its_window_names_the_field_that_had_the_focus() {
+        let _desktop = DesktopGuard::new();
+        let (tx, rx) = mpsc::channel::<ActionEvent>();
+        let mut capture = WindowsCapture::new();
+        capture.set_excluded_pid(None);
+        capture.start(tx).expect("Failed to start capture");
+        thread::sleep(Duration::from_millis(200));
+
+        let (parent, _, _) = unsafe { create_target_window("Closing Key Test") };
+        let first = unsafe { create_edit(parent, 10) };
+        let second = unsafe { create_edit(parent, 50) };
+        assert_took_foreground(parent);
+        thread::sleep(Duration::from_millis(200));
+
+        let mut enigo = Enigo::new(&Settings::default()).unwrap();
+        let mut rect = RECT::default();
+        unsafe {
+            GetWindowRect(first, &mut rect).unwrap();
+        }
+        enigo
+            .move_mouse(
+                (rect.left + rect.right) / 2,
+                (rect.top + rect.bottom) / 2,
+                Coordinate::Abs,
+            )
+            .unwrap();
+        enigo.button(enigo::Button::Left, Direction::Click).unwrap();
+        thread::sleep(Duration::from_millis(300));
+
+        // Tab, and the program moves the focus to the second field and
+        // reports it.
+        enigo.key(enigo::Key::Tab, Direction::Click).unwrap();
+        unsafe { set_focus(second) };
+        thread::sleep(Duration::from_millis(600));
+
+        // Escape, and the window closes at once, as a dialog does on it: the
+        // top-level window goes with its fields, so the focus never rests on
+        // the window itself on the way.
+        enigo.key(enigo::Key::Escape, Direction::Press).unwrap();
+        unsafe {
+            let _ = destroy_window(parent);
+        }
+        enigo.key(enigo::Key::Escape, Direction::Release).unwrap();
+        thread::sleep(Duration::from_millis(900));
+
+        let events = stop_capture_bounded(capture, &rx);
+        let escapes: Vec<_> = keys(&events)
+            .into_iter()
+            .filter_map(|e| match &e.payload {
+                ActionPayload::Key { key, element, .. } if key == "Escape" => Some(element),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(escapes.len(), 1, "one Escape; written: {events:#?}");
+        assert_eq!(
+            escapes[0].tag, "Edit",
+            "the Escape names the field that had the focus; written: {events:#?}"
+        );
+        assert!(
+            !escapes[0].locators.is_empty(),
+            "with its locator candidates; written: {events:#?}"
+        );
+    }
+
     #[test]
     #[serial]
     fn regression_1003_a_tab_press_that_moves_the_focus_writes_no_focus() {

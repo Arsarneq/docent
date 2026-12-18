@@ -439,6 +439,19 @@ pub enum WorkerMessage {
     /// description (docent#761). Sent to the typing worker only; it writes
     /// nothing.
     LookAtFocus,
+    /// A program reported a focus change in a recorded window in front:
+    /// describe the element the report names (`window`, and the object and
+    /// child ids of the report), and keep it under `epoch`, the focus epoch
+    /// right behind the report ([`FocusLooks`]). A key pressed under that
+    /// epoch that names no element otherwise takes it (DCP-16, docent#996).
+    /// Sent to a worker other than the typing worker where there is one, so
+    /// no key waits behind it; it writes nothing.
+    DescribeFocus {
+        window: i64,
+        object: i64,
+        child: i64,
+        epoch: u64,
+    },
     /// A key went down that is no part of the recording (its window is not
     /// recorded). Nothing is written for it; it is taken into the accents
     /// that wait ([`super::waiting_accents`]), since it can be a dead key or
@@ -623,6 +636,118 @@ pub struct PendingBuffers {
     /// change of the typing worker: handed to a worker with its buffers. No
     /// buffer of its own.
     pub(crate) marked_fields: Arc<MarkedFields>,
+    /// The pool's record of the elements described at their focus change
+    /// ([`FocusLooks`]), one for all its workers: handed to a worker with
+    /// its buffers. No buffer of its own.
+    pub focus_looks: Arc<FocusLooks>,
+}
+
+/// The elements described at their focus change, by the focus epoch right
+/// behind the report (DCP-16, docent#996).
+///
+/// A focus epoch names one moment between two focus changes, a program's or
+/// the person's, so a keystroke stamped with the epoch of a report was
+/// pressed with no focus change counted between the report and the press:
+/// the element the report named is the one the key went to, whatever has the
+/// focus when a worker gets to the key. The description is made by a worker
+/// other than the typing worker, and read by the typing worker for a key
+/// that names no element otherwise.
+#[derive(Debug, Default)]
+pub struct FocusLooks {
+    /// Oldest first, at most [`FocusLooks::KEPT`].
+    looks: Mutex<std::collections::VecDeque<(u64, FocusLook)>>,
+    answered: std::sync::Condvar,
+}
+
+/// What is known of the description for one focus epoch.
+#[derive(Debug)]
+enum FocusLook {
+    /// On its way to a worker, or being made.
+    Awaited,
+    /// Made: the element and the top-level window it is in, or none.
+    Answered(Option<(i64, Box<ElementDescription>)>),
+}
+
+impl FocusLooks {
+    /// How many focus epochs are kept.
+    pub const KEPT: usize = 16;
+
+    /// How long the first key that asks for a description still on its way
+    /// waits for it. A description not come by then is given up: the keys
+    /// under its epoch name no element.
+    pub const WAIT: Duration = Duration::from_millis(500);
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, std::collections::VecDeque<(u64, FocusLook)>> {
+        self.looks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// A description for `epoch` is on its way.
+    pub fn expect(&self, epoch: u64) {
+        let mut looks = self.lock();
+        looks.retain(|(e, _)| *e != epoch);
+        if looks.len() >= Self::KEPT {
+            looks.pop_front();
+        }
+        looks.push_back((epoch, FocusLook::Awaited));
+    }
+
+    /// The description for `epoch`: `element` in the top-level window
+    /// `root`, or none. A description given up is not taken afterwards.
+    pub fn answer(&self, epoch: u64, root: i64, element: Option<ElementDescription>) {
+        let answer = FocusLook::Answered(element.map(|e| (root, Box::new(e))));
+        let mut looks = self.lock();
+        // One given up, or pushed out by later reports, is taken by no key.
+        if let Some((_, look @ FocusLook::Awaited)) = looks.iter_mut().find(|(e, _)| *e == epoch) {
+            *look = answer;
+        }
+        drop(looks);
+        self.answered.notify_all();
+    }
+
+    /// Whether a description for `epoch` can still be taken by a key.
+    fn awaits(&self, epoch: u64) -> bool {
+        self.lock()
+            .iter()
+            .any(|(e, look)| *e == epoch && matches!(look, FocusLook::Awaited))
+    }
+
+    /// The element described at the focus change counted as `epoch`, where
+    /// it is in the top-level window `context_id`. A description still on
+    /// its way is waited for, [`WAIT`](Self::WAIT) at most, and given up
+    /// then. Called with no other lock held.
+    fn element_at(&self, context_id: Option<i64>, epoch: u64) -> Option<ElementDescription> {
+        let context = context_id?;
+        if epoch == 0 {
+            return None;
+        }
+        let deadline = std::time::Instant::now() + Self::WAIT;
+        let mut looks = self.lock();
+        loop {
+            match looks.iter_mut().find(|(e, _)| *e == epoch) {
+                None => return None,
+                Some((_, FocusLook::Answered(found))) => {
+                    return found
+                        .as_ref()
+                        .filter(|(root, _)| *root == context)
+                        .map(|(_, element)| (**element).clone());
+                }
+                Some((_, look @ FocusLook::Awaited)) => {
+                    let left = deadline.saturating_duration_since(std::time::Instant::now());
+                    if left.is_zero() {
+                        *look = FocusLook::Answered(None);
+                        return None;
+                    }
+                    looks = self
+                        .answered
+                        .wait_timeout(looks, left)
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .0;
+                }
+            }
+        }
+    }
 }
 
 impl PendingBuffers {
@@ -976,6 +1101,9 @@ pub struct WorkerPool {
     /// The fields that took a paste or a drop, shared by the workers
     /// ([`PendingBuffers::marked_fields`]).
     marked_fields: Arc<MarkedFields>,
+    /// The elements described at their focus change, shared by the workers
+    /// ([`PendingBuffers::focus_looks`]).
+    focus_looks: Arc<FocusLooks>,
     /// The typing worker: the one worker every keyboard and value-change event
     /// reaches, so its queue processes a value change after the keystrokes
     /// that caused it and the typing state it judges them with (buffered keys,
@@ -1062,6 +1190,7 @@ impl WorkerPool {
     {
         let mut workers = Vec::with_capacity(count);
         let named_presses = Arc::new(NamedPresses::new());
+        let focus_looks = Arc::new(FocusLooks::default());
 
         for index in 0..count {
             let (tx, rx) = mpsc::channel();
@@ -1069,6 +1198,7 @@ impl WorkerPool {
             let pending: SharedPendingBuffers = Arc::new(Mutex::new(PendingBuffers {
                 named_presses: Arc::clone(&named_presses),
                 marked_fields: Arc::clone(&marked_fields),
+                focus_looks: Arc::clone(&focus_looks),
                 ..PendingBuffers::new()
             }));
             let handle = spawn_worker(
@@ -1096,6 +1226,7 @@ impl WorkerPool {
             sequence_counter: Arc::new(AtomicU64::new(0)),
             named_presses,
             marked_fields,
+            focus_looks,
             typing_worker: AtomicUsize::new(NO_TYPING_WORKER),
             typing_worker_chosen_before: false,
             scroll_dispatched: false,
@@ -1194,6 +1325,51 @@ impl WorkerPool {
         let index = self.typing_worker_index();
         if let Some(worker) = self.workers.get(index) {
             let _ = worker.sender.send(WorkerMessage::LookAtFocus);
+        }
+    }
+
+    /// A program reported a focus change in a recorded window in front
+    /// ([`WorkerMessage::DescribeFocus`]): `epoch` is the focus epoch right
+    /// behind the report. The description goes to the worker with the
+    /// shortest queue among those that do not hold the typing role, so no
+    /// key waits behind it, and is noted as on its way first, so a key the
+    /// typing worker reaches before it is made waits for it
+    /// ([`FocusLooks`]). A pool of one worker, and a platform that counts no
+    /// focus changes (`epoch` `0`), describe nothing: the one worker's keys
+    /// would wait behind the description.
+    pub fn describe_focus(&mut self, window: i64, object: i64, child: i64, epoch: u64) {
+        if epoch == 0 {
+            return;
+        }
+        let typing = self.typing_worker.load(Ordering::SeqCst);
+        let Some((_, worker)) = self
+            .workers
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| *index != typing)
+            .min_by_key(|(index, w)| (w.queue_len.load(Ordering::SeqCst), *index))
+            .filter(|_| self.workers.len() > 1)
+        else {
+            return;
+        };
+        self.focus_looks.expect(epoch);
+        // Counted like an event, so the next description and the next
+        // click go to the shorter queue.
+        worker.queue_len.fetch_add(1, Ordering::SeqCst);
+        if worker
+            .sender
+            .send(WorkerMessage::DescribeFocus {
+                window,
+                object,
+                child,
+                epoch,
+            })
+            .is_err()
+        {
+            // The worker is gone (it is respawned at its next event): no
+            // description comes, and no key waits for one.
+            worker.queue_len.fetch_sub(1, Ordering::SeqCst);
+            self.focus_looks.answer(epoch, 0, None);
         }
     }
 
@@ -1424,6 +1600,7 @@ impl WorkerPool {
         let pending: SharedPendingBuffers = Arc::new(Mutex::new(PendingBuffers {
             named_presses: Arc::clone(&self.named_presses),
             marked_fields: Arc::clone(&self.marked_fields),
+            focus_looks: Arc::clone(&self.focus_looks),
             ..PendingBuffers::new()
         }));
         let thread = (self.spawn_worker)(
@@ -1834,6 +2011,18 @@ pub trait AccessibilityBackend: Send + 'static {
     /// Look at the control with window handle `control` (see [`ControlLook`]).
     fn describe_control(&self, _control: i64) -> ControlLook {
         ControlLook::Gone
+    }
+
+    /// The element a focus change a program reported names: the window the
+    /// report came for, and its object and child ids. `None` where the
+    /// accessibility interfaces give none for it.
+    fn describe_focus_event(
+        &self,
+        _window: i64,
+        _object: i64,
+        _child: i64,
+    ) -> Option<ElementDescription> {
+        None
     }
 
     /// The value the control with window handle `control` holds right now;
@@ -2904,6 +3093,7 @@ pub fn worker_loop_with_timings<B: AccessibilityBackend>(
         WorkerState::new(
             Arc::clone(&buffers.named_presses),
             Arc::clone(&buffers.marked_fields),
+            Arc::clone(&buffers.focus_looks),
         )
     };
     state.timings = timings;
@@ -3018,6 +3208,27 @@ pub fn worker_loop_with_timings<B: AccessibilityBackend>(
                     );
                 }));
             }
+            Ok(WorkerMessage::DescribeFocus {
+                window,
+                object,
+                child,
+                epoch,
+            }) => {
+                uncount_description(&queue_len);
+                // A report later ones pushed out is not described: no key
+                // can take it, and the program is not asked.
+                if !state.focus_looks.awaits(epoch) {
+                    continue;
+                }
+                // Backend calls only; the buffers are not touched.
+                let described = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    describe_focus_change(&backend, window, object, child, epoch)
+                }))
+                .ok()
+                .flatten();
+                let (root, element) = described.unzip();
+                state.focus_looks.answer(epoch, root.unwrap_or(0), element);
+            }
             Ok(WorkerMessage::Shutdown) => {
                 // Drain remaining events in the queue. A message that is no
                 // event does not end the drain: the events behind it are the
@@ -3061,6 +3272,11 @@ pub fn worker_loop_with_timings<B: AccessibilityBackend>(
                         }
                         // No key follows a stop: nothing to look at.
                         WorkerMessage::LookAtFocus => {}
+                        // A key that waits for it is not held up by the stop.
+                        WorkerMessage::DescribeFocus { epoch, .. } => {
+                            uncount_description(&queue_len);
+                            state.focus_looks.answer(epoch, 0, None);
+                        }
                         // A key recorded can still follow in the queue.
                         WorkerMessage::UnrecordedKey {
                             layout,
@@ -3185,6 +3401,9 @@ struct WorkerState {
     accents: WaitingAccents,
     /// What each key-down was named, shared by the pool's workers.
     named_presses: Arc<NamedPresses>,
+    /// The elements described at their focus change, shared by the pool's
+    /// workers.
+    focus_looks: Arc<FocusLooks>,
     /// The capture's timings, and the measuring of the keystroke or value
     /// change being handled.
     timings: Timings,
@@ -3192,8 +3411,13 @@ struct WorkerState {
 }
 
 impl WorkerState {
-    fn new(named_presses: Arc<NamedPresses>, marked_fields: Arc<MarkedFields>) -> Self {
+    fn new(
+        named_presses: Arc<NamedPresses>,
+        marked_fields: Arc<MarkedFields>,
+        focus_looks: Arc<FocusLooks>,
+    ) -> Self {
         Self {
+            focus_looks,
             accents: WaitingAccents::new(),
             named_presses,
             last_value: None,
@@ -4140,6 +4364,57 @@ fn look_and_time<B: AccessibilityBackend>(
     } else {
         Look::Gone
     }
+}
+
+/// One description less waits in the worker's queue. A description sent to
+/// the worker directly was not counted, so the count stops at zero.
+fn uncount_description(queue_len: &AtomicU64) {
+    let mut waiting = queue_len.load(Ordering::SeqCst);
+    while waiting > 0 {
+        match queue_len.compare_exchange_weak(
+            waiting,
+            waiting - 1,
+            Ordering::SeqCst,
+            Ordering::SeqCst,
+        ) {
+            Ok(_) => break,
+            Err(now) => waiting = now,
+        }
+    }
+}
+
+/// The element a focus change a program reported names
+/// ([`WorkerMessage::DescribeFocus`]), with the top-level window it is in;
+/// `None` where it is not described: its window does not answer promptly
+/// ([`AccessibilityBackend::answers_promptly`]), or the accessibility
+/// interfaces give no element for the report and the focused element cannot
+/// stand in for it. The focused element is the report's only while the
+/// window is in front and the focus epoch is still `epoch`, read before and
+/// after the description.
+fn describe_focus_change<B: AccessibilityBackend>(
+    backend: &B,
+    window: i64,
+    object: i64,
+    child: i64,
+    epoch: u64,
+) -> Option<(i64, ElementDescription)> {
+    if !backend.answers_promptly(window) {
+        return None;
+    }
+    let root = match backend.root_window_handle(window) {
+        0 => window,
+        root => root,
+    };
+    let stands = || backend.focus_epoch() == epoch && backend.is_foreground_window(window);
+    let element = backend
+        .describe_focus_event(window, object, child)
+        .or_else(|| {
+            if !stands() {
+                return None;
+            }
+            backend.focused_element().filter(|_| stands())
+        })?;
+    Some((root, element))
 }
 
 /// The element remembered for `raw`'s window and focus epoch, if any. Epoch
@@ -5804,7 +6079,10 @@ fn handle_keyboard<B: AccessibilityBackend>(
     // Its window is gone, the window gave no focused element, or the person
     // moved the focus (a click, a focus-moving key) before this description.
     let described_now = on_control.is_none() && remembered.is_none();
-    let (mut element, mark, unknowable) = match (on_control, remembered) {
+    // The key names the element described at its focus change, and nothing
+    // read for the key itself.
+    let mut at_focus_change = false;
+    let (mut element, mark, mut unknowable) = match (on_control, remembered) {
         (Some(element), _) => (element, None, false),
         (None, Some((element, mark))) => (element, Some(mark), false),
         (None, None) => {
@@ -5830,7 +6108,17 @@ fn handle_keyboard<B: AccessibilityBackend>(
                     }
                     (element, Some(state.mark_seq), false)
                 }
-                _ => (undescribed_element(raw, backend), None, true),
+                // Nothing read now says which element the key went to. The
+                // element a program's focus report named, under the key's
+                // own focus epoch, is the one that had the focus at the
+                // press (see [`FocusLooks`]).
+                _ => match state.focus_looks.element_at(context_id, raw.focus_epoch) {
+                    Some(element) => {
+                        at_focus_change = true;
+                        (element, None, false)
+                    }
+                    None => (undescribed_element(raw, backend), None, true),
+                },
             };
             state.timing.took(Step::Describe, started);
             found
@@ -5850,6 +6138,14 @@ fn handle_keyboard<B: AccessibilityBackend>(
     state.timing.took(Step::Name, started);
     let raw = named.as_ref().unwrap_or(raw);
     let key = key_name(raw);
+    // The description made at the focus change was not read for the key. A
+    // key that enters text takes no such element: it stays what a key with
+    // no element is, the masked `type` on no element (DCP-11).
+    if at_focus_change && enters_text_in_password_field(raw, &key) {
+        element = undescribed_element(raw, backend);
+        stamp_described_after(&mut element, raw.timestamp);
+        unknowable = true;
+    }
     let key_element = element.clone();
     // A paste key marks the field it was pressed in, whether or not the
     // program pasted anything (DCP-9): any control that can take typed text,
@@ -6706,7 +7002,8 @@ mod tests {
                         | WorkerMessage::AccentsNotKnown
                         | WorkerMessage::MarkDropTarget(_),
                     )
-                    | Ok(WorkerMessage::LookAtFocus) => {}
+                    | Ok(WorkerMessage::LookAtFocus)
+                    | Ok(WorkerMessage::DescribeFocus { .. }) => {}
                     Ok(WorkerMessage::Shutdown) | Err(_) => break,
                 }
             })
@@ -6809,7 +7106,8 @@ mod tests {
                     | Ok(WorkerMessage::EndScroll(_))
                     | Ok(WorkerMessage::UnrecordedKey { .. })
                     | Ok(WorkerMessage::MarkDropTarget(_))
-                    | Ok(WorkerMessage::LookAtFocus) => {}
+                    | Ok(WorkerMessage::LookAtFocus)
+                    | Ok(WorkerMessage::DescribeFocus { .. }) => {}
                     Ok(WorkerMessage::Shutdown) | Err(_) => break,
                 }
             })
@@ -8027,7 +8325,7 @@ mod tests {
     /// accent waits in it. A recording starts with no thread known
     /// ([`regression_836_at_the_start_no_thread_is_known`]).
     fn settled(presses: Arc<NamedPresses>) -> WorkerState {
-        let mut state = WorkerState::new(presses, Arc::default());
+        let mut state = WorkerState::new(presses, Arc::default(), Arc::default());
         assert_eq!(named_in(&mut state, &probe_key(0x51, false, 0)), "q");
         state
     }
@@ -8038,7 +8336,13 @@ mod tests {
     /// accent would rename keeps its name.
     #[test]
     fn regression_836_at_the_start_no_thread_is_known() {
-        let start = || WorkerState::new(Arc::new(NamedPresses::new()), Arc::default());
+        let start = || {
+            WorkerState::new(
+                Arc::new(NamedPresses::new()),
+                Arc::default(),
+                Arc::default(),
+            )
+        };
         let mut state = start();
         assert_eq!(
             named_in(&mut state, &probe_key(0x45, false, 1)),

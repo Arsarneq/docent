@@ -155,7 +155,8 @@ proptest! {
                             | Ok(WorkerMessage::UnrecordedKey { .. }
                             | WorkerMessage::AccentsNotKnown
                             | WorkerMessage::MarkDropTarget(_))
-                            | Ok(WorkerMessage::LookAtFocus) => {}
+                            | Ok(WorkerMessage::LookAtFocus)
+                            | Ok(WorkerMessage::DescribeFocus { .. }) => {}
                         Ok(WorkerMessage::Shutdown) => break,
                         Err(_) => break,
                     }
@@ -327,7 +328,8 @@ proptest! {
                             | Ok(WorkerMessage::UnrecordedKey { .. }
                             | WorkerMessage::AccentsNotKnown
                             | WorkerMessage::MarkDropTarget(_))
-                            | Ok(WorkerMessage::LookAtFocus) => {}
+                            | Ok(WorkerMessage::LookAtFocus)
+                            | Ok(WorkerMessage::DescribeFocus { .. }) => {}
                         Ok(WorkerMessage::Shutdown) => break,
                         Err(_) => break,
                     }
@@ -1091,7 +1093,8 @@ fn worker_panic_respawns_and_redistributes() {
                             | WorkerMessage::AccentsNotKnown
                             | WorkerMessage::MarkDropTarget(_),
                         )
-                        | Ok(WorkerMessage::LookAtFocus) => {}
+                        | Ok(WorkerMessage::LookAtFocus)
+                        | Ok(WorkerMessage::DescribeFocus { .. }) => {}
                         Ok(WorkerMessage::Shutdown) => break,
                         Err(_) => break,
                     }
@@ -1173,7 +1176,8 @@ fn repeatedly_failing_workers_get_respawned_and_shutdown_completes() {
                         | WorkerMessage::AccentsNotKnown
                         | WorkerMessage::MarkDropTarget(_),
                     )
-                    | Ok(WorkerMessage::LookAtFocus) => {}
+                    | Ok(WorkerMessage::LookAtFocus)
+                    | Ok(WorkerMessage::DescribeFocus { .. }) => {}
                     Ok(WorkerMessage::Shutdown) => {}
                     Err(_) => {}
                 }
@@ -3879,7 +3883,8 @@ proptest! {
                             | Ok(WorkerMessage::UnrecordedKey { .. }
                             | WorkerMessage::AccentsNotKnown
                             | WorkerMessage::MarkDropTarget(_))
-                            | Ok(WorkerMessage::LookAtFocus) => {}
+                            | Ok(WorkerMessage::LookAtFocus)
+                            | Ok(WorkerMessage::DescribeFocus { .. }) => {}
                         Ok(WorkerMessage::Shutdown) => break,
                         Err(_) => break,
                     }
@@ -4446,6 +4451,9 @@ fn messages_sent_for(events: Vec<RawEvent>) -> Vec<Vec<&'static str>> {
                     Ok(WorkerMessage::WriteHeldKey) => sent.lock().unwrap().push("write held key"),
                     Ok(WorkerMessage::EndScroll(_)) => sent.lock().unwrap().push("end scroll"),
                     Ok(WorkerMessage::LookAtFocus) => sent.lock().unwrap().push("look at focus"),
+                    Ok(WorkerMessage::DescribeFocus { .. }) => {
+                        sent.lock().unwrap().push("describe focus")
+                    }
                     Ok(
                         WorkerMessage::UnrecordedKey { .. }
                         | WorkerMessage::AccentsNotKnown
@@ -4847,6 +4855,11 @@ struct Controls {
     later: Vec<(u64, Carried)>,
     /// How many times the worker asked for a carried value.
     asks: u64,
+    /// The element each focus report names (window, object id, child id), as
+    /// the accessibility interfaces give it; a report not in it gives none.
+    reported: HashMap<(i64, i64, i64), ElementDescription>,
+    /// How many times the worker asked for the element of a focus report.
+    report_looks: u64,
 }
 
 /// One value a field's own value-change event carried, as [`Controls`]
@@ -5013,6 +5026,17 @@ impl AccessibilityBackend for MovingFocusBackend {
         } else {
             ControlLook::Gone
         }
+    }
+
+    fn describe_focus_event(
+        &self,
+        window: i64,
+        object: i64,
+        child: i64,
+    ) -> Option<ElementDescription> {
+        let mut controls = self.controls.lock().unwrap();
+        controls.report_looks += 1;
+        controls.reported.get(&(window, object, child)).cloned()
     }
 
     fn control_value(&self, control: i64) -> Option<String> {
@@ -8352,7 +8376,8 @@ fn a_click_completing_a_double_click_routes_to_the_previous_clicks_worker() {
                         | WorkerMessage::AccentsNotKnown
                         | WorkerMessage::MarkDropTarget(_),
                     )
-                    | Ok(WorkerMessage::LookAtFocus) => {}
+                    | Ok(WorkerMessage::LookAtFocus)
+                    | Ok(WorkerMessage::DescribeFocus { .. }) => {}
                     Ok(WorkerMessage::Shutdown) | Err(_) => break,
                 }
             })
@@ -14426,4 +14451,525 @@ fn regression_228_a_scroll_written_before_it_settled_is_not_read() {
         points.lock().unwrap().is_empty(),
         "no read for a scroll not settled"
     );
+}
+
+// ---------------------------------------------------------------------------
+// The element described at its focus change (desktop capture DCP-16,
+// docent#996). Seen on Windows in Notepad's Save As dialog, whose parts share
+// one window handle: an Escape was described after it had closed the dialog,
+// and a Shift+Tab after the person had pressed on, and each named no element.
+// ---------------------------------------------------------------------------
+
+mod described_at_its_focus_change {
+    use super::*;
+    use docent_desktop_lib::capture::{LocatorEntry, LocatorMatch};
+
+    /// The object id of a window's client area in a focus report.
+    const CLIENT: i64 = -4;
+    /// The count of the focus report that named the part.
+    const AT_REPORT: u64 = 2;
+
+    /// A part of the dialog's item view, with a locator.
+    fn part(tag: &str, name: &str) -> ElementDescription {
+        let mut element = scene_element(tag, &format!("Dialog > {tag}:{name}"), None);
+        element.locators = vec![LocatorEntry::AutomationId {
+            value: name.to_string(),
+            stats: LocatorMatch {
+                match_count: Some(1),
+                match_index: Some(Some(0)),
+            },
+        }];
+        element
+    }
+
+    /// The document behind the dialog, in front once the dialog closed.
+    fn dialog_closed() -> FocusScene {
+        FocusScene {
+            epoch: AT_REPORT + FOCUS_EPOCH_PERSON_STEP + 1,
+            foreground: OTHER_WINDOW,
+            element: scene_element("Edit", "Document > Edit:Text Editor", Some("text")),
+        }
+    }
+
+    /// A worker over `scene` whose accessibility interfaces give `named` for
+    /// the focus report on child `3` of the dialog's item view.
+    fn worker(
+        scene: FocusScene,
+        named: Option<ElementDescription>,
+    ) -> (
+        WorkerTestHarness,
+        Arc<Mutex<FocusScene>>,
+        Arc<Mutex<Controls>>,
+    ) {
+        let mut controls = Controls::default();
+        if let Some(element) = named {
+            controls.reported.insert((FIELD, CLIENT, 3), element);
+        }
+        let (backend, scene, _, controls) = MovingFocusBackend::with_controls(scene, controls);
+        (WorkerTestHarness::new(backend), scene, controls)
+    }
+
+    /// The focus report on child `3` of the dialog's item view, counted as
+    /// `epoch`, handed to the worker to describe.
+    fn report(harness: &WorkerTestHarness, epoch: u64) {
+        harness.pending.lock().unwrap().focus_looks.expect(epoch);
+        harness
+            .event_tx
+            .send(WorkerMessage::DescribeFocus {
+                window: FIELD,
+                object: CLIENT,
+                child: 3,
+                epoch,
+            })
+            .unwrap();
+    }
+
+    /// A key of the dialog pressed under the count `epoch`.
+    fn key_under(seq: u64, key_code: u32, epoch: u64) -> RawEvent {
+        let mut key = in_dialog(layout_key(seq, now_ms(), key_code));
+        key.focus_epoch = epoch;
+        key
+    }
+
+    fn the_key_element(events: &[ActionEvent]) -> ElementDescription {
+        events
+            .iter()
+            .find_map(|e| match &e.payload {
+                ActionPayload::Key { element, .. } => Some(element.clone()),
+                _ => None,
+            })
+            .expect("a key")
+    }
+
+    // Regression for docent#996: Escape pressed in a dialog closed the dialog
+    // before a worker described the key, and the key named no element (tag
+    // `Unknown`, no locator candidates), though a program had reported the
+    // focus change that brought the focus to the part before the key.
+    #[test]
+    fn regression_996_a_key_that_closed_its_window_names_the_element_its_focus_change_named() {
+        let (harness, _scene, _) = worker(dialog_closed(), Some(part("SplitButton", "Name")));
+        report(&harness, AT_REPORT);
+        harness.send_event(key_under(1, 0x1B, AT_REPORT)); // Escape
+        thread::sleep(Duration::from_millis(300));
+        let events = harness.shutdown();
+
+        assert_eq!(
+            typed_actions_of(&events),
+            vec!["key Escape on Dialog > SplitButton:Name"],
+            "got {events:?}"
+        );
+        let element = the_key_element(&events);
+        assert_eq!(element.tag, "SplitButton");
+        assert_eq!(element.locators.len(), 1, "its locator candidates");
+        assert!(
+            element.described_after_ms.is_some(),
+            "stamped like any element"
+        );
+    }
+
+    // Regression for docent#996: a Shift+Tab described after the person had
+    // pressed the next key named no element, though the dialog was still in
+    // front. It names the element of its own focus change, not the one that
+    // has the focus by then.
+    #[test]
+    fn regression_996_a_key_described_after_the_person_pressed_on_names_its_own_element() {
+        let pressed_on = FocusScene {
+            epoch: AT_REPORT + 2 * FOCUS_EPOCH_PERSON_STEP + 1,
+            foreground: DIALOG,
+            element: part("Button", "Cancel"),
+        };
+        let (harness, _scene, _) = worker(pressed_on, Some(part("SplitButton", "Name")));
+        report(&harness, AT_REPORT);
+        let mut key = key_under(1, 0x09, AT_REPORT); // Tab
+        key.modifiers = (false, true, false, false);
+        harness.send_event(key);
+        thread::sleep(Duration::from_millis(300));
+        let events = harness.shutdown();
+
+        assert_eq!(
+            typed_actions_of(&events),
+            vec!["key Tab on Dialog > SplitButton:Name"],
+            "got {events:?}"
+        );
+    }
+
+    /// A key pressed under another count than the report's had a focus change
+    /// between the two: the report's element is not the key's.
+    #[test]
+    fn a_key_under_another_count_than_the_report_names_no_element() {
+        let (harness, _scene, _) = worker(dialog_closed(), Some(part("SplitButton", "Name")));
+        report(&harness, AT_REPORT);
+        harness.send_event(key_under(1, 0x1B, AT_REPORT + 1));
+        harness.send_event(key_under(2, 0x1B, AT_REPORT + FOCUS_EPOCH_PERSON_STEP));
+        thread::sleep(Duration::from_millis(300));
+        let events = harness.shutdown();
+
+        assert_eq!(
+            typed_actions_of(&events),
+            vec!["key Escape on ", "key Escape on "],
+            "got {events:?}"
+        );
+    }
+
+    /// A report in another window says nothing of a key of the dialog, also
+    /// under one count.
+    #[test]
+    fn a_report_in_another_window_gives_a_key_no_element() {
+        let mut controls = Controls::default();
+        controls
+            .reported
+            .insert((OTHER_WINDOW, CLIENT, 3), part("Edit", "Elsewhere"));
+        let (backend, _scene, _, _controls) =
+            MovingFocusBackend::with_controls(dialog_closed(), controls);
+        let harness = WorkerTestHarness::new(backend);
+        harness
+            .event_tx
+            .send(WorkerMessage::DescribeFocus {
+                window: OTHER_WINDOW,
+                object: CLIENT,
+                child: 3,
+                epoch: AT_REPORT,
+            })
+            .unwrap();
+        harness.send_event(key_under(1, 0x1B, AT_REPORT));
+        thread::sleep(Duration::from_millis(300));
+        let events = harness.shutdown();
+
+        assert_eq!(typed_actions_of(&events), vec!["key Escape on "]);
+    }
+
+    /// A key that names an element today names the same one: the element of
+    /// the focus change is taken only where nothing else gives one.
+    #[test]
+    fn a_key_whose_focused_element_is_read_does_not_take_the_reports() {
+        let in_front = FocusScene {
+            epoch: AT_REPORT,
+            foreground: DIALOG,
+            element: part("Edit", "File name"),
+        };
+        let (harness, _scene, _) = worker(in_front, Some(part("SplitButton", "Name")));
+        report(&harness, AT_REPORT);
+        harness.send_event(key_under(1, 0x1B, AT_REPORT));
+        thread::sleep(Duration::from_millis(300));
+        let events = harness.shutdown();
+
+        assert_eq!(
+            typed_actions_of(&events),
+            vec!["key Escape on Dialog > Edit:File name"]
+        );
+    }
+
+    /// Where the accessibility interfaces give no element for the report, the
+    /// focused element is the report's while the count stands and the window
+    /// is in front.
+    #[test]
+    fn a_report_that_names_no_element_takes_the_focused_one_while_the_count_stands() {
+        let at_report = FocusScene {
+            epoch: AT_REPORT,
+            foreground: DIALOG,
+            element: part("SplitButton", "Name"),
+        };
+        let (harness, scene, controls) = worker(at_report, None);
+        report(&harness, AT_REPORT);
+        harness.settled(&controls);
+        *scene.lock().unwrap() = dialog_closed();
+        harness.send_event(key_under(1, 0x1B, AT_REPORT));
+        thread::sleep(Duration::from_millis(300));
+        let events = harness.shutdown();
+
+        assert_eq!(
+            typed_actions_of(&events),
+            vec!["key Escape on Dialog > SplitButton:Name"],
+            "got {events:?}"
+        );
+    }
+
+    /// The focused element read after the count moved on is not the report's.
+    #[test]
+    fn a_report_that_names_no_element_takes_none_once_the_count_moved() {
+        let moved_on = FocusScene {
+            epoch: AT_REPORT + 1,
+            foreground: DIALOG,
+            element: part("Button", "Cancel"),
+        };
+        let (harness, scene, controls) = worker(moved_on, None);
+        report(&harness, AT_REPORT);
+        harness.settled(&controls);
+        *scene.lock().unwrap() = dialog_closed();
+        harness.send_event(key_under(1, 0x1B, AT_REPORT));
+        thread::sleep(Duration::from_millis(300));
+        let events = harness.shutdown();
+
+        assert_eq!(typed_actions_of(&events), vec!["key Escape on "]);
+    }
+
+    /// A window that does not answer is not asked for the report's element
+    /// (a busy or hung program).
+    #[test]
+    fn a_report_in_a_window_that_does_not_answer_is_not_described() {
+        let (harness, _scene, controls) =
+            worker(dialog_closed(), Some(part("SplitButton", "Name")));
+        controls.lock().unwrap().hung = true;
+        report(&harness, AT_REPORT);
+        harness.send_event(key_under(1, 0x1B, AT_REPORT));
+        thread::sleep(Duration::from_millis(300));
+        let events = harness.shutdown();
+
+        assert_eq!(typed_actions_of(&events), vec!["key Escape on "]);
+        assert_eq!(controls.lock().unwrap().report_looks, 0);
+    }
+
+    /// A key that enters text, on an element that can take typed text, stays
+    /// the masked `type` on no element: the description is as old as the
+    /// focus change, and nothing shows the field had not become a password
+    /// field since (DCP-11).
+    #[test]
+    fn a_text_key_on_a_field_described_at_its_focus_change_stays_masked_on_no_element() {
+        let (harness, _scene, _) = worker(dialog_closed(), Some(part("Edit", "File name")));
+        report(&harness, AT_REPORT);
+        harness.send_event(key_under(1, 0x41, AT_REPORT)); // a
+        thread::sleep(Duration::from_millis(300));
+        let events = harness.shutdown();
+
+        assert_eq!(
+            typed_actions_of(&events),
+            vec!["type •••••••• on "],
+            "got {events:?}"
+        );
+    }
+
+    /// A key that enters text takes no element that was not read for the key
+    /// itself, whatever the element is: it stays the masked `type` on no
+    /// element (DCP-11).
+    #[test]
+    fn a_text_key_on_a_control_that_takes_no_text_stays_masked_on_no_element() {
+        let (harness, _scene, _) = worker(dialog_closed(), Some(part("Button", "Save")));
+        report(&harness, AT_REPORT);
+        harness.send_event(key_under(1, 0x20, AT_REPORT)); // space bar
+        thread::sleep(Duration::from_millis(300));
+        let events = harness.shutdown();
+
+        assert_eq!(
+            typed_actions_of(&events),
+            vec!["type •••••••• on "],
+            "got {events:?}"
+        );
+    }
+
+    /// A report that sixteen later ones pushed out is not described when its
+    /// turn comes: no key can take it, and the program is not asked.
+    #[test]
+    fn a_report_no_key_can_take_any_more_is_not_described() {
+        let (harness, _scene, controls) = worker(dialog_closed(), Some(part("Button", "Save")));
+        let looks = Arc::clone(&harness.pending.lock().unwrap().focus_looks);
+        for later in 0..=16 {
+            looks.expect(AT_REPORT + later);
+        }
+        harness
+            .event_tx
+            .send(WorkerMessage::DescribeFocus {
+                window: FIELD,
+                object: CLIENT,
+                child: 3,
+                epoch: AT_REPORT,
+            })
+            .unwrap();
+        thread::sleep(Duration::from_millis(200));
+        harness.shutdown();
+
+        assert_eq!(controls.lock().unwrap().report_looks, 0);
+    }
+
+    /// A value change behind a key recorded on the element of its focus
+    /// change writes no `type`: the element was not read for the key.
+    #[test]
+    fn a_value_change_behind_such_a_key_writes_no_type() {
+        let pressed_on = FocusScene {
+            epoch: AT_REPORT + 2 * FOCUS_EPOCH_PERSON_STEP + 1,
+            foreground: DIALOG,
+            element: scene_element("Edit", "Dialog > Edit:File name", Some("typed")),
+        };
+        let (harness, _scene, _) = worker(pressed_on, Some(part("SplitButton", "Name")));
+        report(&harness, AT_REPORT);
+        harness.send_event(key_under(1, 0x09, AT_REPORT)); // Tab
+        let mut change = in_dialog(value_change(2, now_ms(), DIALOG));
+        change.focus_epoch = AT_REPORT + 2 * FOCUS_EPOCH_PERSON_STEP + 1;
+        harness.send_event(change);
+        thread::sleep(Duration::from_millis(900));
+        let events = harness.shutdown();
+
+        assert_eq!(
+            typed_actions_of(&events),
+            vec!["key Tab on Dialog > SplitButton:Name"],
+            "got {events:?}"
+        );
+    }
+
+    /// A key reached while the description of its focus change is still
+    /// being made on another worker waits for it.
+    #[test]
+    fn a_key_waits_for_the_description_of_its_focus_change() {
+        let (harness, _scene, _) = worker(dialog_closed(), None);
+        let looks = Arc::clone(&harness.pending.lock().unwrap().focus_looks);
+        looks.expect(AT_REPORT);
+        harness.send_event(key_under(1, 0x1B, AT_REPORT));
+        thread::sleep(Duration::from_millis(150));
+        looks.answer(AT_REPORT, DIALOG, Some(part("SplitButton", "Name")));
+        thread::sleep(Duration::from_millis(300));
+        let events = harness.shutdown();
+
+        assert_eq!(
+            typed_actions_of(&events),
+            vec!["key Escape on Dialog > SplitButton:Name"],
+            "got {events:?}"
+        );
+    }
+
+    /// A description that does not come is waited for once: the first key
+    /// that asked for it waits half a second, and the keys under the same
+    /// count behind it do not wait again.
+    #[test]
+    fn a_description_that_does_not_come_is_waited_for_once() {
+        let (harness, _scene, _) = worker(dialog_closed(), None);
+        let looks = Arc::clone(&harness.pending.lock().unwrap().focus_looks);
+        looks.expect(AT_REPORT);
+        let started = std::time::Instant::now();
+        for seq in 1..=4 {
+            harness.send_event(key_under(seq, 0x1B, AT_REPORT));
+        }
+        let mut events = Vec::new();
+        while events.len() < 4 && started.elapsed() < Duration::from_secs(5) {
+            events.extend(harness.drain_actions());
+        }
+        let waited = started.elapsed();
+        // Come too late: the keys were written with no element.
+        looks.answer(AT_REPORT, DIALOG, Some(part("SplitButton", "Name")));
+        harness.shutdown();
+
+        assert_eq!(typed_actions_of(&events), vec!["key Escape on "; 4]);
+        assert!(
+            waited >= Duration::from_millis(450) && waited < Duration::from_millis(1400),
+            "one wait of half a second for four keys, waited {waited:?}"
+        );
+    }
+
+    /// A pool of `count` workers that note what they are sent: `key` for an
+    /// event and `look` for a focus report to describe.
+    fn noting_pool(count: usize) -> (WorkerPool, Vec<Arc<Mutex<Vec<&'static str>>>>) {
+        let (action_tx, _action_rx) = mpsc::channel::<ActionEvent>();
+        let sent: Vec<Arc<Mutex<Vec<&'static str>>>> = (0..count).map(|_| Arc::default()).collect();
+        let worker_sent = sent.clone();
+        let pool = WorkerPool::new(
+            count,
+            action_tx,
+            move |index, rx, _len, _sender, _pending| {
+                let sent = Arc::clone(&worker_sent[index]);
+                thread::spawn(move || loop {
+                    match rx.recv() {
+                        Ok(WorkerMessage::Event(_)) => sent.lock().unwrap().push("key"),
+                        Ok(WorkerMessage::DescribeFocus { .. }) => {
+                            sent.lock().unwrap().push("look")
+                        }
+                        Ok(WorkerMessage::Shutdown) | Err(_) => break,
+                        Ok(_) => {}
+                    }
+                })
+            },
+        );
+        (pool, sent)
+    }
+
+    /// The description is made by a worker other than the one the keys go
+    /// to, so no key waits behind it.
+    #[test]
+    fn the_pool_has_a_worker_other_than_the_typing_worker_describe_the_report() {
+        let (mut pool, sent) = noting_pool(3);
+        pool.dispatch(key_under(1, 0x09, AT_REPORT));
+        for _ in 0..4 {
+            pool.describe_focus(FIELD, CLIENT, 3, AT_REPORT);
+        }
+        pool.shutdown();
+        let sent: Vec<Vec<&'static str>> = sent.iter().map(|w| w.lock().unwrap().clone()).collect();
+        let typing: Vec<_> = sent.iter().filter(|w| w.contains(&"key")).collect();
+        assert_eq!(
+            typing,
+            vec![&vec!["key"]],
+            "one worker got the key and no look: {sent:?}"
+        );
+        assert_eq!(sent.iter().flatten().filter(|m| **m == "look").count(), 4);
+    }
+
+    /// A description waiting in a worker's queue counts as work of that
+    /// worker: the next one goes to the other, and neither piles up.
+    #[test]
+    fn descriptions_are_spread_over_the_workers_by_what_waits_in_their_queues() {
+        let (mut pool, sent) = noting_pool(3);
+        pool.dispatch(key_under(1, 0x09, AT_REPORT));
+        for _ in 0..4 {
+            pool.describe_focus(FIELD, CLIENT, 3, AT_REPORT);
+        }
+        pool.shutdown();
+        let looks: Vec<usize> = sent
+            .iter()
+            .map(|w| w.lock().unwrap().iter().filter(|m| **m == "look").count())
+            .filter(|n| *n > 0)
+            .collect();
+        assert_eq!(looks, vec![2, 2]);
+    }
+
+    /// A pool of one worker describes no report: its keys would wait behind
+    /// the description. Nor does a platform that counts no focus changes.
+    #[test]
+    fn a_pool_of_one_worker_and_a_platform_with_no_focus_count_describe_no_report() {
+        let (mut pool, sent) = noting_pool(1);
+        pool.describe_focus(FIELD, CLIENT, 3, AT_REPORT);
+        pool.shutdown();
+        assert!(sent[0].lock().unwrap().is_empty());
+
+        let (mut pool, sent) = noting_pool(3);
+        pool.describe_focus(FIELD, CLIENT, 3, 0);
+        pool.shutdown();
+        assert!(sent.iter().all(|w| w.lock().unwrap().is_empty()));
+    }
+
+    /// Through the pool: one worker describes the report while the typing
+    /// worker takes the key, and the key names the report's element.
+    #[test]
+    fn regression_996_through_the_pool_the_key_names_the_element_another_worker_described() {
+        let mut controls = Controls::default();
+        controls
+            .reported
+            .insert((FIELD, CLIENT, 3), part("SplitButton", "Name"));
+        let scene = Arc::new(Mutex::new(dialog_closed()));
+        let controls = Arc::new(Mutex::new(controls));
+        let (action_tx, action_rx) = mpsc::channel::<ActionEvent>();
+        let mut pool = WorkerPool::new(2, action_tx, move |index, rx, len, sender, pending| {
+            let (mut backend, _, _) = MovingFocusBackend::new(dialog_closed());
+            backend.scene = Arc::clone(&scene);
+            backend.controls = Arc::clone(&controls);
+            thread::spawn(move || {
+                worker_loop(
+                    index,
+                    backend,
+                    rx,
+                    len,
+                    sender,
+                    Arc::new(AtomicU32::new(0)),
+                    pending,
+                    None,
+                );
+            })
+        });
+        pool.describe_focus(FIELD, CLIENT, 3, AT_REPORT);
+        pool.dispatch(key_under(1, 0x1B, AT_REPORT));
+        thread::sleep(Duration::from_millis(300));
+        pool.shutdown();
+        let events: Vec<ActionEvent> = action_rx.try_iter().collect();
+
+        assert_eq!(
+            typed_actions_of(&events),
+            vec!["key Escape on Dialog > SplitButton:Name"],
+            "got {events:?}"
+        );
+    }
 }
