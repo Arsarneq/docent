@@ -15590,6 +15590,26 @@ mod described_at_its_focus_change {
         );
     }
 
+    /// A dead key counts as a key that enters text, as in a password field
+    /// (DCP-9): on an element described at its focus change it stays the
+    /// masked `type` on no element too, and no `key` (DCP-17).
+    #[test]
+    fn a_dead_key_on_a_field_described_at_its_focus_change_stays_masked_on_no_element() {
+        let (harness, _scene, _) = worker(dialog_closed(), Some(part("Edit", "File name")));
+        report(&harness, AT_REPORT);
+        let mut dead = super::dead_key(1);
+        dead.focus_epoch = AT_REPORT;
+        harness.send_event(dead);
+        thread::sleep(Duration::from_millis(300));
+        let events = harness.shutdown();
+
+        assert_eq!(
+            typed_actions_of(&events),
+            vec!["type •••••••• on "],
+            "got {events:?}"
+        );
+    }
+
     /// A key that enters text takes no element that was not read for the key
     /// itself, whatever the element is: it stays the masked `type` on no
     /// element (DCP-11).

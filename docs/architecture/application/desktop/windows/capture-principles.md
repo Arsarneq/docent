@@ -369,7 +369,7 @@ The panel joins the masked typing of a sensitive field by the same place, read f
 
 ## Dead keys
 
-**DCP-17.** A dead key enters nothing by itself. A dead key is a key the keyboard layout of the foreground window says is one as pressed: with the modifiers and the Caps Lock state of the press where the key's name was read from the layout's table, so the name and the dead key agree, and otherwise with Shift or AltGr where held, Caps Lock playing no part. Asking the layout does not touch an accent pending in the application, and what a key is does not depend on how far the application has got with the keys before it. In a field DCP-9 marks, a dead key is a `key`, and so is the key pressed after it, save in a password field, where a key that enters text is the field's masked `type` (DCP-9). In any other field the file holds one of these, and no other; where two rows fit, the upper one decides:
+**DCP-17.** A dead key enters nothing by itself. A dead key is a key the keyboard layout of the foreground window says is one as pressed: with the modifiers and the Caps Lock state of the press where the key's name was read from the layout's table, so the name and the dead key agree, and otherwise with Shift or AltGr where held, Caps Lock playing no part. Asking the layout does not touch an accent pending in the application, and what a key is does not depend on how far the application has got with the keys before it. In a field DCP-9 marks, a dead key is a `key`, and so is the key pressed after it, save in a password field, where a key that enters text is the field's masked `type` (DCP-9). A dead key that names no element (DCP-16) is the masked `type` on no element (DCP-11). In any other field the file holds one of these, and no other; where two rows fit, the upper one decides:
 
 | After the dead key                                                                                     | What the file holds                                                                                                                                                                                     |
 | ------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -544,7 +544,7 @@ No key name carries a character typed into a sensitive field. Exactly these thre
 
 - **Password field.** A keystroke that enters text into a password field is recorded as part of the field's masked `type`, never as a `key` (DCP-9).
 - **Field the chokepoint finds sensitive.** A `key` action that enters text there (DCP-9's test for a password field, on the same closed list of key names) is stored as the field's masked `type`. When the step is committed it joins the field's masked `type` it sits beside; a field with an empty selector joins none.
-- **No element.** A keystroke that names no element (DCP-16) and enters text is recorded as a masked `type` on no element, never as a `key` carrying its character, since nothing shows its field was not a password field.
+- **No element.** A keystroke that names no element (DCP-16) and enters text, counted as in a password field (DCP-9), so a dead key is one, is recorded as a masked `type` on no element, never as a `key` carrying its character, since nothing shows its field was not a password field.
 
 The chokepoint leaves exactly these three a `key`:
 
@@ -601,7 +601,7 @@ Four terms hold below:
 
 In exactly these cases a keystroke takes no such element, and the second table's later rows decide:
 
-- the keystroke enters text: where the later rows give it no element, it stays the masked `type` on no element (DCP-11), since the element was not read for the keystroke;
+- the keystroke enters text as DCP-11's No element counts it, a dead key included: where the later rows give it no element, it stays the masked `type` on no element (DCP-11), since the element was not read for the keystroke;
 - the last focus change before the press was no such report: the person moved the focus, a window came to the front with no element reported, or a program that is not in front reported it;
 - the element is in another top-level window than the keystroke's (a menu or a drop-down list in a window of its own);
 - the element is of a window the scope filters leave out (DCP-5), Docent's own among them;
