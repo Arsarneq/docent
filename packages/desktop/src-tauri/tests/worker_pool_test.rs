@@ -15397,3 +15397,31 @@ mod described_at_its_focus_change {
         );
     }
 }
+
+/// The same keys with a pause before the `x`, in a program ahead of the
+/// reader: the field read at the second dead key's press already holds its
+/// accents, and its value change is taken before the `x`. The dead key is a
+/// key with no `type`, and the `x` is the field's `type`.
+#[test]
+fn regression_773_a_dead_key_whose_field_was_read_ahead_is_a_key_before_a_later_character_key() {
+    assert_eq!(
+        dead_key_arrow_dead_key_and_a_character(
+            &[
+                ("a", 1),
+                ("ab", 2),
+                ("ab", 3),
+                ("a\u{b4}\u{b4}b", 5),
+                ("a\u{b4}\u{b4}b", 5),
+                ("a\u{b4}\u{b4}xb", 6)
+            ],
+            true
+        ),
+        vec![
+            "type ab",
+            "key Dead",
+            "key ArrowLeft",
+            "key Dead",
+            "type a\u{b4}\u{b4}xb"
+        ]
+    );
+}

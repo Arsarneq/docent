@@ -1221,6 +1221,7 @@
         "regression_773_a_character_key_pressed_before_the_value_of_the_second_dead_key_is_read",
         "regression_773_the_value_of_the_second_dead_key_read_after_the_character_key_was_dispatched",
         "regression_773_the_field_read_at_the_second_dead_key_already_holds_its_accents",
+        "regression_773_a_dead_key_whose_field_was_read_ahead_is_a_key_before_a_later_character_key",
         "a_dead_key_and_a_character_key_are_text_where_no_accent_waited_behind_the_keys",
         "a_dead_key_pressed_twice_behind_a_dead_key_that_took_the_waiting_accent_is_text",
         "text_typed_behind_a_dead_key_and_the_key_behind_it_is_its_type",
