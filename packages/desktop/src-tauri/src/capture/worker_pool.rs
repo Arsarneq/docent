@@ -607,7 +607,7 @@ pub struct PendingBuffers {
     /// where it was read then.
     pub value_at_dead_key: Option<String>,
     /// Dead keys were written as keys with a key that is no typing key
-    /// behind them, and no character key has been pressed since
+    /// behind them, and the text of no character key has been taken since
     /// ([`DeadKeysWritten`]).
     pub dead_keys_written: Option<DeadKeysWritten>,
     /// How many of `pending_keys`, from the first, are written as keys after
@@ -974,8 +974,11 @@ impl PendingBuffers {
     /// ([`DeadKeysWritten`]), and so no `type`: with no key buffered, what
     /// the program entered with that key; with one dead key buffered and no
     /// other key, what it entered at that dead key, which is then written as
-    /// a key too, and no accent waits any more. `last` is the value last
-    /// taken for the field.
+    /// a key too, and no accent waits any more. Where a character key was
+    /// pressed behind that dead key before a value came, the value is that
+    /// character's text and a `type` (so `false`), and the dead key is
+    /// written as a key ahead of it where the field gained its accent beside
+    /// those that waited. `last` is the value last taken for the field.
     fn takes_effect_of_dead_keys(
         &mut self,
         context_id: Option<i64>,
@@ -996,19 +999,24 @@ impl PendingBuffers {
         // that waited, the dead key took them and is a key, written ahead of
         // the text the character key enters. Otherwise it is that text.
         if let Some((accent, sequence_id, before)) = written.dead_key_then_text.take() {
-            let before = before.or_else(|| written.before.clone());
+            // Counted from before the first of the dead keys written: the
+            // field read at this dead key's press can hold its accents already.
+            let before = written.before.clone().or(before);
             let is_key = before
                 .as_deref()
                 .or(last)
                 .is_some_and(|before| written.gained_beside(accent, before, value))
-                && self.keys_after_type == 0
+                && self.pending_type.is_none()
                 && self
                     .pending_keys
                     .first()
                     .is_some_and(|key| key.sequence_id == sequence_id);
             self.dead_keys_written = None;
             if is_key {
+                // A value read too late can have counted it among the keys
+                // behind the last value taken; it is none of them.
                 let key = self.pending_keys.remove(0);
+                self.keys_after_type = self.keys_after_type.saturating_sub(1);
                 let _ = action_sender.send(key);
             }
             return false;
@@ -1018,13 +1026,19 @@ impl PendingBuffers {
         if !at_dead_key && !(self.pending_keys.is_empty() && written.no_key_since) {
             return false;
         }
-        let before = if at_dead_key {
-            self.value_at_dead_key.as_deref()
-        } else {
-            None
-        }
-        .or(written.before.as_deref())
-        .or(last);
+        // What the field held behind the keys written, before the dead key
+        // pressed since: the field read at that dead key's press can hold
+        // its accents already, so it is taken only where nothing else is
+        // known.
+        let before = written
+            .before
+            .as_deref()
+            .or(if at_dead_key {
+                self.value_at_dead_key.as_deref()
+            } else {
+                None
+            })
+            .or(last);
         let more = if at_dead_key {
             self.waiting_accents.first().copied().flatten()
         } else {
@@ -6447,7 +6461,8 @@ fn handle_keyboard<B: AccessibilityBackend>(
             buffers.write_keys(action_sender);
         }
         // A character key ends what the dead keys written as keys account
-        // for: the text it enters is a `type`.
+        // for: the text it enters is a `type`. Behind one dead key pressed
+        // since, the next value still says whether that dead key was a key.
         if !dead {
             let dead_key = (buffers.pending_keys.len() == 1 && buffers.undecided_dead_keys() == 1)
                 .then(|| {
