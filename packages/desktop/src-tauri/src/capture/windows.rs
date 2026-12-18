@@ -2895,7 +2895,8 @@ unsafe fn input_win_event_handle(
             let root_handle = input_root_of(window_handle);
             // A window nobody can see or act in is no context: its
             // activation writes nothing, and the next activation is held
-            // against the window in front before it. The shell's own hidden
+            // against the window that was in front before that one (the
+            // front root is left as it is). The shell's own hidden
             // window between Start search and the program it starts is one
             // (docent#1088, DCP-7).
             if !input_root_on_screen(HWND(root_handle as *mut _)) {
