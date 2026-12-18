@@ -356,17 +356,19 @@ impl PendingComposition {
     /// keystroke ([`is_typing_key_code`] or the input method's own code). A
     /// printable keystroke with the input method on starts or goes on with a
     /// composition on `control`; on the control the composition is pending
-    /// on, Escape or a key with the input method off ends it, and any other
-    /// key (the Enter that confirms, a Backspace that edits) leaves it to its
-    /// commit; a key on another control ends it. Called on the keyboard
-    /// hook: no allocation, no lock.
+    /// on, Escape, a key with the input method off, or a key that is not
+    /// `plain` (a shortcut, Alt, or a key with a menu open, so a paste or a
+    /// menu command is never its commit) ends it, and any other key (the
+    /// Enter that confirms, a Backspace that edits) leaves it to its commit;
+    /// a key on another control ends it. Called on the keyboard hook: no
+    /// allocation, no lock.
     pub fn key_down(&mut self, control: i64, input_method_open: bool, vk: u32, plain: bool) {
         if control == 0 {
             return;
         }
         if input_method_open && plain && (is_typing_key_code(vk) || vk == Self::PROCESS_KEY) {
             self.control = control;
-        } else if control != self.control || vk == Self::ESCAPE || !input_method_open {
+        } else if control != self.control || vk == Self::ESCAPE || !input_method_open || !plain {
             self.control = 0;
         }
     }

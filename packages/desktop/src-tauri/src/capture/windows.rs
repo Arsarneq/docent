@@ -3827,7 +3827,8 @@ unsafe extern "system" fn input_keyboard_ll_proc(
                 };
                 // A typing key with the input method on composes on its
                 // control, whose next value change is then the commit.
-                // A shortcut, or a key with a menu open, composes nothing.
+                // A shortcut, or a key with a menu open, composes nothing
+                // and ends a composition. Ctrl with Alt is AltGr: plain.
                 let plain = {
                     let (ctrl, _shift, alt, meta) = modifiers;
                     !meta && ctrl == alt && !in_menu

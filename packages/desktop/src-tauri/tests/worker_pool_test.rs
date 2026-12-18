@@ -4762,6 +4762,7 @@ fn a_composition_ends_with_no_commit_at_escape_a_press_on_its_field_or_its_windo
     const C: u32 = 0x43;
     const ESCAPE: u32 = 0x1B;
     const BACKSPACE: u32 = 0x08;
+    const END: u32 = 0x23;
 
     let mut pending = PendingComposition::default();
     pending.key_down(7, true, C, false);
@@ -4773,8 +4774,8 @@ fn a_composition_ends_with_no_commit_at_escape_a_press_on_its_field_or_its_windo
     pending.key_down(7, true, N, true);
     pending.key_down(7, true, C, false);
     assert!(
-        pending.is_pending_on(7),
-        "a shortcut leaves a composition as it was"
+        !pending.is_pending_on(7),
+        "a shortcut or a key in an open menu ends a composition, so a paste or a menu command is no commit"
     );
     pending.key_down(7, true, ESCAPE, true);
     assert!(!pending.is_pending_on(7), "Escape gives the composition up");
@@ -4789,7 +4790,7 @@ fn a_composition_ends_with_no_commit_at_escape_a_press_on_its_field_or_its_windo
     );
 
     pending.key_down(7, true, N, true);
-    pending.key_down(8, false, N, true);
+    pending.key_down(8, true, END, true);
     assert!(
         !pending.is_pending_on(7),
         "a key on another control ends it"

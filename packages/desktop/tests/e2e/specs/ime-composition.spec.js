@@ -136,6 +136,12 @@ for (const { label, waitMs } of [
         typed.map((x) => x.value),
         "the first field ends with the committed text, in its own window, ahead of the second window's typing",
       ).toEqual(['Aに']);
+      expect(
+        actions
+          .slice(toB + 1, typedInB)
+          .filter((x) => x.type === 'context_switch' && x.context_id === ctxA),
+        'no switch back into the first Notepad is written for the commit',
+      ).toEqual([]);
     } finally {
       spawnSync('taskkill', ['/PID', String(a.pid), '/T', '/F'], { stdio: 'ignore' });
       spawnSync('taskkill', ['/PID', String(b.pid), '/T', '/F'], { stdio: 'ignore' });
