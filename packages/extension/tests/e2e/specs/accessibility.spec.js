@@ -337,10 +337,13 @@ for (const theme of THEMES)
       expect(violations, formatViolations(violations)).toHaveLength(0);
     });
 
-    // The storage banner in both bands, written the way the panel receives it
-    // from the worker (docent#127); the exceeded band has its own color.
+    // Regression: #1080 — the storage banner's text colors failed contrast on
+    // the soft accent background, before the limit and at it. The banner is
+    // written the way the panel receives it from the worker (docent#127); the
+    // exceeded band has its own color.
+    // https://github.com/Arsarneq/docent/issues/1080
     for (const band of ['warn', 'exceeded']) {
-      test(`the storage-quota banner in the ${band} band has no violations`, async ({
+      test(`regression_1080_storage_quota_banner_in_the_${band}_band_has_no_violations`, async ({
         panelPage,
         serviceWorker,
       }) => {
