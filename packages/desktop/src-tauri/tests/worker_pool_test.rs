@@ -9889,6 +9889,33 @@ fn an_action_after_a_switch_is_not_the_sessions_first_context() {
     assert!(contexts.switch_before(&key_in(DIALOG, 0x46), DIALOG, DIALOG));
 }
 
+/// docent#1125: a capture started in a recording that already holds actions
+/// (after the panel's Clear, a re-record, a resumed or reopened recording)
+/// starts no recording: its first action is not the recording's first
+/// context, so the window it is in takes a switch, as every window does
+/// until the session introduces it. On the code before the fix every capture
+/// session took its first action as the recording's first context.
+#[test]
+fn regression_1125_a_capture_in_a_recording_with_actions_switches_first() {
+    let mut contexts = ContextIntroductions::in_recording(true);
+    assert!(contexts.switch_before(&key_in(NOTEPAD, 0x41), NOTEPAD, NOTEPAD));
+    // Introduced from then on.
+    assert!(!contexts.switch_before(&key_in(NOTEPAD, 0x42), NOTEPAD, NOTEPAD));
+    // A wheel over an inactive window, which like the issue's drop relies on
+    // this record alone: a switch.
+    let wheel = event_in(RawEventType::Scroll, DIALOG, 0, NO_MODIFIERS);
+    assert!(contexts.switch_before(&wheel, DIALOG, NOTEPAD));
+}
+
+/// A capture started in a recording that holds no action yet takes its
+/// first action as the recording's first context, as it always has.
+#[test]
+fn a_capture_in_a_recording_that_holds_no_action_starts_in_its_first_context() {
+    let mut contexts = ContextIntroductions::in_recording(false);
+    assert!(!contexts.switch_before(&key_in(NOTEPAD, 0x41), NOTEPAD, NOTEPAD));
+    assert!(contexts.switch_before(&key_in(DIALOG, 0x46), DIALOG, DIALOG));
+}
+
 /// The process every test event comes from (`make_raw_event`).
 const EVENT_PROCESS: u32 = 1;
 

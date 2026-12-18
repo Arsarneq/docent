@@ -4110,9 +4110,23 @@ pub struct ContextIntroductions {
     /// The window whose `context_open` was written last and when, until its
     /// own activation has come.
     last_open: Option<(i64, u64)>,
+    /// The recording held actions before this capture session started (a
+    /// capture after the panel discarded what was pending, a re-record, a
+    /// recording resumed or opened again): no action of the session is the
+    /// recording's first context (DCP-20).
+    after_recorded: bool,
 }
 
 impl ContextIntroductions {
+    /// The record of a capture session started in a recording that holds
+    /// actions already (`holds_actions`) or none yet.
+    pub fn in_recording(holds_actions: bool) -> Self {
+        Self {
+            after_recorded: holds_actions,
+            ..Self::default()
+        }
+    }
+
     /// A button press in `pressed_root` while `foreground_root` is in front:
     /// whether the press switches into another window, which it does when
     /// the two differ and [`activation_switches`](Self::activation_switches)
@@ -4147,7 +4161,8 @@ impl ContextIntroductions {
     ///   but an Alt marked as pressed alone, which is an action),
     ///   and an event with no window, count for nothing.
     /// - Any other event is an action. The session's first, where it comes
-    ///   before any switch or open, is in the session's first context, which
+    ///   before any switch or open in a recording that held no action when
+    ///   the session started, is in the recording's first context, which
     ///   needs no introduction; one in a window not introduced yet takes
     ///   the switch, and the window is introduced from then on.
     ///
@@ -4184,7 +4199,7 @@ impl ContextIntroductions {
             RawEventType::ValueChange if marks_only(event) => false,
             RawEventType::Keyboard if is_modifier_only_key(&key_name(event)) => false,
             _ => {
-                let first = self.introduced.is_empty();
+                let first = self.introduced.is_empty() && !self.after_recorded;
                 self.introduced.insert(root) && !first
             }
         }

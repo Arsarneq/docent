@@ -316,6 +316,14 @@ window, are captured directly, and the worker writes the new context's
 page's code opened the context; the navigation that loads a link's destination
 is written beside it as for the menu pick.
 
+### The switch ahead of a tab's first action
+
+**ECP-19.** Besides the switch the Click a tab row records, a `context_switch` into a tab is written ahead of an action in a tab the capture session has not introduced, so the action follows its context's establishment (core [CP-17](../../system/capture-principles.md#context-establishment), session format [SF-10](../../../technical/session-format.md#actions)). The switch carries the action's timestamp, and the tab's address and title as the worker reads them when the switch is written.
+
+Within a capture session, two things introduce a tab, and nothing else does: a `context_switch` or `context_open` into it, and the session's first action, where that action is in the tab and the recording, committed steps and pending actions alike, was empty of actions as the session began (the recording's first context). A session starts each time recording starts or resumes, and again whenever the pending actions are thrown away. One started where the recording holds actions writes a switch ahead of its first action in every tab, also the tab the last step ended in.
+
+Actions thrown away before their step is committed (by Clear, by Cancel on a re-record, or when a re-record starts) are not in the recording, so they introduce no tab: after a Clear that took the switch into a tab with it, the next action there has the switch written ahead of it. A `context_close` takes no switch and introduces no tab.
+
 ---
 
 ## Filtering Approach

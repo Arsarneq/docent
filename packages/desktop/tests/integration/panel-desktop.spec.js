@@ -13,6 +13,7 @@ import {
   createProject,
   fireCaptureActions,
   installTauriMockServer,
+  invokedCommands,
   invokesOf,
   openPanel,
   seedRecordedStep,
@@ -958,5 +959,85 @@ test.describe('Desktop Panel: the live list of a step', () => {
     // Delivered late, so the whole list is drawn again around it.
     await fireCaptureActions(page, [click(3, 'Third')]);
     await expect(numbers).toHaveText(['1', '2', '3', '4']);
+  });
+});
+
+// docent#1125: the capture is told whether the recording it records into
+// holds actions already, before every start, so the first action of a capture
+// started in such a recording takes the switch that introduces its window
+// (DCP-20). The step's Clear stops the capture, waits for what it drains,
+// discards and starts it again, so nothing captured before the Clear is left
+// behind it.
+test.describe('Desktop Panel: what the capture is told at its start', () => {
+  const click = (context_id, text) => ({
+    type: 'click',
+    timestamp: Date.now(),
+    capture_mode: 'accessibility',
+    context_id,
+    element: { text, tag: 'Button', selector: `#${text}` },
+  });
+
+  /** The capture commands sent, in order, each with what it was told. */
+  async function captureCommands(page) {
+    const holds = (await invokesOf(page, 'set_recording_holds_actions')).map((c) => c.args.holds);
+    return (await invokedCommands(page))
+      .filter((cmd) =>
+        ['stop_capture', 'set_recording_holds_actions', 'start_capture'].includes(cmd),
+      )
+      .map((cmd) => (cmd === 'set_recording_holds_actions' ? `holds:${holds.shift()}` : cmd));
+  }
+
+  test('a new recording holds no action at its first capture', async ({ page }) => {
+    await openPanel(page, server);
+    await createProject(page, 'Fresh');
+    await clearInvokes(page);
+    await seedRecordedStep(page, { project: null, recording: 'R', actions: null, narration: null });
+    expect((await captureCommands(page)).slice(-2)).toEqual(['holds:false', 'start_capture']);
+  });
+
+  test('regression_1125_clear_restarts_the_capture_in_a_recording_that_holds_actions', async ({
+    page,
+  }) => {
+    await openPanel(page, server);
+    await seedRecordedStep(page, {
+      project: 'Cleared',
+      recording: 'R',
+      actions: [click(1, 'Kept')],
+      narration: 'kept',
+    });
+    await fireCaptureActions(page, [
+      {
+        type: 'context_switch',
+        timestamp: Date.now(),
+        capture_mode: 'accessibility',
+        context_id: 2,
+      },
+      click(2, 'Discarded'),
+    ]);
+    await expect(page.locator('#pending-action-count')).toHaveText('2');
+    await clearInvokes(page);
+
+    page.once('dialog', (dialog) => dialog.accept());
+    await page.click('#btn-clear-step');
+
+    await expect(page.locator('#pending-action-count')).toHaveText('0');
+    await expect
+      .poll(() => captureCommands(page))
+      .toEqual(['stop_capture', 'holds:true', 'start_capture']);
+    await expect(page.locator('#recording-badge')).toHaveText('Recording');
+  });
+
+  test('a re-record starts a capture in a recording that holds actions', async ({ page }) => {
+    await openPanel(page, server);
+    await seedRecordedStep(page, {
+      project: 'Again',
+      recording: 'R',
+      actions: [click(1, 'First')],
+      narration: 'first',
+    });
+    await clearInvokes(page);
+    await page.locator('.step-item').first().locator('[data-action="edit"]').click();
+    await expect(page.locator('#rerecord-banner')).toBeVisible();
+    expect((await captureCommands(page)).slice(-2)).toEqual(['holds:true', 'start_capture']);
   });
 });

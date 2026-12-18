@@ -122,6 +122,13 @@ fn set_capture_timings_measuring_impl(
     Ok(())
 }
 
+/// Core logic for `set_recording_holds_actions`, testable without a Tauri
+/// runtime.
+fn set_recording_holds_actions_impl(capture: &CaptureMutex, holds: bool) -> Result<(), String> {
+    lock_capture(capture)?.set_recording_holds_actions(holds);
+    Ok(())
+}
+
 /// Core logic for `list_windows` — testable without a Tauri runtime.
 fn list_windows_impl(capture: &CaptureMutex) -> Result<Vec<WindowInfo>, String> {
     let capture = lock_capture(capture)?;
@@ -162,6 +169,13 @@ pub fn set_capture_timings_measuring(
     measuring: bool,
 ) -> Result<(), String> {
     set_capture_timings_measuring_impl(&state.capture, measuring)
+}
+
+/// Tell the capture whether the recording its next start records into holds
+/// actions already (DCP-20). The panel sends it before every capture start.
+#[tauri::command]
+pub fn set_recording_holds_actions(state: State<'_, AppState>, holds: bool) -> Result<(), String> {
+    set_recording_holds_actions_impl(&state.capture, holds)
 }
 
 /// List visible windows for target application selection.
@@ -735,6 +749,7 @@ mod tests {
         /// What the panel last told the layer about measuring the capture
         /// timings.
         timings_measuring: Option<bool>,
+        recording_holds_actions: Option<bool>,
     }
 
     struct MockCapture {
@@ -772,6 +787,10 @@ mod tests {
 
         fn set_timings_measuring(&mut self, measuring: bool) {
             self.rec.lock().unwrap().timings_measuring = Some(measuring);
+        }
+
+        fn set_recording_holds_actions(&mut self, holds: bool) {
+            self.rec.lock().unwrap().recording_holds_actions = Some(holds);
         }
 
         fn stop(&mut self) -> Result<BarrierReport, CaptureError> {
@@ -983,6 +1002,25 @@ mod tests {
 
             let rec = rec.lock().unwrap();
             assert_eq!(rec.timings_measuring, Some(measuring));
+            assert!(
+                !rec.started && !rec.stopped,
+                "the capture is left as it was"
+            );
+        }
+    }
+
+    /// docent#1125: whether the recording holds actions reaches the layer
+    /// both ways, and neither starts nor stops it.
+    #[test]
+    fn regression_1125_set_recording_holds_actions_reaches_the_layer() {
+        for holds in [false, true] {
+            let (mock, rec) = MockCapture::new();
+            let cap = mutex(mock);
+
+            set_recording_holds_actions_impl(&cap, holds).unwrap();
+
+            let rec = rec.lock().unwrap();
+            assert_eq!(rec.recording_holds_actions, Some(holds));
             assert!(
                 !rec.started && !rec.stopped,
                 "the capture is left as it was"

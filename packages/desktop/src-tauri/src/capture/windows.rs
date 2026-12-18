@@ -834,6 +834,9 @@ pub struct WindowsCapture {
     /// Whether the captures this layer starts measure their timings: not
     /// while a re-record is open.
     timings_measuring: bool,
+    /// Whether the recording the captures this layer starts record into
+    /// holds actions already (DCP-20).
+    recording_holds_actions: bool,
     /// The fields that took a paste or a drop, kept across this layer's
     /// captures: a pause is a stop and a start, and lifts no mark (DCP-9).
     marked_fields: Arc<super::worker_pool::MarkedFields>,
@@ -857,6 +860,7 @@ impl WindowsCapture {
             timings: Timings::off(),
             timings_sink: None,
             timings_measuring: true,
+            recording_holds_actions: false,
             marked_fields: Arc::default(),
         }
     }
@@ -1338,6 +1342,7 @@ impl CaptureLayer for WindowsCapture {
         let (hooks_ready_tx, hooks_ready_rx) =
             std::sync::mpsc::channel::<Result<(), CaptureError>>();
         let timings_for_input = self.timings.clone();
+        let recording_holds_actions = self.recording_holds_actions;
 
         let input_handle = thread::spawn(move || -> Result<(), CaptureError> {
             let thread_id = unsafe { GetCurrentThreadId() };
@@ -1376,6 +1381,7 @@ impl CaptureLayer for WindowsCapture {
                 flush_requests,
                 hooks_ready_tx,
                 timings_for_input,
+                recording_holds_actions,
             )
         });
         self.input_thread = Some(input_handle);
@@ -1528,6 +1534,10 @@ impl CaptureLayer for WindowsCapture {
         Ok(report)
     }
 
+    fn set_recording_holds_actions(&mut self, holds: bool) {
+        self.recording_holds_actions = holds;
+    }
+
     fn set_timings_measuring(&mut self, measuring: bool) {
         self.timings_measuring = measuring;
         self.timings.set_measuring(measuring);
@@ -1605,6 +1615,7 @@ fn input_thread_main(
     flush_requests: FlushQueue,
     hooks_ready: std::sync::mpsc::Sender<Result<(), CaptureError>>,
     timings: Timings,
+    recording_holds_actions: bool,
 ) -> Result<(), CaptureError> {
     // --- COM initialisation (STA, needed for the message pump) ---
     unsafe {
@@ -1636,6 +1647,10 @@ fn input_thread_main(
     INPUT_INCLUDED_PID.with(|p| *p.borrow_mut() = Some(included_pid));
     INPUT_FLUSH_REQUESTS.with(|q| *q.borrow_mut() = Some(flush_requests));
     INPUT_TIMINGS.with(|t| *t.borrow_mut() = Some(timings));
+    INPUT_CONTEXTS.with(|c| {
+        *c.borrow_mut() =
+            super::worker_pool::ContextIntroductions::in_recording(recording_holds_actions)
+    });
 
     // Start the click pre-capture's describers (DCP-1). Without them a click
     // is dispatched with no element and its worker describes it (DCP-13).

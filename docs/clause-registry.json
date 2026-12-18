@@ -796,6 +796,19 @@
       ]
     },
     {
+      "doc": "docs/architecture/application/extension/capture-principles.md",
+      "clause": "ECP-19",
+      "tag": "check-exists",
+      "check-ref": "The cases named here from packages/extension/tests/unit/service-worker-context-introduction.test.js (npm run test:unit), which import the shipped worker, pin the switch written ahead of an action in a tab the capture session has not introduced: after a Clear that discarded the switch into the tab, with the tab's address and title, the recording then passing the sufficiency lint's context-introduced check; in a capture started again in a recording that holds actions; none ahead of the recording's first action or in a tab introduced; and the tab's activation reported after such a switch not written again. In a real browser the case named here from packages/extension/tests/e2e/specs/browser-chrome.spec.js (npm run test:e2e) pins the Clear case through the panel's messages, the committed recording passing the same check. Checked by no case named here: that a context_close takes no switch and introduces no tab, and that the record kept where session storage lost it counts the tabs the recording's actions are in, both in packages/extension/lib/context-introductions.js and packages/extension/background/service-worker.js. The reviewer of any pull request that changes that code or this clause reads the one against the other and records the outcome in that pull request's change record. The step passes when the code does what the clause states; a difference is a finding of that review.",
+      "test-cases": [
+        "regression_1125_after_clear_the_next_action_in_a_tab_whose_switch_was_discarded_has_a_switch",
+        "the recording's first action takes no switch, and an introduced tab takes none again",
+        "a capture started again in a recording that holds actions switches ahead of its first action",
+        "the activation reported after the switch written ahead of an action in the tab is not written again",
+        "regression_1125_after_clear_the_next_action_in_a_tab_has_its_switch"
+      ]
+    },
+    {
       "doc": "docs/architecture/application/extension/runtime.md",
       "clause": "ERT-1",
       "tag": "judgment-only",
@@ -1360,7 +1373,7 @@
       "doc": "docs/architecture/application/desktop/windows/capture-principles.md",
       "clause": "DCP-20",
       "tag": "check-exists",
-      "check-ref": "The cases named here (packages/desktop/src-tauri/tests/worker_pool_test.rs; npm run test:desktop:rust) pin the record of the windows a session introduced: a key in a dialog whose activation was not recorded takes a switch before it; a window introduced by a switch or an open takes no further switch, and a close introduces nothing; a press of Shift, Ctrl or Alt that is not written (DCP-13) and a key attributed to no window introduce nothing; an action after a switch is not the session's first context; a switch into the window in front stands for its late activation, and one into an inactive window does not swallow its later activation; a right press into an inactive window writes one switch; an action whose window closed before a worker got to it keeping the top-level window and rectangle the Input_Thread read at the input, and (the in-module case the_window_read_at_the_input_is_cheap_and_has_no_rect_once_the_window_is_gone in packages/desktop/src-tauri/src/capture/windows.rs) that read itself; and the Input_Thread's dispatch sending the switch ahead of the event in a window nothing introduced. Checked by no case named here: that a press of Shift, Ctrl or Alt made while another key is held introduces nothing; and that the Windows hook thread calls that dispatch and clears the record when it starts and stops (a Windows integration case in which capture starts in a program's dialog, the dialog closes and the focus returns to its owner would check it); that an action after a `context_open` is not the session's first context; and the three open cases, in packages/desktop/src-tauri/src/capture/worker_pool.rs (ContextIntroductions) and packages/desktop/src-tauri/src/capture/windows.rs. The reviewer of any pull request that changes that code or this clause reads the one against the other and records the outcome in that pull request's change record. The step passes when the code does what the clause states; a difference is a finding of that review.",
+      "check-ref": "The cases named here (packages/desktop/src-tauri/tests/worker_pool_test.rs; npm run test:desktop:rust) pin the record of the windows a session introduced: a key in a dialog whose activation was not recorded takes a switch before it; a window introduced by a switch or an open takes no further switch, and a close introduces nothing; a press of Shift, Ctrl or Alt that is not written (DCP-13) and a key attributed to no window introduce nothing; an action after a switch is not the session's first context; a capture started in a recording that holds actions switches ahead of its first action, and one started in a recording that holds none starts in its first context; the command that tells the layer whether the recording holds actions reaching it (regression_1125_set_recording_holds_actions_reaches_the_layer in packages/desktop/src-tauri/src/commands.rs; npm run test:desktop:rust); a switch into the window in front stands for its late activation, and one into an inactive window does not swallow its later activation; a right press into an inactive window writes one switch; an action whose window closed before a worker got to it keeping the top-level window and rectangle the Input_Thread read at the input, and (the in-module case the_window_read_at_the_input_is_cheap_and_has_no_rect_once_the_window_is_gone in packages/desktop/src-tauri/src/capture/windows.rs) that read itself; and the Input_Thread's dispatch sending the switch ahead of the event in a window nothing introduced. Checked by no case named here: that a press of Shift, Ctrl or Alt made while another key is held introduces nothing; and that the Windows hook thread calls that dispatch and clears the record when it starts and stops (a Windows integration case in which capture starts in a program's dialog, the dialog closes and the focus returns to its owner would check it); that an action after a `context_open` is not the session's first context; that the Windows hook thread starts its record from what it was told; that the panel's Clear and a cancelled re-record stop the capture before the discard and start a new one (packages/desktop/src/panel.js, clearStep); and the two open cases, in packages/desktop/src-tauri/src/capture/worker_pool.rs (ContextIntroductions) and packages/desktop/src-tauri/src/capture/windows.rs. The reviewer of any pull request that changes that code or this clause reads the one against the other and records the outcome in that pull request's change record. The step passes when the code does what the clause states; a difference is a finding of that review.",
       "test-cases": [
         "regression_708_a_key_in_a_dialog_whose_activation_was_not_recorded_is_introduced_by_a_switch",
         "regression_noissue_a_window_closed_before_the_worker_keeps_its_context_and_rect",
@@ -1372,7 +1385,10 @@
         "a_switch_into_the_window_in_front_stands_for_its_late_activation",
         "a_switch_into_an_inactive_window_does_not_swallow_its_later_activation",
         "a_right_press_into_an_inactive_window_writes_one_switch",
-        "a_dispatched_event_is_sent_behind_the_switch_into_its_window"
+        "a_dispatched_event_is_sent_behind_the_switch_into_its_window",
+        "regression_1125_a_capture_in_a_recording_with_actions_switches_first",
+        "a_capture_in_a_recording_that_holds_no_action_starts_in_its_first_context",
+        "regression_1125_set_recording_holds_actions_reaches_the_layer"
       ]
     },
     {

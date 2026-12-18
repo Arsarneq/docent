@@ -240,6 +240,8 @@ A window counts as introduced in a capture session once one of these is in the f
 - a `context_switch` written for its activation or ahead of an action in it, or a `context_open` for it;
 - the session's first action, where that action is in the window and precedes every such switch and open: the session's first context.
 
+The session's first action counts so only where neither the recording's steps nor the step's pending actions held an action when the session started. A capture session started where they hold one (a re-record, a recording resumed or opened again) writes a switch ahead of its first action in every window, also the one the last step ended in. The step's Clear and a cancelled re-record stop the capture before the panel discards the pending actions and start a new session after it, so the actions discarded introduce nothing.
+
 The switch carries the timestamp of the action it stands ahead of.
 
 Three events take no switch and introduce no window:
@@ -257,9 +259,8 @@ Whether a switch written ahead of an action stands for the window's activation (
 | The window in front | Yes                                   | A late activation of it is not written again                  |
 | An inactive window  | No                                    | A later click into that window, or its activation, is written |
 
-Three cases stay open:
+Two cases stay open:
 
-- A capture session started again later in a recording begins in its first context with no switch, whether or not the recording's earlier sessions introduced that context.
 - A switch dispatched before an event the worker then does not write (a value change that is no `type`, DCP-16, for example) is written all the same.
 - The switch before an action in an inactive window records that window's context, not an activation the person made.
 

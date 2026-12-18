@@ -67,6 +67,12 @@ import {
   isDuplicateNavigation,
   shouldCaptureTabCreated,
 } from '../lib/navigation-logic.js';
+import {
+  freshIntroductions,
+  recordingHoldsActions,
+  introductionsHeld,
+  introduceContext,
+} from '../lib/context-introductions.js';
 // Auto-Sync background host. The triggered cycle calls
 // the SAME shared `sync()` the manual panel path does, through the SAME
 // chrome-backed adapter, so a background cycle and a manual cycle are identical
@@ -732,13 +738,37 @@ async function appendToPending(actions) {
   const { pendingActions } = await chrome.storage.local.get('pendingActions');
   const languages = globalThis.navigator?.languages;
   const preferred = Array.isArray(languages) ? [...languages] : null;
+  // The tabs this capture session introduced (ECP-19): an action in a tab the
+  // recording has not introduced takes a context_switch into it first.
+  let introductions = await readIntroductions(pendingActions);
   // Typing into a sensitive field is one masked `type`: one that repeats the
   // action stored just before it is not stored again (lib/redaction-logic.js).
   const updated = [...(pendingActions ?? [])];
   for (const action of actions) {
+    const before = introductions;
+    const { state, drop, switchAhead } = introduceContext(introductions, action);
+    introductions = state;
+    if (drop) continue;
+    if (switchAhead) {
+      const tab = await chrome.tabs.get(action.context_id).catch(() => null);
+      // Only a switch into the tab in front stands for its activation.
+      if (!tab?.active) introductions = { ...introductions, lastSwitch: before.lastSwitch };
+      updated.push({
+        ...redactSensitive({
+          type: 'context_switch',
+          timestamp: action.timestamp,
+          context_id: action.context_id,
+          source: tab?.url ?? '',
+          title: tab?.title ?? null,
+          capture_mode: 'dom',
+        }),
+        preferred_languages: preferred,
+      });
+    }
     const stamped = { ...action, preferred_languages: preferred };
     if (!repeatsMaskedEntry(updated.at(-1), stamped)) updated.push(stamped);
   }
+  await chrome.storage.session.set({ [INTRODUCTIONS_KEY]: introductions });
   if (updated.length === (pendingActions ?? []).length) return true;
   try {
     await chrome.storage.local.set({ pendingActions: updated, pendingCount: updated.length });
@@ -1150,6 +1180,35 @@ async function injectContentScript() {
 /** Empty the pending buffer. Runs in the write queue: a caller already in it calls emptyPending. */
 function clearPending() {
   return inWriteQueue(emptyPending);
+}
+
+// Where the record of the tabs the capture session introduced is kept
+// (ECP-19). Session storage, so a worker suspension keeps it (extension
+// runtime ERT-1); the browser's tab ids hold for its session, as the record.
+const INTRODUCTIONS_KEY = 'contextIntroductions';
+
+/**
+ * The record of the tabs introduced. Where none is kept (session storage
+ * cleared under a running capture), the tabs the recording's actions are in
+ * count as introduced.
+ */
+async function readIntroductions(pendingActions) {
+  const { [INTRODUCTIONS_KEY]: kept } = await chrome.storage.session.get(INTRODUCTIONS_KEY);
+  return kept ?? introductionsHeld(getActiveRecording(), pendingActions);
+}
+
+/**
+ * Start the record of the tabs introduced again, for a capture session that
+ * starts or for what is left after a discard: the recording's next action is
+ * its first context only where it holds no action. Runs in the write queue.
+ */
+async function startIntroductions() {
+  const { pendingActions } = await chrome.storage.local.get('pendingActions');
+  await chrome.storage.session.set({
+    [INTRODUCTIONS_KEY]: freshIntroductions(
+      recordingHoldsActions(getActiveRecording(), pendingActions),
+    ),
+  });
 }
 
 async function emptyPending() {
@@ -1774,6 +1833,7 @@ async function handle(msg) {
       activeProjectId = project.project_id;
       activeRecordingId = recording.recording_id;
       await clearPending();
+      await inWriteQueue(startIntroductions);
       await persist();
       // Leading clear ahead of this route's seed; doubling stated at the recording-flag watch.
       clearActiveFrames();
@@ -1843,6 +1903,7 @@ async function handle(msg) {
     case 'RECORDING_START': {
       if (!namesActive(msg)) return NOT_ACTIVE;
       if (!getActiveRecording()) return { ok: false, error: 'No active recording' };
+      await inWriteQueue(startIntroductions);
       // Leading clear ahead of this route's seed; doubling stated at the recording-flag watch.
       clearActiveFrames();
       await injectContentScript();
@@ -1863,7 +1924,13 @@ async function handle(msg) {
 
     case 'RECORDING_CLEAR': {
       if (!namesActive(msg)) return NOT_ACTIVE;
-      await clearPending();
+      // The typing not yet written is input of the step being discarded.
+      if (await isRecording()) await endTypingInEveryFrame();
+      // What the discard leaves introduces the tabs from then on (ECP-19).
+      await inWriteQueue(async () => {
+        await emptyPending();
+        await startIntroductions();
+      });
       return { ok: true };
     }
 
