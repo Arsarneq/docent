@@ -444,6 +444,15 @@ fn top_level_rect(root: HWND) -> Option<super::WindowRect> {
     })
 }
 
+/// Whether the top-level window `root` is on screen for the person now:
+/// visible and with an area ([`super::worker_pool::shown_on_screen`]).
+fn input_root_on_screen(root: HWND) -> bool {
+    super::worker_pool::shown_on_screen(
+        unsafe { IsWindowVisible(root) }.as_bool(),
+        top_level_rect(root).as_ref(),
+    )
+}
+
 /// The window of `window_handle` as it stands now: its top-level window and
 /// that window's rectangle. Read on the Input_Thread when an input comes, so
 /// an action says where it happened whatever the window does before a worker
@@ -2884,6 +2893,14 @@ unsafe fn input_win_event_handle(
     match event {
         x if x == EVENT_SYSTEM_FOREGROUND as u32 => {
             let root_handle = input_root_of(window_handle);
+            // A window nobody can see or act in is no context: its
+            // activation writes nothing, and the next activation is held
+            // against the window in front before it. The shell's own hidden
+            // window between Start search and the program it starts is one
+            // (docent#1088, DCP-7).
+            if !input_root_on_screen(HWND(root_handle as *mut _)) {
+                return;
+            }
             let was_in_front = INPUT_FRONT_ROOT.with(|w| w.replace(root_handle));
 
             // A window created under an input whose showing has not been

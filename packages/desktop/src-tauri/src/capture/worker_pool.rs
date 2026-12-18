@@ -4051,14 +4051,14 @@ impl ContextIntroductions {
     }
 }
 
-/// Whether a top-level window is on screen for the person: visible, not
-/// cloaked, and with an area (`rect` is none for a window of no area). A
-/// foreground change into a window that is not is no context the person can
-/// see or act in, and writes no `context_switch` (DCP-7): Windows puts the
-/// shell's own hidden window in front for a moment between Start search and
-/// the program it starts (docent#1088).
-pub fn shown_on_screen(visible: bool, cloaked: bool, rect: Option<&WindowRect>) -> bool {
-    visible && !cloaked && rect.is_some_and(|r| r.width > 0 && r.height > 0)
+/// Whether a top-level window is on screen for the person: visible and with
+/// an area (`rect` is none for a window of no area). A foreground change into
+/// a window that is not is no context the person can see or act in, and
+/// writes no `context_switch` (DCP-7): Windows puts the shell's own hidden
+/// window in front for a moment between Start search and the program it
+/// starts (docent#1088).
+pub fn shown_on_screen(visible: bool, rect: Option<&WindowRect>) -> bool {
+    visible && rect.is_some_and(|r| r.width > 0 && r.height > 0)
 }
 
 /// The window that was in front before a foreground change, and the input

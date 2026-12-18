@@ -9424,19 +9424,18 @@ fn the_window_left_behind_is_gone_only_where_the_input_went_to_it_and_it_is_no_l
 // see or act in it, so a foreground change into it is no context (DCP-7) and
 // it was written as a `context_switch` with no title and no `window_rect`.
 #[test]
-fn regression_1088_a_window_is_on_screen_only_when_visible_uncloaked_and_with_an_area() {
+fn regression_1088_a_window_is_on_screen_only_when_visible_and_with_an_area() {
     let rect = WindowRect {
         x: 48,
         y: 400,
         width: 784,
         height: 640,
     };
-    assert!(shown_on_screen(true, false, Some(&rect)));
+    assert!(shown_on_screen(true, Some(&rect)));
     // The shell's window behind Start search, as read on the PC.
-    assert!(!shown_on_screen(false, true, None));
-    assert!(!shown_on_screen(false, false, Some(&rect)));
-    assert!(!shown_on_screen(true, true, Some(&rect)));
-    assert!(!shown_on_screen(true, false, None));
+    assert!(!shown_on_screen(false, None));
+    assert!(!shown_on_screen(false, Some(&rect)));
+    assert!(!shown_on_screen(true, None));
 }
 
 /// A titled, unowned window of process 42, as read at its open.
