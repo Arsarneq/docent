@@ -289,11 +289,12 @@ impl AltAlone {
         if !is_alt(raw.key_code) {
             self.waiting = None;
         } else if !repeat {
-            // Ctrl with Alt is AltGr, Shift with Alt switches the layout and
-            // the Windows key with Alt is the system's: an Alt pressed under
-            // any of them does not act by itself.
-            let (ctrl, shift, _alt, meta) = raw.modifiers;
-            self.waiting = (!ctrl && !shift && !meta).then(|| raw.clone());
+            // Ctrl with Alt is AltGr, Shift with Alt switches the layout,
+            // the Windows key with Alt is the system's, and under the other
+            // Alt this one is one more key pressed while that is held: an
+            // Alt pressed under any of them does not act by itself.
+            let (ctrl, shift, alt, meta) = raw.modifiers;
+            self.waiting = (!ctrl && !shift && !alt && !meta).then(|| raw.clone());
         }
     }
 
@@ -305,7 +306,7 @@ impl AltAlone {
     /// A key-up of `key_code`: the Alt key-down it ends, where that was
     /// pressed alone.
     pub fn key_up(&mut self, key_code: u32) -> Option<RawEvent> {
-        if !is_alt(key_code) {
+        if self.waiting.as_ref()?.key_code != key_code {
             return None;
         }
         let mut alone = self.waiting.take()?;
@@ -2714,12 +2715,14 @@ fn input_method_at(raw: &RawEvent) -> super::InputMethodAtKey {
 
 /// The key names that enter no character: every key with a name of its own
 /// ([`super::key_value::named_key`]) except `Process`, the key an input method
-/// took, which stands for a typing key. Shift, Control and Alt are named by
-/// no key ([`key_name`]).
+/// took, which stands for a typing key, and with `Alt`, the name of an Alt
+/// pressed alone ([`KEY_PRESSED_ALONE`]). No other press of Shift, Control or
+/// Alt is named ([`key_name`]).
 /// The function keys (`F1` to `F24`) join them by their form. The adapter's
 /// sensitive-field rule keeps the same list
 /// (`packages/desktop/src/adapter-tauri.js`).
 const NON_TEXT_KEY_NAMES: &[&str] = &[
+    "Alt",
     "Backspace",
     "Tab",
     "Enter",
@@ -8476,8 +8479,9 @@ mod tests {
     }
 
     /// The keys that enter no character are a closed list: exactly the names
-    /// of the keys with a name of their own, `Process` excepted. A name no
-    /// key is given has no place on it.
+    /// of the keys with a name of their own, `Process` excepted, and `Alt`,
+    /// the name an Alt pressed alone is written by. A name no key is given
+    /// has no place on it.
     #[test]
     fn the_keys_that_enter_no_character_are_the_keys_with_a_name_of_their_own() {
         use crate::capture::key_value::named_key;
@@ -8485,6 +8489,7 @@ mod tests {
             .into_iter()
             .flat_map(|language| (0..=0xFF_u32).filter_map(move |vk| named_key(vk, language)))
             .filter(|name| *name != "Process" && !is_function_key_name(name))
+            .chain([ALT_KEY])
             .collect();
         named.sort_unstable();
         named.dedup();

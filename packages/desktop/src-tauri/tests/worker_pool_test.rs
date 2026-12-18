@@ -6867,6 +6867,7 @@ fn regression_998_a_typing_key_into_a_password_field_with_a_menu_open_is_its_mas
 /// The key code of the Alt key, generic and left.
 const ALT: u32 = 0x12;
 const LEFT_ALT: u32 = 0xA4;
+const RIGHT_ALT: u32 = 0xA5;
 
 /// An Alt pressed and released with no other input between acts by itself
 /// (it opens the menu bar), so it is a `key`; its press alone, as every press
@@ -6895,6 +6896,23 @@ fn regression_759_an_alt_pressed_and_released_alone_is_a_key() {
         "the Alt is the key, and no modifier of itself: {modifiers:?}"
     );
     assert_eq!(events[0].timestamp, pressed_at, "the time of the press");
+}
+
+/// An Alt pressed alone enters no character: in a password field it is the
+/// `key`, and no masked `type` (DCP-9, DCP-11; docent#759,
+/// https://github.com/Arsarneq/docent/issues/759).
+#[test]
+fn regression_759_an_alt_pressed_alone_in_a_password_field_is_a_key_and_no_type() {
+    let (backend, _scene, _) = MovingFocusBackend::new(password_field());
+    let harness = WorkerTestHarness::new(backend);
+
+    let mut alone = in_dialog(layout_key(1, now_ms(), LEFT_ALT));
+    alone.callback_params[2] |= KEY_PRESSED_ALONE;
+    harness.send_event(alone);
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+    assert_eq!(types_and_keys(&events), vec!["key Alt"], "got {events:?}");
 }
 
 /// Which Alt key-down the release finds pressed alone: one with nothing held
@@ -6964,6 +6982,26 @@ mod alt_pressed_alone {
             alt.key_down(&down, false);
             assert!(alt.key_up(ALT).is_none(), "held {held:?}");
         }
+    }
+
+    #[test]
+    fn an_alt_pressed_while_the_other_alt_is_down_is_not_alone_and_ends_the_first() {
+        let mut alt = AltAlone::default();
+        alt.key_down(&alt_down(LEFT_ALT), false);
+        let mut right = alt_down(RIGHT_ALT);
+        right.modifiers = (false, false, true, false);
+        alt.key_down(&right, false);
+        assert!(alt.key_up(LEFT_ALT).is_none());
+        assert!(alt.key_up(RIGHT_ALT).is_none());
+    }
+
+    #[test]
+    fn only_the_release_of_the_alt_that_waits_hands_it_back() {
+        let mut alt = AltAlone::default();
+        alt.key_down(&alt_down(RIGHT_ALT), false);
+        assert!(alt.key_up(LEFT_ALT).is_none());
+        let alone = alt.key_up(RIGHT_ALT).expect("pressed alone");
+        assert_eq!(alone.key_code, RIGHT_ALT);
     }
 
     #[test]
