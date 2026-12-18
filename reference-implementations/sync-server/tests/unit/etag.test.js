@@ -1,7 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { deriveETag } from '../../etag.js';
+import { deriveETag, localCanonicalize } from '../../etag.js';
 
 /**
  * Tests for deterministic, content-derived ETag derivation.
@@ -85,5 +85,14 @@ describe('deriveETag — output shape (HTTP ETag syntax)', () => {
     const tag = deriveETag(samplePayload());
     // Quotes around 64 lowercase hex characters.
     assert.match(tag, /^"[0-9a-f]{64}"$/);
+  });
+});
+
+describe('localCanonicalize (the fallback used outside the monorepo)', () => {
+  it('regression_noissue_counts_a_key_named___proto___like_any_other_key', () => {
+    const a = JSON.parse('{"project":{"metadata":{"__proto__":{"a":1}}}}');
+    const b = JSON.parse('{"project":{"metadata":{"__proto__":{"a":2}}}}');
+    assert.notEqual(localCanonicalize(a), localCanonicalize(b));
+    assert.notEqual(localCanonicalize(a), localCanonicalize({ project: { metadata: {} } }));
   });
 });

@@ -286,6 +286,22 @@ describe('The digest projection admits no unlisted field, and invents no listed 
     );
   });
 
+  it('regression_noissue_a_key_named___proto___in_pulled_content_counts_like_any_other_key', () => {
+    // JSON.parse makes `__proto__` an own key, as a pulled payload carries it.
+    const base = JSON.parse(
+      '{"recording_id":"r","name":"n","created_at":"2026-01-01T00:00:00.000Z","steps":[]}',
+    );
+    const withKey = (value) =>
+      JSON.parse(
+        `{"recording_id":"r","name":"n","created_at":"2026-01-01T00:00:00.000Z","metadata":{"__proto__":${JSON.stringify(value)}},"steps":[]}`,
+      );
+    const empty = { ...base, metadata: {} };
+
+    assert.notEqual(digestRecording(withKey({ a: 1 })), digestRecording(empty));
+    assert.notEqual(digestRecording(withKey({ a: 1 })), digestRecording(withKey({ a: 2 })));
+    assert.equal(digestRecording(withKey({ a: 1 })), digestRecording(withKey({ a: 1 })));
+  });
+
   it('a concrete last_modified / version token does not shift identity (regression example)', () => {
     const recording = {
       recording_id: 'rec-1',

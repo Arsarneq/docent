@@ -53,7 +53,8 @@ function localCanonicalForm(value) {
     return value.map((element) => localCanonicalForm(element));
   }
 
-  const result = {};
+  // No prototype, so an own `__proto__` key of pulled JSON is kept as a key.
+  const result = Object.create(null);
   for (const key of Object.keys(value).sort()) {
     const child = value[key];
     if (child === undefined) continue;
@@ -69,7 +70,7 @@ function localCanonicalForm(value) {
  * @param {unknown} value - any JSON-serializable value
  * @returns {string} canonical JSON
  */
-function localCanonicalize(value) {
+export function localCanonicalize(value) {
   return JSON.stringify(localCanonicalForm(value));
 }
 
