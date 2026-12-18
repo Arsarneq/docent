@@ -26,9 +26,9 @@ The app has no auto-updater by design, so you control which version you run. To 
 
 Installing over an existing installation, running the same installer again, installing an older version over a newer one, and uninstalling with the box below left unticked all keep your data: your projects, recordings and settings, and the API keys in Windows Credential Manager. Either installer works for this, the setup executable or the MSI.
 
-The setup executable's uninstaller offers a box to delete the application data. From desktop-v2.2.0, ticked, it deletes the two data folders' contents: your projects, recordings and settings, and any session file the app set aside. With desktop-v2.0.0 and desktop-v2.1.0 the box deletes nothing. It does not delete your API keys: they stay in Windows Credential Manager after any uninstall, with or without the box.
+The setup executable's uninstaller offers a box to delete the application data. From desktop-v2.2.0, ticked, it deletes your projects, recordings and settings from the two data folders. With desktop-v2.1.0 the box deletes nothing. It does not delete your API keys: they stay in Windows Credential Manager after any uninstall, with or without the box.
 
-To remove the API keys, open Credential Manager, choose Windows Credentials, and remove the two entries `apiKey.com.docent.desktop` and `syncApiKey.com.docent.desktop`. To remove the rest of the data yourself after an uninstall without the box, also delete the folders `%APPDATA%\com.docent.desktop` and `%LOCALAPPDATA%\com.docent.desktop`.
+To remove the API keys, open Credential Manager, choose Windows Credentials, and remove the two entries `apiKey.com.docent.desktop` and `syncApiKey.com.docent.desktop`. To remove the rest of the data yourself whenever it is still there after an uninstall, also delete the folders `%APPDATA%\com.docent.desktop` and `%LOCALAPPDATA%\com.docent.desktop`.
 
 ## Record a workflow
 
