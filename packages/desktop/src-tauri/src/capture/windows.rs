@@ -578,6 +578,11 @@ thread_local! {
     static INPUT_PART_FOCUS: std::cell::RefCell<super::worker_pool::PartFocusNote> =
         std::cell::RefCell::new(super::worker_pool::PartFocusNote::default());
 
+    /// The control an input method composition is pending on (DCP-9, text an
+    /// input method commits): its next value change is the commit.
+    static INPUT_PENDING_COMPOSITION: std::cell::RefCell<super::worker_pool::PendingComposition> =
+        std::cell::RefCell::new(super::worker_pool::PendingComposition::default());
+
     /// The contexts this capture session has introduced (DCP-20): an event in
     /// a window not introduced yet has a foreground event dispatched before
     /// it. With them the root window of the last switch into the window in
@@ -2862,7 +2867,12 @@ unsafe fn input_win_event_handle(
         INPUT_FOREGROUND_PID.with(|p| p.set(process_id));
     } else {
         let fg_pid = INPUT_FOREGROUND_PID.with(|p| p.get());
-        if fg_pid != 0 && process_id != fg_pid {
+        // The commit of a composition pending on a control comes once the
+        // person has clicked into another program, which is in front by
+        // then: it is the composing program's all the same (DCP-9).
+        let commits_composition = event == EVENT_OBJECT_VALUECHANGE as u32
+            && INPUT_PENDING_COMPOSITION.with(|p| p.borrow().is_pending_on(hwnd.0 as i64));
+        if fg_pid != 0 && process_id != fg_pid && !commits_composition {
             return;
         }
     }
@@ -2984,16 +2994,24 @@ unsafe fn input_win_event_handle(
         }
 
         x if x == EVENT_OBJECT_VALUECHANGE as u32 => {
+            // The commit of an input method composition pending on the
+            // control is the person's typing, however long after its keys and
+            // whatever window the person went on to (DCP-7, DCP-9): the input
+            // method commits when the person clicks or moves away.
+            let commits = INPUT_PENDING_COMPOSITION
+                .with(|pending| pending.borrow_mut().take_commit(hwnd.0 as i64));
             // Only dispatch value-change if correlated with recent keyboard input
             // that targeted the SAME window (root ancestor). This prevents
             // Ctrl+S in Notepad from correlating with value changes in the
             // Save As dialog that opens afterwards.
             let last_keyboard = INPUT_LAST_KEYBOARD_TIMESTAMP.with(|t| t.get());
-            if !timing::is_correlated(
-                timestamp,
-                last_keyboard,
-                timing::VALUE_CHANGE_CORRELATION_MS,
-            ) {
+            if !commits
+                && !timing::is_correlated(
+                    timestamp,
+                    last_keyboard,
+                    timing::VALUE_CHANGE_CORRELATION_MS,
+                )
+            {
                 // No recent keyboard input: nothing to write, but it can
                 // mark the field that has the focus (DCP-9).
                 input_dispatch_marking_value_change(hwnd, window_handle, process_id, timestamp);
@@ -3001,7 +3019,7 @@ unsafe fn input_win_event_handle(
             }
             // Check that the keyboard input targeted the same root window.
             let last_kb_window = INPUT_LAST_KEYBOARD_WINDOW.with(|w| w.get());
-            if !in_the_input_root(window_handle, last_kb_window, input_root_of) {
+            if !commits && !in_the_input_root(window_handle, last_kb_window, input_root_of) {
                 // Keyboard was in a different root window: this value change
                 // is from a newly opened dialog, not from user typing. Nothing
                 // to write, but it can mark the field that has the focus (DCP-9).
@@ -3021,7 +3039,16 @@ unsafe fn input_win_event_handle(
                 modifiers: (false, false, false, false),
                 ctrl_alt_read: None,
                 scroll_delta: 0.0,
-                callback_params: [id_object as i64, id_child as i64, 0, 0],
+                callback_params: [
+                    id_object as i64,
+                    id_child as i64,
+                    if commits {
+                        super::worker_pool::VALUE_CHANGE_COMMITS_COMPOSITION
+                    } else {
+                        0
+                    },
+                    0,
+                ],
                 key_value: 0,
                 keyboard_layout: 0,
                 keyboard_thread: 0,
@@ -3785,6 +3812,15 @@ unsafe extern "system" fn input_keyboard_ll_proc(
                         input_method_state_of(control, hwnd, !alone)
                     }
                 };
+                // A typing key with the input method on composes on its
+                // control, whose next value change is then the commit.
+                INPUT_PENDING_COMPOSITION.with(|pending| {
+                    pending.borrow_mut().key_down(
+                        control,
+                        input_method.is_some_and(|state| state.open),
+                        kb_struct.vkCode,
+                    )
+                });
                 // The key's number among its window's keys, counted here,
                 // where the key is sure to be sent: a worker that read a
                 // field's value takes it only while no later key of the
