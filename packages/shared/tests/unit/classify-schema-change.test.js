@@ -692,3 +692,130 @@ describe('classifyChange: the named schema maps beside properties and $defs', ()
     }
   });
 });
+
+// A `dependentRequired` entry is minor only between optional fields the same
+// change adds to an object that accepted no undeclared key (SF-2): no file the
+// earlier schema accepted holds any of them there. The pairing of
+// `text_truncated` and `text_original_length` on `element` is such an entry
+// (https://github.com/Arsarneq/docent/pull/1059). Every other entry is major.
+describe('classifyChange: dependentRequired', () => {
+  function withFields(schema, names) {
+    for (const name of names) schema.$defs.project.properties[name] = { type: 'boolean' };
+    return schema;
+  }
+
+  it('an entry between optional fields added in the same change to a closed object → minor', () => {
+    const a = baseSchema();
+    const b = withFields(baseSchema(), ['cut', 'cut_length']);
+    b.$defs.project.dependentRequired = { cut: ['cut_length'], cut_length: ['cut'] };
+    const { level, reasons } = classifyChange(a, b);
+    assert.equal(level, 'minor');
+    assert.deepEqual(
+      reasons.filter((r) => r.path.includes('dependentRequired')).map((r) => [r.level, r.path]),
+      [
+        ['minor', '(root)/$defs/project/dependentRequired/cut'],
+        ['minor', '(root)/$defs/project/dependentRequired/cut_length'],
+      ],
+    );
+  });
+
+  it('an entry added to an existing dependentRequired, naming only fields added with it → minor', () => {
+    const a = withFields(baseSchema(), ['cut', 'cut_length']);
+    a.$defs.project.dependentRequired = { cut: ['cut_length'] };
+    const b = withFields(structuredClone(a), ['mark', 'mark_length']);
+    b.$defs.project.dependentRequired.mark = ['mark_length'];
+    assert.equal(classifyChange(a, b).level, 'minor');
+  });
+
+  it('an entry whose own field existed before → major', () => {
+    const a = baseSchema();
+    const b = withFields(baseSchema(), ['cut_length']);
+    b.$defs.project.dependentRequired = { metadata: ['cut_length'] };
+    const { level, reasons } = classifyChange(a, b);
+    assert.equal(level, 'major');
+    assert.ok(reasons.some((r) => r.level === 'major' && r.message.includes('constraint added')));
+  });
+
+  it('an entry that asks for a field that existed before → major', () => {
+    const a = baseSchema();
+    const b = withFields(baseSchema(), ['cut']);
+    b.$defs.project.dependentRequired = { cut: ['metadata'] };
+    assert.equal(classifyChange(a, b).level, 'major');
+  });
+
+  it('an entry naming a field the object does not declare → major', () => {
+    const a = baseSchema();
+    const b = withFields(baseSchema(), ['cut']);
+    b.$defs.project.dependentRequired = { cut: ['undeclared'] };
+    assert.equal(classifyChange(a, b).level, 'major');
+    const c = withFields(baseSchema(), ['cut_length']);
+    c.$defs.project.dependentRequired = { undeclared: ['cut_length'] };
+    assert.equal(classifyChange(a, c).level, 'major');
+  });
+
+  it('on an object that accepted undeclared keys → major', () => {
+    // An undeclared key is one a file the earlier schema accepted may hold.
+    const entry = { cut: ['cut_length'], cut_length: ['cut'] };
+    const open = (schema) => {
+      const click = schema.$defs.action_click;
+      click.properties.cut = { type: 'boolean' };
+      click.properties.cut_length = { type: 'integer' };
+      return click;
+    };
+    const a = baseSchema();
+    const b = baseSchema();
+    open(b).dependentRequired = entry;
+    assert.equal(classifyChange(a, b).level, 'major');
+
+    for (const admit of [
+      { additionalProperties: true },
+      { additionalProperties: { type: 'boolean' } },
+      { additionalProperties: false, patternProperties: { '^c': {} } },
+    ]) {
+      const c = baseSchema();
+      Object.assign(c.$defs.project, admit);
+      const d = withFields(structuredClone(c), ['cut', 'cut_length']);
+      d.$defs.project.dependentRequired = entry;
+      assert.equal(classifyChange(c, d).level, 'major', JSON.stringify(admit));
+    }
+  });
+
+  it('on an object with no properties map of its own → major', () => {
+    const a = baseSchema();
+    a.$defs.bare = { type: 'object', additionalProperties: false };
+    const b = structuredClone(a);
+    b.$defs.bare.dependentRequired = { cut: ['cut_length'] };
+    assert.equal(classifyChange(a, b).level, 'major');
+  });
+
+  it('an entry removed, or its list changed → major', () => {
+    const a = withFields(baseSchema(), ['cut', 'cut_length', 'mark']);
+    a.$defs.project.dependentRequired = { cut: ['cut_length'], cut_length: ['cut'] };
+    const removed = structuredClone(a);
+    delete removed.$defs.project.dependentRequired.cut_length;
+    assert.equal(classifyChange(a, removed).level, 'major');
+    const whole = structuredClone(a);
+    delete whole.$defs.project.dependentRequired;
+    assert.equal(classifyChange(a, whole).level, 'major');
+    const grown = structuredClone(a);
+    grown.$defs.project.dependentRequired.cut = ['cut_length', 'mark'];
+    assert.equal(classifyChange(a, grown).level, 'major');
+  });
+
+  it('a value that is no map of field lists → major', () => {
+    const a = baseSchema();
+    for (const value of [['cut'], 'cut', { cut: 'cut_length' }, { cut: [1] }]) {
+      const b = withFields(baseSchema(), ['cut', 'cut_length']);
+      b.$defs.project.dependentRequired = value;
+      assert.equal(classifyChange(a, b).level, 'major', JSON.stringify(value));
+    }
+  });
+
+  it('the fields of the rule added as required → major', () => {
+    const a = baseSchema();
+    const b = withFields(baseSchema(), ['cut', 'cut_length']);
+    b.$defs.project.required = ['project_id', 'name', 'cut'];
+    b.$defs.project.dependentRequired = { cut: ['cut_length'] };
+    assert.equal(classifyChange(a, b).level, 'major');
+  });
+});

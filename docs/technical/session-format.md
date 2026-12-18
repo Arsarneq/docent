@@ -80,8 +80,22 @@ three levels — that classifier is the complete statement of which change takes
 kinds below name each level's:
 
 - **Patch** (x.x.1): documentation-only changes (description and title clarifications)
-- **Minor** (x.1.0): new optional fields, new action types, new enum values on existing fields, pure type widenings (the old accepted type set is kept and extended — e.g. a string field additionally allowing null), and `additionalProperties` relaxations (a closed object opting to accept unknown keys)
-- **Major** (1.0.0): new required fields, removed or renamed fields, changed semantics, changed or narrowed types, removed enum values, added/removed/changed value constraints, a changed `$schema` or `$id`, and any change to a field's required status in either direction (a field no longer guaranteed present changes what a consumer may rely on)
+- **Minor** (x.1.0):
+  - new optional fields
+  - new action types
+  - new enum values on existing fields
+  - pure type widenings (the old accepted type set is kept and extended — e.g. a string field additionally allowing null)
+  - `additionalProperties` relaxations (a closed object opting to accept unknown keys)
+  - a `dependentRequired` entry whose field and every field it lists are optional fields added in the same change, on an object that accepted no key beyond its declared fields before it, by a pattern or otherwise (no file the earlier schema accepted holds any of them there)
+- **Major** (1.0.0):
+  - new required fields
+  - removed or renamed fields
+  - changed semantics
+  - changed or narrowed types
+  - removed enum values
+  - added/removed/changed value constraints, any other `dependentRequired` entry among them
+  - a changed `$schema` or `$id`
+  - any change to a field's required status in either direction (a field no longer guaranteed present changes what a consumer may rely on)
 
 **SF-3.** `x-`-prefixed keys on schema definitions are **annotations** — machine-read
 contract markers, not validation keywords (validators ignore them; `x-value-derived` below
