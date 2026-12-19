@@ -131,6 +131,27 @@ export function definePanelParityScenarios({ test, expect }) {
       });
     }
 
+    // docent#1128: the live list numbers its rows in order, as the step's
+    // detail view numbers the same actions once committed.
+    test('regression_1128_the_live_list_numbers_its_rows_in_order', async ({ panel }) => {
+      const { page } = panel;
+      await createProject(page, PROJECT);
+      await createRecording(page, 'N');
+      for (const selector of ['#n1', '#n2', '#n3']) {
+        await panel.capture(clickOn(selector));
+      }
+      await expect(pendingCount(page)).toHaveText('3');
+      const numbers = page.locator('#pending-action-list .step-detail-index');
+      await expect(numbers).toHaveText(['1', '2', '3']);
+
+      // The next step's list starts again at 1.
+      await page.fill('#narration-input', 'n');
+      await page.click('#btn-commit-step');
+      await expect(pendingCount(page)).toHaveText('0');
+      await panel.capture(clickOn('#n4'));
+      await expect(numbers).toHaveText(['1']);
+    });
+
     // A re-recorded step keeps its number and its place in the list.
     test('a re-recorded step keeps its place', async ({ panel }) => {
       const { page } = panel;

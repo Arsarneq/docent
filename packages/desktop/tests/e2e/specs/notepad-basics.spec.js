@@ -1,7 +1,8 @@
 /**
  * Notepad basics: a person types in Notepad, clicks into it, uses its
- * Format menu and closes it without saving, and types a dead key and AltGr
- * on the Danish layout, and the built app's export says exactly that.
+ * Format menu and closes it without saving, presses Alt alone, types a
+ * dead key and AltGr on the Danish layout, and saves a file from the Save As
+ * dialog, and the built app's export says exactly that.
  *
  * The expected recording was written from the specs before the code was read
  * (capture-principles DCP-6, DCP-7, DCP-9, DCP-10, DCP-11, DCP-13, DCP-14,
@@ -18,6 +19,8 @@
  * stays on Notepad.
  */
 
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { test, expect, bringToFront, sendInput } from '../helpers/desktop.js';
 import {
   expectModifiers,
@@ -105,6 +108,48 @@ test('typing in Notepad and closing it unsaved exports exactly those actions', a
     file,
     new Set([`rec[0].step[0].action[4]:key`, `rec[0].step[0].action[${answer}]:key`]),
   );
+});
+
+test('regression_759 an Alt pressed alone in Notepad is exported as the key Alt', async ({
+  app,
+  notepad,
+}, testInfo) => {
+  const { panel } = app;
+  await startRecording(panel, notepad, 'Alt alone');
+
+  // Alt pressed and released alone puts the keyboard on Notepad's menu bar;
+  // Escape gives it back to the editor, where the next letter lands.
+  sendInput([
+    NOTEPAD,
+    { chars: 'ab', scan: true },
+    { key: 'alt', scan: true },
+    { key: 'esc', scan: true },
+    { chars: 'c', scan: true },
+  ]);
+
+  const { doc, file, actions } = await commitAndExport(
+    app,
+    'Type, press Alt alone, leave the menu bar and type on',
+    testInfo,
+  );
+  expect(doc.project.name).toBe('Alt alone');
+
+  // The Alt is a key the program acted on, so it is written, once, with the
+  // modifiers before it (none) and after the typing it ended (session-format,
+  // the `key` table's row for an Alt pressed alone; DCP-13, DCP-9).
+  expect(actions.map((a) => a.type)).toEqual(['type', 'key', 'key', 'type']);
+  const [a1, a2, a3, a4] = actions;
+  const ctxA = a1.context_id;
+  expect(Number.isInteger(ctxA)).toBe(true);
+  expectType(a1, 'ab', ctxA);
+  expectKey(a2, { key: 'Alt', code: 'AltLeft', context: ctxA });
+  expectKey(a3, { key: 'Escape', code: 'Escape', context: ctxA });
+  expectType(a4, 'abc', ctxA);
+
+  // The schema and the sufficiency lint (SL-1). Escape is pressed while the
+  // menu bar holds the keyboard, so what it is described on is Notepad's to
+  // decide: an element-locators failure may come on it and nowhere else.
+  expectLintClean(file, new Set([`rec[0].step[0].action[2]:key`]));
 });
 
 test('clicks, Unicode typing, a long repeat and the Format menu in Notepad export exactly those actions', async ({
@@ -272,6 +317,57 @@ test('a dead key and AltGr on the Danish layout in Notepad export exactly those 
   expectKey(a3, { key: 'Home', code: 'Home', on: ['alt_graph'], context: ctxA });
   expectClick(a4, { name: 'Text Editor', on: ['alt_graph'], context: ctxA });
   expectKey(a5, { key: 'End', code: 'End', on: ['ctrl', 'alt_graph'], context: ctxA });
+
+  // The schema and the sufficiency lint (SL-1): the start point is a stated
+  // gap for a recording that starts in a window already in front.
+  expectLintClean(file);
+});
+
+// Regression: #1109 — a left click on a file dialog's Save button wrote the
+// click and no file_dialog: the release closes the dialog before the click's
+// worker read it.
+// https://github.com/Arsarneq/docent/issues/1109
+test('regression_1109 a click on the Save As dialog Save button exports the file saved', async ({
+  app,
+  notepad,
+  scratch,
+}, testInfo) => {
+  const { panel } = app;
+  await startRecording(panel, notepad, 'Save As');
+
+  // Ctrl+S on an untitled Notepad opens Save As with the File name box
+  // focused; the full path typed there, by key presses, names the file. The Save button is the
+  // dialog's IDOK child, found by its control id where the runner's UI
+  // Automation client does not read classic controls (driver README, Limits).
+  const path = join(scratch, 'delete_me_1109.txt');
+  const SAVE_AS = { window: { process: 'notepad.exe', title: '^Save As$' }, within: 10_000 };
+  sendInput([
+    NOTEPAD,
+    { chars: 'saved', scan: true },
+    { key: 'ctrl+s', scan: true },
+    SAVE_AS,
+    { chars: path, scan: true },
+    { click: { id: '1', control: 'Button' } },
+  ]);
+  await expect.poll(() => existsSync(path), { timeout: 10_000 }).toBe(true);
+
+  const { file, actions } = await commitAndExport(app, 'Save the text as a file', testInfo);
+
+  // The click on Save and, beside it, the file it saved, as the dialog's
+  // File name text showed it (DCP-6; DCP-13, the text as shown for a Save
+  // As), in the dialog's context and naming Notepad (session-format,
+  // file_dialog).
+  const at = actions.findIndex((a) => a.type === 'click' && a.element?.name === 'Save');
+  expect(at, `a click on Save among ${actions.map((a) => a.type)}`).toBeGreaterThan(-1);
+  const click = actions[at];
+  expectClick(click, { name: 'Save', tag: 'Button' });
+  const dialogs = actions.filter((a) => a.type === 'file_dialog');
+  expect(dialogs).toHaveLength(1);
+  expect(actions[at + 1]).toBe(dialogs[0]);
+  expect(dialogs[0].dialog_type).toBe('save_as');
+  expect(dialogs[0].file_path.toLowerCase()).toBe(path.toLowerCase());
+  expect(['notepad.exe', `pid:${notepad.pid}`]).toContain(dialogs[0].source);
+  expect(dialogs[0].context_id).toBe(click.context_id);
 
   // The schema and the sufficiency lint (SL-1): the start point is a stated
   // gap for a recording that starts in a window already in front.

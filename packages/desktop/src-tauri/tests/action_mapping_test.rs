@@ -222,16 +222,20 @@ fn arb_native_event() -> impl Strategy<Value = NativeEvent> {
             any::<f64>(),
             any::<f64>(),
             any::<f64>(),
+            arb_modifiers(),
         )
-            .prop_map(|(element, scroll_top, scroll_left, delta_y, delta_x)| {
-                NativeEvent::Scroll {
-                    element,
-                    scroll_top,
-                    scroll_left,
-                    delta_y,
-                    delta_x,
-                }
-            },),
+            .prop_map(
+                |(element, scroll_top, scroll_left, delta_y, delta_x, modifiers)| {
+                    NativeEvent::Scroll {
+                        element,
+                        scroll_top,
+                        scroll_left,
+                        delta_y,
+                        delta_x,
+                        modifiers,
+                    }
+                },
+            ),
         // WindowFocus
         ("[a-z_\\.]{1,30}", prop::option::of("[a-zA-Z0-9 ]{1,50}"))
             .prop_map(|(source, title)| NativeEvent::WindowFocus { source, title }),

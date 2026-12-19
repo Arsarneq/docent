@@ -37,7 +37,8 @@ use docent_desktop_lib::capture::windows::WindowsCapture;
 #[path = "support/desktop_guard.rs"]
 mod desktop_guard;
 use desktop_guard::{
-    ask_for_foreground, describe_window, put_the_desktop_in_front, window_title, DesktopGuard,
+    ask_for_foreground, describe_shown_windows, describe_window, put_the_desktop_in_front,
+    window_title, DesktopGuard,
 };
 
 /// STATIC's default window procedure answers `WM_NCHITTEST` with
@@ -75,6 +76,8 @@ const SS_NOTIFY_STYLE: u32 = 0x0000_0100;
 struct ResponsiveWindow {
     /// Owning thread id — target of the `WM_QUIT` that stops the pump.
     thread_id: u32,
+    /// The window, as a number: a handle is not `Send`.
+    hwnd: isize,
     handle: Option<std::thread::JoinHandle<()>>,
     /// The window's screen rectangle as created: left, top, width, height.
     rect: (i32, i32, i32, i32),
@@ -98,7 +101,7 @@ impl ResponsiveWindow {
         const VK_F4_KEY: usize = 0x73;
 
         let title = title.to_string();
-        let (tx, rx) = smpsc::channel::<u32>();
+        let (tx, rx) = smpsc::channel::<(u32, isize)>();
         let handle = thread::spawn(move || unsafe {
             let title_wide: Vec<u16> = title.encode_utf16().chain(std::iter::once(0)).collect();
             let hwnd = crate::expect_hwnd(
@@ -119,7 +122,7 @@ impl ResponsiveWindow {
                 "Failed to create target window",
             );
             let _ = SetForegroundWindow(hwnd);
-            tx.send(GetCurrentThreadId())
+            tx.send((GetCurrentThreadId(), hwnd.0 as isize))
                 .expect("failed to hand back thread id");
 
             // Continuous, blocking pump. A thread parked in GetMessageW still
@@ -143,14 +146,20 @@ impl ResponsiveWindow {
             let _ = DestroyWindow(hwnd);
         });
 
-        let thread_id = rx.recv().expect("window thread failed to start");
+        let (thread_id, hwnd) = rx.recv().expect("window thread failed to start");
         // Let the window settle and become foreground before input is driven.
         thread::sleep(Duration::from_millis(100));
         Self {
             thread_id,
+            hwnd,
             handle: Some(handle),
             rect,
         }
+    }
+
+    /// The window's handle.
+    fn hwnd(&self) -> HWND {
+        HWND(self.hwnd as *mut core::ffi::c_void)
     }
 
     /// The screen point at the middle of the window.
@@ -2269,6 +2278,77 @@ mod capture_behaviour {
         )
     }
 
+    // Regression for docent#996: a key that closes its own window was
+    // described after the window was gone and named no element. The program
+    // reported the focus change that brought the focus to the field before
+    // the key, and the field is described then, so the key names it whether
+    // the worker gets to the key before the window closes or after.
+    #[test]
+    #[serial]
+    fn regression_996_a_key_that_closes_its_window_names_the_field_that_had_the_focus() {
+        let _desktop = DesktopGuard::new();
+        let (tx, rx) = mpsc::channel::<ActionEvent>();
+        let mut capture = WindowsCapture::new();
+        capture.set_excluded_pid(None);
+        capture.start(tx).expect("Failed to start capture");
+        thread::sleep(Duration::from_millis(200));
+
+        let (parent, _, _) = unsafe { create_target_window("Closing Key Test") };
+        let first = unsafe { create_edit(parent, 10) };
+        let second = unsafe { create_edit(parent, 50) };
+        assert_took_foreground(parent);
+        thread::sleep(Duration::from_millis(200));
+
+        let mut enigo = Enigo::new(&Settings::default()).unwrap();
+        let mut rect = RECT::default();
+        unsafe {
+            GetWindowRect(first, &mut rect).unwrap();
+        }
+        enigo
+            .move_mouse(
+                (rect.left + rect.right) / 2,
+                (rect.top + rect.bottom) / 2,
+                Coordinate::Abs,
+            )
+            .unwrap();
+        enigo.button(enigo::Button::Left, Direction::Click).unwrap();
+        thread::sleep(Duration::from_millis(300));
+
+        // Tab, and the program moves the focus to the second field and
+        // reports it.
+        enigo.key(enigo::Key::Tab, Direction::Click).unwrap();
+        unsafe { set_focus(second) };
+        thread::sleep(Duration::from_millis(600));
+
+        // Escape, and the window closes at once, as a dialog does on it: the
+        // top-level window goes with its fields, so the focus never rests on
+        // the window itself on the way.
+        enigo.key(enigo::Key::Escape, Direction::Press).unwrap();
+        unsafe {
+            let _ = destroy_window(parent);
+        }
+        enigo.key(enigo::Key::Escape, Direction::Release).unwrap();
+        thread::sleep(Duration::from_millis(900));
+
+        let events = stop_capture_bounded(capture, &rx);
+        let escapes: Vec<_> = keys(&events)
+            .into_iter()
+            .filter_map(|e| match &e.payload {
+                ActionPayload::Key { key, element, .. } if key == "Escape" => Some(element),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(escapes.len(), 1, "one Escape; written: {events:#?}");
+        assert_eq!(
+            escapes[0].tag, "Edit",
+            "the Escape names the field that had the focus; written: {events:#?}"
+        );
+        assert!(
+            !escapes[0].locators.is_empty(),
+            "with its locator candidates; written: {events:#?}"
+        );
+    }
+
     #[test]
     #[serial]
     fn regression_1003_a_tab_press_that_moves_the_focus_writes_no_focus() {
@@ -3206,6 +3286,366 @@ mod side_effects_missing {
             "scroll_top is the edit's position in percent, down its range: {scroll_top}"
         );
         assert_eq!(*scroll_left, -1.0, "the edit does not scroll sideways");
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// SCROLL CONTAINERS IN A WEB PAGE — a Chromium browser's scroll boxes
+// ═══════════════════════════════════════════════════════════════════════════════
+
+mod scroll_in_a_web_page {
+    use super::*;
+    use docent_desktop_lib::capture::win32_bindings::{
+        CUIAutomation, CoCreateInstance, CoInitializeEx, EnumWindows, GetWindowTextW,
+        IUIAutomation, IUIAutomationElement, IsWindowVisible, TreeScope_Descendants, CLSCTX_ALL,
+        COINIT_MULTITHREADED, LPARAM, UIA_HWND,
+    };
+    use std::process::{Child, Command};
+    use windows_core::{BOOL, PWSTR};
+
+    /// The page's title, which the browser's window title starts with.
+    const TITLE: &str = "docent nested scroll";
+
+    /// An outer scroll box holding two inner ones, each labelled by its first
+    /// text: box a holds no text below its label, so a point in its middle is
+    /// over the box itself; box b is lines of text from top to bottom, so a
+    /// point at its left stays over text however far it scrolls. Neither
+    /// inner box overflows sideways.
+    const PAGE: &str = "<!doctype html><html><head><title>docent nested scroll</title>\
+        <style>body{margin:0;font:16px sans-serif}.box{height:140px;width:320px;overflow:auto;margin-bottom:10px}</style>\
+        </head><body>\
+        <div style=\"position:absolute;left:20px;top:20px;height:420px;width:420px;overflow:auto\">\
+        <div class=\"box\">box a<div style=\"height:1500px\"></div></div>\
+        <div class=\"box\">box b<br>LINES</div>\
+        <div style=\"height:1500px\"></div></div>\
+        <div style=\"height:3000px\"></div></body></html>";
+
+    /// The browser the test drives: Chrome where it is installed, else Edge,
+    /// which every supported Windows carries. Both are Chromium, whose
+    /// accessibility tree the bug and the fix are about.
+    fn browser() -> std::path::PathBuf {
+        let candidates = [
+            r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+            r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
+            r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+            r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+        ];
+        candidates
+            .iter()
+            .map(std::path::PathBuf::from)
+            .find(|p| p.exists())
+            .expect(
+                "SETUP FAILURE (environment, not capture): neither Chrome nor Edge is installed",
+            )
+    }
+
+    /// The browser started on its own throwaway profile, stopped with every
+    /// process under it and its profile deleted when dropped, also when the
+    /// test panics.
+    struct Browser {
+        child: Child,
+        /// The browser program started.
+        exe: std::path::PathBuf,
+        /// The test's folder: the page and the browser's profile.
+        folder: std::path::PathBuf,
+        /// The browser's own log, chrome_debug.log in its profile folder.
+        log: std::path::PathBuf,
+    }
+
+    impl Drop for Browser {
+        fn drop(&mut self) {
+            let _ = Command::new("taskkill")
+                .args(["/F", "/T", "/PID", &self.child.id().to_string()])
+                .output();
+            let _ = self.child.wait();
+            thread::sleep(Duration::from_millis(500));
+            let _ = std::fs::remove_dir_all(&self.folder);
+        }
+    }
+
+    fn start_browser() -> Browser {
+        let dir = std::env::temp_dir().join(format!("docent-nested-scroll-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let lines: String = (1..=120).map(|i| format!("line {i}<br>")).collect();
+        let page = dir.join("page.html");
+        std::fs::write(&page, PAGE.replace("LINES", &lines)).unwrap();
+        let profile = dir.join("profile");
+        let exe = browser();
+        eprintln!("browser: {}", exe.display());
+        let url = format!("file:///{}", page.display().to_string().replace('\\', "/"));
+        let child = Command::new(&exe)
+            .arg(format!("--user-data-dir={}", profile.display()))
+            .args([
+                "--no-first-run",
+                "--no-default-browser-check",
+                "--new-window",
+                "--window-position=0,0",
+                "--window-size=900,700",
+                // The browser's own log, chrome_debug.log in the profile
+                // folder, which a setup failure prints the end of.
+                "--enable-logging",
+                &url,
+            ])
+            .spawn()
+            .expect("start the browser");
+        Browser {
+            child,
+            exe,
+            folder: dir,
+            log: profile.join("chrome_debug.log"),
+        }
+    }
+
+    /// Waits up to 30 s for [`page_window`] and prints how long it took; a
+    /// setup failure if it never comes, with [`why_no_page_window`]
+    /// (docent#1110).
+    fn wait_for_page_window(browser: &mut Browser) -> HWND {
+        let start = Instant::now();
+        let waited = loop {
+            if let Some(window) = page_window() {
+                eprintln!(
+                    "the browser's page window appeared after {:?}",
+                    start.elapsed()
+                );
+                return window;
+            }
+            let waited = start.elapsed();
+            if waited >= Duration::from_secs(30) {
+                break waited;
+            }
+            thread::sleep(Duration::from_millis(300));
+        };
+        panic!("{}", why_no_page_window(browser, waited));
+    }
+
+    /// The setup failure for a page window that never appeared within
+    /// `waited`, saying what there was instead: whether the started browser
+    /// process still runs or how it exited, every process on the machine
+    /// running the browser's program (not only the started one's), every
+    /// shown top-level window, and the end of the browser's own log.
+    fn why_no_page_window(browser: &mut Browser, waited: Duration) -> String {
+        let process = match browser.child.try_wait() {
+            Ok(None) => format!("still running (pid {})", browser.child.id()),
+            Ok(Some(status)) => format!("exited: {status}"),
+            Err(error) => format!("not known: {error}"),
+        };
+        let image = browser
+            .exe
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let processes = Command::new("tasklist")
+            .args(["/FI", &format!("IMAGENAME eq {image}")])
+            .output()
+            .map(|out| String::from_utf8_lossy(&out.stdout).into_owned())
+            .unwrap_or_else(|error| format!("tasklist did not run: {error}"));
+        let log = std::fs::read_to_string(&browser.log)
+            .map(|log| {
+                let lines: Vec<&str> = log.lines().collect();
+                lines[lines.len().saturating_sub(40)..].join("\n")
+            })
+            .unwrap_or_else(|error| format!("no log read: {error}"));
+        format!(
+            "SETUP FAILURE (environment, not capture): the browser's page window never appeared \
+             within {waited:?} (no shown top-level window titled {TITLE:?}...)\n\
+             browser {} process: {process}\n\
+             every {image} process on the machine, not only the started browser's:\n{processes}\n\
+             shown top-level windows:\n{}\n\
+             the end of its log:\n{log}",
+            browser.exe.display(),
+            describe_shown_windows().join("\n"),
+        )
+    }
+
+    /// The visible top-level window whose title starts with the page's.
+    fn page_window() -> Option<HWND> {
+        unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            let found = unsafe { &mut *(lparam.0 as *mut Option<HWND>) };
+            if !unsafe { IsWindowVisible(hwnd) }.as_bool() {
+                return BOOL(1);
+            }
+            let mut text = [0u16; 256];
+            let len = unsafe { GetWindowTextW(hwnd, PWSTR(text.as_mut_ptr()), text.len() as i32) };
+            if String::from_utf16_lossy(&text[..len.max(0) as usize]).starts_with(TITLE) {
+                *found = Some(hwnd);
+                return BOOL(0);
+            }
+            BOOL(1)
+        }
+        let mut found: Option<HWND> = None;
+        unsafe {
+            let _ = EnumWindows(
+                Some(visit),
+                LPARAM(&mut found as *mut Option<HWND> as isize),
+            );
+        }
+        found
+    }
+
+    /// The screen rectangle (left, top, right, bottom) of the scroll box
+    /// whose label is `label`: the raw-view parent of the text element of
+    /// that name. Asking for it is also what turns on the browser's
+    /// accessibility tree, so it is retried until the tree answers.
+    fn box_rect(uia: &IUIAutomation, window: HWND, label: &str) -> (i32, i32, i32, i32) {
+        let start = Instant::now();
+        loop {
+            let found = unsafe {
+                (|| -> Option<(i32, i32, i32, i32)> {
+                    let root = uia.ElementFromHandle(UIA_HWND(window.0)).ok()?;
+                    let all = root
+                        .FindAll(TreeScope_Descendants, &uia.CreateTrueCondition().ok()?)
+                        .ok()?;
+                    let walker = uia.RawViewWalker().ok()?;
+                    for i in 0..all.Length().ok()? {
+                        let el: IUIAutomationElement = all.GetElement(i).ok()?;
+                        if String::from_utf16_lossy(&el.CurrentName().ok()?) == label {
+                            let parent = walker.GetParentElement(&el).ok()?;
+                            let r = parent.CurrentBoundingRectangle().ok()?;
+                            return Some((r.left, r.top, r.right, r.bottom));
+                        }
+                    }
+                    None
+                })()
+            };
+            if let Some(rect) = found {
+                return rect;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(30),
+                "SETUP FAILURE (environment, not capture): the page's box '{label}' never appeared in UI Automation"
+            );
+            thread::sleep(Duration::from_millis(300));
+        }
+    }
+
+    /// Turn the wheel 3 notches down at `(x, y)` and let the scroll settle
+    /// with no input after it.
+    fn wheel_at(enigo: &mut Enigo, x: i32, y: i32) {
+        enigo.move_mouse(x, y, Coordinate::Abs).unwrap();
+        thread::sleep(Duration::from_millis(100));
+        enigo.scroll(3, enigo::Axis::Vertical).unwrap();
+        // Longer than the 300 ms a scroll settles in.
+        thread::sleep(Duration::from_millis(1200));
+    }
+
+    /// A settled scroll's container, its position and its tree path.
+    fn container(event: &ActionEvent) -> (ElementSummary, f64, f64) {
+        let ActionPayload::Scroll {
+            element,
+            scroll_top,
+            scroll_left,
+            ..
+        } = &event.payload
+        else {
+            unreachable!("scrolls() keeps scroll actions only")
+        };
+        let element = element.as_ref().expect("the scroll names its container");
+        let class_name = element.locators.iter().find_map(|l| match l {
+            docent_desktop_lib::capture::LocatorEntry::ClassName { value, stats } => {
+                Some((value.clone(), stats.match_count, stats.match_index))
+            }
+            _ => None,
+        });
+        let tree_path = element
+            .locators
+            .iter()
+            .find_map(|l| match l {
+                docent_desktop_lib::capture::LocatorEntry::TreePath { value } => {
+                    Some(value.clone())
+                }
+                _ => None,
+            })
+            .unwrap_or_default();
+        (
+            ElementSummary {
+                tag: element.tag.clone(),
+                tree_path,
+                class_name,
+            },
+            *scroll_top,
+            *scroll_left,
+        )
+    }
+
+    #[derive(Debug)]
+    struct ElementSummary {
+        tag: String,
+        tree_path: String,
+        /// The `class_name` candidate: its value, match count and index.
+        class_name: Option<(String, Option<u32>, Option<Option<u32>>)>,
+    }
+
+    /// A wheel over a scroll box of a web page in Chromium names that box
+    /// (a Group the browser leaves out of UI Automation's Control view) and
+    /// its position, never the page's Document, which did not move: over
+    /// the box's own area (box a) and over text inside it (box b). Each box
+    /// scrolls only down, so it is -1 sideways.
+    #[test]
+    #[serial]
+    fn a_wheel_over_a_web_pages_scroll_box_names_the_box_and_its_position() {
+        let _desktop = DesktopGuard::new();
+        let mut browser = start_browser();
+        let window = wait_for_page_window(&mut browser);
+        let uia: IUIAutomation = unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED as u32);
+            CoCreateInstance(&CUIAutomation, None, CLSCTX_ALL as u32).expect("create IUIAutomation")
+        };
+        let a = box_rect(&uia, window, "box a");
+        let b = box_rect(&uia, window, "box b");
+        crate::assert_took_foreground(window);
+
+        let (tx, rx) = mpsc::channel::<ActionEvent>();
+        let mut capture = WindowsCapture::new();
+        capture.set_excluded_pid(None);
+        capture.start(tx).unwrap();
+        thread::sleep(Duration::from_millis(300));
+
+        let mut enigo = Enigo::new(&Settings::default()).unwrap();
+        // Box a: right of its middle, clear of its label at the top left,
+        // over the box alone.
+        wheel_at(&mut enigo, (a.0 + a.2) / 2 + 60, (a.1 + a.3) / 2);
+        // Box b: near its left edge, where its lines of text run.
+        wheel_at(&mut enigo, b.0 + 15, (b.1 + b.3) / 2);
+
+        capture.stop().unwrap();
+        let events: Vec<_> = rx.try_iter().collect();
+        let scroll_events = scrolls(&events);
+        assert_eq!(
+            scroll_events.len(),
+            2,
+            "two scrolls expected: {scroll_events:?}"
+        );
+        for ((event, which), index) in scroll_events.iter().zip(["box a", "box b"]).zip([0, 1]) {
+            let (element, scroll_top, scroll_left) = container(event);
+            // The page's Document, the control-view lookup's answer, fails here.
+            assert_eq!(
+                element.tag, "Group",
+                "{which}: the container is the scroll box, not the page: {element:?}"
+            );
+            // Counted in the Raw view, where both boxes are: the class the
+            // page gives them matches two elements, this box at its place.
+            // Counted in the Control view, which leaves them out, it matches
+            // none of them.
+            assert_eq!(
+                element.class_name,
+                Some(("box".to_string(), Some(2), Some(Some(index)))),
+                "{which}: the box's class is counted in the Raw view: {element:?}"
+            );
+            assert!(
+                element.tree_path.contains("Document") && element.tree_path.ends_with("Group"),
+                "{which}: the box's raw-view path runs through the page's Document: {element:?}"
+            );
+            // The outer box, which did not move, would be at 0.
+            assert!(
+                scroll_top > 0.0 && scroll_top <= 100.0,
+                "{which}: scroll_top is the box's position in percent, down its range: {scroll_top}"
+            );
+            assert_eq!(
+                scroll_left, -1.0,
+                "{which}: the box does not scroll sideways"
+            );
+        }
     }
 }
 
@@ -4795,7 +5235,7 @@ mod taskbar_chrome {
 mod alt_graph {
     use super::*;
     use docent_desktop_lib::capture::win32_bindings::{
-        FindWindowW, GetKeyboardLayout, GetKeyboardLayoutList, LoadKeyboardLayoutW, PostMessageW,
+        GetKeyboardLayout, GetKeyboardLayoutList, LoadKeyboardLayoutW, PostMessageW,
         UnloadKeyboardLayout, HKL, LPARAM, WPARAM,
     };
 
@@ -4819,11 +5259,10 @@ mod alt_graph {
     impl ActiveLayout {
         /// Makes layout `id` active for `window`, and panics, saying so, where
         /// the window's thread does not take it.
-        fn make(id: &str, language: usize, window: &ResponsiveWindow, title: &str) -> Self {
+        fn make(id: &str, language: usize, window: &ResponsiveWindow) -> Self {
             let wide: Vec<u16> = id.encode_utf16().chain(Some(0)).collect();
-            let title_wide: Vec<u16> = title.encode_utf16().chain(Some(0)).collect();
             // SAFETY: the list is read into a buffer of the size the first
-            // call reports; the strings are NUL-terminated and outlive the
+            // call reports; the string is NUL-terminated and outlives the
             // calls.
             unsafe {
                 let before = GetKeyboardLayout(window.thread_id);
@@ -4838,18 +5277,12 @@ mod alt_graph {
                 assert_eq!(hkl.0 as usize & 0xFFFF, language, "layout {id}");
                 // The window's own thread is asked too: with per-window input
                 // languages the process-wide activation can leave it alone.
-                let hwnd = FindWindowW(
-                    windows_core::w!("STATIC"),
-                    windows_core::PCWSTR(title_wide.as_ptr()),
+                let _ = PostMessageW(
+                    Some(window.hwnd()),
+                    WM_INPUTLANGCHANGEREQUEST,
+                    WPARAM(0),
+                    LPARAM(hkl.0 as isize),
                 );
-                if !hwnd.0.is_null() {
-                    let _ = PostMessageW(
-                        Some(hwnd),
-                        WM_INPUTLANGCHANGEREQUEST,
-                        WPARAM(0),
-                        LPARAM(hkl.0 as isize),
-                    );
-                }
                 let start = Instant::now();
                 while GetKeyboardLayout(window.thread_id) != hkl
                     && start.elapsed() < Duration::from_secs(2)
@@ -4920,7 +5353,11 @@ mod alt_graph {
     }
 
     /// Runs `drive` against a test window with layout `id` active and
-    /// returns what was captured.
+    /// returns what was captured. The window is made the foreground window
+    /// first, and the test stops if it cannot be: Windows reads a right Alt
+    /// by the layout of the foreground window, and adds its own left Ctrl
+    /// only when that layout has AltGr (docent#1087); and the captured keys
+    /// a test counts are those of presses that reached the test window.
     pub(super) fn capture_with_layout(
         id: &str,
         language: usize,
@@ -4934,7 +5371,8 @@ mod alt_graph {
         thread::sleep(Duration::from_millis(200));
 
         let window = ResponsiveWindow::new(title);
-        let layout = ActiveLayout::make(id, language, &window, title);
+        assert_took_foreground(window.hwnd());
+        let layout = ActiveLayout::make(id, language, &window);
         let mut enigo = Enigo::new(&Settings::default()).unwrap();
         drive(&mut enigo, &window);
         thread::sleep(Duration::from_millis(500));
@@ -4961,6 +5399,35 @@ mod alt_graph {
             })
             .map(modifiers_of)
             .collect()
+    }
+
+    /// Every captured action, one line each in the order captured: its
+    /// type, key, code, modifiers, value and element tag, then the hook's
+    /// counts for the session, for a failure that has to say what was
+    /// written in place of a press it did not find (docent#1111).
+    fn what_was_captured(events: &[ActionEvent]) -> String {
+        let mut lines: Vec<String> = events
+            .iter()
+            .map(|event| {
+                let v = serde_json::to_value(event).unwrap();
+                format!(
+                    "  {} type {} key {} code {} modifiers {} value {} element {}",
+                    v["timestamp"],
+                    v["type"],
+                    v["key"],
+                    v["code"],
+                    v["modifiers"],
+                    v["value"],
+                    v["element"]["tag"],
+                )
+            })
+            .collect();
+        lines.insert(0, format!("captured, {} action(s):", events.len()));
+        lines.push(format!(
+            "hook: {:?}",
+            docent_desktop_lib::capture::hook_diagnostics::snapshot()
+        ));
+        lines.join("\n")
     }
 
     /// One step of the input a test sends.
@@ -5041,17 +5508,21 @@ mod alt_graph {
         });
         assert!(
             reads.iter().all(|down| *down),
-            "Windows holds no left Ctrl of its own with the injected AltGr on layout {id}: {reads:?}"
+            "Windows holds no left Ctrl of its own with the injected AltGr on layout {id}: {reads:?}\n{}",
+            what_was_captured(&events)
         );
         assert_eq!(
             e_presses(&events),
             want_keys,
-            "each press of E, captured once, with its own modifiers"
+            "each press of E, captured once, with its own modifiers\n{}",
+            what_was_captured(&events)
         );
         let got_clicks: Vec<_> = clicks(&events).into_iter().map(modifiers_of).collect();
         assert_eq!(
-            got_clicks, want_clicks,
-            "each click, captured once, with its own modifiers"
+            got_clicks,
+            want_clicks,
+            "each click, captured once, with its own modifiers\n{}",
+            what_was_captured(&events)
         );
     }
 
@@ -5228,7 +5699,12 @@ mod alt_graph {
             });
         let held = reads[0];
         println!("left Ctrl held after AltGr's release, by Windows' state: {held}");
-        assert_eq!(e_presses(&events), vec![expected(held, false, false)]);
+        assert_eq!(
+            e_presses(&events),
+            vec![expected(held, false, false)],
+            "the press of E, captured once, with its own modifiers\n{}",
+            what_was_captured(&events)
+        );
     }
 }
 
@@ -5237,7 +5713,7 @@ mod alt_graph {
 // A program that sends input (an on-screen keyboard, a remote-desktop client,
 // an automation tool) can send Shift, Ctrl and Alt by their generic
 // virtual-key codes, `VK_SHIFT`, `VK_CONTROL` and `VK_MENU`, with no scan
-// code. A press of Shift, Ctrl or Alt is written as no `key` (DCP-9, DCP-13),
+// code. A press of Shift, Ctrl or Alt, other than an Alt pressed alone, is written as no `key` (DCP-9, DCP-13),
 // and a key pressed while one is held states it in its `modifiers`. These
 // tests send that input with `SendInput` itself, since enigo fills in a scan
 // code. A low-level keyboard hook of their own must be handed a key-down for
@@ -5658,7 +6134,7 @@ mod windows_a_click_opens_and_closes {
     use docent_desktop_lib::capture::win32_bindings::{
         DefWindowProcW, GetForegroundWindow, GetWindowRect, IsWindow, RegisterClassW,
         SetForegroundWindow, LPARAM, LRESULT, RECT, WM_LBUTTONDOWN, WM_LBUTTONUP, WNDCLASSW,
-        WPARAM, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+        WPARAM, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_POPUP, WS_VISIBLE,
     };
     use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 
@@ -6023,5 +6499,99 @@ mod windows_a_click_opens_and_closes {
             "no switch into the window behind the closed one: {events:#?}"
         );
         assert!(context_closes(&events).is_empty(), "{events:#?}");
+    }
+
+    /// The hidden window [`fronts_a_hidden_window_proc`] puts in front; `0`
+    /// for none.
+    static HIDDEN_WINDOW: AtomicIsize = AtomicIsize::new(0);
+
+    /// A window that, at the button's release, puts a hidden window of no
+    /// area in front: what the shell does with its own hidden window between
+    /// Start search and the program it starts (docent#1088).
+    unsafe extern "system" fn fronts_a_hidden_window_proc(
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        if message == WM_LBUTTONUP as u32 {
+            let hidden = HWND(HIDDEN_WINDOW.load(Ordering::SeqCst) as *mut _);
+            if !hidden.0.is_null() {
+                let _ = SetForegroundWindow(hidden);
+            }
+        }
+        DefWindowProcW(hwnd, message, wparam, lparam)
+    }
+
+    /// A top-level window that is never shown and has no area.
+    fn hidden_window() -> HWND {
+        on_window_thread(|| unsafe {
+            let _ = RegisterClassW(&WNDCLASSW {
+                lpfnWndProc: Some(plain_proc),
+                lpszClassName: windows_core::w!("DocentPlainWindowTest"),
+                ..Default::default()
+            });
+        });
+        unsafe {
+            expect_hwnd(
+                create_window(
+                    0,
+                    windows_core::w!("DocentPlainWindowTest"),
+                    windows_core::w!(""),
+                    WS_POPUP,
+                    0,
+                    0,
+                    0,
+                    0,
+                    None,
+                    None,
+                    None,
+                    None,
+                ),
+                "Failed to create the hidden window",
+            )
+        }
+    }
+
+    // Regression for docent#1088: after Enter in Start search, Windows puts
+    // the shell's own hidden window in front for a moment, and the activation,
+    // correlated with the Enter, was written as a `context_switch` with no
+    // title and no `window_rect`, into a window nobody can see or act in.
+    #[test]
+    #[serial]
+    fn regression_1088_a_hidden_window_put_in_front_after_an_input_takes_no_switch() {
+        let _desktop = DesktopGuard::new();
+        let hidden = hidden_window();
+        HIDDEN_WINDOW.store(hidden.0 as isize, Ordering::SeqCst);
+        let clicked = window_of_class(
+            windows_core::w!("DocentFrontsAHiddenWindowTest"),
+            windows_core::w!("Fronts A Hidden Window"),
+            fronts_a_hidden_window_proc,
+            CLICKED,
+        );
+        thread::sleep(Duration::from_millis(300));
+        let (capture, rx) = started_capture();
+
+        click_at(center(CLICKED));
+        thread::sleep(Duration::from_millis(600));
+        let in_front = unsafe { GetForegroundWindow() };
+
+        HIDDEN_WINDOW.store(0, Ordering::SeqCst);
+        destroy_if_there(hidden);
+        destroy_if_there(clicked);
+        let events = stop_capture_bounded(capture, &rx);
+        assert_eq!(
+            in_front.0,
+            hidden.0,
+            "SETUP FAILURE (environment, not capture): the hidden window did not come in front (in front: {}): {events:#?}",
+            describe_window(in_front)
+        );
+        assert_eq!(clicks(&events).len(), 1, "one click: {events:#?}");
+        assert!(
+            context_switches(&events)
+                .iter()
+                .all(|s| s.context_id != Some(hidden.0 as i64)),
+            "no switch into the hidden window: {events:#?}"
+        );
     }
 }

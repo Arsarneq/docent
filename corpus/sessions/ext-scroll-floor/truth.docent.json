@@ -74,7 +74,14 @@
               "scroll_left": 0,
               "scroll_top": 150,
               "timestamp": 1783348358766,
-              "type": "scroll"
+              "type": "scroll",
+              "modifiers": {
+                "ctrl": false,
+                "shift": false,
+                "alt": false,
+                "meta": false,
+                "alt_graph": false
+              }
             }
           ],
           "deleted": false,
