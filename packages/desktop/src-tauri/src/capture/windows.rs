@@ -2111,10 +2111,21 @@ fn focus_epoch_advance() {
     FOCUS_EPOCH.fetch_add(1, Ordering::SeqCst);
 }
 
+/// The person's latest steps that were keys in one control (see
+/// [`super::worker_pool::SameControlSteps`]), written beside the person's half
+/// of [`FOCUS_EPOCH`].
+static SAME_CONTROL_STEPS: super::worker_pool::SameControlSteps =
+    super::worker_pool::SameControlSteps::new();
+
 /// Count something the person did that can move the focus: a mouse-down or a
-/// focus-moving key (the high half of the epoch). One atomic add: safe on the
-/// hooks.
-fn focus_epoch_advance_by_person() {
+/// focus-moving key (the high half of the epoch), taken while the control
+/// with window handle `control` held the keyboard focus (`0` for a mouse-down
+/// and a key with no control). Noted first, then counted: two atomic
+/// operations, safe on the hooks, and only the Input_Thread counts the
+/// person's steps.
+fn focus_epoch_advance_by_person(control: i64) {
+    let count = (FOCUS_EPOCH.load(Ordering::SeqCst) >> 32).wrapping_add(1);
+    SAME_CONTROL_STEPS.note(count, control);
     FOCUS_EPOCH.fetch_add(
         super::worker_pool::FOCUS_EPOCH_PERSON_STEP,
         Ordering::SeqCst,
@@ -3402,7 +3413,7 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
             msg as i32,
             WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN
         ) {
-            focus_epoch_advance_by_person();
+            focus_epoch_advance_by_person(0);
         }
         // An Alt held while a button is pressed or a wheel is turned is a
         // modifier of that input, and was not pressed alone.
@@ -3905,6 +3916,9 @@ unsafe extern "system" fn input_keyboard_ll_proc(
             let excluded = input_get_excluded_pid();
             let foreground_kept = input_should_keep_event_cached(pid, excluded, hwnd);
             let (modifiers, ctrl_alt_read) = input_modifiers(thread_id);
+            // The control the key was read in, for the record of the
+            // person's steps: none for a key the recording keeps nothing of.
+            let mut step_control = 0;
             // Which window the key is attributed to (DCP-14): a key the
             // system acts on, not the foreground window (the Windows key,
             // Ctrl+Esc, Alt+Tab, for example: `system_takes_key`), is kept
@@ -3956,6 +3970,7 @@ unsafe extern "system" fn input_keyboard_ll_proc(
                     KeyAttribution::NoWindow => (0, false),
                     _ => focus_and_menu_of_thread(thread_id),
                 };
+                step_control = control;
                 // What the input method of that control says of itself at
                 // this press, before the key takes effect; none for a key
                 // with no window.
@@ -4100,7 +4115,7 @@ unsafe extern "system" fn input_keyboard_ll_proc(
             // pressed under. Outside the exclusion gate: a focus-moving key
             // pressed in an excluded window moves the focus all the same.
             if super::worker_pool::key_may_move_focus(kb_struct.vkCode, modifiers) {
-                focus_epoch_advance_by_person();
+                focus_epoch_advance_by_person(step_control);
             }
         } else if msg == WM_KEYUP as u32 || msg == WM_SYSKEYUP as u32 {
             // The release of an Alt pressed with nothing held and with no
@@ -6298,6 +6313,10 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
             };
             root_of(hwnd) == root_of(foreground)
         }
+    }
+
+    fn person_steps_since_on_control(&self, after: u64, control: i64) -> bool {
+        SAME_CONTROL_STEPS.all_on_since(after, control)
     }
 
     fn focused_control(&self) -> i64 {

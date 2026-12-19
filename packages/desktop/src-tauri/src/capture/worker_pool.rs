@@ -2366,6 +2366,18 @@ pub trait AccessibilityBackend: Send + 'static {
         0
     }
 
+    /// Whether every step the person took since the person's half of the
+    /// focus epoch read `after` (see [`RawEvent::focus_epoch`]) was a key
+    /// pressed while the control with window handle `control` held the
+    /// keyboard focus, by the Input_Thread's own record at each press. True
+    /// when the person took no step since. A shortcut pressed in a field right
+    /// after a character counts as the person moving the focus, and this says
+    /// the focus was still in the field at that later press. A platform that
+    /// keeps no such record returns `false` always.
+    fn person_steps_since_on_control(&self, _after: u64, _control: i64) -> bool {
+        false
+    }
+
     /// What the control with window handle `control` is right now (see
     /// [`ControlNature`]): the part of [`describe_control`](Self::describe_control)
     /// that can change while the control lives, without the description.
@@ -3198,6 +3210,53 @@ fn takes_no_typed_text(element: &ElementDescription) -> bool {
 /// One step of the person's half of the focus epoch (see
 /// [`RawEvent::focus_epoch`]).
 pub const FOCUS_EPOCH_PERSON_STEP: u64 = 1 << 32;
+
+/// The Input_Thread's record of the person's latest run of steps (the person's
+/// half of the focus epoch) that were all keys pressed while one control held
+/// the keyboard focus: the count of the run's first step, and the control's
+/// window handle. A step in another control, or with none (a mouse-down, a key
+/// with no window), starts the record again. A worker reads it for a key it
+/// reaches only after later steps of the person's: where all of them were keys
+/// in the key's own control, the focus was still there at each of them.
+///
+/// One atomic word, the count's low 32 bits above the handle's: a window
+/// handle's low 32 bits name it (Windows keeps window handles 32 bits wide
+/// for 32-bit programs), and the person's half of the epoch is 32 bits wide.
+/// Written on the hooks only (no allocation, no lock), read by any worker.
+#[derive(Debug, Default)]
+pub struct SameControlSteps(AtomicU64);
+
+impl SameControlSteps {
+    pub const fn new() -> Self {
+        Self(AtomicU64::new(0))
+    }
+
+    /// Note a step of the person's, counted as `count`, taken while the
+    /// control with window handle `control` held the keyboard focus (`0`:
+    /// none). Called before the step is counted, so that a worker that reads
+    /// the count finds the step noted.
+    pub fn note(&self, count: u64, control: i64) {
+        let control = control as u32;
+        if control != 0 && self.0.load(Ordering::SeqCst) as u32 == control {
+            return;
+        }
+        self.0.store(
+            ((count & 0xFFFF_FFFF) << 32) | u64::from(control),
+            Ordering::SeqCst,
+        );
+    }
+
+    /// Whether every step noted after the person's count `after` was in the
+    /// control with window handle `control`. False for no control.
+    pub fn all_on_since(&self, after: u64, control: i64) -> bool {
+        let control = control as u32;
+        let held = self.0.load(Ordering::SeqCst);
+        let from = (held >> 32) as u32;
+        control != 0
+            && held as u32 == control
+            && (after as u32).wrapping_add(1).wrapping_sub(from) as i32 >= 0
+    }
+}
 
 /// The programs' half of a focus epoch: the focus and foreground changes
 /// programs reported.
@@ -4601,9 +4660,16 @@ fn settle_key_on_its_control<B: AccessibilityBackend>(
                 return known.element.clone();
             }
         }
-    } else if person_moved_focus_between(raw, epoch_now)
+    } else if (person_moved_focus_between(raw, epoch_now)
+        && !timing.timed(Step::SettleFocusCount, || {
+            backend.person_steps_since_on_control(person, control)
+        }))
         || timing.timed(Step::SettleFocusedControl, || backend.focused_control()) != control
     {
+        // The person moved the focus since the press, other than with keys
+        // pressed in this very control (a shortcut right behind a character:
+        // the focus was still there at that later press), or the control no
+        // longer holds the focus.
         return None;
     }
     // The person did something since the control was last looked at (ticked
