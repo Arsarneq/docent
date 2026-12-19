@@ -8766,12 +8766,12 @@ mod file_dialog_read_tests {
     }
 
     /// A common dialog open on a thread of its own, showing a folder made for
-    /// it; dropping it closes the dialog, joins its thread and removes the
-    /// folder.
+    /// it or one that is there already; dropping it closes the dialog, joins
+    /// its thread and removes a folder made for it.
     struct TestDialog {
         /// The folder, by its long path as the dialog shows it.
         dir: String,
-        made: std::path::PathBuf,
+        made: Option<std::path::PathBuf>,
         /// One of the dialog's child windows, as a click names one.
         child: i64,
         guard: Option<CloseOnDrop>,
@@ -8784,7 +8784,9 @@ mod file_dialog_read_tests {
             if let Some(thread) = self.thread.take() {
                 let _ = thread.join();
             }
-            let _ = std::fs::remove_dir_all(&self.made);
+            if let Some(made) = &self.made {
+                let _ = std::fs::remove_dir_all(made);
+            }
         }
     }
 
@@ -8798,7 +8800,20 @@ mod file_dialog_read_tests {
         for file in files {
             std::fs::write(made.join(file), b"692").unwrap();
         }
-        let canonical = std::fs::canonicalize(&made).unwrap();
+        open_test_dialog_in(kind, tag, &made, Some(made.clone()), preset)
+    }
+
+    /// Open a `kind` dialog titled after `tag` on the folder `folder`, which
+    /// is removed afterwards where `made` names it, with its File name preset
+    /// to `preset`, and wait for it to appear.
+    fn open_test_dialog_in(
+        kind: DialogKind,
+        tag: &str,
+        folder: &std::path::Path,
+        made: Option<std::path::PathBuf>,
+        preset: &str,
+    ) -> TestDialog {
+        let canonical = std::fs::canonicalize(folder).unwrap();
         let dir = canonical.to_string_lossy();
         let dir = dir.strip_prefix(r"\\?\").unwrap_or(&dir).to_string();
         let title = match kind {
@@ -9043,6 +9058,70 @@ mod file_dialog_read_tests {
                 took.as_millis() <= u128::from(budget_ms) + 50,
                 "{answers:?}"
             );
+        }
+        backend.cleanup();
+    }
+
+    /// A Save As dialog showing a known folder (the Desktop, Documents),
+    /// whose address bar names the folder by its display name and no path,
+    /// is read with the folder's real path: at the release of its Save
+    /// button, within the default budget, and by a worker's read after it
+    /// (docent#1109, the known-folder ruling).
+    #[test]
+    #[serial_test::serial(real_windows)]
+    fn regression_known_folder_a_dialog_in_a_known_folder_reads_the_folder_s_real_path() {
+        let profile = std::path::PathBuf::from(std::env::var("USERPROFILE").expect("USERPROFILE"));
+        let budget_ms = timing::pre_capture_budget_ms(timing::HOOK_TIMEOUT_DEFAULT_MS);
+        INPUT_PRE_CAPTURE_BUDGET.with(|b| b.set(Duration::from_millis(budget_ms)));
+        let pre = spawn_click_pre_capture().expect("a describer starts");
+        assert_eq!(pre.wait_ready(Duration::from_secs(10)), Readiness::Built);
+        let mut backend = WindowsAccessibilityBackend::new();
+        backend.init().unwrap();
+        let pid = std::process::id() as u64;
+        let mut seen = Vec::new();
+        for folder in ["Desktop", "Documents"] {
+            let opened = open_test_dialog_in(
+                DialogKind::SaveAs,
+                &format!("known-{folder}"),
+                &profile.join(folder),
+                None,
+                "docent-kf-saved",
+            );
+            let expected = (
+                "save_as".to_string(),
+                format!("{}\\docent-kf-saved", opened.dir),
+            );
+            let dialog = HWND(input_root_of(opened.child) as *mut _);
+            // Read once the File name box shows the preset, so the dialog has
+            // loaded as far as a person could click Save in it.
+            let loaded = poll(Duration::from_secs(20), || unsafe {
+                win32_file_name_text(dialog).filter(|text| text == "docent-kf-saved")
+            });
+            assert!(
+                loaded.is_some(),
+                "the {folder} dialog never showed the preset"
+            );
+            thread::sleep(Duration::from_millis(500));
+            let started = Instant::now();
+            let at_release = match pre.ask(pid, ClickAsk::FileDialog(opened.child)) {
+                Some(Some(ClickAnswer::FileDialog(kind, path))) => Some((kind, path)),
+                _ => None,
+            };
+            let took = started.elapsed();
+            let by_worker = backend.read_file_dialog_path(opened.child);
+            let toolbars: Vec<String> = unsafe { descendant_windows(dialog) }
+                .into_iter()
+                .filter(|&h| unsafe { get_class_name(h) } == "ToolbarWindow32")
+                .map(|h| unsafe { control_text(h) }.unwrap_or_default())
+                .collect();
+            seen.push(format!(
+                "{folder}: dir {:?}, at release {at_release:?} in {took:?}, by the worker {by_worker:?}, toolbar texts {toolbars:?}",
+                opened.dir
+            ));
+            eprintln!("{}", seen.last().unwrap());
+            assert_eq!(at_release.as_ref(), Some(&expected), "{seen:?}");
+            assert!(took.as_millis() <= u128::from(budget_ms) + 50, "{seen:?}");
+            assert_eq!(by_worker.as_ref(), Some(&expected), "{seen:?}");
         }
         backend.cleanup();
     }
