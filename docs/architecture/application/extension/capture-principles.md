@@ -318,11 +318,18 @@ is written beside it as for the menu pick.
 
 ### The switch ahead of a tab's first action
 
-**ECP-19.** Besides the switch the Click a tab row records, a `context_switch` into a tab is written ahead of an action in a tab the capture session has not introduced, so the action follows its context's establishment (core [CP-17](../../system/capture-principles.md#context-establishment), session format [SF-10](../../../technical/session-format.md#actions)). The switch carries the action's timestamp, and the tab's address and title as the worker reads them when the switch is written.
+**ECP-19.** Besides the switch the Click a tab row records, a `context_switch` into a tab is written ahead of an action in a tab the recording has not introduced in this browser session, so the action follows its context's establishment (core [CP-17](../../system/capture-principles.md#context-establishment), session format [SF-10](../../../technical/session-format.md#actions)). The switch carries the action's timestamp, and the tab's address and title as the worker reads them when the switch is written; a tab closed by then gives an empty address and no title.
 
-Within a capture session, two things introduce a tab, and nothing else does: a `context_switch` or `context_open` into it, and the session's first action, where that action is in the tab and the recording, committed steps and pending actions alike, was empty of actions as the session began (the recording's first context). A session starts each time recording starts or resumes, and again whenever the pending actions are thrown away. One started where the recording holds actions writes a switch ahead of its first action in every tab, also the tab the last step ended in.
+Two things introduce a tab, and nothing else does: a `context_switch` or `context_open` into it, and the recording's first entry, where that entry is in the tab and the capture started in a recording that held none (the recording's first context). A `context_close` takes no switch.
 
-Actions thrown away before their step is committed (by Clear, by Cancel on a re-record, or when a re-record starts) are not in the recording, so they introduce no tab: after a Clear that took the switch into a tab with it, the next action there has the switch written ahead of it. A `context_close` takes no switch and introduces no tab.
+The tabs introduced are remembered for the browser session, as long as a tab keeps its id. When capture starts again in the same recording, a tab stays introduced while the recording, every version of its steps and the pending actions alike, still has an entry in it. Actions thrown away before their step is committed (by Clear, by Cancel on a re-record, or when a re-record starts) take their tabs with them: after a Clear that took the switch into a tab, the next action there has the switch written ahead of it. In a new browser session, and in another recording, no tab is introduced yet.
+
+Whether a switch written ahead of an action stands for the tab's activation follows from where the tab is:
+
+| The switch is into | It counts as that tab's activation                                               | So                                                                       |
+| ------------------ | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| The tab in front   | Yes, until a switch, an open or a close, or an action in another tab, follows it | The activation the browser reports after the action is not written again |
+| A tab not in front | No                                                                               | That tab's activation is written                                         |
 
 ---
 

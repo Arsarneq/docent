@@ -1,6 +1,7 @@
 /**
- * context-introductions.js — The record of the tabs a capture session has
- * introduced (extension capture principles ECP-19).
+ * context-introductions.js — The record of the tabs a recording's capture
+ * sessions introduced in this browser session (extension capture principles
+ * ECP-19).
  *
  * Pure: the service worker keeps the record in session storage and asks
  * `introduceContext` of every action its append chokepoint stores, so the
@@ -12,87 +13,99 @@
 // Governance declared in scripts/area-map.json (see its declared-governance entry): decides when a context_switch enters the stream ahead of an action, so it bears on the format's context-introduction rule; the per-platform schemas are authoritative for field semantics.
 
 /**
- * The record of the tabs a capture session has introduced (extension capture
- * principles ECP-19): `tabs` the tab ids a `context_switch`, a
- * `context_open` or an action brought into the recording, `firstFree`
- * whether the session's next action is the recording's first context (the
- * recording held no action when the session started), `lastSwitch` the tab the
- * last switch named.
+ * The record of the tabs the capture sessions of one recording introduced in
+ * this browser session (extension capture principles ECP-19): `recording` the
+ * recording's id, `tabs` the tab ids a `context_switch`, a `context_open`, a
+ * `context_close` or an action brought into it, `firstFree` whether the next
+ * action is the recording's first context (the recording held no entry when
+ * the session started), `aheadInto` the tab a switch was just written ahead
+ * of an action in, whose activation the browser may still report, while
+ * nothing has happened in another tab since.
  *
- * @param {boolean} recordingHoldsActions — the recording held actions when the session started
- * @returns {{ tabs: number[], firstFree: boolean, lastSwitch: number | null }}
+ * @typedef {{ recording: string | null, tabs: number[], firstFree: boolean, aheadInto: number | null }} Introductions
  */
-export function freshIntroductions(recordingHoldsActions) {
-  return { tabs: [], firstFree: !recordingHoldsActions, lastSwitch: null };
-}
 
 /**
- * The record read from what a recording holds, where no record was kept: the
- * tabs of its actions, any version of any of its steps and `pending`, count as
- * introduced.
+ * The tabs a recording's entries are in: every version of every step, and
+ * `pending`.
  *
  * @param {{ steps?: Array<{ actions?: Array<{ context_id?: unknown }> }> } | null} recording
  * @param {Array<{ context_id?: unknown }>} pending
- * @returns {{ tabs: number[], firstFree: boolean, lastSwitch: number | null }}
+ * @returns {number[]}
  */
-export function introductionsHeld(recording, pending) {
+export function heldContexts(recording, pending) {
   const actions = [
     ...(recording?.steps ?? []).flatMap((step) => step.actions ?? []),
     ...(pending ?? []),
   ];
-  const tabs = [...new Set(actions.map((a) => a?.context_id).filter((id) => id != null))];
-  return { tabs, firstFree: tabs.length === 0, lastSwitch: null };
+  return [...new Set(actions.map((a) => a?.context_id).filter((id) => id != null))];
 }
 
 /**
- * Whether a recording holds an action in a context: any version of any of
- * its steps, or `pending`.
+ * The record a capture session in `recordingId` starts with, `held` the tabs
+ * the recording's entries are in ({@link heldContexts}), `kept` the record the
+ * last session left (null where none is kept: a new browser session). A tab
+ * stays introduced only where `kept` is the same recording's and holds it and
+ * the recording still has an entry in it: one only discarded actions held
+ * takes its switch again.
  *
- * @param {{ steps?: Array<{ actions?: Array<{ context_id?: unknown }> }> } | null} recording
- * @param {Array<{ context_id?: unknown }>} pending
- * @returns {boolean}
+ * @param {Introductions | null} kept
+ * @param {string | null} recordingId
+ * @param {number[]} held
+ * @returns {Introductions}
  */
-export function recordingHoldsActions(recording, pending) {
-  const inContext = (action) => action?.context_id != null;
-  return (
-    (recording?.steps ?? []).some((step) => (step.actions ?? []).some(inContext)) ||
-    (pending ?? []).some(inContext)
-  );
+export function introductionsAtStart(kept, recordingId, held) {
+  const tabs = kept?.recording === recordingId ? kept.tabs.filter((id) => held.includes(id)) : [];
+  return { recording: recordingId, tabs, firstFree: held.length === 0, aheadInto: null };
 }
 
 /**
  * Decide what an action about to be stored asks of the record, and note what
  * it introduces:
  *
- * - `drop`: a `context_switch` into the tab the last switch named, written
- *   already (ahead of an action in the tab whose activation the browser
- *   reported after it);
+ * - `drop`: a `context_switch` into the tab a switch was just written ahead
+ *   of an action in (`aheadInto`): the browser reported the tab's activation
+ *   after the action, and the switch stands for it already;
  * - `switchAhead`: an action in a tab the recording has not introduced, which
  *   takes a `context_switch` into it first;
- * - neither: a `context_switch` or `context_open` (which introduce their
- *   tab), a `context_close` (which introduces none), an action with no
- *   context, the recording's first action, or an action in a tab introduced.
+ * - neither: a `context_switch`, `context_open` or `context_close` (which
+ *   introduce their tab), an action with no context, the recording's first
+ *   action, or an action in a tab introduced.
  *
- * @param {{ tabs: number[], firstFree: boolean, lastSwitch: number | null }} state
+ * Any switch, open or close, and any action in another tab, ends `aheadInto`:
+ * a later activation of that tab is the person's and is written.
+ *
+ * @param {Introductions} state
  * @param {{ type: string, context_id?: number | null }} action
  * @returns {{ state: object, drop: boolean, switchAhead: boolean }}
  */
 export function introduceContext(state, action) {
   const id = action?.context_id;
-  if (id == null || action.type === 'context_close') {
-    return { state, drop: false, switchAhead: false };
-  }
+  if (id == null) return { state, drop: false, switchAhead: false };
   const tabs = state.tabs.includes(id) ? state.tabs : [...state.tabs, id];
-  if (action.type === 'context_switch') {
-    if (state.lastSwitch === id) return { state, drop: true, switchAhead: false };
-    return { state: { tabs, firstFree: false, lastSwitch: id }, drop: false, switchAhead: false };
+  if (action.type === 'context_switch' && state.aheadInto === id) {
+    return { state: { ...state, aheadInto: null }, drop: true, switchAhead: false };
   }
-  if (action.type === 'context_open' || state.tabs.includes(id) || state.firstFree) {
+  if (CONTEXT_EVENTS.has(action.type)) {
     return {
-      state: { ...state, tabs, firstFree: false },
+      state: { ...state, tabs, firstFree: false, aheadInto: null },
       drop: false,
       switchAhead: false,
     };
   }
-  return { state: { tabs, firstFree: false, lastSwitch: id }, drop: false, switchAhead: true };
+  if (state.tabs.includes(id) || state.firstFree) {
+    const aheadInto = state.aheadInto === id ? id : null;
+    return {
+      state: { ...state, tabs, firstFree: false, aheadInto },
+      drop: false,
+      switchAhead: false,
+    };
+  }
+  return {
+    state: { ...state, tabs, firstFree: false, aheadInto: id },
+    drop: false,
+    switchAhead: true,
+  };
 }
+
+const CONTEXT_EVENTS = new Set(['context_switch', 'context_open', 'context_close']);

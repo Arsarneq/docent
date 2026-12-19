@@ -230,17 +230,17 @@ Timing constants and correlation windows live in `src/capture/timing.rs`.
 
 ### The switch ahead of a window's first action
 
-**DCP-20.** Besides the switches DCP-6 and DCP-7 record, a `context_switch` is written ahead of the first action in a top-level window the capture session has not introduced. Under core [CP-17](../../../../architecture/system/capture-principles.md#context-establishment) that action establishes the window's context. Such a window is, for example:
+**DCP-20.** Besides the switches DCP-6 and DCP-7 record, a `context_switch` is written ahead of the first action in a top-level window the recording has not introduced in this run of the app. Under core [CP-17](../../../../architecture/system/capture-principles.md#context-establishment) that action establishes the window's context. Such a window is, for example:
 
 - one that came in front while the foreground row (DCP-7) classified its activation as programmatic: late after its input, or after input the scope filters dropped, as the exceptions list (DCP-13);
 - an inactive window under a wheel or a drop.
 
-A window counts as introduced in a capture session once one of these is in the file, a closed list:
+A window counts as introduced once one of these is in the file, a closed list:
 
 - a `context_switch` written for its activation or ahead of an action in it, or a `context_open` for it;
-- the session's first action, where that action is in the window and precedes every such switch and open: the session's first context.
+- the recording's first action, where that action is in the window, precedes every such switch and open, and its capture started in a recording that held no entry: the recording's first context.
 
-The session's first action counts so only where neither the recording's steps nor the step's pending actions held an action when the session started. A capture session started where they hold one (a re-record, a recording resumed or opened again) writes a switch ahead of its first action in every window, also the one the last step ended in. The step's Clear and a cancelled re-record stop the capture before the panel discards the pending actions and start a new session after it, so the actions discarded introduce nothing.
+What counts as introduced outlives a capture's stop while the app runs, because a window keeps its handle that long. A capture started again in the same recording (after a step commit, a pause, or for a re-record) keeps every window introduced that the recording still has an entry in, over every version of its steps (session format [SF-10](../../../../technical/session-format.md#actions)) and the step's pending actions. A window only the discarded actions were in (the step's Clear, a cancelled re-record) has a switch written ahead of its next action. After the app starts again, and in another recording, no window counts as introduced, so the first action in each one takes its switch.
 
 The switch carries the timestamp of the action it stands ahead of.
 
@@ -259,8 +259,9 @@ Whether a switch written ahead of an action stands for the window's activation (
 | The window in front | Yes                                   | A late activation of it is not written again                  |
 | An inactive window  | No                                    | A later click into that window, or its activation, is written |
 
-Two cases stay open:
+Three cases stay open:
 
+- Windows hands a closed window's handle to a later one: within one run of the app, a window whose handle a window the recording introduced had counts as introduced.
 - A switch dispatched before an event the worker then does not write (a value change that is no `type`, DCP-16, for example) is written all the same.
 - The switch before an action in an inactive window records that window's context, not an activation the person made.
 

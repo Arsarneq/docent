@@ -233,7 +233,7 @@ const CANONICAL_COMMANDS = [
   'start_capture',
   'stop_capture',
   'set_capture_timings_measuring',
-  'set_recording_holds_actions',
+  'set_recording_contexts',
   'commit_barrier',
   'list_windows',
   'set_target_pid',
@@ -329,7 +329,7 @@ ${overrideEntries}
             return;
           case 'start_capture': return;
           case 'set_capture_timings_measuring': return;
-          case 'set_recording_holds_actions': return;
+          case 'set_recording_contexts': return;
           // Both flush commands report the zero barrier the backend returns when
           // no capture was active, so no barrier engages and the adapter collects
           // what is already pending. A spec that drives the stop-path flush

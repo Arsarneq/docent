@@ -272,6 +272,11 @@ test.describe('The switch ahead of a tab the recording has not introduced', () =
     await waitForActionsToSettle(serviceWorker, other);
     const pending = await getPendingActions(serviceWorker);
     expect(pending.map((a) => a.type)).toEqual(['context_switch', 'click']);
+    const shown = await serviceWorker.evaluate(
+      async (url) => (await chrome.tabs.query({ active: true, url })).map((t) => t.title),
+      other.url(),
+    );
+    expect([pending[0].source, pending[0].title]).toEqual([other.url(), shown[0]]);
     expect((await send({ type: 'STEP_COMMIT', narration: 'b' })).ok).toBe(true);
 
     const recording = await serviceWorker.evaluate(async () => {

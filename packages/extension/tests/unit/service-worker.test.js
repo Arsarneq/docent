@@ -1348,7 +1348,23 @@ describe('SERVICE WORKER: messages from a panel that is not the last to open a p
           getBytesInUse: async () => 0,
           remove: async (keys) => [].concat(keys).forEach((k) => delete workerStorage[k]),
         },
-        session: { get: async () => ({}), set: async () => {}, remove: async () => {} },
+        session: (() => {
+          // An in-memory session store: the worker keeps the record of the tabs
+          // introduced there (extension capture principles ECP-19).
+          const kept = {};
+          return {
+            get: async (keys) =>
+              structuredClone(
+                Object.fromEntries(
+                  (keys == null ? Object.keys(kept) : [].concat(keys))
+                    .filter((key) => key in kept)
+                    .map((key) => [key, kept[key]]),
+                ),
+              ),
+            set: async (items) => Object.assign(kept, structuredClone(items)),
+            remove: async (keys) => [].concat(keys).forEach((key) => delete kept[key]),
+          };
+        })(),
         onChanged: noListener,
       },
       webNavigation: {

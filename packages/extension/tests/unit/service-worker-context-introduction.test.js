@@ -20,10 +20,12 @@ import { RECORDING_PREDICATES } from '../../../../scripts/sufficiency-lint.js';
 const RUNTIME_ID = 'test-extension';
 const TAB_A = 7;
 const TAB_B = 8;
+const TAB_C = 9;
 const TOP = 0;
 const TABS = {
   [TAB_A]: { id: TAB_A, url: 'https://a.example/', title: 'A', active: false, windowId: 1 },
   [TAB_B]: { id: TAB_B, url: 'https://b.example/', title: 'B', active: false, windowId: 1 },
+  [TAB_C]: { id: TAB_C, url: 'https://c.example/', title: 'C', active: false, windowId: 1 },
 };
 
 const storage = { projects: [], recording: false, pendingActions: [], pendingCount: 0 };
@@ -79,8 +81,8 @@ globalThis.chrome = {
   },
   tabs: {
     onActivated: { addListener: (fn) => (listeners.activated = fn) },
-    onCreated: noListener,
-    onRemoved: noListener,
+    onCreated: { addListener: (fn) => (listeners.created = fn) },
+    onRemoved: { addListener: (fn) => (listeners.removed = fn) },
     query: async () => [],
     get: async (id) => structuredClone(TABS[id]),
     // END_TYPING and HELD_KEY_REPORTS: the frame has nothing left to write.
@@ -109,6 +111,17 @@ const clickIn = (tab, name) =>
 async function activate(tab) {
   for (const t of Object.values(TABS)) t.active = t.id === tab;
   await listeners.activated({ tabId: tab, windowId: 1 });
+}
+/**
+ * The person opens `tab` (Ctrl+T): the browser reports it created, then
+ * active. The clock then moves on past the worker's suppression of the
+ * activations that follow a tab's creation, as a person's next click does.
+ */
+async function openTab(tab) {
+  await listeners.created(structuredClone(TABS[tab]));
+  await activate(tab);
+  const now = Date.now;
+  Date.now = () => now() + 60_000;
 }
 const shape = (actions) => actions.map((a) => [a.type, a.context_id, a.name ?? null]);
 
@@ -176,7 +189,7 @@ describe('SERVICE WORKER: the switch ahead of a tab the recording has not introd
     ]);
   });
 
-  it('a capture started again in a recording that holds actions switches ahead of its first action', async () => {
+  it('a capture started again switches ahead of its first action in a tab the recording has not introduced', async () => {
     await clickIn(TAB_A, 'a1');
     await commit('a');
     await fromPanel({ type: 'RECORDING_STOP', ...active });
@@ -203,6 +216,95 @@ describe('SERVICE WORKER: the switch ahead of a tab the recording has not introd
     assert.deepEqual(shape(storage.pendingActions), [
       ['context_switch', TAB_B, null],
       ['click', TAB_B, 'b1'],
+    ]);
+  });
+  it('regression_1125_a_return_to_a_tab_after_opening_another_is_written', async () => {
+    await clickIn(TAB_A, 'a1');
+    await activate(TAB_B);
+    await clickIn(TAB_B, 'b1');
+    await openTab(TAB_C);
+
+    await activate(TAB_B);
+    await clickIn(TAB_B, 'b2');
+
+    assert.deepEqual(shape(storage.pendingActions), [
+      ['click', TAB_A, 'a1'],
+      ['context_switch', TAB_B, null],
+      ['click', TAB_B, 'b1'],
+      ['context_open', TAB_C, null],
+      ['context_switch', TAB_B, null],
+      ['click', TAB_B, 'b2'],
+    ]);
+  });
+
+  it('regression_1125_a_return_to_a_tab_a_switch_was_written_ahead_into_is_written', async () => {
+    await clickIn(TAB_A, 'a1');
+    await commit('a');
+    await fromPanel({ type: 'RECORDING_CLEAR', ...active });
+    for (const t of Object.values(TABS)) t.active = t.id === TAB_B;
+    await clickIn(TAB_B, 'b1');
+    await openTab(TAB_C);
+
+    await activate(TAB_B);
+
+    assert.deepEqual(shape(storage.pendingActions), [
+      ['context_switch', TAB_B, null],
+      ['click', TAB_B, 'b1'],
+      ['context_open', TAB_C, null],
+      ['context_switch', TAB_B, null],
+    ]);
+  });
+
+  it("a close as the recording's first act leaves the next action in another tab its switch", async () => {
+    await listeners.removed(TAB_A, { windowId: 1, isWindowClosing: false });
+    for (const t of Object.values(TABS)) t.active = t.id === TAB_B;
+
+    await clickIn(TAB_B, 'b1');
+
+    assert.deepEqual(shape(storage.pendingActions), [
+      ['context_close', TAB_A, null],
+      ['context_switch', TAB_B, null],
+      ['click', TAB_B, 'b1'],
+    ]);
+  });
+  it('regression_1125_a_capture_started_again_in_the_same_recording_writes_no_switch_into_a_tab_it_introduced', async () => {
+    await clickIn(TAB_A, 'a1');
+    await commit('a');
+    await fromPanel({ type: 'RECORDING_STOP', ...active });
+    await fromPanel({ type: 'RECORDING_START', ...active });
+
+    await clickIn(TAB_A, 'a2');
+
+    assert.deepEqual(shape(storage.pendingActions), [['click', TAB_A, 'a2']]);
+  });
+
+  it('regression_1125_after_clear_a_tab_the_committed_steps_introduced_takes_no_switch', async () => {
+    await clickIn(TAB_A, 'a1');
+    await commit('a');
+    await activate(TAB_B);
+    await clickIn(TAB_B, 'discarded');
+    await fromPanel({ type: 'RECORDING_CLEAR', ...active });
+    for (const t of Object.values(TABS)) t.active = t.id === TAB_A;
+
+    await clickIn(TAB_A, 'a2');
+
+    assert.deepEqual(shape(storage.pendingActions), [['click', TAB_A, 'a2']]);
+  });
+
+  it('after the browser started again, the first action in a tab the recording holds takes its switch', async () => {
+    await clickIn(TAB_A, 'a1');
+    await commit('a');
+    await fromPanel({ type: 'RECORDING_STOP', ...active });
+    // A new browser session: session storage is empty, and a tab id the
+    // recording holds can name another tab now.
+    for (const key of Object.keys(session)) delete session[key];
+    await fromPanel({ type: 'RECORDING_START', ...active });
+
+    await clickIn(TAB_A, 'a2');
+
+    assert.deepEqual(shape(storage.pendingActions), [
+      ['context_switch', TAB_A, null],
+      ['click', TAB_A, 'a2'],
     ]);
   });
 });

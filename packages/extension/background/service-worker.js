@@ -68,9 +68,8 @@ import {
   shouldCaptureTabCreated,
 } from '../lib/navigation-logic.js';
 import {
-  freshIntroductions,
-  recordingHoldsActions,
-  introductionsHeld,
+  heldContexts,
+  introductionsAtStart,
   introduceContext,
 } from '../lib/context-introductions.js';
 // Auto-Sync background host. The triggered cycle calls
@@ -745,14 +744,13 @@ async function appendToPending(actions) {
   // action stored just before it is not stored again (lib/redaction-logic.js).
   const updated = [...(pendingActions ?? [])];
   for (const action of actions) {
-    const before = introductions;
     const { state, drop, switchAhead } = introduceContext(introductions, action);
     introductions = state;
     if (drop) continue;
     if (switchAhead) {
       const tab = await chrome.tabs.get(action.context_id).catch(() => null);
       // Only a switch into the tab in front stands for its activation.
-      if (!tab?.active) introductions = { ...introductions, lastSwitch: before.lastSwitch };
+      if (!tab?.active) introductions = { ...introductions, aheadInto: null };
       updated.push({
         ...redactSensitive({
           type: 'context_switch',
@@ -768,11 +766,18 @@ async function appendToPending(actions) {
     const stamped = { ...action, preferred_languages: preferred };
     if (!repeatsMaskedEntry(updated.at(-1), stamped)) updated.push(stamped);
   }
-  await chrome.storage.session.set({ [INTRODUCTIONS_KEY]: introductions });
-  if (updated.length === (pendingActions ?? []).length) return true;
+  // The record is kept only once what it describes is stored: a write that
+  // fails leaves no tab counted as introduced by a switch it never stored.
+  const keepIntroductions = () =>
+    chrome.storage.session.set({ [INTRODUCTIONS_KEY]: introductions });
+  if (updated.length === (pendingActions ?? []).length) {
+    await keepIntroductions();
+    return true;
+  }
   try {
     await chrome.storage.local.set({ pendingActions: updated, pendingCount: updated.length });
     livePendingCount = updated.length;
+    await keepIntroductions();
   } catch (err) {
     if (isQuotaError(err)) {
       // Hard quota failure. The failed set leaves prior storage intact (read-
@@ -1182,32 +1187,44 @@ function clearPending() {
   return inWriteQueue(emptyPending);
 }
 
-// Where the record of the tabs the capture session introduced is kept
-// (ECP-19). Session storage, so a worker suspension keeps it (extension
-// runtime ERT-1); the browser's tab ids hold for its session, as the record.
+// Where the record of the tabs a recording's capture sessions introduced is
+// kept (ECP-19). Session storage, so a worker suspension keeps it (extension
+// runtime ERT-1) and a new browser session, whose tab ids name other tabs,
+// starts without it.
 const INTRODUCTIONS_KEY = 'contextIntroductions';
 
-/**
- * The record of the tabs introduced. Where none is kept (session storage
- * cleared under a running capture), the tabs the recording's actions are in
- * count as introduced.
- */
-async function readIntroductions(pendingActions) {
-  const { [INTRODUCTIONS_KEY]: kept } = await chrome.storage.session.get(INTRODUCTIONS_KEY);
-  return kept ?? introductionsHeld(getActiveRecording(), pendingActions);
+/** The record a capture session starts with, from the one kept (ECP-19). */
+async function introductionsFrom(kept, pendingActions) {
+  const recording = getActiveRecording();
+  return introductionsAtStart(
+    kept ?? null,
+    recording?.recording_id ?? null,
+    heldContexts(recording, pendingActions),
+  );
 }
 
 /**
- * Start the record of the tabs introduced again, for a capture session that
- * starts or for what is left after a discard: the recording's next action is
- * its first context only where it holds no action. Runs in the write queue.
+ * The record of the tabs introduced. Where none is kept (a new browser
+ * session under a running capture), none counts as introduced.
+ */
+async function readIntroductions(pendingActions) {
+  const { [INTRODUCTIONS_KEY]: kept } = await chrome.storage.session.get(INTRODUCTIONS_KEY);
+  return kept ?? introductionsFrom(null, pendingActions);
+}
+
+/**
+ * The record for a capture session that starts, or for what is left after a
+ * discard: a tab stays introduced only where the record kept for the same
+ * recording holds it and the recording still has an entry in it. Runs in the
+ * write queue.
  */
 async function startIntroductions() {
-  const { pendingActions } = await chrome.storage.local.get('pendingActions');
+  const [{ pendingActions }, { [INTRODUCTIONS_KEY]: kept }] = await Promise.all([
+    chrome.storage.local.get('pendingActions'),
+    chrome.storage.session.get(INTRODUCTIONS_KEY),
+  ]);
   await chrome.storage.session.set({
-    [INTRODUCTIONS_KEY]: freshIntroductions(
-      recordingHoldsActions(getActiveRecording(), pendingActions),
-    ),
+    [INTRODUCTIONS_KEY]: await introductionsFrom(kept, pendingActions),
   });
 }
 

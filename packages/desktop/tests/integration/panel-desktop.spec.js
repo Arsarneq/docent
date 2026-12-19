@@ -977,34 +977,55 @@ test.describe('Desktop Panel: what the capture is told at its start', () => {
     element: { text, tag: 'Button', selector: `#${text}` },
   });
 
-  /** The capture commands sent, in order, each with what it was told. */
+  /** The capture commands sent, in order, each with the windows it was told. */
   async function captureCommands(page) {
-    const holds = (await invokesOf(page, 'set_recording_holds_actions')).map((c) => c.args.holds);
+    const told = (await invokesOf(page, 'set_recording_contexts')).map((c) => c.args);
     return (await invokedCommands(page))
-      .filter((cmd) =>
-        ['stop_capture', 'set_recording_holds_actions', 'start_capture'].includes(cmd),
-      )
-      .map((cmd) => (cmd === 'set_recording_holds_actions' ? `holds:${holds.shift()}` : cmd));
+      .filter((cmd) => ['stop_capture', 'set_recording_contexts', 'start_capture'].includes(cmd))
+      .map((cmd) =>
+        cmd === 'set_recording_contexts' ? `windows:${told.shift().windows.join(',')}` : cmd,
+      );
   }
 
-  test('a new recording holds no action at its first capture', async ({ page }) => {
+  /** The recordings the capture was told it starts in, in order. */
+  async function recordingsTold(page) {
+    return (await invokesOf(page, 'set_recording_contexts')).map((c) => c.args.recording);
+  }
+
+  test('a new recording holds no window at its first capture', async ({ page }) => {
     await openPanel(page, server);
     await createProject(page, 'Fresh');
     await clearInvokes(page);
     await seedRecordedStep(page, { project: null, recording: 'R', actions: null, narration: null });
-    expect((await captureCommands(page)).slice(-2)).toEqual(['holds:false', 'start_capture']);
+    expect((await captureCommands(page)).slice(-2)).toEqual(['windows:', 'start_capture']);
+    const [recording] = await recordingsTold(page);
+    expect(recording).toMatch(/.+/);
   });
 
-  test('regression_1125_clear_restarts_the_capture_in_a_recording_that_holds_actions', async ({
-    page,
-  }) => {
+  /** A recording with one step whose click is in window 1, and two actions pending in window 2. */
+  async function withPendingInAnotherWindow(page, project, { simple = false } = {}) {
     await openPanel(page, server);
+    if (simple) {
+      await page.click('#btn-settings');
+      await page.waitForSelector('#view-settings:not(.hidden)');
+      const simpleLabel = page
+        .locator('input[name="recording-mode"][value="simple"]')
+        .locator('..');
+      await simpleLabel.scrollIntoViewIfNeeded();
+      await simpleLabel.click();
+      await page.click('#btn-settings-back');
+      await page.waitForSelector('#view-projects:not(.hidden)');
+    }
     await seedRecordedStep(page, {
-      project: 'Cleared',
+      project,
       recording: 'R',
       actions: [click(1, 'Kept')],
-      narration: 'kept',
+      narration: simple ? null : 'kept',
     });
+    if (simple) {
+      await page.click('#btn-commit-step-simple');
+      await expect(page.locator('.step-item')).toHaveCount(1);
+    }
     await fireCaptureActions(page, [
       {
         type: 'context_switch',
@@ -1016,6 +1037,12 @@ test.describe('Desktop Panel: what the capture is told at its start', () => {
     ]);
     await expect(page.locator('#pending-action-count')).toHaveText('2');
     await clearInvokes(page);
+  }
+
+  test('regression_1125_clear_restarts_the_capture_with_the_windows_the_recording_still_holds', async ({
+    page,
+  }) => {
+    await withPendingInAnotherWindow(page, 'Cleared');
 
     page.once('dialog', (dialog) => dialog.accept());
     await page.click('#btn-clear-step');
@@ -1023,11 +1050,39 @@ test.describe('Desktop Panel: what the capture is told at its start', () => {
     await expect(page.locator('#pending-action-count')).toHaveText('0');
     await expect
       .poll(() => captureCommands(page))
-      .toEqual(['stop_capture', 'holds:true', 'start_capture']);
+      .toEqual(['stop_capture', 'windows:1', 'start_capture']);
     await expect(page.locator('#recording-badge')).toHaveText('Recording');
   });
 
-  test('a re-record starts a capture in a recording that holds actions', async ({ page }) => {
+  test("regression_1125_simple_mode's_clear_restarts_the_capture_with_the_windows_the_recording_still_holds", async ({
+    page,
+  }) => {
+    await withPendingInAnotherWindow(page, 'Cleared simply', { simple: true });
+
+    page.once('dialog', (dialog) => dialog.accept());
+    await page.click('#btn-clear-step-simple');
+
+    await expect(page.locator('#pending-action-count')).toHaveText('0');
+    await expect
+      .poll(() => captureCommands(page))
+      .toEqual(['stop_capture', 'windows:1', 'start_capture']);
+  });
+
+  test('a step commit starts the capture again in the same recording with the windows its steps hold', async ({
+    page,
+  }) => {
+    await withPendingInAnotherWindow(page, 'Committed');
+    await page.fill('#narration-input', 'second');
+    await page.click('#btn-commit-step');
+    await expect(page.locator('.step-item')).toHaveCount(2);
+    await expect
+      .poll(async () => (await captureCommands(page)).slice(-2))
+      .toEqual(['windows:1,2', 'start_capture']);
+    const told = await recordingsTold(page);
+    expect(new Set(told).size).toBe(1);
+  });
+
+  test('a re-record starts a capture with the windows the recording holds', async ({ page }) => {
     await openPanel(page, server);
     await seedRecordedStep(page, {
       project: 'Again',
@@ -1038,6 +1093,6 @@ test.describe('Desktop Panel: what the capture is told at its start', () => {
     await clearInvokes(page);
     await page.locator('.step-item').first().locator('[data-action="edit"]').click();
     await expect(page.locator('#rerecord-banner')).toBeVisible();
-    expect((await captureCommands(page)).slice(-2)).toEqual(['holds:true', 'start_capture']);
+    expect((await captureCommands(page)).slice(-2)).toEqual(['windows:1', 'start_capture']);
   });
 });

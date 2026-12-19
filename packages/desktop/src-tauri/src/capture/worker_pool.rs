@@ -4117,6 +4117,42 @@ pub struct ContextIntroductions {
     after_recorded: bool,
 }
 
+/// The windows the capture sessions of one recording introduced in this run
+/// of the app (desktop capture principles DCP-20): a window handle holds
+/// while the app runs, so a capture the panel starts again in the same
+/// recording keeps them where the recording still holds an entry in them.
+#[derive(Debug, Default)]
+pub struct IntroductionsKept {
+    recording: Option<String>,
+    windows: std::collections::HashSet<i64>,
+}
+
+impl IntroductionsKept {
+    /// The record a capture session in `recording` starts with, `held` the
+    /// windows the recording's entries are in (every version of its steps and
+    /// the step's pending actions).
+    ///
+    /// A window stays introduced only where this record holds it and the
+    /// recording still has an entry in it: one that only discarded actions
+    /// held takes its switch again. Another recording keeps none.
+    pub fn session_for(&mut self, recording: &str, held: &[i64]) -> ContextIntroductions {
+        if self.recording.as_deref() != Some(recording) {
+            self.recording = Some(recording.to_string());
+            self.windows.clear();
+        }
+        self.windows.retain(|window| held.contains(window));
+        ContextIntroductions {
+            introduced: self.windows.clone(),
+            ..ContextIntroductions::in_recording(!held.is_empty())
+        }
+    }
+
+    /// Keep what the session that ended introduced.
+    pub fn keep(&mut self, session: &ContextIntroductions) {
+        self.windows = session.introduced.clone();
+    }
+}
+
 impl ContextIntroductions {
     /// The record of a capture session started in a recording that holds
     /// actions already (`holds_actions`) or none yet.
