@@ -9014,6 +9014,51 @@ fn a_focus_change_that_names_no_part_of_the_control_asks_for_no_second_look() {
     assert_eq!(queries.load(Ordering::SeqCst), 0);
 }
 
+// Known defect: #766 — a character typed in a field not known yet and
+// described only after the person pressed a shortcut in the same field is
+// written as the masked `type` on no element. Seen on a busy machine as
+// #1111 and #1144.
+// https://github.com/Arsarneq/docent/issues/766
+//
+// The outcome is the one DCP-16 and DCP-11 give today. No keystroke was
+// recorded in the field before, so its control is not known, and the
+// shortcut counts as the person moving the focus: the row of DCP-16's first
+// table for a control not known does not apply, and the last row of its
+// second table gives no element; DCP-11 then writes a key that enters text
+// as the masked `type`. A field already known keeps the key, however late.
+//
+// The character was pressed in the file-name field, which is still focused
+// and is no password field. The shortcut behind it can have moved the focus
+// or changed what the field is, and the field read at the press can be one
+// the focus was leaving, so nothing read afterwards shows where the
+// character went. Until something does, this is what the file holds: no
+// element and no character, never the character on an element it may not
+// have gone to.
+#[test]
+fn a_text_key_described_after_a_later_shortcut_in_its_field_is_masked_on_no_element() {
+    let (backend, _scene, _queries, _controls) = MovingFocusBackend::with_controls(
+        FocusScene {
+            // The shortcut pressed behind the character, counted.
+            epoch: (1 << 32) | 1,
+            foreground: DIALOG,
+            element: scene_element("Edit", FIELD_ID, Some("")),
+        },
+        field_controls(""),
+    );
+    let harness = WorkerTestHarness::new(backend);
+
+    harness.send_event(in_field(packet_key(1, now_ms(), u16::from(b's'))));
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+
+    assert_eq!(
+        typed_actions_of(&events),
+        vec!["type •••••••• on "],
+        "got {events:?}"
+    );
+}
+
 /// The Input_Thread's note of the focus changes that named a part of a
 /// window: each has a number of its own, and a window that never had one
 /// answers 0. A window pushed out of the note must not answer what a worker

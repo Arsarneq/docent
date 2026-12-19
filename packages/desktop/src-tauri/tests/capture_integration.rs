@@ -383,6 +383,34 @@ fn stop_capture_bounded(
     rx.try_iter().collect()
 }
 
+/// Returns once every input the hooks have been handed so far has been
+/// described and written, as a step commit leaves it (DCP-12): the commit's
+/// marker travels behind every event the hooks have passed on, and every
+/// worker answers it.
+///
+/// An input the hooks have not been handed when the commit is made is not
+/// waited for. A test calls this a pause after it sent the input, and relies
+/// on Windows having handed the hooks that input within the pause.
+///
+/// A test that sends its next key only after this does not depend on how
+/// long the machine takes to describe a key. A key that enters text in a
+/// control not known yet, described only after the person's next shortcut,
+/// is written as the masked `type` on no element (DCP-16, DCP-11;
+/// docent#766), which on a busy machine failed tests that assert something
+/// else of that key (docent#1111, docent#1144).
+fn wait_until_written(capture: &WindowsCapture) {
+    use docent_desktop_lib::capture::BarrierCompletion;
+    let mut reports = Vec::new();
+    for _ in 0..5 {
+        let report = capture.commit_barrier().unwrap();
+        if report.completion == BarrierCompletion::MarkerOrdered && report.wedged_workers == 0 {
+            return;
+        }
+        reports.push(report);
+    }
+    panic!("the input sent so far was not written in order by five commits: {reports:?}");
+}
+
 /// Force the test window to the foreground and refuse to proceed if that
 /// did not take: a bare SetForegroundWindow is silently denied by the
 /// Windows foreground lock when the test process is not itself in front
@@ -5358,11 +5386,15 @@ mod alt_graph {
     /// by the layout of the foreground window, and adds its own left Ctrl
     /// only when that layout has AltGr (docent#1087); and the captured keys
     /// a test counts are those of presses that reached the test window.
+    ///
+    /// `drive` is also handed `settled`, which returns once every input the
+    /// hooks have been handed so far has been written
+    /// ([`wait_until_written`]).
     pub(super) fn capture_with_layout(
         id: &str,
         language: usize,
         title: &str,
-        drive: impl FnOnce(&mut Enigo, &ResponsiveWindow),
+        drive: impl FnOnce(&mut Enigo, &ResponsiveWindow, &dyn Fn()),
     ) -> Vec<ActionEvent> {
         let (tx, rx) = mpsc::channel::<ActionEvent>();
         let mut capture = WindowsCapture::new();
@@ -5374,7 +5406,7 @@ mod alt_graph {
         assert_took_foreground(window.hwnd());
         let layout = ActiveLayout::make(id, language, &window);
         let mut enigo = Enigo::new(&Settings::default()).unwrap();
-        drive(&mut enigo, &window);
+        drive(&mut enigo, &window, &|| wait_until_written(&capture));
         thread::sleep(Duration::from_millis(500));
 
         drop(layout);
@@ -5455,8 +5487,15 @@ mod alt_graph {
     }
 
     /// Sends `steps` in order, a pause after each, and every key still down
-    /// at the end released. Returns what each [`Step::ReadLeftCtrl`] read.
-    fn send(enigo: &mut Enigo, window: &ResponsiveWindow, steps: &[Step]) -> Vec<bool> {
+    /// at the end released. After each press of E and each click it waits
+    /// for `settled` ([`wait_until_written`]) before it sends the next step.
+    /// Returns what each [`Step::ReadLeftCtrl`] read.
+    fn send(
+        enigo: &mut Enigo,
+        window: &ResponsiveWindow,
+        settled: &dyn Fn(),
+        steps: &[Step],
+    ) -> Vec<bool> {
         let mut reads = Vec::new();
         let (cx, cy) = window.center();
         enigo.move_mouse(cx, cy, Coordinate::Abs).unwrap();
@@ -5479,6 +5518,9 @@ mod alt_graph {
                 Step::ReadLeftCtrl => reads.push(left_ctrl_down()),
             }
             thread::sleep(Duration::from_millis(60));
+            if matches!(step, Step::E | Step::Click) {
+                settled();
+            }
         }
         for key in down.iter().rev() {
             enigo.key(*key, Direction::Release).unwrap();
@@ -5503,8 +5545,8 @@ mod alt_graph {
     ) {
         let steps = steps.to_vec();
         let mut reads = Vec::new();
-        let events = capture_with_layout(id, language, title, |enigo, window| {
-            reads = send(enigo, window, &steps)
+        let events = capture_with_layout(id, language, title, |enigo, window, settled| {
+            reads = send(enigo, window, settled, &steps)
         });
         assert!(
             reads.iter().all(|down| *down),
@@ -5682,11 +5724,15 @@ mod alt_graph {
     fn regression_825_altgr_released_with_a_ctrl_still_held_is_the_keyboard_s_state() {
         let _desktop = DesktopGuard::new();
         let mut reads = Vec::new();
-        let events =
-            capture_with_layout(DANISH.0, DANISH.1, "AltGr Up Ctrl Held", |enigo, window| {
+        let events = capture_with_layout(
+            DANISH.0,
+            DANISH.1,
+            "AltGr Up Ctrl Held",
+            |enigo, window, settled| {
                 reads = send(
                     enigo,
                     window,
+                    settled,
                     &[
                         Down(RMenu),
                         Down(LControl),
@@ -5696,7 +5742,8 @@ mod alt_graph {
                         Up(LControl),
                     ],
                 )
-            });
+            },
+        );
         let held = reads[0];
         println!("left Ctrl held after AltGr's release, by Windows' state: {held}");
         assert_eq!(
@@ -5908,7 +5955,7 @@ mod generic_modifier_codes {
                 US.0,
                 US.1,
                 &format!("Generic {name} Code"),
-                |enigo, window| {
+                |enigo, window, _settled| {
                     let (cx, cy) = window.center();
                     enigo.move_mouse(cx, cy, Coordinate::Abs).unwrap();
                     thread::sleep(Duration::from_millis(50));
