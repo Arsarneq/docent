@@ -255,10 +255,12 @@ mod file_dialog_navigation {
     const UIA_LIST_ITEM_CONTROL_TYPE_ID: i32 = 50007;
     const UIA_TREE_ITEM_CONTROL_TYPE_ID: i32 = 50024;
 
-    /// The longest the test waits for an element after a click, while the
-    /// dialog loads a folder. A lookup ends the moment the element is on
-    /// screen, so the budget costs nothing in a green run; it is the point
-    /// where a dialog that never shows the element is called a miss.
+    /// The longest the test waits for the C: drive after it clicked This PC,
+    /// while the dialog loads that view. A hosted runner showed it 0.5 to
+    /// 0.7 s after the 1 s pause in 30 of 30 runs; one run on `main` had not
+    /// shown it after 4 s. The lookup ends the moment the drive is on screen,
+    /// so the budget costs nothing in a green run; it is the point where a
+    /// dialog that never shows the drive is called a miss.
     const LOOKUP_BUDGET: Duration = Duration::from_secs(20);
 
     /// Poll `poll` every 100 ms until it gives a value or `budget` has gone.
@@ -475,7 +477,7 @@ mod file_dialog_navigation {
         enigo.button(enigo::Button::Left, Direction::Click).unwrap();
     }
 
-    /// Look for an element for up to `LOOKUP_BUDGET` and print the time the
+    /// Look for the drive for up to `LOOKUP_BUDGET` and print the time the
     /// lookup took (or took before it gave up), so the runs' output says how
     /// long the dialog needs on the machine.
     fn find_timed(
@@ -507,12 +509,11 @@ mod file_dialog_navigation {
     fn scroll_to(
         uia: &DialogUia,
         enigo: &mut Enigo,
-        step: &str,
         control_type: i32,
         matches: impl Fn(&str) -> bool,
     ) -> Option<(i32, i32)> {
         // The first look waits for the view to settle after a navigation.
-        if let Some(found) = find_timed(uia, step, control_type, &matches) {
+        if let Some(found) = uia.find_on_screen(control_type, &matches, 3000) {
             return Some(found);
         }
         for _ in 0..10 {
@@ -541,7 +542,7 @@ mod file_dialog_navigation {
     /// item at all, and "This PC" sat below the pane's visible part.
     fn navigate_c_then_program_files(uia: &DialogUia, enigo: &mut Enigo) -> bool {
         // 1. Click "This PC" in the navigation pane.
-        let this_pc = scroll_to(uia, enigo, "this-pc", UIA_TREE_ITEM_CONTROL_TYPE_ID, |n| {
+        let this_pc = scroll_to(uia, enigo, UIA_TREE_ITEM_CONTROL_TYPE_ID, |n| {
             n == "This PC"
         });
         let Some((tx, ty)) = this_pc else {
