@@ -20,6 +20,15 @@
  * input language and the input method state are set by helpers/ime.ps1 before
  * the recording starts. On a CI runner the test adds the Japanese input
  * method first; elsewhere it is skipped where the machine has none.
+ *
+ * Before any recording, one composition is made and confirmed in a Notepad
+ * of its own. The first composition after the input method is added holds
+ * its program for a second or two (measured on GitHub's Windows runner: 0.9
+ * to 1.9 s in 21 runs), so the click these tests time against the last key
+ * came before or after the commit by chance. With that first use spent, the
+ * program commits as the focus leaves it, which is the course both tests
+ * state. The course where the program is still held at the click is the
+ * capture layer's own regression test (worker_pool_test.rs, docent#1113).
  */
 
 import { spawn, spawnSync } from 'node:child_process';
@@ -47,10 +56,45 @@ function japaneseAvailable() {
   const probe = spawn('notepad.exe', [], { stdio: 'ignore' });
   try {
     waitUntilAnswering('notepad');
-    return ps('ime.ps1', ['-ProcessId', String(probe.pid), '-Action', 'japanese']).rc === 0;
+    if (ps('ime.ps1', ['-ProcessId', String(probe.pid), '-Action', 'japanese']).rc !== 0)
+      return false;
+    firstComposition(probe.pid);
+    return true;
   } finally {
     spawnSync('taskkill', ['/PID', String(probe.pid), '/T', '/F'], { stdio: 'ignore' });
   }
+}
+
+/**
+ * Makes the machine's first composition, in the Notepad `pid`, and waits
+ * until its text is there: `n`, `i`, Space, Enter leaves に. Throws where it
+ * does not arrive, so a test never starts on a machine whose input method has
+ * not answered once.
+ */
+function firstComposition(pid) {
+  expect(ps('ime.ps1', ['-ProcessId', String(pid), '-Action', 'on']).text).toMatch(/open=1 /);
+  const started = Date.now();
+  sendInput(
+    [
+      { window: { process: 'notepad.exe', title: 'Notepad$' } },
+      { click: { id: '15' } },
+      { wait: 500 },
+      { key: 'n', scan: true },
+      { key: 'i', scan: true },
+      { wait: 700 },
+      { key: 'space', scan: true },
+      { wait: 300 },
+      { key: 'enter', scan: true },
+    ],
+    { gapMs: 30 },
+  );
+  const deadline = started + 30_000;
+  let text;
+  do {
+    text = ps('text.ps1', ['-ProcessId', String(pid)]).text;
+  } while (text !== 'text: "に"' && Date.now() < deadline);
+  console.log(`[first composition] ${text} after ${Date.now() - started} ms`);
+  expect(text, 'the first composition of the machine is committed').toBe('text: "に"');
 }
 
 async function startAllApplications(panel) {

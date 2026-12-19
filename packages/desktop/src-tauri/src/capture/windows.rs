@@ -3983,6 +3983,7 @@ unsafe extern "system" fn input_keyboard_ll_proc(
                 INPUT_PENDING_COMPOSITION.with(|pending| {
                     pending.borrow_mut().key_down(
                         control,
+                        thread_id,
                         input_method.map(|state| state.open),
                         kb_struct.vkCode,
                         plain,

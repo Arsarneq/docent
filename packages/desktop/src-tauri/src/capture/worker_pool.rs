@@ -348,18 +348,34 @@ pub const VALUE_CHANGE_WITH_NO_KEY: i64 = 1;
 /// an input method commits).
 pub const VALUE_CHANGE_COMMITS_COMPOSITION: i64 = 2;
 
-/// The Input_Thread's note of the control an input method composition is
+/// The Input_Thread's note of the controls an input method composition is
 /// pending on (desktop capture DCP-9, text an input method commits): from a
 /// printable keystroke pressed there with no menu open and the input method
 /// read as on, until that control's next value change, the composition's
 /// commit. It ends with no commit at Escape on that control, at a key with the
-/// input method read as off there, at a key on another control, at a pointer
-/// press on the control itself and when the control's window is destroyed,
-/// so no later change of the field is taken for a commit. Kept and read on the
-/// Input_Thread only.
+/// input method read as off there, at a key on another control of the same
+/// thread of windows, at a pointer press on the control itself and when the
+/// control's window is destroyed, so no later change of the field is taken
+/// for a commit.
+///
+/// One composition is kept for each thread of windows, and a key pressed in
+/// another thread's window touches none but that thread's own: a program held
+/// at its first use of the input method commits after the person has clicked
+/// into another program and typed there (docent#1113; measured on Windows
+/// Server 2022, Notepad held 0.9 to 1.9 s). Kept and read on the Input_Thread
+/// only.
 #[derive(Debug, Default)]
 pub struct PendingComposition {
+    /// The pending compositions, the oldest first; a `control` of 0 is a free
+    /// place.
+    pending: [Composing; Self::KEPT],
+}
+
+/// A control a composition is pending on, and the thread of its window.
+#[derive(Debug, Default, Clone, Copy)]
+struct Composing {
     control: i64,
+    thread: u32,
 }
 
 impl PendingComposition {
@@ -368,22 +384,28 @@ impl PendingComposition {
     const PROCESS_KEY: u32 = 0xE5;
     /// `VK_ESCAPE`: it gives a composition up.
     const ESCAPE: u32 = 0x1B;
+    /// How many threads' compositions are kept at once; one more lets the
+    /// oldest go.
+    const KEPT: usize = 4;
 
-    /// Note a key-down of `vk` on `control` with the input method read as on
-    /// or not (`input_method_open`; `None` where it was not read). `plain`: the key was pressed with no
-    /// shortcut modifier and no menu open, so a typing key is a printable
-    /// keystroke ([`is_typing_key_code`] or the input method's own code). A
-    /// printable keystroke with the input method on starts or goes on with a
-    /// composition on `control`; on the control the composition is pending
+    /// Note a key-down of `vk` on `control`, a window of `thread`, with the
+    /// input method read as on or not (`input_method_open`; `None` where it
+    /// was not read). `plain`: the key was pressed with no shortcut modifier
+    /// and no menu open, so a typing key is a printable keystroke
+    /// ([`is_typing_key_code`] or the input method's own code). A printable
+    /// keystroke with the input method on starts or goes on with the thread's
+    /// composition on `control`; on the control that composition is pending
     /// on, Escape, a key with the input method off, or a key that is not
     /// `plain` (a shortcut, Alt, or a key with a menu open, so a paste or a
     /// menu command is never its commit) ends it, and any other key (the
     /// Enter that confirms, a Backspace that edits) leaves it to its commit;
-    /// a key on another control ends it. Called on the keyboard hook: no
+    /// a key on another control of the thread ends it. Another thread's
+    /// composition is left as it is. Called on the keyboard hook: no
     /// allocation, no lock.
     pub fn key_down(
         &mut self,
         control: i64,
+        thread: u32,
         input_method_open: Option<bool>,
         vk: u32,
         plain: bool,
@@ -391,28 +413,51 @@ impl PendingComposition {
         if control == 0 {
             return;
         }
+        let of_thread = self
+            .pending
+            .iter()
+            .position(|c| c.control != 0 && c.thread == thread);
         let typing = plain && (is_typing_key_code(vk) || vk == Self::PROCESS_KEY);
         if input_method_open == Some(true) && typing {
-            self.control = control;
-        } else if control != self.control
-            || vk == Self::ESCAPE
-            || input_method_open == Some(false)
-            || !plain
-        {
-            // A key whose state was not read (`None`) ends nothing: a
-            // program busy composing may not answer in time (measured on
-            // hosted Windows: keys in the middle of one went unread).
-            self.control = 0;
+            if let Some(at) = of_thread {
+                self.end(at);
+            }
+            self.start(Composing { control, thread });
+        } else if let Some(at) = of_thread {
+            if control != self.pending[at].control
+                || vk == Self::ESCAPE
+                || input_method_open == Some(false)
+                || !plain
+            {
+                // A key whose state was not read (`None`) ends nothing: a
+                // program busy composing may not answer in time (measured on
+                // hosted Windows: keys in the middle of one went unread).
+                self.end(at);
+            }
         }
     }
 
-    /// Note a pointer press on `control`: a press on the control the
-    /// composition is pending on ends it; a press elsewhere is the move away
-    /// the commit comes with.
-    pub fn pointer_press_on(&mut self, control: i64) {
-        if control != 0 && control == self.control {
-            self.control = 0;
+    /// Keep `composing` as the newest; with no free place the oldest goes.
+    fn start(&mut self, composing: Composing) {
+        if self.pending[Self::KEPT - 1].control != 0 {
+            self.end(0);
         }
+        if let Some(free) = self.pending.iter_mut().find(|c| c.control == 0) {
+            *free = composing;
+        }
+    }
+
+    /// End the composition at place `at`, keeping the others in their order.
+    fn end(&mut self, at: usize) {
+        self.pending.copy_within(at + 1.., at);
+        self.pending[Self::KEPT - 1] = Composing::default();
+    }
+
+    /// Note a pointer press on `control`: a press on a control a composition
+    /// is pending on ends it; a press elsewhere is the move away the commit
+    /// comes with.
+    pub fn pointer_press_on(&mut self, control: i64) {
+        self.take_commit(control);
     }
 
     /// Note that the window `window` was destroyed: a composition pending on
@@ -423,17 +468,21 @@ impl PendingComposition {
 
     /// Whether a composition is pending on `control`; asking ends nothing.
     pub fn is_pending_on(&self, control: i64) -> bool {
-        control != 0 && control == self.control
+        control != 0 && self.pending.iter().any(|c| c.control == control)
     }
 
     /// Whether a value change of `control` commits the composition pending
     /// on it; a commit ends the composition.
     pub fn take_commit(&mut self, control: i64) -> bool {
-        if self.is_pending_on(control) {
-            self.control = 0;
-            true
-        } else {
-            false
+        if control == 0 {
+            return false;
+        }
+        match self.pending.iter().position(|c| c.control == control) {
+            Some(at) => {
+                self.end(at);
+                true
+            }
+            None => false,
         }
     }
 }
