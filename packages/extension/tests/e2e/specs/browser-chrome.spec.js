@@ -16,7 +16,10 @@ import {
   setTestContent,
   getPendingActions,
   clearPendingActions,
+  startRecordingFromAPage,
+  waitForActionsToSettle,
 } from '../helpers/extension-fixture.js';
+import { RECORDING_PREDICATES } from '../../../../../scripts/sufficiency-lint.js';
 
 test.describe('Manual Test 2 — Right-click link → Open in new tab', () => {
   test('right-click produces right_click action', async ({ testPage, serviceWorker }) => {
@@ -236,5 +239,57 @@ test.describe('Manual Test 10 — Ctrl+X (cut)', () => {
     // The type action should have empty value (content was deleted)
     const typeAction = actions.find((a) => a.type === 'type');
     expect(typeAction.value).toBe('');
+  });
+});
+
+// docent#1125: Clear discards the switch into a tab with the step's other
+// pending actions; the next action in that tab has a switch written ahead of
+// it (ECP-19), so the recording reads with every context introduced (SF-10).
+test.describe('The switch ahead of a tab the recording has not introduced', () => {
+  test('regression_1125_after_clear_the_next_action_in_a_tab_has_its_switch', async ({
+    context,
+    serviceWorker,
+    testPage,
+  }) => {
+    await setTestContent(testPage, '<button id="a">A</button>');
+    const other = await context.newPage();
+    await other.goto(testPage.url());
+    await setTestContent(other, '<button id="b">B</button>');
+    await testPage.bringToFront();
+    const send = await startRecordingFromAPage(context, serviceWorker, testPage);
+    await testPage.waitForTimeout(300);
+
+    await testPage.click('#a');
+    await waitForActionsToSettle(serviceWorker, testPage);
+    expect((await send({ type: 'STEP_COMMIT', narration: 'a' })).ok).toBe(true);
+
+    await other.bringToFront();
+    await other.click('#b');
+    await waitForActionsToSettle(serviceWorker, other);
+    expect((await send({ type: 'RECORDING_CLEAR' })).ok).toBe(true);
+
+    await other.click('#b');
+    await waitForActionsToSettle(serviceWorker, other);
+    const pending = await getPendingActions(serviceWorker);
+    expect(pending.map((a) => a.type)).toEqual(['context_switch', 'click']);
+    const shown = await serviceWorker.evaluate(
+      async (url) => (await chrome.tabs.query({ active: true, url })).map((t) => t.title),
+      other.url(),
+    );
+    expect([pending[0].source, pending[0].title]).toEqual([other.url(), shown[0]]);
+    expect((await send({ type: 'STEP_COMMIT', narration: 'b' })).ok).toBe(true);
+
+    const recording = await serviceWorker.evaluate(async () => {
+      const { projects, activeProjectId, activeRecordingId } = await chrome.storage.local.get([
+        'projects',
+        'activeProjectId',
+        'activeRecordingId',
+      ]);
+      const project = projects.find((p) => p.project_id === activeProjectId);
+      return project.recordings.find((r) => r.recording_id === activeRecordingId);
+    });
+    const introduced = RECORDING_PREDICATES.find((p) => p.id === 'context-introduced');
+    expect(introduced.check(recording)).toEqual([]);
+    await other.close();
   });
 });

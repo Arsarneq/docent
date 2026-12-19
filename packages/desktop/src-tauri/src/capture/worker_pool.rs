@@ -4110,9 +4110,55 @@ pub struct ContextIntroductions {
     /// The window whose `context_open` was written last and when, until its
     /// own activation has come.
     last_open: Option<(i64, u64)>,
+    /// The recording's steps or pending actions held an entry when this
+    /// capture session started: no action of the session is the recording's
+    /// first context (DCP-20).
+    after_recorded: bool,
+}
+
+/// The windows each recording's capture sessions introduced in this run of
+/// the app (desktop capture principles DCP-20): a window handle holds while
+/// the app runs, so a capture started again in a recording keeps them where
+/// the recording still holds an entry in them.
+#[derive(Debug, Default)]
+pub struct IntroductionsKept {
+    windows: std::collections::HashMap<String, std::collections::HashSet<i64>>,
+}
+
+impl IntroductionsKept {
+    /// The record a capture session in `recording` starts with, `held` the
+    /// windows the recording's entries are in (every version of its steps and
+    /// the step's pending actions).
+    ///
+    /// A window stays introduced only where this record holds it for that
+    /// recording and the recording still has an entry in it: one that only
+    /// discarded actions held takes its switch again.
+    pub fn session_for(&mut self, recording: &str, held: &[i64]) -> ContextIntroductions {
+        let kept = self.windows.entry(recording.to_string()).or_default();
+        kept.retain(|window| held.contains(window));
+        ContextIntroductions {
+            introduced: kept.clone(),
+            ..ContextIntroductions::in_recording(!held.is_empty())
+        }
+    }
+
+    /// Keep what a session in `recording` introduced, once it has ended.
+    pub fn keep(&mut self, recording: &str, session: &ContextIntroductions) {
+        self.windows
+            .insert(recording.to_string(), session.introduced.clone());
+    }
 }
 
 impl ContextIntroductions {
+    /// The record of a capture session started in a recording that holds
+    /// actions already (`holds_actions`) or none yet.
+    pub fn in_recording(holds_actions: bool) -> Self {
+        Self {
+            after_recorded: holds_actions,
+            ..Self::default()
+        }
+    }
+
     /// A button press in `pressed_root` while `foreground_root` is in front:
     /// whether the press switches into another window, which it does when
     /// the two differ and [`activation_switches`](Self::activation_switches)
@@ -4147,7 +4193,8 @@ impl ContextIntroductions {
     ///   but an Alt marked as pressed alone, which is an action),
     ///   and an event with no window, count for nothing.
     /// - Any other event is an action. The session's first, where it comes
-    ///   before any switch or open, is in the session's first context, which
+    ///   before any switch or open in a recording that held no action when
+    ///   the session started, is in the recording's first context, which
     ///   needs no introduction; one in a window not introduced yet takes
     ///   the switch, and the window is introduced from then on.
     ///
@@ -4184,7 +4231,7 @@ impl ContextIntroductions {
             RawEventType::ValueChange if marks_only(event) => false,
             RawEventType::Keyboard if is_modifier_only_key(&key_name(event)) => false,
             _ => {
-                let first = self.introduced.is_empty();
+                let first = self.introduced.is_empty() && !self.after_recorded;
                 self.introduced.insert(root) && !first
             }
         }

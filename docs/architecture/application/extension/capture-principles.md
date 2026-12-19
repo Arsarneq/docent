@@ -316,6 +316,26 @@ window, are captured directly, and the worker writes the new context's
 page's code opened the context; the navigation that loads a link's destination
 is written beside it as for the menu pick.
 
+### The switch ahead of a tab's first action
+
+**ECP-19.** Besides the switch the Click a tab row records, a `context_switch` into a tab is written ahead of an action in a tab the recording has not introduced in this browser session, so the action follows its context's establishment (core [CP-17](../../system/capture-principles.md#context-establishment), session format [SF-10](../../../technical/session-format.md#actions)). The switch carries the action's timestamp, and the tab's address and title as the worker reads them when the switch is written; a tab closed by then gives an empty address and no title.
+
+Two things introduce a tab, and nothing else does: a `context_switch` or `context_open` into it, and the recording's first entry, where that entry is in the tab and the capture started in a recording that held none (the recording's first context). A `context_close` takes no switch.
+
+The tabs introduced are remembered for the browser session, as long as a tab keeps its id, and for each recording apart:
+
+| Capture starts                                                                                                                                   | A tab is introduced                                                                                                                                                                                                                                                                                                                                                                                           |
+| ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Again in a recording captured in during this browser session (after a commit, Pause and Resume, a re-record, or when the person goes back to it) | Where a capture in that recording introduced it and the recording, every version of its steps and the pending actions alike, still has an entry in it. Actions thrown away before their step is committed (by Clear, by Cancel on a re-record, or when a re-record starts) take their tabs with them: after a Clear that took the switch into a tab, the next action there has the switch written ahead of it |
+| In a recording not captured in during this browser session                                                                                       | Nowhere yet; only a recording still empty has its first entry stand as its first context                                                                                                                                                                                                                                                                                                                      |
+
+Whether a switch written ahead of an action stands for the tab's activation follows from where the tab is:
+
+| The switch is into | It counts as that tab's activation                                               | So                                                                       |
+| ------------------ | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| The tab in front   | Yes, until a switch, an open or a close, or an action in another tab, follows it | The activation the browser reports after the action is not written again |
+| A tab not in front | No                                                                               | That tab's activation is written                                         |
+
 ---
 
 ## Filtering Approach

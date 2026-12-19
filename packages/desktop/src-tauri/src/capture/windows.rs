@@ -834,6 +834,12 @@ pub struct WindowsCapture {
     /// Whether the captures this layer starts measure their timings: not
     /// while a re-record is open.
     timings_measuring: bool,
+    /// The recording the next capture starts in and the windows its entries
+    /// are in, as the panel last told (DCP-20).
+    recording_contexts: (String, Vec<i64>),
+    /// The windows each recording's capture sessions introduced in this run
+    /// of the app; the Input_Thread hands its record back at its stop.
+    introductions_kept: Arc<std::sync::Mutex<super::worker_pool::IntroductionsKept>>,
     /// The fields that took a paste or a drop, kept across this layer's
     /// captures: a pause is a stop and a start, and lifts no mark (DCP-9).
     marked_fields: Arc<super::worker_pool::MarkedFields>,
@@ -857,6 +863,8 @@ impl WindowsCapture {
             timings: Timings::off(),
             timings_sink: None,
             timings_measuring: true,
+            recording_contexts: (String::new(), Vec::new()),
+            introductions_kept: Arc::default(),
             marked_fields: Arc::default(),
         }
     }
@@ -1338,6 +1346,17 @@ impl CaptureLayer for WindowsCapture {
         let (hooks_ready_tx, hooks_ready_rx) =
             std::sync::mpsc::channel::<Result<(), CaptureError>>();
         let timings_for_input = self.timings.clone();
+        let contexts = self
+            .introductions_kept
+            .lock()
+            .map(|mut kept| {
+                kept.session_for(&self.recording_contexts.0, &self.recording_contexts.1)
+            })
+            .unwrap_or_default();
+        let introductions_kept = (
+            self.recording_contexts.0.clone(),
+            self.introductions_kept.clone(),
+        );
 
         let input_handle = thread::spawn(move || -> Result<(), CaptureError> {
             let thread_id = unsafe { GetCurrentThreadId() };
@@ -1376,6 +1395,8 @@ impl CaptureLayer for WindowsCapture {
                 flush_requests,
                 hooks_ready_tx,
                 timings_for_input,
+                contexts,
+                introductions_kept,
             )
         });
         self.input_thread = Some(input_handle);
@@ -1528,6 +1549,10 @@ impl CaptureLayer for WindowsCapture {
         Ok(report)
     }
 
+    fn set_recording_contexts(&mut self, recording: &str, windows: &[i64]) {
+        self.recording_contexts = (recording.to_string(), windows.to_vec());
+    }
+
     fn set_timings_measuring(&mut self, measuring: bool) {
         self.timings_measuring = measuring;
         self.timings.set_measuring(measuring);
@@ -1605,6 +1630,11 @@ fn input_thread_main(
     flush_requests: FlushQueue,
     hooks_ready: std::sync::mpsc::Sender<Result<(), CaptureError>>,
     timings: Timings,
+    contexts: super::worker_pool::ContextIntroductions,
+    introductions_kept: (
+        String,
+        Arc<std::sync::Mutex<super::worker_pool::IntroductionsKept>>,
+    ),
 ) -> Result<(), CaptureError> {
     // --- COM initialisation (STA, needed for the message pump) ---
     unsafe {
@@ -1636,6 +1666,7 @@ fn input_thread_main(
     INPUT_INCLUDED_PID.with(|p| *p.borrow_mut() = Some(included_pid));
     INPUT_FLUSH_REQUESTS.with(|q| *q.borrow_mut() = Some(flush_requests));
     INPUT_TIMINGS.with(|t| *t.borrow_mut() = Some(timings));
+    INPUT_CONTEXTS.with(|c| *c.borrow_mut() = contexts);
 
     // Start the click pre-capture's describers (DCP-1). Without them a click
     // is dispatched with no element and its worker describes it (DCP-13).
@@ -1791,7 +1822,15 @@ fn input_thread_main(
     INPUT_INCLUDED_PID.with(|p| *p.borrow_mut() = None);
     INPUT_FLUSH_REQUESTS.with(|q| *q.borrow_mut() = None);
     INPUT_FOREGROUND_PID.with(|p| p.set(0));
-    INPUT_CONTEXTS.with(|c| *c.borrow_mut() = Default::default());
+    // What this session introduced outlives it for the next capture in the
+    // same recording (DCP-20).
+    INPUT_CONTEXTS.with(|c| {
+        let (recording, kept) = &introductions_kept;
+        if let Ok(mut kept) = kept.lock() {
+            kept.keep(recording, &c.borrow());
+        }
+        *c.borrow_mut() = Default::default();
+    });
     INPUT_MOUSE_DOWN_POS.with(|p| p.set(None));
     INPUT_LEFT_PRESS.with(|p| p.set(None));
     INPUT_LEFT_PRESS_ELEMENT.with(|e| *e.borrow_mut() = None);

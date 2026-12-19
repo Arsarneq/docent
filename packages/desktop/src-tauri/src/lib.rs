@@ -75,6 +75,7 @@ pub fn run() {
             commands::start_capture,
             commands::stop_capture,
             commands::set_capture_timings_measuring,
+            commands::set_recording_contexts,
             commands::list_windows,
             commands::load_state,
             commands::save_state,
