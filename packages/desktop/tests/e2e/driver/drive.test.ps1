@@ -308,13 +308,15 @@ Say ($got -ceq $want12) 'under the Danish layout the keys typed the Danish chara
 Say (@(Get-Content $script:lastLog | Where-Object { $_ -match 'layout 00000406 taken' }).Count -eq 1) 'the log says the window took the layout' ''
 # Regression: #1135 (https://github.com/Arsarneq/docent/issues/1135), the
 # right Alt once typed nothing with e under it. Windows makes a right Alt AltGr
-# by holding a left Ctrl beside it, by the layout of the window in front; the
-# driver logs, at the right Alt and at each key under it, whether Windows holds
-# that left Ctrl, which window is in front and its layout, so a red run shows
-# which of them was wrong.
+# by holding a left Ctrl beside it, by the layout of the window in front. After
+# the right Alt goes down and after the e's down and up (three key events) the
+# driver logs whether the left Ctrl is down, which window is in front and its
+# layout, so a red run shows which of them was wrong. The layout must be the
+# one the layout step logged as taken.
+$taken12 = @(Get-Content $script:lastLog | Where-Object { $_ -match 'layout 00000406 taken \((0x[0-9a-f]+),' } | ForEach-Object { $Matches[1] }) | Select-Object -First 1
 $held12 = @(Get-Content $script:lastLog | Where-Object { $_ -match ' altgr held: ' })
-$good12 = @($held12 | Where-Object { $_ -match " altgr held: left ctrl down, foreground $([regex]::Escape($host_name)) 'input-driver-test' layout 0x[0-9a-f]*0406`$" })
-Say (($held12.Count -eq 3) -and ($good12.Count -eq 3)) 'regression_1135_altgr_held_logged: at the right Alt and the e under it Windows held the left Ctrl, with the test window and its Danish layout in front' "(lines: $($held12 -join ' | '))"
+$good12 = @($held12 | Where-Object { $taken12 -and $_ -match " altgr held: left ctrl down, steps' own ctrl none, foreground $([regex]::Escape($host_name)) 'input-driver-test' layout $([regex]::Escape($taken12))`$" })
+Say (($held12.Count -eq 3) -and ($good12.Count -eq 3)) 'regression_1135_altgr_held_logged: at the right Alt and the e under it Windows held the left Ctrl, with the test window and the layout it took in front' "(taken '$taken12', lines: $($held12 -join ' | '))"
 $out = Join-Path $work 'case12b.txt'
 $p = Start-Target $out
 $rc = Invoke-Drive @($guard, @{ key = 'oem_plus' }, $close)

@@ -72,7 +72,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File packages/desktop/tests/e2e/d
 
 Each call of `drive.ps1` costs about a second before the first input (PowerShell starts, compiles the input code and runs the planner), so put a whole sequence in one steps file, with `within` guards where the window changes, rather than one call per key.
 
-The log has one line per event with a UTC timestamp. Characters are logged as code points, so a password typed through the driver is in the log: type only throwaway values.
+The log has one line per event with a UTC timestamp. While `altgr` is held, a line after the right Alt goes down and after each key event (down and up) sent under it says whether the left Ctrl is down, which is how Windows makes a right Alt AltGr (by the layout of the window in front), whether the steps hold a Ctrl of their own, in which case the left Ctrl says nothing about AltGr, and the foreground window and its layout. Characters are logged as code points, so a password typed through the driver is in the log: type only throwaway values.
 
 ## Limits
 
