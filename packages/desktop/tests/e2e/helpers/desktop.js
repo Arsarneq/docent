@@ -84,6 +84,24 @@ async function waitForPanel(browser, timeoutMs) {
   );
 }
 
+/**
+ * Whether the panel's startup has ended, evaluated in the page: the projects
+ * view shown with its list drawn, its empty-state line un-hidden or a project
+ * in the list. The markup ships the projects view un-hidden but the line
+ * hidden and the list empty, and the panel's handlers answer before its
+ * startup has loaded the projects and drawn that list, which is startup's last
+ * step and shows the projects view whatever view a click opened before it.
+ */
+export const panelStarted = () => {
+  // In the page: the helper's own module has no document.
+  const { document } = globalThis;
+  const view = document.querySelector('#view-projects');
+  if (!view || view.classList.contains('hidden')) return false;
+  const empty = document.querySelector('#projects-empty');
+  const list = document.querySelector('#project-list');
+  return (!!empty && !empty.classList.contains('hidden')) || (!!list && list.children.length > 0);
+};
+
 /** Ends a process and its children (the WebView2 processes). */
 function killTree(pid) {
   spawnSync('taskkill', ['/PID', String(pid), '/T', '/F'], { stdio: 'ignore' });
