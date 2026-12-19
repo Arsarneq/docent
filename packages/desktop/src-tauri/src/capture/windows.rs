@@ -2570,6 +2570,7 @@ fn read_hook_timeout_setting() -> timing::HookTimeoutSetting {
 /// budget. An error when no describer can be started (the process's
 /// describers at the cap).
 fn spawn_click_pre_capture() -> std::io::Result<ClickPreCapture> {
+    warm_known_folders();
     PreCapture::spawn(
         "docent-pre-capture",
         INPUT_PRE_CAPTURE_BUDGET.with(|b| b.get()),
@@ -5499,12 +5500,120 @@ unsafe fn win32_file_name_text(dialog: HWND) -> Option<String> {
 /// its address bar's breadcrumb toolbar, the folder behind a label
 /// ([`path_in_address_label`](super::element_mapping::path_in_address_label)).
 /// `None` when no toolbar holds such a text.
-unsafe fn win32_dialog_directory(dialog: HWND) -> Option<String> {
+unsafe fn win32_dialog_directory(dialog: HWND, read: DialogRead) -> Option<String> {
     unsafe { descendant_windows(dialog) }
         .into_iter()
         .filter(|&h| unsafe { get_class_name(h) } == "ToolbarWindow32")
         .filter_map(|h| unsafe { control_text(h) })
-        .find_map(|text| super::element_mapping::path_in_address_label(&text).map(str::to_string))
+        .find_map(|text| unsafe { folder_in_address_label(&text, read) })
+}
+
+/// The folder a file dialog's address band text names behind its label: the
+/// path it shows, or, where it shows a known folder by its display name
+/// ("Address: Desktop"), that folder's real path from the shell's
+/// known-folder list (docent#1109). The release read takes the list only
+/// once it has been read, and never reads it within its budget.
+unsafe fn folder_in_address_label(text: &str, read: DialogRead) -> Option<String> {
+    super::element_mapping::path_in_address_label(text)
+        .map(str::to_string)
+        .or_else(|| {
+            let known = match read {
+                DialogRead::AnyWay => unsafe { known_folders() },
+                DialogRead::Win32Only => known_folders_read(),
+            };
+            let path = super::element_mapping::known_folder_in_address_label(text, known)?;
+            // A folder below a known one is joined by the names the bar
+            // shows, which are display names too: only a folder that is
+            // there on disk is taken, never a guess. A known folder itself
+            // was checked when the list was read.
+            let listed = known
+                .iter()
+                .any(|(_, own)| own.to_lowercase() == path.to_lowercase());
+            (listed || std::path::Path::new(&path).is_dir()).then_some(path)
+        })
+}
+
+/// The known folders, where the list has been read; empty before that.
+fn known_folders_read() -> &'static [(String, String)] {
+    KNOWN_FOLDERS.get().map(Vec::as_slice).unwrap_or(&[])
+}
+
+static KNOWN_FOLDERS: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
+
+/// The shell's known folders that are folders on disk, each by its display
+/// name and path, kept once read in full for the rest of the app's run: the
+/// list changes only when a folder is moved, and reading it takes longer
+/// than a release read may wait. Empty, and read again at the next call,
+/// where the shell's known-folder manager did not answer.
+unsafe fn known_folders() -> &'static [(String, String)] {
+    if let Some(known) = KNOWN_FOLDERS.get() {
+        return known;
+    }
+    match unsafe { read_known_folders() } {
+        Some(read) => KNOWN_FOLDERS.get_or_init(|| read),
+        None => &[],
+    }
+}
+
+/// Read the shell's known folders on a thread of its own, so neither a
+/// capture start nor a release read waits for the list (docent#1109).
+fn warm_known_folders() {
+    let _ = thread::Builder::new()
+        .name("docent-known-folders".into())
+        .spawn(|| unsafe {
+            if CoInitializeEx(None, COINIT_MULTITHREADED as u32).is_ok() {
+                known_folders();
+                CoUninitialize();
+            }
+        });
+}
+
+unsafe fn read_known_folders() -> Option<Vec<(String, String)>> {
+    use super::win32_bindings::{
+        CoTaskMemFree, IKnownFolderManager, IShellItem, KnownFolderManager, KF_FLAG_DEFAULT,
+        SIGDN_NORMALDISPLAY,
+    };
+    unsafe {
+        let manager: IKnownFolderManager =
+            CoCreateInstance(&KnownFolderManager, None, CLSCTX_ALL as u32).ok()?;
+        let mut ids = std::ptr::null_mut();
+        let mut count = 0u32;
+        if manager.GetFolderIds(&mut ids, &mut count).is_err() {
+            return None;
+        }
+        let taken = |text: windows_core::PWSTR| {
+            let read = text.to_string().ok();
+            CoTaskMemFree(text.0 as *mut _);
+            read
+        };
+        let mut known = Vec::new();
+        for i in 0..count as usize {
+            let Ok(folder) = manager.GetFolder(ids.add(i)) else {
+                continue;
+            };
+            // A virtual folder (This PC) has no path, and a library's path
+            // is its `.library-ms` file: neither is a folder on disk.
+            let Some(path) = folder
+                .GetPath(KF_FLAG_DEFAULT)
+                .ok()
+                .and_then(taken)
+                .filter(|path| std::path::Path::new(path).is_dir())
+            else {
+                continue;
+            };
+            let Some(name) = folder
+                .GetShellItem::<IShellItem>(KF_FLAG_DEFAULT)
+                .ok()
+                .and_then(|item| item.GetDisplayName(SIGDN_NORMALDISPLAY).ok())
+                .and_then(taken)
+            else {
+                continue;
+            };
+            known.push((name, path));
+        }
+        CoTaskMemFree(ids as *mut _);
+        Some(known)
+    }
 }
 
 /// How [`file_dialog_path`] reads the File name and the folder where a
@@ -5574,7 +5683,7 @@ fn file_dialog_path(
     let directory = if super::element_mapping::is_full_path(&filename) {
         None
     } else {
-        unsafe { win32_dialog_directory(hwnd) }.or_else(|| match read {
+        unsafe { win32_dialog_directory(hwnd, read) }.or_else(|| match read {
             DialogRead::AnyWay => unsafe { read_file_dialog_directory(uia, &dialog_element()?) },
             DialogRead::Win32Only => None,
         })
@@ -5611,8 +5720,8 @@ pub(crate) unsafe fn read_file_dialog_directory(
     for i in 0..count {
         if let Ok(tb) = toolbars.GetElement(i) {
             let name = get_string_property(&tb, UIA_NamePropertyId);
-            if let Some(path) = super::element_mapping::path_in_address_label(&name) {
-                return Some(path.to_string());
+            if let Some(path) = unsafe { folder_in_address_label(&name, DialogRead::AnyWay) } {
+                return Some(path);
             }
         }
     }
@@ -8805,12 +8914,12 @@ mod file_dialog_read_tests {
     }
 
     /// A common dialog open on a thread of its own, showing a folder made for
-    /// it; dropping it closes the dialog, joins its thread and removes the
-    /// folder.
+    /// it or one that is there already; dropping it closes the dialog, joins
+    /// its thread and removes a folder made for it.
     struct TestDialog {
         /// The folder, by its long path as the dialog shows it.
         dir: String,
-        made: std::path::PathBuf,
+        made: Option<std::path::PathBuf>,
         /// One of the dialog's child windows, as a click names one.
         child: i64,
         guard: Option<CloseOnDrop>,
@@ -8823,7 +8932,9 @@ mod file_dialog_read_tests {
             if let Some(thread) = self.thread.take() {
                 let _ = thread.join();
             }
-            let _ = std::fs::remove_dir_all(&self.made);
+            if let Some(made) = &self.made {
+                let _ = std::fs::remove_dir_all(made);
+            }
         }
     }
 
@@ -8837,7 +8948,20 @@ mod file_dialog_read_tests {
         for file in files {
             std::fs::write(made.join(file), b"692").unwrap();
         }
-        let canonical = std::fs::canonicalize(&made).unwrap();
+        open_test_dialog_in(kind, tag, &made, Some(made.clone()), preset)
+    }
+
+    /// Open a `kind` dialog titled after `tag` on the folder `folder`, which
+    /// is removed afterwards where `made` names it, with its File name preset
+    /// to `preset`, and wait for it to appear.
+    fn open_test_dialog_in(
+        kind: DialogKind,
+        tag: &str,
+        folder: &std::path::Path,
+        made: Option<std::path::PathBuf>,
+        preset: &str,
+    ) -> TestDialog {
+        let canonical = std::fs::canonicalize(folder).unwrap();
         let dir = canonical.to_string_lossy();
         let dir = dir.strip_prefix(r"\\?\").unwrap_or(&dir).to_string();
         let title = match kind {
@@ -8997,8 +9121,9 @@ mod file_dialog_read_tests {
                     read_file_dialog_directory(uia, &element)?,
                 ))
             });
-            let by_win32 =
-                unsafe { win32_file_name_text(dialog).zip(win32_dialog_directory(dialog)) };
+            let by_win32 = unsafe {
+                win32_file_name_text(dialog).zip(win32_dialog_directory(dialog, DialogRead::AnyWay))
+            };
             assert!(by_uia.is_some(), "the UIA tree read nothing");
             assert_eq!(by_win32, by_uia);
             assert_eq!(by_win32.map(|(_, dir)| dir), Some(opened.dir.clone()));
@@ -9058,7 +9183,11 @@ mod file_dialog_read_tests {
                 timed(&|| unsafe { get_window_title(dialog) }),
                 timed(&|| format!("{} windows", unsafe { descendant_windows(dialog) }.len())),
                 timed(&|| format!("{:?}", unsafe { win32_file_name_text(dialog) })),
-                timed(&|| format!("{:?}", unsafe { win32_dialog_directory(dialog) })),
+                timed(&|| {
+                    format!("{:?}", unsafe {
+                        win32_dialog_directory(dialog, DialogRead::Win32Only)
+                    })
+                }),
                 timed(&|| {
                     let toolbars: Vec<String> = unsafe { descendant_windows(dialog) }
                         .into_iter()
@@ -9082,6 +9211,80 @@ mod file_dialog_read_tests {
                 took.as_millis() <= u128::from(budget_ms) + 50,
                 "{answers:?}"
             );
+        }
+        backend.cleanup();
+    }
+
+    /// A Save As dialog showing a known folder (the Desktop, Documents),
+    /// whose address bar names the folder by its display name and no path,
+    /// is read with the folder's real path: at the release of its Save
+    /// button, within the default budget, and by a worker's read after it
+    /// (docent#1109).
+    #[test]
+    #[serial_test::serial(real_windows)]
+    fn regression_known_folder_a_dialog_in_a_known_folder_reads_the_folder_s_real_path() {
+        let profile = std::path::PathBuf::from(std::env::var("USERPROFILE").expect("USERPROFILE"));
+        let budget_ms = timing::pre_capture_budget_ms(timing::HOOK_TIMEOUT_DEFAULT_MS);
+        INPUT_PRE_CAPTURE_BUDGET.with(|b| b.set(Duration::from_millis(budget_ms)));
+        let pre = spawn_click_pre_capture().expect("a describer starts");
+        assert_eq!(pre.wait_ready(Duration::from_secs(10)), Readiness::Built);
+        let mut backend = WindowsAccessibilityBackend::new();
+        backend.init().unwrap();
+        let pid = std::process::id() as u64;
+        // Only folders on disk are listed: a library's `.library-ms` file
+        // would make Documents ambiguous, or name a file as a folder.
+        let known = unsafe { known_folders() };
+        assert!(!known.is_empty(), "the shell lists no known folder");
+        assert!(
+            known
+                .iter()
+                .all(|(_, path)| std::path::Path::new(path).is_dir()),
+            "{known:?}"
+        );
+        let mut seen = Vec::new();
+        for folder in ["Desktop", "Documents"] {
+            let opened = open_test_dialog_in(
+                DialogKind::SaveAs,
+                &format!("known-{folder}"),
+                &profile.join(folder),
+                None,
+                "docent-kf-saved",
+            );
+            let expected = (
+                "save_as".to_string(),
+                format!("{}\\docent-kf-saved", opened.dir),
+            );
+            let dialog = HWND(input_root_of(opened.child) as *mut _);
+            // Read once the File name box shows the preset, so the dialog has
+            // loaded as far as a person could click Save in it.
+            let loaded = poll(Duration::from_secs(20), || unsafe {
+                win32_file_name_text(dialog).filter(|text| text == "docent-kf-saved")
+            });
+            assert!(
+                loaded.is_some(),
+                "the {folder} dialog never showed the preset"
+            );
+            thread::sleep(Duration::from_millis(500));
+            let started = Instant::now();
+            let at_release = match pre.ask(pid, ClickAsk::FileDialog(opened.child)) {
+                Some(Some(ClickAnswer::FileDialog(kind, path))) => Some((kind, path)),
+                _ => None,
+            };
+            let took = started.elapsed();
+            let by_worker = backend.read_file_dialog_path(opened.child);
+            let toolbars: Vec<String> = unsafe { descendant_windows(dialog) }
+                .into_iter()
+                .filter(|&h| unsafe { get_class_name(h) } == "ToolbarWindow32")
+                .map(|h| unsafe { control_text(h) }.unwrap_or_default())
+                .collect();
+            seen.push(format!(
+                "{folder}: dir {:?}, at release {at_release:?} in {took:?}, by the worker {by_worker:?}, toolbar texts {toolbars:?}",
+                opened.dir
+            ));
+            eprintln!("{}", seen.last().unwrap());
+            assert_eq!(at_release.as_ref(), Some(&expected), "{seen:?}");
+            assert!(took.as_millis() <= u128::from(budget_ms) + 50, "{seen:?}");
+            assert_eq!(by_worker.as_ref(), Some(&expected), "{seen:?}");
         }
         backend.cleanup();
     }
