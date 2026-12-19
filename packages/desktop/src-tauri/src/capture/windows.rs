@@ -2124,8 +2124,7 @@ static SAME_CONTROL_STEPS: super::worker_pool::SameControlSteps =
 /// operations, safe on the hooks, and only the Input_Thread counts the
 /// person's steps.
 fn focus_epoch_advance_by_person(control: i64) {
-    let count = (FOCUS_EPOCH.load(Ordering::SeqCst) >> 32).wrapping_add(1);
-    SAME_CONTROL_STEPS.note(count, control);
+    SAME_CONTROL_STEPS.note(FOCUS_EPOCH.load(Ordering::SeqCst), control);
     FOCUS_EPOCH.fetch_add(
         super::worker_pool::FOCUS_EPOCH_PERSON_STEP,
         Ordering::SeqCst,

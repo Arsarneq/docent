@@ -2369,11 +2369,9 @@ pub trait AccessibilityBackend: Send + 'static {
     /// Whether every step the person took since the person's half of the
     /// focus epoch read `after` (see [`RawEvent::focus_epoch`]) was a key
     /// pressed while the control with window handle `control` held the
-    /// keyboard focus, by the Input_Thread's own record at each press. True
-    /// when the person took no step since. A shortcut pressed in a field right
-    /// after a character counts as the person moving the focus, and this says
-    /// the focus was still in the field at that later press. A platform that
-    /// keeps no such record returns `false` always.
+    /// keyboard focus, by the Input_Thread's own record at each press. Asked
+    /// only after the person took a step since `after`. A platform that keeps
+    /// no such record returns `false` always.
     fn person_steps_since_on_control(&self, _after: u64, _control: i64) -> bool {
         false
     }
@@ -3231,13 +3229,14 @@ impl SameControlSteps {
         Self(AtomicU64::new(0))
     }
 
-    /// Note a step of the person's, counted as `count`, taken while the
-    /// control with window handle `control` held the keyboard focus (`0`:
-    /// none). Called before the step is counted, so that a worker that reads
-    /// the count finds the step noted.
-    pub fn note(&self, count: u64, control: i64) {
+    /// Note a step of the person's taken while the control with window handle
+    /// `control` held the keyboard focus (`0`: none), with the focus epoch as
+    /// it read before the step. Called before the step is counted, so that a
+    /// worker that reads the count finds the step noted.
+    pub fn note(&self, epoch_before: u64, control: i64) {
+        let count = (epoch_before >> 32).wrapping_add(1);
         let control = control as u32;
-        if control != 0 && self.0.load(Ordering::SeqCst) as u32 == control {
+        if self.0.load(Ordering::SeqCst) as u32 == control {
             return;
         }
         self.0.store(
@@ -4607,8 +4606,10 @@ fn value_change_control(raw: &RawEvent) -> i64 {
 /// - A first key under a new count of the person's (a click, Tab, Backspace
 ///   came before it) is taken on its handle only when the present confirms
 ///   it: the person did nothing since that can move the focus, and the handle
-///   holds the focus now. Otherwise it is described by focus, which names no
-///   element once the person has moved on.
+///   holds the focus now. Where the person's steps since were all keys pressed
+///   in that control, it takes the control as last looked at, as
+///   [`settle_key_behind_keys_in_its_control`] bounds it. Otherwise it is
+///   described by focus, which names no element once the person has moved on.
 ///
 /// A control is described when it is first confirmed. What the control is (a
 /// field of its own, a password field) is looked at again at the first key
@@ -4660,16 +4661,9 @@ fn settle_key_on_its_control<B: AccessibilityBackend>(
                 return known.element.clone();
             }
         }
-    } else if (person_moved_focus_between(raw, epoch_now)
-        && !timing.timed(Step::SettleFocusCount, || {
-            backend.person_steps_since_on_control(person, control)
-        }))
-        || timing.timed(Step::SettleFocusedControl, || backend.focused_control()) != control
-    {
-        // The person moved the focus since the press, other than with keys
-        // pressed in this very control (a shortcut right behind a character:
-        // the focus was still there at that later press), or the control no
-        // longer holds the focus.
+    } else if person_moved_focus_between(raw, epoch_now) {
+        return settle_key_behind_keys_in_its_control(raw, backend, controls, timing, epoch_now);
+    } else if timing.timed(Step::SettleFocusedControl, || backend.focused_control()) != control {
         return None;
     }
     // The person did something since the control was last looked at (ticked
@@ -4733,6 +4727,46 @@ fn settle_key_on_its_control<B: AccessibilityBackend>(
     timing.timed(Step::SettleDescribe, || {
         describe_and_note_control(backend, controls, control, known)
     })
+}
+
+/// A key reached after the person moved the focus since its press, its
+/// control not looked at under the key's count. The control is taken only
+/// where every step the person took since was a key pressed in that control,
+/// no program reported a focus change since the key was dispatched, the
+/// control holds the focus still, and it was looked at earlier and is now
+/// what it was then (the same element, a password field or not as then, its
+/// window titled as then). Nothing is described: what the control is now can
+/// be the work of the later keys (a shortcut that changed the document, or
+/// unmasked a password field).
+///
+/// Each of those keys' controls is the window system's record at its press,
+/// which can be the control the focus was leaving: Tab, then a character and
+/// Shift+Tab before the program took the Tab, all read in the first field
+/// while the character went to the next. The program's report of the Tab's
+/// focus change, counted after the character was dispatched, refuses that.
+fn settle_key_behind_keys_in_its_control<B: AccessibilityBackend>(
+    raw: &RawEvent,
+    backend: &B,
+    controls: &mut HashMap<i64, KnownControl>,
+    timing: &mut Timing,
+    epoch_now: u64,
+) -> Option<ElementDescription> {
+    let control = key_control(raw);
+    let known = controls.get(&control)?;
+    let element = known.element.clone()?;
+    if program_half(epoch_now) != program_half(raw.focus_epoch)
+        || !backend.person_steps_since_on_control(raw.focus_epoch >> 32, control)
+        || timing.timed(Step::SettleFocusedControl, || backend.focused_control()) != control
+        || timing.timed(Step::SettleTitle, || {
+            backend.window_title(raw.window_handle)
+        }) != known.title
+    {
+        return None;
+    }
+    let was = ControlNature::Own {
+        password: element.element_type.as_deref() == Some("password"),
+    };
+    (timing.timed(Step::SettleNature, || backend.control_nature(control)) == was).then_some(element)
 }
 
 /// Describe the control with window handle `control` and note it as `known`

@@ -5286,14 +5286,11 @@ impl AccessibilityBackend for MovingFocusBackend {
     }
 
     fn person_steps_since_on_control(&self, after: u64, control: i64) -> bool {
-        let person_now = self.scene.lock().unwrap().epoch >> 32;
-        person_now == after
-            || self
-                .controls
-                .lock()
-                .unwrap()
-                .same_control_steps
-                .is_some_and(|(from, on)| on == control && from <= after + 1)
+        self.controls
+            .lock()
+            .unwrap()
+            .same_control_steps
+            .is_some_and(|(from, on)| on == control && from <= after + 1)
     }
 
     fn control_nature(&self, control: i64) -> ControlNature {
@@ -8930,12 +8927,17 @@ fn keys_reached_after_their_dialog_closed_are_recorded_on_the_control_they_were_
 // The Input_Thread's record of the person's latest steps that were keys in
 // one control, which the worker reads for a key reached after later steps.
 
+/// The focus epoch as it reads before the person's step counted as `count`.
+fn before(count: u64) -> u64 {
+    count.wrapping_sub(1) << 32
+}
+
 #[test]
 fn steps_all_in_one_control_since_a_count_are_on_that_control() {
     let steps = SameControlSteps::new();
-    steps.note(5, FIELD);
-    steps.note(6, FIELD);
-    steps.note(7, FIELD);
+    steps.note(before(5), FIELD);
+    steps.note(before(6), FIELD);
+    steps.note(before(7), FIELD);
     assert!(steps.all_on_since(4, FIELD));
     assert!(steps.all_on_since(6, FIELD));
     assert!(!steps.all_on_since(4, OTHER_FIELD));
@@ -8944,14 +8946,14 @@ fn steps_all_in_one_control_since_a_count_are_on_that_control() {
 #[test]
 fn a_step_in_another_control_or_with_none_starts_the_record_again() {
     let steps = SameControlSteps::new();
-    steps.note(5, FIELD);
-    steps.note(6, OTHER_FIELD);
-    steps.note(7, FIELD);
+    steps.note(before(5), FIELD);
+    steps.note(before(6), OTHER_FIELD);
+    steps.note(before(7), FIELD);
     assert!(!steps.all_on_since(4, FIELD), "the step at 6 was elsewhere");
     assert!(steps.all_on_since(6, FIELD));
     // A click, or a key with no control, belongs to no control.
-    steps.note(8, 0);
-    steps.note(9, FIELD);
+    steps.note(before(8), 0);
+    steps.note(before(9), FIELD);
     assert!(!steps.all_on_since(7, FIELD));
     assert!(steps.all_on_since(8, FIELD));
 }
@@ -8960,62 +8962,110 @@ fn a_step_in_another_control_or_with_none_starts_the_record_again() {
 fn no_step_is_on_no_control_and_a_fresh_record_holds_none() {
     let steps = SameControlSteps::new();
     assert!(!steps.all_on_since(0, FIELD));
-    steps.note(1, 0);
-    steps.note(2, 0);
-    assert!(!steps.all_on_since(0, 0));
+    steps.note(before(1), 0);
+    steps.note(before(2), 0);
+    assert!(!steps.all_on_since(1, 0));
 }
 
 #[test]
 fn the_record_holds_across_the_wrap_of_the_persons_count() {
     let steps = SameControlSteps::new();
-    steps.note(u64::from(u32::MAX), FIELD);
-    steps.note(0, FIELD);
-    steps.note(1, FIELD);
+    steps.note(before(u64::from(u32::MAX)), FIELD);
+    steps.note(before(0), FIELD);
+    steps.note(before(1), FIELD);
     assert!(steps.all_on_since(u64::from(u32::MAX) - 1, FIELD));
     assert!(steps.all_on_since(0, FIELD));
-    steps.note(2, OTHER_FIELD);
-    steps.note(3, FIELD);
+    steps.note(before(2), OTHER_FIELD);
+    steps.note(before(3), FIELD);
     assert!(!steps.all_on_since(u64::from(u32::MAX) - 1, FIELD));
 }
 
-/// The worker reaches the first key in the file-name field only after the
-/// person's later steps were counted (`steps` of them, the record of the
-/// steps that were keys in one control as `same_control_steps`), with
-/// `controls` as the dialog then stands. What it writes for the key.
-fn first_key_reached_after_later_steps(
-    controls: Controls,
+/// How the dialog stands when the worker gets to the character, as the
+/// tests below change it.
+#[derive(Default)]
+struct LaterScene {
+    /// The person's steps counted after the character's press.
     steps: u64,
+    /// The record of the person's steps that were keys in one control.
     same_control_steps: Option<(u64, i64)>,
-) -> Vec<String> {
+    /// Focus changes programs reported after the character was dispatched.
+    reported: u64,
+    /// The control that holds the focus then; the file-name field if `0`.
+    focused: i64,
+    /// The dialog's title then, where it changed.
+    title: Option<&'static str>,
+    /// The file-name field is a password field by then.
+    password: bool,
+}
+
+/// The file-name field, looked at for a key `a` described in time, then a
+/// click (one step of the person's, counted as 1), then a character `x` in
+/// the field, which the worker reaches only once `later` holds. What it
+/// writes for the two keys.
+fn character_reached_after_later_steps(controls: Controls, later: LaterScene) -> Vec<String> {
     let (backend, scene, _queries, shared) =
         MovingFocusBackend::with_controls(save_button_focused(), controls);
-    shared.lock().unwrap().same_control_steps = same_control_steps;
-    // The steps were counted before the worker got to the key.
-    scene.lock().unwrap().epoch = 1 + steps * FOCUS_EPOCH_PERSON_STEP;
     let harness = WorkerTestHarness::new(backend);
-    harness.send_event(in_field(packet_key(1, now_ms(), u16::from(b'x'))));
+    let t = now_ms();
+    harness.send_event(in_field(packet_key(1, t, u16::from(b'a'))));
+    thread::sleep(Duration::from_millis(150));
+    {
+        let mut shared = shared.lock().unwrap();
+        shared.same_control_steps = later.same_control_steps;
+        if later.focused != 0 {
+            shared.focused = later.focused;
+        }
+        if let Some(title) = later.title {
+            shared.title = title.to_string();
+        }
+        if later.password {
+            if let Some(field) = shared.own.get_mut(&FIELD) {
+                field.element_type = Some("password".to_string());
+            }
+        }
+    }
+    scene.lock().unwrap().epoch = 1 + later.reported + (1 + later.steps) * FOCUS_EPOCH_PERSON_STEP;
+    let mut x = in_field(packet_key(2, t + 1, u16::from(b'x')));
+    x.focus_epoch = 1 + FOCUS_EPOCH_PERSON_STEP;
+    harness.send_event(x);
     thread::sleep(Duration::from_millis(600));
     typed_actions_of(&harness.shutdown())
 }
+
+const A_ON_FIELD: &str = "key a on Dialog > Edit:File name";
 
 /// Regression for docent#1111: under load, `€` typed with AltGr in a field
 /// and Ctrl+E pressed in the same field about 120 ms later. The worker got to
 /// the `€` only after Ctrl+E, a key that may move the focus, was counted, and
 /// wrote it as the masked `type` on no element. Ctrl+E was pressed while the
-/// field held the focus and the field holds it still: the character went to
-/// the field (desktop capture DCP-16).
+/// field held the focus, no program reported a focus change, and the field
+/// holds the focus still, as it was: the character went to the field
+/// (desktop capture DCP-16).
 #[test]
 fn regression_1111_a_character_reached_after_a_shortcut_in_its_field_is_recorded_on_the_field() {
-    let events = first_key_reached_after_later_steps(field_controls(""), 1, Some((1, FIELD)));
-    assert_eq!(events, vec!["key x on Dialog > Edit:File name"]);
+    let events = character_reached_after_later_steps(
+        field_controls(""),
+        LaterScene {
+            steps: 1,
+            same_control_steps: Some((2, FIELD)),
+            ..Default::default()
+        },
+    );
+    assert_eq!(events, vec![A_ON_FIELD, "key x on Dialog > Edit:File name"]);
 }
 
-/// Several later keys in the field, the first of them right after the
-/// character: the same.
+/// Several later keys in the field: the same.
 #[test]
 fn a_character_reached_after_several_keys_in_its_field_is_recorded_on_the_field() {
-    let events = first_key_reached_after_later_steps(field_controls(""), 3, Some((1, FIELD)));
-    assert_eq!(events, vec!["key x on Dialog > Edit:File name"]);
+    let events = character_reached_after_later_steps(
+        field_controls(""),
+        LaterScene {
+            steps: 3,
+            same_control_steps: Some((2, FIELD)),
+            ..Default::default()
+        },
+    );
+    assert_eq!(events, vec![A_ON_FIELD, "key x on Dialog > Edit:File name"]);
 }
 
 /// The later key was pressed in another field: nothing says where the focus
@@ -9027,26 +9077,115 @@ fn a_character_reached_after_a_key_in_another_field_names_no_element() {
         OTHER_FIELD,
         scene_element("Edit", "Dialog > Edit:Folder", Some("")),
     );
-    let events = first_key_reached_after_later_steps(controls, 1, Some((1, OTHER_FIELD)));
-    assert_eq!(events, vec!["type •••••••• on "]);
+    let events = character_reached_after_later_steps(
+        controls,
+        LaterScene {
+            steps: 1,
+            same_control_steps: Some((2, OTHER_FIELD)),
+            ..Default::default()
+        },
+    );
+    assert_eq!(events, vec![A_ON_FIELD, "type •••••••• on "]);
 }
 
 /// The keys in the field began only after another step of the person's (a
 /// click between the character and the shortcut): the masked `type` stays.
 #[test]
 fn a_character_reached_after_a_click_and_then_keys_in_its_field_names_no_element() {
-    let events = first_key_reached_after_later_steps(field_controls(""), 2, Some((2, FIELD)));
-    assert_eq!(events, vec!["type •••••••• on "]);
+    let events = character_reached_after_later_steps(
+        field_controls(""),
+        LaterScene {
+            steps: 2,
+            same_control_steps: Some((3, FIELD)),
+            ..Default::default()
+        },
+    );
+    assert_eq!(events, vec![A_ON_FIELD, "type •••••••• on "]);
+}
+
+/// A program reported a focus change after the character was dispatched:
+/// the keys read in the field can have been read before the program took a
+/// Tab that left it (Tab, a character and Shift+Tab, faster than the
+/// program). The masked `type` stays.
+#[test]
+fn a_character_reached_after_keys_in_its_field_and_a_reported_focus_change_names_no_element() {
+    let events = character_reached_after_later_steps(
+        field_controls(""),
+        LaterScene {
+            steps: 1,
+            same_control_steps: Some((2, FIELD)),
+            reported: 1,
+            ..Default::default()
+        },
+    );
+    assert_eq!(events, vec![A_ON_FIELD, "type •••••••• on "]);
 }
 
 /// The shortcut was pressed in the field, but the field holds the focus no
 /// longer when the worker gets to the character: the masked `type` stays.
 #[test]
 fn a_character_reached_after_a_shortcut_in_a_field_no_longer_focused_names_no_element() {
-    let mut controls = field_controls("");
-    controls.focused = OTHER_FIELD;
-    let events = first_key_reached_after_later_steps(controls, 1, Some((1, FIELD)));
-    assert_eq!(events, vec!["type •••••••• on "]);
+    let events = character_reached_after_later_steps(
+        field_controls(""),
+        LaterScene {
+            steps: 1,
+            same_control_steps: Some((2, FIELD)),
+            focused: OTHER_FIELD,
+            ..Default::default()
+        },
+    );
+    assert_eq!(events, vec![A_ON_FIELD, "type •••••••• on "]);
+}
+
+/// The window's title changed by then (a shortcut that switched the
+/// document in the same control): what the window was at the character is
+/// not known, and the masked `type` stays.
+#[test]
+fn a_character_reached_after_a_shortcut_that_retitled_its_window_names_no_element() {
+    let events = character_reached_after_later_steps(
+        field_controls(""),
+        LaterScene {
+            steps: 1,
+            same_control_steps: Some((2, FIELD)),
+            title: Some("Other document"),
+            ..Default::default()
+        },
+    );
+    assert_eq!(events, vec![A_ON_FIELD, "type •••••••• on "]);
+}
+
+/// The field is a password field by then: what it was at the character is
+/// not known, and the masked `type` stays.
+#[test]
+fn a_character_reached_after_its_field_became_a_password_field_names_no_element() {
+    let events = character_reached_after_later_steps(
+        field_controls(""),
+        LaterScene {
+            steps: 1,
+            same_control_steps: Some((2, FIELD)),
+            password: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(events, vec![A_ON_FIELD, "type •••••••• on "]);
+}
+
+/// The character is the field's first key, so the field was never looked at
+/// before the later keys: what it was at the character is not known, and
+/// the masked `type` stays.
+#[test]
+fn a_first_character_reached_after_a_shortcut_in_its_field_names_no_element() {
+    let (backend, scene, _queries, shared) =
+        MovingFocusBackend::with_controls(save_button_focused(), field_controls(""));
+    shared.lock().unwrap().same_control_steps = Some((1, FIELD));
+    scene.lock().unwrap().epoch = 1 + FOCUS_EPOCH_PERSON_STEP;
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(in_field(packet_key(1, now_ms(), u16::from(b'x'))));
+    thread::sleep(Duration::from_millis(600));
+    assert_eq!(
+        typed_actions_of(&harness.shutdown()),
+        vec!["type •••••••• on "]
+    );
 }
 
 /// The control holds elements of its own (a browser's page), so the focus can
@@ -9058,8 +9197,15 @@ fn a_character_reached_after_a_shortcut_in_a_window_that_holds_other_elements_na
         shared: vec![FIELD],
         ..Default::default()
     };
-    let events = first_key_reached_after_later_steps(controls, 1, Some((1, FIELD)));
-    assert_eq!(events, vec!["type •••••••• on "]);
+    let events = character_reached_after_later_steps(
+        controls,
+        LaterScene {
+            steps: 1,
+            same_control_steps: Some((2, FIELD)),
+            ..Default::default()
+        },
+    );
+    assert_eq!(events.last().map(String::as_str), Some("type •••••••• on "));
 }
 
 /// From the hands-on run of 2026-11-19: a program reported a focus change
