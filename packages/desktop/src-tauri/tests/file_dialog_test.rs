@@ -255,14 +255,28 @@ mod file_dialog_navigation {
     const UIA_LIST_ITEM_CONTROL_TYPE_ID: i32 = 50007;
     const UIA_TREE_ITEM_CONTROL_TYPE_ID: i32 = 50024;
 
+    /// The longest the test waits for an element after a click, while the
+    /// dialog loads a folder. A lookup ends the moment the element is on
+    /// screen, so the budget costs nothing in a green run; it is the point
+    /// where a dialog that never shows the element is called a miss.
+    const LOOKUP_BUDGET: Duration = Duration::from_secs(20);
+
     /// Poll `poll` every 100 ms until it gives a value or `budget` has gone.
     /// `Ok` carries the value and the time waited; `Err` the time waited.
     fn wait_for<T>(
         mut poll: impl FnMut() -> Option<T>,
         budget: Duration,
     ) -> Result<(T, Duration), Duration> {
-        let _ = (&mut poll, budget);
-        Err(Duration::ZERO)
+        let start = std::time::Instant::now();
+        loop {
+            if let Some(value) = poll() {
+                return Ok((value, start.elapsed()));
+            }
+            if start.elapsed() >= budget {
+                return Err(start.elapsed());
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
     }
 
     /// One named descendant of the dialog, as `DialogUia::descendants` reads it.
@@ -461,6 +475,30 @@ mod file_dialog_navigation {
         enigo.button(enigo::Button::Left, Direction::Click).unwrap();
     }
 
+    /// Look for an element for up to `LOOKUP_BUDGET` and print the time the
+    /// lookup took (or took before it gave up), so the runs' output says how
+    /// long the dialog needs on the machine.
+    fn find_timed(
+        uia: &DialogUia,
+        step: &str,
+        control_type: i32,
+        matches: &impl Fn(&str) -> bool,
+    ) -> Option<(i32, i32)> {
+        match uia.find_on_screen_timed(control_type, matches, LOOKUP_BUDGET) {
+            Ok((centre, waited)) => {
+                eprintln!("lookup-wait: step={step} waited_ms={}", waited.as_millis());
+                Some(centre)
+            }
+            Err(waited) => {
+                eprintln!(
+                    "lookup-wait: step={step} NOT FOUND after waited_ms={}",
+                    waited.as_millis()
+                );
+                None
+            }
+        }
+    }
+
     /// Find an on-screen element of `control_type` whose name `matches`,
     /// scrolling down over a visible element of the same type (the
     /// navigation pane for tree items, the file list for list items) while
@@ -469,11 +507,12 @@ mod file_dialog_navigation {
     fn scroll_to(
         uia: &DialogUia,
         enigo: &mut Enigo,
+        step: &str,
         control_type: i32,
         matches: impl Fn(&str) -> bool,
     ) -> Option<(i32, i32)> {
         // The first look waits for the view to settle after a navigation.
-        if let Some(found) = uia.find_on_screen(control_type, &matches, 3000) {
+        if let Some(found) = find_timed(uia, step, control_type, &matches) {
             return Some(found);
         }
         for _ in 0..10 {
@@ -502,7 +541,7 @@ mod file_dialog_navigation {
     /// item at all, and "This PC" sat below the pane's visible part.
     fn navigate_c_then_program_files(uia: &DialogUia, enigo: &mut Enigo) -> bool {
         // 1. Click "This PC" in the navigation pane.
-        let this_pc = scroll_to(uia, enigo, UIA_TREE_ITEM_CONTROL_TYPE_ID, |n| {
+        let this_pc = scroll_to(uia, enigo, "this-pc", UIA_TREE_ITEM_CONTROL_TYPE_ID, |n| {
             n == "This PC"
         });
         let Some((tx, ty)) = this_pc else {
@@ -515,7 +554,9 @@ mod file_dialog_navigation {
         // 2. Open the C: drive in the list. Drive labels vary
         //    ("Local Disk (C:)", "OS (C:)", …), so match the fixed "(C:)".
         let Some((cx, cy)) =
-            uia.find_on_screen(UIA_LIST_ITEM_CONTROL_TYPE_ID, |n| n.contains("(C:)"), 3000)
+            find_timed(uia, "c-drive", UIA_LIST_ITEM_CONTROL_TYPE_ID, &|n: &str| {
+                n.contains("(C:)")
+            })
         else {
             uia.print_descendants("a list item whose name contains \"(C:)\"");
             return false;
@@ -525,9 +566,13 @@ mod file_dialog_navigation {
 
         // 3. Open "Program Files" (exact match, excluding the "(x86)" variant).
         //    C:\ can hold enough folders that it sits below the visible list.
-        let program_files = scroll_to(uia, enigo, UIA_LIST_ITEM_CONTROL_TYPE_ID, |n| {
-            n == "Program Files"
-        });
+        let program_files = scroll_to(
+            uia,
+            enigo,
+            "program-files",
+            UIA_LIST_ITEM_CONTROL_TYPE_ID,
+            |n| n == "Program Files",
+        );
         let Some((px, py)) = program_files else {
             uia.print_descendants("the \"Program Files\" list item");
             return false;
