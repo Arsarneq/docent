@@ -48,6 +48,7 @@ fn make_raw_event(event_type: RawEventType, window_handle: i64) -> RawEvent {
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     }
 }
 
@@ -360,6 +361,7 @@ proptest! {
             held: Vec::new(),
             window_title: None,
             window_at_input: None,
+            file_dialog_at_input: None,
         };
 
         let drop_event = RawEvent {
@@ -386,6 +388,7 @@ proptest! {
             held: Vec::new(),
             window_title: None,
             window_at_input: None,
+            file_dialog_at_input: None,
         };
 
         pool.dispatch(drag_start);
@@ -779,6 +782,7 @@ proptest! {
             held: Vec::new(),
             window_title: None,
             window_at_input: None,
+            file_dialog_at_input: None,
         };
 
         let harness = WorkerTestHarness::new(MockBackend::new());
@@ -862,6 +866,7 @@ proptest! {
             held: Vec::new(),
                 window_title: None,
                 window_at_input: None,
+                file_dialog_at_input: None,
             };
             harness.send_event(raw);
         }
@@ -952,6 +957,7 @@ proptest! {
             held: Vec::new(),
                 window_title: None,
                 window_at_input: None,
+                file_dialog_at_input: None,
             };
             harness.send_event(raw);
         }
@@ -983,6 +989,7 @@ proptest! {
             held: Vec::new(),
             window_title: None,
             window_at_input: None,
+            file_dialog_at_input: None,
         };
         harness.send_event(context_event);
 
@@ -1274,6 +1281,7 @@ fn worker_shutdown_flushes_pending_type_event() {
             held: Vec::new(),
             window_title: None,
             window_at_input: None,
+            file_dialog_at_input: None,
         };
         harness.send_event(raw);
     }
@@ -1341,6 +1349,7 @@ fn regression_238_a_typed_value_is_written_whole_whatever_its_length() {
             held: Vec::new(),
             window_title: None,
             window_at_input: None,
+            file_dialog_at_input: None,
         };
         harness.send_event(raw);
     }
@@ -1402,6 +1411,7 @@ fn regression_298_flush_drains_pending_and_worker_continues() {
             held: Vec::new(),
             window_title: None,
             window_at_input: None,
+            file_dialog_at_input: None,
         });
     }
     thread::sleep(Duration::from_millis(50)); // processed, the type held
@@ -1451,6 +1461,7 @@ fn regression_298_flush_drains_pending_and_worker_continues() {
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     });
     let after_click = harness.drain_actions();
     assert!(
@@ -1508,6 +1519,7 @@ fn regression_298_flush_all_drains_workers_and_emits_sentinel_last() {
             held: Vec::new(),
             window_title: None,
             window_at_input: None,
+            file_dialog_at_input: None,
         });
     }
     thread::sleep(Duration::from_millis(80)); // processed, the type held
@@ -1656,6 +1668,7 @@ fn poison_event_does_not_kill_worker() {
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     });
 
     // Send the poison event (will panic inside element_at_point).
@@ -1681,6 +1694,7 @@ fn poison_event_does_not_kill_worker() {
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     });
 
     // Send another normal click event after the poison.
@@ -1706,6 +1720,7 @@ fn poison_event_does_not_kill_worker() {
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     });
 
     // Give the worker time to process all three events.
@@ -1836,6 +1851,7 @@ fn locators_and_provider_facts_pass_through_the_pipeline_verbatim() {
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     });
 
     thread::sleep(Duration::from_millis(100));
@@ -1891,6 +1907,7 @@ fn pre_captured_click_exports_zero_describe_latency() {
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     });
 
     thread::sleep(Duration::from_millis(100));
@@ -1939,6 +1956,7 @@ fn an_action_carries_the_platforms_preferred_languages() {
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     });
 
     thread::sleep(Duration::from_millis(100));
@@ -2031,6 +2049,7 @@ fn coordinate_downgrade_strips_locators_facts_and_latency() {
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     });
 
     thread::sleep(Duration::from_millis(100));
@@ -2086,6 +2105,7 @@ fn context_open_carries_process_source_and_no_fabricated_opener() {
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     });
 
     thread::sleep(Duration::from_millis(100));
@@ -2192,6 +2212,7 @@ fn coordinate_fallback_emits_screen_space_verbatim_for_non_origin_window() {
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     });
 
     thread::sleep(Duration::from_millis(100));
@@ -2273,6 +2294,7 @@ fn scroll_accumulator_flushes_on_timeout() {
             held: Vec::new(),
             window_title: None,
             window_at_input: None,
+            file_dialog_at_input: None,
         };
         harness.send_event(raw);
     }
@@ -2332,6 +2354,7 @@ fn scroll_accumulator_flushes_on_shutdown() {
             held: Vec::new(),
             window_title: None,
             window_at_input: None,
+            file_dialog_at_input: None,
         };
         harness.send_event(raw);
     }
@@ -2391,6 +2414,7 @@ fn value_change_deduplication_same_value() {
             held: Vec::new(),
             window_title: None,
             window_at_input: None,
+            file_dialog_at_input: None,
         };
         harness.send_event(raw);
     }
@@ -2441,6 +2465,7 @@ fn keyboard_event_produces_key_action() {
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     };
     harness.send_event(raw);
 
@@ -2490,6 +2515,7 @@ fn modifier_only_key_is_skipped() {
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     };
     harness.send_event(raw);
 
@@ -2538,6 +2564,7 @@ fn foreground_event_produces_context_switch() {
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     };
     harness.send_event(raw);
 
@@ -2758,6 +2785,7 @@ fn right_click_event_produces_right_click_action() {
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     };
     harness.send_event(raw);
 
@@ -2819,6 +2847,7 @@ fn excluded_pid_events_are_discarded() {
             held: Vec::new(),
             window_title: None,
             window_at_input: None,
+            file_dialog_at_input: None,
         })))
         .unwrap();
 
@@ -2847,6 +2876,7 @@ fn excluded_pid_events_are_discarded() {
             held: Vec::new(),
             window_title: None,
             window_at_input: None,
+            file_dialog_at_input: None,
         })))
         .unwrap();
 
@@ -2907,6 +2937,7 @@ fn selection_event_produces_select_action() {
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     });
 
     thread::sleep(Duration::from_millis(200));
@@ -2960,6 +2991,7 @@ fn modifier_only_keys_produce_no_events() {
             held: Vec::new(),
             window_title: None,
             window_at_input: None,
+            file_dialog_at_input: None,
         });
     }
 
@@ -3062,6 +3094,7 @@ fn win_l_key_combo_is_captured_if_received() {
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     });
 
     thread::sleep(Duration::from_millis(200));
@@ -3118,6 +3151,7 @@ fn packet_key(seq: u64, timestamp: u64, unit: u16) -> RawEvent {
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     }
 }
 
@@ -7987,8 +8021,16 @@ impl AccessibilityBackend for FileDialogBackend {
             "license.txt - Notepad".to_string()
         }
     }
-    fn process_name(&self, _window_handle: i64) -> String {
-        "notepad.exe".to_string()
+    fn process_name(&self, window_handle: i64) -> String {
+        // A window that has closed names no process.
+        if window_handle == CLOSED_SAVE_BUTTON {
+            String::new()
+        } else {
+            "notepad.exe".to_string()
+        }
+    }
+    fn process_name_of(&self, _process_id: u32) -> Option<String> {
+        Some("notepad.exe".to_string())
     }
     fn read_file_dialog_path(&self, window_handle: i64) -> Option<(String, String)> {
         self.reads.fetch_add(1, Ordering::SeqCst);
@@ -8107,6 +8149,7 @@ fn left_click(
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     }
 }
 
@@ -8401,6 +8444,73 @@ fn save_button() -> ElementDescription {
             .to_string(),
         ..Default::default()
     }
+}
+
+/// The Save As dialog's Save button, after its release closed the dialog:
+/// the button's window is gone, so the backend reads no dialog there.
+const CLOSED_SAVE_BUTTON: i64 = 0x0520;
+
+// Regression: #1109 — a left click on a file dialog's Save button wrote the
+// click and no file_dialog: the release closes the dialog before the click's
+// worker reads it.
+// https://github.com/Arsarneq/docent/issues/1109
+#[test]
+fn regression_1109_a_save_button_click_writes_the_dialog_read_at_its_release() {
+    let (backend, _reads) = FileDialogBackend::showing("C:\\Users\\u\\Documents", "delete_me.txt");
+    let harness = WorkerTestHarness::new(backend);
+    let mut click = left_click(1, 1000, CLOSED_SAVE_BUTTON, save_button(), false);
+    // The mouse hook read the dialog while it held the button's release.
+    click.file_dialog_at_input = Some((
+        "save_as".to_string(),
+        "C:\\Users\\u\\Documents\\delete_me.txt".to_string(),
+    ));
+    harness.send_event(click);
+
+    thread::sleep(Duration::from_millis(200));
+    let events = harness.shutdown();
+
+    assert_eq!(click_count(&events), 1, "the click is recorded");
+    let recorded: Vec<(String, String, String, u64)> = file_dialogs(&events)
+        .into_iter()
+        .map(|d| (d.0, d.1, d.2, d.4))
+        .collect();
+    assert_eq!(
+        recorded,
+        vec![(
+            "save_as".to_string(),
+            "C:\\Users\\u\\Documents\\delete_me.txt".to_string(),
+            "notepad.exe".to_string(),
+            1,
+        )],
+        "the file the Save button saved is written beside its click, as the \
+         dialog showed it at the release"
+    );
+}
+
+/// A Save button whose release gave no dialog read (no answer within the
+/// budget) is read by its worker, as before: where the dialog is still
+/// there the file is written.
+#[test]
+fn a_save_button_click_with_no_read_at_its_release_reads_the_dialog_itself() {
+    let (backend, reads) = FileDialogBackend::showing("C:\\Users\\u\\Documents", "delete_me.txt");
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(left_click(1, 1000, ITEMS_VIEW, save_button(), false));
+
+    thread::sleep(Duration::from_millis(200));
+    let events = harness.shutdown();
+
+    assert_eq!(
+        reads.load(Ordering::SeqCst),
+        1,
+        "the worker read the dialog"
+    );
+    assert_eq!(
+        file_dialogs(&events)
+            .into_iter()
+            .map(|d| d.1)
+            .collect::<Vec<_>>(),
+        vec!["C:\\Users\\u\\Documents\\delete_me.txt".to_string()]
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -14115,6 +14225,7 @@ mod element_found {
             held: Vec::new(),
             window_title: None,
             window_at_input: None,
+            file_dialog_at_input: None,
         }
     }
 

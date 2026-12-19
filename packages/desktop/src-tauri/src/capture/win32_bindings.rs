@@ -132,6 +132,21 @@ pub unsafe fn DispatchMessageW(lpmsg: *const MSG) -> LRESULT {
     unsafe { DispatchMessageW(lpmsg) }
 }
 #[inline]
+pub unsafe fn EnumChildWindows(
+    hwndparent: Option<HWND>,
+    lpenumfunc: WNDENUMPROC,
+    lparam: LPARAM,
+) -> windows_core::BOOL {
+    windows_core::link!("user32.dll" "system" fn EnumChildWindows(hwndparent : HWND, lpenumfunc : WNDENUMPROC, lparam : LPARAM) -> windows_core::BOOL);
+    unsafe {
+        EnumChildWindows(
+            hwndparent.unwrap_or(core::mem::zeroed()) as _,
+            lpenumfunc,
+            lparam,
+        )
+    }
+}
+#[inline]
 pub unsafe fn EnumWindows(lpenumfunc: WNDENUMPROC, lparam: LPARAM) -> windows_core::BOOL {
     windows_core::link!("user32.dll" "system" fn EnumWindows(lpenumfunc : WNDENUMPROC, lparam : LPARAM) -> windows_core::BOOL);
     unsafe { EnumWindows(lpenumfunc, lparam) }
@@ -201,6 +216,11 @@ pub unsafe fn GetClassNameW(hwnd: HWND, lpclassname: windows_core::PWSTR, nmaxco
 pub unsafe fn GetCurrentThreadId() -> u32 {
     windows_core::link!("kernel32.dll" "system" fn GetCurrentThreadId() -> u32);
     unsafe { GetCurrentThreadId() }
+}
+#[inline]
+pub unsafe fn GetDlgCtrlID(hwnd: HWND) -> i32 {
+    windows_core::link!("user32.dll" "system" fn GetDlgCtrlID(hwnd : HWND) -> i32);
+    unsafe { GetDlgCtrlID(hwnd) }
 }
 #[inline]
 pub unsafe fn GetDlgItem(hdlg: Option<HWND>, niddlgitem: i32) -> HWND {
@@ -5279,6 +5299,7 @@ pub const WINEVENT_OUTOFCONTEXT: i32 = 0;
 pub const WM_APP: i32 = 32768;
 pub const WM_CLOSE: i32 = 16;
 pub const WM_GETOBJECT: i32 = 61;
+pub const WM_GETTEXT: i32 = 13;
 pub const WM_IME_CONTROL: i32 = 643;
 pub const WM_KEYDOWN: i32 = 256;
 pub const WM_KEYUP: i32 = 257;

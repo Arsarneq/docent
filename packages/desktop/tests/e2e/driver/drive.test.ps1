@@ -249,6 +249,24 @@ try {
   Say (Test-FoundBy "id '15' control Edit") 'the edit box was found, by Win32 where UI Automation has no providers' ''
 } finally { Stop-Process -Id $np.Id -Force -ErrorAction SilentlyContinue }
 
+# Case 13: a click on a button of a window another window owns, Notepad's
+# Open dialog, by its control id (README.md, section Limits): Cancel (2)
+# closes the dialog.
+$np = Start-Process notepad.exe -PassThru
+try {
+  $rc = Invoke-Drive @(
+    @{ window = @{ process = 'notepad.exe' }; within = 10000 },
+    @{ key = 'ctrl+o' },
+    @{ window = @{ process = 'notepad.exe'; title = '^Open$' }; within = 10000 },
+    @{ click = @{ id = '2'; control = 'Button' } }
+  )
+  Say ($rc -eq 0) 'a click on a button of an owned dialog exits 0' "(rc=$rc)"
+  Say (Test-FoundBy "id '2' control Button") 'the owned dialog''s button was found' ''
+  # The dialog gone, a guard that names it is not met (exit 3).
+  $rc = Invoke-Drive @(@{ window = @{ process = 'notepad.exe'; title = '^Open$' }; within = 1500 }, @{ key = 'esc' })
+  Say ($rc -eq 3) 'the click closed the dialog' "(rc=$rc)"
+} finally { Stop-Process -Id $np.Id -Force -ErrorAction SilentlyContinue }
+
 # Case 11: every way a run ends leaves no key down and Caps Lock as the run
 # found it. The first run turns Caps Lock on and types a, the second holds
 # Shift and presses the d key (chars is refused under a held Shift), and both then stop on a guard for a window that is not

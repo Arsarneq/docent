@@ -230,6 +230,25 @@ pub struct RawEvent {
     /// nothing was read then (other platforms, and events built in tests),
     /// and the worker reads them from `window_handle` when it gets there.
     pub window_at_input: Option<WindowAtInput>,
+    /// The file dialog a left click on its Save or Open button confirms, as
+    /// [`AccessibilityBackend::read_file_dialog_path`] answers, read by a
+    /// pre-capture describer while the mouse hook held the button's release
+    /// (DCP-1, DCP-6), so before the dialog could close. `None` for every
+    /// other event, and where no answer came within the budget; the worker
+    /// then reads the dialog itself, which the release may have closed.
+    pub file_dialog_at_input: Option<(String, String)>,
+}
+
+/// Whether `element` is a file dialog's confirm button as DCP-6 names it: a
+/// `Button` named "Save" or "Open" (case aside). Read by the mouse hook at a
+/// left release, to read the dialog before it closes, and by the click's
+/// worker.
+pub fn is_file_dialog_confirm_button(element: &super::ElementDescription) -> bool {
+    element.tag == "Button"
+        && element
+            .name
+            .as_deref()
+            .is_some_and(|name| matches!(name.to_lowercase().as_str(), "save" | "open"))
 }
 
 /// The window an event happened in, as it stood when the input came: its
@@ -5102,7 +5121,8 @@ fn read_file_pick<B: AccessibilityBackend>(
     Some(pick)
 }
 
-/// The file dialog `raw`'s window is in, as the backend reads it now, with the
+/// The file dialog `raw`'s window is in, as the mouse hook read it at the
+/// click's release where it did, else as the backend reads it now, with the
 /// opening application and the click's context: `None` when the window is in
 /// no file dialog or no File name could be read.
 fn read_file_dialog<B: AccessibilityBackend>(
@@ -5111,11 +5131,20 @@ fn read_file_dialog<B: AccessibilityBackend>(
     context_id: Option<i64>,
     window_rect: &Option<WindowRect>,
 ) -> Option<FilePick> {
-    let (dialog_type, file_path) = backend.read_file_dialog_path(raw.window_handle)?;
+    // A read the mouse hook made at the click's release (DCP-6) stands for
+    // the dialog as it was, which the release may have closed by now.
+    let (dialog_type, file_path) = match raw.file_dialog_at_input.clone() {
+        Some(read) => read,
+        None => backend.read_file_dialog_path(raw.window_handle)?,
+    };
     Some(FilePick {
         dialog_type,
         file_path,
-        source: backend.process_name(raw.window_handle),
+        // The process outlives a dialog that has closed, whose window no
+        // longer names it.
+        source: backend
+            .process_name_of(raw.process_id)
+            .unwrap_or_else(|| backend.process_name(raw.window_handle)),
         context_id,
         window_rect: window_rect.clone(),
     })
@@ -5252,13 +5281,10 @@ fn handle_click<B: AccessibilityBackend>(
     }
 
     // File dialog proxy (DCP-6), confirmed one of two ways. A click on a
-    // button named "Save" or "Open": the dialog is read at that click.
-    let is_confirm_button = element_desc.tag == "Button"
-        && element_desc
-            .name
-            .as_deref()
-            .is_some_and(|name| matches!(name.to_lowercase().as_str(), "save" | "open"));
-    let pick = if is_confirm_button {
+    // button named "Save" or "Open": the dialog as the mouse hook read it
+    // while it held the button's release, before the release could close it;
+    // else as it is now.
+    let pick = if is_file_dialog_confirm_button(&element_desc) {
         read_file_dialog(raw, backend, context_id, &window_rect)
     } else if completes_double_click(raw) {
         // A double-click on a file in the item view: its second press closes
@@ -7070,6 +7096,7 @@ pub fn switch_before_event(
         held: Vec::new(),
         window_title,
         window_at_input: None,
+        file_dialog_at_input: None,
     }
 }
 
@@ -7444,6 +7471,7 @@ mod tests {
             held: Vec::new(),
             window_title: None,
             window_at_input: None,
+            file_dialog_at_input: None,
         };
 
         pool.dispatch(key()); // worker 0 takes the typing role and wedges
@@ -7644,6 +7672,7 @@ mod tests {
             held: Vec::new(),
             window_title: None,
             window_at_input: None,
+            file_dialog_at_input: None,
         }
     }
 
@@ -8069,6 +8098,7 @@ mod tests {
             held: Vec::new(),
             window_title: None,
             window_at_input: None,
+            file_dialog_at_input: None,
         }
     }
 
@@ -8096,6 +8126,7 @@ mod tests {
             held: Vec::new(),
             window_title: None,
             window_at_input: None,
+            file_dialog_at_input: None,
         }
     }
 

@@ -75,6 +75,7 @@ use super::win32_bindings::{
     WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_QUIT,
     WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_USER, WPARAM, WS_CHILD,
 };
+use super::win32_bindings::{EnumChildWindows, GetDlgCtrlID, WM_GETTEXT};
 use super::win32_bindings::{
     IAgileObject, IUIAutomationCacheRequest, IUIAutomationPropertyChangedEventHandler,
     IUIAutomationPropertyChangedEventHandler_Impl, TreeScope_Element, VARIANT,
@@ -98,10 +99,11 @@ use super::timing;
 use super::timing_lines::{Step, Subject, Timings};
 use super::waiting_accents::NoList;
 use super::worker_pool::{
-    fallback_drain_and_seal, worker_loop_with_timings, AccessibilityBackend, ClickPress,
-    ControlLook, ControlNature, DoubleClickBounds, DoubleClickTracker, PendingDirectory, RawEvent,
-    RawEventType, ScrollPosition, SelectionControl, WindowAtInput, WorkerPool,
-    CLICK_COMPLETES_DOUBLE_CLICK, CLICK_IS_MIDDLE_BUTTON, FLUSH_BARRIER_TIMEOUT,
+    fallback_drain_and_seal, is_file_dialog_confirm_button, worker_loop_with_timings,
+    AccessibilityBackend, ClickPress, ControlLook, ControlNature, DoubleClickBounds,
+    DoubleClickTracker, PendingDirectory, RawEvent, RawEventType, ScrollPosition, SelectionControl,
+    WindowAtInput, WorkerPool, CLICK_COMPLETES_DOUBLE_CLICK, CLICK_IS_MIDDLE_BUTTON,
+    FLUSH_BARRIER_TIMEOUT,
 };
 use super::{
     ActionEvent, BarrierCompletion, BarrierReport, CaptureError, CaptureLayer, ElementDescription,
@@ -2124,6 +2126,7 @@ fn input_dispatch_marking_value_change(
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     });
 }
 
@@ -2218,6 +2221,7 @@ unsafe fn input_open_shown_window(hwnd: HWND, timestamp: u64) {
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     };
     if INPUT_MOUSE_DOWN_POS.with(|p| p.get().is_some()) {
         INPUT_WINDOW_OPENS.with(|o| o.borrow_mut().hold(window_handle));
@@ -2267,6 +2271,7 @@ unsafe fn input_close_opened_window(hwnd: HWND, opened: super::worker_pool::Open
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     });
 }
 
@@ -2436,9 +2441,26 @@ fn input_forward_flush() {
     }
 }
 
-/// The click pre-capture: a screen point in, the element there out (`None`
-/// when nothing could be described).
-type ClickPreCapture = PreCapture<(i32, i32), Option<super::ElementDescription>>;
+/// What the mouse hook asks a pre-capture describer (DCP-1).
+enum ClickAsk {
+    /// The element at a screen point, asked at a press.
+    ElementAt(i32, i32),
+    /// The file dialog the window is in, asked at the release of the
+    /// dialog's Save or Open button, which can close it (DCP-6).
+    FileDialog(i64),
+}
+
+/// A describer's answer to a [`ClickAsk`] of the same kind.
+enum ClickAnswer {
+    Element(Box<super::ElementDescription>),
+    /// `(dialog type, file path)`, as
+    /// [`AccessibilityBackend::read_file_dialog_path`] answers.
+    FileDialog(String, String),
+}
+
+/// The click pre-capture: an ask in, its answer out (`None` when nothing
+/// could be described or read).
+type ClickPreCapture = PreCapture<ClickAsk, Option<ClickAnswer>>;
 
 /// A pre-capture describer's accessibility client, in its own multithreaded
 /// apartment (the profile the worker's `init` describes: a client thread
@@ -2529,14 +2551,23 @@ fn spawn_click_pre_capture() -> std::io::Result<ClickPreCapture> {
                 },
             }
         },
-        |client: &PreCaptureClient, (x, y): (i32, i32)| unsafe {
+        |client: &PreCaptureClient, ask: ClickAsk| unsafe {
             let uia = client.uia.as_ref()?;
-            let element = uia.ElementFromPoint(POINT { x, y }).ok()?;
-            // Unmeasured by design: the hook waits on this call, so the
-            // FindAll-based match measurement is off-limits here. Locator
-            // entries carry values only; the pair ships absent (= not
-            // measured).
-            uia_element_to_description_unmeasured(uia, &element)
+            match ask {
+                ClickAsk::ElementAt(x, y) => {
+                    let element = uia.ElementFromPoint(POINT { x, y }).ok()?;
+                    // Unmeasured by design: the hook waits on this call, so
+                    // the FindAll-based match measurement is off-limits here.
+                    // Locator entries carry values only; the pair ships
+                    // absent (= not measured).
+                    uia_element_to_description_unmeasured(uia, &element)
+                        .map(|element| ClickAnswer::Element(Box::new(element)))
+                }
+                ClickAsk::FileDialog(window_handle) => {
+                    file_dialog_path(uia, window_handle, DialogRead::Win32Only)
+                        .map(|(kind, path)| ClickAnswer::FileDialog(kind, path))
+                }
+            }
         },
     )
 }
@@ -2607,7 +2638,28 @@ fn input_pre_capture_element(pid: u32, x: i32, y: i32) -> Option<super::ElementD
         // without waiting for the new describer: this ask waits for it within
         // the budget.
         let pre = session.for_click(Instant::now(), || spawn_click_pre_capture().ok());
-        pre_capture_click(pre, u64::from(pid), (x, y))
+        match pre_capture_click(pre, u64::from(pid), ClickAsk::ElementAt(x, y)) {
+            Some(ClickAnswer::Element(element)) => Some(*element),
+            _ => None,
+        }
+    })
+}
+
+/// The file dialog `window_handle` is in, read by a pre-capture describer
+/// for the process `pid` while the mouse hook holds the release of the
+/// dialog's Save or Open button (DCP-1, DCP-6): the dialog gets the release
+/// only once the hook returns, so it is still open. Waits for at most the
+/// budget. `None` when the window is in no file dialog, when no answer came
+/// in time, or when no pre-capture runs; the click's worker then reads the
+/// dialog itself.
+fn input_read_file_dialog(pid: u32, window_handle: i64) -> Option<(String, String)> {
+    INPUT_PRE_CAPTURE.with(|p| {
+        let mut session = p.borrow_mut();
+        let pre = session.for_click(Instant::now(), || spawn_click_pre_capture().ok())?;
+        match pre.ask(u64::from(pid), ClickAsk::FileDialog(window_handle)) {
+            Some(Some(ClickAnswer::FileDialog(kind, path))) => Some((kind, path)),
+            _ => None,
+        }
     })
 }
 
@@ -2983,6 +3035,7 @@ unsafe fn input_win_event_handle(
                 held: Vec::new(),
                 window_title: input_window_title(hwnd),
                 window_at_input: None,
+                file_dialog_at_input: None,
             });
         }
 
@@ -3088,6 +3141,7 @@ unsafe fn input_win_event_handle(
                 held: Vec::new(),
                 window_title: None,
                 window_at_input: None,
+                file_dialog_at_input: None,
             });
         }
 
@@ -3164,6 +3218,7 @@ unsafe fn input_win_event_handle(
                 held: Vec::new(),
                 window_title: None,
                 window_at_input: None,
+                file_dialog_at_input: None,
             };
             // A selection made while the button is down follows the click or
             // drag pair the release dispatches (DCP-7): it waits for it.
@@ -3262,6 +3317,7 @@ unsafe fn input_press_switch(point_hwnd: HWND, fg_hwnd: HWND, timestamp: u64) {
         held: Vec::new(),
         window_title: input_window_title(clicked_root),
         window_at_input: None,
+        file_dialog_at_input: None,
     });
 }
 
@@ -3449,6 +3505,7 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                             held: down_held,
                             window_title: None,
                             window_at_input: source_at,
+                            file_dialog_at_input: None,
                         });
                         input_dispatch_drop(timestamp, pt, window_handle, pid, Some(source_coords));
                     } else if classified == LeftRelease::DropAlone {
@@ -3466,7 +3523,24 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                         // which describes it).
                         let pre_element = pressed.flatten();
                         let double = left_press.is_some_and(double_click_completed_by);
+                        // The keys held at the release, before any wait below.
                         let (modifiers, ctrl_alt_read) = input_modifiers_foreground();
+                        // A file dialog's Save or Open button closes the
+                        // dialog at this release: read it now, while the
+                        // hook holds the release (DCP-6). Only a button of a
+                        // dialog window (class #32770, a Win32 read, no
+                        // accessibility call) is asked about.
+                        let file_dialog_at_input = pre_element
+                            .as_ref()
+                            .filter(|element| is_file_dialog_confirm_button(element))
+                            .filter(|_| {
+                                unsafe {
+                                    get_class_name(HWND(input_root_of(window_handle) as *mut _))
+                                }
+                                .as_str()
+                                    == "#32770"
+                            })
+                            .and_then(|_| input_read_file_dialog(pid, window_handle));
                         input_dispatch_raw_event(RawEvent {
                             event_type: RawEventType::Click,
                             sequence_id: 0,
@@ -3503,6 +3577,7 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                                 input_root_of(window_handle) as *mut _
                             )),
                             window_at_input: None,
+                            file_dialog_at_input,
                         });
                         INPUT_LAST_CLICK_TIMESTAMP.with(|t| t.set(timestamp));
                         hook_diagnostics::left_click_dispatched();
@@ -3550,6 +3625,7 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                         held: Vec::new(),
                         window_title: None,
                         window_at_input: None,
+                        file_dialog_at_input: None,
                     });
                 }
                 WM_MOUSEHWHEEL => {
@@ -3581,6 +3657,7 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                         held: Vec::new(),
                         window_title: None,
                         window_at_input: None,
+                        file_dialog_at_input: None,
                     });
                 }
                 // The middle and right buttons record on the press itself, each
@@ -3624,6 +3701,7 @@ unsafe fn input_mouse_ll_handle(n_code: i32, w_param: WPARAM, l_param: LPARAM) {
                                 input_root_of(window_handle) as *mut _
                             )),
                             window_at_input: None,
+                            file_dialog_at_input: None,
                         });
                     }
                 }
@@ -3683,6 +3761,7 @@ unsafe fn input_dispatch_drop(
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     });
 }
 
@@ -3949,6 +4028,7 @@ unsafe extern "system" fn input_keyboard_ll_proc(
                     held: Vec::new(),
                     window_title: None,
                     window_at_input: None,
+                    file_dialog_at_input: None,
                 };
                 // An Alt's key-down is kept until its release says whether
                 // it was pressed alone; any other key-down ends that.
@@ -5312,6 +5392,158 @@ pub(crate) unsafe fn find_child_value_by_automation_id(
     None
 }
 
+/// The descendant windows of `parent`, in the order Windows lists them.
+unsafe fn descendant_windows(parent: HWND) -> Vec<HWND> {
+    unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let found = unsafe { &mut *(lparam.0 as *mut Vec<HWND>) };
+        found.push(hwnd);
+        BOOL(1)
+    }
+    let mut found: Vec<HWND> = Vec::new();
+    unsafe {
+        let _ = EnumChildWindows(
+            Some(parent),
+            Some(visit),
+            LPARAM(&mut found as *mut Vec<HWND> as isize),
+        );
+    }
+    found
+}
+
+/// The text of a control of another process (`WM_GETTEXT`, which the system
+/// copies across processes), answered within
+/// [`PROMPT_ANSWER_MS`](super::worker_pool::PROMPT_ANSWER_MS) by a thread the
+/// system does not count as hung; `None` when it does not answer in time, or
+/// its text fills the buffer and so may be cut short.
+unsafe fn control_text(hwnd: HWND) -> Option<String> {
+    let mut buffer = [0u16; 1024];
+    let mut copied = 0usize;
+    let answered = unsafe {
+        SendMessageTimeoutW(
+            hwnd,
+            WM_GETTEXT as u32,
+            WPARAM(buffer.len()),
+            LPARAM(buffer.as_mut_ptr() as isize),
+            SMTO_ABORTIFHUNG as u32,
+            super::worker_pool::PROMPT_ANSWER_MS,
+            Some(&mut copied),
+        )
+    };
+    // A text that fills the buffer may have been cut short: unread.
+    (answered.0 != 0 && copied < buffer.len() - 1)
+        .then(|| String::from_utf16_lossy(&buffer[..copied]))
+}
+
+/// The File name box's text of the common file dialog `dialog`, by Win32:
+/// the edit box (control id 1001, the id its UIA tree also names) inside a
+/// combo box, as both the Open and the Save As dialog show it; else the
+/// combo box of the older layout (0x047C, cmb13) or its edit box (0x0480,
+/// edt1). `None` when none is there, answers, or holds text.
+unsafe fn win32_file_name_text(dialog: HWND) -> Option<String> {
+    let windows = unsafe { descendant_windows(dialog) };
+    let in_combo_box = windows.iter().copied().find(|&h| unsafe {
+        GetDlgCtrlID(h) == 1001
+            && get_class_name(h) == "Edit"
+            && get_class_name(GetParent(h)) == "ComboBox"
+    });
+    let older = || {
+        windows
+            .iter()
+            .copied()
+            .find(|&h| matches!(unsafe { GetDlgCtrlID(h) }, 0x047C | 0x0480))
+    };
+    let edit = in_combo_box.or_else(older)?;
+    unsafe { control_text(edit) }.filter(|text| !text.is_empty())
+}
+
+/// The folder the common file dialog `dialog` shows, by Win32: the text of
+/// its address bar's breadcrumb toolbar, the folder behind a label
+/// ([`path_in_address_label`](super::element_mapping::path_in_address_label)).
+/// `None` when no toolbar holds such a text.
+unsafe fn win32_dialog_directory(dialog: HWND) -> Option<String> {
+    unsafe { descendant_windows(dialog) }
+        .into_iter()
+        .filter(|&h| unsafe { get_class_name(h) } == "ToolbarWindow32")
+        .filter_map(|h| unsafe { control_text(h) })
+        .find_map(|text| super::element_mapping::path_in_address_label(&text).map(str::to_string))
+}
+
+/// How [`file_dialog_path`] reads the File name and the folder where a
+/// Win32 read of the dialog gives none.
+#[derive(Clone, Copy)]
+enum DialogRead {
+    /// From the dialog's UIA tree too, which can take hundreds of
+    /// milliseconds (a worker's read).
+    AnyWay,
+    /// Not at all: the read the mouse hook waits on at a release, within the
+    /// budget (DCP-1).
+    Win32Only,
+}
+
+/// The file dialog `window_handle` is in, read with `uia`: its type, from
+/// the dialog's title, and the File name box's text joined to the dialog's
+/// folder (`read_file_dialog_path`'s answer). `None` when the window is in no
+/// file dialog or no File name could be read.
+fn file_dialog_path(
+    uia: &IUIAutomation,
+    window_handle: i64,
+    read: DialogRead,
+) -> Option<(String, String)> {
+    // A click names the control under the pointer (the Open button, the item
+    // view), a child of the dialog: the dialog is its root window.
+    let hwnd = HWND(input_root_of(window_handle) as *mut _);
+
+    // Check if the window is a file dialog (class name #32770).
+    let class_name = unsafe { get_class_name(hwnd) };
+    if class_name != "#32770" {
+        return None;
+    }
+
+    // Determine dialog type from the window title.
+    let title = unsafe { get_window_title(hwnd) };
+    let title_lower = title.to_lowercase();
+    let dialog_type = if title_lower.contains("save as") {
+        "save_as"
+    } else if title_lower.contains("save") {
+        "save"
+    } else if title_lower.contains("open") {
+        "open"
+    } else {
+        return None;
+    };
+
+    // The File name text and the folder, each by a Win32 message to the
+    // dialog's own window where it answers (well under a millisecond on the
+    // test runner), else, for a worker's read, from the dialog's UIA tree
+    // (several descendant searches): the release read has the hook's budget
+    // (docent#1109).
+    let mut uia_dialog = None;
+    let mut dialog_element = || unsafe {
+        if uia_dialog.is_none() {
+            uia_dialog = uia.ElementFromHandle(UIA_HWND(hwnd.0)).ok();
+        }
+        uia_dialog.clone()
+    };
+    let filename = match unsafe { win32_file_name_text(hwnd) } {
+        Some(text) => text,
+        None => match read {
+            DialogRead::AnyWay => unsafe { file_name_box_text(uia, &dialog_element()?)? },
+            DialogRead::Win32Only => return None,
+        },
+    };
+    // A full path names its own folder.
+    let directory = if super::element_mapping::is_full_path(&filename) {
+        None
+    } else {
+        unsafe { win32_dialog_directory(hwnd) }.or_else(|| match read {
+            DialogRead::AnyWay => unsafe { read_file_dialog_directory(uia, &dialog_element()?) },
+            DialogRead::Win32Only => None,
+        })
+    };
+    let file_path = super::element_mapping::typed_file_path(directory.as_deref(), &filename);
+    Some((dialog_type.to_string(), file_path))
+}
+
 /// Read the current directory from a file dialog's address bar / breadcrumb.
 pub(crate) unsafe fn read_file_dialog_directory(
     uia: &IUIAutomation,
@@ -6060,45 +6292,7 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
 
     fn read_file_dialog_path(&self, window_handle: i64) -> Option<(String, String)> {
         let uia = self.uia.as_ref()?;
-        // A click names the control under the pointer (the Open button, the
-        // item view), a child of the dialog: the dialog is its root window.
-        let hwnd = HWND(self.root_window_handle(window_handle) as *mut _);
-
-        // Check if the window is a file dialog (class name #32770).
-        let class_name = unsafe { get_class_name(hwnd) };
-        if class_name != "#32770" {
-            return None;
-        }
-
-        // Determine dialog type from the window title.
-        let title = unsafe { get_window_title(hwnd) };
-        let title_lower = title.to_lowercase();
-        let dialog_type = if title_lower.contains("save as") {
-            "save_as"
-        } else if title_lower.contains("save") {
-            "save"
-        } else if title_lower.contains("open") {
-            "open"
-        } else {
-            return None;
-        };
-
-        // Read the file path from the dialog's UIA tree.
-        unsafe {
-            let dialog_element = uia.ElementFromHandle(UIA_HWND(hwnd.0)).ok()?;
-
-            // The File name box's text: the name as the dialog shows it,
-            // without the extension where the system hides extensions.
-            let filename = file_name_box_text(uia, &dialog_element)?;
-
-            // Try to read the current directory from the breadcrumb/address bar.
-            let directory = read_file_dialog_directory(uia, &dialog_element);
-
-            let file_path =
-                super::element_mapping::typed_file_path(directory.as_deref(), &filename);
-
-            Some((dialog_type.to_string(), file_path))
-        }
+        file_dialog_path(uia, window_handle, DialogRead::AnyWay)
     }
 
     fn file_on_disk(&self, shown_path: &str) -> Option<String> {
@@ -8746,6 +8940,113 @@ mod file_dialog_read_tests {
         backend.cleanup();
     }
 
+    /// The Win32 reads of a real Open and Save As dialog give the File name
+    /// and the folder the dialog's UIA tree gives (docent#1109).
+    #[test]
+    #[serial_test::serial(real_windows)]
+    fn the_win32_reads_of_a_file_dialog_give_what_its_uia_tree_gives() {
+        for kind in [DialogKind::Open, DialogKind::SaveAs] {
+            let opened = open_test_dialog(kind, "win32", &[FILE], FILE);
+            let mut backend = WindowsAccessibilityBackend::new();
+            backend.init().unwrap();
+            let dialog = HWND(input_root_of(opened.child) as *mut _);
+            let by_uia = poll(Duration::from_secs(20), || unsafe {
+                let uia = backend.uia.as_ref()?;
+                let element = uia.ElementFromHandle(UIA_HWND(dialog.0)).ok()?;
+                Some((
+                    file_name_box_text(uia, &element)?,
+                    read_file_dialog_directory(uia, &element)?,
+                ))
+            });
+            let by_win32 =
+                unsafe { win32_file_name_text(dialog).zip(win32_dialog_directory(dialog)) };
+            assert!(by_uia.is_some(), "the UIA tree read nothing");
+            assert_eq!(by_win32, by_uia);
+            assert_eq!(by_win32.map(|(_, dir)| dir), Some(opened.dir.clone()));
+            backend.cleanup();
+        }
+    }
+
+    /// The read the mouse hook asks a pre-capture describer for at the
+    /// release of a Save button (DCP-1, DCP-6) answers within the budget a
+    /// session takes from the system's default hook timeout, on a real Save
+    /// As dialog whose File name holds a bare name, so the folder is read from
+    /// its address bar (docent#1109).
+    #[test]
+    #[serial_test::serial(real_windows)]
+    fn regression_1109_the_release_read_of_a_save_as_dialog_answers_within_the_default_budget() {
+        let opened = open_test_dialog(DialogKind::SaveAs, "release", &[], "docent-1109-saved");
+        let expected = (
+            "save_as".to_string(),
+            format!("{}\\docent-1109-saved", opened.dir),
+        );
+        let mut backend = WindowsAccessibilityBackend::new();
+        backend.init().unwrap();
+        // The dialog is read once it has loaded, so the timing below is of a
+        // dialog a person could click Save in.
+        let loaded = poll(Duration::from_secs(20), || {
+            backend
+                .read_file_dialog_path(opened.child)
+                .filter(|read| *read == expected)
+        });
+        assert!(loaded.is_some(), "the dialog never read as {expected:?}");
+
+        let budget_ms = timing::pre_capture_budget_ms(timing::HOOK_TIMEOUT_DEFAULT_MS);
+        INPUT_PRE_CAPTURE_BUDGET.with(|b| b.set(Duration::from_millis(budget_ms)));
+        let pre = spawn_click_pre_capture().expect("a describer starts");
+        assert_eq!(pre.wait_ready(Duration::from_secs(10)), Readiness::Built);
+        let pid = std::process::id() as u64;
+        let mut answers = Vec::new();
+        for _ in 0..5 {
+            let started = Instant::now();
+            let answer = pre.ask(pid, ClickAsk::FileDialog(opened.child));
+            let read = match answer {
+                Some(Some(ClickAnswer::FileDialog(kind, path))) => Some((kind, path)),
+                _ => None,
+            };
+            answers.push((read, started.elapsed()));
+            thread::sleep(Duration::from_millis(300));
+        }
+        let unbounded = {
+            let dialog = HWND(input_root_of(opened.child) as *mut _);
+            let timed = |f: &dyn Fn() -> String| {
+                let started = Instant::now();
+                let answer = f();
+                format!("{answer} in {:?}", started.elapsed())
+            };
+            [
+                timed(&|| unsafe { get_class_name(dialog) }),
+                timed(&|| unsafe { get_window_title(dialog) }),
+                timed(&|| format!("{} windows", unsafe { descendant_windows(dialog) }.len())),
+                timed(&|| format!("{:?}", unsafe { win32_file_name_text(dialog) })),
+                timed(&|| format!("{:?}", unsafe { win32_dialog_directory(dialog) })),
+                timed(&|| {
+                    let toolbars: Vec<String> = unsafe { descendant_windows(dialog) }
+                        .into_iter()
+                        .filter(|&h| unsafe { get_class_name(h) } == "ToolbarWindow32")
+                        .map(|h| unsafe { control_text(h) }.unwrap_or_default())
+                        .collect();
+                    format!("toolbar texts {toolbars:?}")
+                }),
+                timed(&|| format!("{:?}", backend.read_file_dialog_path(opened.child))),
+            ]
+        };
+        eprintln!("release read parts: {unbounded:?}; asks: {answers:?}");
+        for (read, took) in &answers {
+            assert_eq!(
+                read.as_ref(),
+                Some(&expected),
+                "every release read answers within {budget_ms} ms: {answers:?}; \
+                 the parts with no bound: {unbounded:?}"
+            );
+            assert!(
+                took.as_millis() <= u128::from(budget_ms) + 50,
+                "{answers:?}"
+            );
+        }
+        backend.cleanup();
+    }
+
     /// An empty File name box reads as no file: the box's label ("File
     /// name:", its Name) is not its text. Read once the dialog's folder and
     /// box are both readable, so the none is the box's and not a dialog
@@ -8905,6 +9206,7 @@ mod file_dialog_read_tests {
             held: Vec::new(),
             window_title: None,
             window_at_input: None,
+            file_dialog_at_input: None,
         }
     }
 
