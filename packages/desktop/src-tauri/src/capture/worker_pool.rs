@@ -457,13 +457,13 @@ impl PendingComposition {
     /// is pending on ends it; a press elsewhere is the move away the commit
     /// comes with.
     pub fn pointer_press_on(&mut self, control: i64) {
-        self.take_commit(control);
+        self.end_on(control);
     }
 
     /// Note that the window `window` was destroyed: a composition pending on
     /// it ends, so no window given its handle later inherits it.
     pub fn window_gone(&mut self, window: i64) {
-        self.pointer_press_on(window);
+        self.end_on(window);
     }
 
     /// Whether a composition is pending on `control`; asking ends nothing.
@@ -474,6 +474,11 @@ impl PendingComposition {
     /// Whether a value change of `control` commits the composition pending
     /// on it; a commit ends the composition.
     pub fn take_commit(&mut self, control: i64) -> bool {
+        self.end_on(control)
+    }
+
+    /// End the composition pending on `control`; whether there was one.
+    fn end_on(&mut self, control: i64) -> bool {
         if control == 0 {
             return false;
         }
