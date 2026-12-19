@@ -256,11 +256,9 @@ mod file_dialog_navigation {
     const UIA_TREE_ITEM_CONTROL_TYPE_ID: i32 = 50024;
 
     /// The longest the test waits for the C: drive after it clicked This PC,
-    /// while the dialog loads that view. A hosted runner showed it 0.5 to
-    /// 0.7 s after the 1 s pause in 30 of 30 runs; one run on `main` had not
-    /// shown it after 4 s. The lookup ends the moment the drive is on screen,
-    /// so the budget costs nothing in a green run; it is the point where a
-    /// dialog that never shows the drive is called a miss.
+    /// while the dialog loads that view. The lookup ends the moment the drive
+    /// is on screen, so the budget costs nothing in a green run; it is the
+    /// point where a dialog that never shows the drive is called a miss.
     const LOOKUP_BUDGET: Duration = Duration::from_secs(20);
 
     /// Poll `poll` every 100 ms until it gives a value or `budget` has gone.
@@ -673,11 +671,15 @@ mod file_dialog_navigation {
 
         /// A dialog whose drive shows up `after` the first look.
         fn drive_after(after: Duration) -> impl FnMut() -> Option<(i32, i32)> {
-            let started = Instant::now();
-            move || (started.elapsed() >= after).then_some((10, 20))
+            let mut first_look: Option<Instant> = None;
+            move || {
+                let started = *first_look.get_or_insert_with(Instant::now);
+                (started.elapsed() >= after).then_some((10, 20))
+            }
         }
 
         #[test]
+        #[serial]
         fn a_slow_load_is_waited_out() {
             let slow = Duration::from_millis(1500);
             let (centre, waited) = wait_for(drive_after(slow), Duration::from_secs(10))
@@ -690,6 +692,7 @@ mod file_dialog_navigation {
         }
 
         #[test]
+        #[serial]
         fn a_drive_that_never_shows_up_says_how_long_it_waited() {
             let budget = Duration::from_millis(400);
             let waited = wait_for(drive_after(Duration::from_secs(60)), budget)
@@ -701,6 +704,7 @@ mod file_dialog_navigation {
         }
 
         #[test]
+        #[serial]
         fn a_drive_that_is_there_returns_at_once() {
             let (_, waited) = wait_for(drive_after(Duration::ZERO), Duration::from_secs(10))
                 .expect("nothing to wait for");
