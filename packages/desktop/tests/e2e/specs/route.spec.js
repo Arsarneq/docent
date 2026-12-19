@@ -30,7 +30,7 @@ test('the built app starts and its panel shows the projects view', async ({ app 
 });
 
 // docent#1085: the fixture handed the panel over while its startup still ran,
-// and the startup's last step, drawing the projects list, took the panel back
+// and the startup's drawing of the projects list then took the panel back
 // from the project view a test had already opened. Read once, without a retry,
 // as soon as the fixture hands the panel over. Without the fixture's wait this
 // fails only on a launch whose startup outlasts the handover, so it guards the

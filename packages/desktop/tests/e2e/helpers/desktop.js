@@ -100,9 +100,9 @@ async function waitForPanel(browser, timeoutMs) {
 }
 
 /**
- * Whether the panel's startup has ended, evaluated in the page: the projects
- * view shown with its list drawn, its empty-state line un-hidden or a project
- * in the list. The markup ships the projects view un-hidden but the line
+ * Whether the panel's startup has drawn the projects list, evaluated in the
+ * page: the projects view shown with its empty-state line un-hidden or a
+ * project in the list. The markup ships the projects view un-hidden but the line
  * hidden and the list empty, and the panel's handlers answer before its
  * startup has loaded the projects and drawn that list, which is the last step
  * of startup that changes the view: it shows the projects view whatever view a
