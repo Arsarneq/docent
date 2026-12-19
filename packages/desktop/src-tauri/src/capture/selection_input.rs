@@ -22,20 +22,19 @@ pub enum SelectionInput {
     Key,
     /// Behind some other input (the wheel, a right or middle press).
     Other,
-    /// Later than [`timing::CLICK_REDUNDANCY_MS`] behind a left click, with
-    /// no input since, in a window other than the one clicked: the
-    /// application's own response to what the click started (a folder
-    /// opened, and the folder left highlighted in its list), which writes
-    /// nothing (DCP-7).
+    /// Behind a left click, with no input since, in a window other than the
+    /// one clicked, however soon after the click: the application's own
+    /// response to what the click started (a folder opened, and the folder
+    /// left highlighted in its list), which writes nothing (DCP-7).
     ProgramAfterClick,
 }
 
 /// Which input a selection event at `timestamp` follows: the press while the
 /// left button is down; else the key where the last input was a key, a
-/// click shortly before it notwithstanding; else the click it falls within
-/// [`timing::CLICK_REDUNDANCY_MS`] of; else, where the last input was a left
-/// click and the event fires in another window than the one clicked, the
-/// application's own doing. `in_clicked_window` says whether the event fires
+/// click shortly before it notwithstanding; else, where the last input was a
+/// left click and the event fires in another window than the one clicked,
+/// the application's own doing; else the click it falls within
+/// [`timing::CLICK_REDUNDANCY_MS`] of. `in_clicked_window` says whether the event fires
 /// in the window the last click landed in ([`in_the_clicked_window`]).
 pub fn selection_input(
     timestamp: u64,
@@ -49,10 +48,10 @@ pub fn selection_input(
         SelectionInput::HeldBehindPress
     } else if last_key != 0 && last_key == last_input {
         SelectionInput::Key
-    } else if timing::is_click_redundant(timestamp, last_click) {
-        SelectionInput::Click(last_click)
     } else if last_click != 0 && last_click == last_input && !in_clicked_window {
         SelectionInput::ProgramAfterClick
+    } else if timing::is_click_redundant(timestamp, last_click) {
+        SelectionInput::Click(last_click)
     } else {
         SelectionInput::Other
     }
@@ -178,7 +177,7 @@ mod tests {
     #[test]
     fn a_selection_shortly_after_a_click_with_no_key_since_is_the_clicks() {
         assert_eq!(
-            selection_input(1_100, false, 1_000, 900, 1_000, false),
+            selection_input(1_100, false, 1_000, 900, 1_000, true),
             SelectionInput::Click(1_000)
         );
     }
@@ -224,6 +223,37 @@ mod tests {
         assert_eq!(
             selection_input(1_735, false, 1_000, 900, 1_000, false),
             SelectionInput::ProgramAfterClick
+        );
+    }
+
+    // Regression: #684 — seen again on a PC run: File Explorer selected the
+    // folder you came from 189 ms after the address-bar click, within
+    // CLICK_REDUNDANCY_MS, and it was taken for the click's own selection
+    // and written as the person's `select`
+    // https://github.com/Arsarneq/docent/issues/684
+    #[test]
+    fn regression_684_a_selection_soon_after_a_click_in_another_window_is_the_programs() {
+        assert_eq!(
+            selection_input(1_189, false, 1_000, 900, 1_000, false),
+            SelectionInput::ProgramAfterClick
+        );
+    }
+
+    #[test]
+    fn a_selection_soon_after_a_click_in_another_window_with_a_key_since_is_the_keys() {
+        assert_eq!(
+            selection_input(1_189, false, 1_000, 1_100, 1_100, false),
+            SelectionInput::Key
+        );
+    }
+
+    #[test]
+    fn a_selection_soon_after_a_drag_in_another_window_follows_its_release_as_before() {
+        // A drag notes its press as the last click and its release as the
+        // last input.
+        assert_eq!(
+            selection_input(1_150, false, 1_000, 900, 1_100, false),
+            SelectionInput::Click(1_000)
         );
     }
 
