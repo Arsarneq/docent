@@ -211,7 +211,13 @@ test('a composition is written when its program commits it after the person has 
   let held = false;
   try {
     waitUntilAnswering('notepad');
-    expect(ps('place.ps1', ['-ProcessId', String(b.pid), '-Where', 'bottom']).rc).toBe(0);
+    const placed = ps('place.ps1', ['-ProcessId', String(b.pid), '-Where', 'bottom']);
+    expect(placed.rc).toBe(0);
+    // The middle of the second Notepad, which is in its text field.
+    const [, left, top, width, height] = placed.text
+      .match(/ at (-?\d+),(-?\d+) (\d+)x(\d+) /)
+      .map(Number);
+    const inSecond = { x: Math.round(left + width / 2), y: Math.round(top + height / 2) };
     expect(ps('place.ps1', ['-ProcessId', String(a.pid), '-Where', 'top']).rc).toBe(0);
     expect(ps('ime.ps1', ['-ProcessId', String(a.pid), '-Action', 'japanese']).text).toMatch(
       /layout=0x[0-9a-f]{4}0411/,
@@ -242,9 +248,9 @@ test('a composition is written when its program commits it after the person has 
     sendInput(
       [
         { window: { process: 'notepad.exe', title: '^imeb' } },
-        // By its place on the screen (place.ps1 put the window at the bottom):
-        // a search for the control would ask the held program too.
-        { click: { x: 256, y: 556 } },
+        // By its place on the screen: a search for the control would ask
+        // the held program too.
+        { click: inSecond },
         { chars: 'second', scan: true },
         { wait: 500 },
       ],

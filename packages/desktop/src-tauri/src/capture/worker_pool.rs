@@ -5552,6 +5552,21 @@ fn handle_value_change<B: AccessibilityBackend>(
                 }
             }
         };
+        // The typing under way is another window's: the commit is written
+        // by itself and leaves that typing, its `type` and its waiting keys,
+        // as it is.
+        if !of_this_window {
+            write_commit_of_its_own_control(
+                raw,
+                action_sender,
+                context_id,
+                &state.marked_fields,
+                window_rect,
+                element,
+                value,
+            );
+            return false;
+        }
         let started = state.timing.mark();
         let recorded = record_type_value(
             raw,
@@ -5903,6 +5918,40 @@ fn record_type_value(
         window_rect,
     );
     true
+}
+
+/// Write the `type` of a composition committed in a window other than the one
+/// being typed in (the person went on to another program before the first
+/// committed, docent#1113). The typing under way belongs to the other window:
+/// its pending `type` and its buffered keys are not touched, and the value
+/// last taken is left as it is. A control that takes no typed text and a
+/// marked field have no `type`, as ever (DCP-9).
+fn write_commit_of_its_own_control(
+    raw: &RawEvent,
+    action_sender: &mpsc::Sender<ActionEvent>,
+    context_id: Option<i64>,
+    marked_fields: &MarkedFields,
+    window_rect: Option<WindowRect>,
+    mut element: ElementDescription,
+    value: String,
+) {
+    if takes_no_typed_text(&element) || marked_fields.holds(context_id, &element) {
+        return;
+    }
+    stamp_described_after(&mut element, raw.timestamp);
+    let is_password = element.element_type.as_deref() == Some("password");
+    flush_pending_type(
+        &mut Some(PendingTypeEvent {
+            element,
+            value,
+            is_password,
+            timestamp: raw.timestamp,
+            context_id,
+            window_rect,
+            sequence_id: raw.sequence_id,
+        }),
+        action_sender,
+    );
 }
 
 /// Whether a value just read for a value change was read in time: no key of

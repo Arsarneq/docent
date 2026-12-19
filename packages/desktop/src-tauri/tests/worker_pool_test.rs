@@ -9118,6 +9118,41 @@ fn a_value_change_of_the_keys_control_is_its_type_whatever_has_focus_by_then() {
 /// input method commits).
 #[test]
 fn regression_1113_a_commit_behind_keys_typed_in_another_program_is_its_own_fields_type() {
+    assert_eq!(
+        commit_behind_keys_typed_elsewhere(true),
+        vec![
+            "key n on Dialog > Edit:File name",
+            "key i on Dialog > Edit:File name",
+            "type \u{306b} on Dialog > Edit:File name",
+            "type se on Document > Edit:Text Editor",
+        ],
+        "the commit is the composing field's type, and what was typed in the \
+         other program stays that program's"
+    );
+}
+
+/// The same course where the other program reports no value change for its
+/// second key: the commit is no text of that key, which stays buffered and is
+/// written as a `key` (DCP-9, DCP-13).
+#[test]
+fn a_commit_leaves_the_keys_waiting_in_another_program_to_that_program() {
+    assert_eq!(
+        commit_behind_keys_typed_elsewhere(false),
+        vec![
+            "key n on Dialog > Edit:File name",
+            "key i on Dialog > Edit:File name",
+            "type s on Document > Edit:Text Editor",
+            "key e on Document > Edit:Text Editor",
+            "type \u{306b} on Dialog > Edit:File name",
+        ]
+    );
+}
+
+/// Composes in the dialog's field, types `s` and `e` in another program, and
+/// has the first program commit while `e` waits for its value change, which
+/// comes afterwards only where `second_reported`. Answers the keys and types
+/// written, in the order of the recording.
+fn commit_behind_keys_typed_elsewhere(second_reported: bool) -> Vec<String> {
     let mut arranged = field_controls("\u{306b}");
     // The other program's field is a window of its own, in no dialog.
     const ELSEWHERE: i64 = 4242;
@@ -9156,39 +9191,32 @@ fn regression_1113_a_commit_behind_keys_typed_in_another_program_is_its_own_fiel
     second_key.focus_epoch = 2 + FOCUS_EPOCH_PERSON_STEP;
     second_key.callback_params[1] = ELSEWHERE;
     harness.send_event(second_key);
-    thread::sleep(Duration::from_millis(150));
+    thread::sleep(Duration::from_millis(40));
     let mut commit = control_value_change(6, t + 5, FIELD);
     commit.callback_params[2] = VALUE_CHANGE_COMMITS_COMPOSITION;
     harness.send_event(commit);
-    thread::sleep(Duration::from_millis(150));
-    controls.lock().unwrap().own.insert(
-        ELSEWHERE,
-        scene_element("Edit", "Document > Edit:Text Editor", Some("se")),
-    );
-    let mut second_change = control_value_change(7, t + 6, ELSEWHERE);
-    second_change.focus_epoch = 2 + FOCUS_EPOCH_PERSON_STEP;
-    harness.send_event(second_change);
+    thread::sleep(Duration::from_millis(40));
+    if second_reported {
+        controls.lock().unwrap().own.insert(
+            ELSEWHERE,
+            scene_element("Edit", "Document > Edit:Text Editor", Some("se")),
+        );
+        let mut second_change = control_value_change(7, t + 6, ELSEWHERE);
+        second_change.focus_epoch = 2 + FOCUS_EPOCH_PERSON_STEP;
+        harness.send_event(second_change);
+    }
 
-    thread::sleep(Duration::from_millis(900));
-    let events = harness.shutdown();
-
-    assert_eq!(
-        typed_actions_of(&events),
-        vec![
-            "key n on Dialog > Edit:File name",
-            "key i on Dialog > Edit:File name",
-            "type s on Document > Edit:Text Editor",
-            "type \u{306b} on Dialog > Edit:File name",
-            "type se on Document > Edit:Text Editor",
-        ],
-        "the commit is the composing field's type, and what was typed in the \
-         other program stays that program's; got {events:?}"
-    );
+    thread::sleep(Duration::from_millis(1500));
+    let mut events = harness.shutdown();
     assert_eq!(
         queries.load(Ordering::SeqCst),
         0,
         "no focused-element query"
     );
+    // In the order of the recording: the commit is written at once, the
+    // other program's `type` when its typing ends.
+    events.sort_by_key(|e| e.sequence_id);
+    typed_actions_of(&events)
 }
 
 /// Only the value change of the control the keys went to is their `type`. One
