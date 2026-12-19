@@ -14,19 +14,27 @@
 import { test, expect } from './coverage-fixture.js';
 import { installTauriMockServer, invokedCommands, invokesOf } from './tauri-mock-fixture.js';
 
-const SAVED = {
-  project_id: '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b',
-  name: 'Saved earlier',
-  created_at: '2026-12-01T10:00:00.000Z',
-  recordings: [],
-};
-
+// Both slowed steps wait this long; the override sources below spell it out,
+// since an override is page source text.
 const SLOW_MS = 1500;
 
 const server = installTauriMockServer({
   overrides: {
-    load_state: `async () => { await new Promise((resolve) => setTimeout(resolve, ${SLOW_MS})); return ${JSON.stringify(JSON.stringify({ projects: [SAVED], settings: {} }))}; }`,
-    set_self_capture_exclusion: `async () => { await new Promise((resolve) => setTimeout(resolve, ${SLOW_MS})); }`,
+    load_state: `async () => {
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      return JSON.stringify({
+        projects: [
+          {
+            project_id: '0190a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a5b',
+            name: 'Saved earlier',
+            created_at: '2026-12-01T10:00:00.000Z',
+            recordings: [],
+          },
+        ],
+        settings: {},
+      });
+    }`,
+    set_self_capture_exclusion: `async () => { await new Promise((resolve) => setTimeout(resolve, 1500)); }`,
   },
 });
 
