@@ -5410,7 +5410,7 @@ mod alt_graph {
     /// busy machine, and is then written with no element: a key that types
     /// text (AltGr with E types `€`) as a masked `type` on an `Unknown`
     /// element, with no `modifiers` (docent#1111: with every core of a hosted
-    /// Windows runner busy, the first press of each session, and only that
+    /// Windows runner busy, the first press of the failing session, and only that
     /// one, was written so in 53 of 219 runs of these tests). That is the
     /// product defect of docent#826 and docent#766, which carry it; these
     /// tests are about the `modifiers` of the keys they press, so their keys
@@ -5444,7 +5444,8 @@ mod alt_graph {
             }
         }
         panic!(
-            "the capture described no press of F24 within 20 s (docent#826); written:\n{}",
+            "the capture described no press of F24 in {:?} (docent#826); written:\n{}",
+            start.elapsed(),
             written.join("\n")
         );
     }
