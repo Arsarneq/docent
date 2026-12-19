@@ -451,10 +451,10 @@ use docent_desktop_lib::capture::timing::{
 use docent_desktop_lib::capture::worker_pool::{
     dispatch_introducing, focus_names_a_part, key_number_param, selection_params, shown_on_screen,
     worker_loop, worker_loop_with_timings, AccessibilityBackend, AltAlone, AtDestroy,
-    ContextIntroductions, ControlLook, ControlNature, LeftBehind, OpenedWindow, PartFocusNote,
-    PendingBuffers, PendingComposition, ScrollPosition, SelectionControl, WindowOpens,
-    FOCUS_EPOCH_PERSON_STEP, KEY_IN_OPEN_MENU, KEY_PRESSED_ALONE, VALUE_CHANGE_COMMITS_COMPOSITION,
-    VALUE_CHANGE_WITH_NO_KEY,
+    ContextIntroductions, ControlLook, ControlNature, IntroductionsKept, LeftBehind, OpenedWindow,
+    PartFocusNote, PendingBuffers, PendingComposition, ScrollPosition, SelectionControl,
+    WindowOpens, FOCUS_EPOCH_PERSON_STEP, KEY_IN_OPEN_MENU, KEY_PRESSED_ALONE,
+    VALUE_CHANGE_COMMITS_COMPOSITION, VALUE_CHANGE_WITH_NO_KEY,
 };
 use docent_desktop_lib::capture::{
     ActionPayload, CaptureError, CaptureMode, ElementDescription, Modifiers, WindowRect,
@@ -9887,6 +9887,99 @@ fn an_action_after_a_switch_is_not_the_sessions_first_context() {
     let switch = event_in(RawEventType::Foreground, NOTEPAD, 0, NO_MODIFIERS);
     assert!(!contexts.switch_before(&switch, NOTEPAD, NOTEPAD));
     assert!(contexts.switch_before(&key_in(DIALOG, 0x46), DIALOG, DIALOG));
+}
+
+/// A capture started in a recording that holds actions, with no record of
+/// the windows it introduced in this run of the app (the app started again,
+/// or another recording was open last): its first action is not the
+/// recording's first context, so the window it is in takes a switch, as
+/// every window does until the session introduces it. On the code before the
+/// fix every capture session took its first action as the recording's first
+/// context.
+#[test]
+fn regression_1125_a_capture_in_a_recording_with_actions_switches_first() {
+    let mut kept = IntroductionsKept::default();
+    let mut contexts = kept.session_for("r1", &[NOTEPAD]);
+    assert!(contexts.switch_before(&key_in(NOTEPAD, 0x41), NOTEPAD, NOTEPAD));
+    // Introduced from then on.
+    assert!(!contexts.switch_before(&key_in(NOTEPAD, 0x42), NOTEPAD, NOTEPAD));
+    // A wheel over an inactive window, which like the issue's drop relies on
+    // this record alone: a switch.
+    let wheel = event_in(RawEventType::Scroll, DIALOG, 0, NO_MODIFIERS);
+    assert!(contexts.switch_before(&wheel, DIALOG, NOTEPAD));
+}
+
+/// A capture started in a recording that holds no action yet takes its
+/// first action as the recording's first context, as it always has.
+#[test]
+fn a_capture_in_a_recording_that_holds_no_action_starts_in_its_first_context() {
+    let mut contexts = IntroductionsKept::default().session_for("r1", &[]);
+    assert!(!contexts.switch_before(&key_in(NOTEPAD, 0x41), NOTEPAD, NOTEPAD));
+    assert!(contexts.switch_before(&key_in(DIALOG, 0x46), DIALOG, DIALOG));
+}
+
+/// The capture the panel starts again in the same recording (after a step
+/// commit, Pause and Resume) keeps the windows it introduced in this run of
+/// the app that the recording still holds: a switch into one of them would
+/// be no establishment (core CP-17) and none is written.
+#[test]
+fn regression_1125_a_capture_started_again_keeps_the_windows_the_recording_holds() {
+    let mut kept = IntroductionsKept::default();
+    let mut first = kept.session_for("r1", &[]);
+    assert!(!first.switch_before(&key_in(NOTEPAD, 0x41), NOTEPAD, NOTEPAD));
+    assert!(first.switch_before(&key_in(DIALOG, 0x46), DIALOG, DIALOG));
+    kept.keep("r1", &first);
+
+    let mut again = kept.session_for("r1", &[NOTEPAD, DIALOG]);
+    assert!(!again.switch_before(&key_in(NOTEPAD, 0x42), NOTEPAD, NOTEPAD));
+    assert!(!again.switch_before(&key_in(DIALOG, 0x47), DIALOG, DIALOG));
+}
+
+/// The windows only the discarded actions held (the step's Clear, a
+/// cancelled re-record) are introduced again: the next action in one takes
+/// its switch, and the windows the recording still holds take none.
+#[test]
+fn regression_1125_a_window_only_discarded_actions_held_takes_its_switch_again() {
+    let mut kept = IntroductionsKept::default();
+    let mut first = kept.session_for("r1", &[]);
+    assert!(!first.switch_before(&key_in(NOTEPAD, 0x41), NOTEPAD, NOTEPAD));
+    assert!(first.switch_before(&key_in(DIALOG, 0x46), DIALOG, DIALOG));
+    kept.keep("r1", &first);
+
+    let mut again = kept.session_for("r1", &[NOTEPAD]);
+    assert!(again.switch_before(&key_in(DIALOG, 0x47), DIALOG, DIALOG));
+    assert!(!again.switch_before(&key_in(NOTEPAD, 0x42), NOTEPAD, NOTEPAD));
+}
+
+/// A capture in another recording keeps nothing of the last one's windows,
+/// whatever handles its actions hold.
+#[test]
+fn a_capture_in_another_recording_keeps_none_of_the_last_ones_windows() {
+    let mut kept = IntroductionsKept::default();
+    let mut first = kept.session_for("r1", &[]);
+    assert!(!first.switch_before(&key_in(NOTEPAD, 0x41), NOTEPAD, NOTEPAD));
+    kept.keep("r1", &first);
+
+    let mut other = kept.session_for("r2", &[NOTEPAD]);
+    assert!(other.switch_before(&key_in(NOTEPAD, 0x42), NOTEPAD, NOTEPAD));
+}
+
+/// A return to an earlier recording in the same run of the app keeps the
+/// windows that recording introduced: another recording's captures in
+/// between leave them as they were.
+#[test]
+fn regression_1125_a_return_to_an_earlier_recording_keeps_its_windows() {
+    let mut kept = IntroductionsKept::default();
+    let mut first = kept.session_for("r1", &[]);
+    assert!(!first.switch_before(&key_in(NOTEPAD, 0x41), NOTEPAD, NOTEPAD));
+    kept.keep("r1", &first);
+    let mut other = kept.session_for("r2", &[]);
+    assert!(!other.switch_before(&key_in(DIALOG, 0x46), DIALOG, DIALOG));
+    kept.keep("r2", &other);
+
+    let mut back = kept.session_for("r1", &[NOTEPAD]);
+    assert!(!back.switch_before(&key_in(NOTEPAD, 0x42), NOTEPAD, NOTEPAD));
+    assert!(back.switch_before(&key_in(DIALOG, 0x47), DIALOG, DIALOG));
 }
 
 /// The process every test event comes from (`make_raw_event`).

@@ -758,6 +758,11 @@
       "governed-by": ["area:extension/capture", "docs/technical/session-format.md"]
     },
     {
+      "path": "packages/extension/lib/context-introductions.js",
+      "reason": "the extension's record of the tabs a capture session introduced decides when a context_switch enters the stream ahead of an action, bearing on the format's context-introduction rule, so it owes the session-format doc on top of its capture-area governance; declared single-source as the navigation logic beside it is, for the same reason. The per-platform schemas remain authoritative for field semantics.",
+      "governed-by": ["area:extension/capture", "docs/technical/session-format.md"]
+    },
+    {
       "path": "packages/desktop/src/adapter-tauri.js",
       "reason": "the desktop adapter collects and redacts captured actions into .docent.json data, so it owes the session-format doc on top of its capture-area governance; declared single-source (its governing set stated here as its covering areas' whole doc sets plus that one doc) so the pointer to the format doc does not resolve at area granularity and drag the format-contract area's other docs onto it — the amplification the sync re-cut terminated on the shared chokepoints. The per-platform schemas remain authoritative for field semantics.",
       "governed-by": [

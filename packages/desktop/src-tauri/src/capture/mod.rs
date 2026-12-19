@@ -111,6 +111,16 @@ pub trait CaptureLayer: Send + 'static {
     /// no timings.
     fn set_timings_measuring(&mut self, _measuring: bool) {}
 
+    /// The recording the next capture starts in, and the windows its entries
+    /// are in (every version of its steps and the step's pending actions).
+    /// Where it holds any, no action of that capture is the recording's first
+    /// context; a window the last capture in the same recording introduced
+    /// stays introduced only while the recording holds an entry in it, so the
+    /// first action in any other takes the switch that introduces it
+    /// (DCP-20). Holds for every capture started after, until told otherwise.
+    /// The default does nothing, for a backend that writes no switches.
+    fn set_recording_contexts(&mut self, _recording: &str, _windows: &[i64]) {}
+
     /// Check if capture is currently active.
     fn is_active(&self) -> bool;
 

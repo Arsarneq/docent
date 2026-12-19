@@ -1012,8 +1012,10 @@ btnNewRecordingCancel.addEventListener('click', () => showView('project'));
 
 btnNewRecordingCreate.addEventListener('click', async () => {
   const name = newRecordingName.value.trim() || 'Untitled Recording';
+  // Waited for (DCP-2: what a stop drains arrives apart from its result), so
+  // the discard below takes it too and none of it lands in the new recording.
   if (isRecording) {
-    await invoke('stop_capture');
+    await stopWithCompleteness();
     isRecording = false;
   }
   const recording = createRecording(activeProject, name);
@@ -1250,7 +1252,7 @@ btnToggleRecording.addEventListener('click', async () => {
     await invoke('stop_capture');
     isRecording = false;
   } else if (rerecordLogicalId !== null) {
-    await invoke('start_capture', { pid: null });
+    await startCapture();
     isRecording = true;
   } else {
     await startPlainCapture();
@@ -1276,11 +1278,38 @@ btnCommitStep.addEventListener('click', () =>
 
 btnClearStep.addEventListener('click', async () => {
   if (!(await confirm('Clear all recorded actions for this step?'))) return;
+  await clearStep();
+});
+
+/**
+ * Discard the step's pending actions. A running capture is stopped first and
+ * waited for (DCP-2: what its stop drains arrives apart from the stop's
+ * result), so the discard also takes what it drains, then started again: the
+ * new capture is told the recording's actions without the discarded ones, so
+ * a window introduced only by them is introduced again before its next action
+ * (DCP-20, docent#1125).
+ */
+async function clearStep() {
+  const wasRecording = isRecording;
+  if (wasRecording) {
+    await stopWithCompleteness();
+    isRecording = false;
+  }
   adapter.clearPendingActions();
   pendingCount = 0;
   updateCommitButton();
   clearLiveActionList();
-});
+  try {
+    if (wasRecording) {
+      // A re-record's capture measures no timings; the hold it set stays.
+      if (rerecordLogicalId !== null) await startCapture();
+      else await startPlainCapture();
+      isRecording = true;
+    }
+  } finally {
+    updateRecordingUI();
+  }
+}
 
 // ─── Simple mode handlers ─────────────────────────────────────────────────────
 
@@ -1295,10 +1324,7 @@ btnCommitStepSimple.addEventListener('click', () => commitStepSimple(rerecordLog
 
 btnClearStepSimple.addEventListener('click', async () => {
   if (!(await confirm('Clear all recorded actions for this step?'))) return;
-  adapter.clearPendingActions();
-  pendingCount = 0;
-  updateCommitButton();
-  clearLiveActionList();
+  await clearStep();
 });
 
 async function commitStepSimple(logicalId) {
@@ -1505,8 +1531,10 @@ function renderStepList() {
 async function openRerecord(step) {
   rerecordLogicalId = step.logical_id;
   previousRecordingView = isRecording;
+  // Waited for, so the discard below takes what the stop drains too: it
+  // belongs to the step left, not to the re-record's take (DCP-2).
   if (isRecording) {
-    await invoke('stop_capture');
+    await stopWithCompleteness();
     isRecording = false;
   }
   adapter.clearPendingActions();
@@ -1525,7 +1553,7 @@ async function openRerecord(step) {
   // Start fresh capture for re-recording. Its take is hidden by the
   // recording, so no capture timings are measured while the re-record is open.
   await invoke('set_capture_timings_measuring', { measuring: false });
-  await invoke('start_capture', { pid: null });
+  await startCapture();
   isRecording = true;
   updateRecordingUI();
   updateCommitButton();
@@ -1540,6 +1568,26 @@ async function startPlainCapture() {
   // A new capture has fresh hooks: a warning about the last one is over.
   captureWarning.classList.add('hidden');
   await invoke('set_capture_timings_measuring', { measuring: true });
+  await startCapture();
+}
+
+/**
+ * Start a capture, telling it first which recording it records into and the
+ * windows that recording's entries are in (its steps, every version, and the
+ * step's pending actions): a window the last capture in the same recording
+ * introduced stays introduced only while the recording holds an entry in it,
+ * so one only discarded actions held takes its switch again (DCP-20,
+ * docent#1125).
+ */
+async function startCapture() {
+  const windows = new Set();
+  const note = (action) => action.context_id != null && windows.add(action.context_id);
+  for (const step of activeRecording?.steps ?? []) (step.actions ?? []).forEach(note);
+  adapter.getPendingActions().forEach(note);
+  await invoke('set_recording_contexts', {
+    recording: activeRecording?.recording_id ?? '',
+    windows: [...windows],
+  });
   await invoke('start_capture', { pid: null });
 }
 
