@@ -34,6 +34,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startValueWindow } from './value-window.js';
+import { finishDriverRun, reportDriverLogs } from './driver-log.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const DEVTOOLS_PORT = 9333;
@@ -251,7 +252,8 @@ export function waitUntilAnswering(processName, { timeoutMs = 15_000 } = {}) {
 /**
  * Sends real keyboard and mouse input with the driver (driver/drive.ps1,
  * steps as its README describes). Throws with the driver's log when it stops
- * early.
+ * early. The log of every run is kept for the test, and a failed test prints
+ * and attaches it (helpers/driver-log.js).
  */
 export function sendInput(steps, { gapMs = 30 } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'docent-input-'));
@@ -274,9 +276,16 @@ export function sendInput(steps, { gapMs = 30 } = {}) {
   );
   const logText = existsSync(log) ? readFileSync(log, 'utf8') : '';
   rmSync(dir, { recursive: true, force: true });
-  if (r.status !== 0)
-    throw new Error(`drive.ps1: rc ${r.status}: ${r.stdout}${r.stderr}\n${logText}`);
-  return logText;
+  return finishDriverRun(currentTestInfo(), { ...r, logText });
+}
+
+/** The running test's info, or none when called outside a test. */
+function currentTestInfo() {
+  try {
+    return base.info();
+  } catch {
+    return undefined;
+  }
 }
 
 /** Waits until a file exists and returns its text. */
@@ -389,13 +398,15 @@ const reported = new WeakSet();
 
 /**
  * What was on the screen when a test failed: the windows (printed, so the job
- * log has them) and a screenshot (attached to the test's results). The
+ * log has them) and a screenshot (attached to the test's results), after the
+ * logs of the test's input driver runs (helpers/driver-log.js). The
  * fixtures call it as they end, before they end the app or Notepad, so every
  * spec that uses them gets the report; it runs once per test.
  */
 function reportScreenOnFailure(testInfo) {
   if (testInfo.status === testInfo.expectedStatus || reported.has(testInfo)) return;
   reported.add(testInfo);
+  reportDriverLogs(testInfo);
   const png = testInfo.outputPath('screen.png');
   const r = spawnSync('powershell', [...POWERSHELL, join(here, 'screen.ps1'), '-Png', png], {
     encoding: 'utf8',
