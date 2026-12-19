@@ -5461,29 +5461,45 @@ unsafe fn win32_file_name_text(dialog: HWND) -> Option<String> {
 /// its address bar's breadcrumb toolbar, the folder behind a label
 /// ([`path_in_address_label`](super::element_mapping::path_in_address_label)).
 /// `None` when no toolbar holds such a text.
-unsafe fn win32_dialog_directory(dialog: HWND) -> Option<String> {
+unsafe fn win32_dialog_directory(dialog: HWND, read: DialogRead) -> Option<String> {
     unsafe { descendant_windows(dialog) }
         .into_iter()
         .filter(|&h| unsafe { get_class_name(h) } == "ToolbarWindow32")
         .filter_map(|h| unsafe { control_text(h) })
-        .find_map(|text| unsafe { folder_in_address_label(&text) })
+        .find_map(|text| unsafe { folder_in_address_label(&text, read) })
 }
 
 /// The folder a file dialog's address band text names behind its label: the
 /// path it shows, or, where it shows a known folder by its display name
 /// ("Address: Desktop"), that folder's real path from the shell's
-/// known-folder list (docent#1109).
-unsafe fn folder_in_address_label(text: &str) -> Option<String> {
+/// known-folder list (docent#1109). The release read takes the list only
+/// once it has been read, and never reads it within its budget.
+unsafe fn folder_in_address_label(text: &str, read: DialogRead) -> Option<String> {
     super::element_mapping::path_in_address_label(text)
         .map(str::to_string)
         .or_else(|| {
+            let known = match read {
+                DialogRead::AnyWay => unsafe { known_folders() },
+                DialogRead::Win32Only => known_folders_read(),
+            };
+            let path = super::element_mapping::known_folder_in_address_label(text, known)?;
             // A folder below a known one is joined by the names the bar
             // shows, which are display names too: only a folder that is
-            // there on disk is taken, never a guess.
-            super::element_mapping::known_folder_in_address_label(text, unsafe { known_folders() })
-                .filter(|path| std::path::Path::new(path).is_dir())
+            // there on disk is taken, never a guess. A known folder itself
+            // was checked when the list was read.
+            let listed = known
+                .iter()
+                .any(|(_, own)| own.to_lowercase() == path.to_lowercase());
+            (listed || std::path::Path::new(&path).is_dir()).then_some(path)
         })
 }
+
+/// The known folders, where the list has been read; empty before that.
+fn known_folders_read() -> &'static [(String, String)] {
+    KNOWN_FOLDERS.get().map(Vec::as_slice).unwrap_or(&[])
+}
+
+static KNOWN_FOLDERS: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
 
 /// The shell's known folders that are folders on disk, each by its display
 /// name and path, kept once read in full for the rest of the app's run: the
@@ -5491,12 +5507,11 @@ unsafe fn folder_in_address_label(text: &str) -> Option<String> {
 /// than a release read may wait. Empty, and read again at the next call,
 /// where the shell's known-folder manager did not answer.
 unsafe fn known_folders() -> &'static [(String, String)] {
-    static KNOWN: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
-    if let Some(known) = KNOWN.get() {
+    if let Some(known) = KNOWN_FOLDERS.get() {
         return known;
     }
     match unsafe { read_known_folders() } {
-        Some(read) => KNOWN.get_or_init(|| read),
+        Some(read) => KNOWN_FOLDERS.get_or_init(|| read),
         None => &[],
     }
 }
@@ -5629,7 +5644,7 @@ fn file_dialog_path(
     let directory = if super::element_mapping::is_full_path(&filename) {
         None
     } else {
-        unsafe { win32_dialog_directory(hwnd) }.or_else(|| match read {
+        unsafe { win32_dialog_directory(hwnd, read) }.or_else(|| match read {
             DialogRead::AnyWay => unsafe { read_file_dialog_directory(uia, &dialog_element()?) },
             DialogRead::Win32Only => None,
         })
@@ -5666,7 +5681,7 @@ pub(crate) unsafe fn read_file_dialog_directory(
     for i in 0..count {
         if let Ok(tb) = toolbars.GetElement(i) {
             let name = get_string_property(&tb, UIA_NamePropertyId);
-            if let Some(path) = unsafe { folder_in_address_label(&name) } {
+            if let Some(path) = unsafe { folder_in_address_label(&name, DialogRead::AnyWay) } {
                 return Some(path);
             }
         }
@@ -9067,8 +9082,9 @@ mod file_dialog_read_tests {
                     read_file_dialog_directory(uia, &element)?,
                 ))
             });
-            let by_win32 =
-                unsafe { win32_file_name_text(dialog).zip(win32_dialog_directory(dialog)) };
+            let by_win32 = unsafe {
+                win32_file_name_text(dialog).zip(win32_dialog_directory(dialog, DialogRead::AnyWay))
+            };
             assert!(by_uia.is_some(), "the UIA tree read nothing");
             assert_eq!(by_win32, by_uia);
             assert_eq!(by_win32.map(|(_, dir)| dir), Some(opened.dir.clone()));
@@ -9128,7 +9144,11 @@ mod file_dialog_read_tests {
                 timed(&|| unsafe { get_window_title(dialog) }),
                 timed(&|| format!("{} windows", unsafe { descendant_windows(dialog) }.len())),
                 timed(&|| format!("{:?}", unsafe { win32_file_name_text(dialog) })),
-                timed(&|| format!("{:?}", unsafe { win32_dialog_directory(dialog) })),
+                timed(&|| {
+                    format!("{:?}", unsafe {
+                        win32_dialog_directory(dialog, DialogRead::Win32Only)
+                    })
+                }),
                 timed(&|| {
                     let toolbars: Vec<String> = unsafe { descendant_windows(dialog) }
                         .into_iter()

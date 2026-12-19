@@ -34,7 +34,7 @@ The pre-capture describers read what a press or its release needs read while the
 
 ## Pre-capture at a click
 
-The mouse hook asks a pre-capture describer for the pressed element and waits for the answer within a budget (DCP-1). The file dialog a left click on its Save or Open button confirms is read the same way at the release, with a budget of its own of the same length: the dialog gets the release only once the hook returns, so it is still open (DCP-6). The system's list of known folders, which gives the folder where the dialog's address bar names a known folder by its display name, is read once per app run, on a thread of its own, when the describer first starts. The budget is set when the capture session starts (`src/capture/timing.rs`):
+The mouse hook asks a pre-capture describer for the pressed element and waits for the answer within a budget (DCP-1). The file dialog a left click on its Save or Open button confirms is read the same way at the release, with a budget of its own of the same length: the dialog gets the release only once the hook returns, so it is still open (DCP-6). The budget is set when the capture session starts (`src/capture/timing.rs`):
 
 | The user's `LowLevelHooksTimeout` setting, as read at the session's start | Hook timeout used                                                                                          |
 | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
