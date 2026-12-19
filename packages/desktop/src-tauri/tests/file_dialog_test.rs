@@ -255,6 +255,16 @@ mod file_dialog_navigation {
     const UIA_LIST_ITEM_CONTROL_TYPE_ID: i32 = 50007;
     const UIA_TREE_ITEM_CONTROL_TYPE_ID: i32 = 50024;
 
+    /// Poll `poll` every 100 ms until it gives a value or `budget` has gone.
+    /// `Ok` carries the value and the time waited; `Err` the time waited.
+    fn wait_for<T>(
+        mut poll: impl FnMut() -> Option<T>,
+        budget: Duration,
+    ) -> Result<(T, Duration), Duration> {
+        let _ = (&mut poll, budget);
+        Err(Duration::ZERO)
+    }
+
     /// One named descendant of the dialog, as `DialogUia::descendants` reads it.
     struct Descendant {
         name: String,
@@ -315,24 +325,33 @@ mod file_dialog_navigation {
             matches: impl Fn(&str) -> bool,
             timeout_ms: u64,
         ) -> Option<(i32, i32)> {
-            let start = std::time::Instant::now();
-            loop {
-                let found = self.descendants().into_iter().find_map(|d| {
-                    let clickable = d.control_type == control_type && !d.offscreen;
-                    if clickable && matches(&d.name) {
-                        d.centre
-                    } else {
-                        None
-                    }
-                });
-                if found.is_some() {
-                    return found;
-                }
-                if start.elapsed() > Duration::from_millis(timeout_ms) {
-                    return None;
-                }
-                thread::sleep(Duration::from_millis(100));
-            }
+            self.find_on_screen_timed(control_type, matches, Duration::from_millis(timeout_ms))
+                .ok()
+                .map(|(centre, _)| centre)
+        }
+
+        /// `find_on_screen` that also says how long the lookup took: `Ok`
+        /// carries the centre and the time waited, `Err` the time waited when
+        /// `budget` ran out.
+        fn find_on_screen_timed(
+            &self,
+            control_type: i32,
+            matches: impl Fn(&str) -> bool,
+            budget: Duration,
+        ) -> Result<((i32, i32), Duration), Duration> {
+            wait_for(
+                || {
+                    self.descendants().into_iter().find_map(|d| {
+                        let clickable = d.control_type == control_type && !d.offscreen;
+                        if clickable && matches(&d.name) {
+                            d.centre
+                        } else {
+                            None
+                        }
+                    })
+                },
+                budget,
+            )
         }
 
         /// Every named descendant of the dialog, with its control type,
@@ -602,5 +621,51 @@ mod file_dialog_navigation {
              a focus change writes nothing.",
             focus_events.len()
         );
+    }
+    /// The wait itself, against a stand-in dialog that shows the target after
+    /// a set time, so a slow load is a case that can be run on purpose and
+    /// not only met by chance on a slow runner.
+    mod waiting {
+        use super::*;
+        use std::time::Instant;
+
+        /// A dialog whose drive shows up `after` the first look.
+        fn drive_after(after: Duration) -> impl FnMut() -> Option<(i32, i32)> {
+            let started = Instant::now();
+            move || (started.elapsed() >= after).then_some((10, 20))
+        }
+
+        #[test]
+        fn a_slow_load_is_waited_out() {
+            let slow = Duration::from_millis(1500);
+            let (centre, waited) = wait_for(drive_after(slow), Duration::from_secs(10))
+                .expect("a drive that shows up inside the budget is not a miss");
+            assert_eq!(centre, (10, 20));
+            assert!(
+                waited >= slow,
+                "returned after {waited:?}, before the drive showed up at {slow:?}"
+            );
+        }
+
+        #[test]
+        fn a_drive_that_never_shows_up_says_how_long_it_waited() {
+            let budget = Duration::from_millis(400);
+            let waited = wait_for(drive_after(Duration::from_secs(60)), budget)
+                .expect_err("a drive that is not there at the end of the budget is a miss");
+            assert!(
+                waited >= budget,
+                "gave up after {waited:?}, inside the {budget:?} budget"
+            );
+        }
+
+        #[test]
+        fn a_drive_that_is_there_returns_at_once() {
+            let (_, waited) = wait_for(drive_after(Duration::ZERO), Duration::from_secs(10))
+                .expect("nothing to wait for");
+            assert!(
+                waited < Duration::from_millis(500),
+                "waited {waited:?} for a drive that was already there"
+            );
+        }
     }
 }
