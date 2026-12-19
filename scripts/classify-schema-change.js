@@ -6,7 +6,9 @@
  *   patch — documentation-only changes (description and title
  *           clarifications), and introduction of a known x- annotation
  *   minor — new OPTIONAL fields, new action types, new enum values, pure
- *           type widenings, additionalProperties relaxations
+ *           type widenings, additionalProperties relaxations, a
+ *           dependentRequired entry between optional fields added in the
+ *           same change to an object that accepted no undeclared key
  *   major — new REQUIRED fields, removed fields, renamed fields (= remove+add),
  *           changed semantics, changed/narrowed types, removed enum values,
  *           introduced/removed/changed value constraints, required-status
@@ -249,6 +251,10 @@ function walk(oldNode, newNode, path, add) {
         diffSchemaMap(ov, nv, childPath, add);
         break;
       }
+      case 'dependentRequired': {
+        diffDependentRequired(oldNode, newNode, childPath, add);
+        break;
+      }
       case 'oneOf':
       case 'anyOf':
       case 'allOf': {
@@ -318,6 +324,47 @@ function diffSchemaMap(oldMap, newMap, path, add) {
     else if (!(name in newMap)) add('major', childPath, 'constraint removed');
     else if (!deepEqual(oldMap[name], newMap[name]))
       walk(oldMap[name], newMap[name], childPath, add);
+  }
+}
+
+/**
+ * dependentRequired diff, entry by entry. An entry added is minor where its own
+ * field and every field it lists are optional properties this same change adds
+ * to an object that accepted no undeclared key before the change: no file the
+ * earlier schema accepted holds any of them there, so the entry can make none
+ * of those files invalid. Every other difference is major: an entry on an
+ * object that accepted undeclared keys, an entry that names a field the object
+ * had before or does not declare, an entry removed or changed, and a value that
+ * is not a map of field-name lists.
+ */
+function diffDependentRequired(oldNode, newNode, path, add) {
+  const inOld = 'dependentRequired' in oldNode;
+  const oldMap = oldNode.dependentRequired;
+  const newMap = newNode.dependentRequired;
+  if ((inOld && !isObject(oldMap)) || !isObject(newMap)) {
+    const what = !inOld ? 'added' : newMap === undefined ? 'removed' : 'changed';
+    add('major', path, `constraint ${what}`);
+    return;
+  }
+  const before = inOld ? oldMap : {};
+  const had = isObject(oldNode.properties) ? oldNode.properties : {};
+  const has = isObject(newNode.properties) ? newNode.properties : {};
+  const required = new Set(Array.isArray(newNode.required) ? newNode.required : []);
+  const wasClosed = oldNode.additionalProperties === false && !('patternProperties' in oldNode);
+  const addedOptional = (field) =>
+    typeof field === 'string' &&
+    Object.hasOwn(has, field) &&
+    !Object.hasOwn(had, field) &&
+    !required.has(field);
+  for (const name of new Set([...Object.keys(before), ...Object.keys(newMap)])) {
+    const childPath = `${path}/${segment(name)}`;
+    if (!Object.hasOwn(before, name)) {
+      const listed = newMap[name];
+      if (wasClosed && Array.isArray(listed) && [name, ...listed].every(addedOptional))
+        add('minor', childPath, 'dependentRequired between fields added in the same change');
+      else add('major', childPath, 'constraint added');
+    } else if (!Object.hasOwn(newMap, name)) add('major', childPath, 'constraint removed');
+    else if (!deepEqual(before[name], newMap[name])) add('major', childPath, 'constraint changed');
   }
 }
 

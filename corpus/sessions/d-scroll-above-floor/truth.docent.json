@@ -122,7 +122,14 @@
               "scroll_top": 50,
               "scroll_left": -1,
               "delta_y": 600,
-              "delta_x": 0
+              "delta_x": 0,
+              "modifiers": {
+                "ctrl": false,
+                "shift": false,
+                "alt": false,
+                "meta": false,
+                "alt_graph": false
+              }
             }
           ],
           "deleted": false,

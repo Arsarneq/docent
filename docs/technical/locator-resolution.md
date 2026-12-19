@@ -127,16 +127,18 @@ non-piercing matching):
 | `role_name`   | elements whose role equals `role` and whose name equals `name`, role and name by the rules of [Session Format — Role, name and label on the extension](../technical/session-format.md#role-name-and-label-on-the-extension); `role_source` and `name_from` take no part |
 | `label`       | elements that have a label associated by `mechanism` whose text, by the same section's rules, equals `value`                                                                                                                                                            |
 
-**Desktop** (queries run over the bound top-level window, Control view,
-window itself included):
+**Desktop** (queries run over the bound top-level window, window itself
+included, in the UI Automation Control view; for the `element` of a `scroll`,
+in the Raw view over that same window, a view that leaves no element out
+(desktop DCP-13)):
 
-| `strategy`      | Live query                                                                                 |
-| --------------- | ------------------------------------------------------------------------------------------ |
-| `automation_id` | elements whose AutomationId equals `value`                                                 |
-| `role_name`     | elements whose **non-localized** control type equals `role` AND whose name equals `name`   |
-| `class_name`    | elements whose class name equals `value`                                                   |
-| `labeled_by`    | elements whose label relation resolves to an element named `value`                         |
-| `tree_path`     | the element reached by walking `value`'s segments from the window root in the Control view |
+| `strategy`      | Live query                                                                               |
+| --------------- | ---------------------------------------------------------------------------------------- |
+| `automation_id` | elements whose AutomationId equals `value`                                               |
+| `role_name`     | elements whose **non-localized** control type equals `role` AND whose name equals `name` |
+| `class_name`    | elements whose class name equals `value`                                                 |
+| `labeled_by`    | elements whose label relation resolves to an element named `value`                       |
+| `tree_path`     | the element reached by walking `value`'s segments from the window root in that view      |
 
 **LR-11.** Reserved strategies have no application semantics until the capture
 work that emits them lands; conformance vectors cover emitted strategies only.

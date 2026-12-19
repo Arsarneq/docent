@@ -215,6 +215,7 @@ function _redactSensitive(action) {
 // one that enters no character (`key_enters_no_text`, internal to this
 // stream and dropped in _insertOrdered), and that key stays a key.
 const _NON_TEXT_KEY_NAMES = new Set([
+  'Alt',
   'Backspace',
   'Tab',
   'Enter',

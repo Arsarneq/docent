@@ -113,6 +113,37 @@ test.describe('Desktop Re-record — leaving drains before it discards', () => {
     });
   }
 
+  // Regression: #1125 — a re-record opened while recording stopped the
+  // capture without waiting for what the stop drains and cleared at once, so
+  // the typing still open in the step left arrived after the clear and became
+  // the re-record's first action, in a window only discarded actions had
+  // introduced.
+  // https://github.com/Arsarneq/docent/issues/1125
+  test('regression_1125_what_the_stop_drains_at_a_re_record_start_is_discarded', async ({
+    page,
+  }) => {
+    await openPanel(page, server);
+    await seedRecordedStep(page, {
+      project: 'P',
+      recording: 'A',
+      actions: [click('a')],
+      narration: 'a1',
+    });
+    await expect(page.locator('#recording-badge')).toHaveText('Recording');
+    await page.evaluate(
+      (drained) => {
+        window.__drainOnNextStop = drained;
+      },
+      { ...click('held in the step left'), timestamp: Date.now() },
+    );
+    await page.locator('[data-action="edit"]').first().click();
+    await expect(page.locator('#rerecord-banner')).toBeVisible();
+    // Past the drain's delivery, whichever order the panel took.
+    await page.waitForTimeout(300);
+
+    await expect(page.locator('#pending-action-count')).toHaveText('0');
+  });
+
   // Cancel on a re-record opened while paused ends its capture: the stop's
   // drained action arrives after the stop's result, and is discarded with the
   // re-record all the same.
@@ -172,6 +203,49 @@ test.describe('Desktop Re-record — leaving drains before it discards', () => {
 
     const stops = (await invokedCommands(page)).filter((c) => c === 'stop_capture').length;
     expect(stops).toBe(stopsBefore + 1);
+    await expect(page.locator('#pending-action-count')).toHaveText('0');
+    await page.fill('#narration-input', 'a2');
+    await expect(page.locator('#btn-commit-step')).toBeDisabled();
+  });
+  // Regression: #980 — Cancel on a re-record opened while recording left the
+  // capture running and cleared at once, so what the capture still held (typing
+  // open in its field) arrived after the clear and became a pending action of
+  // the next step.
+  // https://github.com/Arsarneq/docent/issues/980
+  test('regression_980_what_the_capture_still_holds_at_cancel_does_not_land_in_the_next_step', async ({
+    page,
+  }) => {
+    await openPanel(page, server);
+    await seedRecordedStep(page, {
+      project: 'P',
+      recording: 'A',
+      actions: [click('a')],
+      narration: 'a1',
+    });
+    await expect(page.locator('#recording-badge')).toHaveText('Recording');
+    await page.locator('[data-action="edit"]').first().click();
+    await expect(page.locator('#rerecord-banner')).toBeVisible();
+
+    await page.evaluate(
+      (drained) => {
+        window.__drainOnNextStop = drained;
+      },
+      { ...click('held for the re-record'), timestamp: Date.now() },
+    );
+    const before = await invokedCommands(page);
+    await page.click('#btn-rerecord-cancel');
+    await expect(page.locator('#rerecord-banner')).toBeHidden();
+    // Past the drain's delivery, whichever order the panel took.
+    await page.waitForTimeout(300);
+
+    // The capture was ended, so what it held was drained and discarded, and it
+    // runs again as the recording's own.
+    const since = (await invokedCommands(page)).slice(before.length);
+    expect(since.filter((c) => c === 'stop_capture' || c === 'start_capture')).toEqual([
+      'stop_capture',
+      'start_capture',
+    ]);
+    await expect(page.locator('#recording-badge')).toHaveText('Recording');
     await expect(page.locator('#pending-action-count')).toHaveText('0');
     await page.fill('#narration-input', 'a2');
     await expect(page.locator('#btn-commit-step')).toBeDisabled();

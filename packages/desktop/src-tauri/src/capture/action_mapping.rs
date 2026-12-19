@@ -109,6 +109,7 @@ pub enum NativeEvent {
         scroll_left: f64,
         delta_y: f64,
         delta_x: f64,
+        modifiers: Modifiers,
     },
     /// Window focus changed.
     WindowFocus {
@@ -267,12 +268,14 @@ pub fn map_event(
             scroll_left,
             delta_y,
             delta_x,
+            modifiers,
         } => ActionPayload::Scroll {
             element: element.clone(),
             scroll_top: *scroll_top,
             scroll_left: *scroll_left,
             delta_y: *delta_y,
             delta_x: *delta_x,
+            modifiers: modifiers.clone(),
         },
         NativeEvent::WindowFocus { source, title } => ActionPayload::ContextSwitch {
             source: source.clone(),
@@ -618,15 +621,20 @@ mod tests {
             scroll_left: 0.0,
             delta_y: 50.0,
             delta_x: 0.0,
+            modifiers: test_modifiers(),
         };
         let action = map_event(&event, 9000, Some(1), CaptureMode::Accessibility, None);
 
         match &action.payload {
             ActionPayload::Scroll {
-                delta_y, delta_x, ..
+                delta_y,
+                delta_x,
+                modifiers,
+                ..
             } => {
                 assert_eq!(*delta_y, 50.0);
                 assert_eq!(*delta_x, 0.0);
+                assert_eq!(*modifiers, test_modifiers());
             }
             _ => panic!("expected Scroll payload"),
         }

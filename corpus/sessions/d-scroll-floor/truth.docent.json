@@ -121,7 +121,14 @@
                 "width": 600,
                 "height": 400
               },
-              "preferred_languages": ["en-US"]
+              "preferred_languages": ["en-US"],
+              "modifiers": {
+                "ctrl": false,
+                "shift": false,
+                "alt": false,
+                "meta": false,
+                "alt_graph": false
+              }
             }
           ],
           "deleted": false,

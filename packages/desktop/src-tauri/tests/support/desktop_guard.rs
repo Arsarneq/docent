@@ -93,12 +93,10 @@ pub fn describe_window(hwnd: HWND) -> String {
     )
 }
 
-/// The top-level windows a person could see now: shown, not cloaked, and
-/// with an area.
-fn windows_on_the_desktop() -> std::collections::BTreeSet<isize> {
-    use docent_desktop_lib::capture::win32_bindings::{
-        EnumWindows, GetWindowRect, IsWindowVisible, LPARAM, RECT,
-    };
+/// Every top-level window, shown or not, in the system's top-to-bottom
+/// order.
+fn top_level_windows() -> Vec<HWND> {
+    use docent_desktop_lib::capture::win32_bindings::{EnumWindows, LPARAM};
     unsafe extern "system" fn collect(hwnd: HWND, found: LPARAM) -> windows_core::BOOL {
         let found = &mut *(found.0 as *mut Vec<HWND>);
         found.push(hwnd);
@@ -109,6 +107,13 @@ fn windows_on_the_desktop() -> std::collections::BTreeSet<isize> {
         let _ = EnumWindows(Some(collect), LPARAM(&mut found as *mut Vec<HWND> as isize));
     }
     found
+}
+
+/// The top-level windows a person could see now: shown, not cloaked, and
+/// with an area.
+fn windows_on_the_desktop() -> std::collections::BTreeSet<isize> {
+    use docent_desktop_lib::capture::win32_bindings::{GetWindowRect, IsWindowVisible, RECT};
+    top_level_windows()
         .into_iter()
         .filter(|&hwnd| unsafe {
             let mut rect = RECT::default();
@@ -119,6 +124,18 @@ fn windows_on_the_desktop() -> std::collections::BTreeSet<isize> {
                 && rect.bottom > rect.top
         })
         .map(|hwnd| hwnd.0 as isize)
+        .collect()
+}
+
+/// Every shown top-level window, cloaked or not, each as [`describe_window`]
+/// describes it, in the system's top-to-bottom order: for a setup failure
+/// that has to say which windows there were.
+pub fn describe_shown_windows() -> Vec<String> {
+    use docent_desktop_lib::capture::win32_bindings::IsWindowVisible;
+    top_level_windows()
+        .into_iter()
+        .filter(|&hwnd| unsafe { IsWindowVisible(hwnd) }.as_bool())
+        .map(describe_window)
         .collect()
 }
 

@@ -1053,8 +1053,8 @@
   }
 
   /**
-   * The modifier keys that do nothing pressed alone. One pressed alone is no key
-   * press to write: an action states the modifiers held at it. The Meta key is
+   * The modifier keys. One pressed alone is no key press to write, but an Alt
+   * (altWaitingAlone): an action states the modifiers held at it. The Meta key is
    * not among them: the system acts on its press by itself, so it is written.
    */
   const MODIFIER_KEYS = ['Shift', 'Control', 'Alt', 'AltGraph'];
@@ -1105,7 +1105,8 @@
    * What a key press is, by its key value (#702):
    *
    *   - `modifier`: Shift, Ctrl, Alt or AltGr. Pressed alone it is no press to
-   *     write: an action states the modifiers held at it;
+   *     write, but an Alt (altWaitingAlone): an action states the modifiers
+   *     held at it;
    *   - `composed`: a key the input method takes (`Process`, an empty key
    *     value, or any key pressed while a composition is open), whose text
    *     arrives as the composition;
@@ -1123,6 +1124,24 @@
     if (MODIFIER_KEYS.includes(key)) return 'modifier';
     if (isComposing || key === '' || key === 'Process') return 'composed';
     return key === 'Dead' || [...key].length === 1 ? 'character' : 'named';
+  }
+
+  /**
+   * Whether text the browser entered is what a key that is no character key
+   * enters by itself: Tab its tab character, Enter a paragraph or a line
+   * break. With a dead key waiting the browser enters it where it otherwise
+   * would not (in the field Tab moved the focus to; behind an Enter the page
+   * cancelled). It is the key's effect, and no text the person typed.
+   *
+   * @param {string} key — the key's name, as its `key` action carries it
+   * @param {string} inputType — the `input` event's type
+   * @param {string|null} data — the `input` event's data
+   * @returns {boolean}
+   */
+  function isKeysOwnText(key, inputType, data) {
+    if (key === 'Tab') return inputType === 'insertText' && data === '\t';
+    if (key === 'Enter') return inputType === 'insertParagraph' || inputType === 'insertLineBreak';
+    return false;
   }
 
   /**
@@ -1204,6 +1223,29 @@
       return was || down.has('AltRight');
     }
     return was;
+  }
+
+  /**
+   * The Alt that waits to be known as pressed alone, by its `code`, after key
+   * event `e`, where `waiting` is the answer before it and `down` the keys this
+   * document saw go down. An Alt pressed with no Ctrl, Shift, Meta or other Alt
+   * held waits; its repeats leave it waiting; any other key press ends the wait,
+   * and so does its own release, before which the caller reads the wait: an Alt
+   * let go while it still waits was pressed alone (#759). A pointer press and a
+   * wheel turn end the wait too, which is the caller's to note. The right Alt
+   * the browser names `AltGraph` is no Alt here.
+   *
+   * @param {string|null} waiting
+   * @param {{type: string, code: string, key: string, repeat: boolean, ctrlKey?: boolean, shiftKey?: boolean, metaKey?: boolean}} e — a keydown or keyup
+   * @param {{has(code: string): boolean}} down
+   * @returns {string|null}
+   */
+  function altWaitingAlone(waiting, e, down) {
+    if (e.type === 'keyup') return e.code === waiting ? null : waiting;
+    if (e.repeat && e.code === waiting) return waiting;
+    if (e.key !== 'Alt' || e.repeat) return null;
+    const otherAlt = e.code === 'AltLeft' ? 'AltRight' : 'AltLeft';
+    return e.ctrlKey || e.shiftKey || e.metaKey || down.has(otherAlt) ? null : e.code;
   }
 
   /**
@@ -1330,6 +1372,9 @@
     fieldsEditedByKey.delete(el);
     entryLastWritten.set(el, value);
     entryMadeAgain.delete(el);
+    // An entry as it stood at an earlier key press says nothing of what the
+    // field holds now.
+    if (value === el.value) valueLeftByKeyBehind.delete(el);
     // The text being composed in the field is in the entry written: the
     // composition's end enters it again only if it is composed on from here.
     if (composition?.field === el) {
@@ -1529,13 +1574,15 @@
   // key enters nothing until the next key is pressed in its field (`dead`).
   // With a character key it is text or a key together with that press. A key
   // of another kind waits behind it (`behindDead`) while the browser handles
-  // that key: where the bare accent is entered then (`input` with inputType
-  // `insertText` in the dead key's own field), the dead key is text and only
-  // the key behind it is a `key`; otherwise both are keys, in the order
-  // pressed (#769). The field holding other text does not make such a dead
-  // key text: the key behind it can change the field by itself. The timer and a release leave a run and a dead key with
-  // nothing behind it waiting, and a press that does not belong with them
-  // ends the wait.
+  // that key: both are keys, in the order pressed, whether or not the
+  // browser enters the bare accent or the key's own text then, which is what
+  // the two keys made it do and no text the person typed (#774,
+  // `enteredByKeysThatWait`). In a sensitive element the dead key stays the
+  // element's masked entry where the accent is entered. The field holding
+  // other text does not make such a dead key text: the key behind it can
+  // change the field by itself. The timer and a release leave a run and a
+  // dead key with nothing behind it waiting, and a press that does not
+  // belong with them ends the wait.
   let pendingKeys = [];
   // The actions the browser caused while it handled a waiting press, other
   // than entries: written behind the press once it is known what it was.
@@ -1641,15 +1688,24 @@
     writingPendingKeys = true;
     try {
       for (const [at, press] of resolved.entries()) {
-        // A dead key with a key behind it is text only by the `input` for
-        // its accent in its own field (`pendingKeysBecameText`): the key
-        // behind it can change the field by itself.
-        const keyBehind = press.dead && resolved.slice(at + 1).some((later) => later.behindDead);
+        // A dead key with a key behind it is a key whatever its field holds
+        // by now: the key behind it can change the field by itself, and the
+        // accent the browser enters with it is the two keys' effect. So is a
+        // dead key at which the browser entered the accent of a dead key
+        // before it that was written as a `key` (`enteredByKeysThatWait`).
+        const keyBehind =
+          press.dead &&
+          (press.keyBehindDeadKey || resolved.slice(at + 1).some((later) => later.behindDead));
         const fieldChanged =
           press.textAtPress !== null && textHeld(press.field) !== press.textAtPress;
         if (fieldChanged && !keyBehind) {
           noteTextEntered(press.field);
         } else {
+          // Only behind a key that is no character key can the accent of a
+          // dead key written as a `key` still wait in the browser; the accent
+          // of a dead key at which the browser entered text waits no more.
+          if (press.keyBehindDeadKey) deadKeyWrittenIn = null;
+          else if (keyBehind) deadKeyWrittenIn = press.field;
           writeKeyPress(press);
         }
       }
@@ -1668,7 +1724,8 @@
    * character key after it.
    */
   const waitsForMore = (press, at, all) =>
-    press.byParts || (press.dead && all.slice(at).every((later) => later.dead));
+    press.byParts ||
+    (press.dead && !press.keyBehindDeadKey && all.slice(at).every((later) => later.dead));
 
   /** The browser entered text: the waiting presses it stands for were text. */
   function pendingKeysBecameText(e) {
@@ -1683,9 +1740,10 @@
       if (press.byParts) return press.field !== target && press.el !== e.target;
       // The key behind a dead key is no text: the text is the dead key's.
       if (press.behindDead) return true;
-      // With a key behind it, a dead key is text only where the typed text
-      // lands in its own field: that key's own character can land in the
-      // field the focus moved to (#769).
+      // With a key behind it, a dead key is text only in a sensitive element
+      // (anywhere else the text never reaches here, `enteredByKeysThatWait`),
+      // and there only where the typed text lands in its own field: that
+      // key's own character can land in the field the focus moved to (#769).
       if (press.dead && keyBehind) return !(typed && press.field === target);
       return press.dead ? !typed && !composed : !typed;
     });
@@ -1706,9 +1764,86 @@
     releaseHeldBehindPendingKeys();
   }
 
+  // What a field held once the browser had entered a waiting key's own text
+  // in it: no entry of the person's while the field still holds that, until
+  // text is entered in the field again, an entry of it is written, or it
+  // takes the focus anew.
+  const valueLeftByKeyBehind = new WeakMap();
+
+  // The field or editable content in which a dead key was last written as a
+  // `key`, while no character key has been pressed and no text typed since:
+  // its accent may still wait, and the browser can enter it at the next dead
+  // key pressed there (#773). Null otherwise.
+  let deadKeyWrittenIn = null;
+  // The key pressed behind a dead key that waited (`{ code, key }`), until
+  // it is released or another key is pressed: the browser can enter the
+  // accent and the key's own text in separate tasks, the later one after the
+  // presses were written. Null otherwise.
+  let keyBehindDeadKeyDown = null;
+  // A key that enters text by itself (Tab, Enter), written as a `key` with
+  // no dead key waiting (`{ code, key, secret }`), until it is released or
+  // another key is pressed: the text the browser enters for it is its effect
+  // (#1116). Null otherwise.
+  let keyWithOwnTextDown = null;
+
+  /**
+   * Whether the text the browser entered is what the keys that wait made it
+   * enter, and no text the person typed. Two cases, outside a sensitive
+   * element:
+   *   - a key waits behind a dead key, and the text is that key's own
+   *     (`isKeysOwnText`) or typed text (the dead key's bare accent, #774);
+   *   - a dead key waits alone, pressed where a dead key before it was
+   *     written as a `key` with no character key since, and the text is typed
+   *     text in that place (both accents, #773): that dead key is a `key` too.
+   * In a field, what it holds from here on is what its entry is compared
+   * with, as at taking the focus.
+   *
+   * @param {InputEvent} e
+   * @returns {boolean}
+   */
+  function enteredByKeysThatWait(e) {
+    const typed = e.inputType === 'insertText';
+    const target = e.composedPath?.()[0] ?? e.target;
+    const alone = pendingKeys.length === 1 ? pendingKeys[0] : null;
+    // On a sensitive element nothing here applies, whether it was one at the
+    // press or is one by now (ECP-9 states what is recorded there).
+    const open =
+      !pendingKeys.some((press) => press.secret || isSensitiveElement(press.field)) &&
+      !keyBehindDeadKeyDown?.secret &&
+      ![target, e.target].some(isSensitiveElement);
+    const behind =
+      keyBehindDeadKeyDown !== null &&
+      (typed || isKeysOwnText(keyBehindDeadKeyDown.key, e.inputType, e.data));
+    // A key that enters text by itself, in the field it was pressed in and
+    // with nothing selected there: what it replaced would be lost (#1116).
+    const own =
+      keyWithOwnTextDown !== null &&
+      !keyWithOwnTextDown.secret &&
+      !keyWithOwnTextDown.replaces &&
+      keyWithOwnTextDown.taker !== null &&
+      [target, e.target].some((el) => textTaker(el) === keyWithOwnTextDown.taker) &&
+      isKeysOwnText(keyWithOwnTextDown.key, e.inputType, e.data);
+    const again =
+      typed &&
+      alone !== null &&
+      alone.dead &&
+      alone.field === deadKeyWrittenIn &&
+      (alone.field === target || alone.el === e.target);
+    const entered = open && (behind || again || own);
+    if (entered && again) alone.keyBehindDeadKey = true;
+    if (entered && takesEntry(e.target)) {
+      fieldValueAtFocus.set(e.target, e.target.value);
+      valueLeftByKeyBehind.set(e.target, e.target.value);
+    }
+    return entered;
+  }
+
   /** Capture went off: nothing that waited is written. */
   function forgetPendingKeys() {
     pendingKeys = [];
+    deadKeyWrittenIn = null;
+    keyBehindDeadKeyDown = null;
+    keyWithOwnTextDown = null;
     heldBehindPendingKeys = [];
     editableAtKeyBehind = null;
     editableReadAtPress = false;
@@ -1759,6 +1894,10 @@
   // Whether a left Ctrl went up within the AltGr still held: Windows then
   // gives programs the right Alt as an Alt (leftCtrlLetGoWithinAltGr, #862).
   let leftCtrlLetGo = false;
+  // The Alt that waits to be known as pressed alone (altWaitingAlone, #759):
+  // its `code`, and the press as it is written if the Alt is let go while it
+  // still waits. Null while none waits.
+  let altAlone = null;
   /** What this document knows of the keys held, for `modifiersOf` (#862). */
   const keysKnown = () => ({
     windows: ON_WINDOWS,
@@ -1889,6 +2028,26 @@
   function textTaker(el) {
     const host = el?.isContentEditable === true ? editingHost(el) : el;
     return mayTakeText(host) ? host : null;
+  }
+
+  /**
+   * Whether nothing is selected in `el`, where it takes text: a text a key
+   * enters there inserts it and replaces nothing. A field whose selection
+   * cannot be read counts as one with text selected.
+   *
+   * @param {Element|null} el
+   * @returns {boolean}
+   */
+  function selectionCollapsedIn(el) {
+    const taker = textTaker(el);
+    if (!taker) return false;
+    if (taker.isContentEditable) {
+      const root = taker.getRootNode();
+      const selection = root.getSelection?.() ?? document.getSelection();
+      return selection?.isCollapsed ?? false;
+    }
+    const start = taker.selectionStart;
+    return typeof start === 'number' && start === taker.selectionEnd;
   }
 
   /** Mark `field` as having taken a paste or a drop; nothing is written. */
@@ -2104,6 +2263,8 @@
     'mousedown',
     (e) => {
       if (!e.isTrusted) return;
+      // An Alt held at a pointer press is a modifier (#759).
+      altAlone = null;
       notePressForScroll(e);
       if (!active) return;
       // A scroll still settling was made before this press of the left, the
@@ -2175,6 +2336,9 @@
   document.addEventListener(
     'click',
     (e) => {
+      // A click the page was sent with no press before it (a page that keeps
+      // its pointer press from becoming a mouse press) is a pointer press too.
+      if (e.isTrusted) altAlone = null;
       if (!active) return;
       if (!e.isTrusted) return;
       // A click with no pointer, sent while the browser handles a written key
@@ -2249,6 +2413,7 @@
   document.addEventListener(
     'contextmenu',
     (e) => {
+      if (e.isTrusted) altAlone = null;
       if (!active) return;
       if (!e.isTrusted) return;
       // A menu asked for with a key (the Menu key, Shift+F10) is that key's
@@ -2272,9 +2437,9 @@
   // ─── Keyboard capture ─────────────────────────────────────────────────────────
   // Writes every key press that is not text as a `key`, on the focused element
   // or on the body when nothing is focused: named keys (Enter, Backspace, F2),
-  // shortcuts, and character keys that entered no text. Shift, Ctrl, Alt and
-  // AltGr pressed alone, and keys the input method takes, are no press to
-  // write. Each press is written with the browser's own repeat flag, so a held
+  // shortcuts, and character keys that entered no text. Shift, Ctrl and AltGr
+  // pressed alone, and keys the input method takes, are no press to write; an
+  // Alt pressed alone is written when it is let go (`altAlone`). Each press is written with the browser's own repeat flag, so a held
   // key's generated presses are told from the physical one.
 
   /**
@@ -2324,6 +2489,9 @@
     (e) => {
       if (!e.isTrusted) return;
       leftCtrlLetGo = leftCtrlLetGoWithinAltGr(leftCtrlLetGo, e, keysDown);
+      // Read before this press is among the keys down: the other Alt held.
+      const altWaits = altWaitingAlone(altAlone?.code ?? null, e, keysDown);
+      if (altWaits === null || !active) altAlone = null;
       noteScrollInput(e);
       // A paste key marks its field also while the recording is off (ECP-15).
       if (!active) {
@@ -2392,6 +2560,9 @@
       const sensitiveHost = focused.slice(0, -1).findLast(isSensitiveElement) ?? null;
       const sensitiveField = isSensitiveElement(field) && !takesNoTypedText(field) ? field : null;
       const secret = character || altCode ? (sensitiveField ?? sensitiveHost) : null;
+      // The keys held at a masked character are not written on the scroll it
+      // causes either.
+      if (secret) scrollInputModifiers = null;
       // A press before this one that still waits has had its chance: the
       // browser enters a key's text before the next key. A run goes on with
       // a press that belongs to it. A dead key waits for the next key press
@@ -2405,8 +2576,13 @@
         ? (press) => press.byParts && press.field === field
         : keyBehindWaits
           ? undefined
-          : (press) => press.dead && press.field === field;
+          : (press) => press.dead && !press.keyBehindDeadKey && press.field === field;
       resolvePendingKeys(goesOn);
+      // A character key that is no dead key: no accent of a dead key written
+      // as a `key` waits past it.
+      if (mayBeText && !dead) deadKeyWrittenIn = null;
+      keyBehindDeadKeyDown = null;
+      keyWithOwnTextDown = null;
       // The entry the person made in the field is complete before this press,
       // and the browser's `change` for it comes only while it handles the
       // press (Enter's submission, the blur Tab causes), or later. Noted here
@@ -2436,7 +2612,38 @@
       if (entersText && fieldInFocus && takesEntry(fieldInFocus)) {
         fieldsEditedByKey.add(fieldInFocus);
       }
-      // No press to write: a modifier alone, and a key the input method takes.
+      // An Alt pressed with no other modifier held is written when it is let
+      // go with no key, pointer press or wheel turn in between, as the press
+      // it was here: its time, its element, and no modifier, the Alt being
+      // the key (#759).
+      const altEl = document.activeElement;
+      if (altWaits !== null && !e.repeat && !e.isComposing && altEl) {
+        altAlone = {
+          code: altWaits,
+          press: {
+            el: altEl,
+            field,
+            entry,
+            code: e.code,
+            key: 'Alt',
+            // Let go by the time it is written: never named as held.
+            downByThis: false,
+            secret: null,
+            edits: false,
+            action: {
+              type: 'key',
+              timestamp: Date.now(),
+              key: 'Alt',
+              modifiers: { ...modifiers, alt: false },
+              repeat: false,
+              code: e.code,
+              held_keys: heldKeys(e.code),
+              element: describeElement(altEl),
+            },
+          },
+        };
+      }
+      // No press to write here: a modifier, and a key the input method takes.
       if (kind === 'modifier' || kind === 'composed') return;
       // A key the input method does not take: no composition is open any
       // more, also where the browser sent no end for it (a page that took
@@ -2486,6 +2693,25 @@
       markKeyEvent();
       if (mayBeText || press.behindDead) pendingKeys.push(press);
       else writeKeyPress(press);
+      if (!mayBeText && !press.behindDead && (key === 'Tab' || key === 'Enter')) {
+        keyWithOwnTextDown = {
+          code: e.code,
+          key,
+          secret: Boolean(secret),
+          taker: textTaker(field),
+          replaces: !selectionCollapsedIn(field),
+        };
+      }
+      if (press.behindDead) {
+        // In a sensitive element nothing changes: the dead key there is the
+        // element's masked entry.
+        const dead = pendingKeys.find((waiting) => waiting.dead);
+        keyBehindDeadKeyDown = {
+          code: e.code,
+          key,
+          secret: Boolean(press.secret || dead?.secret || (dead && isSensitiveElement(dead.field))),
+        };
+      }
       // The paste key marks the field at the key, behind what it wrote ahead
       // of itself: a page that stops the paste leaves the field marked too.
       if (pasteKey) markTakenPasteOrDrop(textTaker(field));
@@ -2540,6 +2766,13 @@
       if (!e.isTrusted) return;
       // A press released with no text entered was a key.
       if (active) resolvePendingKeys(waitsForMore);
+      if (keyBehindDeadKeyDown?.code === e.code) keyBehindDeadKeyDown = null;
+      if (keyWithOwnTextDown?.code === e.code) keyWithOwnTextDown = null;
+      // An Alt let go while it still waits was pressed alone: it is a key.
+      // A dead key that waits is left waiting, as at any press of a modifier.
+      const aloneAlt = altAlone?.code === e.code ? altAlone.press : null;
+      if (aloneAlt) altAlone = null;
+      if (active && aloneAlt) writeKeyPress(aloneAlt);
       // A release ends the key's time among the held keys whether or not the
       // recording is on: a key released while it is off is not down after it.
       // The worker is told of the release of a key named as held, and of one
@@ -2584,6 +2817,9 @@
       pasteKeysDown.clear();
       keysDown.clear();
       leftCtrlLetGo = false;
+      // An Alt still held as the window is left was pressed with whatever
+      // took the window away (Alt+Tab), which this document is not told.
+      altAlone = null;
       downUnderMeta.clear();
       repeatedFromElsewhere.clear();
       // A press held for a scroll is released elsewhere.
@@ -2675,6 +2911,9 @@
         // An entry already written, ahead of the key that followed it,
         // is not written again.
         if (entryLastWritten.get(el) === el.value) return;
+        // What a key behind a dead key left in the field is that key's
+        // effect, and no entry.
+        if (valueLeftByKeyBehind.get(el) === el.value) return;
         // Suppress change events caused by blur from clicking a submit button within the same form.
         // When the user clicks submit, the input blurs and fires change. But the user's
         // intent is captured by the click — the type was already captured earlier (or will
@@ -2727,6 +2966,7 @@
       fieldsChangedByInput.delete(e.target);
       entryLastWritten.delete(e.target);
       entryMadeAgain.delete(e.target);
+      valueLeftByKeyBehind.delete(e.target);
     },
     { capture: true, passive: true },
   );
@@ -2873,7 +3113,8 @@
   // ─── Scroll capture ───────────────────────────────────────────────────────────
   // A scroll gesture is one action, written once it settles (core CP-16): no
   // scroll event for SCROLL_DEBOUNCE (300 ms), a press of a key or of the pointer,
-  // or the end of typing the worker asks for at a stop and a step commit. A
+  // a scroll input with other modifier keys held (#1096), or the end of typing
+  // the worker asks for at a stop and a step commit. A
   // press ends it ahead of its own action, so the scroll stands where the
   // person made it, ahead of what they did next. It is written only where the
   // distance is past the floor (>200px), to leave out minor adjustments.
@@ -2886,11 +3127,17 @@
 
   let scrollPressHeld = false;
   let scrollInputAt = -Infinity;
+  // The modifier keys held at the person's last scroll input (#1096); null
+  // where they are not stated: a character key masked as a sensitive entry's.
+  let scrollInputModifiers = null;
 
   let scrollTimer = null;
   let scrollTarget = null;
   let scrollStartY = null;
   let scrollStartX = null;
+  // The modifier keys held at the last scroll input the scroll moved on: taken
+  // at each of its scroll events, so a key that ends the scroll leaves them.
+  let scrollModifiers = null;
 
   /** Write the scroll still settling, if any, and end it. */
   function writeSettledScroll() {
@@ -2898,6 +3145,7 @@
     const el = scrollTarget;
     const startY = scrollStartY;
     const startX = scrollStartX;
+    const modifiers = scrollModifiers;
     forgetScroll();
     if (!active) return;
     const deltaY = Math.abs(el.scrollTop - startY);
@@ -2911,6 +3159,7 @@
         scroll_left: el.scrollLeft,
         delta_y: el.scrollTop - startY,
         delta_x: el.scrollLeft - startX,
+        ...(modifiers && { modifiers }),
       });
       markUserAction();
     }
@@ -2923,6 +3172,7 @@
     scrollTarget = null;
     scrollStartY = null;
     scrollStartX = null;
+    scrollModifiers = null;
   }
 
   /** Whether the person's own scroll input is in progress. */
@@ -2951,7 +3201,11 @@
 
   /** The person's wheel turn, key press or lifted touch is scroll input. */
   function noteScrollInput(e) {
-    if (e.isTrusted) scrollInputAt = Date.now();
+    if (!e.isTrusted) return;
+    scrollInputAt = Date.now();
+    noteScrollInputModifiers(e);
+    // An Alt held at a wheel turn is a modifier (#759).
+    if (e.type === 'wheel') altAlone = null;
   }
 
   /** A lifted touch ends the touch held; its scroll may still run on. */
@@ -2959,11 +3213,34 @@
     if (!e.isTrusted) return;
     scrollPressHeld = false;
     scrollInputAt = Date.now();
+    noteScrollInputModifiers(e);
+  }
+
+  /**
+   * Keep the modifier keys held at scroll input `e`. A touch event reports
+   * no AltGr (it has no `getModifierState`), so at a touch they are not stated.
+   */
+  function noteScrollInputModifiers(e) {
+    const modifiers = typeof e.getModifierState === 'function' ? modifiersOf(e, keysKnown()) : null;
+    // A change in the keys held ends the scroll: each scroll states the keys
+    // held at all of its input. A key press ends it on its own, and its
+    // repeat is no new press.
+    if (e.type !== 'keydown' && scrollTarget !== null && !sameKeys(scrollModifiers, modifiers)) {
+      writeSettledScroll();
+    }
+    scrollInputModifiers = modifiers;
+  }
+
+  /** Whether two sets of modifier keys, either null where not stated, are the same. */
+  function sameKeys(a, b) {
+    if (a === null || b === null) return a === b;
+    return Object.keys(a).every((key) => a[key] === b[key]);
   }
 
   /** A press of the middle button, or on a scrollbar, holds scroll input. */
   function notePressForScroll(e) {
     scrollPressHeld = e.button === 1 || (e.button === 0 && pressIsOnScrollbar(e));
+    if (scrollPressHeld) noteScrollInputModifiers(e);
   }
 
   document.addEventListener('wheel', noteScrollInput, { capture: true, passive: true });
@@ -2971,7 +3248,20 @@
   document.addEventListener(
     'touchstart',
     (e) => {
-      if (e.isTrusted) scrollPressHeld = true;
+      if (!e.isTrusted) return;
+      scrollPressHeld = true;
+      noteScrollInputModifiers(e);
+      altAlone = null;
+    },
+    { capture: true, passive: true },
+  );
+
+  // A pointer press ends the wait of an Alt held at it, also where the page
+  // keeps it from becoming the mouse press the listeners above are sent (#759).
+  document.addEventListener(
+    'pointerdown',
+    (e) => {
+      if (e.isTrusted) altAlone = null;
     },
     { capture: true, passive: true },
   );
@@ -3005,6 +3295,7 @@
         scrollStartX = el.scrollLeft;
       }
       scrollTarget = el;
+      scrollModifiers = scrollInputModifiers;
 
       clearTimeout(scrollTimer);
       scrollTimer = setTimeout(() => {
@@ -3024,6 +3315,11 @@
     (e) => {
       if (!active) return;
       if (!e.isTrusted) return;
+      // What the keys that wait made the browser enter is their effect: no
+      // typing in the field or the editable content it lands in.
+      if (enteredByKeysThatWait(e)) return;
+      valueLeftByKeyBehind.delete(e.target);
+      if (e.inputType === 'insertText') deadKeyWrittenIn = null;
       pendingKeysBecameText(e);
       if (takesEntry(e.target)) fieldsChangedByInput.add(e.target);
       if (e.inputType === 'insertCompositionText') {
@@ -3095,6 +3391,10 @@
       return false;
     }
     if (message?.type !== 'END_TYPING') return false;
+    // The worker ends the typing at a pointer press in another frame of the
+    // tab, where an Alt held is a modifier, and at a step commit, which a
+    // press in the panel makes.
+    altAlone = null;
     if (!active) {
       sendResponse({ ok: true, heldReports: { ...heldReports } });
       return false;

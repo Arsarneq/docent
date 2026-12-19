@@ -13,6 +13,7 @@ import {
   createProject,
   fireCaptureActions,
   installTauriMockServer,
+  invokedCommands,
   invokesOf,
   openPanel,
   seedRecordedStep,
@@ -854,5 +855,243 @@ test.describe('Desktop Panel — Adapter Capture Lifecycle', () => {
     await page.click('.step-narration');
     await page.waitForSelector('#view-step-detail:not(.hidden)', { timeout: 5000 });
     await expect(page.locator('.step-detail-item')).toHaveCount(3);
+  });
+});
+
+test.describe('Desktop Panel: the live list of a step', () => {
+  // The capture's workers deliver their actions as each has them, so an action
+  // can reach the panel behind one made after it. The pending list places it by
+  // its sequence id; the list the person sees has to place it the same way.
+  test('regression_760_an_action_delivered_late_is_listed_where_it_was_made', async ({ page }) => {
+    await openPanel(page, server);
+    await seedRecordedStep(page, {
+      project: 'Two programs',
+      recording: 'R',
+      actions: null,
+      narration: null,
+    });
+    const click = (sequence_id, context_id, text) => ({
+      type: 'click',
+      timestamp: Date.now(),
+      capture_mode: 'accessibility',
+      context_id,
+      sequence_id,
+      element: { text, tag: 'Button', selector: `#${text}` },
+    });
+    await fireCaptureActions(page, [
+      click(1, 1, 'First'),
+      click(3, 2, 'Third'),
+      click(2, 1, 'Second'),
+    ]);
+
+    const listed = page.locator('#pending-action-list > *');
+    await expect(listed).toHaveCount(3);
+    const texts = await listed.allTextContents();
+    expect(texts.map((t) => t.match(/First|Second|Third/)?.[0])).toEqual([
+      'First',
+      'Second',
+      'Third',
+    ]);
+  });
+
+  // The rows are a view of the pending actions. Where the two have come apart,
+  // the next action brings the whole list back to what is pending.
+  test('a list that fell behind the pending actions is rebuilt at the next action', async ({
+    page,
+  }) => {
+    await openPanel(page, server);
+    await seedRecordedStep(page, {
+      project: 'Fell behind',
+      recording: 'R',
+      actions: null,
+      narration: null,
+    });
+    const click = (sequence_id, text) => ({
+      type: 'click',
+      timestamp: Date.now(),
+      capture_mode: 'accessibility',
+      context_id: 1,
+      sequence_id,
+      element: { text, tag: 'Button', selector: `#${text}` },
+    });
+    await fireCaptureActions(page, [click(1, 'First'), click(3, 'Third')]);
+    const listed = page.locator('#pending-action-list > *');
+    await expect(listed).toHaveCount(2);
+    await page.evaluate(() => document.querySelector('#pending-action-list').firstChild.remove());
+
+    // The newest pending action, which a list not behind would take as one row.
+    await fireCaptureActions(page, [click(4, 'Fourth')]);
+
+    await expect(listed).toHaveCount(3);
+    const texts = await listed.allTextContents();
+    expect(texts.map((t) => t.match(/First|Third|Fourth/)?.[0])).toEqual([
+      'First',
+      'Third',
+      'Fourth',
+    ]);
+    await expect(page.locator('#pending-action-count')).toHaveText('3');
+  });
+
+  // docent#1128: every row is numbered by its place in the pending actions,
+  // as the step's detail view numbers the same actions once committed, both
+  // where a row is added last and where the whole list is drawn again.
+  test('regression_1128_the_rows_are_numbered_in_order', async ({ page }) => {
+    await openPanel(page, server);
+    await seedRecordedStep(page, {
+      project: 'Numbered',
+      recording: 'R',
+      actions: null,
+      narration: null,
+    });
+    const click = (sequence_id, text) => ({
+      type: 'click',
+      timestamp: Date.now(),
+      capture_mode: 'accessibility',
+      context_id: 1,
+      sequence_id,
+      element: { text, tag: 'Button', selector: `#${text}` },
+    });
+    const numbers = page.locator('#pending-action-list .step-detail-index');
+
+    await fireCaptureActions(page, [click(1, 'First'), click(2, 'Second'), click(4, 'Fourth')]);
+    await expect(numbers).toHaveText(['1', '2', '3']);
+
+    // Delivered late, so the whole list is drawn again around it.
+    await fireCaptureActions(page, [click(3, 'Third')]);
+    await expect(numbers).toHaveText(['1', '2', '3', '4']);
+  });
+});
+
+// docent#1125: before every start the capture is told the recording it
+// records into and the windows that recording's entries are in, from which it
+// decides which windows count as introduced (DCP-20). The step's Clear stops the capture, waits for what it drains,
+// discards and starts it again, so nothing captured before the Clear is left
+// behind it.
+test.describe('Desktop Panel: what the capture is told at its start', () => {
+  const click = (context_id, text) => ({
+    type: 'click',
+    timestamp: Date.now(),
+    capture_mode: 'accessibility',
+    context_id,
+    element: { text, tag: 'Button', selector: `#${text}` },
+  });
+
+  /** The capture commands sent, in order, each with the windows it was told. */
+  async function captureCommands(page) {
+    const told = (await invokesOf(page, 'set_recording_contexts')).map((c) => c.args);
+    return (await invokedCommands(page))
+      .filter((cmd) => ['stop_capture', 'set_recording_contexts', 'start_capture'].includes(cmd))
+      .map((cmd) =>
+        cmd === 'set_recording_contexts' ? `windows:${told.shift().windows.join(',')}` : cmd,
+      );
+  }
+
+  /** The recordings the capture was told it starts in, in order. */
+  async function recordingsTold(page) {
+    return (await invokesOf(page, 'set_recording_contexts')).map((c) => c.args.recording);
+  }
+
+  test('a new recording holds no window at its first capture', async ({ page }) => {
+    await openPanel(page, server);
+    await createProject(page, 'Fresh');
+    await clearInvokes(page);
+    await seedRecordedStep(page, { project: null, recording: 'R', actions: null, narration: null });
+    expect((await captureCommands(page)).slice(-2)).toEqual(['windows:', 'start_capture']);
+    const [recording] = await recordingsTold(page);
+    expect(recording).toMatch(/.+/);
+  });
+
+  /** A recording with one step whose click is in window 1, and two actions pending in window 2. */
+  async function withPendingInAnotherWindow(page, project, { simple = false } = {}) {
+    await openPanel(page, server);
+    if (simple) {
+      await page.click('#btn-settings');
+      await page.waitForSelector('#view-settings:not(.hidden)');
+      const simpleLabel = page
+        .locator('input[name="recording-mode"][value="simple"]')
+        .locator('..');
+      await simpleLabel.scrollIntoViewIfNeeded();
+      await simpleLabel.click();
+      await page.click('#btn-settings-back');
+      await page.waitForSelector('#view-projects:not(.hidden)');
+    }
+    await seedRecordedStep(page, {
+      project,
+      recording: 'R',
+      actions: [click(1, 'Kept')],
+      narration: simple ? null : 'kept',
+    });
+    if (simple) {
+      await page.click('#btn-commit-step-simple');
+      await expect(page.locator('.step-item')).toHaveCount(1);
+    }
+    await fireCaptureActions(page, [
+      {
+        type: 'context_switch',
+        timestamp: Date.now(),
+        capture_mode: 'accessibility',
+        context_id: 2,
+      },
+      click(2, 'Discarded'),
+    ]);
+    await expect(page.locator('#pending-action-count')).toHaveText('2');
+    await clearInvokes(page);
+  }
+
+  test('regression_1125_clear_restarts_the_capture_with_the_windows_the_recording_still_holds', async ({
+    page,
+  }) => {
+    await withPendingInAnotherWindow(page, 'Cleared');
+
+    page.once('dialog', (dialog) => dialog.accept());
+    await page.click('#btn-clear-step');
+
+    await expect(page.locator('#pending-action-count')).toHaveText('0');
+    await expect
+      .poll(() => captureCommands(page))
+      .toEqual(['stop_capture', 'windows:1', 'start_capture']);
+    await expect(page.locator('#recording-badge')).toHaveText('Recording');
+  });
+
+  test("regression_1125_simple_mode's_clear_restarts_the_capture_with_the_windows_the_recording_still_holds", async ({
+    page,
+  }) => {
+    await withPendingInAnotherWindow(page, 'Cleared simply', { simple: true });
+
+    page.once('dialog', (dialog) => dialog.accept());
+    await page.click('#btn-clear-step-simple');
+
+    await expect(page.locator('#pending-action-count')).toHaveText('0');
+    await expect
+      .poll(() => captureCommands(page))
+      .toEqual(['stop_capture', 'windows:1', 'start_capture']);
+  });
+
+  test('a step commit starts the capture again in the same recording with the windows its steps hold', async ({
+    page,
+  }) => {
+    await withPendingInAnotherWindow(page, 'Committed');
+    await page.fill('#narration-input', 'second');
+    await page.click('#btn-commit-step');
+    await expect(page.locator('.step-item')).toHaveCount(2);
+    await expect
+      .poll(async () => (await captureCommands(page)).slice(-2))
+      .toEqual(['windows:1,2', 'start_capture']);
+    const told = await recordingsTold(page);
+    expect(new Set(told).size).toBe(1);
+  });
+
+  test('a re-record starts a capture with the windows the recording holds', async ({ page }) => {
+    await openPanel(page, server);
+    await seedRecordedStep(page, {
+      project: 'Again',
+      recording: 'R',
+      actions: [click(1, 'First')],
+      narration: 'first',
+    });
+    await clearInvokes(page);
+    await page.locator('.step-item').first().locator('[data-action="edit"]').click();
+    await expect(page.locator('#rerecord-banner')).toBeVisible();
+    expect((await captureCommands(page)).slice(-2)).toEqual(['windows:1', 'start_capture']);
   });
 });
