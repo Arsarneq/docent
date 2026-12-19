@@ -29,8 +29,10 @@ export function finishDriverRun(testInfo, { status, stdout, stderr, logText }) {
  * Prints each kept log of the test, oldest first, and writes it to the test's
  * results folder as `driver-log-<n>.txt`, attached to the test, so the job's
  * uploaded results hold it too. Once per test. Only the fixtures' failure
- * report calls it (helpers/desktop.js), so a run made in a hook, or in a test
- * with none of those fixtures, is not reported.
+ * report calls it (helpers/desktop.js): a run in a hook counts with the test
+ * it ran in (a `beforeAll` run with the file's first test), and nothing is
+ * reported when a hook fails before its test starts, or for a test with none
+ * of those fixtures.
  */
 export function reportDriverLogs(testInfo, print = console.log) {
   if (reported.has(testInfo)) return;
