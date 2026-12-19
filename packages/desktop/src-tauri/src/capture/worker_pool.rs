@@ -5471,7 +5471,19 @@ fn handle_value_change<B: AccessibilityBackend>(
     // else in the window says nothing about the keystroke and is passed over;
     // behind a pointer press, one from the control that holds the focus
     // marks the field that has it.
-    if let Some(key_control) = last_key.map(|k| k.control).filter(|c| *c != 0) {
+    //
+    // The commit of a composition comes with its control named, also once
+    // the latest key is another window's (the person typed elsewhere before
+    // the program committed, docent#1113): it is read from that control as
+    // the control was described at its keys.
+    let of_this_window = last_key.is_some();
+    let commit_control = Some(value_change_control(raw))
+        .filter(|c| commits && !of_this_window && *c != 0 && state.controls.contains_key(c));
+    if let Some(key_control) = last_key
+        .map(|k| k.control)
+        .filter(|c| *c != 0)
+        .or(commit_control)
+    {
         if value_change_control(raw) != key_control {
             if pointer_after && value_change_control(raw) == backend.focused_control() {
                 mark_focused_field(raw, backend, context_id, state);
@@ -5526,7 +5538,7 @@ fn handle_value_change<B: AccessibilityBackend>(
                     // The value read is the field's value, never its text: the
                     // element keeps the text it was described with.
                     element.value = Some(value.clone());
-                    if let Some(k) = state.last_key.as_mut() {
+                    if let Some(k) = state.last_key.as_mut().filter(|_| of_this_window) {
                         k.value_read = true;
                     }
                     value

@@ -9108,6 +9108,89 @@ fn a_value_change_of_the_keys_control_is_its_type_whatever_has_focus_by_then() {
     assert_eq!((controls.descriptions, controls.value_reads), (1, 1));
 }
 
+/// Regression for docent#1113, measured on a hosted Windows machine with the
+/// composing program held: the person composed in one program, clicked into
+/// another and typed there, and the first program committed after that. The
+/// commit reached the worker flagged as its field's, but the latest key was
+/// the other program's, so the worker looked for the field at the focus and
+/// wrote no `type`. The commit names its own control: it is that control's
+/// `type`, read from it, whatever was typed elsewhere since (DCP-9, text an
+/// input method commits).
+#[test]
+fn regression_1113_a_commit_behind_keys_typed_in_another_program_is_its_own_fields_type() {
+    let mut arranged = field_controls("\u{306b}");
+    // The other program's field is a window of its own, in no dialog.
+    const ELSEWHERE: i64 = 4242;
+    arranged.own.insert(
+        ELSEWHERE,
+        scene_element("Edit", "Document > Edit:Text Editor", Some("s")),
+    );
+    let (backend, scene, queries, controls) =
+        MovingFocusBackend::with_controls(save_button_focused(), arranged);
+    let harness = WorkerTestHarness::new(backend);
+
+    let t = now_ms();
+    harness.send_event(in_field(layout_key(1, t, 0x4E))); // n
+    harness.send_event(in_field(layout_key(2, t + 1, 0x49))); // i
+    thread::sleep(Duration::from_millis(150));
+    // The person is in the other program now, and types there.
+    *scene.lock().unwrap() = FocusScene {
+        epoch: 2 + FOCUS_EPOCH_PERSON_STEP,
+        foreground: ELSEWHERE,
+        element: scene_element("Edit", "Document > Edit:Text Editor", Some("s")),
+    };
+    controls.lock().unwrap().focused = ELSEWHERE;
+    let mut other_key = layout_key(3, t + 2, 0x53); // s
+    other_key.window_handle = ELSEWHERE;
+    other_key.focus_epoch = 2 + FOCUS_EPOCH_PERSON_STEP;
+    other_key.callback_params[1] = ELSEWHERE;
+    harness.send_event(other_key);
+    let mut other_change = control_value_change(4, t + 3, ELSEWHERE);
+    other_change.focus_epoch = 2 + FOCUS_EPOCH_PERSON_STEP;
+    harness.send_event(other_change);
+    thread::sleep(Duration::from_millis(150));
+    // A second key there, whose value change the other program has not
+    // reported when the first program commits.
+    let mut second_key = layout_key(5, t + 4, 0x45); // e
+    second_key.window_handle = ELSEWHERE;
+    second_key.focus_epoch = 2 + FOCUS_EPOCH_PERSON_STEP;
+    second_key.callback_params[1] = ELSEWHERE;
+    harness.send_event(second_key);
+    thread::sleep(Duration::from_millis(150));
+    let mut commit = control_value_change(6, t + 5, FIELD);
+    commit.callback_params[2] = VALUE_CHANGE_COMMITS_COMPOSITION;
+    harness.send_event(commit);
+    thread::sleep(Duration::from_millis(150));
+    controls.lock().unwrap().own.insert(
+        ELSEWHERE,
+        scene_element("Edit", "Document > Edit:Text Editor", Some("se")),
+    );
+    let mut second_change = control_value_change(7, t + 6, ELSEWHERE);
+    second_change.focus_epoch = 2 + FOCUS_EPOCH_PERSON_STEP;
+    harness.send_event(second_change);
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+
+    assert_eq!(
+        typed_actions_of(&events),
+        vec![
+            "key n on Dialog > Edit:File name",
+            "key i on Dialog > Edit:File name",
+            "type s on Document > Edit:Text Editor",
+            "type \u{306b} on Dialog > Edit:File name",
+            "type se on Document > Edit:Text Editor",
+        ],
+        "the commit is the composing field's type, and what was typed in the \
+         other program stays that program's; got {events:?}"
+    );
+    assert_eq!(
+        queries.load(Ordering::SeqCst),
+        0,
+        "no focused-element query"
+    );
+}
+
 /// Only the value change of the control the keys went to is their `type`. One
 /// from another control of the window, or from a part of the control that is
 /// not the control itself (its scroll bar), says nothing about them: it is

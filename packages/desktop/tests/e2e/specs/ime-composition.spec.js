@@ -192,3 +192,93 @@ for (const { label, waitMs } of [
     }
   });
 }
+
+// The same course with the composing program answering nothing for a while
+// (a program can be held by its input method for over a second, docent#1113):
+// the person has clicked into the second Notepad and typed there before the
+// first commits.
+test('a composition is written when its program commits it after the person has typed in another program', async ({
+  app,
+  scratch,
+}, testInfo) => {
+  test.skip(!japanese, 'no Japanese input method on this machine');
+  const first = join(scratch, 'imea.txt');
+  const second = join(scratch, 'imeb.txt');
+  writeFileSync(first, 'A');
+  writeFileSync(second, 'B');
+  const a = spawn('notepad.exe', [first], { stdio: 'ignore' });
+  const b = spawn('notepad.exe', [second], { stdio: 'ignore' });
+  let held = false;
+  try {
+    waitUntilAnswering('notepad');
+    expect(ps('place.ps1', ['-ProcessId', String(b.pid), '-Where', 'bottom']).rc).toBe(0);
+    expect(ps('place.ps1', ['-ProcessId', String(a.pid), '-Where', 'top']).rc).toBe(0);
+    expect(ps('ime.ps1', ['-ProcessId', String(a.pid), '-Action', 'japanese']).text).toMatch(
+      /layout=0x[0-9a-f]{4}0411/,
+    );
+    expect(ps('ime.ps1', ['-ProcessId', String(a.pid), '-Action', 'on']).text).toMatch(/open=1 /);
+    if (/open=1 /.test(ps('ime.ps1', ['-ProcessId', String(b.pid), '-Action', 'state']).text))
+      ps('ime.ps1', ['-ProcessId', String(b.pid), '-Action', 'off']);
+
+    await startAllApplications(app.panel);
+    sendInput(
+      [
+        { window: { process: 'notepad.exe', title: '^imea' } },
+        { click: { id: '15' } },
+        { wait: 500 },
+        { key: 'end', scan: true },
+        { key: 'n', scan: true },
+        { key: 'i', scan: true },
+        { wait: 700 },
+        { key: 'space', scan: true },
+        { wait: 500 },
+      ],
+      { gapMs: 30 },
+    );
+    // The first Notepad answers nothing from here until it is let go: the
+    // click and the typing in the second come while its composition is open.
+    expect(ps('hold.ps1', ['-ProcessId', String(a.pid), '-Action', 'hold']).rc).toBe(0);
+    held = true;
+    sendInput(
+      [
+        { window: { process: 'notepad.exe', title: '^imeb' } },
+        // By its place on the screen (place.ps1 put the window at the bottom):
+        // a search for the control would ask the held program too.
+        { click: { x: 256, y: 556 } },
+        { chars: 'second', scan: true },
+        { wait: 500 },
+      ],
+      { gapMs: 30 },
+    );
+    expect(ps('hold.ps1', ['-ProcessId', String(a.pid), '-Action', 'release']).rc).toBe(0);
+    held = false;
+    await new Promise((r) => setTimeout(r, 2500));
+    expect(ps('text.ps1', ['-ProcessId', String(a.pid)]).text).toBe('text: "Aに"');
+    expect(ps('text.ps1', ['-ProcessId', String(b.pid)]).text).toBe('text: "Bsecond"');
+
+    const { actions } = await commitAndExport(
+      app,
+      'Compose in one Notepad, type in the other, then the first commits',
+      testInfo,
+    );
+    const ctxA = actions[0].context_id;
+    const toB = actions.findIndex((x) => x.type === 'context_switch' && x.context_id !== ctxA);
+    expect(toB, 'a switch into the second Notepad').toBeGreaterThan(0);
+    expect(
+      actions.filter((x) => x.type === 'type' && x.context_id !== ctxA).map((x) => x.value),
+      'the typing in the second Notepad',
+    ).toEqual(['Bsecond']);
+    expect(
+      actions.filter((x) => x.type === 'type' && x.context_id === ctxA).map((x) => x.value),
+      'the first field ends with the committed text, in its own window',
+    ).toEqual(['Aに']);
+    expect(
+      actions.slice(toB + 1).filter((x) => x.type === 'context_switch' && x.context_id === ctxA),
+      'no switch back into the first Notepad is written for the commit',
+    ).toEqual([]);
+  } finally {
+    if (held) ps('hold.ps1', ['-ProcessId', String(a.pid), '-Action', 'release']);
+    spawnSync('taskkill', ['/PID', String(a.pid), '/T', '/F'], { stdio: 'ignore' });
+    spawnSync('taskkill', ['/PID', String(b.pid), '/T', '/F'], { stdio: 'ignore' });
+  }
+});
