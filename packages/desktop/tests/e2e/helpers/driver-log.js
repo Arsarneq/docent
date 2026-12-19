@@ -6,6 +6,8 @@
  * anywhere (packages/desktop/tests/unit/driver-log.test.js).
  */
 
+import { writeFileSync } from 'node:fs';
+
 const kept = new WeakMap();
 const reported = new WeakSet();
 
@@ -24,8 +26,11 @@ export function finishDriverRun(testInfo, { status, stdout, stderr, logText }) {
 }
 
 /**
- * Prints each kept log of the test, oldest first, and attaches it to the
- * test's results as `driver-log-<n>`. Once per test.
+ * Prints each kept log of the test, oldest first, and writes it to the test's
+ * results folder as `driver-log-<n>.txt`, attached to the test, so the job's
+ * uploaded results hold it too. Once per test. Only the fixtures' failure
+ * report calls it (helpers/desktop.js), so a run made in a hook, or in a test
+ * with none of those fixtures, is not reported.
  */
 export function reportDriverLogs(testInfo, print = console.log) {
   if (reported.has(testInfo)) return;
@@ -33,10 +38,8 @@ export function reportDriverLogs(testInfo, print = console.log) {
   const logs = kept.get(testInfo) ?? [];
   logs.forEach((text, i) => {
     print(`[driver log ${i + 1} of ${logs.length}] ${testInfo.title}\n${text}`);
-    testInfo.attachments.push({
-      name: `driver-log-${i + 1}`,
-      contentType: 'text/plain',
-      body: Buffer.from(text, 'utf8'),
-    });
+    const path = testInfo.outputPath(`driver-log-${i + 1}.txt`);
+    writeFileSync(path, text, 'utf8');
+    testInfo.attachments.push({ name: `driver-log-${i + 1}`, path, contentType: 'text/plain' });
   });
 }
