@@ -548,7 +548,7 @@ pub fn known_folder_in_address_label(label: &str, known: &[(String, String)]) ->
         .filter(|(display, _)| display.to_lowercase() == name)
         .map(|(_, path)| path.as_str());
     let path = paths.next()?;
-    if paths.any(|other| !other.eq_ignore_ascii_case(path)) {
+    if paths.any(|other| other.to_lowercase() != path.to_lowercase()) {
         return None;
     }
     Some(
@@ -933,6 +933,8 @@ mod tests {
         [
             ("Desktop", r"C:\Users\a\Desktop"),
             ("Documents", r"C:\Users\a\Documents"),
+            // The same folder listed twice, its path in another case.
+            ("Documents", r"c:\users\a\documents"),
             ("Downloads", r"D:\Downloads"),
             ("Public Documents", r"C:\Users\Public\Documents"),
             ("Music", r"C:\Users\a\Music"),
@@ -943,7 +945,7 @@ mod tests {
         .collect()
     }
 
-    /// regression (known-folder ruling): a file dialog on a known folder
+    /// regression docent#1109: a file dialog on a known folder
     /// names it in its address band by its display name, with no path; the
     /// folder's real path stands for it.
     #[test]
@@ -970,7 +972,7 @@ mod tests {
     }
 
     #[test]
-    fn an_address_label_naming_no_single_known_folder_gives_none() {
+    fn regression_known_folder_an_address_label_naming_no_single_known_folder_gives_none() {
         let known = known();
         // Two known folders with different paths share the name.
         assert_eq!(

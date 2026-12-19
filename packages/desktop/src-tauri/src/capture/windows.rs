@@ -2531,6 +2531,7 @@ fn read_hook_timeout_setting() -> timing::HookTimeoutSetting {
 /// budget. An error when no describer can be started (the process's
 /// describers at the cap).
 fn spawn_click_pre_capture() -> std::io::Result<ClickPreCapture> {
+    warm_known_folders();
     PreCapture::spawn(
         "docent-pre-capture",
         INPUT_PRE_CAPTURE_BUDGET.with(|b| b.get()),
@@ -2543,11 +2544,6 @@ fn spawn_click_pre_capture() -> std::io::Result<ClickPreCapture> {
             let uia = apartment.as_ref().and_then(|_| {
                 CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_ALL as u32).ok()
             });
-            // Read the shell's known folders now, so no release read waits
-            // on that list (docent#1109).
-            if apartment.is_some() {
-                known_folders();
-            }
             Built {
                 client_built: uia.is_some(),
                 state: PreCaptureClient {
@@ -5476,22 +5472,46 @@ unsafe fn win32_dialog_directory(dialog: HWND) -> Option<String> {
 /// The folder a file dialog's address band text names behind its label: the
 /// path it shows, or, where it shows a known folder by its display name
 /// ("Address: Desktop"), that folder's real path from the shell's
-/// known-folder list (docent#1109, the known-folder ruling).
+/// known-folder list (docent#1109).
 unsafe fn folder_in_address_label(text: &str) -> Option<String> {
     super::element_mapping::path_in_address_label(text)
         .map(str::to_string)
         .or_else(|| {
+            // A folder below a known one is joined by the names the bar
+            // shows, which are display names too: only a folder that is
+            // there on disk is taken, never a guess.
             super::element_mapping::known_folder_in_address_label(text, unsafe { known_folders() })
+                .filter(|path| std::path::Path::new(path).is_dir())
         })
 }
 
-/// The shell's known folders that have a path on disk, each by its display
-/// name and path, read once per process: the list changes only when a
-/// folder is moved, and reading it takes longer than a release read may
-/// wait. Empty where the shell's known-folder manager is not there.
+/// The shell's known folders that are folders on disk, each by its display
+/// name and path, kept once read in full for the rest of the app's run: the
+/// list changes only when a folder is moved, and reading it takes longer
+/// than a release read may wait. Empty, and read again at the next call,
+/// where the shell's known-folder manager did not answer.
 unsafe fn known_folders() -> &'static [(String, String)] {
     static KNOWN: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
-    KNOWN.get_or_init(|| unsafe { read_known_folders() }.unwrap_or_default())
+    if let Some(known) = KNOWN.get() {
+        return known;
+    }
+    match unsafe { read_known_folders() } {
+        Some(read) => KNOWN.get_or_init(|| read),
+        None => &[],
+    }
+}
+
+/// Read the shell's known folders on a thread of its own, so neither a
+/// capture start nor a release read waits for the list (docent#1109).
+fn warm_known_folders() {
+    let _ = thread::Builder::new()
+        .name("docent-known-folders".into())
+        .spawn(|| unsafe {
+            if CoInitializeEx(None, COINIT_MULTITHREADED as u32).is_ok() {
+                known_folders();
+                CoUninitialize();
+            }
+        });
 }
 
 unsafe fn read_known_folders() -> Option<Vec<(String, String)>> {
@@ -5517,8 +5537,14 @@ unsafe fn read_known_folders() -> Option<Vec<(String, String)>> {
             let Ok(folder) = manager.GetFolder(ids.add(i)) else {
                 continue;
             };
-            // A virtual folder (This PC, Libraries) has no path.
-            let Some(path) = folder.GetPath(KF_FLAG_DEFAULT).ok().and_then(taken) else {
+            // A virtual folder (This PC) has no path, and a library's path
+            // is its `.library-ms` file: neither is a folder on disk.
+            let Some(path) = folder
+                .GetPath(KF_FLAG_DEFAULT)
+                .ok()
+                .and_then(taken)
+                .filter(|path| std::path::Path::new(path).is_dir())
+            else {
                 continue;
             };
             let Some(name) = folder
@@ -9134,7 +9160,7 @@ mod file_dialog_read_tests {
     /// whose address bar names the folder by its display name and no path,
     /// is read with the folder's real path: at the release of its Save
     /// button, within the default budget, and by a worker's read after it
-    /// (docent#1109, the known-folder ruling).
+    /// (docent#1109).
     #[test]
     #[serial_test::serial(real_windows)]
     fn regression_known_folder_a_dialog_in_a_known_folder_reads_the_folder_s_real_path() {
@@ -9146,6 +9172,16 @@ mod file_dialog_read_tests {
         let mut backend = WindowsAccessibilityBackend::new();
         backend.init().unwrap();
         let pid = std::process::id() as u64;
+        // Only folders on disk are listed: a library's `.library-ms` file
+        // would make Documents ambiguous, or name a file as a folder.
+        let known = unsafe { known_folders() };
+        assert!(!known.is_empty(), "the shell lists no known folder");
+        assert!(
+            known
+                .iter()
+                .all(|(_, path)| std::path::Path::new(path).is_dir()),
+            "{known:?}"
+        );
         let mut seen = Vec::new();
         for folder in ["Desktop", "Documents"] {
             let opened = open_test_dialog_in(
