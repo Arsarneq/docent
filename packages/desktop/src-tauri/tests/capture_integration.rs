@@ -5374,6 +5374,7 @@ mod alt_graph {
         assert_took_foreground(window.hwnd());
         let layout = ActiveLayout::make(id, language, &window);
         let mut enigo = Enigo::new(&Settings::default()).unwrap();
+        warm_up_description(&mut enigo, &rx);
         drive(&mut enigo, &window);
         thread::sleep(Duration::from_millis(500));
 
@@ -5382,6 +5383,53 @@ mod alt_graph {
         let events = stop_capture_bounded(capture, &rx);
         assert_captured_keys_well_formed(&events);
         events
+    }
+
+    /// The virtual-key code of F24, a key no layout gives a character and
+    /// no test here counts.
+    const VK_F24: u32 = 0x87;
+
+    /// Presses F24 until the capture writes one with the element it was
+    /// pressed on described, and throws away what was written up to then.
+    ///
+    /// The first key of a capture session can be described too late on a
+    /// busy machine, and is then written with no element: a key that types
+    /// text (AltGr with E types `€`) as a masked `type` on an `Unknown`
+    /// element, with no `modifiers` (docent#1111, measured on hosted Windows
+    /// with every core busy). That is the product defect of docent#826 and
+    /// docent#766, which carry it; these tests are about the `modifiers` of
+    /// the keys they press, so their keys come after the session has
+    /// described one.
+    fn warm_up_description(enigo: &mut Enigo, rx: &mpsc::Receiver<ActionEvent>) {
+        let start = Instant::now();
+        let mut written = Vec::new();
+        while start.elapsed() < Duration::from_secs(20) {
+            enigo
+                .key(enigo::Key::Other(VK_F24), Direction::Click)
+                .unwrap();
+            let pressed = Instant::now();
+            while pressed.elapsed() < Duration::from_secs(3) {
+                let Ok(event) = rx.recv_timeout(Duration::from_millis(100)) else {
+                    continue;
+                };
+                let v = serde_json::to_value(&event).unwrap();
+                let described = v["type"] == "key"
+                    && v["code"] == "F24"
+                    && v["element"]["tag"].as_str().is_some_and(|t| t != "Unknown");
+                written.push(format!(
+                    "  type {} code {} element {}",
+                    v["type"], v["code"], v["element"]["tag"]
+                ));
+                if described {
+                    return;
+                }
+            }
+        }
+        panic!(
+            "SETUP FAILURE: no press of F24 was written with \
+             its element described within 20 s (docent#826); written:\n{}",
+            written.join("\n")
+        );
     }
 
     /// The `modifiers` of each captured press of the E key, in order.
