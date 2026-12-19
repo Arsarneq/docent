@@ -9014,6 +9014,44 @@ fn a_focus_change_that_names_no_part_of_the_control_asks_for_no_second_look() {
     assert_eq!(queries.load(Ordering::SeqCst), 0);
 }
 
+// Known defect: #1144 (the family of #766 and #826), seen as #1111 — on a
+// busy machine a character typed in a field is described only after the
+// person pressed a shortcut in the same field, and is written as the masked
+// `type` on no element.
+// https://github.com/Arsarneq/docent/issues/1144
+//
+// The character was pressed in the file-name field, which is still focused
+// and is no password field. The shortcut behind it can have moved the focus
+// or changed what the field is, and the field read at the press can be one
+// the focus was leaving, so nothing read afterwards shows where the
+// character went. Until something does, this is what the file holds: no
+// element and no character, never the character on an element it may not
+// have gone to.
+#[test]
+fn a_text_key_described_after_a_later_shortcut_in_its_field_is_masked_on_no_element() {
+    let (backend, _scene, _queries, _controls) = MovingFocusBackend::with_controls(
+        FocusScene {
+            // The shortcut pressed behind the character, counted.
+            epoch: (1 << 32) | 1,
+            foreground: DIALOG,
+            element: scene_element("Edit", FIELD_ID, Some("")),
+        },
+        field_controls(""),
+    );
+    let harness = WorkerTestHarness::new(backend);
+
+    harness.send_event(in_field(packet_key(1, now_ms(), u16::from(b's'))));
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+
+    assert_eq!(
+        typed_actions_of(&events),
+        vec!["type •••••••• on "],
+        "got {events:?}"
+    );
+}
+
 /// The Input_Thread's note of the focus changes that named a part of a
 /// window: each has a number of its own, and a window that never had one
 /// answers 0. A window pushed out of the note must not answer what a worker
