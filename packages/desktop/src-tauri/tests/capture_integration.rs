@@ -383,6 +383,34 @@ fn stop_capture_bounded(
     rx.try_iter().collect()
 }
 
+/// Returns once every input the hooks have been handed so far has been
+/// described and written, as a step commit leaves it (DCP-12): the commit's
+/// marker travels behind every event the hooks have passed on, and every
+/// worker answers it.
+///
+/// An input the hooks have not been handed when the commit is made is not
+/// waited for. A test calls this a pause after it sent the input, and relies
+/// on Windows having handed the hooks that input within the pause.
+///
+/// A test that sends its next key only after this does not depend on how
+/// long the machine takes to describe a key. A key that enters text and is
+/// described only after the person's next shortcut is written as the masked
+/// `type` on no element (DCP-16, DCP-11; docent#766), which on a busy machine
+/// failed tests that assert something else of that key (docent#1111,
+/// docent#1144).
+fn wait_until_written(capture: &WindowsCapture) {
+    use docent_desktop_lib::capture::BarrierCompletion;
+    let mut reports = Vec::new();
+    for _ in 0..5 {
+        let report = capture.commit_barrier().unwrap();
+        if report.completion == BarrierCompletion::MarkerOrdered && report.wedged_workers == 0 {
+            return;
+        }
+        reports.push(report);
+    }
+    panic!("the input sent so far was not written in order by five commits: {reports:?}");
+}
+
 /// Force the test window to the foreground and refuse to proceed if that
 /// did not take: a bare SetForegroundWindow is silently denied by the
 /// Windows foreground lock when the test process is not itself in front
@@ -5359,8 +5387,9 @@ mod alt_graph {
     /// only when that layout has AltGr (docent#1087); and the captured keys
     /// a test counts are those of presses that reached the test window.
     ///
-    /// `drive` is also handed `settled`, which returns once every input sent
-    /// so far has been written ([`wait_until_written`]).
+    /// `drive` is also handed `settled`, which returns once every input the
+    /// hooks have been handed so far has been written
+    /// ([`wait_until_written`]).
     pub(super) fn capture_with_layout(
         id: &str,
         language: usize,
@@ -5385,28 +5414,6 @@ mod alt_graph {
         let events = stop_capture_bounded(capture, &rx);
         assert_captured_keys_well_formed(&events);
         events
-    }
-
-    /// Returns once every input sent so far has been described and written,
-    /// as a step commit leaves it (DCP-12): the commit's marker travels
-    /// behind the input and every worker answers it.
-    ///
-    /// A test that sends its next key only after this does not depend on how
-    /// fast the machine describes a key. On a busy machine a character
-    /// described only after a later shortcut is written as the masked `type`
-    /// on no element (docent#1111, the known defect docent#1144), which says
-    /// nothing of the modifiers these tests are about.
-    fn wait_until_written(capture: &WindowsCapture) {
-        use docent_desktop_lib::capture::BarrierCompletion;
-        let mut reports = Vec::new();
-        for _ in 0..5 {
-            let report = capture.commit_barrier().unwrap();
-            if report.completion == BarrierCompletion::MarkerOrdered && report.wedged_workers == 0 {
-                return;
-            }
-            reports.push(report);
-        }
-        panic!("the input sent so far was not written in order by five commits: {reports:?}");
     }
 
     /// The `modifiers` of each captured press of the E key, in order.

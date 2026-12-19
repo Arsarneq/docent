@@ -9014,11 +9014,16 @@ fn a_focus_change_that_names_no_part_of_the_control_asks_for_no_second_look() {
     assert_eq!(queries.load(Ordering::SeqCst), 0);
 }
 
-// Known defect: #1144 (the family of #766 and #826), seen as #1111 — on a
-// busy machine a character typed in a field is described only after the
-// person pressed a shortcut in the same field, and is written as the masked
-// `type` on no element.
-// https://github.com/Arsarneq/docent/issues/1144
+// Known defect: #766 — a character typed in a field and described only after
+// the person pressed a shortcut in the same field is written as the masked
+// `type` on no element. Seen on a busy machine as #1111 and #1144.
+// https://github.com/Arsarneq/docent/issues/766
+//
+// The outcome is the one DCP-16 and DCP-11 give today. The shortcut counts
+// as the person moving the focus, so the row of DCP-16's first table that
+// names the control a key was pressed in does not apply, and the last row of
+// its second table gives no element; DCP-11 then writes a key that enters
+// text as the masked `type`.
 //
 // The character was pressed in the file-name field, which is still focused
 // and is no password field. The shortcut behind it can have moved the focus
