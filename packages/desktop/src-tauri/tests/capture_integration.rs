@@ -393,11 +393,11 @@ fn stop_capture_bounded(
 /// on Windows having handed the hooks that input within the pause.
 ///
 /// A test that sends its next key only after this does not depend on how
-/// long the machine takes to describe a key. A key that enters text and is
-/// described only after the person's next shortcut is written as the masked
-/// `type` on no element (DCP-16, DCP-11; docent#766), which on a busy machine
-/// failed tests that assert something else of that key (docent#1111,
-/// docent#1144).
+/// long the machine takes to describe a key. A key that enters text in a
+/// control not known yet, described only after the person's next shortcut,
+/// is written as the masked `type` on no element (DCP-16, DCP-11;
+/// docent#766), which on a busy machine failed tests that assert something
+/// else of that key (docent#1111, docent#1144).
 fn wait_until_written(capture: &WindowsCapture) {
     use docent_desktop_lib::capture::BarrierCompletion;
     let mut reports = Vec::new();
@@ -5488,8 +5488,8 @@ mod alt_graph {
 
     /// Sends `steps` in order, a pause after each, and every key still down
     /// at the end released. After each press of E and each click it waits
-    /// for `settled`, so the next step is sent only once that press is
-    /// written. Returns what each [`Step::ReadLeftCtrl`] read.
+    /// for `settled` ([`wait_until_written`]) before it sends the next step.
+    /// Returns what each [`Step::ReadLeftCtrl`] read.
     fn send(
         enigo: &mut Enigo,
         window: &ResponsiveWindow,
