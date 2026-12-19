@@ -2543,6 +2543,11 @@ fn spawn_click_pre_capture() -> std::io::Result<ClickPreCapture> {
             let uia = apartment.as_ref().and_then(|_| {
                 CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_ALL as u32).ok()
             });
+            // Read the shell's known folders now, so no release read waits
+            // on that list (docent#1109).
+            if apartment.is_some() {
+                known_folders();
+            }
             Built {
                 client_built: uia.is_some(),
                 state: PreCaptureClient {
@@ -5465,7 +5470,70 @@ unsafe fn win32_dialog_directory(dialog: HWND) -> Option<String> {
         .into_iter()
         .filter(|&h| unsafe { get_class_name(h) } == "ToolbarWindow32")
         .filter_map(|h| unsafe { control_text(h) })
-        .find_map(|text| super::element_mapping::path_in_address_label(&text).map(str::to_string))
+        .find_map(|text| unsafe { folder_in_address_label(&text) })
+}
+
+/// The folder a file dialog's address band text names behind its label: the
+/// path it shows, or, where it shows a known folder by its display name
+/// ("Address: Desktop"), that folder's real path from the shell's
+/// known-folder list (docent#1109, the known-folder ruling).
+unsafe fn folder_in_address_label(text: &str) -> Option<String> {
+    super::element_mapping::path_in_address_label(text)
+        .map(str::to_string)
+        .or_else(|| {
+            super::element_mapping::known_folder_in_address_label(text, unsafe { known_folders() })
+        })
+}
+
+/// The shell's known folders that have a path on disk, each by its display
+/// name and path, read once per process: the list changes only when a
+/// folder is moved, and reading it takes longer than a release read may
+/// wait. Empty where the shell's known-folder manager is not there.
+unsafe fn known_folders() -> &'static [(String, String)] {
+    static KNOWN: std::sync::OnceLock<Vec<(String, String)>> = std::sync::OnceLock::new();
+    KNOWN.get_or_init(|| unsafe { read_known_folders() }.unwrap_or_default())
+}
+
+unsafe fn read_known_folders() -> Option<Vec<(String, String)>> {
+    use super::win32_bindings::{
+        CoTaskMemFree, IKnownFolderManager, IShellItem, KnownFolderManager, KF_FLAG_DEFAULT,
+        SIGDN_NORMALDISPLAY,
+    };
+    unsafe {
+        let manager: IKnownFolderManager =
+            CoCreateInstance(&KnownFolderManager, None, CLSCTX_ALL as u32).ok()?;
+        let mut ids = std::ptr::null_mut();
+        let mut count = 0u32;
+        if manager.GetFolderIds(&mut ids, &mut count).is_err() {
+            return None;
+        }
+        let taken = |text: windows_core::PWSTR| {
+            let read = text.to_string().ok();
+            CoTaskMemFree(text.0 as *mut _);
+            read
+        };
+        let mut known = Vec::new();
+        for i in 0..count as usize {
+            let Ok(folder) = manager.GetFolder(ids.add(i)) else {
+                continue;
+            };
+            // A virtual folder (This PC, Libraries) has no path.
+            let Some(path) = folder.GetPath(KF_FLAG_DEFAULT).ok().and_then(taken) else {
+                continue;
+            };
+            let Some(name) = folder
+                .GetShellItem::<IShellItem>(KF_FLAG_DEFAULT)
+                .ok()
+                .and_then(|item| item.GetDisplayName(SIGDN_NORMALDISPLAY).ok())
+                .and_then(taken)
+            else {
+                continue;
+            };
+            known.push((name, path));
+        }
+        CoTaskMemFree(ids as *mut _);
+        Some(known)
+    }
 }
 
 /// How [`file_dialog_path`] reads the File name and the folder where a
@@ -5572,8 +5640,8 @@ pub(crate) unsafe fn read_file_dialog_directory(
     for i in 0..count {
         if let Ok(tb) = toolbars.GetElement(i) {
             let name = get_string_property(&tb, UIA_NamePropertyId);
-            if let Some(path) = super::element_mapping::path_in_address_label(&name) {
-                return Some(path.to_string());
+            if let Some(path) = unsafe { folder_in_address_label(&name) } {
+                return Some(path);
             }
         }
     }

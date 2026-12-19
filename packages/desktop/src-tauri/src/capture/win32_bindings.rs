@@ -70,6 +70,11 @@ pub unsafe fn CoInitializeEx(
     unsafe { CoInitializeEx(pvreserved.unwrap_or(core::mem::zeroed()) as _, dwcoinit) }
 }
 #[inline]
+pub unsafe fn CoTaskMemFree(pv: *mut core::ffi::c_void) {
+    windows_core::link!("ole32.dll" "system" fn CoTaskMemFree(pv : *mut core::ffi::c_void));
+    unsafe { CoTaskMemFree(pv as _) }
+}
+#[inline]
 pub unsafe fn CoUninitialize() {
     windows_core::link!("ole32.dll" "system" fn CoUninitialize());
     unsafe { CoUninitialize() }
@@ -883,6 +888,7 @@ pub const EVENT_OBJECT_VALUECHANGE: i32 = 32782;
 pub const EVENT_SYSTEM_FOREGROUND: i32 = 3;
 pub const E_FAIL: windows_core::HRESULT = windows_core::HRESULT(0x80004005_u32 as _);
 pub const E_POINTER: windows_core::HRESULT = windows_core::HRESULT(0x80004003_u32 as _);
+pub type FFFP_MODE = i32;
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct FILETIME {
@@ -892,6 +898,7 @@ pub struct FILETIME {
 pub const FILE_ATTRIBUTE_DIRECTORY: i32 = 16;
 pub type FINDEX_INFO_LEVELS = i32;
 pub type FINDEX_SEARCH_OPS = i32;
+pub type FOLDERTYPEID = windows_core::GUID;
 pub const FindExInfoBasic: FINDEX_INFO_LEVELS = 1;
 pub const FindExSearchNameMatch: FINDEX_SEARCH_OPS = 0;
 pub const GA_ROOT: i32 = 2;
@@ -1005,6 +1012,26 @@ pub struct IAgileObject_Vtbl {
     pub base__: windows_core::IUnknown_Vtbl,
 }
 windows_core::imp::define_interface!(
+    IBindCtx,
+    IBindCtx_Vtbl,
+    0x0000000e_0000_0000_c000_000000000046
+);
+windows_core::imp::interface_hierarchy!(IBindCtx, windows_core::IUnknown);
+#[repr(C)]
+pub struct IBindCtx_Vtbl {
+    pub base__: windows_core::IUnknown_Vtbl,
+    RegisterObjectBound: usize,
+    RevokeObjectBound: usize,
+    ReleaseBoundObjects: usize,
+    SetBindOptions: usize,
+    GetBindOptions: usize,
+    GetRunningObjectTable: usize,
+    RegisterObjectParam: usize,
+    GetObjectParam: usize,
+    EnumObjectParam: usize,
+    RevokeObjectParam: usize,
+}
+windows_core::imp::define_interface!(
     IDispatch,
     IDispatch_Vtbl,
     0x00020400_0000_0000_c000_000000000046
@@ -1017,6 +1044,374 @@ pub struct IDispatch_Vtbl {
     GetTypeInfo: usize,
     GetIDsOfNames: usize,
     Invoke: usize,
+}
+windows_core::imp::define_interface!(
+    IKnownFolder,
+    IKnownFolder_Vtbl,
+    0x3aa7af7e_9b36_420c_a8e3_f77d4674a488
+);
+windows_core::imp::interface_hierarchy!(IKnownFolder, windows_core::IUnknown);
+impl IKnownFolder {
+    pub unsafe fn GetId(&self) -> windows_core::Result<KNOWNFOLDERID> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).GetId)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .map(|| result__)
+        }
+    }
+    pub unsafe fn GetCategory(&self) -> windows_core::Result<KF_CATEGORY> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).GetCategory)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .map(|| result__)
+        }
+    }
+    pub unsafe fn GetShellItem<T>(&self, dwflags: u32) -> windows_core::Result<T>
+    where
+        T: windows_core::Interface,
+    {
+        let mut result__ = core::ptr::null_mut();
+        unsafe {
+            (windows_core::Interface::vtable(self).GetShellItem)(
+                windows_core::Interface::as_raw(self),
+                dwflags,
+                &T::IID,
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::Type::from_abi(result__))
+        }
+    }
+    pub unsafe fn GetPath(&self, dwflags: u32) -> windows_core::Result<windows_core::PWSTR> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).GetPath)(
+                windows_core::Interface::as_raw(self),
+                dwflags,
+                &mut result__,
+            )
+            .map(|| result__)
+        }
+    }
+    pub unsafe fn SetPath<P1>(&self, dwflags: u32, pszpath: P1) -> windows_core::HRESULT
+    where
+        P1: windows_core::Param<windows_core::PCWSTR>,
+    {
+        unsafe {
+            (windows_core::Interface::vtable(self).SetPath)(
+                windows_core::Interface::as_raw(self),
+                dwflags,
+                pszpath.param().abi(),
+            )
+        }
+    }
+    pub unsafe fn GetIDList(&self, dwflags: u32) -> windows_core::Result<LPITEMIDLIST> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).GetIDList)(
+                windows_core::Interface::as_raw(self),
+                dwflags,
+                &mut result__,
+            )
+            .map(|| result__)
+        }
+    }
+    pub unsafe fn GetFolderType(&self) -> windows_core::Result<FOLDERTYPEID> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).GetFolderType)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .map(|| result__)
+        }
+    }
+    pub unsafe fn GetRedirectionCapabilities(
+        &self,
+    ) -> windows_core::Result<KF_REDIRECTION_CAPABILITIES> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).GetRedirectionCapabilities)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .map(|| result__)
+        }
+    }
+    pub unsafe fn GetFolderDefinition(
+        &self,
+        pkfd: *mut KNOWNFOLDER_DEFINITION,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetFolderDefinition)(
+                windows_core::Interface::as_raw(self),
+                pkfd as _,
+            )
+        }
+    }
+}
+#[repr(C)]
+pub struct IKnownFolder_Vtbl {
+    pub base__: windows_core::IUnknown_Vtbl,
+    pub GetId: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut KNOWNFOLDERID,
+    ) -> windows_core::HRESULT,
+    pub GetCategory: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut KF_CATEGORY,
+    ) -> windows_core::HRESULT,
+    pub GetShellItem: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        u32,
+        *const windows_core::GUID,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub GetPath: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        u32,
+        *mut windows_core::PWSTR,
+    ) -> windows_core::HRESULT,
+    pub SetPath: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        u32,
+        windows_core::PCWSTR,
+    ) -> windows_core::HRESULT,
+    pub GetIDList: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        u32,
+        *mut LPITEMIDLIST,
+    ) -> windows_core::HRESULT,
+    pub GetFolderType: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut FOLDERTYPEID,
+    ) -> windows_core::HRESULT,
+    pub GetRedirectionCapabilities: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut KF_REDIRECTION_CAPABILITIES,
+    ) -> windows_core::HRESULT,
+    pub GetFolderDefinition: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut KNOWNFOLDER_DEFINITION,
+    ) -> windows_core::HRESULT,
+}
+windows_core::imp::define_interface!(
+    IKnownFolderManager,
+    IKnownFolderManager_Vtbl,
+    0x8be2d872_86aa_4d47_b776_32cca40c7018
+);
+windows_core::imp::interface_hierarchy!(IKnownFolderManager, windows_core::IUnknown);
+impl IKnownFolderManager {
+    pub unsafe fn FolderIdFromCsidl(&self, ncsidl: i32) -> windows_core::Result<KNOWNFOLDERID> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).FolderIdFromCsidl)(
+                windows_core::Interface::as_raw(self),
+                ncsidl,
+                &mut result__,
+            )
+            .map(|| result__)
+        }
+    }
+    pub unsafe fn FolderIdToCsidl(&self, rfid: *const KNOWNFOLDERID) -> windows_core::Result<i32> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).FolderIdToCsidl)(
+                windows_core::Interface::as_raw(self),
+                rfid,
+                &mut result__,
+            )
+            .map(|| result__)
+        }
+    }
+    pub unsafe fn GetFolderIds(
+        &self,
+        ppkfid: *mut *mut KNOWNFOLDERID,
+        pcount: *mut u32,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).GetFolderIds)(
+                windows_core::Interface::as_raw(self),
+                ppkfid as _,
+                pcount as _,
+            )
+        }
+    }
+    pub unsafe fn GetFolder(
+        &self,
+        rfid: *const KNOWNFOLDERID,
+    ) -> windows_core::Result<IKnownFolder> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).GetFolder)(
+                windows_core::Interface::as_raw(self),
+                rfid,
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::Type::from_abi(result__))
+        }
+    }
+    pub unsafe fn GetFolderByName<P0>(
+        &self,
+        pszcanonicalname: P0,
+    ) -> windows_core::Result<IKnownFolder>
+    where
+        P0: windows_core::Param<windows_core::PCWSTR>,
+    {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).GetFolderByName)(
+                windows_core::Interface::as_raw(self),
+                pszcanonicalname.param().abi(),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::Type::from_abi(result__))
+        }
+    }
+    pub unsafe fn RegisterFolder(
+        &self,
+        rfid: *const KNOWNFOLDERID,
+        pkfd: *const KNOWNFOLDER_DEFINITION,
+    ) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).RegisterFolder)(
+                windows_core::Interface::as_raw(self),
+                rfid,
+                pkfd,
+            )
+        }
+    }
+    pub unsafe fn UnregisterFolder(&self, rfid: *const KNOWNFOLDERID) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).UnregisterFolder)(
+                windows_core::Interface::as_raw(self),
+                rfid,
+            )
+        }
+    }
+    pub unsafe fn FindFolderFromPath<P0>(
+        &self,
+        pszpath: P0,
+        mode: FFFP_MODE,
+    ) -> windows_core::Result<IKnownFolder>
+    where
+        P0: windows_core::Param<windows_core::PCWSTR>,
+    {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).FindFolderFromPath)(
+                windows_core::Interface::as_raw(self),
+                pszpath.param().abi(),
+                mode,
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::Type::from_abi(result__))
+        }
+    }
+    pub unsafe fn FindFolderFromIDList(
+        &self,
+        pidl: *const ITEMIDLIST,
+    ) -> windows_core::Result<IKnownFolder> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).FindFolderFromIDList)(
+                windows_core::Interface::as_raw(self),
+                pidl,
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::Type::from_abi(result__))
+        }
+    }
+    pub unsafe fn Redirect<P3>(
+        &self,
+        rfid: *const KNOWNFOLDERID,
+        hwnd: Option<HWND>,
+        flags: KF_REDIRECT_FLAGS,
+        psztargetpath: P3,
+        pexclusion: Option<&[KNOWNFOLDERID]>,
+    ) -> windows_core::Result<windows_core::PWSTR>
+    where
+        P3: windows_core::Param<windows_core::PCWSTR>,
+    {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).Redirect)(
+                windows_core::Interface::as_raw(self),
+                rfid,
+                hwnd.unwrap_or(core::mem::zeroed()) as _,
+                flags,
+                psztargetpath.param().abi(),
+                pexclusion.map_or(0, |slice| slice.len().try_into().unwrap()),
+                pexclusion.map_or(core::ptr::null(), |slice| slice.as_ptr()),
+                &mut result__,
+            )
+            .map(|| result__)
+        }
+    }
+}
+#[repr(C)]
+pub struct IKnownFolderManager_Vtbl {
+    pub base__: windows_core::IUnknown_Vtbl,
+    pub FolderIdFromCsidl: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        i32,
+        *mut KNOWNFOLDERID,
+    ) -> windows_core::HRESULT,
+    pub FolderIdToCsidl: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *const KNOWNFOLDERID,
+        *mut i32,
+    ) -> windows_core::HRESULT,
+    pub GetFolderIds: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut KNOWNFOLDERID,
+        *mut u32,
+    ) -> windows_core::HRESULT,
+    pub GetFolder: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *const KNOWNFOLDERID,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub GetFolderByName: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        windows_core::PCWSTR,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub RegisterFolder: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *const KNOWNFOLDERID,
+        *const KNOWNFOLDER_DEFINITION,
+    ) -> windows_core::HRESULT,
+    pub UnregisterFolder: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *const KNOWNFOLDERID,
+    ) -> windows_core::HRESULT,
+    pub FindFolderFromPath: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        windows_core::PCWSTR,
+        FFFP_MODE,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub FindFolderFromIDList: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *const ITEMIDLIST,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub Redirect: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *const KNOWNFOLDERID,
+        HWND,
+        KF_REDIRECT_FLAGS,
+        windows_core::PCWSTR,
+        u32,
+        *const KNOWNFOLDERID,
+        *mut windows_core::PWSTR,
+    ) -> windows_core::HRESULT,
 }
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -1665,6 +2060,121 @@ pub struct IRecordInfo_Vtbl {
     RecordCreate: usize,
     RecordCreateCopy: usize,
     RecordDestroy: usize,
+}
+windows_core::imp::define_interface!(
+    IShellItem,
+    IShellItem_Vtbl,
+    0x43826d1e_e718_42ee_bc55_a1e261c37bfe
+);
+windows_core::imp::interface_hierarchy!(IShellItem, windows_core::IUnknown);
+impl IShellItem {
+    pub unsafe fn BindToHandler<P0, T>(
+        &self,
+        pbc: P0,
+        bhid: *const windows_core::GUID,
+    ) -> windows_core::Result<T>
+    where
+        P0: windows_core::Param<IBindCtx>,
+        T: windows_core::Interface,
+    {
+        let mut result__ = core::ptr::null_mut();
+        unsafe {
+            (windows_core::Interface::vtable(self).BindToHandler)(
+                windows_core::Interface::as_raw(self),
+                pbc.param().abi(),
+                bhid,
+                &T::IID,
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::Type::from_abi(result__))
+        }
+    }
+    pub unsafe fn GetParent(&self) -> windows_core::Result<Self> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).GetParent)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .and_then(|| windows_core::imp::Type::from_abi(result__))
+        }
+    }
+    pub unsafe fn GetDisplayName(
+        &self,
+        sigdnname: SIGDN,
+    ) -> windows_core::Result<windows_core::PWSTR> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).GetDisplayName)(
+                windows_core::Interface::as_raw(self),
+                sigdnname,
+                &mut result__,
+            )
+            .map(|| result__)
+        }
+    }
+    pub unsafe fn GetAttributes(&self, sfgaomask: SFGAOF) -> windows_core::Result<SFGAOF> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).GetAttributes)(
+                windows_core::Interface::as_raw(self),
+                sfgaomask,
+                &mut result__,
+            )
+            .map(|| result__)
+        }
+    }
+    pub unsafe fn Compare<P0>(&self, psi: P0, hint: SICHINTF) -> windows_core::Result<i32>
+    where
+        P0: windows_core::Param<Self>,
+    {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).Compare)(
+                windows_core::Interface::as_raw(self),
+                psi.param().abi(),
+                hint,
+                &mut result__,
+            )
+            .map(|| result__)
+        }
+    }
+}
+#[repr(C)]
+pub struct IShellItem_Vtbl {
+    pub base__: windows_core::IUnknown_Vtbl,
+    pub BindToHandler: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        *const windows_core::GUID,
+        *const windows_core::GUID,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub GetParent: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut *mut core::ffi::c_void,
+    ) -> windows_core::HRESULT,
+    pub GetDisplayName: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        SIGDN,
+        *mut windows_core::PWSTR,
+    ) -> windows_core::HRESULT,
+    pub GetAttributes: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        SFGAOF,
+        *mut SFGAOF,
+    ) -> windows_core::HRESULT,
+    pub Compare: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut core::ffi::c_void,
+        SICHINTF,
+        *mut i32,
+    ) -> windows_core::HRESULT,
+}
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct ITEMIDLIST {
+    pub mkid: SHITEMID,
 }
 windows_core::imp::define_interface!(
     IUIAutomation,
@@ -4835,7 +5345,33 @@ pub struct KEYBDINPUT {
 }
 pub const KEYEVENTF_KEYUP: i32 = 2;
 pub const KEY_READ: i32 = 131097;
+pub type KF_CATEGORY = i32;
+pub type KF_DEFINITION_FLAGS = u32;
+pub const KF_FLAG_DEFAULT: KNOWN_FOLDER_FLAG = 0;
+pub type KF_REDIRECTION_CAPABILITIES = u32;
+pub type KF_REDIRECT_FLAGS = u32;
 pub const KLF_NOTELLSHELL: i32 = 128;
+pub type KNOWNFOLDERID = windows_core::GUID;
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct KNOWNFOLDER_DEFINITION {
+    pub category: KF_CATEGORY,
+    pub pszName: windows_core::PWSTR,
+    pub pszDescription: windows_core::PWSTR,
+    pub fidParent: KNOWNFOLDERID,
+    pub pszRelativePath: windows_core::PWSTR,
+    pub pszParsingName: windows_core::PWSTR,
+    pub pszTooltip: windows_core::PWSTR,
+    pub pszLocalizedName: windows_core::PWSTR,
+    pub pszIcon: windows_core::PWSTR,
+    pub pszSecurity: windows_core::PWSTR,
+    pub dwAttributes: u32,
+    pub kfdFlags: KF_DEFINITION_FLAGS,
+    pub ftidType: FOLDERTYPEID,
+}
+pub type KNOWN_FOLDER_FLAG = u32;
+pub const KnownFolderManager: windows_core::GUID =
+    windows_core::GUID::from_u128(0x4df0c730_df9d_4ae3_9153_aa6b82e9795a);
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct LASTINPUTINFO {
@@ -4853,6 +5389,7 @@ pub const LOCALE_NAME_MAX_LENGTH: i32 = 85;
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct LPARAM(pub isize);
+pub type LPITEMIDLIST = *mut ITEMIDLIST;
 pub type LPOFNHOOKPROC = Option<
     unsafe extern "system" fn(param0: HWND, param1: u32, param2: WPARAM, param3: LPARAM) -> usize,
 >;
@@ -5060,6 +5597,9 @@ pub struct SAFEARRAYBOUND {
 #[repr(transparent)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct SCODE(pub i32);
+#[repr(transparent)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct SFGAOF(pub u32);
 #[repr(C, packed(1))]
 #[cfg(target_arch = "x86")]
 #[derive(Clone, Copy)]
@@ -5101,6 +5641,20 @@ impl Default for SHFILEINFOW {
     }
 }
 pub const SHGFI_DISPLAYNAME: i32 = 512;
+#[repr(C, packed(1))]
+#[derive(Clone, Copy)]
+pub struct SHITEMID {
+    pub cb: u16,
+    pub abID: [u8; 1],
+}
+impl Default for SHITEMID {
+    fn default() -> Self {
+        unsafe { core::mem::zeroed() }
+    }
+}
+pub type SICHINTF = u32;
+pub type SIGDN = i32;
+pub const SIGDN_NORMALDISPLAY: SIGDN = 0;
 pub const SMTO_ABORTIFHUNG: i32 = 2;
 pub const SMTO_BLOCK: i32 = 1;
 pub const SM_CXDOUBLECLK: i32 = 36;

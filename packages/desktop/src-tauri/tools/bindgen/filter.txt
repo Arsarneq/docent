@@ -9,6 +9,7 @@ Windows.Win32.CallNextHookEx
 Windows.Win32.CloseHandle
 Windows.Win32.CoCreateInstance
 Windows.Win32.CoInitializeEx
+Windows.Win32.CoTaskMemFree
 Windows.Win32.CoUninitialize
 Windows.Win32.CreateToolhelp32Snapshot
 Windows.Win32.CreateWindowExW
@@ -79,6 +80,8 @@ Windows.Win32.HMENU
 Windows.Win32.HWINEVENTHOOK
 Windows.Win32.HWND
 Windows.Win32.IAgileObject
+Windows.Win32.IKnownFolder
+Windows.Win32.IKnownFolderManager
 Windows.Win32.INPUT
 Windows.Win32.INPUT_KEYBOARD
 Windows.Win32.INVALID_HANDLE_VALUE
@@ -86,6 +89,7 @@ Windows.Win32.IRawElementProviderFragment
 Windows.Win32.IRawElementProviderFragmentRoot
 Windows.Win32.IRawElementProviderHwndOverride
 Windows.Win32.IRawElementProviderSimple
+Windows.Win32.IShellItem
 Windows.Win32.IUIAutomation
 Windows.Win32.IUIAutomationCacheRequest
 Windows.Win32.IUIAutomationCondition
@@ -102,7 +106,9 @@ Windows.Win32.KBDLLHOOKSTRUCT
 Windows.Win32.KEYBDINPUT
 Windows.Win32.KEYEVENTF_KEYUP
 Windows.Win32.KEY_READ
+Windows.Win32.KF_FLAG_DEFAULT
 Windows.Win32.KLF_NOTELLSHELL
+Windows.Win32.KnownFolderManager
 Windows.Win32.LASTINPUTINFO
 Windows.Win32.LBS_NOTIFY
 Windows.Win32.LCIDToLocaleName
@@ -156,6 +162,7 @@ Windows.Win32.SAFEARRAY
 Windows.Win32.SHFILEINFOW
 Windows.Win32.SHGFI_DISPLAYNAME
 Windows.Win32.SHGetFileInfoW
+Windows.Win32.SIGDN_NORMALDISPLAY
 Windows.Win32.SMTO_ABORTIFHUNG
 Windows.Win32.SMTO_BLOCK
 Windows.Win32.SM_CXDOUBLECLK
