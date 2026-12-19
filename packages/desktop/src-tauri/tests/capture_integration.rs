@@ -5380,26 +5380,43 @@ mod alt_graph {
 
         drop(layout);
         drop(window);
-        let events = stop_capture_bounded(capture, &rx);
+        let mut events = stop_capture_bounded(capture, &rx);
         assert_captured_keys_well_formed(&events);
+        events.retain(|event| !is_f24(event));
         events
     }
 
     /// The virtual-key code of F24, a key no layout gives a character and
-    /// no test here counts.
+    /// no test here sends; [`capture_with_layout`] hands back none of its
+    /// actions.
     const VK_F24: u32 = 0x87;
 
-    /// Presses F24 until the capture writes one with the element it was
-    /// pressed on described, and throws away what was written up to then.
+    /// Whether `event` is a `key` action of F24.
+    fn is_f24(event: &ActionEvent) -> bool {
+        matches!(
+            &event.payload,
+            ActionPayload::Key {
+                code: Some("F24"),
+                ..
+            }
+        )
+    }
+
+    /// Presses F24, one press at a time, until the capture writes one with
+    /// the element it was pressed on described, and throws away what was
+    /// written up to then.
     ///
     /// The first key of a capture session can be described too late on a
     /// busy machine, and is then written with no element: a key that types
     /// text (AltGr with E types `€`) as a masked `type` on an `Unknown`
-    /// element, with no `modifiers` (docent#1111, measured on hosted Windows
-    /// with every core busy). That is the product defect of docent#826 and
-    /// docent#766, which carry it; these tests are about the `modifiers` of
-    /// the keys they press, so their keys come after the session has
-    /// described one.
+    /// element, with no `modifiers` (docent#1111: with every core of a hosted
+    /// Windows runner busy, the first press of each session, and only that
+    /// one, was written so in 53 of 219 runs of these tests). That is the
+    /// product defect of docent#826 and docent#766, which carry it; these
+    /// tests are about the `modifiers` of the keys they press, so their keys
+    /// come after the session has described one. Each press is waited for
+    /// before the next is sent, so no press is still on its way when the
+    /// test's own keys start.
     fn warm_up_description(enigo: &mut Enigo, rx: &mpsc::Receiver<ActionEvent>) {
         let start = Instant::now();
         let mut written = Vec::new();
@@ -5408,26 +5425,26 @@ mod alt_graph {
                 .key(enigo::Key::Other(VK_F24), Direction::Click)
                 .unwrap();
             let pressed = Instant::now();
-            while pressed.elapsed() < Duration::from_secs(3) {
+            let mut own = None;
+            while own.is_none() && pressed.elapsed() < Duration::from_secs(10) {
                 let Ok(event) = rx.recv_timeout(Duration::from_millis(100)) else {
                     continue;
                 };
                 let v = serde_json::to_value(&event).unwrap();
-                let described = v["type"] == "key"
-                    && v["code"] == "F24"
-                    && v["element"]["tag"].as_str().is_some_and(|t| t != "Unknown");
                 written.push(format!(
                     "  type {} code {} element {}",
                     v["type"], v["code"], v["element"]["tag"]
                 ));
-                if described {
-                    return;
+                if is_f24(&event) {
+                    own = Some(v["element"]["tag"].as_str().is_some_and(|t| t != "Unknown"));
                 }
+            }
+            if own == Some(true) {
+                return;
             }
         }
         panic!(
-            "SETUP FAILURE: no press of F24 was written with \
-             its element described within 20 s (docent#826); written:\n{}",
+            "the capture described no press of F24 within 20 s (docent#826); written:\n{}",
             written.join("\n")
         );
     }
