@@ -72,7 +72,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File packages/desktop/tests/e2e/d
 
 Each call of `drive.ps1` costs about a second before the first input (PowerShell starts, compiles the input code and runs the planner), so put a whole sequence in one steps file, with `within` guards where the window changes, rather than one call per key.
 
-The log has one line per event with a UTC timestamp. Characters are logged as code points, so a password typed through the driver is in the log: type only throwaway values.
+The log has one line per event with a UTC timestamp. While `altgr` is held, a line after the right Alt goes down and after each key event (down and up) sent under it says whether the left Ctrl is down, which is how Windows makes a right Alt AltGr (by the layout of the window in front), whether the steps hold a left Ctrl of their own (the `ctrl` key), in which case the left Ctrl says nothing about AltGr, and the foreground window and its layout. Characters are logged as code points, so a password typed through the driver is in the log: type only throwaway values.
 
 ## Limits
 
@@ -80,6 +80,7 @@ The log has one line per event with a UTC timestamp. Characters are logged as co
 - Where Windows keeps one input language for the whole session rather than one per window, a `layout` step changes it for every window, and asks it back as the run ends only through a window still open then: where the session already had the layout loaded, a steps file that closes its window leaves it on (a layout the run loaded is unloaded either way).
 - Windows does not let a program send input into a window running with higher rights than itself, such as an elevated app.
 - .NET's UI Automation client reads classic Win32 controls only through its client-side providers, and on some machines (the windows-2022 runner among them) those fail to load: an edit box is then a bare `Pane` with no name, and a menu's items are missing. The Win32 search finds only the targets in its table. Names in a recording come from Windows' own UI Automation and can differ: Notepad's edit box is "Text Editor" in a recording, and the driver finds it by control id `"15"`.
+- A window another window owns, such as a common file dialog, is searched as a window of its own: UI Automation shows it under its owner, so the driver adds the visible top-level windows Windows lists that the guard names. A click in an owned window needs a guard that names its title: under a guard that names the process only, an element of the dialog can be found through its owner too, and the run stops on two matches.
 - A pop-up menu is a window of its own with no title, and the element search does not see it as a window of its own, so the guard for a click in it names the process only. That admits every window of the process under the point; put a guard that names the title back once the menu has closed.
 - The driver asks for per-monitor DPI awareness and falls back to system awareness where Windows refuses it; the log's `start` line says which it got. Under system awareness, points on a monitor scaled differently from the main one are not physical pixels.
 - No drag and no wheel yet.

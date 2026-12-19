@@ -4,8 +4,7 @@
  * A re-record's take is hidden by the recording, so its capture measures no
  * timings. The panel tells the backend through `set_capture_timings_measuring`
  * not to measure as a re-record opens, and to measure again before each start
- * of a capture that is not a re-record's, and as a re-record cancelled while it
- * records leaves its capture running. Each spec reads the panel's command
+ * of a capture that is not a re-record's. Each spec reads the panel's command
  * traffic as a trace: every start and stop of the capture, stamped with
  * whether the panel had last told the backend to measure.
  */
@@ -187,7 +186,7 @@ test.describe('Desktop Panel: capture timings while a re-record is open', () => 
     ]);
   });
 
-  test('a re-record cancelled while recording keeps its capture running and measuring again', async ({
+  test('a re-record cancelled while recording ends its capture held and starts one that measures', async ({
     page,
   }) => {
     const from = await recordingWithAStep(page);
@@ -196,7 +195,12 @@ test.describe('Desktop Panel: capture timings while a re-record is open', () => 
     await page.click('#btn-rerecord-cancel');
     await expect(page.locator('#rerecord-banner')).toBeHidden();
 
-    expect(await stepsSince(page, from)).toEqual(['stop on', 'start held']);
+    expect(await stepsSince(page, from)).toEqual([
+      'stop on',
+      'start held',
+      'stop held',
+      'start on',
+    ]);
     expect((await trace(page)).measuring).toBe(true);
     await expect(page.locator('#recording-badge')).toContainText('Recording');
   });

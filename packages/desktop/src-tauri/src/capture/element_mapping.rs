@@ -531,6 +531,34 @@ pub fn path_in_address_label(name: &str) -> Option<&str> {
         .map(|i| &name[i..])
 }
 
+/// The folder a file dialog's address band names behind its label, where
+/// that is a known folder shown by its display name and not a path ("Address:
+/// Desktop", "Address: Documents\\Reports"): the path of the one known folder
+/// in `known` (display name, path) whose display name is the label's first
+/// part, case aside, joined to the parts after it. `None` where the label
+/// holds no `: `, or no known folder or more than one with different paths
+/// has that name.
+pub fn known_folder_in_address_label(label: &str, known: &[(String, String)]) -> Option<String> {
+    let (_, shown) = label.split_once(": ")?;
+    let mut parts = shown.split('\\');
+    let name = parts.next().filter(|name| !name.is_empty())?;
+    let name = name.to_lowercase();
+    let mut paths = known
+        .iter()
+        .filter(|(display, _)| display.to_lowercase() == name)
+        .map(|(_, path)| path.as_str());
+    let path = paths.next()?;
+    if paths.any(|other| other.to_lowercase() != path.to_lowercase()) {
+        return None;
+    }
+    Some(
+        std::iter::once(path)
+            .chain(parts)
+            .collect::<Vec<_>>()
+            .join("\\"),
+    )
+}
+
 /// Whether `text` is a full file-system path: from a drive (`X:\\`) or
 /// network (`\\\\`) root at its start. Only such a path names a file
 /// wherever it is looked up.
@@ -899,6 +927,66 @@ mod tests {
             Some(r"\\server\share\x")
         );
         assert_eq!(path_in_address_label(r"C:\"), Some(r"C:\"));
+    }
+
+    fn known() -> Vec<(String, String)> {
+        [
+            ("Desktop", r"C:\Users\a\Desktop"),
+            ("Documents", r"C:\Users\a\Documents"),
+            // The same folder listed twice, its path in another case.
+            ("Documents", r"c:\users\a\documents"),
+            ("Downloads", r"D:\Downloads"),
+            ("Public Documents", r"C:\Users\Public\Documents"),
+            ("Music", r"C:\Users\a\Music"),
+            ("Music", r"C:\Users\a\OneDrive\Music"),
+        ]
+        .into_iter()
+        .map(|(name, path)| (name.to_string(), path.to_string()))
+        .collect()
+    }
+
+    /// regression docent#1109: a file dialog on a known folder
+    /// names it in its address band by its display name, with no path; the
+    /// folder's real path stands for it.
+    #[test]
+    fn regression_known_folder_an_address_label_naming_a_known_folder_gives_its_path() {
+        let known = known();
+        assert_eq!(
+            known_folder_in_address_label("Address: Desktop", &known).as_deref(),
+            Some(r"C:\Users\a\Desktop")
+        );
+        // Any language's label, and the name case aside.
+        assert_eq!(
+            known_folder_in_address_label("Adresse: documents", &known).as_deref(),
+            Some(r"C:\Users\a\Documents")
+        );
+        // A folder below a known folder.
+        assert_eq!(
+            known_folder_in_address_label(r"Address: Downloads\Old\2026", &known).as_deref(),
+            Some(r"D:\Downloads\Old\2026")
+        );
+        assert_eq!(
+            known_folder_in_address_label("Address: Public Documents", &known).as_deref(),
+            Some(r"C:\Users\Public\Documents")
+        );
+    }
+
+    #[test]
+    fn regression_known_folder_an_address_label_naming_no_single_known_folder_gives_none() {
+        let known = known();
+        // Two known folders with different paths share the name.
+        assert_eq!(
+            known_folder_in_address_label("Address: Music", &known),
+            None
+        );
+        // No known folder has the name, or there is no label.
+        assert_eq!(
+            known_folder_in_address_label("Address: Libraries", &known),
+            None
+        );
+        assert_eq!(known_folder_in_address_label("Desktop", &known), None);
+        assert_eq!(known_folder_in_address_label("Address: ", &known), None);
+        assert_eq!(known_folder_in_address_label("Address: Desktop", &[]), None);
     }
 
     #[test]

@@ -48,6 +48,7 @@ fn make_raw_event(event_type: RawEventType, window_handle: i64) -> RawEvent {
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     }
 }
 
@@ -150,12 +151,12 @@ proptest! {
                         }
                         Ok(WorkerMessage::Flush(_)) => {}
                         Ok(WorkerMessage::EndTyping | WorkerMessage::PointerPressed)
-                    | Ok(WorkerMessage::WriteHeldKey)
                     | Ok(WorkerMessage::EndScroll(_))
                             | Ok(WorkerMessage::UnrecordedKey { .. }
                             | WorkerMessage::AccentsNotKnown
                             | WorkerMessage::MarkDropTarget(_))
-                            | Ok(WorkerMessage::LookAtFocus) => {}
+                            | Ok(WorkerMessage::LookAtFocus)
+                            | Ok(WorkerMessage::DescribeFocus { .. }) => {}
                         Ok(WorkerMessage::Shutdown) => break,
                         Err(_) => break,
                     }
@@ -322,12 +323,12 @@ proptest! {
                         }
                         Ok(WorkerMessage::Flush(_)) => {}
                         Ok(WorkerMessage::EndTyping | WorkerMessage::PointerPressed)
-                    | Ok(WorkerMessage::WriteHeldKey)
                     | Ok(WorkerMessage::EndScroll(_))
                             | Ok(WorkerMessage::UnrecordedKey { .. }
                             | WorkerMessage::AccentsNotKnown
                             | WorkerMessage::MarkDropTarget(_))
-                            | Ok(WorkerMessage::LookAtFocus) => {}
+                            | Ok(WorkerMessage::LookAtFocus)
+                            | Ok(WorkerMessage::DescribeFocus { .. }) => {}
                         Ok(WorkerMessage::Shutdown) => break,
                         Err(_) => break,
                     }
@@ -360,6 +361,7 @@ proptest! {
             held: Vec::new(),
             window_title: None,
             window_at_input: None,
+            file_dialog_at_input: None,
         };
 
         let drop_event = RawEvent {
@@ -386,6 +388,7 @@ proptest! {
             held: Vec::new(),
             window_title: None,
             window_at_input: None,
+            file_dialog_at_input: None,
         };
 
         pool.dispatch(drag_start);
@@ -446,14 +449,15 @@ use docent_desktop_lib::capture::timing::{
     FOREGROUND_CORRELATION_MS, WINDOW_LIFECYCLE_CORRELATION_MS,
 };
 use docent_desktop_lib::capture::worker_pool::{
-    dispatch_introducing, focus_names_a_part, key_number_param, selection_params, worker_loop,
-    worker_loop_with_timings, AccessibilityBackend, AtDestroy, ContextIntroductions, ControlLook,
-    ControlNature, LeftBehind, OpenedWindow, PartFocusNote, PendingBuffers, ScrollPosition,
-    SelectionControl, WindowOpens, FOCUS_EPOCH_PERSON_STEP, KEY_IN_OPEN_MENU,
-    VALUE_CHANGE_WITH_NO_KEY,
+    dispatch_introducing, focus_names_a_part, key_number_param, selection_params, shown_on_screen,
+    worker_loop, worker_loop_with_timings, AccessibilityBackend, AltAlone, AtDestroy,
+    ContextIntroductions, ControlLook, ControlNature, IntroductionsKept, LeftBehind, OpenedWindow,
+    PartFocusNote, PendingBuffers, PendingComposition, ScrollPosition, SelectionControl,
+    WindowOpens, FOCUS_EPOCH_PERSON_STEP, KEY_IN_OPEN_MENU, KEY_PRESSED_ALONE,
+    VALUE_CHANGE_COMMITS_COMPOSITION, VALUE_CHANGE_WITH_NO_KEY,
 };
 use docent_desktop_lib::capture::{
-    ActionPayload, CaptureError, CaptureMode, ElementDescription, Modifiers,
+    ActionPayload, CaptureError, CaptureMode, ElementDescription, Modifiers, WindowRect,
 };
 
 /// A mock accessibility backend for testing the worker_loop.
@@ -778,6 +782,7 @@ proptest! {
             held: Vec::new(),
             window_title: None,
             window_at_input: None,
+            file_dialog_at_input: None,
         };
 
         let harness = WorkerTestHarness::new(MockBackend::new());
@@ -861,6 +866,7 @@ proptest! {
             held: Vec::new(),
                 window_title: None,
                 window_at_input: None,
+                file_dialog_at_input: None,
             };
             harness.send_event(raw);
         }
@@ -951,6 +957,7 @@ proptest! {
             held: Vec::new(),
                 window_title: None,
                 window_at_input: None,
+                file_dialog_at_input: None,
             };
             harness.send_event(raw);
         }
@@ -982,6 +989,7 @@ proptest! {
             held: Vec::new(),
             window_title: None,
             window_at_input: None,
+            file_dialog_at_input: None,
         };
         harness.send_event(context_event);
 
@@ -1084,14 +1092,14 @@ fn worker_panic_respawns_and_redistributes() {
                         }
                         Ok(WorkerMessage::Flush(_)) => {}
                         Ok(WorkerMessage::EndTyping | WorkerMessage::PointerPressed)
-                        | Ok(WorkerMessage::WriteHeldKey)
                         | Ok(WorkerMessage::EndScroll(_))
                         | Ok(
                             WorkerMessage::UnrecordedKey { .. }
                             | WorkerMessage::AccentsNotKnown
                             | WorkerMessage::MarkDropTarget(_),
                         )
-                        | Ok(WorkerMessage::LookAtFocus) => {}
+                        | Ok(WorkerMessage::LookAtFocus)
+                        | Ok(WorkerMessage::DescribeFocus { .. }) => {}
                         Ok(WorkerMessage::Shutdown) => break,
                         Err(_) => break,
                     }
@@ -1166,14 +1174,14 @@ fn repeatedly_failing_workers_get_respawned_and_shutdown_completes() {
                     }
                     Ok(WorkerMessage::Flush(_)) => {}
                     Ok(WorkerMessage::EndTyping | WorkerMessage::PointerPressed)
-                    | Ok(WorkerMessage::WriteHeldKey)
                     | Ok(WorkerMessage::EndScroll(_))
                     | Ok(
                         WorkerMessage::UnrecordedKey { .. }
                         | WorkerMessage::AccentsNotKnown
                         | WorkerMessage::MarkDropTarget(_),
                     )
-                    | Ok(WorkerMessage::LookAtFocus) => {}
+                    | Ok(WorkerMessage::LookAtFocus)
+                    | Ok(WorkerMessage::DescribeFocus { .. }) => {}
                     Ok(WorkerMessage::Shutdown) => {}
                     Err(_) => {}
                 }
@@ -1273,6 +1281,7 @@ fn worker_shutdown_flushes_pending_type_event() {
             held: Vec::new(),
             window_title: None,
             window_at_input: None,
+            file_dialog_at_input: None,
         };
         harness.send_event(raw);
     }
@@ -1340,6 +1349,7 @@ fn regression_238_a_typed_value_is_written_whole_whatever_its_length() {
             held: Vec::new(),
             window_title: None,
             window_at_input: None,
+            file_dialog_at_input: None,
         };
         harness.send_event(raw);
     }
@@ -1401,6 +1411,7 @@ fn regression_298_flush_drains_pending_and_worker_continues() {
             held: Vec::new(),
             window_title: None,
             window_at_input: None,
+            file_dialog_at_input: None,
         });
     }
     thread::sleep(Duration::from_millis(50)); // processed, the type held
@@ -1450,6 +1461,7 @@ fn regression_298_flush_drains_pending_and_worker_continues() {
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     });
     let after_click = harness.drain_actions();
     assert!(
@@ -1507,6 +1519,7 @@ fn regression_298_flush_all_drains_workers_and_emits_sentinel_last() {
             held: Vec::new(),
             window_title: None,
             window_at_input: None,
+            file_dialog_at_input: None,
         });
     }
     thread::sleep(Duration::from_millis(80)); // processed, the type held
@@ -1655,6 +1668,7 @@ fn poison_event_does_not_kill_worker() {
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     });
 
     // Send the poison event (will panic inside element_at_point).
@@ -1680,6 +1694,7 @@ fn poison_event_does_not_kill_worker() {
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     });
 
     // Send another normal click event after the poison.
@@ -1705,6 +1720,7 @@ fn poison_event_does_not_kill_worker() {
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     });
 
     // Give the worker time to process all three events.
@@ -1835,6 +1851,7 @@ fn locators_and_provider_facts_pass_through_the_pipeline_verbatim() {
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     });
 
     thread::sleep(Duration::from_millis(100));
@@ -1890,6 +1907,7 @@ fn pre_captured_click_exports_zero_describe_latency() {
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     });
 
     thread::sleep(Duration::from_millis(100));
@@ -1938,6 +1956,7 @@ fn an_action_carries_the_platforms_preferred_languages() {
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     });
 
     thread::sleep(Duration::from_millis(100));
@@ -2030,6 +2049,7 @@ fn coordinate_downgrade_strips_locators_facts_and_latency() {
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     });
 
     thread::sleep(Duration::from_millis(100));
@@ -2085,6 +2105,7 @@ fn context_open_carries_process_source_and_no_fabricated_opener() {
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     });
 
     thread::sleep(Duration::from_millis(100));
@@ -2191,6 +2212,7 @@ fn coordinate_fallback_emits_screen_space_verbatim_for_non_origin_window() {
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     });
 
     thread::sleep(Duration::from_millis(100));
@@ -2272,6 +2294,7 @@ fn scroll_accumulator_flushes_on_timeout() {
             held: Vec::new(),
             window_title: None,
             window_at_input: None,
+            file_dialog_at_input: None,
         };
         harness.send_event(raw);
     }
@@ -2331,6 +2354,7 @@ fn scroll_accumulator_flushes_on_shutdown() {
             held: Vec::new(),
             window_title: None,
             window_at_input: None,
+            file_dialog_at_input: None,
         };
         harness.send_event(raw);
     }
@@ -2390,6 +2414,7 @@ fn value_change_deduplication_same_value() {
             held: Vec::new(),
             window_title: None,
             window_at_input: None,
+            file_dialog_at_input: None,
         };
         harness.send_event(raw);
     }
@@ -2440,6 +2465,7 @@ fn keyboard_event_produces_key_action() {
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     };
     harness.send_event(raw);
 
@@ -2489,6 +2515,7 @@ fn modifier_only_key_is_skipped() {
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     };
     harness.send_event(raw);
 
@@ -2537,6 +2564,7 @@ fn foreground_event_produces_context_switch() {
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     };
     harness.send_event(raw);
 
@@ -2757,6 +2785,7 @@ fn right_click_event_produces_right_click_action() {
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     };
     harness.send_event(raw);
 
@@ -2818,6 +2847,7 @@ fn excluded_pid_events_are_discarded() {
             held: Vec::new(),
             window_title: None,
             window_at_input: None,
+            file_dialog_at_input: None,
         })))
         .unwrap();
 
@@ -2846,6 +2876,7 @@ fn excluded_pid_events_are_discarded() {
             held: Vec::new(),
             window_title: None,
             window_at_input: None,
+            file_dialog_at_input: None,
         })))
         .unwrap();
 
@@ -2906,6 +2937,7 @@ fn selection_event_produces_select_action() {
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     });
 
     thread::sleep(Duration::from_millis(200));
@@ -2959,6 +2991,7 @@ fn modifier_only_keys_produce_no_events() {
             held: Vec::new(),
             window_title: None,
             window_at_input: None,
+            file_dialog_at_input: None,
         });
     }
 
@@ -3061,6 +3094,7 @@ fn win_l_key_combo_is_captured_if_received() {
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     });
 
     thread::sleep(Duration::from_millis(200));
@@ -3117,6 +3151,7 @@ fn packet_key(seq: u64, timestamp: u64, unit: u16) -> RawEvent {
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     }
 }
 
@@ -3874,12 +3909,12 @@ proptest! {
                         }
                         Ok(WorkerMessage::Flush(_)) => {}
                         Ok(WorkerMessage::EndTyping | WorkerMessage::PointerPressed)
-                    | Ok(WorkerMessage::WriteHeldKey)
                     | Ok(WorkerMessage::EndScroll(_))
                             | Ok(WorkerMessage::UnrecordedKey { .. }
                             | WorkerMessage::AccentsNotKnown
                             | WorkerMessage::MarkDropTarget(_))
-                            | Ok(WorkerMessage::LookAtFocus) => {}
+                            | Ok(WorkerMessage::LookAtFocus)
+                            | Ok(WorkerMessage::DescribeFocus { .. }) => {}
                         Ok(WorkerMessage::Shutdown) => break,
                         Err(_) => break,
                     }
@@ -4443,9 +4478,11 @@ fn messages_sent_for(events: Vec<RawEvent>) -> Vec<Vec<&'static str>> {
                     Ok(WorkerMessage::EndTyping | WorkerMessage::PointerPressed) => {
                         sent.lock().unwrap().push("end typing")
                     }
-                    Ok(WorkerMessage::WriteHeldKey) => sent.lock().unwrap().push("write held key"),
                     Ok(WorkerMessage::EndScroll(_)) => sent.lock().unwrap().push("end scroll"),
                     Ok(WorkerMessage::LookAtFocus) => sent.lock().unwrap().push("look at focus"),
+                    Ok(WorkerMessage::DescribeFocus { .. }) => {
+                        sent.lock().unwrap().push("describe focus")
+                    }
                     Ok(
                         WorkerMessage::UnrecordedKey { .. }
                         | WorkerMessage::AccentsNotKnown
@@ -4510,37 +4547,6 @@ fn a_window_that_comes_to_the_front_has_the_typing_worker_look_at_its_focus() {
         ]);
         assert!(
             sent.iter().all(|w| !w.contains(&"look at focus")),
-            "{name}: got {sent:?}"
-        );
-    }
-}
-
-/// A scroll is written with no place in the order of the events, by the
-/// worker that took the wheel. A key held behind a dead key must stand ahead
-/// of it, so the dispatcher tells the typing worker to write that key, behind
-/// the keys dispatched before the wheel; no other event sends that.
-#[test]
-fn a_wheel_event_has_the_typing_worker_write_the_key_it_holds() {
-    let sent = messages_sent_for(vec![
-        layout_key(1, 1000, 0x41),
-        make_raw_event(RawEventType::Scroll, 1234),
-    ]);
-    assert!(
-        sent.iter()
-            .any(|worker| worker.starts_with(&["event", "write held key"])),
-        "got {sent:?}"
-    );
-    for (name, event_type) in typing_enders().into_iter().chain([
-        ("key", RawEventType::Keyboard),
-        ("value change", RawEventType::ValueChange),
-        ("selection", RawEventType::Selection),
-    ]) {
-        let sent = messages_sent_for(vec![
-            layout_key(1, 1000, 0x41),
-            make_raw_event(event_type, 1234),
-        ]);
-        assert!(
-            sent.iter().all(|w| !w.contains(&"write held key")),
             "{name}: got {sent:?}"
         );
     }
@@ -4642,6 +4648,279 @@ fn a_value_change_arriving_after_the_click_is_no_type_and_marks_the_field() {
         types_and_keys(&events),
         vec!["type a", "key b", "key c"],
         "got {events:?}"
+    );
+}
+
+/// The value change that commits an input method composition pending on the
+/// field is the field's `type`, also where it reaches the worker after the
+/// click that moved the person away: the input method committed the text the
+/// person composed, so the click is not its cause and the field is not marked
+/// (DCP-9, text an input method commits).
+#[test]
+fn a_composition_committed_after_the_click_is_the_fields_type() {
+    let gate = closed_gate();
+    open_gate(&gate);
+    let live = Arc::new(Mutex::new(String::new()));
+    let harness = WorkerTestHarness::new(TypingBackend::edit_live(&gate, &live));
+
+    let mut seq = 0;
+    type_character(&live, 'a', &mut seq, |raw| harness.send_event(raw));
+    let t = now_ms();
+    harness.send_event(layout_key(3, t, 0x42));
+    let mut click = make_raw_event(RawEventType::Click, 1234);
+    click.sequence_id = 4;
+    click.timestamp = t + 1;
+    harness.send_event(click);
+    live.lock().unwrap().push('b');
+    let mut commit = value_change(5, t + 2, 1234);
+    commit.callback_params[2] = VALUE_CHANGE_COMMITS_COMPOSITION;
+    harness.send_event(commit);
+    thread::sleep(Duration::from_millis(100));
+    let mut seq = 5;
+    type_character(&live, 'c', &mut seq, |raw| harness.send_event(raw));
+    let events = harness.shutdown();
+
+    assert_eq!(
+        types_and_keys(&events),
+        // The commit takes the field's value, and the field is not marked:
+        // the key typed after it goes on with the same `type`.
+        vec!["type a", "type abc"],
+        "got {events:?}"
+    );
+}
+
+/// A composition is pending on a control from a printable keystroke pressed
+/// there with no menu open and the input method read as on, until that
+/// control's next value change, which is its commit, and only that one
+/// (DCP-9, text an input method commits).
+#[test]
+fn a_composition_is_pending_from_a_typing_key_with_the_input_method_on_to_its_commit() {
+    const N: u32 = 0x4E;
+    const SPACE: u32 = 0x20;
+    const END: u32 = 0x23;
+    const PROCESS_KEY: u32 = 0xE5;
+
+    let mut pending = PendingComposition::default();
+    assert!(!pending.take_commit(7), "nothing is pending at first");
+
+    pending.key_down(7, 1, Some(true), N, true);
+    assert!(
+        pending.is_pending_on(7),
+        "a composition is pending on the control"
+    );
+    assert!(!pending.is_pending_on(8));
+    assert!(pending.is_pending_on(7), "asking ends nothing");
+    assert!(
+        !pending.take_commit(8),
+        "another control's change commits nothing"
+    );
+    assert!(
+        pending.take_commit(7),
+        "the control's next change is the commit"
+    );
+    assert!(!pending.take_commit(7), "and only that one");
+    assert!(!pending.is_pending_on(7), "the commit ends the composition");
+
+    pending.key_down(7, 1, Some(false), N, true);
+    assert!(
+        !pending.take_commit(7),
+        "a key with the input method off composes nothing"
+    );
+
+    pending.key_down(7, 1, Some(true), END, true);
+    assert!(
+        !pending.take_commit(7),
+        "a key that is no typing key composes nothing"
+    );
+
+    pending.key_down(7, 1, Some(true), SPACE, true);
+    pending.key_down(9, 1, Some(true), PROCESS_KEY, true);
+    assert!(
+        !pending.take_commit(7),
+        "the pending composition moved with the typing"
+    );
+    assert!(pending.take_commit(9));
+
+    pending.key_down(0, 1, Some(true), N, true);
+    assert!(
+        !pending.take_commit(0),
+        "a key on no control composes nothing"
+    );
+}
+
+/// Regression (docent#1113): the person composes in one program, clicks
+/// into another and types there before the first program, held at its first
+/// use of the input method, has committed. The keys typed in the second
+/// program ended the composition pending in the first, so the commit that
+/// came once the first program answered was no `type`, and the composed text
+/// was in no action. A key in another program's thread of windows ends
+/// nothing in this one: each has its own pending composition (DCP-9, text an
+/// input method commits).
+#[test]
+fn regression_1113_keys_typed_in_another_program_leave_a_pending_composition_to_its_commit() {
+    const N: u32 = 0x4E;
+    const I: u32 = 0x49;
+    const SPACE: u32 = 0x20;
+    const S: u32 = 0x53;
+    const E: u32 = 0x45;
+    const ENTER: u32 = 0x0D;
+    const FIRST: (i64, u32) = (7, 100);
+    const SECOND: (i64, u32) = (8, 200);
+
+    // The run of 2026-12-19: `n` read with the input method on, `i` and
+    // Space unread, then `s`, `e` in the second Notepad with its input
+    // method read as off, and only then the first Notepad's value change.
+    let mut pending = PendingComposition::default();
+    pending.key_down(FIRST.0, FIRST.1, Some(true), N, true);
+    pending.key_down(FIRST.0, FIRST.1, None, I, true);
+    pending.key_down(FIRST.0, FIRST.1, None, SPACE, true);
+    pending.key_down(SECOND.0, SECOND.1, Some(false), S, true);
+    pending.key_down(SECOND.0, SECOND.1, Some(false), E, true);
+    assert!(
+        pending.is_pending_on(FIRST.0),
+        "typing in another program ends nothing in the first"
+    );
+    assert!(
+        pending.take_commit(FIRST.0),
+        "the first program's late value change is the commit"
+    );
+    assert!(!pending.take_commit(FIRST.0), "and only that one");
+
+    // Unread keys, a shortcut and Escape in the second program end nothing
+    // in the first either.
+    pending.key_down(FIRST.0, FIRST.1, Some(true), N, true);
+    pending.key_down(SECOND.0, SECOND.1, None, S, true);
+    pending.key_down(SECOND.0, SECOND.1, Some(false), S, false);
+    pending.key_down(SECOND.0, SECOND.1, Some(false), 0x1B, true);
+    assert!(pending.is_pending_on(FIRST.0));
+
+    // A composition started in the second program is its own: both commit,
+    // in either order.
+    pending.key_down(SECOND.0, SECOND.1, Some(true), N, true);
+    assert!(pending.is_pending_on(FIRST.0) && pending.is_pending_on(SECOND.0));
+    assert!(pending.take_commit(SECOND.0));
+    assert!(pending.take_commit(FIRST.0));
+
+    // Within one program the rule stands: a key on another control of the
+    // same thread ends the composition, and what ends one in the second
+    // program ends it there.
+    pending.key_down(FIRST.0, FIRST.1, Some(true), N, true);
+    pending.key_down(9, FIRST.1, Some(true), ENTER, true);
+    assert!(
+        !pending.is_pending_on(FIRST.0),
+        "a key on another control of the same program ends it"
+    );
+    pending.key_down(FIRST.0, FIRST.1, Some(true), N, true);
+    pending.key_down(SECOND.0, SECOND.1, Some(true), N, true);
+    pending.key_down(SECOND.0, SECOND.1, Some(true), 0x1B, true);
+    assert!(
+        !pending.is_pending_on(SECOND.0),
+        "Escape gives the second up"
+    );
+    assert!(pending.is_pending_on(FIRST.0), "and leaves the first");
+
+    // A press on a field and a window closing end that field's own.
+    pending.key_down(SECOND.0, SECOND.1, Some(true), N, true);
+    pending.pointer_press_on(SECOND.0);
+    assert!(!pending.is_pending_on(SECOND.0) && pending.is_pending_on(FIRST.0));
+    pending.window_gone(FIRST.0);
+    assert!(!pending.is_pending_on(FIRST.0));
+
+    // More programs composing at once than are kept: the oldest is let go,
+    // the newest are kept.
+    for program in 1..=5u32 {
+        pending.key_down(i64::from(program) * 10, program, Some(true), N, true);
+    }
+    assert!(!pending.is_pending_on(10), "the oldest is let go");
+    for program in 2..=5i64 {
+        assert!(pending.take_commit(program * 10), "program {program}");
+    }
+}
+
+/// What ends a composition with no commit, so that no later change of the
+/// field is taken for one: a shortcut or a key with a menu open starts none;
+/// Escape gives it up; a key with the input method off, or a key on another
+/// control, ends it; a pointer press on the field itself, and the field's
+/// window closing, end it (DCP-9).
+#[test]
+fn a_composition_ends_with_no_commit_at_escape_a_press_on_its_field_or_its_window_closing() {
+    const N: u32 = 0x4E;
+    const C: u32 = 0x43;
+    const ESCAPE: u32 = 0x1B;
+    const BACKSPACE: u32 = 0x08;
+    const END: u32 = 0x23;
+    const SPACE: u32 = 0x20;
+
+    let mut pending = PendingComposition::default();
+    pending.key_down(7, 1, Some(true), C, false);
+    assert!(
+        !pending.is_pending_on(7),
+        "a shortcut or a key in an open menu composes nothing"
+    );
+
+    pending.key_down(7, 1, Some(true), N, true);
+    pending.key_down(7, 1, Some(true), C, false);
+    assert!(
+        !pending.is_pending_on(7),
+        "a shortcut or a key in an open menu ends a composition, so a paste or a menu command is no commit"
+    );
+    pending.key_down(7, 1, Some(true), N, true);
+    pending.key_down(7, 1, None, N, true);
+    pending.key_down(7, 1, None, SPACE, true);
+    assert!(
+        pending.is_pending_on(7),
+        "a key whose input method state was not read (the program busy composing) ends nothing"
+    );
+    pending.key_down(8, 1, None, N, true);
+    assert!(
+        !pending.is_pending_on(7),
+        "an unread key on another control still ends it"
+    );
+    pending.key_down(7, 1, None, N, true);
+    assert!(
+        !pending.is_pending_on(7),
+        "an unread key starts no composition"
+    );
+
+    pending.key_down(7, 1, Some(true), N, true);
+    pending.key_down(7, 1, Some(true), ESCAPE, true);
+    assert!(!pending.is_pending_on(7), "Escape gives the composition up");
+
+    pending.key_down(7, 1, Some(true), N, true);
+    pending.key_down(7, 1, Some(true), BACKSPACE, true);
+    assert!(pending.is_pending_on(7), "Backspace edits the composition");
+    pending.key_down(7, 1, Some(false), BACKSPACE, true);
+    assert!(
+        !pending.is_pending_on(7),
+        "a key with the input method off ends it"
+    );
+
+    pending.key_down(7, 1, Some(true), N, true);
+    pending.key_down(8, 1, Some(true), END, true);
+    assert!(
+        !pending.is_pending_on(7),
+        "a key on another control ends it"
+    );
+
+    pending.key_down(7, 1, Some(true), N, true);
+    pending.pointer_press_on(8);
+    assert!(
+        pending.is_pending_on(7),
+        "a press elsewhere is the move away"
+    );
+    pending.pointer_press_on(7);
+    assert!(
+        !pending.is_pending_on(7),
+        "a press on the field itself ends it"
+    );
+
+    pending.key_down(7, 1, Some(true), N, true);
+    pending.window_gone(8);
+    assert!(pending.is_pending_on(7));
+    pending.window_gone(7);
+    assert!(
+        !pending.is_pending_on(7),
+        "the field's window closing ends it"
     );
 }
 
@@ -4847,6 +5126,11 @@ struct Controls {
     later: Vec<(u64, Carried)>,
     /// How many times the worker asked for a carried value.
     asks: u64,
+    /// The element each focus report names (window, object id, child id), as
+    /// the accessibility interfaces give it; a report not in it gives none.
+    reported: HashMap<(i64, i64, i64), ElementDescription>,
+    /// How many times the worker asked for the element of a focus report.
+    report_looks: u64,
 }
 
 /// One value a field's own value-change event carried, as [`Controls`]
@@ -5013,6 +5297,17 @@ impl AccessibilityBackend for MovingFocusBackend {
         } else {
             ControlLook::Gone
         }
+    }
+
+    fn describe_focus_event(
+        &self,
+        window: i64,
+        object: i64,
+        child: i64,
+    ) -> Option<ElementDescription> {
+        let mut controls = self.controls.lock().unwrap();
+        controls.report_looks += 1;
+        controls.reported.get(&(window, object, child)).cloned()
     }
 
     fn control_value(&self, control: i64) -> Option<String> {
@@ -5873,11 +6168,11 @@ fn a_value_reported_again_under_a_title_that_changed_below_the_window_is_written
 }
 
 /// A dead key, then Tab, and the program enters the bare accent with the tab,
-/// the page title below the window changing at the value: the dead key is
-/// part of the text the program entered, and Tab is a `key` (desktop capture
-/// DCP-17).
+/// the page title below the window changing at the value: the field is the
+/// one the two keys were pressed in, so they are keys and what the program
+/// entered is no `type` (desktop capture DCP-17).
 #[test]
-fn a_dead_key_under_a_title_that_changes_below_the_window_is_part_of_the_text() {
+fn a_dead_key_and_the_key_behind_it_are_keys_under_a_title_that_changes_below_the_window() {
     let (backend, scene, _) = MovingFocusBackend::new(field_under_title(""));
     let harness = WorkerTestHarness::new(backend);
 
@@ -5890,8 +6185,8 @@ fn a_dead_key_under_a_title_that_changes_below_the_window_is_part_of_the_text() 
 
     thread::sleep(Duration::from_millis(900));
     let events = harness.shutdown();
-    assert_eq!(type_values_of(&events), vec!["\u{b4}\t"], "got {events:?}");
-    assert_eq!(key_names_of(&events), vec!["Tab"], "got {events:?}");
+    assert!(type_values_of(&events).is_empty(), "got {events:?}");
+    assert_eq!(key_names_of(&events), vec!["Dead", "Tab"], "got {events:?}");
 }
 
 /// Where the backend cannot say whether the focused element is still the
@@ -6450,69 +6745,61 @@ fn regression_744_a_dead_key_is_a_key_when_no_character_follows() {
     );
 }
 
-/// A key that is no typing key follows a dead key, and the program enters the
-/// bare accent as a character with it (Notepad at Tab: the accent and a tab
-/// character). The `type` holds what was entered, so the dead key is part of
-/// that text and is no `key` beside it (docent#769). The key that followed is
-/// a `key` as always.
+// Regression: #774 — a key that is no typing key followed a dead key, the
+// program entered the bare accent with it (Notepad at Tab: the accent and a
+// tab character), and the file held the key and then a `type` with the
+// accent: no action for the dead key, and its accent as text behind the key.
+// The person pressed two keys, and what the program entered is their effect.
+// https://github.com/Arsarneq/docent/issues/774
 #[test]
-fn regression_769_a_dead_key_whose_accent_the_program_enters_is_text() {
+fn regression_774_a_dead_key_and_the_key_behind_it_are_keys_where_the_program_enters_the_accent() {
     let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
     let harness = WorkerTestHarness::new(backend);
 
     harness.send_event(dead_key(1));
     thread::sleep(Duration::from_millis(150));
     harness.send_event(in_dialog(layout_key(2, now_ms(), 0x09)));
-    {
-        let mut scene = scene.lock().unwrap();
-        scene.element.text = Some("\u{b4}\t".to_string());
-        scene.element.value = Some("\u{b4}\t".to_string());
-    }
+    field_holds(&scene, "\u{b4}\t");
     harness.send_event(in_dialog(value_change(3, now_ms(), DIALOG)));
 
     thread::sleep(Duration::from_millis(900));
     let events = harness.shutdown();
 
-    assert_eq!(type_values_of(&events), vec!["\u{b4}\t"], "got {events:?}");
-    assert_eq!(key_names_of(&events), vec!["Tab"], "got {events:?}");
+    assert_eq!(
+        types_and_keys(&events),
+        vec!["key Dead", "key Tab"],
+        "got {events:?}"
+    );
 }
 
-/// The same behind typed text and with a pause before the key that is no
-/// typing key (Enter): the text typed first is its own `type`, and the
-/// accent the program entered at Enter is in the next one, with no `key` for
-/// the dead key (docent#769).
+// Regression: #774 — the same behind typed text and with a pause before the
+// key that is no typing key (Enter): the file held `type` "c", `key` Enter
+// and a `type` with the accent the program entered at Enter. The text typed
+// first is its own `type`, then the two keys in the order pressed.
+// https://github.com/Arsarneq/docent/issues/774
 #[test]
-fn regression_769_a_dead_key_behind_typed_text_whose_accent_the_program_enters_is_text() {
+fn regression_774_a_dead_key_behind_typed_text_and_the_key_behind_it_are_keys() {
     let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
     let harness = WorkerTestHarness::new(backend);
 
     harness.send_event(in_dialog(layout_key(1, now_ms(), 0x43)));
-    {
-        let mut scene = scene.lock().unwrap();
-        scene.element.text = Some("c".to_string());
-        scene.element.value = Some("c".to_string());
-    }
+    field_holds(&scene, "c");
     harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
     thread::sleep(Duration::from_millis(900));
     harness.send_event(dead_key(3));
     thread::sleep(Duration::from_millis(900));
     harness.send_event(in_dialog(layout_key(4, now_ms(), 0x0D)));
-    {
-        let mut scene = scene.lock().unwrap();
-        scene.element.text = Some("c\u{b4}\r\n".to_string());
-        scene.element.value = Some("c\u{b4}\r\n".to_string());
-    }
+    field_holds(&scene, "c\u{b4}\r\n");
     harness.send_event(in_dialog(value_change(5, now_ms(), DIALOG)));
 
     thread::sleep(Duration::from_millis(900));
     let events = harness.shutdown();
 
     assert_eq!(
-        type_values_of(&events),
-        vec!["c", "c\u{b4}\r\n"],
+        types_and_keys(&events),
+        vec!["type c", "key Dead", "key Enter"],
         "got {events:?}"
     );
-    assert_eq!(key_names_of(&events), vec!["Enter"], "got {events:?}");
 }
 
 /// A dead key still waiting when the typing ends (a pointer press, a window
@@ -6862,6 +7149,165 @@ fn regression_998_a_typing_key_into_a_password_field_with_a_menu_open_is_its_mas
         vec!["type ••••••••"],
         "got {events:?}"
     );
+}
+
+/// The key codes of the Alt key: generic, left and right.
+const VK_MENU: u32 = 0x12;
+const VK_LMENU: u32 = 0xA4;
+const VK_RMENU: u32 = 0xA5;
+
+/// An Alt pressed and released with no other input between acts by itself
+/// (it opens the menu bar), so it is a `key`; the unmarked press the hook sends
+/// first, as every such press of Alt, writes nothing (DCP-13; docent#759,
+/// https://github.com/Arsarneq/docent/issues/759).
+#[test]
+fn regression_759_an_alt_pressed_and_released_alone_is_a_key() {
+    let (backend, _scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let harness = WorkerTestHarness::new(backend);
+
+    let pressed_at = now_ms();
+    harness.send_event(in_dialog(layout_key(1, pressed_at, VK_LMENU)));
+    thread::sleep(Duration::from_millis(150));
+    let mut alone = in_dialog(layout_key(2, pressed_at, VK_LMENU));
+    alone.callback_params[2] |= KEY_PRESSED_ALONE;
+    harness.send_event(alone);
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+    assert_eq!(types_and_keys(&events), vec!["key Alt"], "got {events:?}");
+    let ActionPayload::Key { modifiers, .. } = &events[0].payload else {
+        panic!("a key: {events:?}");
+    };
+    assert!(
+        !modifiers.alt && !modifiers.ctrl && !modifiers.shift && !modifiers.meta,
+        "the Alt is the key, and no modifier of itself: {modifiers:?}"
+    );
+    assert_eq!(events[0].timestamp, pressed_at, "the time of the press");
+    let ActionPayload::Key { element, .. } = &events[0].payload else {
+        panic!("a key: {events:?}");
+    };
+    assert_eq!(
+        element.selector, "Dialog > Edit:File name",
+        "the element that had the focus at the press"
+    );
+}
+
+/// An Alt pressed alone enters no character: in a password field it is the
+/// `key`, and no masked `type` (DCP-9, DCP-11; docent#759,
+/// https://github.com/Arsarneq/docent/issues/759).
+#[test]
+fn regression_759_an_alt_pressed_alone_in_a_password_field_is_a_key_and_no_type() {
+    let (backend, _scene, _) = MovingFocusBackend::new(password_field());
+    let harness = WorkerTestHarness::new(backend);
+
+    let mut alone = in_dialog(layout_key(1, now_ms(), VK_LMENU));
+    alone.callback_params[2] |= KEY_PRESSED_ALONE;
+    harness.send_event(alone);
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+    assert_eq!(types_and_keys(&events), vec!["key Alt"], "got {events:?}");
+}
+
+/// Which Alt key-down the release finds pressed alone: one with nothing held
+/// at it and no key or pointer input since.
+mod alt_pressed_alone {
+    use super::*;
+
+    fn alt_down(key_code: u32) -> RawEvent {
+        layout_key(7, 1_000, key_code)
+    }
+
+    #[test]
+    fn an_alt_released_with_nothing_between_is_handed_back_marked() {
+        let mut alt = AltAlone::default();
+        alt.key_down(&alt_down(VK_LMENU), false);
+        let alone = alt.key_up(VK_LMENU).expect("pressed alone");
+        assert_eq!(alone.key_code, VK_LMENU);
+        assert_eq!(alone.timestamp, 1_000, "the press, with its own time");
+        assert_ne!(alone.callback_params[2] & KEY_PRESSED_ALONE, 0);
+        assert!(alt.key_up(VK_LMENU).is_none(), "handed back once");
+    }
+
+    #[test]
+    fn a_key_pressed_while_the_alt_is_down_makes_it_a_modifier() {
+        let mut alt = AltAlone::default();
+        alt.key_down(&alt_down(VK_MENU), false);
+        alt.key_down(&layout_key(8, 1_010, 0x46), false);
+        assert!(alt.key_up(VK_MENU).is_none());
+    }
+
+    #[test]
+    fn a_pointer_press_or_a_wheel_while_the_alt_is_down_makes_it_a_modifier() {
+        let mut alt = AltAlone::default();
+        alt.key_down(&alt_down(VK_MENU), false);
+        alt.other_input();
+        assert!(alt.key_up(VK_MENU).is_none());
+    }
+
+    #[test]
+    fn the_repeats_of_a_held_alt_change_nothing() {
+        let mut alt = AltAlone::default();
+        alt.key_down(&alt_down(VK_MENU), false);
+        alt.key_down(&alt_down(VK_MENU), true);
+        assert!(
+            alt.key_up(VK_MENU).is_some(),
+            "still alone after its repeats"
+        );
+
+        alt.key_down(&alt_down(VK_MENU), false);
+        alt.key_down(&layout_key(8, 1_010, 0x46), false);
+        alt.key_down(&alt_down(VK_MENU), true);
+        assert!(
+            alt.key_up(VK_MENU).is_none(),
+            "a repeat does not make it alone again"
+        );
+    }
+
+    #[test]
+    fn an_alt_pressed_with_a_modifier_held_is_not_alone() {
+        // Ctrl with Alt is AltGr, Shift with Alt switches the layout, and the
+        // Windows key with Alt is the system's.
+        for held in [
+            (true, false, false, false),
+            (false, true, false, false),
+            (false, false, false, true),
+        ] {
+            let mut alt = AltAlone::default();
+            let mut down = alt_down(VK_MENU);
+            down.modifiers = held;
+            alt.key_down(&down, false);
+            assert!(alt.key_up(VK_MENU).is_none(), "held {held:?}");
+        }
+    }
+
+    #[test]
+    fn an_alt_pressed_while_the_other_alt_is_down_is_not_alone_and_ends_the_first() {
+        let mut alt = AltAlone::default();
+        alt.key_down(&alt_down(VK_LMENU), false);
+        let mut right = alt_down(VK_RMENU);
+        right.modifiers = (false, false, true, false);
+        alt.key_down(&right, false);
+        assert!(alt.key_up(VK_LMENU).is_none());
+        assert!(alt.key_up(VK_RMENU).is_none());
+    }
+
+    #[test]
+    fn only_the_release_of_the_alt_that_waits_hands_it_back() {
+        let mut alt = AltAlone::default();
+        alt.key_down(&alt_down(VK_RMENU), false);
+        assert!(alt.key_up(VK_LMENU).is_none());
+        let alone = alt.key_up(VK_RMENU).expect("pressed alone");
+        assert_eq!(alone.key_code, VK_RMENU);
+    }
+
+    #[test]
+    fn the_release_of_another_key_hands_back_nothing_and_keeps_the_alt() {
+        let mut alt = AltAlone::default();
+        alt.key_down(&alt_down(VK_MENU), false);
+        assert!(alt.key_up(0x46).is_none());
+        assert!(alt.key_up(VK_MENU).is_some());
+    }
 }
 
 /// A one-worker pool over `scene`, so the dispatcher and the typing worker
@@ -7664,8 +8110,16 @@ impl AccessibilityBackend for FileDialogBackend {
             "license.txt - Notepad".to_string()
         }
     }
-    fn process_name(&self, _window_handle: i64) -> String {
-        "notepad.exe".to_string()
+    fn process_name(&self, window_handle: i64) -> String {
+        // A window that has closed names no process.
+        if window_handle == CLOSED_SAVE_BUTTON {
+            String::new()
+        } else {
+            "notepad.exe".to_string()
+        }
+    }
+    fn process_name_of(&self, _process_id: u32) -> Option<String> {
+        Some("notepad.exe".to_string())
     }
     fn read_file_dialog_path(&self, window_handle: i64) -> Option<(String, String)> {
         self.reads.fetch_add(1, Ordering::SeqCst);
@@ -7784,6 +8238,7 @@ fn left_click(
         held: Vec::new(),
         window_title: None,
         window_at_input: None,
+        file_dialog_at_input: None,
     }
 }
 
@@ -8080,6 +8535,73 @@ fn save_button() -> ElementDescription {
     }
 }
 
+/// The Save As dialog's Save button, after its release closed the dialog:
+/// the button's window is gone, so the backend reads no dialog there.
+const CLOSED_SAVE_BUTTON: i64 = 0x0520;
+
+// Regression: #1109 — a left click on a file dialog's Save button wrote the
+// click and no file_dialog: the release closes the dialog before the click's
+// worker reads it.
+// https://github.com/Arsarneq/docent/issues/1109
+#[test]
+fn regression_1109_a_save_button_click_writes_the_dialog_read_at_its_release() {
+    let (backend, _reads) = FileDialogBackend::showing("C:\\Users\\u\\Documents", "delete_me.txt");
+    let harness = WorkerTestHarness::new(backend);
+    let mut click = left_click(1, 1000, CLOSED_SAVE_BUTTON, save_button(), false);
+    // The mouse hook read the dialog while it held the button's release.
+    click.file_dialog_at_input = Some((
+        "save_as".to_string(),
+        "C:\\Users\\u\\Documents\\delete_me.txt".to_string(),
+    ));
+    harness.send_event(click);
+
+    thread::sleep(Duration::from_millis(200));
+    let events = harness.shutdown();
+
+    assert_eq!(click_count(&events), 1, "the click is recorded");
+    let recorded: Vec<(String, String, String, u64)> = file_dialogs(&events)
+        .into_iter()
+        .map(|d| (d.0, d.1, d.2, d.4))
+        .collect();
+    assert_eq!(
+        recorded,
+        vec![(
+            "save_as".to_string(),
+            "C:\\Users\\u\\Documents\\delete_me.txt".to_string(),
+            "notepad.exe".to_string(),
+            1,
+        )],
+        "the file the Save button saved is written beside its click, as the \
+         dialog showed it at the release"
+    );
+}
+
+/// A Save button whose release gave no dialog read (no answer within the
+/// budget) is read by its worker, as before: where the dialog is still
+/// there the file is written.
+#[test]
+fn a_save_button_click_with_no_read_at_its_release_reads_the_dialog_itself() {
+    let (backend, reads) = FileDialogBackend::showing("C:\\Users\\u\\Documents", "delete_me.txt");
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(left_click(1, 1000, ITEMS_VIEW, save_button(), false));
+
+    thread::sleep(Duration::from_millis(200));
+    let events = harness.shutdown();
+
+    assert_eq!(
+        reads.load(Ordering::SeqCst),
+        1,
+        "the worker read the dialog"
+    );
+    assert_eq!(
+        file_dialogs(&events)
+            .into_iter()
+            .map(|d| d.1)
+            .collect::<Vec<_>>(),
+        vec!["C:\\Users\\u\\Documents\\delete_me.txt".to_string()]
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Double-click pairing (DCP-10)
 // ---------------------------------------------------------------------------
@@ -8186,14 +8708,14 @@ fn a_click_completing_a_double_click_routes_to_the_previous_clicks_worker() {
                     Ok(WorkerMessage::Event(raw)) => got.lock().unwrap().push(raw.sequence_id),
                     Ok(WorkerMessage::Flush(_))
                     | Ok(WorkerMessage::EndTyping | WorkerMessage::PointerPressed)
-                    | Ok(WorkerMessage::WriteHeldKey)
                     | Ok(WorkerMessage::EndScroll(_))
                     | Ok(
                         WorkerMessage::UnrecordedKey { .. }
                         | WorkerMessage::AccentsNotKnown
                         | WorkerMessage::MarkDropTarget(_),
                     )
-                    | Ok(WorkerMessage::LookAtFocus) => {}
+                    | Ok(WorkerMessage::LookAtFocus)
+                    | Ok(WorkerMessage::DescribeFocus { .. }) => {}
                     Ok(WorkerMessage::Shutdown) | Err(_) => break,
                 }
             })
@@ -8584,6 +9106,117 @@ fn a_value_change_of_the_keys_control_is_its_type_whatever_has_focus_by_then() {
     assert_eq!(queries.load(Ordering::SeqCst), 0);
     let controls = controls.lock().unwrap();
     assert_eq!((controls.descriptions, controls.value_reads), (1, 1));
+}
+
+/// Regression for docent#1113, measured on a hosted Windows machine with the
+/// composing program held: the person composed in one program, clicked into
+/// another and typed there, and the first program committed after that. The
+/// commit reached the worker flagged as its field's, but the latest key was
+/// the other program's, so the worker looked for the field at the focus and
+/// wrote no `type`. The commit names its own control: it is that control's
+/// `type`, read from it, whatever was typed elsewhere since (DCP-9, text an
+/// input method commits).
+#[test]
+fn regression_1113_a_commit_behind_keys_typed_in_another_program_is_its_own_fields_type() {
+    assert_eq!(
+        commit_behind_keys_typed_elsewhere(true),
+        vec![
+            "key n on Dialog > Edit:File name",
+            "key i on Dialog > Edit:File name",
+            "type \u{306b} on Dialog > Edit:File name",
+            "type se on Document > Edit:Text Editor",
+        ],
+        "the commit is the composing field's type, and what was typed in the \
+         other program stays that program's"
+    );
+}
+
+/// The same course where the other program reports no value change for its
+/// second key: the commit is no text of that key, which stays buffered and is
+/// written as a `key` (DCP-9, DCP-13).
+#[test]
+fn a_commit_leaves_the_keys_waiting_in_another_program_to_that_program() {
+    assert_eq!(
+        commit_behind_keys_typed_elsewhere(false),
+        vec![
+            "key n on Dialog > Edit:File name",
+            "key i on Dialog > Edit:File name",
+            "type s on Document > Edit:Text Editor",
+            "key e on Document > Edit:Text Editor",
+            "type \u{306b} on Dialog > Edit:File name",
+        ]
+    );
+}
+
+/// Composes in the dialog's field, types `s` and `e` in another program, and
+/// has the first program commit while `e` waits for its value change, which
+/// comes afterwards only where `second_reported`. Answers the keys and types
+/// written, in the order of the recording.
+fn commit_behind_keys_typed_elsewhere(second_reported: bool) -> Vec<String> {
+    let mut arranged = field_controls("\u{306b}");
+    // The other program's field is a window of its own, in no dialog.
+    const ELSEWHERE: i64 = 4242;
+    arranged.own.insert(
+        ELSEWHERE,
+        scene_element("Edit", "Document > Edit:Text Editor", Some("s")),
+    );
+    let (backend, scene, queries, controls) =
+        MovingFocusBackend::with_controls(save_button_focused(), arranged);
+    let harness = WorkerTestHarness::new(backend);
+
+    let t = now_ms();
+    harness.send_event(in_field(layout_key(1, t, 0x4E))); // n
+    harness.send_event(in_field(layout_key(2, t + 1, 0x49))); // i
+    thread::sleep(Duration::from_millis(150));
+    // The person is in the other program now, and types there.
+    *scene.lock().unwrap() = FocusScene {
+        epoch: 2 + FOCUS_EPOCH_PERSON_STEP,
+        foreground: ELSEWHERE,
+        element: scene_element("Edit", "Document > Edit:Text Editor", Some("s")),
+    };
+    controls.lock().unwrap().focused = ELSEWHERE;
+    let mut other_key = layout_key(3, t + 2, 0x53); // s
+    other_key.window_handle = ELSEWHERE;
+    other_key.focus_epoch = 2 + FOCUS_EPOCH_PERSON_STEP;
+    other_key.callback_params[1] = ELSEWHERE;
+    harness.send_event(other_key);
+    let mut other_change = control_value_change(4, t + 3, ELSEWHERE);
+    other_change.focus_epoch = 2 + FOCUS_EPOCH_PERSON_STEP;
+    harness.send_event(other_change);
+    thread::sleep(Duration::from_millis(150));
+    // A second key there, whose value change the other program has not
+    // reported when the first program commits.
+    let mut second_key = layout_key(5, t + 4, 0x45); // e
+    second_key.window_handle = ELSEWHERE;
+    second_key.focus_epoch = 2 + FOCUS_EPOCH_PERSON_STEP;
+    second_key.callback_params[1] = ELSEWHERE;
+    harness.send_event(second_key);
+    thread::sleep(Duration::from_millis(40));
+    let mut commit = control_value_change(6, t + 5, FIELD);
+    commit.callback_params[2] = VALUE_CHANGE_COMMITS_COMPOSITION;
+    harness.send_event(commit);
+    thread::sleep(Duration::from_millis(40));
+    if second_reported {
+        controls.lock().unwrap().own.insert(
+            ELSEWHERE,
+            scene_element("Edit", "Document > Edit:Text Editor", Some("se")),
+        );
+        let mut second_change = control_value_change(7, t + 6, ELSEWHERE);
+        second_change.focus_epoch = 2 + FOCUS_EPOCH_PERSON_STEP;
+        harness.send_event(second_change);
+    }
+
+    thread::sleep(Duration::from_millis(1500));
+    let mut events = harness.shutdown();
+    assert_eq!(
+        queries.load(Ordering::SeqCst),
+        0,
+        "no focused-element query"
+    );
+    // In the order of the recording: the commit is written at once, the
+    // other program's `type` when its typing ends.
+    events.sort_by_key(|e| e.sequence_id);
+    typed_actions_of(&events)
 }
 
 /// Only the value change of the control the keys went to is their `type`. One
@@ -9125,7 +9758,7 @@ fn a_window_introduced_by_a_switch_or_an_open_takes_no_further_switch() {
     assert!(contexts.switch_before(&key_in(778, 0x41), 778, 778));
 }
 
-/// A lone Shift, Ctrl or Alt press is dropped by the worker (DCP-13), so it
+/// A Shift, Ctrl or Alt press that is not written is dropped by the worker (DCP-13), so it
 /// neither introduces a window nor is the session's first context: the next
 /// key is.
 #[test]
@@ -9277,6 +9910,27 @@ fn the_window_left_behind_is_gone_only_where_the_input_went_to_it_and_it_is_no_l
     .gone(NOTEPAD));
     // A second report of the same window's activation leaves nothing behind.
     assert!(!closed.gone(B));
+}
+
+// Regression for docent#1088: after Enter in Start search, Windows puts the
+// shell's own window in front for a moment before the program it starts
+// (explorer.exe, class `ApplicationManager_DesktopShellWindow`: not visible,
+// cloaked by the shell, 0 by 0, read on a Windows 10 PC). The person cannot
+// see or act in it, so a foreground change into it is no context (DCP-7) and
+// it was written as a `context_switch` with no title and no `window_rect`.
+#[test]
+fn regression_1088_a_window_is_on_screen_only_when_visible_and_with_an_area() {
+    let rect = WindowRect {
+        x: 48,
+        y: 400,
+        width: 784,
+        height: 640,
+    };
+    assert!(shown_on_screen(true, Some(&rect)));
+    // The shell's window behind Start search, as read on the PC.
+    assert!(!shown_on_screen(false, None));
+    assert!(!shown_on_screen(false, Some(&rect)));
+    assert!(!shown_on_screen(true, None));
 }
 
 /// A titled, unowned window of process 42, as read at its open.
@@ -9433,6 +10087,99 @@ fn an_action_after_a_switch_is_not_the_sessions_first_context() {
     let switch = event_in(RawEventType::Foreground, NOTEPAD, 0, NO_MODIFIERS);
     assert!(!contexts.switch_before(&switch, NOTEPAD, NOTEPAD));
     assert!(contexts.switch_before(&key_in(DIALOG, 0x46), DIALOG, DIALOG));
+}
+
+/// A capture started in a recording that holds actions, with no record of
+/// the windows it introduced in this run of the app (the app started again,
+/// or another recording was open last): its first action is not the
+/// recording's first context, so the window it is in takes a switch, as
+/// every window does until the session introduces it. On the code before the
+/// fix every capture session took its first action as the recording's first
+/// context.
+#[test]
+fn regression_1125_a_capture_in_a_recording_with_actions_switches_first() {
+    let mut kept = IntroductionsKept::default();
+    let mut contexts = kept.session_for("r1", &[NOTEPAD]);
+    assert!(contexts.switch_before(&key_in(NOTEPAD, 0x41), NOTEPAD, NOTEPAD));
+    // Introduced from then on.
+    assert!(!contexts.switch_before(&key_in(NOTEPAD, 0x42), NOTEPAD, NOTEPAD));
+    // A wheel over an inactive window, which like the issue's drop relies on
+    // this record alone: a switch.
+    let wheel = event_in(RawEventType::Scroll, DIALOG, 0, NO_MODIFIERS);
+    assert!(contexts.switch_before(&wheel, DIALOG, NOTEPAD));
+}
+
+/// A capture started in a recording that holds no action yet takes its
+/// first action as the recording's first context, as it always has.
+#[test]
+fn a_capture_in_a_recording_that_holds_no_action_starts_in_its_first_context() {
+    let mut contexts = IntroductionsKept::default().session_for("r1", &[]);
+    assert!(!contexts.switch_before(&key_in(NOTEPAD, 0x41), NOTEPAD, NOTEPAD));
+    assert!(contexts.switch_before(&key_in(DIALOG, 0x46), DIALOG, DIALOG));
+}
+
+/// The capture the panel starts again in the same recording (after a step
+/// commit, Pause and Resume) keeps the windows it introduced in this run of
+/// the app that the recording still holds: a switch into one of them would
+/// be no establishment (core CP-17) and none is written.
+#[test]
+fn regression_1125_a_capture_started_again_keeps_the_windows_the_recording_holds() {
+    let mut kept = IntroductionsKept::default();
+    let mut first = kept.session_for("r1", &[]);
+    assert!(!first.switch_before(&key_in(NOTEPAD, 0x41), NOTEPAD, NOTEPAD));
+    assert!(first.switch_before(&key_in(DIALOG, 0x46), DIALOG, DIALOG));
+    kept.keep("r1", &first);
+
+    let mut again = kept.session_for("r1", &[NOTEPAD, DIALOG]);
+    assert!(!again.switch_before(&key_in(NOTEPAD, 0x42), NOTEPAD, NOTEPAD));
+    assert!(!again.switch_before(&key_in(DIALOG, 0x47), DIALOG, DIALOG));
+}
+
+/// The windows only the discarded actions held (the step's Clear, a
+/// cancelled re-record) are introduced again: the next action in one takes
+/// its switch, and the windows the recording still holds take none.
+#[test]
+fn regression_1125_a_window_only_discarded_actions_held_takes_its_switch_again() {
+    let mut kept = IntroductionsKept::default();
+    let mut first = kept.session_for("r1", &[]);
+    assert!(!first.switch_before(&key_in(NOTEPAD, 0x41), NOTEPAD, NOTEPAD));
+    assert!(first.switch_before(&key_in(DIALOG, 0x46), DIALOG, DIALOG));
+    kept.keep("r1", &first);
+
+    let mut again = kept.session_for("r1", &[NOTEPAD]);
+    assert!(again.switch_before(&key_in(DIALOG, 0x47), DIALOG, DIALOG));
+    assert!(!again.switch_before(&key_in(NOTEPAD, 0x42), NOTEPAD, NOTEPAD));
+}
+
+/// A capture in another recording keeps nothing of the last one's windows,
+/// whatever handles its actions hold.
+#[test]
+fn a_capture_in_another_recording_keeps_none_of_the_last_ones_windows() {
+    let mut kept = IntroductionsKept::default();
+    let mut first = kept.session_for("r1", &[]);
+    assert!(!first.switch_before(&key_in(NOTEPAD, 0x41), NOTEPAD, NOTEPAD));
+    kept.keep("r1", &first);
+
+    let mut other = kept.session_for("r2", &[NOTEPAD]);
+    assert!(other.switch_before(&key_in(NOTEPAD, 0x42), NOTEPAD, NOTEPAD));
+}
+
+/// A return to an earlier recording in the same run of the app keeps the
+/// windows that recording introduced: another recording's captures in
+/// between leave them as they were.
+#[test]
+fn regression_1125_a_return_to_an_earlier_recording_keeps_its_windows() {
+    let mut kept = IntroductionsKept::default();
+    let mut first = kept.session_for("r1", &[]);
+    assert!(!first.switch_before(&key_in(NOTEPAD, 0x41), NOTEPAD, NOTEPAD));
+    kept.keep("r1", &first);
+    let mut other = kept.session_for("r2", &[]);
+    assert!(!other.switch_before(&key_in(DIALOG, 0x46), DIALOG, DIALOG));
+    kept.keep("r2", &other);
+
+    let mut back = kept.session_for("r1", &[NOTEPAD]);
+    assert!(!back.switch_before(&key_in(NOTEPAD, 0x42), NOTEPAD, NOTEPAD));
+    assert!(back.switch_before(&key_in(DIALOG, 0x47), DIALOG, DIALOG));
 }
 
 /// The process every test event comes from (`make_raw_event`).
@@ -11207,8 +11954,8 @@ fn a_key_kept_at_a_dropped_value_change_waits_through_a_pause() {
 /// no key after the pending `type`: what it was is not decided yet. `c` and
 /// its value, a dead key, a value change that gives no value, then Enter,
 /// with which the program enters the accent. The `type` pending since `c` is
-/// written at Enter with no `key` for the dead key behind it, and the dead
-/// key is part of the text entered then (docent#769).
+/// written at Enter, and the dead key is written once, behind it, as the key
+/// Enter makes it (docent#774).
 #[test]
 fn a_dead_key_waiting_at_a_dropped_value_change_is_no_key_after_the_type() {
     let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
@@ -11233,7 +11980,7 @@ fn a_dead_key_waiting_at_a_dropped_value_change_is_no_key_after_the_type() {
     thread::sleep(Duration::from_millis(900));
     assert_eq!(
         types_and_keys(&harness.shutdown()),
-        vec!["type c", "key Enter", "type c\u{b4}\r\n"]
+        vec!["type c", "key Dead", "key Enter"]
     );
 }
 
@@ -12079,20 +12826,17 @@ fn a_dead_key_and_the_key_behind_it_are_written_ahead_of_a_click() {
     assert_eq!(order, vec!["key Dead", "key Tab", "click"]);
 }
 
-/// The typing worker, told to write the key it holds behind a dead key (a
-/// wheel was turned), writes the dead key and that key at once, in the order
-/// pressed; with no key held it writes nothing, and a dead key goes on
-/// waiting.
+/// A dead key waits for the key behind it. A key that is no typing key
+/// settles it at once: both are written when that key is pressed, in the
+/// order pressed, with no wait for a value of the field.
 #[test]
-fn the_key_held_behind_a_dead_key_is_written_when_the_worker_is_told() {
+fn a_dead_key_and_the_key_behind_it_are_written_when_that_key_is_pressed() {
     let (backend, _scene, _) = MovingFocusBackend::new(file_name_field(""));
     let harness = WorkerTestHarness::new(backend);
     harness.send_event(dead_key(1));
-    harness.event_tx.send(WorkerMessage::WriteHeldKey).unwrap();
     thread::sleep(Duration::from_millis(150));
     assert!(harness.action_rx.try_recv().is_err(), "a dead key waits");
     harness.send_event(in_dialog(layout_key(2, now_ms(), 0x25)));
-    harness.event_tx.send(WorkerMessage::WriteHeldKey).unwrap();
     thread::sleep(Duration::from_millis(150));
     let mut written = Vec::new();
     while let Ok(event) = harness.action_rx.try_recv() {
@@ -12104,10 +12848,10 @@ fn the_key_held_behind_a_dead_key_is_written_when_the_worker_is_told() {
 
 /// A dead key, a key that is no typing key, and a value that holds no more
 /// of the accent than before (the program took the key and dropped the
-/// accent): the dead key entered nothing and is a `key`, ahead of the key
-/// behind it.
+/// accent): the same two keys, and no `type` for what the key behind the
+/// dead key entered by itself (its tab character).
 #[test]
-fn a_dead_key_whose_accent_the_program_does_not_enter_is_a_key() {
+fn a_dead_key_and_the_key_behind_it_are_keys_where_the_program_drops_the_accent() {
     let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
     let harness = WorkerTestHarness::new(backend);
     harness.send_event(in_dialog(layout_key(1, now_ms(), 0x43)));
@@ -12121,19 +12865,118 @@ fn a_dead_key_whose_accent_the_program_does_not_enter_is_a_key() {
     thread::sleep(Duration::from_millis(900));
     assert_eq!(
         types_and_keys(&harness.shutdown()),
-        vec!["type c", "key Dead", "key Tab", "type c\t"]
+        vec!["type c", "key Dead", "key Tab"]
     );
 }
 
-/// A field that held the accent already: the value after the dead key and
-/// Tab holds one more of it, so the dead key is text; a value that holds as
-/// many as before leaves it a `key`.
+/// Typing `c`, then a key that is no typing key whose own text the program
+/// enters in the field (`after`), and then `more` typed (`""` for none).
+fn typed_then_key_with_its_own_text(vk: u32, after: &str, more: &str) -> Vec<String> {
+    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(in_dialog(layout_key(1, now_ms(), 0x43)));
+    field_holds(&scene, "c");
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(in_dialog(layout_key(3, now_ms(), vk)));
+    field_holds(&scene, after);
+    harness.send_event(in_dialog(value_change(4, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    let mut seq = 4;
+    let mut held = after.to_string();
+    for character in more.chars() {
+        seq += 1;
+        harness.send_event(in_dialog(layout_key(
+            seq,
+            now_ms(),
+            character.to_ascii_uppercase() as u32,
+        )));
+        held.push(character);
+        field_holds(&scene, &held);
+        seq += 1;
+        harness.send_event(in_dialog(value_change(seq, now_ms(), DIALOG)));
+        thread::sleep(Duration::from_millis(150));
+    }
+    thread::sleep(Duration::from_millis(900));
+    types_and_keys(&harness.shutdown())
+}
+
+// Regression: #1116 — a Tab pressed in Notepad after typing was written as
+// its `key` and again as a second `type` holding the text and the tab
+// character the key entered by itself.
+// https://github.com/Arsarneq/docent/issues/1116
 #[test]
-fn a_dead_key_is_text_only_where_the_field_gained_its_accent() {
-    for (after, expected) in [
-        ("\u{b4}\u{b4}\t", vec!["key Tab", "type \u{b4}\u{b4}\t"]),
-        ("\u{b4}\t", vec!["key Dead", "key Tab", "type \u{b4}\t"]),
-    ] {
+fn regression_1116_a_tab_that_enters_a_tab_character_is_its_key_and_no_type() {
+    assert_eq!(
+        typed_then_key_with_its_own_text(0x09, "c\t", ""),
+        vec!["type c", "key Tab"]
+    );
+}
+
+// Regression: #1116 — the same for Enter and the line break it enters in a
+// field of several lines.
+// https://github.com/Arsarneq/docent/issues/1116
+#[test]
+fn regression_1116_an_enter_that_enters_a_line_break_is_its_key_and_no_type() {
+    assert_eq!(
+        typed_then_key_with_its_own_text(0x0D, "c\r\n", ""),
+        vec!["type c", "key Enter"]
+    );
+}
+
+/// Text typed after a Tab that entered its tab character is the field's
+/// `type`, holding the field's whole value.
+#[test]
+fn text_typed_after_a_tab_that_entered_its_tab_character_is_the_whole_value() {
+    assert_eq!(
+        typed_then_key_with_its_own_text(0x09, "c\t", "d"),
+        vec!["type c", "key Tab", "type c\td"]
+    );
+}
+
+/// A Tab whose change of the field is more than its own text (it replaced
+/// the text selected) is its `key` and the field's `type`: the key does not
+/// state what it replaced.
+#[test]
+fn a_tab_that_replaced_the_text_selected_is_its_key_and_the_type() {
+    assert_eq!(
+        typed_then_key_with_its_own_text(0x09, "\t", ""),
+        vec!["type c", "key Tab", "type \t"]
+    );
+}
+
+/// An Enter pressed first in a field that held text before any typing there:
+/// its line break is its effect and no `type`, the field's text before it
+/// being read at the press.
+#[test]
+fn an_enter_pressed_first_in_a_field_holding_text_is_its_key_and_no_type() {
+    let (backend, scene, _) = MovingFocusBackend::new(file_name_field("abc"));
+    field_holds(&scene, "abc");
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(in_dialog(layout_key(1, now_ms(), 0x0D)));
+    thread::sleep(Duration::from_millis(150));
+    field_holds(&scene, "abc\r\n");
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(900));
+    assert_eq!(types_and_keys(&harness.shutdown()), vec!["key Enter"]);
+}
+
+/// A field that gained two tab characters for one Tab: more than the key's
+/// own text, so the field's `type`.
+#[test]
+fn a_tab_that_entered_two_tab_characters_is_its_key_and_the_type() {
+    assert_eq!(
+        typed_then_key_with_its_own_text(0x09, "c\t\t", ""),
+        vec!["type c", "key Tab", "type c\t\t"]
+    );
+}
+
+/// A field that held the accent already: the file is the same whether the
+/// value after the dead key and Tab holds one more of it or as many as
+/// before.
+#[test]
+fn a_dead_key_and_the_key_behind_it_are_keys_whatever_the_field_gained() {
+    for after in ["\u{b4}\u{b4}\t", "\u{b4}\t"] {
         let (backend, scene, _) = MovingFocusBackend::new(file_name_field("\u{b4}"));
         field_holds(&scene, "\u{b4}");
         let harness = WorkerTestHarness::new(backend);
@@ -12143,8 +12986,484 @@ fn a_dead_key_is_text_only_where_the_field_gained_its_accent() {
         field_holds(&scene, after);
         harness.send_event(in_dialog(value_change(3, now_ms(), DIALOG)));
         thread::sleep(Duration::from_millis(900));
-        assert_eq!(types_and_keys(&harness.shutdown()), expected, "{after:?}");
+        assert_eq!(
+            types_and_keys(&harness.shutdown()),
+            vec!["key Dead", "key Tab"],
+            "{after:?}"
+        );
     }
+}
+
+// Regression: #773 — a dead key, ArrowLeft and the dead key again: the
+// program entered both accents at the second dead key, and the file held
+// the dead keys as keys and a `type` with their accents beside them.
+// https://github.com/Arsarneq/docent/issues/773
+#[test]
+fn regression_773_a_dead_key_behind_a_dead_key_that_is_a_key_is_a_key_whatever_the_program_enters()
+{
+    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(in_dialog(layout_key(1, now_ms(), 0x41)));
+    field_holds(&scene, "a");
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_key(3));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(in_dialog(layout_key(4, now_ms(), 0x25)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_key(5));
+    field_holds(&scene, "\u{b4}\u{b4}a");
+    harness.send_event(in_dialog(value_change(6, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(900));
+    harness.event_tx.send(WorkerMessage::EndTyping).unwrap();
+    assert_eq!(
+        types_and_keys(&harness.shutdown()),
+        vec!["type a", "key Dead", "key ArrowLeft", "key Dead"]
+    );
+}
+
+/// What the program entered at that second dead key leaves no accent
+/// waiting, so a dead key pressed twice after it is the text the program
+/// enters, as anywhere (desktop capture DCP-17).
+#[test]
+fn a_dead_key_pressed_twice_behind_a_dead_key_that_took_the_waiting_accent_is_text() {
+    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(dead_key(1));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(in_dialog(layout_key(2, now_ms(), 0x25)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_key(3));
+    field_holds(&scene, "\u{b4}\u{b4}");
+    harness.send_event(in_dialog(value_change(4, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_key(5));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_key(6));
+    field_holds(&scene, "\u{b4}\u{b4}\u{b4}\u{b4}");
+    harness.send_event(in_dialog(value_change(7, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(900));
+    harness.event_tx.send(WorkerMessage::EndTyping).unwrap();
+    assert_eq!(
+        types_and_keys(&harness.shutdown()),
+        vec![
+            "key Dead",
+            "key ArrowLeft",
+            "key Dead",
+            "type \u{b4}\u{b4}\u{b4}\u{b4}"
+        ]
+    );
+}
+
+/// Only what the program enters of the accent and of the key's own text is
+/// the two keys' effect. Text that comes into the field behind them by
+/// another way (a panel that inserts a character) is the field's `type`.
+#[test]
+fn text_that_comes_behind_a_dead_key_and_the_key_behind_it_by_no_key_is_a_type() {
+    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(dead_key(1));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(in_dialog(layout_key(2, now_ms(), 0x25)));
+    thread::sleep(Duration::from_millis(150));
+    field_holds(&scene, "X");
+    harness.send_event(in_dialog(value_change(3, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(900));
+    harness.event_tx.send(WorkerMessage::EndTyping).unwrap();
+    assert_eq!(
+        types_and_keys(&harness.shutdown()),
+        vec!["key Dead", "key ArrowLeft", "type X"]
+    );
+}
+
+/// A key behind a dead key that takes text out of the field (Backspace), and
+/// a key pressed after the two that does (Delete): the value behind it is
+/// written as behind any key that enters no text (DCP-9), since it is not
+/// the accent or the key's own text entered.
+#[test]
+fn a_value_that_lost_text_behind_a_dead_key_and_the_key_behind_it_is_a_type() {
+    for (keys, expected) in [
+        (
+            vec![0x08u32],
+            vec!["type ab", "key Dead", "key Backspace", "type a"],
+        ),
+        (
+            vec![0x25, 0x2E],
+            vec![
+                "type ab",
+                "key Dead",
+                "key ArrowLeft",
+                "key Delete",
+                "type a",
+            ],
+        ),
+    ] {
+        let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+        let harness = WorkerTestHarness::new(backend);
+        harness.send_event(in_dialog(layout_key(1, now_ms(), 0x41)));
+        harness.send_event(in_dialog(layout_key(2, now_ms(), 0x42)));
+        field_holds(&scene, "ab");
+        harness.send_event(in_dialog(value_change(3, now_ms(), DIALOG)));
+        thread::sleep(Duration::from_millis(150));
+        harness.send_event(dead_key(4));
+        thread::sleep(Duration::from_millis(150));
+        let mut seq = 5;
+        for vk in keys {
+            harness.send_event(in_dialog(layout_key(seq, now_ms(), vk)));
+            seq += 1;
+            thread::sleep(Duration::from_millis(150));
+        }
+        field_holds(&scene, "a");
+        harness.send_event(in_dialog(value_change(seq, now_ms(), DIALOG)));
+        thread::sleep(Duration::from_millis(900));
+        harness.event_tx.send(WorkerMessage::EndTyping).unwrap();
+        assert_eq!(types_and_keys(&harness.shutdown()), expected);
+    }
+}
+
+/// An Enter pressed after the key behind the dead key: its line break is its
+/// own effect too, as behind any key that enters text by itself (DCP-9), and
+/// no `type`.
+#[test]
+fn the_text_of_a_key_pressed_after_the_key_behind_a_dead_key_is_its_own_effect() {
+    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(dead_key(1));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(in_dialog(layout_key(2, now_ms(), 0x0D)));
+    field_holds(&scene, "\u{b4}\r\n");
+    harness.send_event(in_dialog(value_change(3, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(in_dialog(layout_key(4, now_ms(), 0x0D)));
+    field_holds(&scene, "\u{b4}\r\n\r\n");
+    harness.send_event(in_dialog(value_change(5, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(900));
+    harness.event_tx.send(WorkerMessage::EndTyping).unwrap();
+    assert_eq!(
+        types_and_keys(&harness.shutdown()),
+        vec!["key Dead", "key Enter", "key Enter"]
+    );
+}
+
+/// Behind a dead key and an arrow, a dead key written at the end of the
+/// typing, and then a dead key at which the program enters both accents:
+/// that last one is alone when the text comes, so it is a key and the text
+/// is no `type`.
+#[test]
+fn a_dead_key_behind_one_written_at_the_end_of_the_typing_is_a_key_where_accents_waited() {
+    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(in_dialog(layout_key(1, now_ms(), 0x41)));
+    field_holds(&scene, "a");
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_key(3));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(in_dialog(layout_key(4, now_ms(), 0x25)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_key(5));
+    thread::sleep(Duration::from_millis(150));
+    harness.event_tx.send(WorkerMessage::EndTyping).unwrap();
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_key(6));
+    field_holds(&scene, "\u{b4}\u{b4}a");
+    harness.send_event(in_dialog(value_change(7, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(900));
+    harness.event_tx.send(WorkerMessage::EndTyping).unwrap();
+    assert_eq!(
+        types_and_keys(&harness.shutdown()),
+        vec![
+            "type a",
+            "key Dead",
+            "key ArrowLeft",
+            "key Dead",
+            "key Dead"
+        ]
+    );
+}
+
+/// Two dead keys pressed behind a dead key and Enter are a dead key pressed
+/// twice: the text the program enters at the second is the field's `type`.
+#[test]
+fn two_dead_keys_behind_a_dead_key_and_the_key_behind_it_are_text() {
+    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(dead_key(1));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(in_dialog(layout_key(2, now_ms(), 0x0D)));
+    field_holds(&scene, "\u{b4}\r\n");
+    harness.send_event(in_dialog(value_change(3, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_key(4));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_key(5));
+    field_holds(&scene, "\u{b4}\r\n\u{b4}\u{b4}");
+    harness.send_event(in_dialog(value_change(6, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(900));
+    harness.event_tx.send(WorkerMessage::EndTyping).unwrap();
+    assert_eq!(
+        types_and_keys(&harness.shutdown()),
+        vec!["key Dead", "key Enter", "type \u{b4}\r\n\u{b4}\u{b4}"]
+    );
+}
+
+/// A dead key written as a key because the typing ended makes nothing of the
+/// dead key pressed next: what the program enters at that one is the field's
+/// `type`, as for a dead key pressed twice.
+#[test]
+fn a_dead_key_written_at_the_end_of_the_typing_leaves_the_next_dead_key_to_the_text_entered() {
+    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(in_dialog(layout_key(1, now_ms(), 0x41)));
+    field_holds(&scene, "a");
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_key(3));
+    thread::sleep(Duration::from_millis(150));
+    harness.event_tx.send(WorkerMessage::EndTyping).unwrap();
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_key(4));
+    field_holds(&scene, "a\u{b4}\u{b4}");
+    harness.send_event(in_dialog(value_change(5, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(900));
+    harness.event_tx.send(WorkerMessage::EndTyping).unwrap();
+    assert_eq!(
+        types_and_keys(&harness.shutdown()),
+        vec!["type a", "key Dead", "type a\u{b4}\u{b4}"]
+    );
+}
+
+/// In a password field nothing of this applies: a dead key there is the
+/// field's masked `type` as any key that enters text, never a `key`, and no
+/// accent is in the file (DCP-9, DCP-11).
+#[test]
+fn a_dead_key_and_enter_in_a_password_field_write_no_key_for_the_dead_key() {
+    let (backend, _scene, _) = MovingFocusBackend::new(password_field());
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(dead_key(1));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(in_dialog(layout_key(2, now_ms(), 0x0D)));
+    harness.send_event(in_dialog(value_change(3, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(900));
+    harness.event_tx.send(WorkerMessage::EndTyping).unwrap();
+    let events = harness.shutdown();
+    assert!(!format!("{events:?}").contains('\u{b4}'), "got {events:?}");
+    assert_eq!(
+        types_and_keys(&events),
+        vec![
+            "type \u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}",
+            "key Enter"
+        ],
+        "got {events:?}"
+    );
+}
+
+/// A dead key pressed twice where the field gained no accent: two keys.
+#[test]
+fn a_dead_key_pressed_twice_is_two_keys_where_the_field_gained_no_accent() {
+    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(in_dialog(layout_key(1, now_ms(), 0x41)));
+    field_holds(&scene, "a");
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_key(3));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_key(4));
+    harness.send_event(in_dialog(value_change(5, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(900));
+    harness.event_tx.send(WorkerMessage::EndTyping).unwrap();
+    assert_eq!(
+        types_and_keys(&harness.shutdown()),
+        vec!["type a", "key Dead", "key Dead"]
+    );
+}
+
+/// The hand run of #773 on Windows: `a`, `b`, the dead key, ArrowLeft, the
+/// dead key and at once `x`, the field's value read only after the `x`. The
+/// field gained both accents, so the second dead key took the accent that
+/// waited and is a key; `x` is the text typed behind it.
+#[test]
+fn regression_773_a_character_key_pressed_before_the_value_of_the_second_dead_key_is_read() {
+    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(in_dialog(layout_key(1, now_ms(), 0x41)));
+    harness.send_event(in_dialog(layout_key(2, now_ms(), 0x42)));
+    field_holds(&scene, "ab");
+    harness.send_event(in_dialog(value_change(3, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_key(4));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(in_dialog(layout_key(5, now_ms(), 0x25)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_key(6));
+    harness.send_event(in_dialog(layout_key(7, now_ms(), 0x58)));
+    field_holds(&scene, "a\u{b4}\u{b4}xb");
+    harness.send_event(in_dialog(value_change(8, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(900));
+    harness.event_tx.send(WorkerMessage::EndTyping).unwrap();
+    assert_eq!(
+        types_and_keys(&harness.shutdown()),
+        vec![
+            "type ab",
+            "key Dead",
+            "key ArrowLeft",
+            "key Dead",
+            "type a\u{b4}\u{b4}xb"
+        ]
+    );
+}
+
+/// The same keys in a program that dropped the first accent at the arrow:
+/// the field gained one accent, entered with the `x`, so the second dead key
+/// is text as a dead key before a character key is anywhere.
+#[test]
+fn a_dead_key_and_a_character_key_are_text_where_no_accent_waited_behind_the_keys() {
+    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(in_dialog(layout_key(1, now_ms(), 0x41)));
+    harness.send_event(in_dialog(layout_key(2, now_ms(), 0x42)));
+    field_holds(&scene, "ab");
+    harness.send_event(in_dialog(value_change(3, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_key(4));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(in_dialog(layout_key(5, now_ms(), 0x25)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_key(6));
+    harness.send_event(in_dialog(layout_key(7, now_ms(), 0x58)));
+    field_holds(&scene, "a\u{b4}xb");
+    harness.send_event(in_dialog(value_change(8, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(900));
+    harness.event_tx.send(WorkerMessage::EndTyping).unwrap();
+    assert_eq!(
+        types_and_keys(&harness.shutdown()),
+        vec!["type ab", "key Dead", "key ArrowLeft", "type a\u{b4}xb"]
+    );
+}
+
+/// `a`, `b`, a dead key, ArrowLeft, the dead key and `x` in a field read
+/// through its control, with the field's value as `reads` give it at each
+/// key's number. The value change of the second dead key is taken up before
+/// the `x` where `before_x`, and behind it otherwise; one more follows.
+fn dead_key_arrow_dead_key_and_a_character(
+    reads: &[(&'static str, u64)],
+    before_x: bool,
+) -> Vec<String> {
+    let dead_in_field = |seq: u64, number: u64| {
+        let mut dead = dead_key(seq);
+        dead.callback_params[1] = FIELD;
+        numbered_in_field(dead, number)
+    };
+    let (backend, _scene, _queue, _controls) =
+        MovingFocusBackend::with_controls(save_button_focused(), field_with_reads(reads));
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(numbered_in_field(layout_key(1, now_ms(), 0x41), 1));
+    harness.send_event(control_value_change(2, now_ms(), FIELD));
+    harness.send_event(numbered_in_field(layout_key(3, now_ms(), 0x42), 2));
+    harness.send_event(control_value_change(4, now_ms(), FIELD));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_in_field(5, 3));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(numbered_in_field(layout_key(6, now_ms(), 0x25), 4));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_in_field(7, 5));
+    let x = numbered_in_field(layout_key(9, now_ms(), 0x58), 6);
+    if before_x {
+        harness.send_event(control_value_change(8, now_ms(), FIELD));
+        harness.send_event(x);
+    } else {
+        harness.send_event(x);
+        harness.send_event(control_value_change(8, now_ms(), FIELD));
+    }
+    harness.send_event(control_value_change(10, now_ms(), FIELD));
+    thread::sleep(Duration::from_millis(900));
+    harness.event_tx.send(WorkerMessage::EndTyping).unwrap();
+    types_and_keys(&harness.shutdown())
+}
+
+/// The value change of the second dead key is read only after the `x` was
+/// dispatched, so its value is not taken; the value read in time behind it
+/// still shows that dead key's accent beside the one that waited, and the
+/// dead key is a key ahead of the `type`.
+#[test]
+fn regression_773_the_value_of_the_second_dead_key_read_after_the_character_key_was_dispatched() {
+    assert_eq!(
+        dead_key_arrow_dead_key_and_a_character(
+            &[
+                ("a", 1),
+                ("ab", 2),
+                ("ab", 3),
+                ("ab", 5),
+                ("a\u{b4}\u{b4}b", 6),
+                ("a\u{b4}\u{b4}xb", 6)
+            ],
+            true
+        ),
+        vec![
+            "type ab",
+            "key Dead",
+            "key ArrowLeft",
+            "key Dead",
+            "type a\u{b4}\u{b4}xb"
+        ]
+    );
+}
+
+/// The program is ahead of the reader: the field read at the second dead
+/// key's press already holds what the program entered at it. What the field
+/// gained is counted from before the first dead key, so the second is a key
+/// all the same.
+#[test]
+fn regression_773_the_field_read_at_the_second_dead_key_already_holds_its_accents() {
+    assert_eq!(
+        dead_key_arrow_dead_key_and_a_character(
+            &[
+                ("a", 1),
+                ("ab", 2),
+                ("ab", 3),
+                ("a\u{b4}\u{b4}b", 5),
+                ("a\u{b4}\u{b4}b", 6),
+                ("a\u{b4}\u{b4}xb", 6)
+            ],
+            false
+        ),
+        vec![
+            "type ab",
+            "key Dead",
+            "key ArrowLeft",
+            "key Dead",
+            "type a\u{b4}\u{b4}xb"
+        ]
+    );
+}
+
+/// Text typed in the field after such keys is its `type` as before, holding
+/// the field's whole value, and a dead key pressed twice after it is text
+/// again.
+#[test]
+fn text_typed_behind_a_dead_key_and_the_key_behind_it_is_its_type() {
+    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(dead_key(1));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(in_dialog(layout_key(2, now_ms(), 0x25)));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(in_dialog(layout_key(3, now_ms(), 0x58)));
+    field_holds(&scene, "x");
+    harness.send_event(in_dialog(value_change(4, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(900));
+    harness.send_event(dead_key(5));
+    thread::sleep(Duration::from_millis(150));
+    harness.send_event(dead_key(6));
+    field_holds(&scene, "x\u{b4}\u{b4}");
+    harness.send_event(in_dialog(value_change(7, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(900));
+    harness.event_tx.send(WorkerMessage::EndTyping).unwrap();
+    assert_eq!(
+        types_and_keys(&harness.shutdown()),
+        vec!["key Dead", "key ArrowLeft", "type x\u{b4}\u{b4}"]
+    );
 }
 
 #[test]
@@ -12288,11 +13607,21 @@ fn a_value_reported_again_while_only_a_dead_key_waits_is_no_second_type() {
 /// placeholder, written out here as the oracle the block is held to.
 const TIMING_WORDS: &[&str] = &[
     "capture-timings",
+    "key-hook",
     "key",
     "value-change",
     "look-ahead",
+    "input-method-window",
+    "open-status",
+    "conversion-mode",
     "window",
     "settle",
+    "settle-focus-count",
+    "settle-foreground",
+    "settle-focused-control",
+    "settle-title",
+    "settle-nature",
+    "settle-describe",
     "describe",
     "name",
     "modifiers",
@@ -12331,7 +13660,7 @@ fn is_number_token(token: &str) -> bool {
 
 /// The words naming a subject, a step and a look's ending in a block of
 /// capture timings.
-const TIMING_SUBJECTS: &[&str] = &["key", "value-change", "look-ahead"];
+const TIMING_SUBJECTS: &[&str] = &["key-hook", "key", "value-change", "look-ahead"];
 const TIMING_SKIP_REASONS: &[&str] = &[
     "no-focus-count",
     "no-focused-control",
@@ -12668,10 +13997,9 @@ fn keys_and_value_changes_typed_into_a_masked_field_are_measured() {
     }
 }
 
-/// A press of Shift, Ctrl or Alt alone is not measured: the recording writes
-/// nothing for it.
+/// A press of Shift, Ctrl or Alt that is not written is not measured.
 #[test]
-fn a_press_of_shift_ctrl_or_alt_alone_is_not_measured() {
+fn a_press_of_shift_ctrl_or_alt_that_is_not_written_is_not_measured() {
     let (backend, _scene, _) = MovingFocusBackend::new(file_name_field(""));
     let block = block_of(backend, |harness| {
         let t = now_ms();
@@ -12811,8 +14139,7 @@ fn a_capture_held_while_it_runs_keeps_what_came_before() {
     assert_eq!(measured_in(&blocks), Some((true, false)), "got {blocks:?}");
 }
 
-/// Measuring again while it runs, as a re-record cancelled while
-/// recording leaves its capture running, a capture measures what comes
+/// Told to measure again while it runs, a capture measures what comes
 /// after and nothing before.
 #[test]
 fn a_capture_measuring_again_while_it_runs_measures_what_comes_after() {
@@ -12980,6 +14307,92 @@ fn with_the_timing_switch_off_nothing_is_written_and_the_actions_are_the_same() 
     );
 }
 
+/// The duration on the block's line for `step` of a key, in ms; `None`
+/// where none was measured.
+fn key_ms(block: &str, step: &str) -> Option<f64> {
+    let label = format!("capture-timings key {step} ");
+    block
+        .lines()
+        .find_map(|line| line.strip_prefix(label.as_str()))
+        .and_then(|value| value.parse().ok())
+}
+
+/// The lines for the calls inside the settling of a key that can wait.
+const SETTLE_PARTS: [&str; 6] = [
+    "settle-focus-count",
+    "settle-foreground",
+    "settle-focused-control",
+    "settle-title",
+    "settle-nature",
+    "settle-describe",
+];
+
+/// Each call inside the settling of a key that can wait on the system or on
+/// a program has a line of its own. The first key in a control reads the
+/// focus count, the focused control and the title of its window and
+/// describes the control; the next checks that its window is in front; the
+/// first key after the person did something else looks at what the control
+/// is.
+#[test]
+fn each_wait_of_a_keys_settling_has_a_line() {
+    let (backend, scene, _queries, _controls) =
+        MovingFocusBackend::with_controls(save_button_focused(), field_controls(""));
+    let block = block_of(backend, |harness| {
+        let t = now_ms();
+        harness.send_event(in_field(layout_key(1, t, 0x41)));
+        harness.send_event(in_field(layout_key(2, t + 1, 0x42)));
+        thread::sleep(Duration::from_millis(150));
+        scene.lock().unwrap().epoch = 1 + FOCUS_EPOCH_PERSON_STEP;
+        let mut key = in_field(layout_key(3, t + 2, 0x43));
+        key.focus_epoch = 1 + FOCUS_EPOCH_PERSON_STEP;
+        harness.send_event(key);
+    });
+    for step in SETTLE_PARTS {
+        assert!(key_ms(&block, step).is_some(), "{step} measured: {block:?}");
+    }
+}
+
+/// A key's `settle` line is the whole of its settling: with one key typed,
+/// the calls inside it take no longer together than it does, and it takes no
+/// longer than the key's whole handling.
+#[test]
+fn the_waits_of_a_keys_settling_are_inside_its_settle_line() {
+    let (backend, _scene, _queries, _controls) =
+        MovingFocusBackend::with_controls(save_button_focused(), field_controls(""));
+    let block = block_of(backend, |harness| {
+        harness.send_event(in_field(layout_key(1, now_ms(), 0x41)));
+    });
+    assert!(
+        key_ms(&block, "settle-describe").is_some(),
+        "the first key in a control describes it: {block:?}"
+    );
+    let parts: f64 = SETTLE_PARTS
+        .iter()
+        .filter_map(|step| key_ms(&block, step))
+        .sum();
+    let settle = key_ms(&block, "settle").expect("the settling is measured");
+    let total = key_ms(&block, "total").expect("the key is measured");
+    // Each line is cut to a tenth of a ms; the margin is for the sum of
+    // tenths as floating point.
+    assert!(parts <= settle + 0.05, "{parts} within {settle}: {block:?}");
+    assert!(settle <= total + 0.05, "{settle} within {total}: {block:?}");
+}
+
+/// A key the focus describes, its handle settling nothing, makes no call in
+/// its settling: the `settle` line is measured and no line of a call is.
+#[test]
+fn a_key_described_by_focus_measures_no_call_of_the_settling() {
+    let (backend, _scene, _) = MovingFocusBackend::new(file_name_field(""));
+    let block = block_of(backend, |harness| {
+        harness.send_event(in_dialog(layout_key(1, now_ms(), 0x41)));
+    });
+    assert!(key_ms(&block, "settle").is_some(), "{block:?}");
+    for step in SETTLE_PARTS {
+        let label = format!("capture-timings key {step} -");
+        assert!(block.lines().any(|l| l == label), "{step}: {block:?}");
+    }
+}
+
 /// A look ahead at a control that is gone by the time it is described counts
 /// under `gone`, not as a control described.
 #[test]
@@ -13105,6 +14518,7 @@ mod element_found {
             held: Vec::new(),
             window_title: None,
             window_at_input: None,
+            file_dialog_at_input: None,
         }
     }
 
@@ -14141,6 +15555,100 @@ fn regression_228_a_settled_scroll_carries_its_container_and_the_position_read()
     );
 }
 
+/// The modifiers of the one scroll among `events`.
+fn the_scroll_modifiers(events: &[ActionEvent]) -> Modifiers {
+    let scrolls: Vec<_> = events
+        .iter()
+        .filter_map(|e| match &e.payload {
+            ActionPayload::Scroll { modifiers, .. } => Some(modifiers.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(scrolls.len(), 1, "one scroll expected, got {scrolls:?}");
+    scrolls.into_iter().next().unwrap()
+}
+
+/// Wheel events at one point, each with the modifiers given as the hook
+/// reads them: (ctrl, shift, alt, meta).
+fn send_wheel_with(harness: &WorkerTestHarness, held: &[(bool, bool, bool, bool)]) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    for (i, &modifiers) in held.iter().enumerate() {
+        let mut raw = make_raw_event(RawEventType::Scroll, 100);
+        raw.sequence_id = i as u64 + 1;
+        raw.timestamp = now + i as u64 * 20;
+        raw.screen_x = 640;
+        raw.screen_y = 360;
+        raw.scroll_delta = -120.0;
+        raw.modifiers = modifiers;
+        harness.send_event(raw);
+    }
+}
+
+const NO_KEY: (bool, bool, bool, bool) = (false, false, false, false);
+const SHIFT_HELD: (bool, bool, bool, bool) = (false, true, false, false);
+const CTRL_HELD: (bool, bool, bool, bool) = (true, false, false, false);
+
+// Regression: #1096 — a wheel turned with Shift held, which Chrome scrolls
+// sideways, was written as a vertical scroll with nothing saying Shift was
+// held, so the file could not say what the person did.
+// https://github.com/Arsarneq/docent/issues/1096
+#[test]
+fn regression_1096_a_wheel_turned_with_shift_held_writes_shift() {
+    let harness = WorkerTestHarness::new(MockBackend::new());
+    send_wheel_with(&harness, &[SHIFT_HELD; 3]);
+    thread::sleep(Duration::from_millis(600));
+    let events = harness.shutdown();
+
+    let modifiers = the_scroll_modifiers(&events);
+    assert!(
+        modifiers.shift,
+        "Shift was held at the wheel: {modifiers:?}"
+    );
+    assert!(!modifiers.ctrl && !modifiers.alt && !modifiers.meta && !modifiers.alt_graph);
+}
+
+/// The modifiers and vertical delta of every scroll written, in order.
+fn the_scrolls_keys(events: &[ActionEvent]) -> Vec<(Modifiers, f64)> {
+    events
+        .iter()
+        .filter_map(|e| match &e.payload {
+            ActionPayload::Scroll {
+                modifiers, delta_y, ..
+            } => Some((modifiers.clone(), *delta_y)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// #1096: a change in the keys held ends the scroll. Shift held for two
+/// notches and let go for two more, within the debounce, is two scrolls, each
+/// with the keys held at its own notches, so a consumer turns two notches
+/// with Shift and two without.
+#[test]
+fn regression_1096_a_change_in_the_keys_held_ends_the_scroll() {
+    let harness = WorkerTestHarness::new(MockBackend::new());
+    send_wheel_with(&harness, &[SHIFT_HELD, SHIFT_HELD, NO_KEY, NO_KEY]);
+    thread::sleep(Duration::from_millis(600));
+    let scrolls = the_scrolls_keys(&harness.shutdown());
+
+    assert_eq!(scrolls.len(), 2, "two scrolls expected, got {scrolls:?}");
+    assert!(scrolls[0].0.shift, "the first two notches had Shift held");
+    assert!(!scrolls[1].0.shift, "the last two notches had no key held");
+    assert_eq!(scrolls[0].1, scrolls[1].1, "two notches each");
+}
+
+/// #1096: notches with the same keys held stay one scroll.
+#[test]
+fn regression_1096_the_same_keys_held_stay_one_scroll() {
+    let harness = WorkerTestHarness::new(MockBackend::new());
+    send_wheel_with(&harness, &[CTRL_HELD; 4]);
+    thread::sleep(Duration::from_millis(600));
+    assert!(the_scroll_modifiers(&harness.shutdown()).ctrl);
+}
+
 /// docent#228: where no scroll container is found at the point, the scroll
 /// names no element and its position is the 0 the docs state as not read.
 #[test]
@@ -14172,5 +15680,817 @@ fn regression_228_a_scroll_written_before_it_settled_is_not_read() {
     assert!(
         points.lock().unwrap().is_empty(),
         "no read for a scroll not settled"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// The element described at its focus change (desktop capture DCP-16,
+// docent#996). Seen on Windows in Notepad's Save As dialog, whose parts share
+// one window handle: an Escape was described after it had closed the dialog,
+// and a Shift+Tab after the person had pressed on, and each named no element.
+// ---------------------------------------------------------------------------
+
+mod described_at_its_focus_change {
+    use super::*;
+    use docent_desktop_lib::capture::{LocatorEntry, LocatorMatch};
+
+    /// The object id of a window's client area in a focus report.
+    const CLIENT: i64 = -4;
+    /// The count of the focus report that named the part.
+    const AT_REPORT: u64 = 2;
+
+    /// A part of the dialog's item view, with a locator.
+    fn part(tag: &str, name: &str) -> ElementDescription {
+        let mut element = scene_element(tag, &format!("Dialog > {tag}:{name}"), None);
+        element.locators = vec![LocatorEntry::AutomationId {
+            value: name.to_string(),
+            stats: LocatorMatch {
+                match_count: Some(1),
+                match_index: Some(Some(0)),
+            },
+        }];
+        element
+    }
+
+    /// The document behind the dialog, in front once the dialog closed.
+    fn dialog_closed() -> FocusScene {
+        FocusScene {
+            epoch: AT_REPORT + FOCUS_EPOCH_PERSON_STEP + 1,
+            foreground: OTHER_WINDOW,
+            element: scene_element("Edit", "Document > Edit:Text Editor", Some("text")),
+        }
+    }
+
+    /// A worker over `scene` whose accessibility interfaces give `named` for
+    /// the focus report on child `3` of the dialog's item view.
+    fn worker(
+        scene: FocusScene,
+        named: Option<ElementDescription>,
+    ) -> (
+        WorkerTestHarness,
+        Arc<Mutex<FocusScene>>,
+        Arc<Mutex<Controls>>,
+    ) {
+        let mut controls = Controls::default();
+        if let Some(element) = named {
+            controls.reported.insert((FIELD, CLIENT, 3), element);
+        }
+        let (backend, scene, _, controls) = MovingFocusBackend::with_controls(scene, controls);
+        (WorkerTestHarness::new(backend), scene, controls)
+    }
+
+    /// The focus report on child `3` of the dialog's item view, counted as
+    /// `epoch`, handed to the worker to describe.
+    fn report(harness: &WorkerTestHarness, epoch: u64) {
+        harness.pending.lock().unwrap().focus_looks.expect(epoch);
+        harness
+            .event_tx
+            .send(WorkerMessage::DescribeFocus {
+                window: FIELD,
+                object: CLIENT,
+                child: 3,
+                epoch,
+            })
+            .unwrap();
+    }
+
+    /// A key of the dialog pressed under the count `epoch`.
+    fn key_under(seq: u64, key_code: u32, epoch: u64) -> RawEvent {
+        let mut key = in_dialog(layout_key(seq, now_ms(), key_code));
+        key.focus_epoch = epoch;
+        key
+    }
+
+    fn the_key_element(events: &[ActionEvent]) -> ElementDescription {
+        events
+            .iter()
+            .find_map(|e| match &e.payload {
+                ActionPayload::Key { element, .. } => Some(element.clone()),
+                _ => None,
+            })
+            .expect("a key")
+    }
+
+    // Regression for docent#996: Escape pressed in a dialog closed the dialog
+    // before a worker described the key, and the key named no element (tag
+    // `Unknown`, no locator candidates), though a program had reported the
+    // focus change that brought the focus to the part before the key.
+    #[test]
+    fn regression_996_a_key_that_closed_its_window_names_the_element_its_focus_change_named() {
+        let (harness, _scene, _) = worker(dialog_closed(), Some(part("SplitButton", "Name")));
+        report(&harness, AT_REPORT);
+        harness.send_event(key_under(1, 0x1B, AT_REPORT)); // Escape
+        thread::sleep(Duration::from_millis(300));
+        let events = harness.shutdown();
+
+        assert_eq!(
+            typed_actions_of(&events),
+            vec!["key Escape on Dialog > SplitButton:Name"],
+            "got {events:?}"
+        );
+        let element = the_key_element(&events);
+        assert_eq!(element.tag, "SplitButton");
+        assert_eq!(element.locators.len(), 1, "its locator candidates");
+        assert!(
+            element.described_after_ms.is_some(),
+            "stamped like any element"
+        );
+    }
+
+    // Regression for docent#996: a Shift+Tab described after the person had
+    // pressed the next key named no element, though the dialog was still in
+    // front. It names the element of its own focus change, not the one that
+    // has the focus by then.
+    #[test]
+    fn regression_996_a_key_described_after_the_person_pressed_on_names_its_own_element() {
+        let pressed_on = FocusScene {
+            epoch: AT_REPORT + 2 * FOCUS_EPOCH_PERSON_STEP + 1,
+            foreground: DIALOG,
+            element: part("Button", "Cancel"),
+        };
+        let (harness, _scene, _) = worker(pressed_on, Some(part("SplitButton", "Name")));
+        report(&harness, AT_REPORT);
+        let mut key = key_under(1, 0x09, AT_REPORT); // Tab
+        key.modifiers = (false, true, false, false);
+        harness.send_event(key);
+        thread::sleep(Duration::from_millis(300));
+        let events = harness.shutdown();
+
+        assert_eq!(
+            typed_actions_of(&events),
+            vec!["key Tab on Dialog > SplitButton:Name"],
+            "got {events:?}"
+        );
+    }
+
+    /// A key pressed under another count than the report's had a focus change
+    /// between the two: the report's element is not the key's.
+    #[test]
+    fn a_key_under_another_count_than_the_report_names_no_element() {
+        let (harness, _scene, _) = worker(dialog_closed(), Some(part("SplitButton", "Name")));
+        report(&harness, AT_REPORT);
+        harness.send_event(key_under(1, 0x1B, AT_REPORT + 1));
+        harness.send_event(key_under(2, 0x1B, AT_REPORT + FOCUS_EPOCH_PERSON_STEP));
+        thread::sleep(Duration::from_millis(300));
+        let events = harness.shutdown();
+
+        assert_eq!(
+            typed_actions_of(&events),
+            vec!["key Escape on ", "key Escape on "],
+            "got {events:?}"
+        );
+    }
+
+    /// A report in another window says nothing of a key of the dialog, also
+    /// under one count.
+    #[test]
+    fn a_report_in_another_window_gives_a_key_no_element() {
+        let mut controls = Controls::default();
+        controls
+            .reported
+            .insert((OTHER_WINDOW, CLIENT, 3), part("Edit", "Elsewhere"));
+        let (backend, _scene, _, _controls) =
+            MovingFocusBackend::with_controls(dialog_closed(), controls);
+        let harness = WorkerTestHarness::new(backend);
+        harness
+            .event_tx
+            .send(WorkerMessage::DescribeFocus {
+                window: OTHER_WINDOW,
+                object: CLIENT,
+                child: 3,
+                epoch: AT_REPORT,
+            })
+            .unwrap();
+        harness.send_event(key_under(1, 0x1B, AT_REPORT));
+        thread::sleep(Duration::from_millis(300));
+        let events = harness.shutdown();
+
+        assert_eq!(typed_actions_of(&events), vec!["key Escape on "]);
+    }
+
+    /// A key that names an element today names the same one: the element of
+    /// the focus change is taken only where nothing else gives one.
+    #[test]
+    fn a_key_whose_focused_element_is_read_does_not_take_the_reports() {
+        let in_front = FocusScene {
+            epoch: AT_REPORT,
+            foreground: DIALOG,
+            element: part("Edit", "File name"),
+        };
+        let (harness, _scene, _) = worker(in_front, Some(part("SplitButton", "Name")));
+        report(&harness, AT_REPORT);
+        harness.send_event(key_under(1, 0x1B, AT_REPORT));
+        thread::sleep(Duration::from_millis(300));
+        let events = harness.shutdown();
+
+        assert_eq!(
+            typed_actions_of(&events),
+            vec!["key Escape on Dialog > Edit:File name"]
+        );
+    }
+
+    /// The dialog in front after a program reported a focus change behind
+    /// the key pressed under [`AT_REPORT`]: the key's own step, then the
+    /// report, and `element` has the focus.
+    fn focus_arrived_at(element: ElementDescription) -> FocusScene {
+        FocusScene {
+            epoch: AT_REPORT + FOCUS_EPOCH_PERSON_STEP + 1,
+            foreground: DIALOG,
+            element,
+        }
+    }
+
+    // Regression for docent#996: a Tab pressed on "File name:" in a save
+    // dialog and described after the program had reported the focus at the
+    // next control was recorded on that next control, though the field it
+    // was pressed on had been described at its own focus change.
+    #[test]
+    fn regression_996_a_key_described_after_a_reported_focus_change_names_the_element_it_was_pressed_on(
+    ) {
+        let (harness, _scene, _) = worker(
+            focus_arrived_at(part("ComboBox", "Save as type")),
+            Some(part("Edit", "File name")),
+        );
+        report(&harness, AT_REPORT);
+        harness.send_event(key_under(1, 0x09, AT_REPORT)); // Tab
+        thread::sleep(Duration::from_millis(300));
+        let events = harness.shutdown();
+
+        assert_eq!(
+            typed_actions_of(&events),
+            vec!["key Tab on Dialog > Edit:File name"],
+            "got {events:?}"
+        );
+        let element = the_key_element(&events);
+        assert_eq!(element.locators.len(), 1, "its locator candidates");
+        assert!(element.described_after_ms.is_some());
+    }
+
+    /// With no element described at the key's own focus change, the key is
+    /// recorded on the focused element as the worker finds it.
+    #[test]
+    fn a_key_behind_a_reported_focus_change_with_no_description_names_the_focused_element() {
+        let (harness, _scene, _) = worker(focus_arrived_at(part("ComboBox", "Save as type")), None);
+        harness.send_event(key_under(1, 0x09, AT_REPORT));
+        thread::sleep(Duration::from_millis(300));
+        let events = harness.shutdown();
+
+        assert_eq!(
+            typed_actions_of(&events),
+            vec!["key Tab on Dialog > ComboBox:Save as type"],
+            "got {events:?}"
+        );
+    }
+
+    /// A key that enters text is not recorded on the element described at
+    /// its focus change: that element was not read for the key.
+    #[test]
+    fn a_text_key_behind_a_reported_focus_change_does_not_take_the_described_element() {
+        // A text key takes no step of its own: the report alone moved the
+        // count.
+        let reported = FocusScene {
+            epoch: AT_REPORT + 1,
+            foreground: DIALOG,
+            element: part("ComboBox", "Save as type"),
+        };
+        let (harness, _scene, _) = worker(reported, Some(part("Edit", "File name")));
+        report(&harness, AT_REPORT);
+        harness.send_event(key_under(1, 0x41, AT_REPORT)); // a
+        thread::sleep(Duration::from_millis(300));
+        let events = harness.shutdown();
+
+        assert_eq!(
+            typed_actions_of(&events),
+            vec!["key a on Dialog > ComboBox:Save as type"],
+            "got {events:?}"
+        );
+    }
+
+    /// The key's own step alone is no reported focus change: the key keeps
+    /// the focused element, and with it the value changes behind it.
+    #[test]
+    fn a_key_with_no_reported_focus_change_since_its_press_names_the_focused_element() {
+        let own_step_only = FocusScene {
+            epoch: AT_REPORT + FOCUS_EPOCH_PERSON_STEP,
+            foreground: DIALOG,
+            element: part("ComboBox", "Save as type"),
+        };
+        let (harness, _scene, _) = worker(own_step_only, Some(part("Edit", "File name")));
+        report(&harness, AT_REPORT);
+        harness.send_event(key_under(1, 0x09, AT_REPORT));
+        thread::sleep(Duration::from_millis(300));
+        let events = harness.shutdown();
+
+        assert_eq!(
+            typed_actions_of(&events),
+            vec!["key Tab on Dialog > ComboBox:Save as type"],
+            "got {events:?}"
+        );
+    }
+
+    /// Where the element described at the focus change is the one that has
+    /// the focus, the key is recorded on the element read for it, and a
+    /// value change behind it is still that element's `type`.
+    #[test]
+    fn a_key_whose_described_element_still_has_the_focus_keeps_its_value_change() {
+        let still_there = focus_arrived_at(scene_element(
+            "Edit",
+            "Dialog > Edit:File name",
+            Some("typed"),
+        ));
+        let (harness, _scene, _) = worker(still_there, Some(part("Edit", "File name")));
+        report(&harness, AT_REPORT);
+        harness.send_event(key_under(1, 0x08, AT_REPORT)); // Backspace
+        let mut change = in_dialog(value_change(2, now_ms(), DIALOG));
+        change.focus_epoch = AT_REPORT + FOCUS_EPOCH_PERSON_STEP + 1;
+        harness.send_event(change);
+        thread::sleep(Duration::from_millis(900));
+        let events = harness.shutdown();
+
+        assert_eq!(
+            typed_actions_of(&events),
+            vec![
+                "key Backspace on Dialog > Edit:File name",
+                "type typed on Dialog > Edit:File name"
+            ],
+            "got {events:?}"
+        );
+    }
+
+    /// A value change behind a key recorded on the element of its focus
+    /// change is the focused element's, not the key's: it writes no `type`.
+    #[test]
+    fn a_value_change_behind_a_key_recorded_on_the_element_it_was_pressed_on_writes_no_type() {
+        let next = focus_arrived_at(scene_element("Edit", "Dialog > Edit:Next", Some("typed")));
+        let (harness, _scene, _) = worker(next, Some(part("Edit", "File name")));
+        report(&harness, AT_REPORT);
+        harness.send_event(key_under(1, 0x08, AT_REPORT)); // Backspace
+        let mut change = in_dialog(value_change(2, now_ms(), DIALOG));
+        change.focus_epoch = AT_REPORT + FOCUS_EPOCH_PERSON_STEP + 1;
+        harness.send_event(change);
+        thread::sleep(Duration::from_millis(900));
+        let events = harness.shutdown();
+
+        assert_eq!(
+            typed_actions_of(&events),
+            vec!["key Backspace on Dialog > Edit:File name"],
+            "got {events:?}"
+        );
+    }
+
+    /// A paste key recorded on the element it was pressed on marks that
+    /// element, and the mark covers the window's fields: typing afterwards
+    /// in the field that has the focus, whose value can hold what a program
+    /// pasted there, writes no `type` with that value.
+    #[test]
+    fn a_paste_key_recorded_on_the_element_it_was_pressed_on_keeps_the_pasted_text_out() {
+        let next = focus_arrived_at(scene_element(
+            "Edit",
+            "Dialog > Edit:Next",
+            Some("pasted textx"),
+        ));
+        let (harness, _scene, _) = worker(next, Some(part("Edit", "File name")));
+        report(&harness, AT_REPORT);
+        let mut paste = key_under(1, 0x56, AT_REPORT); // Ctrl+V
+        paste.modifiers = (true, false, false, false);
+        harness.send_event(paste);
+        thread::sleep(Duration::from_millis(200));
+        let arrived = AT_REPORT + FOCUS_EPOCH_PERSON_STEP + 1;
+        harness.send_event(key_under(2, 0x58, arrived)); // x
+        let mut change = in_dialog(value_change(3, now_ms(), DIALOG));
+        change.focus_epoch = arrived;
+        harness.send_event(change);
+        thread::sleep(Duration::from_millis(900));
+        let events = harness.shutdown();
+
+        let written = typed_actions_of(&events);
+        assert_eq!(
+            written.first().map(String::as_str),
+            Some("key v on Dialog > Edit:File name"),
+            "got {events:?}"
+        );
+        assert!(
+            written.iter().all(|action| !action.contains("pasted text")),
+            "got {events:?}"
+        );
+    }
+
+    /// An element described in another top-level window is not the key's.
+    #[test]
+    fn a_key_behind_a_reported_focus_change_takes_no_element_of_another_window() {
+        let (harness, _scene, _) = worker(focus_arrived_at(part("ComboBox", "Save as type")), None);
+        let looks = Arc::clone(&harness.pending.lock().unwrap().focus_looks);
+        looks.expect(AT_REPORT);
+        looks.answer(AT_REPORT, OTHER_WINDOW, Some(part("Edit", "Elsewhere")));
+        harness.send_event(key_under(1, 0x09, AT_REPORT));
+        thread::sleep(Duration::from_millis(300));
+        let events = harness.shutdown();
+
+        assert_eq!(
+            typed_actions_of(&events),
+            vec!["key Tab on Dialog > ComboBox:Save as type"],
+            "got {events:?}"
+        );
+    }
+
+    /// A key that has the focused element does not wait for a description
+    /// still on its way: it is written on the focused element at once, and
+    /// the description stays for a key that needs it.
+    #[test]
+    fn a_key_that_has_the_focused_element_does_not_wait_for_a_description_on_its_way() {
+        let (harness, scene, _) = worker(focus_arrived_at(part("ComboBox", "Save as type")), None);
+        let looks = Arc::clone(&harness.pending.lock().unwrap().focus_looks);
+        looks.expect(AT_REPORT);
+        let started = std::time::Instant::now();
+        harness.send_event(key_under(1, 0x09, AT_REPORT));
+        let mut events = Vec::new();
+        while events.is_empty() && started.elapsed() < Duration::from_secs(3) {
+            events.extend(harness.drain_actions());
+        }
+        let waited = started.elapsed();
+        // The description comes, the dialog closes: the next key under the
+        // count takes it.
+        looks.answer(AT_REPORT, DIALOG, Some(part("Edit", "File name")));
+        *scene.lock().unwrap() = dialog_closed();
+        harness.send_event(key_under(2, 0x1B, AT_REPORT));
+        thread::sleep(Duration::from_millis(300));
+        events.extend(harness.shutdown());
+
+        // A key that waited would take the half second and the drain's own
+        // quiet time on top.
+        assert!(
+            waited < Duration::from_millis(600),
+            "no wait for the description, waited {waited:?}"
+        );
+        assert_eq!(
+            typed_actions_of(&events),
+            vec![
+                "key Tab on Dialog > ComboBox:Save as type",
+                "key Escape on Dialog > Edit:File name"
+            ],
+            "got {events:?}"
+        );
+    }
+
+    /// Where the accessibility interfaces give no element for the report, the
+    /// focused element is the report's while the count stands and the window
+    /// is in front.
+    #[test]
+    fn a_report_that_names_no_element_takes_the_focused_one_while_the_count_stands() {
+        let at_report = FocusScene {
+            epoch: AT_REPORT,
+            foreground: DIALOG,
+            element: part("SplitButton", "Name"),
+        };
+        let (harness, scene, controls) = worker(at_report, None);
+        report(&harness, AT_REPORT);
+        harness.settled(&controls);
+        *scene.lock().unwrap() = dialog_closed();
+        harness.send_event(key_under(1, 0x1B, AT_REPORT));
+        thread::sleep(Duration::from_millis(300));
+        let events = harness.shutdown();
+
+        assert_eq!(
+            typed_actions_of(&events),
+            vec!["key Escape on Dialog > SplitButton:Name"],
+            "got {events:?}"
+        );
+    }
+
+    /// The focused element read after the count moved on is not the report's.
+    #[test]
+    fn a_report_that_names_no_element_takes_none_once_the_count_moved() {
+        let moved_on = FocusScene {
+            epoch: AT_REPORT + 1,
+            foreground: DIALOG,
+            element: part("Button", "Cancel"),
+        };
+        let (harness, scene, controls) = worker(moved_on, None);
+        report(&harness, AT_REPORT);
+        harness.settled(&controls);
+        *scene.lock().unwrap() = dialog_closed();
+        harness.send_event(key_under(1, 0x1B, AT_REPORT));
+        thread::sleep(Duration::from_millis(300));
+        let events = harness.shutdown();
+
+        assert_eq!(typed_actions_of(&events), vec!["key Escape on "]);
+    }
+
+    /// A window that does not answer is not asked for the report's element
+    /// (a busy or hung program).
+    #[test]
+    fn a_report_in_a_window_that_does_not_answer_is_not_described() {
+        let (harness, _scene, controls) =
+            worker(dialog_closed(), Some(part("SplitButton", "Name")));
+        controls.lock().unwrap().hung = true;
+        report(&harness, AT_REPORT);
+        harness.send_event(key_under(1, 0x1B, AT_REPORT));
+        thread::sleep(Duration::from_millis(300));
+        let events = harness.shutdown();
+
+        assert_eq!(typed_actions_of(&events), vec!["key Escape on "]);
+        assert_eq!(controls.lock().unwrap().report_looks, 0);
+    }
+
+    /// A key that enters text, on an element that can take typed text, stays
+    /// the masked `type` on no element: the description is as old as the
+    /// focus change, and nothing shows the field had not become a password
+    /// field since (DCP-11).
+    #[test]
+    fn a_text_key_on_a_field_described_at_its_focus_change_stays_masked_on_no_element() {
+        let (harness, _scene, _) = worker(dialog_closed(), Some(part("Edit", "File name")));
+        report(&harness, AT_REPORT);
+        harness.send_event(key_under(1, 0x41, AT_REPORT)); // a
+        thread::sleep(Duration::from_millis(300));
+        let events = harness.shutdown();
+
+        assert_eq!(
+            typed_actions_of(&events),
+            vec!["type •••••••• on "],
+            "got {events:?}"
+        );
+    }
+
+    /// A dead key counts as a key that enters text, as in a password field
+    /// (DCP-9): on an element described at its focus change it stays the
+    /// masked `type` on no element too, and no `key` (DCP-17).
+    #[test]
+    fn a_dead_key_on_a_field_described_at_its_focus_change_stays_masked_on_no_element() {
+        let (harness, _scene, _) = worker(dialog_closed(), Some(part("Edit", "File name")));
+        report(&harness, AT_REPORT);
+        let mut dead = super::dead_key(1);
+        dead.focus_epoch = AT_REPORT;
+        harness.send_event(dead);
+        thread::sleep(Duration::from_millis(300));
+        let events = harness.shutdown();
+
+        assert_eq!(
+            typed_actions_of(&events),
+            vec!["type •••••••• on "],
+            "got {events:?}"
+        );
+    }
+
+    /// A key that enters text takes no element that was not read for the key
+    /// itself, whatever the element is: it stays the masked `type` on no
+    /// element (DCP-11).
+    #[test]
+    fn a_text_key_on_a_control_that_takes_no_text_stays_masked_on_no_element() {
+        let (harness, _scene, _) = worker(dialog_closed(), Some(part("Button", "Save")));
+        report(&harness, AT_REPORT);
+        harness.send_event(key_under(1, 0x20, AT_REPORT)); // space bar
+        thread::sleep(Duration::from_millis(300));
+        let events = harness.shutdown();
+
+        assert_eq!(
+            typed_actions_of(&events),
+            vec!["type •••••••• on "],
+            "got {events:?}"
+        );
+    }
+
+    /// A report that sixteen later ones pushed out is not described when its
+    /// turn comes: no key can take it, and the program is not asked.
+    #[test]
+    fn a_report_no_key_can_take_any_more_is_not_described() {
+        let (harness, _scene, controls) = worker(dialog_closed(), Some(part("Button", "Save")));
+        let looks = Arc::clone(&harness.pending.lock().unwrap().focus_looks);
+        for later in 0..=16 {
+            looks.expect(AT_REPORT + later);
+        }
+        harness
+            .event_tx
+            .send(WorkerMessage::DescribeFocus {
+                window: FIELD,
+                object: CLIENT,
+                child: 3,
+                epoch: AT_REPORT,
+            })
+            .unwrap();
+        thread::sleep(Duration::from_millis(200));
+        harness.shutdown();
+
+        assert_eq!(controls.lock().unwrap().report_looks, 0);
+    }
+
+    /// A value change behind a key recorded on the element of its focus
+    /// change writes no `type`: the element was not read for the key.
+    #[test]
+    fn a_value_change_behind_such_a_key_writes_no_type() {
+        let pressed_on = FocusScene {
+            epoch: AT_REPORT + 2 * FOCUS_EPOCH_PERSON_STEP + 1,
+            foreground: DIALOG,
+            element: scene_element("Edit", "Dialog > Edit:File name", Some("typed")),
+        };
+        let (harness, _scene, _) = worker(pressed_on, Some(part("SplitButton", "Name")));
+        report(&harness, AT_REPORT);
+        harness.send_event(key_under(1, 0x09, AT_REPORT)); // Tab
+        let mut change = in_dialog(value_change(2, now_ms(), DIALOG));
+        change.focus_epoch = AT_REPORT + 2 * FOCUS_EPOCH_PERSON_STEP + 1;
+        harness.send_event(change);
+        thread::sleep(Duration::from_millis(900));
+        let events = harness.shutdown();
+
+        assert_eq!(
+            typed_actions_of(&events),
+            vec!["key Tab on Dialog > SplitButton:Name"],
+            "got {events:?}"
+        );
+    }
+
+    /// A key reached while the description of its focus change is still
+    /// being made on another worker waits for it.
+    #[test]
+    fn a_key_waits_for_the_description_of_its_focus_change() {
+        let (harness, _scene, _) = worker(dialog_closed(), None);
+        let looks = Arc::clone(&harness.pending.lock().unwrap().focus_looks);
+        looks.expect(AT_REPORT);
+        harness.send_event(key_under(1, 0x1B, AT_REPORT));
+        thread::sleep(Duration::from_millis(150));
+        looks.answer(AT_REPORT, DIALOG, Some(part("SplitButton", "Name")));
+        thread::sleep(Duration::from_millis(300));
+        let events = harness.shutdown();
+
+        assert_eq!(
+            typed_actions_of(&events),
+            vec!["key Escape on Dialog > SplitButton:Name"],
+            "got {events:?}"
+        );
+    }
+
+    /// A description that does not come is waited for once: the first key
+    /// that asked for it waits half a second, and the keys under the same
+    /// count behind it do not wait again.
+    #[test]
+    fn a_description_that_does_not_come_is_waited_for_once() {
+        let (harness, _scene, _) = worker(dialog_closed(), None);
+        let looks = Arc::clone(&harness.pending.lock().unwrap().focus_looks);
+        looks.expect(AT_REPORT);
+        let started = std::time::Instant::now();
+        for seq in 1..=4 {
+            harness.send_event(key_under(seq, 0x1B, AT_REPORT));
+        }
+        let mut events = Vec::new();
+        while events.len() < 4 && started.elapsed() < Duration::from_secs(5) {
+            events.extend(harness.drain_actions());
+        }
+        let waited = started.elapsed();
+        // Come too late: the keys were written with no element.
+        looks.answer(AT_REPORT, DIALOG, Some(part("SplitButton", "Name")));
+        harness.shutdown();
+
+        assert_eq!(typed_actions_of(&events), vec!["key Escape on "; 4]);
+        assert!(
+            waited >= Duration::from_millis(450) && waited < Duration::from_millis(1400),
+            "one wait of half a second for four keys, waited {waited:?}"
+        );
+    }
+
+    /// A pool of `count` workers that note what they are sent: `key` for an
+    /// event and `look` for a focus report to describe.
+    fn noting_pool(count: usize) -> (WorkerPool, Vec<Arc<Mutex<Vec<&'static str>>>>) {
+        let (action_tx, _action_rx) = mpsc::channel::<ActionEvent>();
+        let sent: Vec<Arc<Mutex<Vec<&'static str>>>> = (0..count).map(|_| Arc::default()).collect();
+        let worker_sent = sent.clone();
+        let pool = WorkerPool::new(
+            count,
+            action_tx,
+            move |index, rx, _len, _sender, _pending| {
+                let sent = Arc::clone(&worker_sent[index]);
+                thread::spawn(move || loop {
+                    match rx.recv() {
+                        Ok(WorkerMessage::Event(_)) => sent.lock().unwrap().push("key"),
+                        Ok(WorkerMessage::DescribeFocus { .. }) => {
+                            sent.lock().unwrap().push("look")
+                        }
+                        Ok(WorkerMessage::Shutdown) | Err(_) => break,
+                        Ok(_) => {}
+                    }
+                })
+            },
+        );
+        (pool, sent)
+    }
+
+    /// The description is made by a worker other than the one the keys go
+    /// to, so no key waits behind it.
+    #[test]
+    fn the_pool_has_a_worker_other_than_the_typing_worker_describe_the_report() {
+        let (mut pool, sent) = noting_pool(3);
+        pool.dispatch(key_under(1, 0x09, AT_REPORT));
+        for _ in 0..4 {
+            pool.describe_focus(FIELD, CLIENT, 3, AT_REPORT);
+        }
+        pool.shutdown();
+        let sent: Vec<Vec<&'static str>> = sent.iter().map(|w| w.lock().unwrap().clone()).collect();
+        let typing: Vec<_> = sent.iter().filter(|w| w.contains(&"key")).collect();
+        assert_eq!(
+            typing,
+            vec![&vec!["key"]],
+            "one worker got the key and no look: {sent:?}"
+        );
+        assert_eq!(sent.iter().flatten().filter(|m| **m == "look").count(), 4);
+    }
+
+    /// A description waiting in a worker's queue counts as work of that
+    /// worker: the next one goes to the other, and neither piles up.
+    #[test]
+    fn descriptions_are_spread_over_the_workers_by_what_waits_in_their_queues() {
+        let (mut pool, sent) = noting_pool(3);
+        pool.dispatch(key_under(1, 0x09, AT_REPORT));
+        for _ in 0..4 {
+            pool.describe_focus(FIELD, CLIENT, 3, AT_REPORT);
+        }
+        pool.shutdown();
+        let looks: Vec<usize> = sent
+            .iter()
+            .map(|w| w.lock().unwrap().iter().filter(|m| **m == "look").count())
+            .filter(|n| *n > 0)
+            .collect();
+        assert_eq!(looks, vec![2, 2]);
+    }
+
+    /// A pool of one worker describes no report: its keys would wait behind
+    /// the description. Nor does a platform that counts no focus changes.
+    #[test]
+    fn a_pool_of_one_worker_and_a_platform_with_no_focus_count_describe_no_report() {
+        let (mut pool, sent) = noting_pool(1);
+        pool.describe_focus(FIELD, CLIENT, 3, AT_REPORT);
+        pool.shutdown();
+        assert!(sent[0].lock().unwrap().is_empty());
+
+        let (mut pool, sent) = noting_pool(3);
+        pool.describe_focus(FIELD, CLIENT, 3, 0);
+        pool.shutdown();
+        assert!(sent.iter().all(|w| w.lock().unwrap().is_empty()));
+    }
+
+    /// Through the pool: one worker describes the report while the typing
+    /// worker takes the key, and the key names the report's element.
+    #[test]
+    fn regression_996_through_the_pool_the_key_names_the_element_another_worker_described() {
+        let mut controls = Controls::default();
+        controls
+            .reported
+            .insert((FIELD, CLIENT, 3), part("SplitButton", "Name"));
+        let scene = Arc::new(Mutex::new(dialog_closed()));
+        let controls = Arc::new(Mutex::new(controls));
+        let (action_tx, action_rx) = mpsc::channel::<ActionEvent>();
+        let mut pool = WorkerPool::new(2, action_tx, move |index, rx, len, sender, pending| {
+            let (mut backend, _, _) = MovingFocusBackend::new(dialog_closed());
+            backend.scene = Arc::clone(&scene);
+            backend.controls = Arc::clone(&controls);
+            thread::spawn(move || {
+                worker_loop(
+                    index,
+                    backend,
+                    rx,
+                    len,
+                    sender,
+                    Arc::new(AtomicU32::new(0)),
+                    pending,
+                    None,
+                );
+            })
+        });
+        pool.describe_focus(FIELD, CLIENT, 3, AT_REPORT);
+        pool.dispatch(key_under(1, 0x1B, AT_REPORT));
+        thread::sleep(Duration::from_millis(300));
+        pool.shutdown();
+        let events: Vec<ActionEvent> = action_rx.try_iter().collect();
+
+        assert_eq!(
+            typed_actions_of(&events),
+            vec!["key Escape on Dialog > SplitButton:Name"],
+            "got {events:?}"
+        );
+    }
+}
+
+/// The same keys with a pause before the `x`, in a program ahead of the
+/// reader: the field read at the second dead key's press already holds its
+/// accents, and its value change is taken before the `x`. The dead key is a
+/// key with no `type`, and the `x` is the field's `type`.
+#[test]
+fn regression_773_a_dead_key_whose_field_was_read_ahead_is_a_key_before_a_later_character_key() {
+    assert_eq!(
+        dead_key_arrow_dead_key_and_a_character(
+            &[
+                ("a", 1),
+                ("ab", 2),
+                ("ab", 3),
+                ("a\u{b4}\u{b4}b", 5),
+                ("a\u{b4}\u{b4}b", 5),
+                ("a\u{b4}\u{b4}xb", 6)
+            ],
+            true
+        ),
+        vec![
+            "type ab",
+            "key Dead",
+            "key ArrowLeft",
+            "key Dead",
+            "type a\u{b4}\u{b4}xb"
+        ]
     );
 }

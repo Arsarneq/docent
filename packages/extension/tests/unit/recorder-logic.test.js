@@ -35,9 +35,11 @@ import {
   takesTextByParts,
   PART_ENTRY_INPUT_TYPES,
   keyPressKind,
+  isKeysOwnText,
   isShortcut,
   modifiersOf,
   leftCtrlLetGoWithinAltGr,
+  altWaitingAlone,
   isSensitiveElement,
   takesNoTypedText,
   NON_TEXT_TAGS,
@@ -966,6 +968,29 @@ describe('mayTakeText', () => {
   });
 });
 
+describe('isKeysOwnText', () => {
+  it('takes the tab character for the own text of Tab', () => {
+    assert.equal(isKeysOwnText('Tab', 'insertText', '\t'), true);
+  });
+
+  it('takes a paragraph and a line break for the own text of Enter', () => {
+    assert.equal(isKeysOwnText('Enter', 'insertParagraph', null), true);
+    assert.equal(isKeysOwnText('Enter', 'insertLineBreak', null), true);
+  });
+
+  it("takes no other text for a key's own", () => {
+    // An accent entered with the key is the dead key's text, not the key's.
+    assert.equal(isKeysOwnText('Tab', 'insertText', '´'), false);
+    assert.equal(isKeysOwnText('Enter', 'insertText', '´'), false);
+    assert.equal(isKeysOwnText('Tab', 'insertParagraph', null), false);
+    assert.equal(isKeysOwnText('Enter', 'insertText', '\t'), false);
+    assert.equal(isKeysOwnText('Tab', 'insertCompositionText', '\t'), false);
+    // A key that removes text enters none.
+    assert.equal(isKeysOwnText('Backspace', 'deleteContentBackward', null), false);
+    assert.equal(isKeysOwnText('Escape', 'insertText', '\t'), false);
+  });
+});
+
 describe('keyPressKind', () => {
   // Regression: #702 — only a fixed set of keys was written, so a shortcut, an
   // editing key or a letter a page acts on left no record.
@@ -1225,6 +1250,55 @@ describe('modifiersOf with AltGr held on Windows', () => {
       // The right Alt let go, or pressed anew, ends it.
       assert.equal(leftCtrlLetGoWithinAltGr(true, key('keyup', 'AltRight'), held), false);
       assert.equal(leftCtrlLetGoWithinAltGr(true, key('keydown', 'AltRight'), held), false);
+    });
+  });
+
+  describe('altWaitingAlone', () => {
+    const down = (code, key = 'Alt', held = {}) => ({
+      type: 'keydown',
+      code,
+      key,
+      repeat: false,
+      ctrlKey: false,
+      shiftKey: false,
+      metaKey: false,
+      ...held,
+    });
+    const up = (code) => ({ type: 'keyup', code, key: 'Alt', repeat: false });
+    const none = new Set();
+
+    it('regression_759_an_alt_pressed_with_no_other_modifier_held_waits_until_it_is_let_go', () => {
+      assert.equal(altWaitingAlone(null, down('AltLeft'), none), 'AltLeft');
+      assert.equal(altWaitingAlone(null, down('AltRight'), none), 'AltRight');
+      // Its release ends the wait; the caller reads the wait before it.
+      assert.equal(altWaitingAlone('AltLeft', up('AltLeft'), none), null);
+    });
+
+    it('an alt pressed with ctrl, shift, meta or the other alt held does not wait', () => {
+      for (const held of [{ ctrlKey: true }, { shiftKey: true }, { metaKey: true }]) {
+        assert.equal(altWaitingAlone(null, down('AltLeft', 'Alt', held), none), null);
+      }
+      assert.equal(altWaitingAlone(null, down('AltRight'), new Set(['AltLeft'])), null);
+      // And it ends the wait of the Alt pressed before it.
+      assert.equal(altWaitingAlone('AltLeft', down('AltRight'), new Set(['AltLeft'])), null);
+    });
+
+    it('the right alt as altgr does not wait', () => {
+      assert.equal(altWaitingAlone(null, down('AltRight', 'AltGraph'), none), null);
+    });
+
+    it('any other key press ends the wait, and the repeats of the held alt do not', () => {
+      assert.equal(altWaitingAlone('AltLeft', down('KeyF', 'f'), none), null);
+      assert.equal(altWaitingAlone('AltLeft', down('ShiftLeft', 'Shift'), none), null);
+      const repeat = { ...down('AltLeft'), repeat: true };
+      assert.equal(altWaitingAlone('AltLeft', repeat, none), 'AltLeft');
+      // A repeat starts no wait either: the press it repeats did not wait.
+      assert.equal(altWaitingAlone(null, repeat, none), null);
+    });
+
+    it('the release of another key leaves the wait as it was', () => {
+      assert.equal(altWaitingAlone('AltLeft', up('KeyA'), none), 'AltLeft');
+      assert.equal(altWaitingAlone('AltLeft', up('AltRight'), none), 'AltLeft');
     });
   });
 });
