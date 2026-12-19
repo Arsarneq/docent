@@ -64,8 +64,10 @@ async function waitForDevTools(child, timeoutMs) {
 }
 
 /**
- * The panel's page. The DevTools port can answer before the WebView has
- * created the page, so this waits for it.
+ * The panel's page, once the panel has started up. The DevTools port can
+ * answer before the WebView has created the page, so this waits for it, and
+ * then for the panel's startup to draw the projects list (`panelStarted`),
+ * before which the panel takes no input (docent#1085).
  */
 async function waitForPanel(browser, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
@@ -75,6 +77,18 @@ async function waitForPanel(browser, timeoutMs) {
     const panel = pages.find((p) => !p.url().startsWith('devtools:') && p.url() !== 'about:blank');
     if (panel) {
       await panel.waitForLoadState('domcontentloaded');
+      // Polled on a timer, not on animation frames: a WebView behind another
+      // window paints rarely, if at all.
+      await panel
+        .waitForFunction(panelStarted, undefined, {
+          polling: 250,
+          timeout: Math.max(deadline - Date.now(), 1),
+        })
+        .catch((e) => {
+          throw new Error(
+            `the panel did not finish starting up (no projects list drawn) within ${timeoutMs} ms: ${e.message}`,
+          );
+        });
       return panel;
     }
     await new Promise((r) => setTimeout(r, 250));
@@ -83,6 +97,23 @@ async function waitForPanel(browser, timeoutMs) {
     `no panel page within ${timeoutMs} ms among [${pages.map((p) => p.url()).join(', ')}]`,
   );
 }
+
+/**
+ * Whether the panel's startup has drawn the projects list, evaluated in the
+ * page: the projects view shown with its empty-state line un-hidden or a
+ * project in the list. The markup ships the projects view un-hidden but the
+ * line hidden and the list empty, and the page takes no input until just
+ * before that list is drawn, so a click before then is not answered.
+ */
+export const panelStarted = () => {
+  // In the page: the helper's own module has no document.
+  const { document } = globalThis;
+  const view = document.querySelector('#view-projects');
+  if (!view || view.classList.contains('hidden')) return false;
+  const empty = document.querySelector('#projects-empty');
+  const list = document.querySelector('#project-list');
+  return (!!empty && !empty.classList.contains('hidden')) || (!!list && list.children.length > 0);
+};
 
 /** Ends a process and its children (the WebView2 processes). */
 function killTree(pid) {
