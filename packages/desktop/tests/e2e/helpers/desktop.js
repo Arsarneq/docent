@@ -66,9 +66,8 @@ async function waitForDevTools(child, timeoutMs) {
 /**
  * The panel's page, once the panel has started up. The DevTools port can
  * answer before the WebView has created the page, so this waits for it, and
- * then for the panel's startup to draw the projects list (`panelStarted`): a
- * click before then is answered, and that drawing then shows the projects
- * view over the view the click opened (docent#1085).
+ * then for the panel's startup to draw the projects list (`panelStarted`),
+ * before which the panel takes no input (docent#1085).
  */
 async function waitForPanel(browser, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
@@ -102,11 +101,9 @@ async function waitForPanel(browser, timeoutMs) {
 /**
  * Whether the panel's startup has drawn the projects list, evaluated in the
  * page: the projects view shown with its empty-state line un-hidden or a
- * project in the list. The markup ships the projects view un-hidden but the line
- * hidden and the list empty, and the panel's handlers answer before its
- * startup has loaded the projects and drawn that list, which is the last step
- * of startup that changes the view: it shows the projects view whatever view a
- * click opened before it.
+ * project in the list. The markup ships the projects view un-hidden but the
+ * line hidden and the list empty, and the page takes no input until just
+ * before that list is drawn, so a click before then is not answered.
  */
 export const panelStarted = () => {
   // In the page: the helper's own module has no document.
