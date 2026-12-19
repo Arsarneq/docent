@@ -197,8 +197,8 @@ public static class DriverInput {
   }
   public static string Title(IntPtr h) { var s = new StringBuilder(512); GetWindowText(h, s, 512); return s.ToString(); }
   [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
-  // Whether Windows holds the left Ctrl now: it does beside a right Alt that
-  // the layout in front makes AltGr.
+  // Whether the left Ctrl is down now, whoever pressed it: Windows holds it
+  // beside a right Alt that the layout in front makes AltGr.
   public static bool LeftCtrlDown() { return (GetAsyncKeyState(0xA2) & 0x8000) != 0; }
 }
 
@@ -558,14 +558,14 @@ foreach ($e in $events) {
       # Windows makes a right Alt AltGr by holding a left Ctrl beside it, by
       # the layout of the window in front. After the right Alt goes down and
       # after each key event (down and up) sent while it is held, the log says
-      # whether the left Ctrl is down, whether the steps hold a Ctrl of their
-      # own (then the left Ctrl says nothing about AltGr), and which window and
-      # layout were in front (#1135).
+      # whether the left Ctrl is down, whether the steps hold a left Ctrl of
+      # their own (then the left Ctrl says nothing about AltGr), and which
+      # window and layout were in front (#1135).
       if (@($script:held | Where-Object { $_.vk -eq 0xa5 }).Count -gt 0) {
         $h = [DriverInput]::GetForegroundWindow()
         $fg = Get-Window $h
-        $own = if (@($script:held | Where-Object { $_.vk -eq 0x11 -or $_.vk -eq 0xa3 }).Count -gt 0) { 'held' } else { 'none' }
-        Write-Log "altgr held: left ctrl $(if ([DriverInput]::LeftCtrlDown()) { 'down' } else { 'up' }), steps' own ctrl $own, foreground $($fg.process) '$($fg.title)' layout 0x$(([DriverLayout]::Of($h)).ToInt64().ToString('x'))"
+        $own = if (@($script:held | Where-Object { $_.vk -eq 0x11 }).Count -gt 0) { 'held' } else { 'none' }
+        Write-Log "altgr held: left ctrl $(if ([DriverInput]::LeftCtrlDown()) { 'down' } else { 'up' }), steps' own left ctrl $own, foreground $($fg.process) '$($fg.title)' layout 0x$(([DriverLayout]::Of($h)).ToInt64().ToString('x'))"
       }
       break
     }

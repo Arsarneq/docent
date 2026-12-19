@@ -315,7 +315,7 @@ Say (@(Get-Content $script:lastLog | Where-Object { $_ -match 'layout 00000406 t
 # one the layout step logged as taken.
 $taken12 = @(Get-Content $script:lastLog | Where-Object { $_ -match 'layout 00000406 taken \((0x[0-9a-f]+),' } | ForEach-Object { $Matches[1] }) | Select-Object -First 1
 $held12 = @(Get-Content $script:lastLog | Where-Object { $_ -match ' altgr held: ' })
-$good12 = @($held12 | Where-Object { $taken12 -and $_ -match " altgr held: left ctrl down, steps' own ctrl none, foreground $([regex]::Escape($host_name)) 'input-driver-test' layout $([regex]::Escape($taken12))`$" })
+$good12 = @($held12 | Where-Object { $taken12 -and $_ -match " altgr held: left ctrl down, steps' own left ctrl none, foreground $([regex]::Escape($host_name)) 'input-driver-test' layout $([regex]::Escape($taken12))`$" })
 Say (($held12.Count -eq 3) -and ($good12.Count -eq 3)) 'regression_1135_altgr_held_logged: at the right Alt and the e under it Windows held the left Ctrl, with the test window and the layout it took in front' "(taken '$taken12', lines: $($held12 -join ' | '))"
 $out = Join-Path $work 'case12b.txt'
 $p = Start-Target $out
