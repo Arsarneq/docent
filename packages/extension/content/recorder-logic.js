@@ -935,8 +935,8 @@ export function describeElement(el) {
 }
 
 /**
- * The modifier keys that do nothing pressed alone. One pressed alone is no key
- * press to write: an action states the modifiers held at it. The Meta key is
+ * The modifier keys. One pressed alone is no key press to write, but an Alt
+ * (altWaitingAlone): an action states the modifiers held at it. The Meta key is
  * not among them: the system acts on its press by itself, so it is written.
  */
 export const MODIFIER_KEYS = ['Shift', 'Control', 'Alt', 'AltGraph'];
@@ -987,7 +987,8 @@ export function takesTextByParts(el) {
  * What a key press is, by its key value (#702):
  *
  *   - `modifier`: Shift, Ctrl, Alt or AltGr. Pressed alone it is no press to
- *     write: an action states the modifiers held at it;
+ *     write, but an Alt (altWaitingAlone): an action states the modifiers
+ *     held at it;
  *   - `composed`: a key the input method takes (`Process`, an empty key
  *     value, or any key pressed while a composition is open), whose text
  *     arrives as the composition;
@@ -1005,6 +1006,24 @@ export function keyPressKind(key, isComposing) {
   if (MODIFIER_KEYS.includes(key)) return 'modifier';
   if (isComposing || key === '' || key === 'Process') return 'composed';
   return key === 'Dead' || [...key].length === 1 ? 'character' : 'named';
+}
+
+/**
+ * Whether text the browser entered is what a key that is no character key
+ * enters by itself: Tab its tab character, Enter a paragraph or a line
+ * break. With a dead key waiting the browser enters it where it otherwise
+ * would not (in the field Tab moved the focus to; behind an Enter the page
+ * cancelled). It is the key's effect, and no text the person typed.
+ *
+ * @param {string} key — the key's name, as its `key` action carries it
+ * @param {string} inputType — the `input` event's type
+ * @param {string|null} data — the `input` event's data
+ * @returns {boolean}
+ */
+export function isKeysOwnText(key, inputType, data) {
+  if (key === 'Tab') return inputType === 'insertText' && data === '\t';
+  if (key === 'Enter') return inputType === 'insertParagraph' || inputType === 'insertLineBreak';
+  return false;
 }
 
 /**
@@ -1086,6 +1105,29 @@ export function leftCtrlLetGoWithinAltGr(was, e, down) {
     return was || down.has('AltRight');
   }
   return was;
+}
+
+/**
+ * The Alt that waits to be known as pressed alone, by its `code`, after key
+ * event `e`, where `waiting` is the answer before it and `down` the keys this
+ * document saw go down. An Alt pressed with no Ctrl, Shift, Meta or other Alt
+ * held waits; its repeats leave it waiting; any other key press ends the wait,
+ * and so does its own release, before which the caller reads the wait: an Alt
+ * let go while it still waits was pressed alone (#759). A pointer press and a
+ * wheel turn end the wait too, which is the caller's to note. The right Alt
+ * the browser names `AltGraph` is no Alt here.
+ *
+ * @param {string|null} waiting
+ * @param {{type: string, code: string, key: string, repeat: boolean, ctrlKey?: boolean, shiftKey?: boolean, metaKey?: boolean}} e — a keydown or keyup
+ * @param {{has(code: string): boolean}} down
+ * @returns {string|null}
+ */
+export function altWaitingAlone(waiting, e, down) {
+  if (e.type === 'keyup') return e.code === waiting ? null : waiting;
+  if (e.repeat && e.code === waiting) return waiting;
+  if (e.key !== 'Alt' || e.repeat) return null;
+  const otherAlt = e.code === 'AltLeft' ? 'AltRight' : 'AltLeft';
+  return e.ctrlKey || e.shiftKey || e.metaKey || down.has(otherAlt) ? null : e.code;
 }
 
 /**

@@ -249,6 +249,24 @@ try {
   Say (Test-FoundBy "id '15' control Edit") 'the edit box was found, by Win32 where UI Automation has no providers' ''
 } finally { Stop-Process -Id $np.Id -Force -ErrorAction SilentlyContinue }
 
+# Case 13: a click on a button of a window another window owns, Notepad's
+# Open dialog, by its control id (README.md, section Limits): Cancel (2)
+# closes the dialog.
+$np = Start-Process notepad.exe -PassThru
+try {
+  $rc = Invoke-Drive @(
+    @{ window = @{ process = 'notepad.exe' }; within = 10000 },
+    @{ key = 'ctrl+o' },
+    @{ window = @{ process = 'notepad.exe'; title = '^Open$' }; within = 10000 },
+    @{ click = @{ id = '2'; control = 'Button' } }
+  )
+  Say ($rc -eq 0) 'a click on a button of an owned dialog exits 0' "(rc=$rc)"
+  Say (Test-FoundBy "id '2' control Button") 'the owned dialog''s button was found' ''
+  # The dialog gone, a guard that names it is not met (exit 3).
+  $rc = Invoke-Drive @(@{ window = @{ process = 'notepad.exe'; title = '^Open$' }; within = 1500 }, @{ key = 'esc' })
+  Say ($rc -eq 3) 'the click closed the dialog' "(rc=$rc)"
+} finally { Stop-Process -Id $np.Id -Force -ErrorAction SilentlyContinue }
+
 # Case 11: every way a run ends leaves no key down and Caps Lock as the run
 # found it. The first run turns Caps Lock on and types a, the second holds
 # Shift and presses the d key (chars is refused under a held Shift), and both then stop on a guard for a window that is not
@@ -288,6 +306,17 @@ $want12 = '+a@b' + [char]0xE9 + [char]0x20AC
 Say ($rc -eq 0) 'a run with a layout step exits 0' "(rc=$rc)"
 Say ($got -ceq $want12) 'under the Danish layout the keys typed the Danish characters' "(got '$got', wanted '$want12')"
 Say (@(Get-Content $script:lastLog | Where-Object { $_ -match 'layout 00000406 taken' }).Count -eq 1) 'the log says the window took the layout' ''
+# Regression: #1135 (https://github.com/Arsarneq/docent/issues/1135), the
+# right Alt once typed nothing with e under it. Windows makes a right Alt AltGr
+# by holding a left Ctrl beside it, by the layout of the window in front. After
+# the right Alt goes down and after the e's down and up (three key events) the
+# driver logs whether the left Ctrl is down, which window is in front and its
+# layout, so a red run shows which of them was wrong. The layout must be the
+# one the layout step logged as taken.
+$taken12 = @(Get-Content $script:lastLog | Where-Object { $_ -match 'layout 00000406 taken \((0x[0-9a-f]+),' } | ForEach-Object { $Matches[1] }) | Select-Object -First 1
+$held12 = @(Get-Content $script:lastLog | Where-Object { $_ -match ' altgr held: ' })
+$good12 = @($held12 | Where-Object { $taken12 -and $_ -match " altgr held: left ctrl down, steps' own left ctrl none, foreground $([regex]::Escape($host_name)) 'input-driver-test' layout $([regex]::Escape($taken12))`$" })
+Say (($held12.Count -eq 3) -and ($good12.Count -eq 3)) 'regression_1135_altgr_held_logged: at the right Alt and the e under it Windows held the left Ctrl, with the test window and the layout it took in front' "(taken '$taken12', lines: $($held12 -join ' | '))"
 $out = Join-Path $work 'case12b.txt'
 $p = Start-Target $out
 $rc = Invoke-Drive @($guard, @{ key = 'oem_plus' }, $close)
