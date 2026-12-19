@@ -2634,6 +2634,11 @@ try {
 } catch (err) {
   console.warn('[Docent] Failed to set initial self-capture exclusion:', err);
 }
+// The panel takes input from here on. Until now the page was inert: a click
+// before the saved projects were read would save over them, and a view a
+// click opened would be taken back by the drawing of the projects list below
+// (docent#1141). Focus can only land on a control once the page is not inert.
+document.body.inert = false;
 renderProjectsList();
 
 // Bring the background Auto-Sync host into agreement with the persisted setting:
