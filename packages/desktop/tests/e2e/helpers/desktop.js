@@ -64,8 +64,11 @@ async function waitForDevTools(child, timeoutMs) {
 }
 
 /**
- * The panel's page. The DevTools port can answer before the WebView has
- * created the page, so this waits for it.
+ * The panel's page, once the panel has started up. The DevTools port can
+ * answer before the WebView has created the page, so this waits for it, and
+ * then for the panel's startup to end (`panelStarted`): a click while it still
+ * runs is answered, and its last step then shows the projects view over the
+ * view the click opened (docent#1085).
  */
 async function waitForPanel(browser, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
@@ -75,6 +78,9 @@ async function waitForPanel(browser, timeoutMs) {
     const panel = pages.find((p) => !p.url().startsWith('devtools:') && p.url() !== 'about:blank');
     if (panel) {
       await panel.waitForLoadState('domcontentloaded');
+      await panel.waitForFunction(panelStarted, undefined, {
+        timeout: Math.max(deadline - Date.now(), 1),
+      });
       return panel;
     }
     await new Promise((r) => setTimeout(r, 250));
