@@ -567,13 +567,9 @@ mod file_dialog_navigation {
 
         // 3. Open "Program Files" (exact match, excluding the "(x86)" variant).
         //    C:\ can hold enough folders that it sits below the visible list.
-        let program_files = scroll_to(
-            uia,
-            enigo,
-            "program-files",
-            UIA_LIST_ITEM_CONTROL_TYPE_ID,
-            |n| n == "Program Files",
-        );
+        let program_files = scroll_to(uia, enigo, UIA_LIST_ITEM_CONTROL_TYPE_ID, |n| {
+            n == "Program Files"
+        });
         let Some((px, py)) = program_files else {
             uia.print_descendants("the \"Program Files\" list item");
             return false;
