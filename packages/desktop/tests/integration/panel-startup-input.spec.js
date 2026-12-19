@@ -78,9 +78,8 @@ test.describe('Desktop Panel — input while the panel starts up', () => {
     await createProjectByMouse(page);
     await startupEnded(page);
 
-    for (const names of await savesMade(page)) {
-      expect(names, 'every save keeps the projects saved before').toContain('Saved earlier');
-    }
+    // Answered, the click saved the new project alone, over "Saved earlier".
+    expect(await savesMade(page), 'no project was made, so nothing was saved').toEqual([]);
     expect(await shownViews(page)).toEqual(['view-projects']);
     await expect(page.locator('#project-list')).toContainText('Saved earlier');
   });

@@ -2617,28 +2617,32 @@ recordingMetadataList.addEventListener('change', async () => {
 
 // ─── Init ─────────────────────────────────────────────────────────────────────
 
-await loadState();
-loadTheme();
-loadRecordingMode();
-await loadWindowList();
-updateSyncButton();
-
-// Set initial self-capture exclusion based on persisted setting, and show it
-if (selfCaptureToggle) {
-  selfCaptureToggle.checked = sessionState.settings.selfCaptureExclusion ?? true;
-}
+// The page is inert until the startup below has read the saved projects: a
+// click before then would save over them, and a view a click opened would be
+// taken back by the drawing of the projects list (docent#1141). It takes input
+// once the steps have run, or failed, and before the list is drawn, since
+// focus can only land on a control once the page is not inert.
 try {
-  await invoke('set_self_capture_exclusion', {
-    enabled: sessionState.settings.selfCaptureExclusion ?? true,
-  });
-} catch (err) {
-  console.warn('[Docent] Failed to set initial self-capture exclusion:', err);
+  await loadState();
+  loadTheme();
+  loadRecordingMode();
+  await loadWindowList();
+  updateSyncButton();
+
+  // Set initial self-capture exclusion based on persisted setting, and show it
+  if (selfCaptureToggle) {
+    selfCaptureToggle.checked = sessionState.settings.selfCaptureExclusion ?? true;
+  }
+  try {
+    await invoke('set_self_capture_exclusion', {
+      enabled: sessionState.settings.selfCaptureExclusion ?? true,
+    });
+  } catch (err) {
+    console.warn('[Docent] Failed to set initial self-capture exclusion:', err);
+  }
+} finally {
+  document.body.inert = false;
 }
-// The panel takes input from here on. Until now the page was inert: a click
-// before the saved projects were read would save over them, and a view a
-// click opened would be taken back by the drawing of the projects list below
-// (docent#1141). Focus can only land on a control once the page is not inert.
-document.body.inert = false;
 renderProjectsList();
 
 // Bring the background Auto-Sync host into agreement with the persisted setting:
