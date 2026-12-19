@@ -887,10 +887,11 @@ impl FocusLooks {
 }
 
 /// Dead keys written as keys with a key that is no typing key behind them,
-/// in one field. Their accents can still wait in the program, which enters
-/// them with that key or with a dead key pressed next: what the field gains
-/// then, of those accents and that key's own text and nothing else, is the
-/// keys' effect and no `type` (docent#773, docent#774).
+/// in one field, or a key that enters text by itself written with no dead
+/// key (no accents, docent#1116). Their accents can still wait in the
+/// program, which enters them with that key or with a dead key pressed next:
+/// what the field gains then, of those accents and that key's own text and
+/// nothing else, is the keys' effect and no `type` (docent#773, docent#774).
 pub struct DeadKeysWritten {
     context_id: Option<i64>,
     element: ElementDescription,
@@ -949,8 +950,18 @@ impl DeadKeysWritten {
             .zip(value[head..].iter().rev())
             .take_while(|(held, now)| held == now)
             .count();
+        let gained = &value[head..value.len() - tail];
+        // A key's own text alone is entered once: one tab character, one
+        // line break (`\r\n`, `\n` or `\r`).
+        if self.accents.is_empty() && more.is_none() {
+            let once: &[&[char]] = &[&['\t'], &['\r', '\n'], &['\n'], &['\r']];
+            return head + tail == before.len()
+                && once
+                    .iter()
+                    .any(|run| *run == gained && run.iter().all(|c| self.own_text.contains(c)));
+        }
         head + tail == before.len()
-            && value[head..value.len() - tail].iter().all(|entered| {
+            && gained.iter().all(|entered| {
                 self.accents.contains(entered)
                     || self.own_text.contains(entered)
                     || more == Some(*entered)
@@ -6626,6 +6637,35 @@ fn handle_keyboard<B: AccessibilityBackend>(
     } else {
         None
     };
+    // What the field held before a key that enters text by itself (Tab,
+    // Enter): the value last taken for it, or else read now from its control
+    // or with the element described just now (docent#1116). Its own text,
+    // gained alone, is then its effect. Only with no key buffered: behind
+    // buffered keys its text is no effect of its own (DCP-18), and the field
+    // is not read for it.
+    let own_text = if enters_text {
+        &[][..]
+    } else {
+        own_text_of(&key)
+    };
+    let before_own_text = if own_text.is_empty() || !lock_buffers(pending).pending_keys.is_empty() {
+        None
+    } else {
+        state
+            .last_value
+            .as_ref()
+            .filter(|last| last.is_of(context_id, &key_element))
+            .map(|last| last.value.clone())
+            .or_else(|| {
+                (control != 0).then(|| {
+                    let started = state.timing.mark();
+                    let value = backend.control_value(control);
+                    state.timing.took(Step::Name, started);
+                    value
+                })?
+            })
+            .or_else(|| described_now.then(|| key_element.value.clone()).flatten())
+    };
     let started = state.timing.mark();
     let modifiers = modifiers_of(raw, backend);
     state.timing.took(Step::Modifiers, started);
@@ -6722,6 +6762,9 @@ fn handle_keyboard<B: AccessibilityBackend>(
         let behind_dead_keys = waiting > 0
             && waiting == buffers.pending_keys.len()
             && buffers.dead_keys_wait_in(context_id, &key_element);
+        // A key that enters text by itself (Tab, Enter), with no key
+        // buffered and the field's value before it known, is the same: its
+        // own text, gained alone, is its effect and no `type` (docent#1116).
         if behind_dead_keys {
             buffers.dead_keys_written = Some(DeadKeysWritten {
                 context_id,
@@ -6729,6 +6772,16 @@ fn handle_keyboard<B: AccessibilityBackend>(
                 accents: buffers.waiting_accents.iter().flatten().copied().collect(),
                 own_text: own_text_of(&key),
                 before: buffers.value_at_dead_key.clone(),
+                no_key_since: true,
+                dead_key_then_text: None,
+            });
+        } else if before_own_text.is_some() && buffers.pending_keys.is_empty() {
+            buffers.dead_keys_written = Some(DeadKeysWritten {
+                context_id,
+                element: key_element.clone(),
+                accents: Vec::new(),
+                own_text,
+                before: before_own_text,
                 no_key_since: true,
                 dead_key_then_text: None,
             });

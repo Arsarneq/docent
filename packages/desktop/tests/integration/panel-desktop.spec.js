@@ -930,4 +930,33 @@ test.describe('Desktop Panel: the live list of a step', () => {
     ]);
     await expect(page.locator('#pending-action-count')).toHaveText('3');
   });
+
+  // docent#1128: every row is numbered by its place in the pending actions,
+  // as the step's detail view numbers the same actions once committed, both
+  // where a row is added last and where the whole list is drawn again.
+  test('regression_1128_the_rows_are_numbered_in_order', async ({ page }) => {
+    await openPanel(page, server);
+    await seedRecordedStep(page, {
+      project: 'Numbered',
+      recording: 'R',
+      actions: null,
+      narration: null,
+    });
+    const click = (sequence_id, text) => ({
+      type: 'click',
+      timestamp: Date.now(),
+      capture_mode: 'accessibility',
+      context_id: 1,
+      sequence_id,
+      element: { text, tag: 'Button', selector: `#${text}` },
+    });
+    const numbers = page.locator('#pending-action-list .step-detail-index');
+
+    await fireCaptureActions(page, [click(1, 'First'), click(2, 'Second'), click(4, 'Fourth')]);
+    await expect(numbers).toHaveText(['1', '2', '3']);
+
+    // Delivered late, so the whole list is drawn again around it.
+    await fireCaptureActions(page, [click(3, 'Third')]);
+    await expect(numbers).toHaveText(['1', '2', '3', '4']);
+  });
 });

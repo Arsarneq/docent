@@ -285,10 +285,15 @@ export function movedStatusText(from, place, total) {
  * Returns an array of HTML strings, one per action. If the step has
  * no actions, returns a single empty-state `<li>`.
  *
+ * Each row is numbered by its place in the step: the first action given is
+ * number `firstNumber`, so a list built a row at a time passes the row's own
+ * place.
+ *
  * @param {Array<{type: string, [key: string]: any}>} actions — the step's actions array
+ * @param {number} [firstNumber=1] — the number of the first action given
  * @returns {string[]} array of `<li>` HTML strings
  */
-export function renderStepDetail(actions) {
+export function renderStepDetail(actions, firstNumber = 1) {
   if (!actions?.length) {
     return ['<li class="step-detail-empty">No actions recorded.</li>'];
   }
@@ -296,7 +301,7 @@ export function renderStepDetail(actions) {
   return actions.map(
     (action, i) => `
     <li class="step-detail-item">
-      <span class="step-detail-index">${i + 1}</span>
+      <span class="step-detail-index">${firstNumber + i}</span>
       <span class="step-detail-type">${escapeHtml(action.type)}</span>
       <span class="step-detail-desc">${describeAction(action)}</span>
     </li>
