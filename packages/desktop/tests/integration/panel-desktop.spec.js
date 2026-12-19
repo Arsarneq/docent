@@ -962,10 +962,9 @@ test.describe('Desktop Panel: the live list of a step', () => {
   });
 });
 
-// docent#1125: the capture is told whether the recording it records into
-// holds actions already, before every start, so the first action of a capture
-// started in such a recording takes the switch that introduces its window
-// (DCP-20). The step's Clear stops the capture, waits for what it drains,
+// docent#1125: before every start the capture is told the recording it
+// records into and the windows that recording's entries are in, from which it
+// decides which windows count as introduced (DCP-20). The step's Clear stops the capture, waits for what it drains,
 // discards and starts it again, so nothing captured before the Clear is left
 // behind it.
 test.describe('Desktop Panel: what the capture is told at its start', () => {

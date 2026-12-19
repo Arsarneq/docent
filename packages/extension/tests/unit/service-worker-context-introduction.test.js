@@ -307,4 +307,52 @@ describe('SERVICE WORKER: the switch ahead of a tab the recording has not introd
       ['click', TAB_A, 'a2'],
     ]);
   });
+  it('regression_1125_a_return_to_an_earlier_recording_keeps_its_tabs', async () => {
+    await clickIn(TAB_A, 'a1');
+    await commit('a');
+    const first = active;
+    const { recording } = await fromPanel({
+      type: 'RECORDING_CREATE',
+      project_id: active.project_id,
+      name: `Other${Math.random()}`,
+    });
+    active = { project_id: active.project_id, recording_id: recording.recording_id };
+    await clickIn(TAB_B, 'b1');
+    await commit('b');
+    await fromPanel({ type: 'RECORDING_STOP', ...active });
+    await fromPanel({ type: 'RECORDING_OPEN', ...first });
+    active = first;
+    await fromPanel({ type: 'RECORDING_START', ...active });
+
+    await clickIn(TAB_A, 'a2');
+    await clickIn(TAB_B, 'b2');
+
+    assert.deepEqual(shape(storage.pendingActions), [
+      ['click', TAB_A, 'a2'],
+      ['context_switch', TAB_B, null],
+      ['click', TAB_B, 'b2'],
+    ]);
+  });
+
+  it("a capture in another recording introduces none of the last one's tabs", async () => {
+    await clickIn(TAB_A, 'a1');
+    await activate(TAB_B);
+    await clickIn(TAB_B, 'b1');
+    await commit('a');
+    const { recording } = await fromPanel({
+      type: 'RECORDING_CREATE',
+      project_id: active.project_id,
+      name: `Other${Math.random()}`,
+    });
+    active = { project_id: active.project_id, recording_id: recording.recording_id };
+
+    await clickIn(TAB_B, 'b2');
+    await clickIn(TAB_A, 'a2');
+
+    assert.deepEqual(shape(storage.pendingActions), [
+      ['click', TAB_B, 'b2'],
+      ['context_switch', TAB_A, null],
+      ['click', TAB_A, 'a2'],
+    ]);
+  });
 });

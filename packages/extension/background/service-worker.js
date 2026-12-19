@@ -769,7 +769,7 @@ async function appendToPending(actions) {
   // The record is kept only once what it describes is stored: a write that
   // fails leaves no tab counted as introduced by a switch it never stored.
   const keepIntroductions = () =>
-    chrome.storage.session.set({ [INTRODUCTIONS_KEY]: introductions });
+    chrome.storage.session.set({ [introductionsKey(introductions.recording)]: introductions });
   if (updated.length === (pendingActions ?? []).length) {
     await keepIntroductions();
     return true;
@@ -1188,13 +1188,13 @@ function clearPending() {
 }
 
 // Where the record of the tabs a recording's capture sessions introduced is
-// kept (ECP-19). Session storage, so a worker suspension keeps it (extension
-// runtime ERT-1) and a new browser session, whose tab ids name other tabs,
-// starts without it.
-const INTRODUCTIONS_KEY = 'contextIntroductions';
+// kept, one per recording (ECP-19). Session storage, so a worker suspension
+// keeps it (extension runtime ERT-1) and a new browser session, whose tab
+// ids name other tabs, starts without it.
+const introductionsKey = (recordingId) => `contextIntroductions:${recordingId}`;
 
 /** The record a capture session starts with, from the one kept (ECP-19). */
-async function introductionsFrom(kept, pendingActions) {
+function introductionsFrom(kept, pendingActions) {
   const recording = getActiveRecording();
   return introductionsAtStart(
     kept ?? null,
@@ -1203,29 +1203,33 @@ async function introductionsFrom(kept, pendingActions) {
   );
 }
 
+/** The record kept for the active recording, or none. */
+async function keptIntroductions() {
+  const key = introductionsKey(getActiveRecording()?.recording_id ?? null);
+  return (await chrome.storage.session.get(key))[key] ?? null;
+}
+
 /**
  * The record of the tabs introduced. Where none is kept (a new browser
  * session under a running capture), none counts as introduced.
  */
 async function readIntroductions(pendingActions) {
-  const { [INTRODUCTIONS_KEY]: kept } = await chrome.storage.session.get(INTRODUCTIONS_KEY);
-  return kept ?? introductionsFrom(null, pendingActions);
+  return (await keptIntroductions()) ?? introductionsFrom(null, pendingActions);
 }
 
 /**
  * The record for a capture session that starts, or for what is left after a
- * discard: a tab stays introduced only where the record kept for the same
+ * discard: a tab stays introduced only where the record kept for the
  * recording holds it and the recording still has an entry in it. Runs in the
  * write queue.
  */
 async function startIntroductions() {
-  const [{ pendingActions }, { [INTRODUCTIONS_KEY]: kept }] = await Promise.all([
+  const [{ pendingActions }, kept] = await Promise.all([
     chrome.storage.local.get('pendingActions'),
-    chrome.storage.session.get(INTRODUCTIONS_KEY),
+    keptIntroductions(),
   ]);
-  await chrome.storage.session.set({
-    [INTRODUCTIONS_KEY]: await introductionsFrom(kept, pendingActions),
-  });
+  const introductions = introductionsFrom(kept, pendingActions);
+  await chrome.storage.session.set({ [introductionsKey(introductions.recording)]: introductions });
 }
 
 async function emptyPending() {

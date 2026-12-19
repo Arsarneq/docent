@@ -364,11 +364,11 @@ for an existing key, MUST extend these tables in the same change.
 `chrome.storage.session` (held in memory by the browser, cleared on browser
 restart):
 
-| Key                      | Holds                                                                                                                                              | Written by                   |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
-| `docentSecretKey`        | The ephemeral AES key for the encrypted settings values                                                                                            | Side panel, on settings save |
-| `pageOpenedTab:<tab id>` | One per tab in the page-opened tab set ([ECP-8](capture-principles.md#filtering-approach)), removed as its tab closes                              | Service worker               |
-| `contextIntroductions`   | The tabs the active recording's captures introduced in this browser session ([ECP-19](capture-principles.md)), set again at each start and discard | Service worker               |
+| Key                                   | Holds                                                                                                                                                      | Written by                   |
+| ------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
+| `docentSecretKey`                     | The ephemeral AES key for the encrypted settings values                                                                                                    | Side panel, on settings save |
+| `pageOpenedTab:<tab id>`              | One per tab in the page-opened tab set ([ECP-8](capture-principles.md#filtering-approach)), removed as its tab closes                                      | Service worker               |
+| `contextIntroductions:<recording id>` | One per recording: the tabs its captures introduced in this browser session ([ECP-19](capture-principles.md)), set again at each capture start and discard | Service worker               |
 
 Two consequences the rest of the runtime relies on: the model keys have a
 single writer, so the panel mutates the model only through the

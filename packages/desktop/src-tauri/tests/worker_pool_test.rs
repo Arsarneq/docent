@@ -9928,7 +9928,7 @@ fn regression_1125_a_capture_started_again_keeps_the_windows_the_recording_holds
     let mut first = kept.session_for("r1", &[]);
     assert!(!first.switch_before(&key_in(NOTEPAD, 0x41), NOTEPAD, NOTEPAD));
     assert!(first.switch_before(&key_in(DIALOG, 0x46), DIALOG, DIALOG));
-    kept.keep(&first);
+    kept.keep("r1", &first);
 
     let mut again = kept.session_for("r1", &[NOTEPAD, DIALOG]);
     assert!(!again.switch_before(&key_in(NOTEPAD, 0x42), NOTEPAD, NOTEPAD));
@@ -9944,7 +9944,7 @@ fn regression_1125_a_window_only_discarded_actions_held_takes_its_switch_again()
     let mut first = kept.session_for("r1", &[]);
     assert!(!first.switch_before(&key_in(NOTEPAD, 0x41), NOTEPAD, NOTEPAD));
     assert!(first.switch_before(&key_in(DIALOG, 0x46), DIALOG, DIALOG));
-    kept.keep(&first);
+    kept.keep("r1", &first);
 
     let mut again = kept.session_for("r1", &[NOTEPAD]);
     assert!(again.switch_before(&key_in(DIALOG, 0x47), DIALOG, DIALOG));
@@ -9958,10 +9958,28 @@ fn a_capture_in_another_recording_keeps_none_of_the_last_ones_windows() {
     let mut kept = IntroductionsKept::default();
     let mut first = kept.session_for("r1", &[]);
     assert!(!first.switch_before(&key_in(NOTEPAD, 0x41), NOTEPAD, NOTEPAD));
-    kept.keep(&first);
+    kept.keep("r1", &first);
 
     let mut other = kept.session_for("r2", &[NOTEPAD]);
     assert!(other.switch_before(&key_in(NOTEPAD, 0x42), NOTEPAD, NOTEPAD));
+}
+
+/// A return to an earlier recording in the same run of the app keeps the
+/// windows that recording introduced: another recording's captures in
+/// between leave them as they were.
+#[test]
+fn regression_1125_a_return_to_an_earlier_recording_keeps_its_windows() {
+    let mut kept = IntroductionsKept::default();
+    let mut first = kept.session_for("r1", &[]);
+    assert!(!first.switch_before(&key_in(NOTEPAD, 0x41), NOTEPAD, NOTEPAD));
+    kept.keep("r1", &first);
+    let mut other = kept.session_for("r2", &[]);
+    assert!(!other.switch_before(&key_in(DIALOG, 0x46), DIALOG, DIALOG));
+    kept.keep("r2", &other);
+
+    let mut back = kept.session_for("r1", &[NOTEPAD]);
+    assert!(!back.switch_before(&key_in(NOTEPAD, 0x42), NOTEPAD, NOTEPAD));
+    assert!(back.switch_before(&key_in(DIALOG, 0x47), DIALOG, DIALOG));
 }
 
 /// The process every test event comes from (`make_raw_event`).

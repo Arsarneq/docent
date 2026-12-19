@@ -834,13 +834,11 @@ pub struct WindowsCapture {
     /// Whether the captures this layer starts measure their timings: not
     /// while a re-record is open.
     timings_measuring: bool,
-    /// Whether the recording the captures this layer starts record into
-    /// holds actions already (DCP-20).
     /// The recording the next capture starts in and the windows its entries
     /// are in, as the panel last told (DCP-20).
     recording_contexts: (String, Vec<i64>),
-    /// The windows the capture sessions of that recording introduced in this
-    /// run of the app; the Input_Thread hands its record back at its stop.
+    /// The windows each recording's capture sessions introduced in this run
+    /// of the app; the Input_Thread hands its record back at its stop.
     introductions_kept: Arc<std::sync::Mutex<super::worker_pool::IntroductionsKept>>,
     /// The fields that took a paste or a drop, kept across this layer's
     /// captures: a pause is a stop and a start, and lifts no mark (DCP-9).
@@ -1355,7 +1353,10 @@ impl CaptureLayer for WindowsCapture {
                 kept.session_for(&self.recording_contexts.0, &self.recording_contexts.1)
             })
             .unwrap_or_default();
-        let introductions_kept = self.introductions_kept.clone();
+        let introductions_kept = (
+            self.recording_contexts.0.clone(),
+            self.introductions_kept.clone(),
+        );
 
         let input_handle = thread::spawn(move || -> Result<(), CaptureError> {
             let thread_id = unsafe { GetCurrentThreadId() };
@@ -1630,7 +1631,10 @@ fn input_thread_main(
     hooks_ready: std::sync::mpsc::Sender<Result<(), CaptureError>>,
     timings: Timings,
     contexts: super::worker_pool::ContextIntroductions,
-    introductions_kept: Arc<std::sync::Mutex<super::worker_pool::IntroductionsKept>>,
+    introductions_kept: (
+        String,
+        Arc<std::sync::Mutex<super::worker_pool::IntroductionsKept>>,
+    ),
 ) -> Result<(), CaptureError> {
     // --- COM initialisation (STA, needed for the message pump) ---
     unsafe {
@@ -1821,8 +1825,9 @@ fn input_thread_main(
     // What this session introduced outlives it for the next capture in the
     // same recording (DCP-20).
     INPUT_CONTEXTS.with(|c| {
-        if let Ok(mut kept) = introductions_kept.lock() {
-            kept.keep(&c.borrow());
+        let (recording, kept) = &introductions_kept;
+        if let Ok(mut kept) = kept.lock() {
+            kept.keep(recording, &c.borrow());
         }
         *c.borrow_mut() = Default::default();
     });

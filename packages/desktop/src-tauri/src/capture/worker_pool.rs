@@ -4110,21 +4110,19 @@ pub struct ContextIntroductions {
     /// The window whose `context_open` was written last and when, until its
     /// own activation has come.
     last_open: Option<(i64, u64)>,
-    /// The recording held actions before this capture session started (a
-    /// capture after the panel discarded what was pending, a re-record, a
-    /// recording resumed or opened again): no action of the session is the
-    /// recording's first context (DCP-20).
+    /// The recording's steps or pending actions held an entry when this
+    /// capture session started: no action of the session is the recording's
+    /// first context (DCP-20).
     after_recorded: bool,
 }
 
-/// The windows the capture sessions of one recording introduced in this run
-/// of the app (desktop capture principles DCP-20): a window handle holds
-/// while the app runs, so a capture the panel starts again in the same
-/// recording keeps them where the recording still holds an entry in them.
+/// The windows each recording's capture sessions introduced in this run of
+/// the app (desktop capture principles DCP-20): a window handle holds while
+/// the app runs, so a capture started again in a recording keeps them where
+/// the recording still holds an entry in them.
 #[derive(Debug, Default)]
 pub struct IntroductionsKept {
-    recording: Option<String>,
-    windows: std::collections::HashSet<i64>,
+    windows: std::collections::HashMap<String, std::collections::HashSet<i64>>,
 }
 
 impl IntroductionsKept {
@@ -4132,24 +4130,22 @@ impl IntroductionsKept {
     /// windows the recording's entries are in (every version of its steps and
     /// the step's pending actions).
     ///
-    /// A window stays introduced only where this record holds it and the
-    /// recording still has an entry in it: one that only discarded actions
-    /// held takes its switch again. Another recording keeps none.
+    /// A window stays introduced only where this record holds it for that
+    /// recording and the recording still has an entry in it: one that only
+    /// discarded actions held takes its switch again.
     pub fn session_for(&mut self, recording: &str, held: &[i64]) -> ContextIntroductions {
-        if self.recording.as_deref() != Some(recording) {
-            self.recording = Some(recording.to_string());
-            self.windows.clear();
-        }
-        self.windows.retain(|window| held.contains(window));
+        let kept = self.windows.entry(recording.to_string()).or_default();
+        kept.retain(|window| held.contains(window));
         ContextIntroductions {
-            introduced: self.windows.clone(),
+            introduced: kept.clone(),
             ..ContextIntroductions::in_recording(!held.is_empty())
         }
     }
 
-    /// Keep what the session that ended introduced.
-    pub fn keep(&mut self, session: &ContextIntroductions) {
-        self.windows = session.introduced.clone();
+    /// Keep what a session in `recording` introduced, once it has ended.
+    pub fn keep(&mut self, recording: &str, session: &ContextIntroductions) {
+        self.windows
+            .insert(recording.to_string(), session.introduced.clone());
     }
 }
 
