@@ -6,10 +6,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  finishDriverRun,
-  reportDriverLogs,
-} from '../e2e/helpers/driver-log.js';
+import { finishDriverRun, reportDriverLogs } from '../e2e/helpers/driver-log.js';
 
 const ok = (logText) => ({ status: 0, stdout: '', stderr: '', logText });
 
@@ -19,7 +16,7 @@ describe('the driver logs of a test', () => {
   // https://github.com/Arsarneq/docent/issues/1135
   it('regression_1135_a_failed_test_reports_the_log_of_a_run_that_exited_0', () => {
     const testInfo = { title: 'a spec', attachments: [] };
-    const held = '2026-12-19T01:28:52.209Z altgr held: left ctrl up, steps\' own left ctrl none';
+    const held = "2026-12-19T01:28:52.209Z altgr held: left ctrl up, steps' own left ctrl none";
     assert.equal(finishDriverRun(testInfo, ok(held)), held);
     const printed = [];
     reportDriverLogs(testInfo, (line) => printed.push(line));
@@ -40,7 +37,10 @@ describe('the driver logs of a test', () => {
     reportDriverLogs(testInfo, (line) => printed.push(line));
     reportDriverLogs(testInfo, (line) => printed.push(line));
     assert.deepEqual(printed, ['[driver log 1 of 2] t\nfirst', '[driver log 2 of 2] t\nsecond']);
-    assert.deepEqual(testInfo.attachments.map((a) => a.name), ['driver-log-1', 'driver-log-2']);
+    assert.deepEqual(
+      testInfo.attachments.map((a) => a.name),
+      ['driver-log-1', 'driver-log-2'],
+    );
   });
 
   it('reports nothing for a test that ran the driver no time', () => {
@@ -54,7 +54,8 @@ describe('the driver logs of a test', () => {
   it('throws with the log when the driver stops early, and keeps it too', () => {
     const testInfo = { title: 't', attachments: [] };
     assert.throws(
-      () => finishDriverRun(testInfo, { status: 3, stdout: 'out', stderr: 'err', logText: 'the log' }),
+      () =>
+        finishDriverRun(testInfo, { status: 3, stdout: 'out', stderr: 'err', logText: 'the log' }),
       { message: 'drive.ps1: rc 3: outerr\nthe log' },
     );
     const printed = [];
