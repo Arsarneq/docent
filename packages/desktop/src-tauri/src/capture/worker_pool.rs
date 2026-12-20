@@ -988,8 +988,26 @@ impl DeadKeysWritten {
     /// Whether `value` is `before` with one run of text entered in it that
     /// holds only these accents, `more` and the key's own text.
     fn accounts_for(&self, before: &str, value: &str, more: Option<char>) -> bool {
-        let before: Vec<char> = before.chars().collect();
+        let mut before: Vec<char> = before.chars().collect();
         let value: Vec<char> = value.chars().collect();
+        // A field read after the program took the key already holds the key's
+        // own text, and the value that comes is the one read: what it held
+        // before the key is that value less one run of the key's own text
+        // (docent#1147).
+        if self.accents.is_empty() && more.is_none() && before == value {
+            let once: &[&[char]] = &[&['\r', '\n'], &['\t'], &['\n'], &['\r']];
+            if let Some(run) = once
+                .iter()
+                .find(|run| value.ends_with(run) && run.iter().all(|c| self.own_text.contains(c)))
+            {
+                // Only where the run stands once at the end: a value that ends
+                // in two of them holds more than the key's own text.
+                let rest = &before[..before.len() - run.len()];
+                if !once.iter().any(|other| rest.ends_with(other)) {
+                    before.truncate(before.len() - run.len());
+                }
+            }
+        }
         if value.len() <= before.len() {
             return false;
         }
