@@ -6109,6 +6109,41 @@ impl WindowsAccessibilityBackend {
     }
 }
 
+impl WindowsAccessibilityBackend {
+    /// [`AccessibilityBackend::describe_focus_event`], with `taken` run once
+    /// the reported control's element is in hand and before anything is read
+    /// from it, as [`Self::describe_control_once_taken`] has it.
+    #[doc(hidden)]
+    pub fn describe_focus_event_once_taken(
+        &self,
+        window: i64,
+        object: i64,
+        child: i64,
+        taken: impl FnOnce(),
+    ) -> Option<ElementDescription> {
+        let uia = self.uia.as_ref()?;
+        let hwnd = HWND(window as *mut _);
+        unsafe {
+            if window == 0 || !IsWindow(Some(hwnd)).as_bool() {
+                return None;
+            }
+            // A part of a window has no handle to be read by: UI Automation
+            // gives no element for the accessible object of a control it
+            // serves itself (`ElementFromIAccessible` refuses those), so the
+            // caller reads the focused element for such a report.
+            if super::worker_pool::focus_names_a_part(object, child) {
+                return None;
+            }
+            let element = match self.control_element(window)? {
+                (element, ControlNature::Own { .. }) => element,
+                _ => return None,
+            };
+            taken();
+            uia_element_to_description(uia, &element)
+        }
+    }
+}
+
 // SAFETY: See doc comment on the struct. The IUIAutomation instance is created
 // and used exclusively on the worker thread that owns this backend.
 unsafe impl Send for WindowsAccessibilityBackend {}
@@ -6366,25 +6401,7 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
         object: i64,
         child: i64,
     ) -> Option<ElementDescription> {
-        let uia = self.uia.as_ref()?;
-        let hwnd = HWND(window as *mut _);
-        unsafe {
-            if window == 0 || !IsWindow(Some(hwnd)).as_bool() {
-                return None;
-            }
-            // A part of a window has no handle to be read by: UI Automation
-            // gives no element for the accessible object of a control it
-            // serves itself (`ElementFromIAccessible` refuses those), so the
-            // caller reads the focused element for such a report.
-            if super::worker_pool::focus_names_a_part(object, child) {
-                return None;
-            }
-            let element = match self.control_element(window)? {
-                (element, ControlNature::Own { .. }) => element,
-                _ => return None,
-            };
-            uia_element_to_description(uia, &element)
-        }
+        self.describe_focus_event_once_taken(window, object, child, || {})
     }
 
     fn control_value(&self, control: i64) -> Option<String> {
