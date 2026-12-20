@@ -6827,6 +6827,15 @@ fn handle_keyboard<B: AccessibilityBackend>(
                 })?
             })
             .or_else(|| described_now.then(|| key_element.value.clone()).flatten())
+            // A field that gives no value before the first text is entered in
+            // it (Notepad's empty text area), with nothing typed or read there
+            // before the key, held nothing the person or Docent saw: its
+            // first value is the key's own text, gained alone (docent#1147).
+            .or_else(|| {
+                (key_element.value.is_none()
+                    && key_element.element_type.as_deref() != Some("password"))
+                .then(String::new)
+            })
     };
     let started = state.timing.mark();
     let modifiers = modifiers_of(raw, backend);

@@ -13006,6 +13006,84 @@ fn an_enter_pressed_first_in_a_field_holding_text_is_its_key_and_no_type() {
     assert_eq!(types_and_keys(&harness.shutdown()), vec!["key Enter"]);
 }
 
+// Regression: #1147 — an Enter pressed first in an empty field, with nothing
+// typed or read there before it, was written as its `key` and again as a
+// `type` holding the line break the key entered by itself.
+// https://github.com/Arsarneq/docent/issues/1147
+#[test]
+fn regression_1147_an_enter_pressed_first_in_an_empty_field_is_its_key_and_no_type() {
+    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    field_holds(&scene, "");
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(in_dialog(layout_key(1, now_ms(), 0x0D)));
+    thread::sleep(Duration::from_millis(150));
+    field_holds(&scene, "\r\n");
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(900));
+    assert_eq!(types_and_keys(&harness.shutdown()), vec!["key Enter"]);
+}
+
+// Regression: #1147 — the same where the program gives the field no value
+// before the first text is entered in it (Notepad's empty text area): the
+// value that comes is the line break alone.
+// https://github.com/Arsarneq/docent/issues/1147
+#[test]
+fn regression_1147_an_enter_pressed_first_in_a_field_with_no_value_yet_is_its_key_and_no_type() {
+    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    {
+        let mut scene = scene.lock().unwrap();
+        scene.element.text = None;
+        scene.element.value = None;
+    }
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(in_dialog(layout_key(1, now_ms(), 0x0D)));
+    thread::sleep(Duration::from_millis(150));
+    field_holds(&scene, "\r\n");
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(900));
+    assert_eq!(types_and_keys(&harness.shutdown()), vec!["key Enter"]);
+}
+
+/// A field with no value yet that gains more than the key's own text for the
+/// first Enter (text the person did not type here): the field's `type`.
+#[test]
+fn an_enter_first_in_a_field_with_no_value_yet_that_gained_more_is_its_key_and_the_type() {
+    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    {
+        let mut scene = scene.lock().unwrap();
+        scene.element.text = None;
+        scene.element.value = None;
+    }
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(in_dialog(layout_key(1, now_ms(), 0x0D)));
+    thread::sleep(Duration::from_millis(150));
+    field_holds(&scene, "abc\r\n");
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(900));
+    assert_eq!(
+        types_and_keys(&harness.shutdown()),
+        vec!["key Enter", "type abc\r\n"]
+    );
+}
+
+/// The same for the first Tab in a field with no value yet.
+#[test]
+fn a_tab_first_in_a_field_with_no_value_yet_is_its_key_and_no_type() {
+    let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    {
+        let mut scene = scene.lock().unwrap();
+        scene.element.text = None;
+        scene.element.value = None;
+    }
+    let harness = WorkerTestHarness::new(backend);
+    harness.send_event(in_dialog(layout_key(1, now_ms(), 0x09)));
+    thread::sleep(Duration::from_millis(150));
+    field_holds(&scene, "\t");
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(900));
+    assert_eq!(types_and_keys(&harness.shutdown()), vec!["key Tab"]);
+}
+
 /// A field that gained two tab characters for one Tab: more than the key's
 /// own text, so the field's `type`.
 #[test]
