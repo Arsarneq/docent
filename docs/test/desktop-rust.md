@@ -40,7 +40,7 @@ The suites that synthesize real OS input (`capture_integration.rs`, `corpus_capt
 
 Every test in `capture_integration.rs`, `corpus_capture.rs` and `control_look_test.rs` holds a `DesktopGuard` (`tests/support/desktop_guard.rs`) as its first statement; `real_window_tests_test.rs` reads the three files and fails on a test that does not. The one test left out is `a_window_in_its_own_process` in `capture_integration.rs`: another test starts it in a process of its own and ends that process. The guard puts the desktop in front before the test. When the test ends, the guard fails it with `TEST LEAK`, naming what was left, where:
 
-- a window is still shown that was not there before (another program's tooltip and the shadow under it are not counted: they follow where the pointer rests),
+- a window is still shown that was not there before (a window of another program of class `tooltips_class32` or `SysShadow` is not counted, shown or hidden: the system's tooltips and pop-up shadows follow where the pointer rests),
 - a window shown before is hidden, or
 - a modifier key or mouse button is still held down.
 
