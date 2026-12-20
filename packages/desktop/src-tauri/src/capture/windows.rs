@@ -77,15 +77,16 @@ use super::win32_bindings::{
 };
 use super::win32_bindings::{EnumChildWindows, GetDlgCtrlID, WM_GETTEXT};
 use super::win32_bindings::{
-    IAgileObject, IUIAutomationCacheRequest, IUIAutomationPropertyChangedEventHandler,
-    IUIAutomationPropertyChangedEventHandler_Impl, TreeScope_Element, VARIANT,
+    IAgileObject, IUIAutomationCacheRequest, IUIAutomationElementArray,
+    IUIAutomationPropertyChangedEventHandler, IUIAutomationPropertyChangedEventHandler_Impl,
+    TreeScope_Element, VARIANT,
 };
 use super::win32_bindings::{RtlGetVersion, ToUnicodeEx, OSVERSIONINFOW};
 use windows_core::{implement, Error, Interface, BOOL, BSTR, PWSTR};
 
 use super::element_mapping::{
-    map_element, scan_for_target, walk_tree_path, LocatorMeasurements, MeasuredPair,
-    NativeElementProperties, TreePathNode,
+    count_candidates, map_element, walk_tree_path, LocatorMeasurements, NativeElementProperties,
+    TreePathNode, CANDIDATES,
 };
 use super::hook_diagnostics;
 use super::hook_watch::{self, HookWatch};
@@ -4879,7 +4880,7 @@ pub(crate) fn control_type_name(id: i32) -> &'static str {
 
 /// Convert a UIA element to an `ElementDescription` using the element mapping
 /// module, INCLUDING measured locator match statistics (docent#139). This is
-/// the worker path: measurement adds bounded work (up to 3 `FindAll` calls +
+/// the worker path: measurement adds bounded work (one search of the window +
 /// a capped identity scan) and must never run inside the low-level input hook
 /// — hook code uses [`uia_element_to_description_unmeasured`] instead.
 pub(crate) unsafe fn uia_element_to_description(
@@ -5031,9 +5032,8 @@ unsafe fn raw_view_request(uia: &IUIAutomation) -> Option<IUIAutomationCacheRequ
     Some(request)
 }
 
-/// AND a candidate's property condition with `IsControlElement == true`:
-/// the Control view, which `FindAll` searches already, stated in the
-/// condition itself.
+/// AND a condition with `IsControlElement == true`: the Control view,
+/// stated in the condition itself.
 unsafe fn control_view_condition(
     uia: &IUIAutomation,
     condition: &IUIAutomationCondition,
@@ -5044,40 +5044,43 @@ unsafe fn control_view_condition(
     uia.CreateAndCondition(condition, &control).ok()
 }
 
-/// Measure one candidate: ONE `FindAll(TreeScope_Subtree, …)` over the window
-/// root (window itself included), then a bounded identity scan. Returns
-/// `None` when the query failed (pair absent = not measured); a query that
-/// matched nothing is a measured zero. In the Control view the condition is
-/// narrowed to control elements; in the Raw view the search runs with a
-/// cache request whose tree filter is the Raw view, as `FindAll` alone
-/// searches the Control view and finds no element it leaves out.
-unsafe fn measure_pair(
-    uia: &IUIAutomation,
-    scope: &IUIAutomationElement,
-    target: &IUIAutomationElement,
-    condition: &IUIAutomationCondition,
-    view: UiaView,
-) -> Option<MeasuredPair> {
-    let found = match view {
-        UiaView::Control => {
-            let cond = control_view_condition(uia, condition)?;
-            scope.FindAll(TreeScope_Subtree, &cond).ok()?
-        }
-        UiaView::Raw => {
-            let request = raw_view_request(uia)?;
-            scope
-                .FindAllBuildCache(TreeScope_Subtree, condition, &request)
-                .ok()?
-        }
-    };
-    let len = found.Length().ok()?;
-    scan_for_target(len, |i| {
-        found.GetElement(i).is_ok_and(|el| {
-            uia.CompareElements(&el, target)
-                .map(|b| b.as_bool())
-                .unwrap_or(false)
+thread_local! {
+    /// How many times this thread searched a window for locator candidates.
+    static WINDOW_SEARCHES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times the calling thread has searched a window for the locator
+/// candidates of an element it described. For tests.
+#[doc(hidden)]
+pub fn window_searches_on_this_thread() -> u64 {
+    WINDOW_SEARCHES.with(|searches| searches.get())
+}
+
+/// A property's answer as a string: only a `VT_BSTR` value reads; an empty
+/// string, a value of another type and no answer all yield `""`.
+fn string_of(answer: Option<Variant>) -> String {
+    answer
+        .and_then(|v| {
+            v.as_bstr()
+                .filter(|b| !b.is_empty())
+                .map(|b| String::from_utf16_lossy(b))
         })
-    })
+        .unwrap_or_default()
+}
+
+/// A property's answer as an i32: a value of any type but `VT_I4` reads as
+/// 0, as no answer does.
+fn i32_of(answer: Option<Variant>) -> i32 {
+    answer.and_then(|v| v.as_i32()).unwrap_or(0)
+}
+
+/// A property a search brought back with a found element, `None` when the
+/// read fails.
+unsafe fn cached_value(element: &IUIAutomationElement, property_id: PROPERTYID) -> Option<Variant> {
+    element
+        .GetCachedPropertyValue(property_id)
+        .ok()
+        .map(|v| Variant::from_raw(v))
 }
 
 /// Measure the three condition-expressible candidates (docent#139):
@@ -5085,6 +5088,25 @@ unsafe fn measure_pair(
 /// `labeled_by` and `tree_path` are never measured (the cheapness rule):
 /// label-relation equality is not property-condition-expressible, and path
 /// counting is O(nodes × depth).
+///
+/// The window root's subtree (the window itself included) is searched ONCE,
+/// for the elements that match any of the candidates, each brought back with
+/// the properties the candidates name; which candidates an element matches
+/// is then read from those, and each candidate's pair comes from a bounded
+/// identity scan over its own matches ([`count_candidates`]). A window's
+/// program answers every search on its own thread, and a search of a large
+/// window takes long: three of them per description held up the keys typed
+/// behind it (docent#1155).
+///
+/// What a failure gives: a search that failed, or a found element whose
+/// cached properties cannot be read, leaves every pair absent (not
+/// measured); a candidate that matched nothing is a measured zero; a match
+/// that cannot be compared with the target in the identity scan is taken as
+/// not the target.
+///
+/// In the Control view the condition is narrowed to control elements; in the
+/// Raw view the search's tree filter is the Raw view, so it finds the
+/// elements the Control view leaves out.
 unsafe fn measure_candidates(
     uia: &IUIAutomation,
     scope: &IUIAutomationElement,
@@ -5093,63 +5115,134 @@ unsafe fn measure_candidates(
     props: &NativeElementProperties,
     view: UiaView,
 ) -> LocatorMeasurements {
-    let mut m = LocatorMeasurements::default();
+    let automation_id = (!props.automation_id.is_empty())
+        .then(|| {
+            uia.CreatePropertyCondition(
+                UIA_AutomationIdPropertyId,
+                bstr_variant(&props.automation_id).as_raw(),
+            )
+            .ok()
+        })
+        .flatten();
+    let role_name = (!props.name.is_empty())
+        .then(|| {
+            let type_cond = uia
+                .CreatePropertyCondition(
+                    UIA_ControlTypePropertyId,
+                    Variant::from(control_type_id).as_raw(),
+                )
+                .ok()?;
+            let name_cond = uia
+                .CreatePropertyCondition(UIA_NamePropertyId, bstr_variant(&props.name).as_raw())
+                .ok()?;
+            uia.CreateAndCondition(&type_cond, &name_cond).ok()
+        })
+        .flatten();
+    let class_name = (!props.class_name.is_empty())
+        .then(|| {
+            uia.CreatePropertyCondition(
+                UIA_ClassNamePropertyId,
+                bstr_variant(&props.class_name).as_raw(),
+            )
+            .ok()
+        })
+        .flatten();
+    let candidates = [automation_id, role_name, class_name];
+    let asked = [
+        candidates[0].is_some(),
+        candidates[1].is_some(),
+        candidates[2].is_some(),
+    ];
+    // Which candidates each found element matches. One whose properties
+    // cannot be read leaves every pair absent: counted as no match, it would
+    // lower a count.
+    let pairs = found_for_any(uia, scope, candidates, view).and_then(|found| {
+        let len = found.Length().ok()?;
+        let mut members = Vec::new();
+        for i in 0..len {
+            let el = found.GetElement(i).ok()?;
+            let read = |property| cached_value(&el, property);
+            members.push([
+                string_of(Some(read(UIA_AutomationIdPropertyId)?)) == props.automation_id,
+                i32_of(Some(read(UIA_ControlTypePropertyId)?)) == control_type_id
+                    && string_of(Some(read(UIA_NamePropertyId)?)) == props.name,
+                string_of(Some(read(UIA_ClassNamePropertyId)?)) == props.class_name,
+            ]);
+        }
+        Some(count_candidates(
+            len,
+            asked,
+            |i| members[i as usize],
+            |i| {
+                found.GetElement(i).is_ok_and(|el| {
+                    uia.CompareElements(&el, target)
+                        .map(|b| b.as_bool())
+                        .unwrap_or(false)
+                })
+            },
+        ))
+    });
+    let [automation_id, role_name, class_name] = pairs.unwrap_or([None; CANDIDATES]);
+    LocatorMeasurements {
+        automation_id,
+        role_name,
+        class_name,
+    }
+}
 
-    if !props.automation_id.is_empty() {
-        if let Ok(cond) = uia.CreatePropertyCondition(
-            UIA_AutomationIdPropertyId,
-            bstr_variant(&props.automation_id).as_raw(),
-        ) {
-            m.automation_id = measure_pair(uia, scope, target, &cond, view);
+/// The elements of `scope`'s subtree, in tree order, that match any of
+/// `candidates`, each with the properties the candidates name cached: one
+/// search. `None` where no candidate is asked for (nothing is searched) or
+/// the search failed.
+unsafe fn found_for_any(
+    uia: &IUIAutomation,
+    scope: &IUIAutomationElement,
+    candidates: [Option<IUIAutomationCondition>; CANDIDATES],
+    view: UiaView,
+) -> Option<IUIAutomationElementArray> {
+    let mut any: Option<IUIAutomationCondition> = None;
+    for candidate in candidates.into_iter().flatten() {
+        any = Some(match any {
+            Some(any) => uia.CreateOrCondition(&any, &candidate).ok()?,
+            None => candidate,
+        });
+    }
+    let any = any?;
+    let (request, condition) = match view {
+        UiaView::Control => (
+            uia.CreateCacheRequest().ok()?,
+            control_view_condition(uia, &any)?,
+        ),
+        UiaView::Raw => (raw_view_request(uia)?, any),
+    };
+    for property in [
+        UIA_AutomationIdPropertyId,
+        UIA_ControlTypePropertyId,
+        UIA_NamePropertyId,
+        UIA_ClassNamePropertyId,
+    ] {
+        if request.AddProperty(property).is_err() {
+            return None;
         }
     }
-
-    if !props.name.is_empty() {
-        let type_cond = uia.CreatePropertyCondition(
-            UIA_ControlTypePropertyId,
-            Variant::from(control_type_id).as_raw(),
-        );
-        let name_cond =
-            uia.CreatePropertyCondition(UIA_NamePropertyId, bstr_variant(&props.name).as_raw());
-        if let (Ok(type_cond), Ok(name_cond)) = (type_cond, name_cond) {
-            if let Ok(cond) = uia.CreateAndCondition(&type_cond, &name_cond) {
-                m.role_name = measure_pair(uia, scope, target, &cond, view);
-            }
-        }
-    }
-
-    if !props.class_name.is_empty() {
-        if let Ok(cond) = uia.CreatePropertyCondition(
-            UIA_ClassNamePropertyId,
-            bstr_variant(&props.class_name).as_raw(),
-        ) {
-            m.class_name = measure_pair(uia, scope, target, &cond, view);
-        }
-    }
-
-    m
+    WINDOW_SEARCHES.with(|searches| searches.set(searches.get() + 1));
+    scope
+        .FindAllBuildCache(TreeScope_Subtree, &condition, &request)
+        .ok()
 }
 
 /// Get an i32 property from a UIA element via VARIANT. Every property read this
 /// way is documented as `VT_I4`; a value of any other type reads as 0, as a
 /// failed call does.
 unsafe fn get_i32_property(element: &IUIAutomationElement, property_id: PROPERTYID) -> i32 {
-    property_value(element, property_id)
-        .and_then(|v| v.as_i32())
-        .unwrap_or(0)
+    i32_of(property_value(element, property_id))
 }
 
 /// Get a string property from a UIA element via VARIANT. Only a `VT_BSTR` value
 /// reads; an empty string, a value of another type and a failed call all yield
 /// `""`.
 unsafe fn get_string_property(element: &IUIAutomationElement, property_id: PROPERTYID) -> String {
-    property_value(element, property_id)
-        .and_then(|v| {
-            v.as_bstr()
-                .filter(|b| !b.is_empty())
-                .map(|b| String::from_utf16_lossy(b))
-        })
-        .unwrap_or_default()
+    string_of(property_value(element, property_id))
 }
 
 /// Whether the element's provider itself reports its value read-only. Asked

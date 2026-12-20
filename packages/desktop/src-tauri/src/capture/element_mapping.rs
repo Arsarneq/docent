@@ -73,6 +73,40 @@ pub fn scan_for_target(len: i32, mut is_target: impl FnMut(i32) -> bool) -> Opti
     })
 }
 
+/// How many locator candidates are counted in their window: `automation_id`,
+/// `role_name` and `class_name`, in that order.
+pub const CANDIDATES: usize = 3;
+
+/// The pair of every candidate asked for, from one list of `len` found
+/// elements that holds the matches of them all, in tree order.
+///
+/// `member(i)` says which candidates the element at position `i` matches and
+/// `is_target(i)` whether it is the acted-on element; each is asked once per
+/// position at most. A candidate's pair is the one [`scan_for_target`] gives
+/// over the positions that match it, so it reads as a search for that
+/// candidate alone does. A candidate not asked for is not measured.
+pub fn count_candidates(
+    len: i32,
+    asked: [bool; CANDIDATES],
+    member: impl FnMut(i32) -> [bool; CANDIDATES],
+    mut is_target: impl FnMut(i32) -> bool,
+) -> [Option<MeasuredPair>; CANDIDATES] {
+    let members: Vec<[bool; CANDIDATES]> = (0..len.max(0)).map(member).collect();
+    let mut compared: Vec<Option<bool>> = vec![None; members.len()];
+    std::array::from_fn(|candidate| {
+        if !asked[candidate] {
+            return None;
+        }
+        let own: Vec<usize> = (0..members.len())
+            .filter(|&i| members[i][candidate])
+            .collect();
+        scan_for_target(own.len() as i32, |k| {
+            let i = own[k as usize];
+            *compared[i].get_or_insert_with(|| is_target(i as i32))
+        })
+    })
+}
+
 /// Cap on the ancestor walk that builds the tree path: at most this many
 /// ancestors are read above the element. A window root farther up is not
 /// found, and the `tree_path` entry is then omitted.
@@ -628,6 +662,88 @@ mod tests {
             Some(i) == target_at
         });
         (pair, compared)
+    }
+
+    // -- count_candidates: every candidate from one list of matches -------
+
+    /// What the candidates read where each has a list of its own: the scan
+    /// over the positions of `found` that are the candidate's.
+    fn each_from_its_own_list(
+        found: &[[bool; CANDIDATES]],
+        asked: [bool; CANDIDATES],
+        target_at: Option<usize>,
+    ) -> [Option<MeasuredPair>; CANDIDATES] {
+        std::array::from_fn(|candidate| {
+            if !asked[candidate] {
+                return None;
+            }
+            let own: Vec<usize> = (0..found.len()).filter(|&i| found[i][candidate]).collect();
+            scan_for_target(own.len() as i32, |k| Some(own[k as usize]) == target_at)
+        })
+    }
+
+    // Regression: #1155 — a description searched its window once for each
+    // locator candidate, three times over; in a window slow to search, keys
+    // waited seconds behind the descriptions ahead of them.
+    // https://github.com/Arsarneq/docent/issues/1155
+    #[test]
+    fn regression_1155_candidates_counted_from_one_list_read_as_from_lists_of_their_own() {
+        // A small generator with a fixed seed: lists of every mix of
+        // candidates, short and past the scan cap, the target in and out.
+        let mut seed = 0x1155_u64;
+        let mut next = move |below: u64| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) % below
+        };
+        for round in 0..400 {
+            let len = match round % 4 {
+                0 => next(4) as usize,
+                1 => next(60) as usize,
+                _ => next(200) as usize,
+            };
+            let found: Vec<[bool; CANDIDATES]> = (0..len)
+                .map(|_| std::array::from_fn(|_| next(3) != 0))
+                .collect();
+            let asked: [bool; CANDIDATES] = std::array::from_fn(|_| next(5) != 0);
+            let target_at = (len > 0 && next(4) != 0).then(|| next(len as u64) as usize);
+
+            let mut member_asked = vec![0; len];
+            let mut compared = vec![0; len];
+            let counted = count_candidates(
+                len as i32,
+                asked,
+                |i| {
+                    member_asked[i as usize] += 1;
+                    found[i as usize]
+                },
+                |i| {
+                    compared[i as usize] += 1;
+                    Some(i as usize) == target_at
+                },
+            );
+
+            assert_eq!(
+                counted,
+                each_from_its_own_list(&found, asked, target_at),
+                "round {round}: {len} found, asked {asked:?}, target at {target_at:?}"
+            );
+            assert!(
+                member_asked.iter().all(|&n| n <= 1) && compared.iter().all(|&n| n <= 1),
+                "round {round}: an element is read once and compared once at most"
+            );
+        }
+    }
+
+    #[test]
+    fn a_candidate_not_asked_for_is_not_measured_and_an_empty_list_is_a_measured_zero() {
+        let counted = count_candidates(0, [true, false, true], |_| [true; CANDIDATES], |_| true);
+        let zero = Some(MeasuredPair {
+            count: 0,
+            index: MeasuredIndex::NotMatched,
+        });
+        assert_eq!(counted, [zero, None, zero]);
     }
 
     #[test]

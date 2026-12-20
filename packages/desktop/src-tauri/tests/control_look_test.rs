@@ -15,11 +15,14 @@ use std::thread;
 
 use docent_desktop_lib::capture::win32_bindings::{
     CreateWindowExW, DestroyWindow, DispatchMessageW, GetCurrentThreadId, GetMessageW,
-    PostThreadMessageW, SendMessageW, SetWindowTextW, TranslateMessage, ES_PASSWORD, HWND,
+    PostThreadMessageW, SendMessageW, SetWindowTextW, TranslateMessage, ES_PASSWORD, HMENU, HWND,
     LBS_NOTIFY, LPARAM, MSG, WM_QUIT, WPARAM, WS_BORDER, WS_CHILD, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
 };
-use docent_desktop_lib::capture::windows::WindowsAccessibilityBackend;
+use docent_desktop_lib::capture::windows::{
+    window_searches_on_this_thread, WindowsAccessibilityBackend,
+};
 use docent_desktop_lib::capture::worker_pool::{AccessibilityBackend, ControlLook, ControlNature};
+use docent_desktop_lib::capture::LocatorEntry;
 use serial_test::serial;
 
 #[path = "support/desktop_guard.rs"]
@@ -35,13 +38,15 @@ struct Dialog {
     password: i64,
     /// A list box: its items are parts of it, with no window of their own.
     list: i64,
+    /// The second of two buttons with the same text.
+    second_button: i64,
     thread_id: u32,
     thread: Option<thread::JoinHandle<()>>,
 }
 
 impl Dialog {
     fn open() -> Self {
-        let (tx, rx) = mpsc::channel::<(i64, i64, i64, i64, u32)>();
+        let (tx, rx) = mpsc::channel::<(i64, i64, i64, i64, i64, u32)>();
         let thread = thread::spawn(move || unsafe {
             let window = CreateWindowExW(
                 0,
@@ -58,7 +63,9 @@ impl Dialog {
                 Some(std::ptr::null()),
             );
             assert!(!window.0.is_null(), "the window was not created");
-            let child = |text, style: i32, y| {
+            // `id` is the field's control id, which UI Automation gives as
+            // its AutomationId; 0 gives it none.
+            let child = |text, style: i32, y, id: isize| {
                 let field = CreateWindowExW(
                     0,
                     w!("EDIT"),
@@ -69,15 +76,15 @@ impl Dialog {
                     380,
                     24,
                     Some(window),
-                    None,
+                    (id != 0).then_some(HMENU(id as *mut _)),
                     None,
                     Some(std::ptr::null()),
                 );
                 assert!(!field.0.is_null(), "a field was not created");
                 field
             };
-            let field = child(w!("report"), 0, 10);
-            let password = child(w!("hidden"), ES_PASSWORD, 44);
+            let field = child(w!("report"), 0, 10, FIELD_ID);
+            let password = child(w!("hidden"), ES_PASSWORD, 44, 0);
             let list = CreateWindowExW(
                 0,
                 w!("LISTBOX"),
@@ -101,11 +108,32 @@ impl Dialog {
                     LPARAM(item.as_ptr() as isize),
                 );
             }
+            let button = |x| {
+                let button = CreateWindowExW(
+                    0,
+                    w!("BUTTON"),
+                    w!("Go"),
+                    (WS_CHILD | WS_VISIBLE) as u32,
+                    x,
+                    200,
+                    100,
+                    20,
+                    Some(window),
+                    None,
+                    None,
+                    Some(std::ptr::null()),
+                );
+                assert!(!button.0.is_null(), "a button was not created");
+                button
+            };
+            button(10);
+            let second_button = button(120);
             tx.send((
                 window.0 as i64,
                 field.0 as i64,
                 password.0 as i64,
                 list.0 as i64,
+                second_button.0 as i64,
                 GetCurrentThreadId(),
             ))
             .expect("the window's handles were not handed back");
@@ -119,13 +147,14 @@ impl Dialog {
             }
             let _ = DestroyWindow(window);
         });
-        let (window, field, password, list, thread_id) =
+        let (window, field, password, list, second_button, thread_id) =
             rx.recv().expect("the window's thread did not start");
         Self {
             window,
             field,
             password,
             list,
+            second_button,
             thread_id,
             thread: Some(thread),
         }
@@ -147,6 +176,9 @@ impl Drop for Dialog {
         self.close();
     }
 }
+
+/// The control id of the dialog's first field.
+const FIELD_ID: isize = 1155;
 
 /// `LB_ADDSTRING`: add an item to a list box.
 const LB_ADDSTRING: u32 = 0x0180;
@@ -188,6 +220,69 @@ fn a_field_is_a_control_of_its_own_and_is_described() {
     assert_eq!(element.tag, "Edit");
     assert!(!element.selector.is_empty());
     assert_ne!(element.element_type.as_deref(), Some("password"));
+}
+
+// Regression: #1155 — a description searched its window once for each locator
+// candidate, three times over; in a window slow to search (a Save As dialog),
+// keys waited seconds behind the descriptions ahead of them.
+// https://github.com/Arsarneq/docent/issues/1155
+#[test]
+#[serial]
+fn regression_1155_a_control_is_described_with_one_search_of_its_window() {
+    let _desktop = DesktopGuard::new();
+    let dialog = Dialog::open();
+    let backend = Backend::new();
+
+    // What the window was searched for and how often, for one description.
+    let described = |control| {
+        let before = window_searches_on_this_thread();
+        let ControlLook::Own(element) = backend.0.describe_control(control) else {
+            panic!("the control was not described as a control of its own");
+        };
+        let searches = window_searches_on_this_thread() - before;
+        let counted: Vec<String> = element
+            .locators
+            .iter()
+            .filter_map(|entry| match entry {
+                LocatorEntry::AutomationId { value, stats }
+                | LocatorEntry::ClassName { value, stats } => Some(format!(
+                    "{value}: {:?} at {:?}",
+                    stats.match_count, stats.match_index
+                )),
+                LocatorEntry::RoleName { role, name, stats } => Some(format!(
+                    "{role} {name}: {:?} at {:?}",
+                    stats.match_count, stats.match_index
+                )),
+                _ => None,
+            })
+            .collect();
+        (counted, searches)
+    };
+
+    // The field has two candidates the window is searched for, its id and
+    // its class; both fields are of that class, this one the first. The
+    // counts are what a search for each candidate alone gives.
+    let (counted, searches) = described(dialog.field);
+    assert_eq!(
+        counted,
+        [
+            format!("{FIELD_ID}: Some(1) at Some(Some(0))"),
+            "Edit: Some(2) at Some(Some(0))".to_string(),
+        ]
+    );
+    assert_eq!(searches, 1, "the window is searched once for all of them");
+
+    // A button has its role with its name, and its class; the two buttons
+    // share both, this one the second.
+    let (counted, searches) = described(dialog.second_button);
+    assert_eq!(
+        counted,
+        [
+            "Button Go: Some(2) at Some(Some(1))",
+            "Button: Some(2) at Some(Some(1))",
+        ]
+    );
+    assert_eq!(searches, 1, "the window is searched once for all of them");
 }
 
 #[test]
