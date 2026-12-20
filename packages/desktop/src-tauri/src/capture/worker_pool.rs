@@ -6827,10 +6827,10 @@ fn handle_keyboard<B: AccessibilityBackend>(
                 })?
             })
             .or_else(|| described_now.then(|| key_element.value.clone()).flatten())
-            // A field that gives no value before the first text is entered in
-            // it (Notepad's empty text area), with nothing typed or read there
-            // before the key, held nothing the person or Docent saw: its
-            // first value is the key's own text, gained alone (docent#1147).
+            // A field that gives no value yet (Notepad's empty text area),
+            // with no value taken for it last and none read at the key, is
+            // taken to hold nothing before the key: its first value is the
+            // key's own text, gained alone (docent#1147).
             .or_else(|| {
                 (!unknowable
                     && key_element.value.is_none()
