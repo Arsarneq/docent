@@ -1213,6 +1213,7 @@
         "a_focus_report_that_names_a_control_as_a_whole_is_described_as_the_control",
         "a_focus_report_that_names_a_window_holding_others_gives_no_element",
         "a_focus_report_of_a_window_that_is_gone_gives_no_element",
+        "regression_996_a_focus_report_whose_control_closes_while_it_is_described_gives_no_element",
         "regression_996_a_key_that_closes_its_window_names_the_field_that_had_the_focus",
         "regression_690_a_value_change_described_after_focus_left_its_window_is_no_type",
         "regression_690_a_value_change_described_after_focus_moved_within_its_window_is_no_type",
