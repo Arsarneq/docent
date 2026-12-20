@@ -2300,6 +2300,13 @@ pub trait AccessibilityBackend: Send + 'static {
     /// Query the currently focused element.
     fn focused_element(&self) -> Option<ElementDescription>;
 
+    /// Whether the focused element is the desktop itself, the root of the
+    /// accessibility tree (as it is while a menu is open): it names no
+    /// control and takes no key. A platform that cannot tell answers `false`.
+    fn focused_is_desktop(&self) -> bool {
+        false
+    }
+
     /// The current focus epoch: the Input_Thread's count of focus changes,
     /// in the two halves [`RawEvent::focus_epoch`] describes (not one plain
     /// number: compare for equality, or with `person_moved_focus_between`).
@@ -4855,7 +4862,8 @@ fn describe_focus_change<B: AccessibilityBackend>(
     let element = backend
         .describe_focus_event(window, object, child)
         .or_else(|| {
-            if !stands() {
+            // The desktop itself names no control and takes no key.
+            if !stands() || backend.focused_is_desktop() {
                 return None;
             }
             backend.focused_element().filter(|_| stands())
@@ -8918,6 +8926,13 @@ mod tests {
         let mut scroll = control_key_raw_event(0, 5);
         scroll.event_type = RawEventType::Scroll;
         assert!(with_key_values(&scroll, &backend).is_none());
+    }
+
+    /// A platform that cannot tell whether the focused element is the desktop
+    /// answers `false`: its focused element is described as before.
+    #[test]
+    fn a_backend_that_cannot_tell_does_not_take_the_focused_element_for_the_desktop() {
+        assert!(!probe().focused_is_desktop());
     }
 
     // -- the key behind a dead key (docent#717) --------------------------------

@@ -6306,6 +6306,20 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
         unsafe { uia_element_to_description(uia, &focused) }
     }
 
+    fn focused_is_desktop(&self) -> bool {
+        let Some(uia) = self.uia.as_ref() else {
+            return false;
+        };
+        unsafe {
+            match (uia.GetFocusedElement(), uia.GetRootElement()) {
+                (Ok(focused), Ok(root)) => uia
+                    .CompareElements(&focused, &root)
+                    .is_ok_and(|same| same.as_bool()),
+                _ => false,
+            }
+        }
+    }
+
     fn scroll_position_at_point(&self, x: i32, y: i32) -> Option<ScrollPosition> {
         let uia = self.uia.as_ref()?;
         unsafe {

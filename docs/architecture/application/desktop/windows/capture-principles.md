@@ -615,6 +615,7 @@ In exactly these cases a keystroke takes no such element, and the second table's
 - the last focus change before the press was no such report: the person moved the focus, a window came to the front with no element reported, or a program that is not in front reported it;
 - the element is in another top-level window than the keystroke's (a menu or a drop-down list in a window of its own);
 - the element is of a window the scope filters leave out (DCP-5), Docent's own among them;
+- the focused element is the desktop itself (as while a menu is open): it names no control and takes no key, so nothing is described for it;
 - its window does not answer within 50 ms, the accessibility interfaces give no description of the element, or the element is a control that closed before it is described;
 - the focused element was to be read, and the focus or the window in front changed before it was;
 - the description had not come half a second after the first keystroke that needed it, or sixteen later such reports came before the keystroke was recorded (a program slow to answer, a burst of focus changes).

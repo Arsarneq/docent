@@ -5101,6 +5101,8 @@ struct Controls {
     reads: VecDeque<Option<(&'static str, u64)>>,
     /// The dialog's window answers no message in time (a hung program).
     hung: bool,
+    /// The focused element is the desktop itself (a menu is open).
+    desktop_focused: bool,
     /// The id of the process that owns the dialog.
     process_id: u32,
     /// The control a selection event is about, as the backend resolves it.
@@ -5237,6 +5239,10 @@ impl AccessibilityBackend for MovingFocusBackend {
             return None;
         }
         Some(self.scene.lock().unwrap().element.clone())
+    }
+
+    fn focused_is_desktop(&self) -> bool {
+        self.controls.lock().unwrap().desktop_focused
     }
 
     fn focused_element_marked(&self) -> Option<ElementDescription> {
@@ -16269,6 +16275,28 @@ mod described_at_its_focus_change {
             vec!["key Escape on Dialog > SplitButton:Name"],
             "got {events:?}"
         );
+    }
+
+    /// While a menu is open the focused element is the desktop itself: it
+    /// names no control and takes no key, so a report that names no element
+    /// describes nothing and the key is recorded on no element.
+    #[test]
+    fn a_report_that_names_no_element_takes_none_while_the_desktop_is_focused() {
+        let at_report = FocusScene {
+            epoch: AT_REPORT,
+            foreground: DIALOG,
+            element: part("SplitButton", "Name"),
+        };
+        let (harness, scene, controls) = worker(at_report, None);
+        controls.lock().unwrap().desktop_focused = true;
+        report(&harness, AT_REPORT);
+        harness.settled(&controls);
+        *scene.lock().unwrap() = dialog_closed();
+        harness.send_event(key_under(1, 0x1B, AT_REPORT));
+        thread::sleep(Duration::from_millis(300));
+        let events = harness.shutdown();
+
+        assert_eq!(typed_actions_of(&events), vec!["key Escape on "]);
     }
 
     /// The focused element read after the count moved on is not the report's.
