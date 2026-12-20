@@ -56,13 +56,75 @@ fn is_cloaked(hwnd: HWND) -> Option<bool> {
     (read >= 0).then_some(cloaked != 0)
 }
 
-/// A window by its handle, class and title, and whether the system holds it
+/// A window's class name; empty where it has none to give.
+fn class_of(hwnd: HWND) -> String {
+    use docent_desktop_lib::capture::win32_bindings::GetClassNameW;
+    let mut class = [0u16; 256];
+    let len = unsafe { GetClassNameW(hwnd, windows_core::PWSTR(class.as_mut_ptr()), 256) };
+    String::from_utf16_lossy(&class[..len.max(0) as usize])
+}
+
+/// Whether a window of this class, in another program, is shown and hidden by
+/// where the pointer rests and not by anything a test opened: the system's
+/// tooltip control (`tooltips_class32`) and the shadow the system draws
+/// under a pop-up (`SysShadow`). The guard puts the pointer back where the test found it,
+/// and what the program under it shows for that is not the test's (seen on
+/// docent#1144: a shadow left shown at a place the test never touched).
+pub fn comes_and_goes_by_itself(class: &str) -> bool {
+    matches!(class, "tooltips_class32" | "SysShadow")
+}
+
+/// A window that differs from when the guard was made: its handle, whether
+/// it is of this process, and its class.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Seen {
+    pub hwnd: isize,
+    pub own: bool,
+    pub class: String,
+}
+
+/// What [`sort_out`] makes of the windows that differ.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct SortedOut {
+    /// Shown now and not before, of this process: each is a leak.
+    pub own: Vec<Seen>,
+    /// Shown now and not before, of another process, and counted.
+    pub others: Vec<Seen>,
+    /// Shown before, still there and not shown now, and counted.
+    pub gone: Vec<Seen>,
+    /// Of another process and of a class that comes and goes by itself
+    /// ([`comes_and_goes_by_itself`]): not counted, shown or hidden.
+    pub passed_over: Vec<Seen>,
+}
+
+/// Sorts the windows shown now and not before (`new`) and those shown before
+/// and hidden now (`hidden`) into what the guard counts and what it passes
+/// over. A window of this process is always counted.
+pub fn sort_out(new: Vec<Seen>, hidden: Vec<Seen>) -> SortedOut {
+    let mut sorted = SortedOut::default();
+    for seen in new {
+        if seen.own {
+            sorted.own.push(seen);
+        } else if comes_and_goes_by_itself(&seen.class) {
+            sorted.passed_over.push(seen);
+        } else {
+            sorted.others.push(seen);
+        }
+    }
+    for seen in hidden {
+        if !seen.own && comes_and_goes_by_itself(&seen.class) {
+            sorted.passed_over.push(seen);
+        } else {
+            sorted.gone.push(seen);
+        }
+    }
+    sorted
+}
+
+/// A window by its handle, class, title and process, and whether the system holds it
 /// hidden though it counts as shown ("cloaked", as a closed Start menu is),
 /// for a failure message that has to say which window was in the way.
 pub fn describe_window(hwnd: HWND) -> String {
-    use docent_desktop_lib::capture::win32_bindings::GetClassNameW;
-    let mut class = [0u16; 256];
-    let class_len = unsafe { GetClassNameW(hwnd, windows_core::PWSTR(class.as_mut_ptr()), 256) };
     let cloaked = match is_cloaked(hwnd) {
         None => "unknown",
         Some(false) => "no",
@@ -75,11 +137,19 @@ pub fn describe_window(hwnd: HWND) -> String {
             docent_desktop_lib::capture::win32_bindings::GetWindowRect(hwnd, &mut rect).as_bool(),
         )
     };
+    let mut process = 0u32;
+    unsafe {
+        docent_desktop_lib::capture::win32_bindings::GetWindowThreadProcessId(
+            hwnd,
+            Some(&mut process),
+        )
+    };
     format!(
-        "window {:#x}, class {:?}, title {:?}, cloaked {}, visible {}, at {}",
+        "window {:#x}, class {:?}, title {:?}, process {}, cloaked {}, visible {}, at {}",
         hwnd.0 as usize,
-        String::from_utf16_lossy(&class[..class_len.max(0) as usize]),
+        class_of(hwnd),
         window_title(hwnd),
+        process,
         cloaked,
         if visible { "yes" } else { "no" },
         if has_rect {
@@ -194,6 +264,10 @@ fn close_own_window(hwnd: HWND) {
 ///   not shown, or
 /// - a modifier key or a mouse button is still held down.
 ///
+/// A window of another process of class `tooltips_class32` or `SysShadow`
+/// is counted in neither direction ([`comes_and_goes_by_itself`]); the guard
+/// prints the ones it passed over when it ends.
+///
 /// The three seconds are also what keeps the next test from starting on a
 /// desktop that is still on its way back: the guard returns when the
 /// windows are as they were.
@@ -268,27 +342,47 @@ impl DesktopGuard {
 
     /// The windows shown now that were not shown before, as those of this
     /// process and those of others, and the windows shown before that still
-    /// exist and are not shown now.
+    /// exist and are not shown now, as [`sort_out`] counts them.
     fn difference(&self) -> (Vec<HWND>, Vec<HWND>, Vec<HWND>) {
+        let sorted = self.sorted_out();
+        let handles = |windows: Vec<Seen>| -> Vec<HWND> {
+            windows
+                .into_iter()
+                .map(|seen| HWND(seen.hwnd as *mut _))
+                .collect()
+        };
+        (
+            handles(sorted.own),
+            handles(sorted.others),
+            handles(sorted.gone),
+        )
+    }
+
+    /// Every window that differs from when the guard was made, sorted by
+    /// [`sort_out`].
+    fn sorted_out(&self) -> SortedOut {
         use docent_desktop_lib::capture::win32_bindings::{GetWindowThreadProcessId, IsWindow};
+        let seen = |&hwnd: &isize| {
+            let handle = HWND(hwnd as *mut _);
+            let mut process = 0u32;
+            unsafe { GetWindowThreadProcessId(handle, Some(&mut process)) };
+            Seen {
+                hwnd,
+                own: process == std::process::id(),
+                class: class_of(handle),
+            }
+        };
         let now = windows_on_the_desktop();
-        let (own, others) = now
-            .difference(&self.before)
-            .map(|&hwnd| HWND(hwnd as *mut _))
-            .partition(|&hwnd| {
-                let mut process = 0u32;
-                unsafe { GetWindowThreadProcessId(hwnd, Some(&mut process)) };
-                process == std::process::id()
-            });
-        let gone = self
+        let new = now.difference(&self.before).map(seen).collect();
+        let hidden = self
             .before
             .difference(&now)
-            .map(|&hwnd| HWND(hwnd as *mut _))
             // A window that no longer exists is not counted: tooltips and
             // notices of other programs come and go by themselves.
-            .filter(|&hwnd| unsafe { IsWindow(Some(hwnd)).as_bool() })
+            .filter(|&&hwnd| unsafe { IsWindow(Some(HWND(hwnd as *mut _))).as_bool() })
+            .map(seen)
             .collect();
-        (own, others, gone)
+        sort_out(new, hidden)
     }
 
     /// Teardown for a test that opened one of the system's own surfaces (the
@@ -370,6 +464,13 @@ impl Drop for DesktopGuard {
         }
         for hwnd in gone {
             leaks.push(format!("no longer shown: {}", describe_window(hwnd)));
+        }
+        // Said, so a sighting shows whose window it was; not a leak.
+        for seen in self.sorted_out().passed_over {
+            eprintln!(
+                "[desktop guard] not counted, another program's tooltip or shadow: {}",
+                describe_window(HWND(seen.hwnd as *mut _))
+            );
         }
 
         if !leaks.is_empty() && thread::panicking() {
