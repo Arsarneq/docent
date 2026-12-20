@@ -3547,6 +3547,32 @@ mod scroll_in_a_web_page {
         }
     }
 
+    /// Where the scroll box whose label is `label` stands now, in percent
+    /// down its range, as UI Automation gives it; `None` where the box or
+    /// its position cannot be read. For a failure message only.
+    fn box_position_now(uia: &IUIAutomation, window: HWND, label: &str) -> Option<f64> {
+        use docent_desktop_lib::capture::uia_core_api::UIA_ScrollVerticalScrollPercentPropertyId;
+        use docent_desktop_lib::capture::variant::Variant;
+        unsafe {
+            let root = uia.ElementFromHandle(UIA_HWND(window.0)).ok()?;
+            let all = root
+                .FindAll(TreeScope_Descendants, &uia.CreateTrueCondition().ok()?)
+                .ok()?;
+            let walker = uia.RawViewWalker().ok()?;
+            for i in 0..all.Length().ok()? {
+                let el: IUIAutomationElement = all.GetElement(i).ok()?;
+                if String::from_utf16_lossy(&el.CurrentName().ok()?) == label {
+                    let parent = walker.GetParentElement(&el).ok()?;
+                    let value = parent
+                        .GetCurrentPropertyValue(UIA_ScrollVerticalScrollPercentPropertyId)
+                        .ok()?;
+                    return Variant::from_raw(value).as_f64();
+                }
+            }
+            None
+        }
+    }
+
     /// Turn the wheel 3 notches down at `(x, y)` and let the scroll settle
     /// with no input after it.
     fn wheel_at(enigo: &mut Enigo, x: i32, y: i32) {
@@ -3664,10 +3690,13 @@ mod scroll_in_a_web_page {
                 element.tree_path.contains("Document") && element.tree_path.ends_with("Group"),
                 "{which}: the box's raw-view path runs through the page's Document: {element:?}"
             );
-            // The outer box, which did not move, would be at 0.
+            // The outer box, which did not move, would be at 0. A failure
+            // says where the box stands now: at 0 the wheel did not move it,
+            // above 0 its position was read before it moved (docent#1144).
             assert!(
                 scroll_top > 0.0 && scroll_top <= 100.0,
-                "{which}: scroll_top is the box's position in percent, down its range: {scroll_top}"
+                "{which}: scroll_top is the box's position in percent, down its range: {scroll_top}; the box reads {:?} now",
+                box_position_now(&uia, window, which)
             );
             assert_eq!(
                 scroll_left, -1.0,

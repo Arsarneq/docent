@@ -56,13 +56,28 @@ fn is_cloaked(hwnd: HWND) -> Option<bool> {
     (read >= 0).then_some(cloaked != 0)
 }
 
-/// A window by its handle, class and title, and whether the system holds it
+/// A window's class name; empty where it has none to give.
+fn class_of(hwnd: HWND) -> String {
+    use docent_desktop_lib::capture::win32_bindings::GetClassNameW;
+    let mut class = [0u16; 256];
+    let len = unsafe { GetClassNameW(hwnd, windows_core::PWSTR(class.as_mut_ptr()), 256) };
+    String::from_utf16_lossy(&class[..len.max(0) as usize])
+}
+
+/// Whether a window of this class, in another program, is shown and hidden by
+/// where the pointer rests and not by anything a test opened: a tooltip
+/// (`tooltips_class32`) and the shadow the system draws under it
+/// (`SysShadow`). The guard puts the pointer back where the test found it,
+/// and what the program under it shows for that is not the test's (seen on
+/// docent#1144: a shadow left shown at a place the test never touched).
+pub fn comes_and_goes_by_itself(class: &str) -> bool {
+    matches!(class, "tooltips_class32" | "SysShadow")
+}
+
+/// A window by its handle, class, title and process, and whether the system holds it
 /// hidden though it counts as shown ("cloaked", as a closed Start menu is),
 /// for a failure message that has to say which window was in the way.
 pub fn describe_window(hwnd: HWND) -> String {
-    use docent_desktop_lib::capture::win32_bindings::GetClassNameW;
-    let mut class = [0u16; 256];
-    let class_len = unsafe { GetClassNameW(hwnd, windows_core::PWSTR(class.as_mut_ptr()), 256) };
     let cloaked = match is_cloaked(hwnd) {
         None => "unknown",
         Some(false) => "no",
@@ -75,11 +90,19 @@ pub fn describe_window(hwnd: HWND) -> String {
             docent_desktop_lib::capture::win32_bindings::GetWindowRect(hwnd, &mut rect).as_bool(),
         )
     };
+    let mut process = 0u32;
+    unsafe {
+        docent_desktop_lib::capture::win32_bindings::GetWindowThreadProcessId(
+            hwnd,
+            Some(&mut process),
+        )
+    };
     format!(
-        "window {:#x}, class {:?}, title {:?}, cloaked {}, visible {}, at {}",
+        "window {:#x}, class {:?}, title {:?}, process {}, cloaked {}, visible {}, at {}",
         hwnd.0 as usize,
-        String::from_utf16_lossy(&class[..class_len.max(0) as usize]),
+        class_of(hwnd),
         window_title(hwnd),
+        process,
         cloaked,
         if visible { "yes" } else { "no" },
         if has_rect {
@@ -272,7 +295,7 @@ impl DesktopGuard {
     fn difference(&self) -> (Vec<HWND>, Vec<HWND>, Vec<HWND>) {
         use docent_desktop_lib::capture::win32_bindings::{GetWindowThreadProcessId, IsWindow};
         let now = windows_on_the_desktop();
-        let (own, others) = now
+        let (own, others): (Vec<HWND>, Vec<HWND>) = now
             .difference(&self.before)
             .map(|&hwnd| HWND(hwnd as *mut _))
             .partition(|&hwnd| {
@@ -280,6 +303,11 @@ impl DesktopGuard {
                 unsafe { GetWindowThreadProcessId(hwnd, Some(&mut process)) };
                 process == std::process::id()
             });
+        // Another program's tooltip, and its shadow, is not the test's.
+        let others = others
+            .into_iter()
+            .filter(|&hwnd| !comes_and_goes_by_itself(&class_of(hwnd)))
+            .collect();
         let gone = self
             .before
             .difference(&now)
