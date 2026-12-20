@@ -988,8 +988,21 @@ impl DeadKeysWritten {
     /// Whether `value` is `before` with one run of text entered in it that
     /// holds only these accents, `more` and the key's own text.
     fn accounts_for(&self, before: &str, value: &str, more: Option<char>) -> bool {
-        let before: Vec<char> = before.chars().collect();
+        let mut before: Vec<char> = before.chars().collect();
         let value: Vec<char> = value.chars().collect();
+        // A field read after the program took the key already holds the key's
+        // own text, and the value that comes is the one read: what it held
+        // before the key is that value less one run of the key's own text
+        // (docent#1147).
+        if self.accents.is_empty() && more.is_none() && before == value {
+            let once: &[&[char]] = &[&['\r', '\n'], &['\t'], &['\n'], &['\r']];
+            if let Some(run) = once
+                .iter()
+                .find(|run| value.ends_with(run) && run.iter().all(|c| self.own_text.contains(c)))
+            {
+                before.truncate(before.len() - run.len());
+            }
+        }
         if value.len() <= before.len() {
             return false;
         }
@@ -6827,16 +6840,6 @@ fn handle_keyboard<B: AccessibilityBackend>(
                 })?
             })
             .or_else(|| described_now.then(|| key_element.value.clone()).flatten())
-            // A field that gives no value yet (Notepad's empty text area),
-            // with no value taken for it last and none read at the key, is
-            // taken to hold nothing before the key: its first value is the
-            // key's own text, gained alone (docent#1147).
-            .or_else(|| {
-                (!unknowable
-                    && key_element.value.is_none()
-                    && key_element.element_type.as_deref() != Some("password"))
-                .then(String::new)
-            })
     };
     let started = state.timing.mark();
     let modifiers = modifiers_of(raw, backend);
