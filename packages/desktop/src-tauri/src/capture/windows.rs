@@ -6092,8 +6092,9 @@ impl WindowsAccessibilityBackend {
                     let description = uia_element_to_description(uia, &element);
                     // An element whose window was destroyed after it was
                     // taken still answers, with empty defaults: what was read
-                    // from it describes nothing (a bare "Pane"). The handle
-                    // a window still at the end was one through every read.
+                    // from it describes nothing (a bare "Pane"). A handle
+                    // that is a window still at the end was one at every
+                    // read.
                     if !IsWindow(Some(HWND(control as *mut _))).as_bool() {
                         return ControlLook::Gone;
                     }
@@ -6107,9 +6108,7 @@ impl WindowsAccessibilityBackend {
             }
         }
     }
-}
 
-impl WindowsAccessibilityBackend {
     /// [`AccessibilityBackend::describe_focus_event`], with `taken` run once
     /// the reported control's element is in hand and before anything is read
     /// from it, as [`Self::describe_control_once_taken`] has it.
