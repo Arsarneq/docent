@@ -27,8 +27,6 @@ pub mod waiting_accents;
 pub mod worker_pool;
 
 #[cfg(target_os = "windows")]
-mod probe1144;
-#[cfg(target_os = "windows")]
 pub mod windows;
 
 /// Generated Win32 bindings — the output of the pinned windows-bindgen (the

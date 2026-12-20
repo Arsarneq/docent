@@ -6099,7 +6099,6 @@ impl Default for WindowsAccessibilityBackend {
 
 impl AccessibilityBackend for WindowsAccessibilityBackend {
     fn init(&mut self) -> Result<(), CaptureError> {
-        let _probe = super::probe1144::Trace::enter("init", 0);
         unsafe {
             // MTA (multithreaded apartment), not STA. These worker threads are
             // pure UI Automation *clients*: they own no windows and run no
@@ -6130,7 +6129,6 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
     }
 
     fn cleanup(&mut self) {
-        let _probe = super::probe1144::Trace::enter("cleanup", 0);
         // Drop the COM interfaces before uninitialising COM.
         *self.marked.borrow_mut() = None;
         *self.marked_before.borrow_mut() = None;
@@ -6141,7 +6139,6 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
     }
 
     fn element_at_point(&self, x: i32, y: i32) -> Option<ElementDescription> {
-        let _probe = super::probe1144::Trace::enter("element_at_point", 0);
         let uia = self.uia.as_ref()?;
         let pt = POINT { x, y };
         let element = unsafe { uia.ElementFromPoint(pt).ok()? };
@@ -6149,18 +6146,12 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
     }
 
     fn focused_element(&self) -> Option<ElementDescription> {
-        let _probe = super::probe1144::Trace::enter("focused_element", 0);
         let uia = self.uia.as_ref()?;
-        let focused = {
-            let _get = super::probe1144::Trace::enter("focused_element: get", 0);
-            unsafe { uia.GetFocusedElement().ok()? }
-        };
-        let _describe = super::probe1144::Trace::enter("focused_element: describe", 0);
+        let focused = unsafe { uia.GetFocusedElement().ok()? };
         unsafe { uia_element_to_description(uia, &focused) }
     }
 
     fn scroll_position_at_point(&self, x: i32, y: i32) -> Option<ScrollPosition> {
-        let _probe = super::probe1144::Trace::enter("scroll_position_at_point", 0);
         let uia = self.uia.as_ref()?;
         unsafe {
             // Both the element at the point and its ancestors are taken in
@@ -6216,7 +6207,6 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
     }
 
     fn focused_element_marked(&self) -> Option<ElementDescription> {
-        let _probe = super::probe1144::Trace::enter("focused_element_marked", 0);
         // Nothing is marked unless this call describes an element.
         let before = self.marked.borrow_mut().take();
         *self.marked_before.borrow_mut() = before;
@@ -6228,7 +6218,6 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
     }
 
     fn focused_is_marked(&self) -> Option<bool> {
-        let _probe = super::probe1144::Trace::enter("focused_is_marked", 0);
         let uia = self.uia.as_ref()?;
         let marked = self.marked.borrow();
         let marked = marked.as_ref()?;
@@ -6239,7 +6228,6 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
     }
 
     fn same_as_marked_before(&self) -> Option<bool> {
-        let _probe = super::probe1144::Trace::enter("same_as_marked_before", 0);
         let uia = self.uia.as_ref()?;
         let marked = self.marked.borrow();
         let before = self.marked_before.borrow();
@@ -6261,7 +6249,6 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
     }
 
     fn watch_value(&self, control: i64, window: i64) -> u64 {
-        let _probe = super::probe1144::Trace::enter("watch_value", control);
         let target = if control != 0 {
             WatchTarget::Control(control)
         } else {
@@ -6287,7 +6274,6 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
     }
 
     fn is_foreground_window(&self, window_handle: i64) -> bool {
-        let _probe = super::probe1144::Trace::enter("is_foreground_window", window_handle);
         if window_handle == 0 {
             return false;
         }
@@ -6315,7 +6301,6 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
     }
 
     fn focused_control(&self) -> i64 {
-        let _probe = super::probe1144::Trace::enter("focused_control", 0);
         unsafe {
             let foreground = GetForegroundWindow();
             if foreground.0.is_null() {
@@ -6326,7 +6311,6 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
     }
 
     fn control_nature(&self, control: i64) -> ControlNature {
-        let _probe = super::probe1144::Trace::enter("control_nature", control);
         match unsafe { self.control_element(control) } {
             Some((_, nature)) => nature,
             None => ControlNature::Gone,
@@ -6334,7 +6318,6 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
     }
 
     fn describe_control(&self, control: i64) -> ControlLook {
-        let _probe = super::probe1144::Trace::enter("describe_control", control);
         let Some(uia) = self.uia.as_ref() else {
             return ControlLook::Gone;
         };
@@ -6363,7 +6346,6 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
         object: i64,
         child: i64,
     ) -> Option<ElementDescription> {
-        let _probe = super::probe1144::Trace::enter("describe_focus_event", window);
         let uia = self.uia.as_ref()?;
         let hwnd = HWND(window as *mut _);
         unsafe {
@@ -6386,7 +6368,6 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
     }
 
     fn control_value(&self, control: i64) -> Option<String> {
-        let _probe = super::probe1144::Trace::enter("control_value", control);
         let uia = self.uia.as_ref()?;
         let hwnd = HWND(control as *mut _);
         unsafe {
@@ -6402,19 +6383,16 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
     }
 
     fn window_title(&self, window_handle: i64) -> String {
-        let _probe = super::probe1144::Trace::enter("window_title", window_handle);
         let hwnd = HWND(window_handle as *mut _);
         unsafe { get_window_title(hwnd) }
     }
 
     fn process_name(&self, window_handle: i64) -> String {
-        let _probe = super::probe1144::Trace::enter("process_name", window_handle);
         let hwnd = HWND(window_handle as *mut _);
         unsafe { get_process_name_for_hwnd(hwnd) }
     }
 
     fn process_name_of(&self, process_id: u32) -> Option<String> {
-        let _probe = super::probe1144::Trace::enter("process_name_of", 0);
         process_exe_name(process_id)
     }
 
@@ -6436,7 +6414,6 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
     }
 
     fn process_id_of(&self, window_handle: i64) -> u32 {
-        let _probe = super::probe1144::Trace::enter("process_id_of", window_handle);
         let mut process_id = 0u32;
         unsafe {
             GetWindowThreadProcessId(HWND(window_handle as *mut _), Some(&mut process_id));
@@ -6448,7 +6425,6 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
     /// answers once it is back at its message loop; a thread the system
     /// already counts as hung is not waited on at all.
     fn answers_promptly(&self, control: i64) -> bool {
-        let _probe = super::probe1144::Trace::enter("answers_promptly", control);
         unsafe {
             SendMessageTimeoutW(
                 HWND(control as *mut _),
@@ -6464,18 +6440,15 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
     }
 
     fn read_file_dialog_path(&self, window_handle: i64) -> Option<(String, String)> {
-        let _probe = super::probe1144::Trace::enter("read_file_dialog_path", window_handle);
         let uia = self.uia.as_ref()?;
         file_dialog_path(uia, window_handle, DialogRead::AnyWay)
     }
 
     fn file_on_disk(&self, shown_path: &str) -> Option<String> {
-        let _probe = super::probe1144::Trace::enter("file_on_disk", 0);
         file_on_disk(shown_path)
     }
 
     fn root_window_handle(&self, window_handle: i64) -> i64 {
-        let _probe = super::probe1144::Trace::enter("root_window_handle", window_handle);
         let hwnd = HWND(window_handle as *mut _);
         let root = unsafe { GetAncestor(hwnd, GA_ROOT as u32) };
         if root.0.is_null() {
@@ -6486,7 +6459,6 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
     }
 
     fn root_window_at_point(&self, x: i32, y: i32) -> i64 {
-        let _probe = super::probe1144::Trace::enter("root_window_at_point", 0);
         let at = unsafe { WindowFromPoint(POINT { x, y }) };
         if at.0.is_null() {
             return 0;
@@ -6495,12 +6467,10 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
     }
 
     fn window_rect(&self, window_handle: i64) -> Option<super::WindowRect> {
-        let _probe = super::probe1144::Trace::enter("window_rect", window_handle);
         top_level_rect(HWND(input_root_of(window_handle) as *mut _))
     }
 
     fn selected_item_name(&self, _window_handle: i64) -> Option<(ElementDescription, String)> {
-        let _probe = super::probe1144::Trace::enter("selected_item_name", 0);
         let uia = self.uia.as_ref()?;
         let focused = unsafe { uia.GetFocusedElement().ok()? };
 
@@ -6530,7 +6500,6 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
     }
 
     fn selection_control(&self, raw: &RawEvent) -> Option<SelectionControl> {
-        let _probe = super::probe1144::Trace::enter("selection_control", 0);
         let uia = self.uia.as_ref()?;
         unsafe {
             let walker = uia.ControlViewWalker().ok()?;
