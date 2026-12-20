@@ -7,8 +7,8 @@
  * that candidate's stated query — the Desktop strategy table in
  * docs/technical/locator-resolution.md — over the inert snapshot and return the node_ids
  * it selects, in Control-view order. It is measurement only: the same
- * match-counting Docent's capture already performs (windows.rs measure_pair:
- * FindAll + count), run over committed JSON instead of a live UI tree. There is
+ * match-counting Docent's capture already performs (windows.rs
+ * measure_candidates), run over committed JSON instead of a live UI tree. There is
  * deliberately NO function that takes a whole vector and returns an outcome,
  * none that composes candidates, and none that runs corroboration.
  *
