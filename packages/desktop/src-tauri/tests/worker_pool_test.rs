@@ -13026,11 +13026,6 @@ fn an_enter_pressed_first_in_an_empty_field_is_its_key_and_no_type() {
 /// the same. The text before the key is that value less the key's own text.
 fn key_read_after_the_program_took_it(vk: u32, held: &str) -> Vec<String> {
     let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
-    {
-        let mut scene = scene.lock().unwrap();
-        scene.element.text = None;
-        scene.element.value = None;
-    }
     let harness = WorkerTestHarness::new(backend);
     field_holds(&scene, held);
     harness.send_event(in_dialog(layout_key(1, now_ms(), vk)));
@@ -13058,6 +13053,16 @@ fn a_tab_read_after_the_program_took_it_is_its_key_and_no_type() {
     assert_eq!(
         key_read_after_the_program_took_it(0x09, "\t"),
         vec!["key Tab"]
+    );
+}
+
+/// A value that ends in two tab characters holds more than the key's own
+/// text: the field's `type`.
+#[test]
+fn a_tab_read_after_the_program_took_it_holding_two_tabs_is_its_key_and_the_type() {
+    assert_eq!(
+        key_read_after_the_program_took_it(0x09, "x\t\t"),
+        vec!["key Tab", "type x\t\t"]
     );
 }
 

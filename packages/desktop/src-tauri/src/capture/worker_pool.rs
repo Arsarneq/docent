@@ -1000,7 +1000,12 @@ impl DeadKeysWritten {
                 .iter()
                 .find(|run| value.ends_with(run) && run.iter().all(|c| self.own_text.contains(c)))
             {
-                before.truncate(before.len() - run.len());
+                // Only where the run stands once at the end: a value that ends
+                // in two of them holds more than the key's own text.
+                let rest = &before[..before.len() - run.len()];
+                if !once.iter().any(|other| rest.ends_with(other)) {
+                    before.truncate(before.len() - run.len());
+                }
             }
         }
         if value.len() <= before.len() {
