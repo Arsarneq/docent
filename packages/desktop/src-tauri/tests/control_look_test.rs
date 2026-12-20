@@ -24,7 +24,7 @@ use serial_test::serial;
 
 #[path = "support/desktop_guard.rs"]
 mod desktop_guard;
-use desktop_guard::DesktopGuard;
+use desktop_guard::{sort_out, DesktopGuard, Seen};
 use windows_core::w;
 
 /// A window with two fields of its own and a list of three items, kept alive
@@ -417,4 +417,49 @@ fn a_focus_report_of_a_window_that_is_gone_gives_no_element() {
         .describe_focus_event(dialog.field, CLIENT, 0)
         .is_none());
     assert!(backend.0.describe_focus_event(0, CLIENT, 0).is_none());
+}
+
+// What the desktop guard counts as left behind by a test.
+
+/// The system's tooltip control and the shadow under a pop-up, in another
+/// program, come and go by where the pointer rests, which the guard itself
+/// puts back: shown or hidden, they are no difference a test made. The same
+/// two classes in this process, and every other window, still are.
+///
+/// Regression: #1144, a test failed with TEST LEAK on a "SysShadow" window
+/// of another program at a place the test never touched.
+/// https://github.com/Arsarneq/docent/issues/1144
+#[test]
+#[serial]
+fn regression_1144_another_programs_tooltip_and_its_shadow_are_not_left_by_a_test() {
+    let _desktop = DesktopGuard::new();
+    let seen = |hwnd: isize, own: bool, class: &str| Seen {
+        hwnd,
+        own,
+        class: class.to_string(),
+    };
+    let new = vec![
+        seen(1, false, "SysShadow"),
+        seen(2, false, "tooltips_class32"),
+        seen(3, false, "Notepad"),
+        seen(4, true, "tooltips_class32"),
+        seen(5, true, "Edit"),
+    ];
+    let hidden = vec![
+        seen(6, false, "tooltips_class32"),
+        seen(7, false, "Shell_TrayWnd"),
+        seen(8, true, "SysShadow"),
+    ];
+
+    let sorted = sort_out(new, hidden);
+
+    let handles = |windows: &[Seen]| windows.iter().map(|w| w.hwnd).collect::<Vec<_>>();
+    assert_eq!(handles(&sorted.own), [4, 5], "this process's are counted");
+    assert_eq!(handles(&sorted.others), [3], "another program's window is");
+    assert_eq!(handles(&sorted.gone), [7, 8], "a hidden window is");
+    assert_eq!(
+        handles(&sorted.passed_over),
+        [1, 2, 6],
+        "another program's tooltip and shadow are not, shown or hidden"
+    );
 }
