@@ -6075,6 +6075,32 @@ impl WindowsAccessibilityBackend {
     }
 }
 
+impl WindowsAccessibilityBackend {
+    /// [`AccessibilityBackend::describe_control`], with `taken` run once the
+    /// control's element is in hand and before anything is read from it: the
+    /// moment its program can close the control's window. A test closes the
+    /// window there.
+    #[doc(hidden)]
+    pub fn describe_control_once_taken(&self, control: i64, taken: impl FnOnce()) -> ControlLook {
+        let Some(uia) = self.uia.as_ref() else {
+            return ControlLook::Gone;
+        };
+        unsafe {
+            match self.control_element(control) {
+                Some((element, ControlNature::Own { .. })) => {
+                    taken();
+                    match uia_element_to_description(uia, &element) {
+                        Some(description) => ControlLook::Own(Box::new(description)),
+                        None => ControlLook::Gone,
+                    }
+                }
+                Some((_, ControlNature::Shared)) => ControlLook::Shared,
+                _ => ControlLook::Gone,
+            }
+        }
+    }
+}
+
 // SAFETY: See doc comment on the struct. The IUIAutomation instance is created
 // and used exclusively on the worker thread that owns this backend.
 unsafe impl Send for WindowsAccessibilityBackend {}
@@ -6318,21 +6344,7 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
     }
 
     fn describe_control(&self, control: i64) -> ControlLook {
-        let Some(uia) = self.uia.as_ref() else {
-            return ControlLook::Gone;
-        };
-        unsafe {
-            match self.control_element(control) {
-                Some((element, ControlNature::Own { .. })) => {
-                    match uia_element_to_description(uia, &element) {
-                        Some(description) => ControlLook::Own(Box::new(description)),
-                        None => ControlLook::Gone,
-                    }
-                }
-                Some((_, ControlNature::Shared)) => ControlLook::Shared,
-                _ => ControlLook::Gone,
-            }
-        }
+        self.describe_control_once_taken(control, || {})
     }
 
     /// A report that names its window as a whole is the window's own
