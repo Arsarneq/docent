@@ -6832,7 +6832,8 @@ fn handle_keyboard<B: AccessibilityBackend>(
             // before the key, held nothing the person or Docent saw: its
             // first value is the key's own text, gained alone (docent#1147).
             .or_else(|| {
-                (key_element.value.is_none()
+                (!unknowable
+                    && key_element.value.is_none()
                     && key_element.element_type.as_deref() != Some("password"))
                 .then(String::new)
             })

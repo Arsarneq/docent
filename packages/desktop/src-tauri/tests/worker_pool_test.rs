@@ -13006,12 +13006,10 @@ fn an_enter_pressed_first_in_a_field_holding_text_is_its_key_and_no_type() {
     assert_eq!(types_and_keys(&harness.shutdown()), vec!["key Enter"]);
 }
 
-// Regression: #1147 — an Enter pressed first in an empty field, with nothing
-// typed or read there before it, was written as its `key` and again as a
-// `type` holding the line break the key entered by itself.
-// https://github.com/Arsarneq/docent/issues/1147
+/// An Enter pressed first in a field that gives its empty value: its line
+/// break is its effect and no `type`.
 #[test]
-fn regression_1147_an_enter_pressed_first_in_an_empty_field_is_its_key_and_no_type() {
+fn an_enter_pressed_first_in_an_empty_field_is_its_key_and_no_type() {
     let (backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
     field_holds(&scene, "");
     let harness = WorkerTestHarness::new(backend);
