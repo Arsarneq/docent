@@ -6089,7 +6089,15 @@ impl WindowsAccessibilityBackend {
             match self.control_element(control) {
                 Some((element, ControlNature::Own { .. })) => {
                     taken();
-                    match uia_element_to_description(uia, &element) {
+                    let description = uia_element_to_description(uia, &element);
+                    // An element whose window was destroyed after it was
+                    // taken still answers, with empty defaults: what was read
+                    // from it describes nothing (a bare "Pane"). The handle
+                    // a window still at the end was one through every read.
+                    if !IsWindow(Some(HWND(control as *mut _))).as_bool() {
+                        return ControlLook::Gone;
+                    }
+                    match description {
                         Some(description) => ControlLook::Own(Box::new(description)),
                         None => ControlLook::Gone,
                     }
