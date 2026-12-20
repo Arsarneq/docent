@@ -24,7 +24,7 @@ use serial_test::serial;
 
 #[path = "support/desktop_guard.rs"]
 mod desktop_guard;
-use desktop_guard::DesktopGuard;
+use desktop_guard::{comes_and_goes_by_itself, DesktopGuard};
 use windows_core::w;
 
 /// A window with two fields of its own and a list of three items, kept alive
@@ -417,4 +417,24 @@ fn a_focus_report_of_a_window_that_is_gone_gives_no_element() {
         .describe_focus_event(dialog.field, CLIENT, 0)
         .is_none());
     assert!(backend.0.describe_focus_event(0, CLIENT, 0).is_none());
+}
+
+// What the desktop guard counts as left behind by a test.
+
+/// A tooltip of another program and the shadow under it come and go by where
+/// the pointer rests, which the guard itself puts back: they are no window a
+/// test left. Any other window still is.
+///
+/// Regression: #1144, a test failed with TEST LEAK on a "SysShadow" window
+/// of another program at a place the test never touched.
+/// https://github.com/Arsarneq/docent/issues/1144
+#[test]
+#[serial]
+fn regression_1144_another_programs_tooltip_and_its_shadow_are_not_left_by_a_test() {
+    let _desktop = DesktopGuard::new();
+    assert!(comes_and_goes_by_itself("tooltips_class32"));
+    assert!(comes_and_goes_by_itself("SysShadow"));
+    for class in ["Edit", "#32770", "Notepad", "Shell_TrayWnd", ""] {
+        assert!(!comes_and_goes_by_itself(class), "{class:?}");
+    }
 }
