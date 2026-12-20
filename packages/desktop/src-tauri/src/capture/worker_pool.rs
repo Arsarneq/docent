@@ -8928,6 +8928,13 @@ mod tests {
         assert!(with_key_values(&scroll, &backend).is_none());
     }
 
+    /// A platform that cannot tell whether the focused element is the desktop
+    /// answers `false`: its focused element is described as before.
+    #[test]
+    fn a_backend_that_cannot_tell_does_not_take_the_focused_element_for_the_desktop() {
+        assert!(!probe().focused_is_desktop());
+    }
+
     // -- the key behind a dead key (docent#717) --------------------------------
 
     fn probe() -> ProbeBackend {
