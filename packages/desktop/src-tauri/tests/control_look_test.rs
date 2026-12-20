@@ -280,6 +280,31 @@ fn a_handle_of_no_window_is_gone() {
     assert_eq!(backend.0.control_value(0), None);
 }
 
+/// A control whose window closes while the control is being described is
+/// gone: an element taken from a live handle answers with empty defaults once
+/// the handle is destroyed, and what is read from it then describes nothing.
+///
+/// Regression: #996, an Escape that closed its dialog was written on a bare
+/// "Pane" in place of its field.
+/// https://github.com/Arsarneq/docent/issues/996
+#[test]
+#[serial]
+fn regression_996_a_control_whose_window_closes_while_it_is_described_is_gone() {
+    let _desktop = DesktopGuard::new();
+    let mut dialog = Dialog::open();
+    let backend = Backend::new();
+    let field = dialog.field;
+
+    let look = backend
+        .0
+        .describe_control_once_taken(field, || dialog.close());
+
+    assert!(
+        matches!(look, ControlLook::Gone),
+        "a control closed under its description is not described; got: {look:?}"
+    );
+}
+
 /// The focused control is read from the window system's own state: a handle
 /// or none, and never a wait on another program.
 #[test]
@@ -332,6 +357,31 @@ fn a_focus_report_that_names_a_control_as_a_whole_is_described_as_the_control() 
         .describe_focus_event(dialog.password, CLIENT, 0)
         .expect("the password field was not described");
     assert_eq!(password.element_type.as_deref(), Some("password"));
+}
+
+/// A report whose control closes while it is described gives no element, as
+/// a control looked at by its handle is gone then: what is read from the
+/// element after its window was destroyed describes nothing.
+///
+/// Regression: #996, the element a key takes when its own control is gone
+/// is the one described at its focus change.
+/// https://github.com/Arsarneq/docent/issues/996
+#[test]
+#[serial]
+fn regression_996_a_focus_report_whose_control_closes_while_it_is_described_gives_no_element() {
+    let _desktop = DesktopGuard::new();
+    let mut dialog = Dialog::open();
+    let backend = Backend::new();
+    let field = dialog.field;
+
+    let element = backend
+        .0
+        .describe_focus_event_once_taken(field, CLIENT, 0, || dialog.close());
+
+    assert!(
+        element.is_none(),
+        "a control closed under its description is not described; got: {element:?}"
+    );
 }
 
 /// A report that names as a whole a window that holds other focusable

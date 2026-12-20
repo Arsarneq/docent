@@ -6075,6 +6075,68 @@ impl WindowsAccessibilityBackend {
     }
 }
 
+impl WindowsAccessibilityBackend {
+    /// [`AccessibilityBackend::describe_control`], with `taken` run once the
+    /// control's element is in hand and before anything is read from it: the
+    /// moment its program can close the control's window. A test closes the
+    /// window there.
+    #[doc(hidden)]
+    pub fn describe_control_once_taken(&self, control: i64, taken: impl FnOnce()) -> ControlLook {
+        let Some(uia) = self.uia.as_ref() else {
+            return ControlLook::Gone;
+        };
+        unsafe {
+            match self.control_element(control) {
+                Some((element, ControlNature::Own { .. })) => {
+                    taken();
+                    let description = uia_element_to_description(uia, &element);
+                    // An element whose window was destroyed after it was
+                    // taken still answers, with empty defaults: what was read
+                    // from it describes nothing (a bare "Pane"). A handle
+                    // that is a window still at the end was one at every
+                    // read.
+                    if !IsWindow(Some(HWND(control as *mut _))).as_bool() {
+                        return ControlLook::Gone;
+                    }
+                    match description {
+                        Some(description) => ControlLook::Own(Box::new(description)),
+                        None => ControlLook::Gone,
+                    }
+                }
+                Some((_, ControlNature::Shared)) => ControlLook::Shared,
+                _ => ControlLook::Gone,
+            }
+        }
+    }
+
+    /// [`AccessibilityBackend::describe_focus_event`], with `taken` run once
+    /// the reported control's element is in hand and before anything is read
+    /// from it, as [`Self::describe_control_once_taken`] has it.
+    #[doc(hidden)]
+    pub fn describe_focus_event_once_taken(
+        &self,
+        window: i64,
+        object: i64,
+        child: i64,
+        taken: impl FnOnce(),
+    ) -> Option<ElementDescription> {
+        // A part of a window has no handle to be read by: UI Automation
+        // gives no element for the accessible object of a control it serves
+        // itself (`ElementFromIAccessible` refuses those), so the caller
+        // reads the focused element for such a report.
+        if window == 0 || super::worker_pool::focus_names_a_part(object, child) {
+            return None;
+        }
+        // The reported control, looked at as any control is by its handle:
+        // one that holds other elements, or that closed before its
+        // description was read to the end, gives no element.
+        match self.describe_control_once_taken(window, taken) {
+            ControlLook::Own(element) => Some(*element),
+            ControlLook::Shared | ControlLook::Gone => None,
+        }
+    }
+}
+
 // SAFETY: See doc comment on the struct. The IUIAutomation instance is created
 // and used exclusively on the worker thread that owns this backend.
 unsafe impl Send for WindowsAccessibilityBackend {}
@@ -6318,21 +6380,7 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
     }
 
     fn describe_control(&self, control: i64) -> ControlLook {
-        let Some(uia) = self.uia.as_ref() else {
-            return ControlLook::Gone;
-        };
-        unsafe {
-            match self.control_element(control) {
-                Some((element, ControlNature::Own { .. })) => {
-                    match uia_element_to_description(uia, &element) {
-                        Some(description) => ControlLook::Own(Box::new(description)),
-                        None => ControlLook::Gone,
-                    }
-                }
-                Some((_, ControlNature::Shared)) => ControlLook::Shared,
-                _ => ControlLook::Gone,
-            }
-        }
+        self.describe_control_once_taken(control, || {})
     }
 
     /// A report that names its window as a whole is the window's own
@@ -6346,25 +6394,7 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
         object: i64,
         child: i64,
     ) -> Option<ElementDescription> {
-        let uia = self.uia.as_ref()?;
-        let hwnd = HWND(window as *mut _);
-        unsafe {
-            if window == 0 || !IsWindow(Some(hwnd)).as_bool() {
-                return None;
-            }
-            // A part of a window has no handle to be read by: UI Automation
-            // gives no element for the accessible object of a control it
-            // serves itself (`ElementFromIAccessible` refuses those), so the
-            // caller reads the focused element for such a report.
-            if super::worker_pool::focus_names_a_part(object, child) {
-                return None;
-            }
-            let element = match self.control_element(window)? {
-                (element, ControlNature::Own { .. }) => element,
-                _ => return None,
-            };
-            uia_element_to_description(uia, &element)
-        }
+        self.describe_focus_event_once_taken(window, object, child, || {})
     }
 
     fn control_value(&self, control: i64) -> Option<String> {
