@@ -282,12 +282,14 @@ fn a_handle_of_no_window_is_gone() {
 
 /// A control whose window closes while the control is being described is
 /// gone: an element taken from a live handle answers with empty defaults once
-/// the handle is destroyed, and what is read from it then describes nothing
-/// (docent#996: an Escape that closed its dialog was written on a bare
-/// "Pane" in place of its field).
+/// the handle is destroyed, and what is read from it then describes nothing.
+///
+/// Regression: #996, an Escape that closed its dialog was written on a bare
+/// "Pane" in place of its field.
+/// https://github.com/Arsarneq/docent/issues/996
 #[test]
 #[serial]
-fn a_control_whose_window_closes_while_it_is_described_is_gone() {
+fn regression_996_a_control_whose_window_closes_while_it_is_described_is_gone() {
     let _desktop = DesktopGuard::new();
     let mut dialog = Dialog::open();
     let backend = Backend::new();
