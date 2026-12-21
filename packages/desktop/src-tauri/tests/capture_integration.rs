@@ -36,6 +36,8 @@ use docent_desktop_lib::capture::windows::WindowsCapture;
 
 #[path = "support/desktop_guard.rs"]
 mod desktop_guard;
+#[path = "support/locator_pairs.rs"]
+mod locator_pairs;
 use desktop_guard::{
     ask_for_foreground, describe_shown_windows, describe_window, put_the_desktop_in_front,
     window_title, DesktopGuard,
@@ -643,8 +645,7 @@ fn assert_captured_context_switches_well_formed(events: &[ActionEvent]) {
 /// (see [`stop_capture_bounded`]): locators are OPTIONAL per element (the
 /// input-hook path and provider variance legitimately produce value-only or
 /// empty sets); when present, every entry carries a non-empty value/name,
-/// the pair invariants hold (`Found(i)` implies `i < count`; an index is only
-/// present alongside a count), and provider-reported set ordinals are >= 1.
+/// the pair invariants of `locator_pairs::pair_violation` hold, and provider-reported set ordinals are >= 1.
 /// Coordinate-mode elements carry no locators and no describe latency;
 /// accessibility-described elements always carry `described_after_ms`
 /// (docent#220 — 0 for hook pre-captures, the real gap for worker describes).
@@ -704,17 +705,8 @@ fn assert_captured_element_locators_well_formed(events: &[ActionEvent]) {
                 }
             };
             if let Some(stats) = stats {
-                if stats.match_index.is_some() {
-                    assert!(
-                        stats.match_count.is_some(),
-                        "an index may only appear alongside a count"
-                    );
-                }
-                if let (Some(count), Some(Some(i))) = (stats.match_count, stats.match_index) {
-                    assert!(i < count, "match_index {i} must be < match_count {count}");
-                }
-                if let Some(count) = stats.match_count {
-                    assert!(count >= 1, "match_count must be >= 1, got {count}");
+                if let Some(violation) = locator_pairs::pair_violation(stats) {
+                    panic!("{violation}");
                 }
             }
         }
