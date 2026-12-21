@@ -1050,13 +1050,13 @@
     },
     {
       "path": "packages/desktop/src-tauri/tests/support/locator_pairs.rs",
-      "reason": "The pair rules of a locator candidate's measured statistics (a numeric index needs a count and stays below it, a count is at least one, an index null without a count is a measured zero) that the Windows capture tests hold their recordings to. The Rust test guide states the rules the test binaries hold.",
-      "governed-by": ["docs/test/desktop-rust.md"]
+      "reason": "The helper that applies the pair rules of a locator candidate's measured statistics, which the sufficiency lint document states as locator-pair-invariants, to the recordings of the Windows capture tests. The Rust test guide states what the test binaries hold.",
+      "governed-by": ["docs/test/desktop-rust.md", "docs/verification/sufficiency-lint.md"]
     },
     {
       "path": "packages/desktop/src-tauri/tests/locator_pairs_test.rs",
-      "reason": "The test binary that holds the locator pair rules on every platform, so a rule the Windows capture tests apply is itself tested without a window. The suite orientation lists the binary.",
-      "governed-by": ["docs/test/desktop-rust.md"]
+      "reason": "The test binary that holds the helper for the locator pair rules (locator-pair-invariants in the sufficiency lint document) without a window. The suite orientation lists the binary.",
+      "governed-by": ["docs/test/desktop-rust.md", "docs/verification/sufficiency-lint.md"]
     },
     {
       "path": "packages/desktop/src-tauri/tests/real_window_tests_test.rs",

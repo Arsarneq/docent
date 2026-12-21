@@ -645,8 +645,7 @@ fn assert_captured_context_switches_well_formed(events: &[ActionEvent]) {
 /// (see [`stop_capture_bounded`]): locators are OPTIONAL per element (the
 /// input-hook path and provider variance legitimately produce value-only or
 /// empty sets); when present, every entry carries a non-empty value/name,
-/// the pair invariants hold (`Found(i)` implies `i < count`; a numeric index is
-/// only present alongside a count, `null` without one is a measured zero), and provider-reported set ordinals are >= 1.
+/// the pair invariants of `locator_pairs::pair_violation` hold, and provider-reported set ordinals are >= 1.
 /// Coordinate-mode elements carry no locators and no describe latency;
 /// accessibility-described elements always carry `described_after_ms`
 /// (docent#220 — 0 for hook pre-captures, the real gap for worker describes).

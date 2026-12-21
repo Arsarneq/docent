@@ -55,3 +55,13 @@ fn an_unmeasured_pair_and_an_index_inside_the_count_are_legal() {
     };
     assert_eq!(pair_violation(&stats), None);
 }
+
+#[test]
+fn a_count_with_an_index_of_null_is_legal() {
+    // The candidate matched other elements, not the one acted on.
+    let stats = LocatorMatch {
+        match_count: Some(3),
+        match_index: Some(None),
+    };
+    assert_eq!(pair_violation(&stats), None);
+}
