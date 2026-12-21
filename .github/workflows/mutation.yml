@@ -155,7 +155,7 @@ jobs:
   # sits well under that step's bound: the 2026-12-21 run listed 518 mutants
   # (228 on 2026-12-13, the growth mostly in element_mapping.rs) at about 1.5
   # minutes each on average, and five of six shards ran to the step bound. With sixteen,
-  # each holds about 32 and the slowest measured 66 minutes.
+  # each holds about 32 and the slowest measured 73 minutes.
   cargo-mutants-desktop:
     timeout-minutes: 140
     runs-on: windows-latest
