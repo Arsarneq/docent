@@ -1046,9 +1046,22 @@ pub fn settled_regions(
     // its window ([`point_shows_another_window`]): a node not found again
     // then says nothing of its name. A node found again with another name is
     // renamed either way.
-    let changed = |node: &ChainNode| match live_of(node) {
-        Some(live) => live.name != node.name,
-        None => !another_window,
+    //
+    // The clicked element itself keeps its own name as read at the click
+    // where it reported neither editable nor a region then, nor where it is
+    // still there now: a click often renames or replaces its own element (a
+    // folder it expands, a list it swaps out).
+    let element_at = chain.len().checked_sub(1);
+    let changed_at = |index: usize, node: &ChainNode| {
+        let plain_element = Some(index) == element_at
+            && !node.editable
+            && !node.holds_editable
+            && live_of(node).is_none_or(|live| !live.editable && !live.holds_editable);
+        !plain_element
+            && match live_of(node) {
+                Some(live) => live.name != node.name,
+                None => !another_window,
+            }
     };
     // A node found editable now and not at the click: what it holds was
     // entered, and no text of it is known, so no node of the chain keeps its
@@ -1076,7 +1089,7 @@ pub fn settled_regions(
             renamed: chain
                 .iter()
                 .enumerate()
-                .filter(|(_, node)| changed(node))
+                .filter(|(index, node)| changed_at(*index, node))
                 .map(|(index, _)| index)
                 .collect(),
         };
@@ -1088,7 +1101,11 @@ pub fn settled_regions(
         // A search that did not complete: a node gone or renamed since may
         // have been named by what was entered, and no search shows which
         // nodes hold none, so no node keeps its name.
-        if chain.iter().any(changed) {
+        if chain
+            .iter()
+            .enumerate()
+            .any(|(index, node)| changed_at(index, node))
+        {
             return HeldRegions::every_node(chain);
         }
         return HeldRegions::Unknown;
@@ -1099,7 +1116,7 @@ pub fn settled_regions(
     let renamed = chain
         .iter()
         .enumerate()
-        .filter(|(_, node)| changed(node))
+        .filter(|(index, node)| changed_at(*index, node))
         .map(|(index, _)| index)
         .collect();
     HeldRegions::Read {
@@ -4482,6 +4499,51 @@ mod tests {
     }
 
     #[test]
+    fn a_clicked_element_renamed_by_its_own_click_keeps_the_name_read_at_the_click() {
+        // A Start menu folder that the click expands: "Collapsed" becomes
+        // "Expanded".
+        let chain = vec![
+            node_with_id("Window", "Start", 1),
+            node_with_id("List", "", 2),
+            node_with_id("ListItem", "Accessories folder, Collapsed", 3),
+        ];
+        let mut live = chain.clone();
+        live[2].name = "Accessories folder, Expanded".into();
+        assert_eq!(
+            settled_regions(&chain, false, &live, HeldRegions::none()),
+            HeldRegions::none()
+        );
+        assert_eq!(
+            settled_regions(&chain, false, &live, HeldRegions::unfinished(&chain)),
+            HeldRegions::unfinished(&chain)
+        );
+        let el = map_element(&NativeElementProperties {
+            held_regions: settled_regions(&chain, false, &live, HeldRegions::none()),
+            ..chain_props(chain.clone(), HeldRegions::Unknown)
+        });
+        assert_eq!(el.name.as_deref(), Some("Accessories folder, Collapsed"));
+        // Not where it reported itself editable at the click.
+        let mut editable = chain.clone();
+        editable[2].editable = true;
+        let mut live_editable = live.clone();
+        live_editable[2].editable = true;
+        assert_eq!(
+            settled_regions(&editable, false, &live_editable, HeldRegions::none()),
+            HeldRegions::Read {
+                innermost_holder: None,
+                renamed: vec![2],
+            }
+        );
+        // Nor where another field's value stands in the name.
+        let el = map_element(&NativeElementProperties {
+            held_regions: settled_regions(&chain, false, &live, HeldRegions::none()),
+            texts_beside: TextsBeside(vec!["Accessories".into()]),
+            ..chain_props(chain, HeldRegions::Unknown)
+        });
+        assert_eq!(el.name, None);
+    }
+
+    #[test]
     fn a_click_settled_by_a_search_that_did_not_finish_counts_the_elements_own_report_at_the_write()
     {
         let chain = clicked_button_chain();
@@ -5142,14 +5204,16 @@ mod tests {
             settled_regions(&chain, false, &live, HeldRegions::none()),
             HeldRegions::none()
         );
-        // Renamed since, and gone since.
+        // Renamed since, and gone since: the pane is listed; the clicked
+        // element, which reported neither editable nor a region at the click,
+        // keeps its own name as read at the click.
         live[1].name = "Card QXJZ W".into();
         live.pop();
         assert_eq!(
             settled_regions(&chain, false, &live, holder(0)),
             HeldRegions::Read {
                 innermost_holder: Some(0),
-                renamed: vec![1, 2],
+                renamed: vec![1],
             }
         );
         // A node read with no identity is never found again.
@@ -5173,18 +5237,39 @@ mod tests {
     #[test]
     fn a_search_that_did_not_complete_still_counts_what_the_path_reports_at_the_write() {
         let chain = clicked_button_chain();
-        // Renamed since, or gone since: no name of the chain is known to hold
-        // no text.
+        // A node above the element renamed since, or gone since: no name of
+        // the chain is known to hold no text.
         let mut renamed = chain.clone();
-        renamed[2].name = "Comment: QXJZ W".into();
+        renamed[1].name = "Card QXJZ W".into();
         assert_eq!(
             settled_regions(&chain, false, &renamed, HeldRegions::Unknown),
             HeldRegions::every_node(&chain)
         );
-        let mut gone = chain.clone();
-        gone.pop();
+        let gone = vec![chain[0].clone(), chain[2].clone()];
         assert_eq!(
             settled_regions(&chain, false, &gone, HeldRegions::Unknown),
+            HeldRegions::every_node(&chain)
+        );
+        // The clicked element alone renamed or gone, where it reported
+        // neither editable nor a region at the click or now: its own name
+        // is kept as read at the click.
+        let mut own = chain.clone();
+        own[2].name = "Comment: QXJZ W".into();
+        assert_eq!(
+            settled_regions(&chain, false, &own, HeldRegions::Unknown),
+            HeldRegions::Unknown
+        );
+        let mut own_gone = chain.clone();
+        own_gone.pop();
+        assert_eq!(
+            settled_regions(&chain, false, &own_gone, HeldRegions::Unknown),
+            HeldRegions::Unknown
+        );
+        // One that reports a region now is listed.
+        let mut own_holding = own.clone();
+        own_holding[2].holds_editable = true;
+        assert_eq!(
+            settled_regions(&chain, false, &own_holding, HeldRegions::Unknown),
             HeldRegions::every_node(&chain)
         );
         // Editable now and not at the click.
@@ -5233,8 +5318,16 @@ mod tests {
             Some(0),
             true
         ));
+        // Gone, it keeps its own name where it reported neither editable nor
+        // a region at the click; one that reported a region is listed.
         assert_eq!(
             settled_regions(&chain, false, &replaced, HeldRegions::none()),
+            HeldRegions::none()
+        );
+        let mut holding = chain.clone();
+        holding[2].holds_editable = true;
+        assert_eq!(
+            settled_regions(&holding, false, &replaced, HeldRegions::none()),
             HeldRegions::Read {
                 innermost_holder: None,
                 renamed: vec![2],
@@ -5260,12 +5353,12 @@ mod tests {
             None,
             true
         ));
-        // Every node then counts as gone.
+        // Every node then counts as gone, the clicked element aside.
         assert_eq!(
             settled_regions(&chain, false, &[], HeldRegions::none()),
             HeldRegions::Read {
                 innermost_holder: None,
-                renamed: vec![0, 1, 2],
+                renamed: vec![0, 1],
             }
         );
     }
