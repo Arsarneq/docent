@@ -64,7 +64,7 @@ jobs:
           retention-days: 30
 
   stryker-extension:
-    # Measured maximum: 60 minutes for the Stryker step (2026-12-13). Each
+    # Measured maximum: 64 minutes for the Stryker step (2026-12-21). Each
     # mutant runs the whole kill set, whose own length is set by tests that
     # wait out the service worker's real bounds, so the run grows with every
     # mutant.
@@ -152,9 +152,9 @@ jobs:
   # slice whatever another one does. Every bound and step below applies per
   # shard. The shard count is set so the slowest shard's cargo-mutants step
   # sits well under that step's bound: the 2026-12-21 run listed 518 mutants
-  # (the scope had grown from 228 on 2026-12-13, mostly in element_mapping.rs)
-  # at about 1.5 minutes each on average, and six shards of 87 ran past 110
-  # minutes. Sixteen shards of 32 or 33 leave the slowest near an hour.
+  # (228 on 2026-12-13, the growth mostly in element_mapping.rs) at about 1.5
+  # minutes each on average, and six shards ran to the step bound. With sixteen,
+  # each holds about 32 and the slowest measured 66 minutes.
   cargo-mutants-desktop:
     timeout-minutes: 140
     runs-on: windows-latest

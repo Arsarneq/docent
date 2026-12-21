@@ -1377,8 +1377,16 @@ describe('isSensitiveElement', () => {
       'billingExpiry',
       'exp_mmyy',
       'cardNumber',
+      'cvn',
+      'card_no',
+      'scorecard_no',
+      'card_code',
+      'security_code',
       'otp_code',
+      'otpcode',
       'resend_otp',
+      'risk_factor_code',
+      'passport_expiry_date',
       'URLField2',
     ]) {
       assert.deepEqual(nameWords(text), sharedNameWords(text), text);
