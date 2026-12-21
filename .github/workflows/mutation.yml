@@ -64,11 +64,11 @@ jobs:
           retention-days: 30
 
   stryker-extension:
-    # Measured maximum: 82 minutes for the job (2026-12-21), of which the Stryker
-    # step is nearly all. Each
-    # mutant runs the whole kill set, whose own length is set by tests that
-    # wait out the service worker's real bounds, so the run grows with every
-    # mutant. The bound sits where that maximum is about two thirds of it.
+    # Measured maximum: 82 minutes for the job (2026-12-21), nearly all of it the
+    # Stryker step. Each mutant runs the whole kill set, whose own length is set
+    # by tests that wait out the service worker's real bounds, so the run grows
+    # with every mutant. The bound sits where that maximum is about two thirds
+    # of it.
     timeout-minutes: 120
     runs-on: ubuntu-latest
     steps:
