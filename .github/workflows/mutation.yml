@@ -64,11 +64,12 @@ jobs:
           retention-days: 30
 
   stryker-extension:
-    # Measured maximum: 70 minutes for the Stryker step (2026-12-15). Each
-    # mutant runs the whole kill set, whose own length is set by tests that
-    # wait out the service worker's real bounds, so the run grows with every
-    # mutant.
-    timeout-minutes: 100
+    # Measured maximum: 82 minutes for the job (2026-12-21), nearly all of it the
+    # Stryker step. Each mutant runs the whole kill set, whose own length is set
+    # by tests that wait out the service worker's real bounds, so the run grows
+    # with every mutant. The bound sits where that maximum is about two thirds
+    # of it.
+    timeout-minutes: 120
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -154,7 +155,7 @@ jobs:
   # sits well under that step's bound: the 2026-12-21 run listed 518 mutants
   # (228 on 2026-12-13, the growth mostly in element_mapping.rs) at about 1.5
   # minutes each on average, and five of six shards ran to the step bound. With sixteen,
-  # each holds about 32 and the slowest measured 66 minutes.
+  # each holds about 32 and the slowest measured 73 minutes.
   cargo-mutants-desktop:
     timeout-minutes: 140
     runs-on: windows-latest
