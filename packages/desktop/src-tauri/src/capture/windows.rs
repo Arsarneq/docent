@@ -5029,31 +5029,29 @@ fn region_searches() -> std::sync::MutexGuard<'static, RegionSearches> {
 
 /// A registered search ([`SearchTurn::Search`]) that is abandoned, and its
 /// waiters woken, unless it finishes.
-struct RunningSearch<'a> {
-    chain: &'a [ChainNode],
-    view: u8,
+struct RunningSearch {
+    token: Option<u64>,
     done: bool,
 }
 
-impl Drop for RunningSearch<'_> {
+impl Drop for RunningSearch {
     fn drop(&mut self) {
         if !self.done {
-            region_searches().running.abandon(self.chain, self.view);
+            region_searches().running.abandon(self.token);
             REGION_SEARCHES.1.notify_all();
         }
     }
 }
 
 /// What a description takes of its window's search: one kept, one a worker
-/// running a search of the same path hands over, or `None`: it searches,
-/// registered.
+/// running a search of the same path hands over, or `Err` with the token it
+/// searches under, registered.
 fn region_search_taken(
     chain: &[ChainNode],
     view: u8,
     window: i64,
-) -> Option<(HeldRegions, TextsBeside)> {
+) -> Result<(HeldRegions, TextsBeside), Option<u64>> {
     let mut searches = region_searches();
-    let mut waited = false;
     loop {
         let current = WINDOW_CHANGES
             .lock()
@@ -5063,26 +5061,25 @@ fn region_search_taken(
             .memo
             .found_marked(chain, view, Instant::now(), current)
         {
-            return Some(found);
+            return Ok(found);
         }
-        match searches.running.turn(chain, view) {
-            SearchTurn::Search => return None,
-            SearchTurn::Wait { .. } if waited => {
-                // Still running past the wait: search beside it.
-                return None;
-            }
-            SearchTurn::Wait { seen } => {
+        match searches.running.turn(chain, view, Instant::now()) {
+            SearchTurn::Search { token } => return Err(token),
+            SearchTurn::Wait { token } => {
                 let (guard, _) = REGION_SEARCHES
                     .1
                     .wait_timeout_while(searches, SEARCH_WAIT, |searches| {
-                        searches.running.running(chain, view)
+                        searches.running.running(token)
                     })
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
                 searches = guard;
-                if let Some(found) = searches.running.handed(chain, view, seen) {
-                    return Some(found);
+                if let Some(found) = searches.running.handed(token) {
+                    return Ok(found);
                 }
-                waited = true;
+                if searches.running.running(token) {
+                    // Still running past the wait: search beside it.
+                    return Err(searches.running.start(chain, view, Instant::now()));
+                }
             }
         }
     }
@@ -5118,8 +5115,8 @@ unsafe fn describe_in_view(
         let window = window_handle;
         let found = region_search_taken(&props.chain, view_key, window);
         let (regions, texts) = match found {
-            Some(found) => found,
-            None => {
+            Ok(found) => found,
+            Err(token) => {
                 let own_field = element
                     .CurrentNativeWindowHandle()
                     .map(|handle| handle.0 as i64)
@@ -5128,11 +5125,7 @@ unsafe fn describe_in_view(
                     .lock()
                     .ok()
                     .map(|mut changes| changes.mark(window, own_field));
-                let mut running = RunningSearch {
-                    chain: &props.chain,
-                    view: view_key,
-                    done: false,
-                };
+                let mut running = RunningSearch { token, done: false };
                 let (regions, texts) = search_held_regions(
                     uia,
                     root,
@@ -5153,7 +5146,7 @@ unsafe fn describe_in_view(
                     );
                     searches
                         .running
-                        .finish(&props.chain, view_key, regions.clone(), texts.clone());
+                        .finish(token, regions.clone(), texts.clone());
                 }
                 running.done = true;
                 REGION_SEARCHES.1.notify_all();
@@ -5613,12 +5606,12 @@ unsafe fn search_held_regions(
     else {
         return (HeldRegions::Unknown, TextsBeside::default());
     };
-    // Whether a password field was among them, by its kept facts: where one
-    // was, the walks' unfinished answer stands for the element too.
-    let password_found = find.is_some()
-        && editable
-            .iter()
-            .any(|node| node_facts(node, true).is_password);
+    // Whether a password field was among them, by its kept facts or, with
+    // no cache, asked now: where one was, the walks' unfinished answer
+    // stands for the element too.
+    let password_found = editable
+        .iter()
+        .any(|node| node_facts(node, find.is_some()).is_password);
     let texts = texts_beside_from(
         chain,
         editable.iter().map(|node| {

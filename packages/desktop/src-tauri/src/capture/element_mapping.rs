@@ -751,28 +751,33 @@ impl RegionMemo {
 /// The window searches the workers are running, so that a description of a
 /// path a search is already running for waits for that search and takes what
 /// it found ([`SearchHandOff::handed`]), instead of searching the same window
-/// beside it. What it takes was found by a search that was running when it
-/// began to wait, whatever changed in the window during that search.
+/// beside it. A description waits only on a search that began within
+/// [`REGION_MEMO_TIME`] before it, the time a kept search is taken again
+/// ([`RegionMemo`]); each search is registered under its own token, so that
+/// its end clears only its own registration and is handed only to those
+/// that waited on it.
 #[derive(Debug, Default)]
 pub struct SearchHandOff {
-    running: Vec<(Vec<Vec<i32>>, u8)>,
-    finished: u64,
-    last: Option<HandedSearch>,
+    running: Vec<RunningEntry>,
+    issued: u64,
+    finished: Vec<(u64, HeldRegions, TextsBeside)>,
 }
 
-/// The last search a [`SearchHandOff`] saw finish: its path, view, number
-/// and what it found.
-type HandedSearch = (Vec<Vec<i32>>, u8, u64, HeldRegions, TextsBeside);
+/// A registered search: its token, path, view and start.
+type RunningEntry = (u64, Vec<Vec<i32>>, u8, Instant);
+
+/// How many finished searches a [`SearchHandOff`] keeps for their waiters.
+const HANDED_KEPT: usize = 8;
 
 /// What a description does about its window's search ([`SearchHandOff::turn`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SearchTurn {
-    /// It searches; where its path has identities the search is registered,
-    /// and must be finished or abandoned.
-    Search,
-    /// A search for the same path is running: wait for it, then ask
-    /// [`SearchHandOff::handed`] with `seen`.
-    Wait { seen: u64 },
+    /// It searches; where its path has identities the search is registered
+    /// under `token`, and must be finished or abandoned.
+    Search { token: Option<u64> },
+    /// A search for the same path began within its time and is running:
+    /// wait for it, then ask [`SearchHandOff::handed`] with its `token`.
+    Wait { token: u64 },
 }
 
 impl SearchHandOff {
@@ -780,65 +785,72 @@ impl SearchHandOff {
         RegionMemo::path_ids(chain).map(|ids| (ids, view))
     }
 
-    /// Whether to search or to wait for the search running for this path.
-    pub fn turn(&mut self, chain: &[ChainNode], view: u8) -> SearchTurn {
-        let Some(key) = Self::key(chain, view) else {
-            return SearchTurn::Search;
+    /// Whether to search, registered, or to wait for the newest search of
+    /// this path that began within [`REGION_MEMO_TIME`] before `now`.
+    pub fn turn(&mut self, chain: &[ChainNode], view: u8, now: Instant) -> SearchTurn {
+        let Some((ids, kept_view)) = Self::key(chain, view) else {
+            return SearchTurn::Search { token: None };
         };
-        if self.running.contains(&key) {
-            return SearchTurn::Wait {
-                seen: self.finished,
-            };
+        let waited_on = self
+            .running
+            .iter()
+            .filter(|(_, running_ids, running_view, started)| {
+                *running_ids == ids
+                    && *running_view == kept_view
+                    && now.saturating_duration_since(*started) < REGION_MEMO_TIME
+            })
+            .max_by_key(|(_, _, _, started)| *started);
+        if let Some((token, ..)) = waited_on {
+            return SearchTurn::Wait { token: *token };
         }
-        self.running.push(key);
-        SearchTurn::Search
+        SearchTurn::Search {
+            token: self.start(chain, view, now),
+        }
     }
 
-    /// Whether a search for this path is running.
-    pub fn running(&self, chain: &[ChainNode], view: u8) -> bool {
-        Self::key(chain, view).is_some_and(|key| self.running.contains(&key))
+    /// Register a search of this path starting at `now`, whatever else is
+    /// running: its token, `None` for a path without identities.
+    pub fn start(&mut self, chain: &[ChainNode], view: u8, now: Instant) -> Option<u64> {
+        let (ids, view) = Self::key(chain, view)?;
+        self.issued += 1;
+        self.running.push((self.issued, ids, view, now));
+        Some(self.issued)
     }
 
-    /// A registered search finished with what it found. One that did not
-    /// complete is handed to nobody.
-    pub fn finish(
-        &mut self,
-        chain: &[ChainNode],
-        view: u8,
-        regions: HeldRegions,
-        texts: TextsBeside,
-    ) {
-        let Some(key) = Self::key(chain, view) else {
+    /// Whether the search registered under `token` is running.
+    pub fn running(&self, token: u64) -> bool {
+        self.running.iter().any(|(running, ..)| *running == token)
+    }
+
+    /// The search registered under `token` finished with what it found. One
+    /// that did not complete is handed to nobody.
+    pub fn finish(&mut self, token: Option<u64>, regions: HeldRegions, texts: TextsBeside) {
+        let Some(token) = token else {
             return;
         };
-        self.running.retain(|running| *running != key);
-        self.finished += 1;
-        self.last = match regions {
-            HeldRegions::Unknown => None,
-            regions => Some((key.0, key.1, self.finished, regions, texts)),
-        };
-    }
-
-    /// A registered search that ended with nothing to hand over.
-    pub fn abandon(&mut self, chain: &[ChainNode], view: u8) {
-        if let Some(key) = Self::key(chain, view) {
-            self.running.retain(|running| *running != key);
+        self.abandon(Some(token));
+        if regions != HeldRegions::Unknown {
+            if self.finished.len() == HANDED_KEPT {
+                self.finished.remove(0);
+            }
+            self.finished.push((token, regions, texts));
         }
     }
 
-    /// What the search this path waited for found: the last search to
-    /// finish, where it was for this path and finished after the wait began
-    /// (`seen`).
-    pub fn handed(
-        &self,
-        chain: &[ChainNode],
-        view: u8,
-        seen: u64,
-    ) -> Option<(HeldRegions, TextsBeside)> {
-        let key = Self::key(chain, view)?;
-        let (ids, kept_view, number, regions, texts) = self.last.as_ref()?;
-        (*ids == key.0 && *kept_view == key.1 && *number > seen)
-            .then(|| (regions.clone(), texts.clone()))
+    /// The search registered under `token` ended with nothing to hand over.
+    pub fn abandon(&mut self, token: Option<u64>) {
+        if let Some(token) = token {
+            self.running.retain(|(running, ..)| *running != token);
+        }
+    }
+
+    /// What the search registered under `token` found, once it finished
+    /// complete.
+    pub fn handed(&self, token: u64) -> Option<(HeldRegions, TextsBeside)> {
+        self.finished
+            .iter()
+            .find(|(finished, ..)| *finished == token)
+            .map(|(_, regions, texts)| (regions.clone(), texts.clone()))
     }
 }
 
@@ -4543,21 +4555,86 @@ mod tests {
     #[test]
     fn a_description_of_a_path_already_searched_waits_and_takes_what_that_search_found() {
         let chain = file_name_chain();
+        let now = Instant::now();
         let mut searches = SearchHandOff::default();
-        assert_eq!(searches.turn(&chain, 0), SearchTurn::Search);
-        assert!(searches.running(&chain, 0));
-        let SearchTurn::Wait { seen } = searches.turn(&chain, 0) else {
+        let SearchTurn::Search { token: Some(first) } = searches.turn(&chain, 0, now) else {
+            panic!("the first description does not search, registered");
+        };
+        assert!(searches.running(first));
+        let SearchTurn::Wait { token } = searches.turn(&chain, 0, now) else {
             panic!("a second description searches beside the first");
         };
-        assert_eq!(searches.handed(&chain, 0, seen), None);
-        searches.finish(&chain, 0, holder(2), TextsBeside(vec!["x".into()]));
-        assert!(!searches.running(&chain, 0));
+        assert_eq!(token, first);
+        assert_eq!(searches.handed(token), None);
+        searches.finish(Some(first), holder(2), TextsBeside(vec!["x".into()]));
+        assert!(!searches.running(first));
         assert_eq!(
-            searches.handed(&chain, 0, seen),
+            searches.handed(token),
             Some((holder(2), TextsBeside(vec!["x".into()])))
         );
         // A description that comes after it finished searches anew.
-        assert_eq!(searches.turn(&chain, 0), SearchTurn::Search);
+        assert!(matches!(
+            searches.turn(&chain, 0, now),
+            SearchTurn::Search { token: Some(_) }
+        ));
+    }
+
+    #[test]
+    fn a_search_is_handed_only_to_a_description_within_its_time_of_its_start() {
+        let chain = file_name_chain();
+        let now = Instant::now();
+        let mut searches = SearchHandOff::default();
+        let SearchTurn::Search { token: Some(first) } = searches.turn(&chain, 0, now) else {
+            panic!("no search");
+        };
+        assert_eq!(
+            searches.turn(&chain, 0, now + REGION_MEMO_TIME / 2),
+            SearchTurn::Wait { token: first }
+        );
+        // Past its time, a description searches itself, registered: what the
+        // running search finds would miss more than that time before it.
+        let SearchTurn::Search {
+            token: Some(second),
+        } = searches.turn(&chain, 0, now + REGION_MEMO_TIME)
+        else {
+            panic!("a description waits on a search older than its time");
+        };
+        assert_ne!(second, first);
+        // One that comes now waits on the newer search.
+        assert_eq!(
+            searches.turn(&chain, 0, now + REGION_MEMO_TIME),
+            SearchTurn::Wait { token: second }
+        );
+    }
+
+    #[test]
+    fn a_search_ends_only_its_own_registration_and_is_handed_only_to_its_own_waiters() {
+        let chain = file_name_chain();
+        let now = Instant::now();
+        let mut searches = SearchHandOff::default();
+        let SearchTurn::Search { token: Some(first) } = searches.turn(&chain, 0, now) else {
+            panic!("no search");
+        };
+        // A description whose wait ran out searches itself, registered.
+        let Some(second) = searches.start(&chain, 0, now) else {
+            panic!("a search after a wait is not registered");
+        };
+        searches.finish(Some(first), holder(1), TextsBeside::default());
+        assert!(searches.running(second));
+        assert_eq!(searches.handed(second), None);
+        assert_eq!(
+            searches.turn(&chain, 0, now),
+            SearchTurn::Wait { token: second }
+        );
+        searches.finish(Some(second), holder(2), TextsBeside::default());
+        assert_eq!(
+            searches.handed(second),
+            Some((holder(2), TextsBeside::default()))
+        );
+        assert_eq!(
+            searches.handed(first),
+            Some((holder(1), TextsBeside::default()))
+        );
     }
 
     #[test]
@@ -4565,29 +4642,48 @@ mod tests {
         let chain = file_name_chain();
         let mut other = file_name_chain();
         other[3].runtime_id = vec![40];
+        let now = Instant::now();
         let mut searches = SearchHandOff::default();
-        assert_eq!(searches.turn(&chain, 0), SearchTurn::Search);
+        let SearchTurn::Search { token: Some(first) } = searches.turn(&chain, 0, now) else {
+            panic!("no search");
+        };
         // Another path, or another view, searches beside it.
-        assert_eq!(searches.turn(&other, 0), SearchTurn::Search);
-        assert_eq!(searches.turn(&chain, 1), SearchTurn::Search);
-        let SearchTurn::Wait { seen } = searches.turn(&chain, 0) else {
+        let SearchTurn::Search {
+            token: Some(of_other),
+        } = searches.turn(&other, 0, now)
+        else {
+            panic!("another path waits");
+        };
+        let SearchTurn::Search {
+            token: Some(in_raw),
+        } = searches.turn(&chain, 1, now)
+        else {
+            panic!("another view waits");
+        };
+        let SearchTurn::Wait { token } = searches.turn(&chain, 0, now) else {
             panic!("no wait");
         };
-        searches.finish(&other, 0, holder(1), TextsBeside::default());
-        assert_eq!(searches.handed(&chain, 0, seen), None);
+        searches.finish(Some(of_other), holder(1), TextsBeside::default());
+        assert_eq!(searches.handed(token), None);
         // A search that did not complete hands nothing over.
-        searches.finish(&chain, 0, HeldRegions::Unknown, TextsBeside::default());
-        assert_eq!(searches.handed(&chain, 0, seen), None);
+        searches.finish(Some(first), HeldRegions::Unknown, TextsBeside::default());
+        assert_eq!(searches.handed(token), None);
+        assert!(!searches.running(first));
         // One abandoned frees its path.
-        searches.finish(&chain, 1, holder(1), TextsBeside::default());
-        assert_eq!(searches.turn(&chain, 1), SearchTurn::Search);
-        searches.abandon(&chain, 1);
-        assert!(!searches.running(&chain, 1));
+        searches.abandon(Some(in_raw));
+        assert!(!searches.running(in_raw));
+        assert!(matches!(
+            searches.turn(&chain, 1, now),
+            SearchTurn::Search { token: Some(_) }
+        ));
         // A path without identities is never registered.
         let mut unnamed = file_name_chain();
         unnamed[2].runtime_id = Vec::new();
-        assert_eq!(searches.turn(&unnamed, 0), SearchTurn::Search);
-        assert!(!searches.running(&unnamed, 0));
+        assert_eq!(
+            searches.turn(&unnamed, 0, now),
+            SearchTurn::Search { token: None }
+        );
+        assert_eq!(searches.start(&unnamed, 0, now), None);
     }
 
     #[test]
