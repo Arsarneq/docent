@@ -1197,7 +1197,31 @@ pub fn settled_regions(
     // where the path was read again and the element has an identity to be
     // found by.
     let element_at = chain.len().checked_sub(1);
-    let changed_at = |index: usize, node: &ChainNode| {
+    // A node above it that the click took out of the window (a list it
+    // swaps for another) keeps the name read at the click too, on facts
+    // already held: where neither it nor any node below it on the path
+    // reported editable (a password field among them) or holding a region at
+    // the click, and the search taken at the write (a kept one where one is
+    // within its time) finds no editable element at or below the nearest
+    // node above it that is still there. `searched_holder` is that search's
+    // innermost holder; `None` where no search tells which nodes hold none.
+    let gone_ancestor_kept = |index: usize, searched_holder: Option<Option<usize>>| {
+        let Some(holder) = searched_holder else {
+            return false;
+        };
+        let still_there = (0..index)
+            .rev()
+            .find(|&above| live_of(&chain[above]).is_some());
+        element_at.is_some_and(|element| index < element)
+            && live_of(&chain[index]).is_none()
+            && !live_chain.is_empty()
+            && !chain[index].runtime_id.is_empty()
+            && chain[index..]
+                .iter()
+                .all(|below| !below.editable && !below.holds_editable)
+            && still_there.is_some_and(|above| holder.is_none_or(|holder| holder < above))
+    };
+    let changed_at = |index: usize, node: &ChainNode, searched_holder: Option<Option<usize>>| {
         let plain_element = Some(index) == element_at
             && !node.editable
             && !node.holds_editable
@@ -1205,7 +1229,7 @@ pub fn settled_regions(
                 Some(live) => !live.editable && !live.holds_editable,
                 None => !live_chain.is_empty() && !node.runtime_id.is_empty(),
             };
-        !plain_element && changed(node)
+        !plain_element && !gone_ancestor_kept(index, searched_holder) && changed(node)
     };
     // A node found editable now and not at the click: what it holds was
     // entered, and no text of it is known, so no node of the chain keeps its
@@ -1233,7 +1257,7 @@ pub fn settled_regions(
             renamed: chain
                 .iter()
                 .enumerate()
-                .filter(|(index, node)| changed_at(*index, node))
+                .filter(|(index, node)| changed_at(*index, node, None))
                 .map(|(index, _)| index)
                 .collect(),
         };
@@ -1254,14 +1278,15 @@ pub fn settled_regions(
     let holds_at_the_search = chain
         .iter()
         .rposition(|node| live_of(node).is_some_and(|live| live.holds_editable));
+    let innermost_holder = innermost_holder.max(holds_at_the_search);
     let renamed = chain
         .iter()
         .enumerate()
-        .filter(|(index, node)| changed_at(*index, node))
+        .filter(|(index, node)| changed_at(*index, node, Some(innermost_holder)))
         .map(|(index, _)| index)
         .collect();
     HeldRegions::Read {
-        innermost_holder: innermost_holder.max(holds_at_the_search),
+        innermost_holder,
         renamed,
     }
 }
@@ -4830,6 +4855,149 @@ mod tests {
             ..chain_props(chain, HeldRegions::Unknown)
         });
         assert_eq!(el.name, None);
+    }
+
+    #[test]
+    fn a_node_above_the_clicked_element_gone_after_the_click_keeps_the_name_read_at_the_click() {
+        // Start's "#" header: the click swaps the list it was read in for
+        // another list of the same name.
+        let chain = vec![
+            node_with_id("Window", "Start", 1),
+            node_with_id("SemanticZoom", "All", 2),
+            node_with_id("List", "All", 3),
+            node_with_id("Group", "#", 4),
+        ];
+        let live = vec![
+            chain[0].clone(),
+            chain[1].clone(),
+            node_with_id("List", "All", 5),
+        ];
+        let settled = settled_regions(&chain, false, &live, HeldRegions::none());
+        assert_eq!(settled, HeldRegions::none());
+        let el = map_element(&NativeElementProperties {
+            held_regions: settled,
+            ..chain_props(chain.clone(), HeldRegions::Unknown)
+        });
+        assert_eq!(
+            el.selector,
+            "Window:Start > SemanticZoom:All > List:All > Group:#"
+        );
+        // Not where the search finds an editable element at or below the
+        // nearest node of the path still there.
+        let holder = HeldRegions::Read {
+            innermost_holder: Some(1),
+            renamed: Vec::new(),
+        };
+        assert_eq!(
+            settled_regions(&chain, false, &live, holder),
+            HeldRegions::Read {
+                innermost_holder: Some(1),
+                renamed: vec![2],
+            }
+        );
+        // Nor where it reported part of itself editable at the click.
+        let mut reported = chain.clone();
+        reported[2].holds_editable = true;
+        assert_eq!(
+            settled_regions(&reported, false, &live, HeldRegions::none()),
+            HeldRegions::Read {
+                innermost_holder: None,
+                renamed: vec![2],
+            }
+        );
+        // Nor where it was found again with another name.
+        let mut renamed_live = chain[..3].to_vec();
+        renamed_live[2].name = "Most used".into();
+        assert_eq!(
+            settled_regions(&chain, false, &renamed_live, HeldRegions::none()),
+            HeldRegions::Read {
+                innermost_holder: None,
+                renamed: vec![2],
+            }
+        );
+        // Nor where another field's value stands in the name.
+        let el = map_element(&NativeElementProperties {
+            held_regions: settled_regions(&chain, false, &live, HeldRegions::none()),
+            texts_beside: TextsBeside(vec!["All".into()]),
+            ..chain_props(chain, HeldRegions::Unknown)
+        });
+        assert_eq!(el.selector, "Window:Start > SemanticZoom > List > Group:#");
+    }
+
+    #[test]
+    fn the_start_list_swapped_by_a_click_on_its_header_keeps_its_name() {
+        // The chain and the point as a PC run read them at a click on "#".
+        let chain = vec![
+            node_with_id("Pane", "Desktop 1", 1),
+            node_with_id("Window", "Start", 2),
+            node_with_id("Window", "", 3),
+            node_with_id("SemanticZoom", "All", 4),
+            node_with_id("List", "All", 5),
+            node_with_id("Group", "#", 6),
+        ];
+        let live = vec![
+            chain[0].clone(),
+            chain[1].clone(),
+            chain[2].clone(),
+            chain[3].clone(),
+            node_with_id("List", "All", 7),
+        ];
+        let searched = HeldRegions::Read {
+            innermost_holder: Some(1),
+            renamed: Vec::new(),
+        };
+        let settled = settled_regions(&chain, false, &live, searched.clone());
+        assert_eq!(settled, searched);
+        let el = map_element(&NativeElementProperties {
+            held_regions: settled,
+            window_root_offset: Some(1),
+            ..chain_props(chain, HeldRegions::Unknown)
+        });
+        assert_eq!(
+            el.selector,
+            "Pane > Window:Start > Window > SemanticZoom:All > List:All > Group:#"
+        );
+    }
+
+    #[test]
+    fn a_node_gone_after_the_click_with_a_field_below_it_read_at_the_click_has_no_name() {
+        // A form group the click removes, read at the click with a field in
+        // it on the path: a text field, or a password field, which reports
+        // editable too.
+        let chain = vec![
+            node_with_id("Window", "Sign in", 1),
+            node_with_id("Group", "Account", 2),
+            node_with_id("Edit", "Password", 3),
+        ];
+        let live = vec![chain[0].clone()];
+        let mut read = chain.clone();
+        read[2].editable = true;
+        assert_eq!(
+            settled_regions(&read, false, &live, HeldRegions::none()),
+            HeldRegions::Read {
+                innermost_holder: None,
+                renamed: vec![1, 2],
+            }
+        );
+        // A kept search taken at the write that found a field under the node
+        // still there above it withholds the name too.
+        let mut button = chain.clone();
+        button[2] = node_with_id("Button", "Next", 3);
+        assert_eq!(
+            settled_regions(
+                &button,
+                false,
+                &live,
+                HeldRegions::Read {
+                    innermost_holder: Some(0),
+                    renamed: Vec::new(),
+                }
+            ),
+            HeldRegions::Read {
+                innermost_holder: Some(0),
+                renamed: vec![1],
+            }
+        );
     }
 
     #[test]
