@@ -10,6 +10,13 @@
  * corpus/out/desktop-windows-vectors/<fixture>.vecdump.json as
  * `{ fixture, window_title, element, tree_snapshot, ground_truth_node_id }`.
  *
+ * The dump's `element` is the native layer's description as the action stream
+ * carries it, ahead of the storage chokepoint. A vector holds the element as it
+ * is stored, so the assembler first passes it through the real chokepoint
+ * (packages/desktop/src/adapter-tauri.js, `_redactSensitive`): the fields that
+ * are internal to the stream are deleted there, and a sensitive field is
+ * masked there, exactly as in a recording.
+ *
  * This script turns each dump into a committed-shape conformance vector
  * (corpus/vector.schema.json): it splits `element` into element_facts (the
  * non-locator fact fields) + locators (the candidate set), AUGMENTS
@@ -54,6 +61,39 @@ import {
 } from '../corpus/lib/vector-meta-schema.js';
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('.', import.meta.url)), '..');
+
+/**
+ * The desktop storage chokepoint, loaded from the real adapter. The adapter
+ * dereferences the Tauri surface when it loads, so a stand-in is installed for
+ * the import alone (the corpus-assemble-desktop.js technique) and the global is
+ * put back after it.
+ */
+async function loadStorageChokepoint() {
+  const had = Object.hasOwn(globalThis, 'window');
+  const before = globalThis.window;
+  globalThis.window = {
+    __TAURI__: {
+      core: { invoke: async () => undefined },
+      event: { listen: async () => () => {} },
+    },
+  };
+  try {
+    const { _testOnly } = await import('../packages/desktop/src/adapter-tauri.js');
+    return _testOnly.redactSensitive;
+  } finally {
+    if (had) globalThis.window = before;
+    else delete globalThis.window;
+  }
+}
+
+const redactSensitive = await loadStorageChokepoint();
+
+/** The dump's element as the desktop app stores it; the dump is left as read. */
+function storedElement(element) {
+  const action = { element: structuredClone(element) };
+  redactSensitive(action);
+  return action.element;
+}
 
 /** Strategies production leaves unmeasured at capture; the harness measures them. */
 const HARNESS_MEASURED = new Set(['labeled_by', 'tree_path']);
@@ -134,7 +174,7 @@ function vectorKey(elementFacts) {
  */
 export function buildDesktopVector(dump) {
   const { fixture, window_title, tree_snapshot: snapshot, ground_truth_node_id: gt } = dump;
-  const { locators: capturedLocators, ...elementFacts } = dump.element;
+  const { locators: capturedLocators, ...elementFacts } = storedElement(dump.element);
 
   const locators = capturedLocators.map((l) => {
     if (!HARNESS_MEASURED.has(l.strategy)) return l;

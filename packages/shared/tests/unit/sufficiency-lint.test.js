@@ -480,6 +480,56 @@ describe('Sufficiency lint: predicate pins', () => {
     });
   });
 
+  // A drop's dragged element is an element description like the one acted
+  // on, and both masking predicates read it too.
+  const dropWith = (sourceElement) =>
+    doc('extension', [
+      {
+        type: 'drop',
+        x: 1,
+        y: 2,
+        context_id: 1,
+        capture_mode: 'dom',
+        element: el({ locators: [{ strategy: 'css', value: '#bin' }] }),
+        source_element: sourceElement,
+      },
+    ]);
+
+  it("masking-honesty reads a drop's dragged element", () => {
+    const leakedText = lintRecordingFile(dropWith(el({ redacted: true, text: 'leaked' })));
+    assert.ok(ids(leakedText).includes('fail:masking-honesty'));
+    const honest = lintRecordingFile(dropWith(el({ redacted: true, text: null })));
+    assert.ok(!ids(honest).includes('fail:masking-honesty'));
+    assert.ok(!ids(lintRecordingFile(dropWith(null))).includes('fail:masking-honesty'));
+  });
+
+  it("masked-locator-honesty reads a drop's dragged element", () => {
+    const unmasked = lintRecordingFile(
+      dropWith(
+        el({
+          redacted: true,
+          text: null,
+          locators: [{ strategy: 'text', value: 'leaked', match_count: 1, match_index: 0 }],
+        }),
+      ),
+    );
+    assert.ok(ids(unmasked).includes('fail:masked-locator-honesty'));
+    const claimed = lintRecordingFile(
+      dropWith(el({ locators: [{ strategy: 'text', value: '••••••••', masked: true }] })),
+    );
+    assert.ok(ids(claimed).includes('fail:masked-locator-honesty'));
+    const honest = lintRecordingFile(
+      dropWith(
+        el({
+          redacted: true,
+          text: null,
+          locators: [{ strategy: 'text', value: '••••••••', masked: true }],
+        }),
+      ),
+    );
+    assert.ok(!ids(honest).includes('fail:masked-locator-honesty'));
+  });
+
   it('key-nonempty fires on an empty key', () => {
     const bad = lintRecordingFile(
       doc('extension', [

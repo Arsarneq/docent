@@ -1311,8 +1311,9 @@ function unitCopyForSide(sideProject, recording_id) {
  * for the recording. This is the `base` side of the fast-forward
  * ({@link isContentFastForward}) check the reconcile phase uses to decide whether
  * a `changed-incoming` version may be auto-applied: the incoming
- * version is auto-applied only when it RETAINS every committed step record present
- * in this last-agreed version (a true append-only fast-forward).
+ * version is auto-applied only when it holds every committed step record of
+ * this last-agreed version unchanged and no other record under its uuid (a
+ * true append-only fast-forward, sync-protocol SP-12).
  *
  * @param {import('./sync-types.js').BaselineRecord | null} baseline - the per-project baseline
  * @param {string|null} recording_id - the recording id, or null for a project Unit

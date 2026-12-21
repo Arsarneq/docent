@@ -7,15 +7,17 @@
  * baseline) WITHOUT a Review — but ONLY when the adoption is provably lossless: a
  * true **fast-forward**, where the incoming version is an append-only superset of
  * the Sync_Baseline (it RETAINS every committed step record present in the
- * baseline and merely adds more). A non-superset incoming version — history
- * rewritten, or a committed step record dropped — is surprising enough that it is
+ * baseline, with the same uuid and the same content, and merely adds more). A
+ * non-superset incoming version — a committed step record dropped or changed —
+ * is surprising enough that it is
  * STILL held for Review even with the toggle ON, because silently adopting it
  * could discard a committed record.
  *
  * This property drives the FULL `sync()` orchestrator with Auto-Accept-Updates
  * ON over a large space of `changed-incoming` recordings, each of which is EITHER
- * a clean fast-forward (incoming retains every baseline step uuid, plus appends
- * ≥1 new one) OR a non-fast-forward (incoming DROPS a baseline step uuid). For
+ * a clean fast-forward (incoming holds every baseline step record unchanged,
+ * plus appends ≥1 new one) OR a non-fast-forward (incoming DROPS a baseline
+ * step record; a record changed in place is pinned by the cases below). For
  * every generated cycle it pins the exact split:
  *
  *   - `result.autoAppliedUpdates` = EXACTLY the append-only-superset unitRefs, and
@@ -35,13 +37,15 @@
  *
  * The file also directly unit-tests the two exported predicates: the
  * step-history building block `isAppendOnlySuperset` (a candidate is a superset of
- * a base IFF it retains every step-record uuid present in the base, across both
+ * a base IFF it holds every step record present in the base unchanged and no
+ * other record under its uuid, across both
  * recording- and project-level UnitCopies, with a null/absent base treated as
  * having no records — anything is a superset of nothing); and the predicate the
  * orchestrator's gate ACTUALLY consults, `isContentFastForward` (an append-only
  * step superset that ALSO changes nothing else, so a rename or metadata-only edit
- * is NOT a fast-forward and defers to Review even with the toggle ON). A
- * deterministic end-to-end regression drives the full cycle for the rename case.
+ * is NOT a fast-forward and defers to Review even with the toggle ON).
+ * Deterministic end-to-end cases drive the full cycle for a rename and for a
+ * step record held with other content beside an appended one.
  *
  * `fetch` is mocked exactly as in `sync-client.test.js` / the sibling property
  * tests (`makeResponse`-style stubs dispatched per project_id; PUT → 200), the
@@ -885,64 +889,170 @@ describe('Auto-applied fast-forward requires an append-only superset', () => {
       baselineBefore,
     );
   });
+
+  // Regression: no issue. With Auto-accept updates on, an incoming version that
+  // held a baseline step record with other content, beside an appended record,
+  // was adopted without review (sync protocol SP-12).
+  it('regression_noissue_auto_accept_holds_a_step_record_changed_in_place_for_review', async () => {
+    const ID = '018f0000-0000-7000-8000-000000000022';
+    const REC = '018f0000-0000-7000-8000-0000000000c2';
+
+    const localRec = {
+      recording_id: REC,
+      name: 'rec',
+      created_at: '2026-01-01T00:00:00.000Z',
+      steps: [{ uuid: 'b-1', logical_id: 'a', step_number: 0, deleted: false, narration: 'mine' }],
+    };
+    // The server holds b-1 with other content, beside an appended record.
+    const incomingRec = {
+      ...localRec,
+      steps: [
+        { uuid: 'b-1', logical_id: 'a', step_number: 0, deleted: false, narration: 'other' },
+        { uuid: 'x-1', logical_id: 'b', step_number: 1, deleted: false, narration: 'added' },
+      ],
+    };
+
+    const localProject = {
+      project_id: ID,
+      name: 'Project',
+      created_at: '2026-01-01T00:00:00.000Z',
+      recordings: [localRec],
+    };
+    const incomingProject = { ...localProject, recordings: [incomingRec] };
+
+    const seed = createEmptySyncState();
+    advanceBaseline(seed, ID, projectProjection(localProject));
+    setSettings(seed, { autoAcceptUpdates: true, autoAcceptDeletions: false });
+    const baselineBefore = getRecordingBaselineDigest(getBaseline(seed, ID), REC);
+
+    installMockFetch(
+      [{ project_id: ID, name: 'Project' }],
+      new Map([[ID, buildPayload(incomingProject)]]),
+    );
+
+    const store = makeStore(seed);
+    const { result, projects } = await sync(
+      SERVER,
+      null,
+      [localProject],
+      STUB_SCHEMA,
+      passValidator,
+      store,
+      makeLiveState(),
+    );
+
+    const unitRef = `${ID}:${REC}`;
+    assert.deepEqual(result.autoAppliedUpdates, [], 'not adopted with the toggle ON');
+    assert.deepEqual(result.review, [unitRef], 'held for Review');
+    assert.deepEqual(result.conflicts, []);
+    const merged = projects.find((p) => p.project_id === ID);
+    assert.deepEqual(
+      merged.recordings.find((r) => r.recording_id === REC),
+      recordingProjection(localRec),
+      'the local recording is untouched',
+    );
+    assert.equal(
+      getRecordingBaselineDigest(getBaseline(store.getState(), ID), REC),
+      baselineBefore,
+    );
+  });
 });
 
 // ─── isAppendOnlySuperset predicate (direct unit + property coverage) ─────────
 // The exported predicate is the single source of truth the toggle-ON gate
 // consults. Its defining property: a candidate is a superset of a base IFF it
-// retains every step-record uuid present in the base.
+// holds every step record present in the base unchanged and no other record
+// under its uuid.
 
-/** Build a recording-level UnitCopy whose steps carry exactly the given uuids. */
-function recordingWithUuids(uuids) {
+/**
+ * Build a recording-level UnitCopy whose steps carry exactly the given uuids.
+ * A step's content follows from its uuid alone, except the one named `changed`,
+ * which carries other content.
+ */
+function recordingWithUuids(uuids, changed) {
   return {
     recording_id: 'r',
     name: 'r',
     created_at: '2026-01-01T00:00:00.000Z',
-    steps: uuids.map((u, i) => ({ uuid: u, logical_id: 'a', step_number: i, deleted: false })),
+    steps: uuids.map((u) => ({
+      uuid: u,
+      logical_id: 'a',
+      step_number: 0,
+      deleted: false,
+      narration: u === changed ? 'changed' : `step ${u}`,
+    })),
   };
 }
 
 /**
  * Build a project-level UnitCopy that SPREADS the given uuids across two
- * recordings, so the predicate's project-level uuid collection (which flattens
- * across recordings) is exercised, not just the single-recording path.
+ * recordings, so the predicate's project-level record collection (which
+ * flattens across recordings) is exercised, not just the single-recording path.
+ * The step named `changed` carries other content, as in `recordingWithUuids`.
  */
-function projectWithUuids(uuids) {
+function projectWithUuids(uuids, changed) {
   const half = Math.ceil(uuids.length / 2);
   return {
     project_id: 'p',
     name: 'p',
     created_at: '2026-01-01T00:00:00.000Z',
-    recordings: [recordingWithUuids(uuids.slice(0, half)), recordingWithUuids(uuids.slice(half))],
+    recordings: [
+      recordingWithUuids(uuids.slice(0, half), changed),
+      recordingWithUuids(uuids.slice(half), changed),
+    ],
   };
 }
 
-describe('isAppendOnlySuperset: a candidate is a superset iff it retains every base step uuid', () => {
+describe('isAppendOnlySuperset: a candidate is a superset iff it holds every base step record unchanged and no other under its uuid', () => {
   it('holds for arbitrary base/candidate uuid sets (recording- and project-level)', () => {
     const arbUuids = fc.uniqueArray(
       fc.integer({ min: 0, max: 40 }).map((n) => `u-${n}`),
       { maxLength: 12 },
     );
     fc.assert(
-      fc.property(arbUuids, arbUuids, fc.boolean(), (baseUuids, candUuids, asProject) => {
-        const baseSet = new Set(baseUuids);
-        const candSet = new Set(candUuids);
-        const expected = [...baseSet].every((u) => candSet.has(u));
+      fc.property(
+        arbUuids,
+        arbUuids,
+        fc.boolean(),
+        fc.boolean(),
+        (baseUuids, candUuids, asProject, changeOne) => {
+          const baseSet = new Set(baseUuids);
+          const candSet = new Set(candUuids);
+          // With changeOne, the candidate carries other content for one record
+          // the base holds, when there is one.
+          const changed = changeOne ? baseUuids.find((u) => candSet.has(u)) : undefined;
+          const expected = [...baseSet].every((u) => candSet.has(u)) && changed === undefined;
 
-        const base = asProject ? projectWithUuids(baseUuids) : recordingWithUuids(baseUuids);
-        const candidate = asProject ? projectWithUuids(candUuids) : recordingWithUuids(candUuids);
+          const base = asProject ? projectWithUuids(baseUuids) : recordingWithUuids(baseUuids);
+          const candidate = asProject
+            ? projectWithUuids(candUuids, changed)
+            : recordingWithUuids(candUuids, changed);
 
-        assert.equal(
-          isAppendOnlySuperset(base, candidate),
-          expected,
-          'superset iff every base uuid is retained by the candidate',
-        );
-      }),
+          assert.equal(
+            isAppendOnlySuperset(base, candidate),
+            expected,
+            'superset iff the candidate holds every base record with its uuid and content',
+          );
+        },
+      ),
       { numRuns: 500 },
     );
   });
 
-  it('a candidate retaining every base uuid (with extras) is a superset', () => {
+  it('a candidate holding a base uuid with other content is not a superset', () => {
+    const base = recordingWithUuids(['b-1', 'b-2']);
+    const candidate = recordingWithUuids(['b-1', 'b-2', 'x-1'], 'b-1');
+    assert.equal(isAppendOnlySuperset(base, candidate), false);
+  });
+
+  it('a candidate holding a base uuid twice, once with other content, is not a superset', () => {
+    const base = recordingWithUuids(['b-1']);
+    const candidate = recordingWithUuids(['b-1', 'x-1']);
+    candidate.steps.push({ ...candidate.steps[0], narration: 'changed' });
+    assert.equal(isAppendOnlySuperset(base, candidate), false);
+  });
+
+  it('a candidate holding every base record unchanged (with extras) is a superset', () => {
     const base = recordingWithUuids(['b-1', 'b-2']);
     const candidate = recordingWithUuids(['b-1', 'b-2', 'x-1']);
     assert.equal(isAppendOnlySuperset(base, candidate), true);
@@ -1021,6 +1131,13 @@ describe('isContentFastForward: appends steps and changes nothing else', () => {
       isContentFastForward(rec('rec', ['b-1'], { a: 1 }), rec('rec', ['b-1'], { a: 2 })),
       false,
     );
+  });
+
+  it('a step changed in place beside an appended step is NOT a content fast-forward', () => {
+    const base = rec('rec', ['b-1']);
+    const candidate = rec('rec', ['b-1', 'x-1']);
+    candidate.steps[0] = { ...candidate.steps[0], narration: 'changed' };
+    assert.equal(isContentFastForward(base, candidate), false);
   });
 
   it('a history-dropping change is NOT a content fast-forward even with the same name', () => {

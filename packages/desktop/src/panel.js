@@ -64,9 +64,12 @@ import {
   renderProjectRowBadge,
   renderWorkflow,
   buildResolvedState,
+  routeWorkflow,
   syncRemovedNotice,
   syncSettledNotice,
   syncHaltMessage,
+  askToKeepSide,
+  DISCARD_QUESTION_STALE,
 } from '../shared/sync-conflict-ui.js';
 import { acceptReview, declineReview, resolveConflict } from '../shared/conflict-resolution.js';
 import { buildExport } from '../shared/lib/export-project.js';
@@ -2236,6 +2239,8 @@ function showSyncSummary(result) {
 const workflowBody = $('sync-workflow-body');
 /** The Unit whose resolution item the view shows or Settings covers, else null. */
 let openWorkflowUnitRef = null;
+// The item the open workflow shows, as it was when drawn: a keep is bound to it.
+let openWorkflowItem = null;
 
 /**
  * Attach a shared attention badge to a list row when its Unit needs attention.
@@ -2298,6 +2303,7 @@ function attachProjectRowBadges(li, badges) {
 /** Forget the open resolution item; the view in front stays. */
 function forgetOpenWorkflow() {
   openWorkflowUnitRef = null;
+  openWorkflowItem = null;
 }
 
 /**
@@ -2363,6 +2369,7 @@ function openConflictWorkflow(unitRef, requestedKind = null) {
   workflowBody.innerHTML = html;
   openWorkflowUnitRef = unitRef;
   showView('syncWorkflow');
+  openWorkflowItem = routeWorkflow(getSyncState(), unitRef, requestedKind).item;
 
   // Wire the shared action hooks to the shared resolution functions. Each
   // handler persists the mutated SyncState through the SyncStore and re-renders.
@@ -2421,26 +2428,44 @@ async function handleDeclineReview(unitRef) {
 
 /**
  * Resolve a Conflict by the user's keep-local / keep-incoming choice, through
- * the shared builder the extension uses too (sync-protocol SP-16).
+ * the shared builder the extension uses too (sync-protocol SP-16). The choice
+ * is bound to the conflict as the view showed it, and where, under an identity
+ * both sides hold, the other side holds a content the chosen side lacks, the
+ * keep discards it only once the person confirmed it, through the shared
+ * `askToKeepSide` the extension panel uses too.
  *
  * @param {string} unitRef
  * @param {('local'|'incoming')} side - which version the user chose to keep
  * @returns {Promise<void>}
  */
 async function handleResolveConflict(unitRef, side) {
-  const state = getSyncState();
-  const item = state && state.conflicts ? state.conflicts[unitRef] : null;
-  if (!item) {
+  const shown = openWorkflowUnitRef === unitRef ? openWorkflowItem : null;
+  if (!shown) {
     leaveWorkflow();
     return;
   }
+  const decision = await askToKeepSide(shown, side, (question) => confirm(question));
+  if (!decision) return;
 
+  // A sync can end while the question is open and replace the sync state, so
+  // the state, the item and the resolved state are read again after it, and
+  // resolveConflict carries the choice out only on the conflict as shown.
+  const state = getSyncState();
+  const item = state?.conflicts?.[unitRef];
+  if (!item) {
+    refreshOpenWorkflow();
+    return;
+  }
   // The shared builder both platforms' sync hosts use; a chosen side that is
   // absent is accepting the deletion.
   const resolvedState = buildResolvedState(item, side);
-
-  const result = resolveConflict(state, sessionState.projects, unitRef, resolvedState);
+  const result = resolveConflict(state, sessionState.projects, unitRef, resolvedState, decision);
   if (!result.ok) {
+    if (result.reason === 'stale' || result.reason === 'needs-confirmation') {
+      alert(DISCARD_QUESTION_STALE);
+      refreshOpenWorkflow();
+      return;
+    }
     openConflictWorkflow(unitRef);
     return;
   }

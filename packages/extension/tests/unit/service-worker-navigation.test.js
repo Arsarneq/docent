@@ -126,7 +126,12 @@ const commit = (url, transitionType, extra = {}) =>
   onCommitted({ frameId: 0, tabId: TAB, url, transitionType, transitionQualifiers: [], ...extra });
 
 /** Send a runtime message to the worker's listener and await its response. */
-const sendMessage = (message) => new Promise((resolve) => onMessage(message, {}, resolve));
+// A panel's requests come from the extension's own page (runtime ERT-7).
+const PANEL = {
+  id: 'test-extension',
+  url: 'chrome-extension://test-extension/sidepanel/index.html',
+};
+const sendMessage = (message) => new Promise((resolve) => onMessage(message, PANEL, resolve));
 
 /** Drain pending promise chains after a timer callback runs. */
 async function flush() {

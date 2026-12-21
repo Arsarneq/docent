@@ -1198,6 +1198,13 @@ input[type='password']:focus {
   color: var(--color-muted);
 }
 
+/* A notice that a choice discards something (SP-16): read as text, not as a
+   muted aside, and a long step name wraps rather than scrolling sideways. */
+.sync-workflow-note {
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
 .sync-workflow-redirect {
   font-size: 12px;
   color: var(--color-danger-on-soft);

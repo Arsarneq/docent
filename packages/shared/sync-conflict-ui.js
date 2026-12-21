@@ -40,6 +40,11 @@
 import { escapeHtml } from './views/render.js';
 import { resolveActiveSteps } from './lib/session.js';
 import { uuidv7 } from './lib/uuid-v7.js';
+import {
+  stepRecordsHeldDifferently,
+  unionStepRecords,
+  shownConflictDigest,
+} from './conflict-resolution.js';
 
 // ─── Stable interaction hooks (referenced by both panels) ─────────────────────
 
@@ -377,11 +382,20 @@ export function routeWorkflow(state, unitRef, requestedKind = null) {
  * @returns {string} HTML-safe label
  */
 function stepLabel(step, index) {
-  if (step.narration) return escapeHtml(step.narration);
-  if (step.step_type) {
-    return escapeHtml(step.step_type) + (step.expect ? ` (${escapeHtml(step.expect)})` : '');
-  }
-  return `Step ${index + 1}`;
+  return escapeHtml(stepLabelText(step) ?? `Step ${index + 1}`);
+}
+
+/**
+ * The plain-text label of a step ({@link stepLabel}): its narration, else its
+ * step type with an optional expectation; null when it has neither.
+ *
+ * @param {{narration?: string, step_type?: string, expect?: string}} step
+ * @returns {string|null}
+ */
+function stepLabelText(step) {
+  if (step.narration) return step.narration;
+  if (step.step_type) return step.step_type + (step.expect ? ` (${step.expect})` : '');
+  return null;
 }
 
 /**
@@ -504,6 +518,112 @@ export function renderReviewWorkflow(item, redirected = false, projectHeld = fal
   );
 }
 
+/** How many steps a discard question or notice names before it counts the rest. */
+const NAMED_STEPS = 5;
+
+/**
+ * The steps whose records a keep of `keep` discards
+ * ({@link stepRecordsHeldDifferently}), or, without `keep`, either keep can.
+ * One entry per step, named by the discarded record in the copy that holds it
+ * (this device's first, without `keep`): its place and label in that copy's
+ * Active View, marked when the record is not the version shown there, or named
+ * as a deleted step; in a project-level Conflict, with its recording.
+ *
+ * @param {import('./sync-types.js').ConflictItem} item
+ * @param {'local'|'incoming'|null} [keep]
+ * @returns {{ uuids: string[], names: string[] }} the record uuids, and one name per step
+ */
+function stepsHeldDifferently(item, keep = null) {
+  // Keeping a project changes only its own name and metadata (SP-16), so only a
+  // recording's keep can discard a step record's version.
+  if (item?.recording_id == null) return { uuids: [], names: [] };
+  const records = stepRecordsHeldDifferently(item?.local, item?.incoming, keep);
+  const uuids = [...new Set(records.map((r) => r.uuid))];
+  const steps = new Map();
+  for (const r of records) {
+    const scope = r.inProject ? (r.recording.recording_id ?? '') : '';
+    const key = `${scope}\n${r.record.logical_id ?? r.uuid}`;
+    if (!steps.has(key)) steps.set(key, { r, records: [] });
+    const step = steps.get(key);
+    // One step is named by the copy that holds its first discarded record.
+    if (step.r.holder === r.holder) step.records.push(r.record);
+  }
+  const names = [...steps.values()].map(({ r, records: discarded }) => {
+    const view = resolveActiveSteps(r.recording);
+    const index = view.findIndex((s) => s.logical_id === r.record.logical_id);
+    const where = r.inProject ? ` in "${r.recording.name ?? 'Untitled'}"` : '';
+    if (index < 0) {
+      const label = stepLabelText(r.record);
+      return `a deleted step${label ? ` "${label}"` : ''}${where}`;
+    }
+    const label = stepLabelText(view[index]);
+    // The record itself, not its uuid: one uuid can carry two records.
+    const earlier = discarded.includes(view[index]) ? '' : ' (an earlier version)';
+    return `step ${index + 1}${label ? ` "${label}"` : ''}${earlier}${where}`;
+  });
+  return { uuids, names };
+}
+
+/** The named steps as a list, the ones past {@link NAMED_STEPS} counted. */
+function listSteps(names) {
+  if (names.length <= NAMED_STEPS) return names.join(', ');
+  return `${names.slice(0, NAMED_STEPS).join(', ')}, and ${names.length - NAMED_STEPS} more`;
+}
+
+/**
+ * The question a panel asks before keeping `side` of a Conflict where, under
+ * an identity both sides hold, the other side holds a content that side lacks:
+ * keeping it discards those records of the other side (sync-protocol SP-16),
+ * each step named by the record discarded. Null when
+ * the choice discards nothing, so nothing is asked. Both platforms ask it,
+ * through {@link askToKeepSide}.
+ *
+ * @param {import('./sync-types.js').ConflictItem} item
+ * @param {'local'|'incoming'} side - the side the person chose to keep
+ * @returns {string|null}
+ */
+export function discardQuestionText(item, side) {
+  const { names } = stepsHeldDifferently(item, side);
+  if (names.length === 0) return null;
+  const count = `${names.length} step${names.length === 1 ? '' : 's'}`;
+  const [kept, other] =
+    side === 'local'
+      ? ['your version', 'the incoming version']
+      : ['the incoming version', 'your version'];
+  return (
+    `Keeping ${kept} discards ${other} of ${count}: ${listSteps(names)}. ` +
+    `This cannot be undone. Keep ${kept}?`
+  );
+}
+
+/**
+ * What a panel says when a choice taken on the conflict view was not carried
+ * out because the Conflict changed after it was shown; the view is drawn again.
+ */
+export const DISCARD_QUESTION_STALE =
+  'This conflict changed while you were deciding. Look at it again, then choose.';
+
+/**
+ * The decision both panels take when the person keeps `side` of a Conflict:
+ * bound to the Conflict as shown ({@link shownConflictDigest}), so that it is
+ * carried out only on that Conflict, and, where the keep discards the other
+ * version of step records, asked first ({@link discardQuestionText}) and
+ * carrying every one of the records the person confirmed (sync-protocol SP-16).
+ *
+ * @param {import('./sync-types.js').ConflictItem} item - the Conflict as shown
+ * @param {'local'|'incoming'} side - the side the person chose to keep
+ * @param {(question: string) => boolean | Promise<boolean>} ask - the panel's confirm
+ * @returns {Promise<{ keep: 'local'|'incoming', discardOtherVersions: string[], shown: string } | null>}
+ *   the options for `resolveConflict`, or null when the person said no
+ */
+export async function askToKeepSide(item, side, ask) {
+  const shown = shownConflictDigest(item);
+  const question = discardQuestionText(item, side);
+  if (question == null) return { keep: side, discardOtherVersions: [], shown };
+  if (!(await ask(question))) return null;
+  return { keep: side, discardOtherVersions: stepsHeldDifferently(item, side).uuids, shown };
+}
+
 /**
  * Render the local-vs-incoming chooser for a Conflict. Presents both the
  * local and the incoming versions side by side, each with a control to adopt that
@@ -516,6 +636,7 @@ export function renderReviewWorkflow(item, redirected = false, projectHeld = fal
  */
 export function renderConflictWorkflow(item, redirected = false) {
   const ref = escapeHtml(item.unitRef);
+  const discards = renderDiscardNotice(item);
   return (
     `<div class="sync-workflow sync-workflow--conflict" data-unit-ref="${ref}">` +
     renderRedirectNotice(redirected, 'conflict') +
@@ -526,6 +647,7 @@ export function renderConflictWorkflow(item, redirected = false) {
       ? ` Keeping the deleted side removes the ${item.unitRef.includes(':') ? 'recording' : 'project'}.`
       : '') +
     `</p>` +
+    discards +
     `<div class="sync-conflict-sides">` +
     `<div class="sync-conflict-side sync-conflict-side--local">` +
     `<h4 class="sync-conflict-side-title">Your version</h4>` +
@@ -541,6 +663,25 @@ export function renderConflictWorkflow(item, redirected = false) {
     `</div>` +
     `</div>` +
     `</div>`
+  );
+}
+
+/**
+ * The notice a conflict view shows when its two sides hold step records with
+ * different contents: those steps, and that a keep that discards one version
+ * asks first (sync-protocol SP-16).
+ *
+ * @param {import('./sync-types.js').ConflictItem} item
+ * @returns {string} HTML string, or `''` when no record is held so
+ */
+function renderDiscardNotice(item) {
+  const { names } = stepsHeldDifferently(item);
+  if (names.length === 0) return '';
+  const these = names.length === 1 ? 'this step' : 'these steps';
+  return (
+    `<p class="sync-workflow-desc sync-workflow-note" role="note">The two versions hold ${these} differently: ` +
+    `${escapeHtml(listSteps(names))}. Keeping one version can discard the other version of ` +
+    `${these}; if it does, you will be asked to confirm.</p>`
   );
 }
 
@@ -608,28 +749,11 @@ function latestPerLogicalId(steps) {
 }
 
 /**
- * Union the step records of two histories by `uuid` (first occurrence wins),
- * preserving the append-only history of BOTH sides. The result contains every
- * record from each side, so it satisfies `resolveConflict`'s append-only superset
- * requirement before any chosen-side overlay is applied.
- *
- * @param {object[]} localSteps
- * @param {object[]} incomingSteps
- * @returns {object[]}
- */
-function unionStepsByUuid(localSteps, incomingSteps) {
-  const byUuid = new Map();
-  for (const step of [...(localSteps ?? []), ...(incomingSteps ?? [])]) {
-    if (step && step.uuid != null && !byUuid.has(step.uuid)) byUuid.set(step.uuid, step);
-  }
-  return [...byUuid.values()];
-}
-
-/**
  * Build the resolved committed step history for one recording so that, over the
  * APPEND-ONLY union of both sides' records, the *chosen* side's Active View wins.
  *
- * The union (every record from local and incoming) is the append-only base.
+ * The union ({@link unionStepRecords}: every record of both sides, the chosen
+ * side's under an identity both hold, SP-16) is the append-only base.
  * On top of it, for each `logical_id` we append a single fresh-`uuid`
  * version record that makes the chosen side's intent the latest version — exactly
  * the re-record / tombstone mechanism `session.js` already uses, so tombstones
@@ -651,7 +775,12 @@ function unionStepsByUuid(localSteps, incomingSteps) {
 function buildResolvedSteps(localRec, incomingRec, chosenRec, newUuid) {
   const localSteps = (localRec && localRec.steps) || [];
   const incomingSteps = (incomingRec && incomingRec.steps) || [];
-  const steps = unionStepsByUuid(localSteps, incomingSteps);
+  // The chosen side's records first: under an identity both sides hold, the
+  // chosen side's records are the ones held (sync-protocol SP-16).
+  const steps =
+    chosenRec === incomingRec
+      ? unionStepRecords(incomingSteps, localSteps)
+      : unionStepRecords(localSteps, incomingSteps);
 
   const unionLatest = latestPerLogicalId(steps);
   const chosenLatest = latestPerLogicalId((chosenRec && chosenRec.steps) || []);

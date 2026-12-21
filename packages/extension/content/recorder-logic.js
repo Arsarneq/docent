@@ -1142,9 +1142,191 @@ export const SENSITIVE_AUTOCOMPLETE = [
   'cc-exp',
   'cc-exp-month',
   'cc-exp-year',
+  // a password (also one shown as text) and a one-time code
+  'current-password',
+  'new-password',
+  'one-time-code',
 ];
 export const SENSITIVE_NAME_RE =
-  /card.?number|cardnum|ccnum|credit.?card|cvv|cvc|csc|ssn|social.?security|routing|iban|sort.?code|account.?number|api.?key|secret|passw|pwd|\botp\b|tax.?id/i;
+  /card.?number|cardnum|ccnum|(?:^|[^a-z])cc[-_ ]num(?:ber)?(?![a-z])|credit.?card|cvv|cvc|csc|ssn|social.?security|routing|iban|sort.?code|account.?number|api.?key|secret|passw|pwd|\botp\b|tax.?id/i;
+
+/**
+ * The words of a name, id or shown label: split at every character that is
+ * not a letter or a digit, at each camelCase hump (`ccExpYY` is `cc exp yy`)
+ * and after a run of capitals or digits that a capitalised word follows
+ * (`2FACode` is `2fa code`, `OTPCode` is `otp code`), lowercased, each with
+ * the digits it ends in left off (`exp_month1` is `exp month`). With
+ * `splitAcronyms` false a run of capitals stays joined to the word after
+ * it (`CCexp` is `ccexp`, `OTPcode` is `otpcode`); each rule reads a name
+ * both ways and holds where either reading holds.
+ *
+ * @param {string} text
+ * @returns {string[]}
+ */
+export function nameWords(text, splitAcronyms = true) {
+  const humps = splitAcronyms
+    ? text.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/([A-Z0-9]+)([A-Z][a-z])/g, '$1 $2')
+    : text.replace(/([a-z0-9])([A-Z])/g, '$1 $2');
+  return humps
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .map((word) => word.replace(/\d+$/, ''))
+    .filter(Boolean);
+}
+
+/**
+ * Whether a name, id or shown label names a card's expiry, read by its
+ * words ({@link nameWords}). An expiry word (`exp`, `expiry`, `expiration`,
+ * `expire`, `expires`) may be joined to a payment word before it (`ccexp`,
+ * `cardexpiry`) and to a date part after it (`expdate`). It names a card's
+ * expiry when a payment word (`cc`, `card`, `billing`, `payment`) is joined
+ * to it or is the word right before it (`shipping_cc_exp_month`), or when it
+ * is the first word and a date part (`date`, `month`, `year`, `mm`, `yy`,
+ * `yyyy`, `mmyy`, `yymm`, `yr`, `mo`, `dt`) is joined to it or comes right
+ * after it (`exp_month`, `Expiration date`), or when `expiry` or
+ * `expiration` is the whole name. Any other word before it says the expiry
+ * is of something else (`passport_expiry_date`, `billing_cycle_expiry`), and
+ * `exp` alone is not one.
+ *
+ * @param {unknown} text
+ * @returns {boolean}
+ */
+export function isExpiryName(text) {
+  if (typeof text !== 'string') return false;
+  return [true, false].some((split) => {
+    const words = nameWords(text, split);
+    const payment = /^(?:cc|card|billing|payment)$/;
+    const datePart = /^(?:date|month|year|mm|yy|yyyy|mmyy|yymm|yr|mo|dt)$/;
+    return words.some((word, i) => {
+      const m =
+        /^(cc|card|billing|payment)?(exp|expiry|expiration|expire|expires)(date|month|year|mm|yy|yyyy|mmyy|yymm|yr|mo|dt)?$/.exec(
+          word,
+        );
+      if (!m) return false;
+      if (m[1] || (i > 0 && payment.test(words[i - 1]))) return true;
+      if (i > 0) return false;
+      if (m[3] || (words.length > 1 && datePart.test(words[1]))) return true;
+      return words.length === 1 && (m[2] === 'expiry' || m[2] === 'expiration');
+    });
+  });
+}
+
+/**
+ * Whether a name, id or shown label names a one-time code, read by its words
+ * ({@link nameWords}, both ways; a joined `otpcode` or `onetime` taken apart
+ * first). The code is `otp`, `totp`, `hotp` or `passcode`; `verification`,
+ * `sms`, `mfa`, `2fa` or `authenticator` with `code` or `token` after it;
+ * `two` or `multi` with `factor`, an optional `auth` or `authentication`, and
+ * then `code` or `token`; or `one` with `time` and then `code`, `password`,
+ * `pin` or `passcode`. The words around it judge it both ways: before it no
+ * word may name an action on the code or a setting of it (`resend_otp`,
+ * `enable_totp`, `Didn't get a verification code?`), while its channel, its
+ * length or the field's owner may stand there (`email_verification_code`,
+ * `Enter the 6-digit verification code`, `user[otp_attempt]`); after it only
+ * what names its part or its control (`otp_token`, `otp_digit_1`,
+ * `OtpTextBox`). So a code of something else (`promo_code`, `Time code`,
+ * `risk_factor_code`), a setting (`mfa_enabled`) and a button that verifies
+ * one (`Verify code`) are not one.
+ *
+ * @param {unknown} text
+ * @returns {boolean}
+ */
+export function isOneTimeCodeName(text) {
+  if (typeof text !== 'string') return false;
+  const actions = [
+    'send',
+    'resend',
+    'sent',
+    'enable',
+    'enabled',
+    'disable',
+    'disabled',
+    'require',
+    'required',
+    'use',
+    'get',
+    'request',
+    'generate',
+    'didn',
+    'verify',
+    'reset',
+    'new',
+  ];
+  const after = [
+    'code',
+    'token',
+    'input',
+    'field',
+    'value',
+    'box',
+    'text',
+    'textbox',
+    'edit',
+    'line',
+    'digit',
+    'digits',
+    'attempt',
+    'entry',
+    'verification',
+  ];
+  const codeOrToken = (w) => w === 'code' || w === 'token';
+  return [true, false].some((split) => {
+    const words = nameWords(text, split).flatMap((word) => {
+      if (word === 'onetime') return ['one', 'time'];
+      const joined = /^(otp|totp|hotp|onetime|verification|sms|mfa|2fa)(code|token)$/.exec(word);
+      if (!joined) return [word];
+      return joined[1] === 'onetime' ? ['one', 'time', joined[2]] : [joined[1], joined[2]];
+    });
+    const spanAt = (i) => {
+      const [w, n1, n2, n3] = [words[i], words[i + 1], words[i + 2], words[i + 3]];
+      if (['otp', 'totp', 'hotp', 'passcode'].includes(w)) return 1;
+      if (['verification', 'sms', 'mfa', '2fa', 'authenticator'].includes(w) && codeOrToken(n1))
+        return 2;
+      if ((w === 'two' || w === 'multi') && n1 === 'factor') {
+        if (codeOrToken(n2)) return 3;
+        if ((n2 === 'auth' || n2 === 'authentication') && codeOrToken(n3)) return 4;
+      }
+      if (w === 'one' && n1 === 'time' && ['code', 'password', 'pin', 'passcode'].includes(n2))
+        return 3;
+      return 0;
+    };
+    return words.some((_, i) => {
+      const span = spanAt(i);
+      if (!span) return false;
+      return (
+        !words.slice(0, i).some((w) => actions.includes(w)) &&
+        words.slice(i + span).every((w) => after.includes(w))
+      );
+    });
+  });
+}
+
+/**
+ * Whether a name, id or shown label names a card's number or its security
+ * code, read by its words ({@link nameWords}): `card` or `cc` with `no` right
+ * after it (`cardNo`, `cc_no`, `Card no.`), `card` with `code` right after it
+ * (`cardCode`), `security` with `code` as the last word (`Security code`,
+ * `card_security_code`), or `cvn`. A word that only ends in one of them
+ * (`scorecard_no`) or a code of something else (`security_code_review`) is
+ * not one.
+ *
+ * @param {unknown} text
+ * @returns {boolean}
+ */
+export function isCardNumberOrCodeName(text) {
+  if (typeof text !== 'string') return false;
+  return [true, false].some((split) => {
+    const words = nameWords(text, split);
+    return words.some((word, i) => {
+      const next = words[i + 1];
+      if (['cvn', 'cardno', 'ccno', 'cardcode'].includes(word)) return true;
+      if ((word === 'card' || word === 'cc') && next === 'no') return true;
+      if (word === 'card' && next === 'code') return true;
+      if (word === 'securitycode' && i === words.length - 1) return true;
+      return word === 'security' && next === 'code' && i + 2 === words.length;
+    });
+  });
+}
 
 /**
  * Whether what is typed on the element is sensitive, by the shared rule the
@@ -1160,9 +1342,21 @@ export function isSensitiveElement(el) {
   if (!el) return false;
   const attribute = (name) => el.getAttribute?.(name) || '';
   if (el.type === 'password' || attribute('type').toLowerCase() === 'password') return true;
-  const autocomplete = attribute('autocomplete').trim().toLowerCase();
-  if (SENSITIVE_AUTOCOMPLETE.includes(autocomplete)) return true;
-  return SENSITIVE_NAME_RE.test(attribute('name')) || SENSITIVE_NAME_RE.test(el.id || '');
+  // The value is a list of tokens (a section, an address kind, the field's own).
+  const tokens = attribute('autocomplete').toLowerCase().split(/\s+/);
+  if (tokens.some((token) => SENSITIVE_AUTOCOMPLETE.includes(token))) return true;
+  const name = attribute('name');
+  const id = el.id || '';
+  return (
+    SENSITIVE_NAME_RE.test(name) ||
+    SENSITIVE_NAME_RE.test(id) ||
+    isExpiryName(name) ||
+    isExpiryName(id) ||
+    isCardNumberOrCodeName(name) ||
+    isCardNumberOrCodeName(id) ||
+    isOneTimeCodeName(name) ||
+    isOneTimeCodeName(id)
+  );
 }
 
 /** The tags and roles of the controls a key presses or toggles, whatever they are named. */

@@ -57,7 +57,11 @@ import {
   HELD_KEYS_ASK_BOUND,
 } from '../lib/capture-timing.js';
 import { STORAGE_QUOTA_KEY, classifyStoragePressure } from '../lib/storage-quota.js';
-import { isTrustedActionSender, isCurrentDocumentOf } from '../lib/frame-trust.js';
+import {
+  isCurrentDocumentOf,
+  isExtensionPageSender,
+  isTrustedActionSender,
+} from '../lib/frame-trust.js';
 import { createHeldKeysRelay } from '../lib/held-keys-relay.js';
 import { createPageOpenedTabs } from '../lib/page-opened-tabs.js';
 import { NOT_ACTIVE_RECORDING, namesActiveRecording } from '../lib/active-recording.js';
@@ -865,9 +869,10 @@ async function validateAndAppend(action, sender) {
   }
 
   // Stamp identity from the TRUSTED sender, not the message: a compromised frame
-  // cannot spoof another tab's context_id. frame_src is left as reported — it is
-  // descriptive context (cross-origin tests assert on it) and dropping legitimate
-  // frame data would violate the conservative-fidelity rule.
+  // cannot spoof another tab's context_id. frame_src is kept as reported, masked
+  // only as a navigate url is at the chokepoint — it is descriptive context
+  // (cross-origin tests assert on it) and dropping legitimate frame data would
+  // violate the conservative-fidelity rule.
   if (action && typeof action === 'object') {
     action.context_id = sender.tab.id;
   }
@@ -1591,8 +1596,9 @@ function writeSyncState(fn) {
 /**
  * A decision on a review or a conflict, taken by the worker so that it is the
  * one writer of the sync state (sync protocol SP-19). Not applied (`applied:
- * false`) when the item is gone or needs the other interface; the panel then
- * redraws it.
+ * false`, with the `reason`) when the item is gone, needs the other interface,
+ * changed after the panel showed it, or would discard a step version the person
+ * did not confirm (SP-16); the panel then redraws it.
  */
 async function decide(msg) {
   const state = await loadSyncState(adapterSyncStore);
@@ -1604,7 +1610,18 @@ async function decide(msg) {
   } else if (msg.action === 'resolve' && (msg.side === 'local' || msg.side === 'incoming')) {
     const item = state.conflicts?.[msg.unitRef];
     if (!item) return { ok: true, applied: false, unitRef: msg.unitRef, kind: null };
-    result = resolveConflict(state, projects, msg.unitRef, buildResolvedState(item, msg.side));
+    // `shown`: the conflict as the panel showed it; the keep is carried out
+    // only on that conflict, so one with no `shown` is stale. `discard`: the
+    // uuids of the step records whose other version the person confirmed
+    // discarding (sync protocol SP-16).
+    const discard = Array.isArray(msg.discard)
+      ? msg.discard.filter((uuid) => typeof uuid === 'string')
+      : [];
+    result = resolveConflict(state, projects, msg.unitRef, buildResolvedState(item, msg.side), {
+      keep: msg.side,
+      discardOtherVersions: discard,
+      shown: typeof msg.shown === 'string' ? msg.shown : '',
+    });
   } else {
     return { ok: false, error: 'Unknown decision' };
   }
@@ -1614,6 +1631,7 @@ async function decide(msg) {
       applied: false,
       unitRef: result.item?.unitRef ?? msg.unitRef,
       kind: result.kind ?? null,
+      reason: result.reason ?? null,
     };
   }
   await adoptProjects(result.projects);
@@ -1712,6 +1730,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         sendResponse({ ok: false, error: err?.message });
       });
     return true;
+  }
+
+  // Every other message is a panel-protocol request, carried out only for a
+  // page of the extension's own (runtime ERT-7). A request from any other
+  // sender is answered with a refusal at once, before the restore, and fires
+  // no Auto-Sync trigger.
+  if (!isExtensionPageSender({ sender, runtimeId: chrome.runtime.id })) {
+    sendResponse({ ok: false, error: 'Not sent from an extension page' });
+    return false;
   }
 
   // A message that woke the worker is read before the stored state is: it

@@ -53,7 +53,7 @@ function labelNameOf(node, byId) {
 
 /**
  * Walk a tree_path value's segments from the window root. Each segment is
- * `ControlType` or `ControlType:Name`; the path resolves to the single node
+ * `ControlType` (any name) or `ControlType:Name`; the path resolves to the single node
  * reached by descending, at each step, into the unique child matching the next
  * segment. Zero or more than one matching child at any step, or a root-segment
  * mismatch, is non-selecting (the empty result) — mirroring the spec's
@@ -62,7 +62,8 @@ function labelNameOf(node, byId) {
 function tracePath(root, value) {
   const segMatches = (node, seg) => {
     const colon = seg.indexOf(':');
-    if (colon === -1) return node.control_type === seg && (node.name ?? '') === '';
+    // A bare Type matches that type whatever its name: the name is empty or withheld.
+    if (colon === -1) return node.control_type === seg;
     return node.control_type === seg.slice(0, colon) && (node.name ?? '') === seg.slice(colon + 1);
   };
   const segments = String(value).split(' > ');

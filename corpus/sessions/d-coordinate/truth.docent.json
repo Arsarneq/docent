@@ -66,7 +66,7 @@
                 "role": "window",
                 "type": null,
                 "text": "Docent Corpus Plain",
-                "selector": "Pane:Desktop 1 > Window:Docent Corpus Plain",
+                "selector": "Pane > Window:Docent Corpus Plain",
                 "language": null
               }
             }

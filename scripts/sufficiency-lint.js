@@ -168,6 +168,17 @@ function hasElement(action) {
   return action.element != null && typeof action.element === 'object';
 }
 
+/**
+ * The element descriptions an action carries: its own element and a drop's
+ * dragged element (`source_element`), each judged on its own by the masking
+ * predicates.
+ */
+function elementsOf(action) {
+  return [action.element, action.source_element].filter(
+    (el) => el != null && typeof el === 'object',
+  );
+}
+
 /** Point-bearing actions (the geometry-context clause applies). */
 function hasPoint(action) {
   return typeof action.x === 'number' && typeof action.y === 'number';
@@ -272,14 +283,20 @@ export const PREDICATES = [
     id: 'masking-honesty',
     class: 'fail',
     title: 'redacted elements mask the value exactly and null the text',
-    appliesTo: (a) => hasElement(a) && a.element.redacted === true,
+    appliesTo: (a) => elementsOf(a).some((el) => el.redacted === true),
     check: (a) => {
-      if (a.element.text != null) {
+      if (elementsOf(a).some((el) => el.redacted === true && el.text != null)) {
         return 'redacted element still carries text';
       }
       // A redacted value is always the exact mask — an empty value would
-      // erase the parameter-slot marker the scope boundaries stand on.
-      if ('value' in a && a.value !== SENSITIVE_MASK) {
+      // erase the parameter-slot marker the scope boundaries stand on. The
+      // value is the action's own, so the action's element decides.
+      if (
+        hasElement(a) &&
+        a.element.redacted === true &&
+        'value' in a &&
+        a.value !== SENSITIVE_MASK
+      ) {
         return 'redacted action does not carry the exact mask as its value';
       }
       return null;
@@ -300,19 +317,22 @@ export const PREDICATES = [
     // entry as a masked replay parameter for an element the recording never
     // declared sensitive. Match statistics are legal on masked entries — they
     // were measured pre-masking at capture and are deliberately kept.
-    appliesTo: (a) => hasElement(a) && Array.isArray(a.element.locators),
+    appliesTo: (a) => elementsOf(a).some((el) => Array.isArray(el.locators)),
     check: (a, platform) => {
       const derived = valueDerivedStrategies(platform);
-      const redacted = a.element.redacted === true;
-      for (const loc of a.element.locators) {
-        if (redacted && derived.has(loc.strategy) && holdsOwnText(loc)) {
-          if (loc.masked !== true || loc[maskedField(loc)] !== SENSITIVE_MASK) {
-            return `value-derived locator "${loc.strategy}" on a redacted element is not masked in place`;
+      for (const el of elementsOf(a)) {
+        if (!Array.isArray(el.locators)) continue;
+        const redacted = el.redacted === true;
+        for (const loc of el.locators) {
+          if (redacted && derived.has(loc.strategy) && holdsOwnText(loc)) {
+            if (loc.masked !== true || loc[maskedField(loc)] !== SENSITIVE_MASK) {
+              return `value-derived locator "${loc.strategy}" on a redacted element is not masked in place`;
+            }
+          } else if (loc.masked === true) {
+            return redacted
+              ? `locator "${loc.strategy}" claims masked: true but the contract does not mark it value-derived, or its name is not the element's own text`
+              : `locator "${loc.strategy}" claims masked: true on a non-redacted element`;
           }
-        } else if (loc.masked === true) {
-          return redacted
-            ? `locator "${loc.strategy}" claims masked: true but the contract does not mark it value-derived, or its name is not the element's own text`
-            : `locator "${loc.strategy}" claims masked: true on a non-redacted element`;
         }
       }
       return null;

@@ -13,7 +13,8 @@
  * panel sends while another panel holds the worker's active project. That
  * block holds how the worker resolves each project- and recording-scoped
  * message; the replica's cases send those messages only as the panel showing
- * the active project and recording sends them.
+ * the active project and recording sends them. The same block holds who may
+ * send a panel request and what an import stores, on the shipped listener.
  *
  * Uses Node.js built-in test runner.
  */
@@ -34,6 +35,7 @@ import { isTrustedActionSender } from '../../lib/frame-trust.js';
 import { keyEntersText, redactSensitive, repeatsMaskedEntry } from '../../lib/redaction-logic.js';
 import { END_TYPING_BOUND } from '../../lib/capture-timing.js';
 import { SENSITIVE_MASK } from '../../shared/lib/field-sensitivity.js';
+import { shownConflictDigest } from '../../shared/conflict-resolution.js';
 import { composePlatform, locatorStrategyDefs } from '../../../../scripts/build-schemas.js';
 import { valueDerivedStrategies } from '../../../../scripts/sufficiency-lint.js';
 
@@ -1183,9 +1185,10 @@ describe('SERVICE WORKER: APPEND_ACTION sender validation', () => {
     }
 
     // Stamp identity from the TRUSTED sender, not the message: a compromised frame
-    // cannot spoof another tab's context_id. frame_src is left as reported — it is
-    // descriptive context (cross-origin tests assert on it) and dropping legitimate
-    // frame data would violate the conservative-fidelity rule.
+    // cannot spoof another tab's context_id. frame_src is kept as reported, masked
+    // only as a navigate url is at the chokepoint — it is descriptive context
+    // (cross-origin tests assert on it) and dropping legitimate frame data would
+    // violate the conservative-fidelity rule.
     if (action && typeof action === 'object') {
       action.context_id = sender.tab.id;
     }
@@ -1287,7 +1290,14 @@ describe('SERVICE WORKER: messages from a panel that is not the last to open a p
   let workerOnMessage = null;
 
   let workerOnTabRemoved;
-  const send = (message) => new Promise((resolve) => workerOnMessage(message, {}, resolve));
+  // A panel's requests come from the extension's own page.
+  const PANEL = {
+    id: 'test-extension',
+    url: 'chrome-extension://test-extension/sidepanel/index.html',
+  };
+  const sendFrom = (sender, message) =>
+    new Promise((resolve) => workerOnMessage(message, sender, resolve));
+  const send = (message) => sendFrom(PANEL, message);
   const stored = (projectId) => workerStorage.projects.find((p) => p.project_id === projectId);
   const storedRecording = (projectId, recordingId) =>
     findRecording(stored(projectId), recordingId) ?? null;
@@ -1757,6 +1767,54 @@ describe('SERVICE WORKER: messages from a panel that is not the last to open a p
     );
   });
 
+  // A keep-a-side decision is carried out only on the conflict as the panel
+  // showed it, and one that would discard the other version of a step record
+  // only with the person's confirmation of every one of those records
+  // (sync protocol SP-16).
+  it("a keep that discards a step record's other version is carried out once the panel names the conflict it showed and the records the person confirmed", async () => {
+    const unitRef = `${shown.project_id}:${shown.recording_id}`;
+    const local = structuredClone(storedRecording(shown.project_id, shown.recording_id));
+    const incoming = structuredClone(local);
+    incoming.steps[0] = { ...incoming.steps[0], narration: 'changed elsewhere' };
+    const changed = incoming.steps[0].uuid;
+    workerStorage.docentSyncState = {
+      conflicts: {
+        [unitRef]: {
+          kind: 'conflict',
+          unitRef,
+          project_id: shown.project_id,
+          recording_id: shown.recording_id,
+          local,
+          incoming,
+          detectedAt: '2026-01-01T00:00:00.000Z',
+        },
+      },
+    };
+    const asShown = shownConflictDigest(workerStorage.docentSyncState.conflicts[unitRef]);
+    const decide = (extra) =>
+      send({ type: 'SYNC_DECIDE', action: 'resolve', unitRef, side: 'local', ...extra });
+
+    for (const [extra, reason] of [
+      [{ discard: [changed] }, 'stale'],
+      [{ discard: [changed], shown: 'another conflict' }, 'stale'],
+      [{ shown: asShown }, 'needs-confirmation'],
+      [{ discard: true, shown: asShown }, 'needs-confirmation'],
+      [{ discard: ['another-record'], shown: asShown }, 'needs-confirmation'],
+    ]) {
+      const response = await decide(extra);
+      assert.equal(response.applied, false, `not carried out: ${JSON.stringify(extra)}`);
+      assert.equal(response.reason, reason, 'the panel is told why');
+      assert.ok(workerStorage.docentSyncState.conflicts[unitRef], 'the conflict stays');
+    }
+    assert.equal((await decide({ discard: [changed], shown: asShown })).applied, true);
+    assert.equal(workerStorage.docentSyncState.conflicts?.[unitRef], undefined);
+    assert.equal(
+      storedRecording(shown.project_id, shown.recording_id).steps[0].narration,
+      local.steps[0].narration,
+      'your version of the step is the one held',
+    );
+  });
+
   it('deleting the capturing recording or its project from another panel stops capture', async () => {
     assert.equal((await send({ type: 'RECORDING_DELETE', ...other })).ok, true);
     assert.equal(workerStorage.recording, false);
@@ -2091,5 +2149,178 @@ describe('SERVICE WORKER: messages from a panel that is not the last to open a p
 
       assert.deepEqual(asked, []);
     });
+  });
+
+  // ── A drop's dragged element, where the shipped worker stores it ──
+  //
+  // The masking itself is the shared field-sensitivity util's, tested there;
+  // this case holds that the worker's append path applies it to a drop's
+  // dragged element (core CP-11).
+
+  describe('the dragged element of a drop', () => {
+    const frame = { id: 'test-extension', tab: { id: 7 }, frameId: 0 };
+
+    beforeEach(() => {
+      workerOnMessage({ type: 'FRAME_READY' }, frame, () => {});
+      workerStorage.pendingActions = [];
+    });
+
+    // Regression: no issue. A drop's dragged element is judged on its own; a
+    // flagged one is stored masked.
+    it('regression_noissue_a_flagged_dragged_element_is_masked_where_the_drop_is_stored', async () => {
+      const target = { tag: 'DIV', id: 'bin', text: 'Drop here', selector: '#bin' };
+      const dragged = {
+        tag: 'SPAN',
+        id: 'api_key',
+        text: 'sk-live-0123456789',
+        selector: '#api_key',
+        locators: [{ strategy: 'text', value: 'sk-live-0123456789' }],
+      };
+      const action = {
+        type: 'drop',
+        timestamp: Date.now(),
+        element: { ...target },
+        source_element: dragged,
+        x: 10,
+        y: 20,
+        capture_mode: 'dom',
+      };
+      await new Promise((resolve) =>
+        workerOnMessage({ type: 'APPEND_ACTION', action }, frame, resolve),
+      );
+
+      assert.equal(workerStorage.pendingActions.length, 1);
+      const stored = workerStorage.pendingActions[0];
+      assert.equal(stored.type, 'drop');
+      assert.equal(stored.source_element.text, null);
+      assert.equal(stored.source_element.redacted, true);
+      assert.deepEqual(stored.source_element.locators, [
+        { strategy: 'text', value: SENSITIVE_MASK, masked: true },
+      ]);
+      // The element dropped on keeps its own judgment.
+      assert.deepEqual(stored.element, target);
+    });
+  });
+
+  // ── Who may send a panel request (runtime ERT-7) ──
+  //
+  // The panel protocol is the extension's own pages' surface: the worker carries
+  // a request out only when its sender is this extension and the sending page
+  // has the extension's own origin, in the side panel or in a tab.
+
+  describe('the sender of a panel request', () => {
+    const RECORDER = {
+      id: 'test-extension',
+      url: 'https://example.test/form',
+      origin: 'https://example.test',
+      tab: { id: 7 },
+      frameId: 0,
+    };
+    const OTHER_EXTENSION = {
+      id: 'other-extension',
+      url: 'chrome-extension://other-extension/page.html',
+    };
+    const REFUSED = { ok: false, error: 'Not sent from an extension page' };
+    const exportFile = (projectId) => ({
+      project: {
+        project_id: projectId,
+        name: 'From a file',
+        created_at: '2026-01-01T00:00:00.000Z',
+      },
+      recordings: [],
+    });
+
+    // Regression: no issue. A panel request is carried out only for a page of
+    // the extension's own.
+    it('regression_noissue_a_recorder_in_a_page_cannot_run_a_panel_request', async () => {
+      const before = structuredClone(workerStorage.projects);
+      const syncBefore = structuredClone(workerStorage.docentSyncState);
+      const requests = [
+        { type: 'PROJECTS_GET_ALL' },
+        { type: 'SYNC_SETTINGS_SET', patch: { autoSync: true } },
+        { type: 'SYNC_RUN' },
+        {
+          type: 'RECORDING_CREATE',
+          project_id: shown.project_id,
+          name: 'From a page',
+          panel_id: 'panel-x',
+        },
+        { type: 'PROJECT_DELETE', project_id: shown.project_id },
+        { type: 'PROJECT_IMPORT', exportData: exportFile('019e0000-0000-7000-8000-000000000001') },
+      ];
+      for (const message of requests) {
+        for (const sender of [RECORDER, OTHER_EXTENSION, {}]) {
+          assert.deepEqual(await sendFrom(sender, message), REFUSED, message.type);
+        }
+      }
+      assert.deepEqual(workerStorage.projects, before);
+      assert.deepEqual(workerStorage.docentSyncState, syncBefore, 'the sync state');
+      const listed = await send({ type: 'PROJECTS_GET_ALL' });
+      assert.deepEqual(listed.projects, before);
+    });
+
+    it('carries out a panel request from the extension page shown in a tab', async () => {
+      const inTab = { ...PANEL, tab: { id: 3 }, frameId: 0 };
+      const response = await sendFrom(inTab, { type: 'PROJECTS_GET_ALL' });
+      assert.equal(response.ok, true);
+      assert.equal(response.projects.length, 2);
+    });
+  });
+});
+
+describe('SERVICE WORKER: redactSensitive masks a token a navigate url carries outside its query pairs', () => {
+  it('masks a fragment token, a semicolon pair and userinfo, and keeps the other bytes', () => {
+    const mask = encodeURIComponent('••••••••');
+    const action = redactSensitive({
+      type: 'navigate',
+      url: 'https://u:pw@app.test/cb?a=1;token=t1&page=2#access_token=t2&state=s',
+    });
+    assert.equal(
+      action.url,
+      `https://u:${mask}@app.test/cb?a=1;token=${mask}&page=2#access_token=${mask}&state=s`,
+    );
+  });
+
+  it('masks a semicolon or second-question-mark pair beside an ordinary sensitive pair', () => {
+    for (const url of [
+      'https://app.test/a?x=1&token=AAA&y=2;sig=SECRET',
+      'https://app.test/a?token=AAA&y=2?sig=SECRET',
+    ]) {
+      const out = redactSensitive({ type: 'navigate', url }).url;
+      for (const leak of ['AAA', 'SECRET']) assert.ok(!out.includes(leak), `${leak} in ${out}`);
+    }
+  });
+});
+
+describe('SERVICE WORKER: redactSensitive masks a token in every location a stored action carries', () => {
+  const mask = encodeURIComponent('••••••••');
+  const tokened = 'https://app.test/cb?page=2&token=t1#access_token=t2&state=s';
+  const masked = `https://app.test/cb?page=2&token=${mask}#access_token=${mask}&state=s`;
+
+  it('masks the location a context_switch names, as a navigate url', () => {
+    const action = redactSensitive({ type: 'context_switch', source: tokened, title: 'T' });
+    assert.equal(action.source, masked);
+    assert.equal(action.title, 'T');
+  });
+
+  it('masks the location a context_open names, and keeps a null one', () => {
+    assert.equal(redactSensitive({ type: 'context_open', source: tokened }).source, masked);
+    assert.equal(redactSensitive({ type: 'context_open', source: null }).source, null);
+  });
+
+  it('masks the iframe location any action carries, and keeps a null one', () => {
+    const click = redactSensitive({
+      type: 'click',
+      frame_src: tokened,
+      element: { tag: 'BUTTON' },
+    });
+    assert.equal(click.frame_src, masked);
+    assert.equal(redactSensitive({ type: 'click', frame_src: null }).frame_src, null);
+  });
+
+  it('leaves a location with no sensitive value as it was', () => {
+    const plain = 'https://app.test/a?page=2#top';
+    assert.equal(redactSensitive({ type: 'context_switch', source: plain }).source, plain);
+    assert.equal(redactSensitive({ type: 'click', frame_src: plain }).frame_src, plain);
   });
 });

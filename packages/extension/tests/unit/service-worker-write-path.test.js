@@ -112,9 +112,10 @@ const from = (frameId) => ({ id: RUNTIME_ID, frameId, tab: { id: TAB } });
 /** Send a message from a frame of the tab and give back the worker's answer. */
 const fromFrame = (message) =>
   new Promise((resolve) => listeners.message(message, from(TOP), resolve));
+// A panel's requests come from the extension's own page (runtime ERT-7).
+const PANEL = { id: RUNTIME_ID, url: `chrome-extension://${RUNTIME_ID}/sidepanel/index.html` };
 /** Send a message from the panel and give back the worker's answer. */
-const fromPanel = (message) =>
-  new Promise((resolve) => listeners.message(message, { id: RUNTIME_ID }, resolve));
+const fromPanel = (message) => new Promise((resolve) => listeners.message(message, PANEL, resolve));
 const append = (name) =>
   fromFrame({ type: 'APPEND_ACTION', action: { type: 'click', name, timestamp: Date.now() } });
 const names = (actions) => actions.map((a) => a.name);

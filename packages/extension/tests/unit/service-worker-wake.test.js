@@ -84,22 +84,55 @@ describe('SERVICE WORKER: messages that arrive before the stored state is read',
     pendingCount: 0,
   };
   let workerOnMessage = null;
-  const send = (message) => new Promise((resolve) => workerOnMessage(message, {}, resolve));
+  // A panel's requests come from the extension's own page (runtime ERT-7).
+  const PANEL = {
+    id: 'test-extension',
+    url: 'chrome-extension://test-extension/sidepanel/index.html',
+  };
+  const send = (message) => new Promise((resolve) => workerOnMessage(message, PANEL, resolve));
 
   let listedAtWake;
   let created;
+  let refusedAtWake;
+  let refusedBeforeRead;
 
   before(async () => {
     // Storage answers a read after a pause, with what it held when asked, as
     // a read that crosses to the browser's storage does.
-    const late = (value) => new Promise((resolve) => setTimeout(() => resolve(value), 20));
+    let readAnswered = false;
+    const late = (value) =>
+      new Promise((resolve) =>
+        setTimeout(() => {
+          readAnswered = true;
+          resolve(value);
+        }, 20),
+      );
     globalThis.chrome = fakeChrome(workerStorage, late, (fn) => (workerOnMessage = fn));
     await import('../../background/service-worker.js');
     // The messages that woke the worker: sent at once, before the read of
     // the stored state has been answered.
     const listing = send({ type: 'PROJECTS_LIST' });
     const creating = send({ type: 'PROJECT_CREATE', name: 'Made at the wake' });
+    // A panel request from a sender that is not an extension page, sent at
+    // the same moment: it is answered before the stored state is read.
+    const recorder = {
+      id: 'test-extension',
+      url: 'https://example.test/',
+      tab: { id: 7 },
+      frameId: 0,
+    };
+    refusedAtWake = await new Promise((resolve) =>
+      workerOnMessage({ type: 'PROJECTS_LIST' }, recorder, (answer) => {
+        refusedBeforeRead = !readAnswered;
+        resolve(answer);
+      }),
+    );
     [listedAtWake, created] = await Promise.all([listing, creating]);
+  });
+
+  it('answers a panel request from a sender that is not an extension page before the stored state is read (runtime ERT-7)', () => {
+    assert.deepEqual(refusedAtWake, { ok: false, error: 'Not sent from an extension page' });
+    assert.equal(refusedBeforeRead, true, 'the refusal came before the stored state was read');
   });
 
   it('regression_775_the_projects_listed_at_a_wake_are_the_stored_projects', () => {

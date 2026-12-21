@@ -4,14 +4,14 @@
 // script already masks passwords inline (native `type=password` signal); this
 // catches the rest with the SHARED field-sensitivity util, before anything is
 // persisted:
-//   - a sensitive non-password field (cc/ssn/secret/payment-autocomplete) has
-//     its value masked and its element text nulled + flagged `redacted`;
-//   - its value-derived locator entries (the strategies the schema annotates
+//   - each element description the shared detection flags, the action's
+//     `element` and a `drop`'s dragged `source_element` alike, is masked by the
+//     shared `maskSensitiveElements`: its text nulled, flagged `redacted`, its
+//     value-derived locator entries (the strategies the schema annotates
 //     `x-value-derived`: `text`, and a `role_name` named by one of
-//     OWN_TEXT_NAME_RULES) have their text masked IN PLACE
-//     with `masked: true` — the entry is kept, never omitted, and its match
-//     statistics (measured pre-masking at capture) stay untouched.
-//     Identity-derived entries (id/test_id/name/…), a `role_name` named by any
+//     OWN_TEXT_NAME_RULES) masked in place with `masked: true`, kept with their
+//     match statistics, and the action's value masked with its element.
+//     Identity-derived entries (id/test_id/name/...), a `role_name` named by any
 //     other rule and every `label` entry are never masked;
 //   - a `key` that enters a character on a sensitive field names that
 //     character, so it is stored as the field's masked `type` instead;
@@ -26,9 +26,9 @@
 // See LICENSE in the project root for license information.
 
 import {
-  isSensitiveField,
+  maskSensitiveElements,
   redactUrl,
-  OWN_TEXT_NAME_RULES,
+  redactUrlSecrets,
   SENSITIVE_MASK,
 } from '../shared/lib/field-sensitivity.js';
 
@@ -110,8 +110,13 @@ export function keyEntersText(action, altEntersCharacters = ALT_ENTERS_CHARACTER
   return key === 'Space' || key === 'Dead' || [...key].length === 1;
 }
 
+/** A URL with the values of its sensitive parameters, and a userinfo password, masked. */
+function maskUrl(url) {
+  return redactUrl(redactUrlSecrets(url));
+}
+
 /**
- * Mask what an action would reveal of a sensitive field, in place.
+ * Mask what an action would reveal of a sensitive element, in place.
  *
  * A `key` that enters a character on a sensitive field names that character,
  * so it is recorded as the field's masked `type` instead (#702); a key on a
@@ -122,27 +127,8 @@ export function keyEntersText(action, altEntersCharacters = ALT_ENTERS_CHARACTER
  */
 export function redactSensitive(action) {
   if (!action || typeof action !== 'object') return action;
+  maskSensitiveElements(action);
   const el = action.element;
-  if (el && typeof el === 'object' && !el.redacted && isSensitiveField(el)) {
-    if (typeof action.value === 'string') action.value = SENSITIVE_MASK;
-    // The length of a masked text is no part of the file.
-    delete el.text_truncated;
-    delete el.text_original_length;
-    el.text = null;
-    el.redacted = true;
-    if (Array.isArray(el.locators)) {
-      for (const loc of el.locators) {
-        if (loc && loc.strategy === 'text' && typeof loc.value === 'string') {
-          loc.value = SENSITIVE_MASK;
-          loc.masked = true;
-        }
-        if (loc && loc.strategy === 'role_name' && OWN_TEXT_NAME_RULES.includes(loc.name_from)) {
-          loc.name = SENSITIVE_MASK;
-          loc.masked = true;
-        }
-      }
-    }
-  }
   if (
     action.type === 'key' &&
     el &&
@@ -162,7 +148,17 @@ export function redactSensitive(action) {
     action.value = SENSITIVE_MASK;
   }
   if (action.type === 'navigate' && typeof action.url === 'string') {
-    action.url = redactUrl(action.url);
+    action.url = maskUrl(action.url);
+  }
+  // A context's location and an iframe's are URLs too: the same masking holds.
+  if (
+    (action.type === 'context_switch' || action.type === 'context_open') &&
+    typeof action.source === 'string'
+  ) {
+    action.source = maskUrl(action.source);
+  }
+  if (typeof action.frame_src === 'string') {
+    action.frame_src = maskUrl(action.frame_src);
   }
   return action;
 }

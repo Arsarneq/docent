@@ -373,7 +373,10 @@ every committed desktop vector to the run: a committed fixture with no dump, or
 a committed vector whose file key — derived from the captured element's `tag`
 and `id` — no dump of its fixture produced, fails the run and withholds every
 produced-only vector from review; a fixture with no committed vectors is the
-bootstrap case.
+bootstrap case. The producer's dump holds the element as the native layer
+describes it, so the desktop assembler passes it through the desktop app's real
+storage chokepoint before it builds the vector: a desktop vector holds the
+element as a recording stores it.
 This run's emitter and the desktop assembler take the shipped outcome (STC-23)
 and the element check from one module, `corpus/lib/vector-meta-schema.js`.
 Bootstrap a new vector by producing it, reviewing it, and committing it (the

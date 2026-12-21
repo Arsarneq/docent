@@ -6391,11 +6391,18 @@ mod windows_a_click_opens_and_closes {
         }
     }
 
-    fn position_of(events: &[ActionEvent], wanted: &ActionEvent) -> usize {
-        events
-            .iter()
-            .position(|e| std::ptr::eq(e, wanted))
-            .expect("the event is one of the events")
+    /// Where `wanted` stands in the recording: its sequence id. The workers
+    /// hand their events over as each has described them, so one can reach
+    /// the channel behind an event made after it; the panel and the file
+    /// place each by its sequence id (desktop DCP-2), and so do these checks.
+    fn order_in_recording(events: &[ActionEvent], wanted: &ActionEvent) -> u64 {
+        assert!(
+            events.iter().any(|e| std::ptr::eq(e, wanted)),
+            "the event is one of the events"
+        );
+        wanted
+            .sequence_id
+            .expect("every event of the capture carries its sequence id")
     }
 
     /// The window `opened` has its `context_open`, behind the one click, and
@@ -6411,7 +6418,7 @@ mod windows_a_click_opens_and_closes {
         let clicks = clicks(events);
         assert_eq!(clicks.len(), 1, "one click: {events:#?}");
         assert!(
-            position_of(events, clicks[0]) < position_of(events, opens[0]),
+            order_in_recording(events, clicks[0]) < order_in_recording(events, opens[0]),
             "the open follows the click that made it: {events:#?}"
         );
         // A switch may stand beside the click, into the window clicked,
@@ -6424,7 +6431,7 @@ mod windows_a_click_opens_and_closes {
                 "no switch into the opened window beside its open: {events:#?}"
             );
             assert!(
-                position_of(events, switch) < position_of(events, clicks[0]),
+                order_in_recording(events, switch) < order_in_recording(events, clicks[0]),
                 "no switch behind the click: {events:#?}"
             );
         }
@@ -6510,11 +6517,11 @@ mod windows_a_click_opens_and_closes {
             "the opened window's close is written: {events:#?}"
         );
         assert_eq!(closes[0].context_id, Some(opened.0 as i64), "{events:#?}");
-        let first_click = position_of(&events, clicks(&events)[0]);
+        let first_click = order_in_recording(&events, clicks(&events)[0]);
         assert!(
             context_switches(&events)
                 .iter()
-                .all(|s| position_of(&events, s) < first_click),
+                .all(|s| order_in_recording(&events, s) < first_click),
             "no switch into the opened window, and none into the window behind it after its close: {events:#?}"
         );
     }
@@ -6552,7 +6559,7 @@ mod windows_a_click_opens_and_closes {
         assert_eq!(clicks.len(), 3, "three clicks: {events:#?}");
         // The switches are the person's, beside the clicks into the two
         // windows; none follows the click that closed the second.
-        let close_click = position_of(&events, clicks[2]);
+        let close_click = order_in_recording(&events, clicks[2]);
         let switches = context_switches(&events);
         assert!(
             switches
@@ -6563,7 +6570,7 @@ mod windows_a_click_opens_and_closes {
         assert!(
             switches
                 .iter()
-                .all(|s| position_of(&events, s) < close_click),
+                .all(|s| order_in_recording(&events, s) < close_click),
             "no switch into the window behind the closed one: {events:#?}"
         );
         assert!(context_closes(&events).is_empty(), "{events:#?}");
@@ -6661,5 +6668,184 @@ mod windows_a_click_opens_and_closes {
                 .all(|s| s.context_id != Some(hidden.0 as i64)),
             "no switch into the hidden window: {events:#?}"
         );
+    }
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// NAMES BESIDE A TEXT FIELD
+// ═══════════════════════════════════════════════════════════════════════════════
+
+mod names_beside_a_text_field {
+    use super::*;
+    use docent_desktop_lib::capture::win32_bindings::{
+        CreateWindowExW, DestroyWindow, DispatchMessageW, GetCurrentThreadId, GetMessageW,
+        GetWindowRect, PostThreadMessageW, SetForegroundWindow, TranslateMessage, LPARAM, MSG,
+        RECT, WM_QUIT, WPARAM, WS_BORDER, WS_CHILD, WS_EX_TOPMOST, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+    };
+    use std::ptr;
+    use windows_core::w;
+
+    /// A window holding a text field and a button beside it, on a thread of
+    /// its own that pumps messages, so that the capture's reads of it are
+    /// answered. Gives the screen points at the middle of the field and of
+    /// the button.
+    struct FieldAndButton {
+        thread_id: u32,
+        handle: Option<thread::JoinHandle<()>>,
+        field: (i32, i32),
+        button: (i32, i32),
+    }
+
+    impl FieldAndButton {
+        fn new() -> Self {
+            let (tx, rx) = mpsc::channel::<(u32, (i32, i32), (i32, i32))>();
+            let handle = thread::spawn(move || unsafe {
+                let parent = crate::expect_hwnd(
+                    CreateWindowExW(
+                        WS_EX_TOPMOST as u32,
+                        w!("STATIC"),
+                        w!("Field And Button"),
+                        (WS_OVERLAPPEDWINDOW | WS_VISIBLE) as u32 | SS_NOTIFY_STYLE,
+                        200,
+                        200,
+                        420,
+                        220,
+                        None,
+                        None,
+                        None,
+                        Some(ptr::null()),
+                    ),
+                    "Failed to create the window",
+                );
+                let child = |class, text, x: i32| {
+                    crate::expect_hwnd(
+                        CreateWindowExW(
+                            0,
+                            class,
+                            text,
+                            (WS_CHILD | WS_VISIBLE | WS_BORDER) as u32,
+                            x,
+                            20,
+                            160,
+                            40,
+                            Some(parent),
+                            None,
+                            None,
+                            Some(ptr::null()),
+                        ),
+                        "Failed to create a control",
+                    )
+                };
+                let field = child(w!("EDIT"), w!("entered words"), 20);
+                let button = child(w!("BUTTON"), w!("Post"), 220);
+                let _ = SetForegroundWindow(parent);
+                let middle = |hwnd| {
+                    let mut rect = RECT::default();
+                    GetWindowRect(hwnd, &mut rect).unwrap();
+                    ((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2)
+                };
+                tx.send((GetCurrentThreadId(), middle(field), middle(button)))
+                    .expect("failed to hand back the window");
+                let mut msg = MSG::default();
+                while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+                let _ = DestroyWindow(parent);
+            });
+            let (thread_id, field, button) = rx.recv().expect("window thread failed to start");
+            thread::sleep(Duration::from_millis(100));
+            Self {
+                thread_id,
+                handle: Some(handle),
+                field,
+                button,
+            }
+        }
+    }
+
+    impl Drop for FieldAndButton {
+        fn drop(&mut self) {
+            unsafe {
+                let _ = PostThreadMessageW(self.thread_id, WM_QUIT as u32, WPARAM(0), LPARAM(0));
+            }
+            if let Some(handle) = self.handle.take() {
+                let _ = handle.join();
+            }
+        }
+    }
+
+    /// The search of a live window for editable elements, driven by real
+    /// input: a button beside a text field keeps its name (the search found
+    /// the button neither editable nor holding the field), and the field is
+    /// written with none of what it holds (session format, Entered text): its
+    /// own name only where that name holds none of its text.
+    #[test]
+    #[serial]
+    fn a_button_beside_a_text_field_keeps_its_name_and_the_field_writes_none_of_its_text() {
+        let _desktop = DesktopGuard::new();
+        let (tx, rx) = mpsc::channel::<ActionEvent>();
+        let mut capture = WindowsCapture::new();
+        capture.set_excluded_pid(None);
+        capture.start(tx).unwrap();
+        thread::sleep(Duration::from_millis(200));
+
+        let window = FieldAndButton::new();
+        thread::sleep(Duration::from_millis(200));
+
+        let mut enigo = Enigo::new(&Settings::default()).unwrap();
+        for (x, y) in [window.button, window.field] {
+            enigo.move_mouse(x, y, Coordinate::Abs).unwrap();
+            thread::sleep(Duration::from_millis(50));
+            enigo.button(enigo::Button::Left, Direction::Click).unwrap();
+            thread::sleep(Duration::from_millis(500));
+        }
+
+        drop(window);
+        let events = stop_capture_bounded(capture, &rx);
+        let clicked: Vec<_> = clicks(&events)
+            .into_iter()
+            .filter_map(|event| match &event.payload {
+                ActionPayload::Click { element, .. } => Some(element.clone()),
+                _ => None,
+            })
+            .collect();
+        // Each click resolved to its own element: a click written in
+        // coordinate mode or on the window would leave the checks below unrun.
+        let tags: Vec<&str> = clicked.iter().map(|e| e.tag.as_str()).collect();
+        assert_eq!(
+            tags,
+            ["Button", "Edit"],
+            "one click on the button and one on the field: {clicked:?}"
+        );
+        for element in &clicked {
+            let json = serde_json::to_string(element).unwrap();
+            assert!(
+                !json.contains("entered words"),
+                "what the field holds is in no element: {json}"
+            );
+            match element.tag.as_str() {
+                "Button" => {
+                    assert_eq!(element.name.as_deref(), Some("Post"), "{json}");
+                    assert!(element.selector.ends_with("Button:Post"), "{json}");
+                }
+                "Edit" => {
+                    // The field's own name, where it has one that holds none
+                    // of its text, is its text as well (session format,
+                    // element `text`).
+                    assert_eq!(element.text, element.name, "{json}");
+                    match &element.name {
+                        Some(name) => {
+                            assert!(
+                                element.selector.ends_with(&format!("Edit:{name}")),
+                                "{json}"
+                            )
+                        }
+                        None => assert!(element.selector.ends_with("Edit"), "{json}"),
+                    }
+                }
+                other => panic!("a click on neither the button nor the field: {other}"),
+            }
+        }
     }
 }

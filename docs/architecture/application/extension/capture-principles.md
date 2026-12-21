@@ -362,12 +362,12 @@ history-state or fragment listener exists.
 ## Sensitive-value redaction
 
 **ECP-9.** Password fields are masked from the field's own signal
-(`type="password"`) when the element is described. The remaining sensitive
-classes — payment fields designated by their `autocomplete` tokens, and fields
-whose name/id matches the shared financial/secret/SSN pattern — are masked at
-the service worker's **storage chokepoint**, which processes each action's
-`element` (and its `value`/`url`) before the action is stored. Both the shared
-detection and the redaction shape are the cross-platform rule
+(`type="password"`) when the element is described. Every other element the
+shared detection flags, by the signals the session format's
+[`redacted`](../../../technical/session-format.md#element) field lists, is
+masked at the service worker's **storage chokepoint** before the action is
+stored, the action's element and a `drop`'s dragged element alike. Which
+elements are masked, and how, is the cross-platform rule
 ([core CP-11](../../../architecture/system/capture-principles.md#sensitive-values)).
 
 The recorder masks the value of an entry it writes for such a field as well,
@@ -390,12 +390,14 @@ The control exception has two limits:
 - Under a sensitive shadow host it does not apply: a key pressed inside the host is recorded on the host, so a character key on a control inside it is the host's masked `type` too.
 - A list is no such control on either platform: a character pressed on a `select`, or on an element with the option role, picks the entry that starts with it, and is masked.
 
-Locator candidates pass the chokepoint with one exception: the text of a value-derived strategy is masked in place (`masked: true`) on sensitive elements. [Locator-resolution §LR-24](../../../technical/locator-resolution.md) is the home of which strategies are value-derived and of what is masked in each, declared per strategy by the schema's `x-value-derived` annotation.
+Locator candidates are stored as described, save that a sensitive element's value-derived candidates are masked in place (`masked: true`), as [core CP-11](../../../architecture/system/capture-principles.md#sensitive-values) states. [Locator-resolution §LR-24](../../../technical/locator-resolution.md) is the home of which strategies are value-derived and of what is masked in each, declared per strategy by the schema's `x-value-derived` annotation.
 
 **ECP-10.** Captured URLs are redacted by query-parameter name — the
 **tokened-URL redaction** the [core rules](../../../architecture/system/capture-principles.md)
 name as browser-only: the values of known-sensitive parameters in a `navigate`
-action's `url` are masked before storage, and other parameters are preserved
+action's `url`, in the tab URL a `context_switch` or `context_open` records as
+its `source` and in an action's `frame_src` are masked before storage, the same
+way in each, and other parameters are preserved
 so the workflow stays reproducible. The exact masked-parameter names are
 enumerated by the schema's `url` description and pinned to the shared
 detection set by a composition test.

@@ -7,7 +7,7 @@
 // This is the desktop equivalent of the extension's `lib/capture-timing.js`.
 // All of those live here so they can be tuned in one place.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 // ─── Input Correlation Windows ──────────────────────────────────────────────
 // Maximum time (ms) between a low-level input event and a correlated
@@ -224,9 +224,62 @@ pub fn pre_capture_budget_ms(hook_timeout_ms: u64) -> u64 {
     }
 }
 
+/// Whether a description may make the reads it needs beyond the element's
+/// own properties and its chain's cached facts: the text range each node with
+/// a text pattern is asked for its read-only answer, three requests to the
+/// application per node. A description outside the hook makes them always. A
+/// click's pre-capture, which the mouse hook waits on, makes them only in the
+/// first half of its budget: past it, a node they would ask is taken to be
+/// editable, which withholds a name and never writes one, and the walk up to
+/// the window goes on without them (DCP-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExtraReads {
+    Always,
+    Until(Instant),
+}
+
+impl ExtraReads {
+    /// The reads of a pre-capture asked at `asked_at` with `budget`.
+    pub fn for_pre_capture(asked_at: Instant, budget: Duration) -> Self {
+        ExtraReads::Until(asked_at + budget / 2)
+    }
+
+    /// Whether the reads may be made at `now`.
+    pub fn allowed_at(self, now: Instant) -> bool {
+        match self {
+            ExtraReads::Always => true,
+            ExtraReads::Until(until) => now < until,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ─── the reads a pre-capture skips once half its budget is gone ─────────
+
+    #[test]
+    fn a_description_outside_the_hook_makes_every_read() {
+        assert!(ExtraReads::Always.allowed_at(Instant::now() + Duration::from_secs(3600)));
+    }
+
+    #[test]
+    fn a_pre_capture_makes_the_extra_reads_only_in_the_first_half_of_its_budget() {
+        let asked = Instant::now();
+        let budget = Duration::from_millis(250);
+        let reads = ExtraReads::for_pre_capture(asked, budget);
+        assert!(reads.allowed_at(asked));
+        assert!(reads.allowed_at(asked + Duration::from_millis(124)));
+        assert!(!reads.allowed_at(asked + Duration::from_millis(125)));
+        assert!(!reads.allowed_at(asked + budget));
+    }
+
+    #[test]
+    fn a_pre_capture_with_no_budget_makes_no_extra_read() {
+        let asked = Instant::now();
+        assert!(!ExtraReads::for_pre_capture(asked, Duration::ZERO).allowed_at(asked));
+    }
 
     // ─── the hook timeout and the pre-capture budget ────────────────────────
 

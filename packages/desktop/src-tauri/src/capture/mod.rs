@@ -349,6 +349,24 @@ pub struct ElementDescription {
     pub locators: Vec<LocatorEntry>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub described_after_ms: Option<u64>,
+    /// The element's own name where it is withheld from `name`. Internal to
+    /// the action stream: the storage chokepoint judges the field's
+    /// sensitivity by it and deletes it, so it is never stored.
+    #[serde(rename = "_raw_name", skip_serializing_if = "Option::is_none")]
+    pub raw_name: Option<String>,
+    /// The element's paths with no name but its window's title. Internal to
+    /// the action stream: the storage chokepoint writes them for an element
+    /// it judges sensitive and deletes the field, so it is never stored.
+    #[serde(rename = "_name_free", skip_serializing_if = "Option::is_none")]
+    pub name_free: Option<NameFreePath>,
+    /// Where a key that enters text was written on this element though it
+    /// may have gone to a field typed into before a program moved the focus
+    /// unreported: what each such field's sensitivity is judged by. Internal
+    /// to the action stream: the storage chokepoint masks the key where any
+    /// of them is a sensitive field and deletes the field, so it is never
+    /// stored.
+    #[serde(rename = "_moved_from", skip_serializing_if = "Vec::is_empty")]
+    pub moved_from: Vec<FieldFacts>,
     /// The value the element holds, where it has one: `Some("")` for a field
     /// that is empty, `None` for an element with no value at all and for a
     /// password field. Internal to the capture layer (a `type` action's value
@@ -356,8 +374,9 @@ pub struct ElementDescription {
     /// to the name when the value is empty.
     #[serde(skip)]
     pub value: Option<String>,
-    /// The element's place under its top-level window: the path from the
-    /// window's root down to the element, the root itself left out. `None`
+    /// The element's place under its top-level window: the control types on
+    /// the path from the window's root down to the element, with no name and
+    /// the root itself left out. `None`
     /// where the window's root was not found on the path. Internal to the
     /// capture layer and never written: where UI Automation gives no answer
     /// whether two descriptions of one window are of the same element, it
@@ -366,12 +385,130 @@ pub struct ElementDescription {
     /// editor's unsaved mark).
     #[serde(skip)]
     pub place_in_window: Option<String>,
+    /// The path with every node's name as its provider reports it. Internal
+    /// to the capture layer and never written: what the capture layer's own
+    /// questions about the element read (is this the element of the last
+    /// focus written, which list item was clicked), since `selector` leaves
+    /// names out. Empty on a description that was not mapped from a
+    /// provider's properties.
+    #[serde(skip)]
+    pub provider_selector: String,
     /// Which element this is, as far as the platform said while the typing
     /// worker described it (see [`FieldIdentity`]). Internal to the capture
     /// layer and never written.
     #[serde(skip)]
     pub identity: FieldIdentity,
+    /// The properties of a description whose window is still to be searched
+    /// for editable regions (see [`UnsettledNames`]). Internal to the capture
+    /// layer and never written.
+    #[serde(skip)]
+    pub unsettled: UnsettledNames,
+    /// What provides the element (see [`ProvidedBy`]); `None` on a
+    /// description read from no provider (a stand-in). Internal to the capture layer and never written:
+    /// the worker judges by it whether the element is in the recording's
+    /// scope (DCP-14).
+    #[serde(skip)]
+    pub provided_by: Option<ProvidedBy>,
 }
+
+/// What provides a described element.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ProvidedBy {
+    /// The id of the process that provides the element; `0` where the
+    /// provider gave none.
+    pub process_id: u32,
+    /// The top-level window the description resolved for the element; `0`
+    /// where it resolved none.
+    pub window: i64,
+}
+
+impl ElementDescription {
+    /// The path the capture layer's own questions about the element read:
+    /// the provider's, or `selector` on a description that carries none.
+    pub fn own_path(&self) -> &str {
+        if self.provider_selector.is_empty() {
+            &self.selector
+        } else {
+            &self.provider_selector
+        }
+    }
+
+    /// The element's name as its provider reports it, withheld or not. For
+    /// the capture layer's own questions only; never written.
+    pub fn provider_name(&self) -> Option<&str> {
+        self.raw_name.as_deref().or(self.name.as_deref())
+    }
+}
+
+/// What the storage chokepoint judges a field's sensitivity by: the name its
+/// provider reports, its automation id and its type, and nothing it holds.
+#[derive(Debug, Serialize, Clone, PartialEq, Eq, Default)]
+pub struct FieldFacts {
+    pub name: Option<String>,
+    pub id: Option<String>,
+    #[serde(rename = "type")]
+    pub element_type: Option<String>,
+}
+
+impl FieldFacts {
+    /// The facts of `element`, its own name where it withheld it.
+    pub fn of(element: &ElementDescription) -> Self {
+        Self {
+            name: element.provider_name().map(str::to_string),
+            id: element.id.clone(),
+            element_type: element.element_type.clone(),
+        }
+    }
+}
+
+/// An element's paths with no name but its window's title (see
+/// [`ElementDescription::name_free`]).
+#[derive(Debug, Serialize, Clone, PartialEq, Eq)]
+pub struct NameFreePath {
+    pub selector: String,
+    /// The `tree_path` locator's value; absent where the description carries
+    /// no such locator.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tree_path: Option<String>,
+}
+
+/// The properties a description was mapped from, and its top-level window's
+/// handle, kept while its window is still to be searched for editable regions:
+/// a description made inside the input hook's budget runs no search, is
+/// written with no name but the window's title, and is mapped again by the
+/// worker once the search is done (`element_mapping::settled`). Empty on every
+/// other description.
+#[derive(Debug, Clone, Default)]
+pub struct UnsettledNames(Option<Box<(element_mapping::NativeElementProperties, i64)>>);
+
+impl UnsettledNames {
+    pub(crate) fn holding(
+        props: element_mapping::NativeElementProperties,
+        window_handle: i64,
+    ) -> Self {
+        UnsettledNames(Some(Box::new((props, window_handle))))
+    }
+
+    /// The properties and the window handle, leaving this empty.
+    pub fn take(&mut self) -> Option<(element_mapping::NativeElementProperties, i64)> {
+        self.0.take().map(|held| *held)
+    }
+
+    /// The properties and the window handle, where any are held.
+    pub fn held(&self) -> Option<&(element_mapping::NativeElementProperties, i64)> {
+        self.0.as_deref()
+    }
+}
+
+// Always equal, as `FieldIdentity` is: equality stays about how an element
+// looks.
+impl PartialEq for UnsettledNames {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for UnsettledNames {}
 
 /// Which element a description is of, as the platform told it. At each
 /// description it makes, the typing worker asks whether the element is the one

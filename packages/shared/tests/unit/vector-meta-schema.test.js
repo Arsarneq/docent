@@ -298,15 +298,68 @@ describe('vector emitters: the shipped outcome, reproduced from committed inputs
   it('the desktop assembler writes a candidate the snapshot selects nothing for as a measured zero', () => {
     const committed = vectors.find((v) => v.vector.platform === 'desktop-windows');
     const dump = desktopDump(committed);
-    dump.element.locators = dump.element.locators.map((l) =>
-      l.strategy === 'labeled_by' ? { ...l, value: 'A label no node carries' } : l,
-    );
+    // The committed desktop vector's field writes no label (its name is
+    // withheld), so the candidate is one the producer adds by a label.
+    dump.element.locators = [
+      ...dump.element.locators.filter((l) => l.strategy !== 'labeled_by'),
+      { strategy: 'labeled_by', value: 'A label no node carries' },
+    ];
     const built = buildDesktopVector(dump).vector;
     const at = built.locators.findIndex((l) => l.strategy === 'labeled_by');
     assert.equal('match_count' in built.locators[at], false);
     assert.equal(built.locators[at].match_index, null);
     assert.equal(built.matched_node_ids[at], null);
     assert.deepEqual(metaSchemaErrors(built), []);
+  });
+
+  // Regression: the desktop assembler took the producer dump's element as the
+  // native layer wrote it, with the two fields that are internal to the action
+  // stream, so a produced vector held what no stored element holds and failed
+  // the element check. No issue tracks it.
+  it('regression_noissue_desktop_vector_holds_the_element_as_stored_without_the_stream_fields', () => {
+    const holdsStreamField = (value) =>
+      value !== null &&
+      typeof value === 'object' &&
+      Object.entries(value).some(
+        ([key, inner]) => key === '_raw_name' || key === '_name_free' || holdsStreamField(inner),
+      );
+    const desktop = vectors.filter((v) => v.vector.platform === 'desktop-windows');
+    assert.ok(desktop.length >= 1);
+    for (const committed of desktop) {
+      const dump = desktopDump(committed);
+      const path = dump.element.selector;
+      dump.element._raw_name = 'Notes';
+      dump.element._name_free = { selector: path, tree_path: path };
+      assert.ok(holdsStreamField(dump), 'the control: the scan finds the fields in the dump');
+      const built = buildDesktopVector(dump);
+      assert.ok(!holdsStreamField(built.vector), JSON.stringify(built.vector.element_facts));
+      assert.deepEqual(elementCheckErrors(built.vector), []);
+      assert.deepEqual(built.vector, committed.vector);
+      // The dump the caller holds is left as it was read.
+      assert.equal(dump.element._raw_name, 'Notes');
+    }
+  });
+
+  it('regression_noissue_desktop_vector_masks_a_sensitive_field_as_a_recording_stores_it', () => {
+    const [committed] = vectors.filter((v) => v.vector.platform === 'desktop-windows');
+    const dump = desktopDump(committed);
+    const path = dump.element.selector;
+    const bare = `${path}#field`;
+    dump.element._raw_name = 'ssn';
+    dump.element._name_free = { selector: bare, tree_path: bare };
+    dump.element.name = 'ssn';
+    dump.element.text = '123-45-6789';
+    dump.element.locators = [
+      { strategy: 'role_name', value: 'edit:ssn' },
+      { strategy: 'tree_path', value: path },
+    ];
+    const facts = buildDesktopVector(dump).vector.element_facts;
+    assert.equal(facts.name, null);
+    assert.equal(facts.text, null);
+    assert.equal(facts.redacted, true);
+    assert.equal(facts.selector, bare);
+    assert.ok(!JSON.stringify(facts).includes('ssn'), JSON.stringify(facts));
+    assert.ok(!JSON.stringify(facts).includes('123-45-6789'));
   });
 
   it('the extension emitter rebuilds every committed extension vector exactly', () => {

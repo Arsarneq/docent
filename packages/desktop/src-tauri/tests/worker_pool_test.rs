@@ -14,8 +14,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::Arc;
 
+use docent_desktop_lib::capture::action_mapping::PASSWORD_MASK;
 use docent_desktop_lib::capture::key_value::{answer_param, Held, LayoutAnswer};
-use docent_desktop_lib::capture::value_listener::{Carried as CarriedEvent, CarriedValue, Slot};
+use docent_desktop_lib::capture::value_listener::{
+    Carried as CarriedEvent, CarriedValue, FieldKey, Slot,
+};
 use docent_desktop_lib::capture::worker_pool::{RawEvent, RawEventType, WorkerMessage, WorkerPool};
 use docent_desktop_lib::capture::ActionEvent;
 use proptest::prelude::*;
@@ -1786,9 +1789,7 @@ fn locator_rich_element() -> ElementDescription {
         ],
         // The backend emits no latency; the worker stamps it (docent#220).
         described_after_ms: None,
-        value: None,
-        place_in_window: None,
-        identity: Default::default(),
+        ..Default::default()
     }
 }
 
@@ -2678,6 +2679,61 @@ fn regression_801_context_switch_of_an_exited_process_names_the_event_process_id
     assert_eq!(
         sources,
         vec!["pid:4243"],
+        "a process that cannot be read is named by the id read at the event"
+    );
+}
+
+// A window that opened and closed again before a worker got to its open (a
+// menu chosen from at once, while the worker still describes the click that
+// opened it) is named by the process read at the event, as a switch is.
+#[test]
+fn a_context_open_of_a_window_closed_before_the_worker_names_the_event_process() {
+    let harness = WorkerTestHarness::new(ClosedWindowBackend(MockBackend::new()));
+    let mut raw = make_raw_event(RawEventType::WindowCreate, 66168);
+    raw.sequence_id = 1;
+    raw.process_id = 4242;
+    harness.send_event(raw);
+
+    thread::sleep(Duration::from_millis(200));
+    let events = harness.shutdown();
+
+    let sources: Vec<Option<&str>> = events
+        .iter()
+        .filter_map(|e| match &e.payload {
+            ActionPayload::ContextOpen { source, .. } => Some(source.as_deref()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        sources,
+        vec![Some("notepad.exe")],
+        "the open is named by the process read at the event, not by the closed window"
+    );
+}
+
+// A window that closed before a worker got to its open, of a process that has
+// exited, is named by the id read at the event.
+#[test]
+fn a_context_open_of_an_exited_process_names_the_event_process_id() {
+    let harness = WorkerTestHarness::new(ClosedWindowBackend(MockBackend::new()));
+    let mut raw = make_raw_event(RawEventType::WindowCreate, 66168);
+    raw.sequence_id = 1;
+    raw.process_id = 4243;
+    harness.send_event(raw);
+
+    thread::sleep(Duration::from_millis(200));
+    let events = harness.shutdown();
+
+    let sources: Vec<Option<&str>> = events
+        .iter()
+        .filter_map(|e| match &e.payload {
+            ActionPayload::ContextOpen { source, .. } => Some(source.as_deref()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        sources,
+        vec![Some("pid:4243")],
         "a process that cannot be read is named by the id read at the event"
     );
 }
@@ -4133,6 +4189,41 @@ fn regression_noissue_every_text_entering_key_in_a_password_field_joins_the_mask
     assert_eq!(type_values_of(&events), vec!["••••••••"], "got {events:?}");
 }
 
+/// Alt held with the keys of the numeric keypad enters the character with
+/// that code: in a password field each such key belongs to the masked type,
+/// with NumLock on (the keypad's digit codes) and off (the navigation codes
+/// without the extended mark). Alt with a letter, and Alt with a navigation
+/// key of the main block (extended), stay keys.
+#[test]
+fn regression_noissue_a_character_code_entered_with_alt_and_the_keypad_in_a_password_field_joins_the_masked_type(
+) {
+    let gate = closed_gate();
+    open_gate(&gate);
+    let harness = WorkerTestHarness::new(TypingBackend::password(&gate));
+
+    let alt = (false, false, true, false);
+    let t = now_ms();
+    for (i, key_code) in [0x60, 0x62, 0x63, 0x63, 0x23].into_iter().enumerate() {
+        // keypad 0, 2, 3, 3, then keypad 1 with NumLock off (End, not extended)
+        let mut key = layout_key(1 + i as u64, t + i as u64, key_code);
+        key.modifiers = alt;
+        harness.send_event(key);
+    }
+    let mut letter = layout_key(6, t + 5, 0x41); // Alt+A
+    letter.modifiers = alt;
+    harness.send_event(letter);
+    let mut end = layout_key(7, t + 6, 0x23); // Alt+End of the main block
+    end.modifiers = alt;
+    end.callback_params[0] |= KEY_EXTENDED_PARAM;
+    harness.send_event(end);
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+
+    assert_eq!(key_names_of(&events), vec!["a", "End"], "got {events:?}");
+    assert_eq!(type_values_of(&events), vec!["••••••••"], "got {events:?}");
+}
+
 /// Keys buffered for a control that reports no value change are written as
 /// keys when typing starts in a password field; the masked type does not
 /// supersede them.
@@ -5074,7 +5165,18 @@ struct MovingFocusBackend {
     no_marks: bool,
     /// The element at any point is the focused one (a drop on the field).
     points_at_focus: bool,
+    /// The provider the element at a point is described with, where the test
+    /// sets one (the focused element keeps its own).
+    point_provider: Option<docent_desktop_lib::capture::ProvidedBy>,
     controls: Arc<Mutex<Controls>>,
+    /// Making a description whole moves the focus, as the person can while
+    /// a large window is searched: the person's half of the count steps on,
+    /// and the whole description names itself `(whole)`.
+    whole_moves_focus: bool,
+    /// What making a description whole reads instead of the first
+    /// description, where the test sets it: the element as it stands at the
+    /// second read.
+    whole_read: Option<fn(&ElementDescription) -> ElementDescription>,
 }
 
 /// The controls (window handles that take the keyboard focus) of the dialog,
@@ -5122,6 +5224,12 @@ struct Controls {
     /// The value listener's slot, holding the events of the field watched
     /// last (see `watch_value`).
     slot: Arc<Slot>,
+    /// The controls that answer, when asked now, that they are password
+    /// fields, whatever their description said.
+    password: Vec<i64>,
+    /// The controls whose window carries the password style now, whatever
+    /// their description said (an edit control a program turned in place).
+    password_style: Vec<i64>,
     /// Events of a field received only after the worker's ask for a carried
     /// value numbered as given (counted from 1), each kept as `carry` keeps
     /// it once that ask is answered.
@@ -5205,7 +5313,10 @@ impl MovingFocusBackend {
                 fails: false,
                 no_marks: false,
                 points_at_focus: false,
+                point_provider: None,
                 controls: Arc::default(),
+                whole_moves_focus: false,
+                whole_read: None,
             },
             scene,
             queries,
@@ -5229,8 +5340,13 @@ impl AccessibilityBackend for MovingFocusBackend {
     fn cleanup(&mut self) {}
 
     fn element_at_point(&self, _x: i32, _y: i32) -> Option<ElementDescription> {
-        self.points_at_focus
-            .then(|| self.scene.lock().unwrap().element.clone())
+        self.points_at_focus.then(|| {
+            let mut element = self.scene.lock().unwrap().element.clone();
+            if self.point_provider.is_some() {
+                element.provided_by = self.point_provider;
+            }
+            element
+        })
     }
 
     fn focused_element(&self) -> Option<ElementDescription> {
@@ -5252,6 +5368,17 @@ impl AccessibilityBackend for MovingFocusBackend {
         let element = self.focused_element()?;
         *self.marked.lock().unwrap() = element.id.clone();
         Some(element)
+    }
+
+    fn settle_marked(&self, mut first: ElementDescription) -> ElementDescription {
+        if let Some(read) = self.whole_read {
+            return read(&first);
+        }
+        if self.whole_moves_focus {
+            self.scene.lock().unwrap().epoch += 1 << 32;
+            first.selector = format!("{} (whole)", first.selector);
+        }
+        first
     }
 
     fn same_as_marked_before(&self) -> Option<bool> {
@@ -5329,6 +5456,18 @@ impl AccessibilityBackend for MovingFocusBackend {
         controls.own.get(&control).and_then(|e| e.text.clone())
     }
 
+    fn control_is_password(&self, control: i64) -> bool {
+        self.controls.lock().unwrap().password.contains(&control)
+    }
+
+    fn control_has_password_style(&self, control: i64) -> bool {
+        self.controls
+            .lock()
+            .unwrap()
+            .password_style
+            .contains(&control)
+    }
+
     fn keys_dispatched(&self, window: i64) -> u64 {
         let controls = self.controls.lock().unwrap();
         controls.latest_keys.get(&window).copied().unwrap_or(0)
@@ -5347,9 +5486,10 @@ impl AccessibilityBackend for MovingFocusBackend {
         };
         let Some(id) = id else { return 0 };
         let mut controls = self.controls.lock().unwrap();
+        let key = field_key(&id);
         controls.watched.push(id);
         let watch = controls.watched.len() as u64;
-        controls.slot.begin(watch);
+        controls.slot.begin_field(watch, Some(key));
         let id = controls.watched.last().cloned().unwrap_or_default();
         for &(element, stamp, event) in &controls.carried {
             if element == id {
@@ -5376,6 +5516,10 @@ impl AccessibilityBackend for MovingFocusBackend {
             controls.carry(carried);
         }
         given
+    }
+
+    fn watch_field_marked_before(&self, watch: u64) -> bool {
+        self.controls.lock().unwrap().slot.marked_before(watch)
     }
 
     fn end_value_watch(&self) {
@@ -5997,12 +6141,15 @@ fn typing_in_a_password_field_under_a_title_that_changes_below_the_window_is_one
 }
 
 /// Where the platform cannot say whether the element is the one described
-/// before, the place is all there is, and a title that changes below the
-/// window changes it: no value read under the new title is taken for the keys
-/// described under the old one, and they are `key` actions (desktop capture
-/// DCP-9, One field or two).
+/// before, the place is all there is: no value read at another place is taken
+/// for the keys described at the first one, and they are `key` actions
+/// (desktop capture DCP-9, One field or two). A key that enters text at the
+/// other place could have gone to either field, so it names neither and its
+/// character is masked (DCP-16). The scene moves the place by a name in it; a
+/// field's own place holds control types alone, so there it is the structure
+/// above the field that makes another place.
 #[test]
-fn with_no_identity_answer_a_title_that_changes_below_the_window_parts_the_field() {
+fn with_no_identity_answer_another_place_under_the_window_is_another_field() {
     let (mut backend, scene, _) = MovingFocusBackend::new(field_under_title(""));
     backend.no_marks = true;
     let harness = WorkerTestHarness::new(backend);
@@ -6015,8 +6162,7 @@ fn with_no_identity_answer_a_title_that_changes_below_the_window_parts_the_field
         typed_actions_of(&events),
         vec![
             "key h on Dialog > Edit:File name",
-            "key i on Dialog > Edit:File name",
-            "key ! on Dialog > Edit:File name",
+            "type \u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022}\u{2022} on ",
         ],
         "got {events:?}"
     );
@@ -6224,6 +6370,414 @@ fn regression_734_a_value_change_under_another_title_is_the_key_s_where_no_mark_
         typed_actions_of(&events),
         vec!["type h on Window:*Untitled - Editor > Edit:Text"],
         "got {events:?}"
+    );
+}
+
+/// Two sibling text fields share a place and a selector, both being control
+/// types alone, and the backend cannot say whether the focused element is the
+/// one typed into before. `first` and `second` say what the provider reports
+/// of each. Returns every `type` written, as the provider's name or id of its
+/// element and its value.
+fn types_into_two_sibling_fields_with_no_identity_answer(
+    first: (Option<&str>, Option<&str>),
+    second: (Option<&str>, Option<&str>),
+) -> Vec<(Option<String>, String)> {
+    let sibling = |(name, id): (Option<&str>, Option<&str>), value: &str| {
+        let mut element = scene_element("Edit", "Window:Form > Pane > Edit", Some(value));
+        element.name = None;
+        element.raw_name = name.map(str::to_string);
+        element.id = id.map(str::to_string);
+        element.place_in_window = Some("Pane\u{1f}Edit".to_string());
+        element
+    };
+    let mut field = file_name_field("");
+    field.element = sibling(first, "");
+    let (mut backend, scene, _) = MovingFocusBackend::new(field);
+    backend.no_marks = true;
+    let harness = WorkerTestHarness::new(backend);
+
+    harness.send_event(in_dialog(packet_key(1, now_ms(), u16::from(b'a'))));
+    thread::sleep(Duration::from_millis(150));
+    scene.lock().unwrap().element = sibling(first, "a");
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    // The program moves the focus to the sibling field (a form that advances
+    // by itself): a focus change is counted, and nothing else tells.
+    let after_the_move = |mut raw: RawEvent| {
+        raw.window_handle = DIALOG;
+        raw.focus_epoch = 2;
+        raw
+    };
+    {
+        let mut scene = scene.lock().unwrap();
+        scene.epoch = 2;
+        scene.element = sibling(second, "");
+    }
+    harness.send_event(after_the_move(packet_key(3, now_ms(), u16::from(b'7'))));
+    thread::sleep(Duration::from_millis(150));
+    scene.lock().unwrap().element = sibling(second, "7");
+    harness.send_event(after_the_move(value_change(4, now_ms(), DIALOG)));
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+    // No key is left as a `key` action: each is its field's `type`.
+    assert_eq!(key_names_of(&events), Vec::<String>::new(), "{events:?}");
+    events
+        .iter()
+        .filter_map(|e| match &e.payload {
+            ActionPayload::Type { value, element } => Some((
+                element
+                    .provider_name()
+                    .or(element.id.as_deref())
+                    .map(str::to_string),
+                value.clone(),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The value typed into a field the provider names differently is never the
+/// value of the field typed into before: the field's sensitivity is judged by
+/// the element its `type` names.
+#[test]
+fn sibling_fields_of_one_type_named_differently_stay_two_fields_where_no_identity_tells() {
+    let types = types_into_two_sibling_fields_with_no_identity_answer(
+        (Some("Full name"), None),
+        (Some("Social security number"), None),
+    );
+    assert_eq!(
+        types,
+        vec![
+            (Some("Full name".to_string()), "a".to_string()),
+            (Some("Social security number".to_string()), "7".to_string()),
+        ]
+    );
+}
+
+/// The same where the two fields have no name and differ in the id their
+/// provider reports, which the sensitivity rule reads as well.
+#[test]
+fn sibling_fields_of_one_type_with_different_ids_stay_two_fields_where_no_identity_tells() {
+    let types = types_into_two_sibling_fields_with_no_identity_answer(
+        (None, Some("fullname")),
+        (None, Some("ssn")),
+    );
+    assert_eq!(
+        types,
+        vec![
+            (Some("fullname".to_string()), "a".to_string()),
+            (Some("ssn".to_string()), "7".to_string()),
+        ]
+    );
+}
+
+/// With nothing the provider reports telling the two apart, the place decides
+/// and the typing goes on as one field's.
+#[test]
+fn a_field_described_alike_at_one_place_is_one_field_where_no_identity_tells() {
+    let types = types_into_two_sibling_fields_with_no_identity_answer(
+        (Some("Full name"), Some("fullname")),
+        (Some("Full name"), Some("fullname")),
+    );
+    assert_eq!(types.len(), 1, "got {types:?}");
+}
+
+/// How the worker comes to a key pressed in a form whose program moves the
+/// focus between two sibling fields by itself, with no focus change counted.
+#[derive(Clone, Copy, Debug)]
+enum UncountedMove {
+    /// UI Automation cannot say whether the focused element is the one typed
+    /// into before.
+    NoIdentityAnswer,
+    /// UI Automation answers, and a value change with no key behind it
+    /// described the field the focus moved to.
+    MarkedByAFill,
+    /// UI Automation answers that another element has the focus.
+    AnotherElementAnswered,
+}
+
+/// Typing in field `from`, then the program moves the focus to field `to`
+/// with no focus change counted, and the worker comes to keys `7` and `8`,
+/// both pressed before it came to either, after the move; `counted_after` has a focus change counted before the worker comes
+/// to it. The key may have gone to either field: the move can have come
+/// before or after it. Returns every `key` and `type` written, as the
+/// provider's name of its element (none for no element) and the key's name
+/// or the type's value.
+fn keys_after_an_uncounted_move(
+    from: &str,
+    to: &str,
+    how: UncountedMove,
+    counted_after: bool,
+) -> Vec<(Option<String>, String)> {
+    events_after_an_uncounted_move(from, to, how, counted_after)
+        .iter()
+        .filter_map(|e| match &e.payload {
+            ActionPayload::Key { key, element, .. } => {
+                Some((element.provider_name().map(str::to_string), key.clone()))
+            }
+            ActionPayload::Type { value, element } => {
+                Some((element.provider_name().map(str::to_string), value.clone()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// [`keys_after_an_uncounted_move`], the actions as written.
+fn events_after_an_uncounted_move(
+    from: &str,
+    to: &str,
+    how: UncountedMove,
+    counted_after: bool,
+) -> Vec<ActionEvent> {
+    let sibling = |name: &str, value: &str| {
+        let mut element = scene_element("Edit", "Window:Form > Pane > Edit", Some(value));
+        element.name = None;
+        element.raw_name = Some(name.to_string());
+        element.id = Some(name.to_string());
+        element.place_in_window = Some("Pane\u{1f}Edit".to_string());
+        element
+    };
+    let mut field = file_name_field("");
+    field.element = sibling(from, "");
+    let (mut backend, scene, _) = MovingFocusBackend::new(field);
+    backend.no_marks = matches!(how, UncountedMove::NoIdentityAnswer);
+    let harness = WorkerTestHarness::new(backend);
+
+    harness.send_event(in_dialog(packet_key(1, now_ms(), u16::from(b'a'))));
+    thread::sleep(Duration::from_millis(150));
+    scene.lock().unwrap().element = sibling(from, "a");
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    scene.lock().unwrap().element = sibling(to, "");
+    if matches!(how, UncountedMove::MarkedByAFill) {
+        let mut no_key = in_dialog(value_change(3, now_ms(), DIALOG));
+        no_key.callback_params[2] = VALUE_CHANGE_WITH_NO_KEY;
+        harness.send_event(no_key);
+        thread::sleep(Duration::from_millis(150));
+    }
+    if counted_after {
+        scene.lock().unwrap().epoch = 2;
+    }
+    // Two keys pressed before the worker comes to either.
+    harness.send_event(in_dialog(packet_key(4, now_ms(), u16::from(b'7'))));
+    harness.send_event(in_dialog(packet_key(5, now_ms(), u16::from(b'8'))));
+
+    thread::sleep(Duration::from_millis(900));
+    harness.shutdown()
+}
+
+/// A key the worker comes to after a program moved the focus between two
+/// fields with no focus change counted, while UI Automation cannot say whether
+/// the field typed into before still has the focus, could have gone to either
+/// field, and so could every key pressed before the worker described the
+/// field after the move. None of them is in clear: they name neither field and
+/// their characters are masked, in either order of the fields.
+#[test]
+fn regression_noissue_a_text_key_after_an_unconfirmed_focus_move_is_in_clear_nowhere() {
+    for how in [
+        UncountedMove::NoIdentityAnswer,
+        UncountedMove::MarkedByAFill,
+    ] {
+        for (from, to) in [
+            ("Full name", "Social security number"),
+            ("Social security number", "Notes"),
+        ] {
+            let written = keys_after_an_uncounted_move(from, to, how, false);
+            assert!(
+                !written
+                    .iter()
+                    .any(|(_, text)| text.contains('7') || text.contains('8')),
+                "{how:?} from {from} to {to}: got {written:?}"
+            );
+            assert!(
+                written.iter().any(|(name, text)| {
+                    name.as_deref() != Some(from)
+                        && name.as_deref() != Some(to)
+                        && !text.is_empty()
+                        && text.chars().all(|c| c == '\u{2022}')
+                }),
+                "{how:?} from {from} to {to}: got {written:?}"
+            );
+        }
+    }
+}
+
+/// Where UI Automation answers that another field has the focus, a key that
+/// enters text is written on that field, and it carries the field typed into
+/// before, so that the storage chokepoint masks it where that field was a
+/// sensitive one: the key may have gone there. Every key that enters text
+/// pressed before the field after the move was described carries it too. A
+/// key on the field typed into before carries none.
+#[test]
+fn regression_noissue_a_text_key_after_a_move_ui_automation_tells_carries_the_field_before() {
+    let events = events_after_an_uncounted_move(
+        "Social security number",
+        "Notes",
+        UncountedMove::AnotherElementAnswered,
+        false,
+    );
+    let keys: Vec<(String, Option<String>, Option<String>)> = events
+        .iter()
+        .filter_map(|e| match &e.payload {
+            ActionPayload::Key { key, element, .. } => Some((
+                key.clone(),
+                element.provider_name().map(str::to_string),
+                element.moved_from.first().and_then(|m| m.name.clone()),
+            )),
+            _ => None,
+        })
+        .collect();
+    let social = Some("Social security number".to_string());
+    for typed in ["7", "8"] {
+        assert!(
+            keys.iter().any(|(key, on, from)| key == typed
+                && on.as_deref() == Some("Notes")
+                && *from == social),
+            "key {typed}: got {keys:?}"
+        );
+    }
+    assert!(
+        keys.iter()
+            .filter(|(_, on, _)| *on == social)
+            .all(|(_, _, from)| from.is_none()),
+        "got {keys:?}"
+    );
+}
+
+/// Two unreported moves in one burst of keys: A to B, then B to C, UI
+/// Automation answering each time that another field has the focus. A key
+/// pressed before B was described could have gone to A as well as to B, so it
+/// carries both fields before, and the chokepoint masks it since A is
+/// sensitive.
+#[test]
+fn regression_noissue_a_key_behind_two_told_focus_moves_carries_every_field_before() {
+    let sibling = |name: &str, value: &str| {
+        let mut element = scene_element("Edit", "Window:Form > Pane > Edit", Some(value));
+        element.name = None;
+        element.raw_name = Some(name.to_string());
+        element.id = Some(name.to_string());
+        element.place_in_window = Some("Pane\u{1f}Edit".to_string());
+        element
+    };
+    let mut field = file_name_field("");
+    field.element = sibling("Social security number", "");
+    let (backend, scene, _) = MovingFocusBackend::new(field);
+    let harness = WorkerTestHarness::new(backend);
+
+    harness.send_event(in_dialog(packet_key(1, now_ms(), u16::from(b'a'))));
+    thread::sleep(Duration::from_millis(150));
+    scene.lock().unwrap().element = sibling("Social security number", "a");
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    // Both keys are pressed in A, before the worker comes to either.
+    let pressed = now_ms();
+    scene.lock().unwrap().element = sibling("Notes", "");
+    harness.send_event(in_dialog(packet_key(3, pressed, u16::from(b'7'))));
+    thread::sleep(Duration::from_millis(150));
+    scene.lock().unwrap().element = sibling("Comment", "");
+    harness.send_event(in_dialog(packet_key(4, pressed, u16::from(b'8'))));
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+    let carried: Vec<(String, Vec<String>)> = events
+        .iter()
+        .filter_map(|e| match &e.payload {
+            ActionPayload::Key { key, element, .. } => Some((
+                key.clone(),
+                element
+                    .moved_from
+                    .iter()
+                    .filter_map(|m| m.name.clone())
+                    .collect(),
+            )),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        carried
+            .iter()
+            .any(|(key, from)| key == "8"
+                && from.iter().any(|name| name == "Social security number")),
+        "got {carried:?}"
+    );
+}
+
+/// A field whose own value-change event answered a password field (DCP-11),
+/// though its provider reports none, is a password field as the field before
+/// an unreported move: the key after the move carries it as one.
+#[test]
+fn regression_noissue_a_field_its_event_answered_a_password_field_is_one_as_the_field_before() {
+    let sibling = |name: &str, value: &str| {
+        let mut element = scene_element("Edit", "Window:Form > Pane > Edit", Some(value));
+        element.name = None;
+        element.raw_name = Some(name.to_string());
+        element.id = Some(name.to_string());
+        element.place_in_window = Some("Pane\u{1f}Edit".to_string());
+        element
+    };
+    let mut field = file_name_field("");
+    field.element = sibling("Code entry 1", "");
+    let (backend, scene, _queries, controls) = MovingFocusBackend::with_controls(
+        field,
+        Controls {
+            latest_keys: HashMap::from([(DIALOG, 1)]),
+            ..Default::default()
+        },
+    );
+    let harness = WorkerTestHarness::new(backend);
+    let numbered = |raw: RawEvent, number: u64| {
+        let mut raw = in_dialog(raw);
+        raw.callback_params[3] |= key_number_param(number);
+        raw
+    };
+
+    harness.send_event(numbered(packet_key(1, now_ms(), u16::from(b'4')), 1));
+    thread::sleep(Duration::from_millis(150));
+    controls
+        .lock()
+        .unwrap()
+        .carry(("Code entry 1", 1, Ev::Password));
+    harness.send_event(in_dialog(value_change(2, now_ms(), DIALOG)));
+    thread::sleep(Duration::from_millis(150));
+    scene.lock().unwrap().element = sibling("Code entry 2", "");
+    controls.lock().unwrap().latest_keys.insert(DIALOG, 2);
+    harness.send_event(numbered(packet_key(3, now_ms(), u16::from(b'7')), 2));
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+    let seven: Vec<Option<String>> = events
+        .iter()
+        .filter_map(|e| match &e.payload {
+            ActionPayload::Key { key, element, .. } if key == "7" => Some(
+                element
+                    .moved_from
+                    .iter()
+                    .find_map(|m| m.element_type.clone()),
+            ),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(seven, vec![Some("password".to_string())], "got {events:?}");
+}
+
+/// The open case a later focus change leaves: where a focus change is counted
+/// before the worker comes to the key, the present no longer speaks for it,
+/// and the key takes the field typed into before, wherever it went.
+#[test]
+fn regression_noissue_a_key_described_after_a_later_focus_change_takes_the_field_before() {
+    let written = keys_after_an_uncounted_move(
+        "Full name",
+        "Social security number",
+        UncountedMove::NoIdentityAnswer,
+        true,
+    );
+    assert!(
+        written
+            .iter()
+            .any(|(name, text)| name.as_deref() == Some("Full name") && text == "7"),
+        "got {written:?}"
     );
 }
 
@@ -7391,6 +7945,49 @@ fn regression_998_a_drop_on_a_field_marks_it() {
     assert_eq!(types_and_keys(&events), vec!["key x"], "got {events:?}");
 }
 
+/// A drop on a field marks it even where the field, described at the drop's
+/// point, would not be written: the mark writes nothing, and the typing after
+/// it must still be keys. Here the provider's process could not be read at
+/// the drop (DCP-9, DCP-14).
+#[test]
+fn a_drop_marks_its_field_where_the_point_s_provider_named_no_process() {
+    let (mut backend, scene, _) = MovingFocusBackend::new(file_name_field(""));
+    backend.points_at_focus = true;
+    backend.point_provider = Some(docent_desktop_lib::capture::ProvidedBy {
+        process_id: 0,
+        window: DIALOG,
+    });
+    let (mut pool, action_rx) = one_worker_pool_over(backend);
+
+    let mut drag = make_raw_event(
+        RawEventType::DragStart {
+            source_coords: (10, 10),
+        },
+        DIALOG,
+    );
+    drag.sequence_id = 1;
+    pool.dispatch(drag);
+    let mut drop = make_raw_event(
+        RawEventType::Drop {
+            source_coords: Some((10, 10)),
+        },
+        DIALOG,
+    );
+    drop.sequence_id = 2;
+    pool.dispatch(drop);
+    thread::sleep(Duration::from_millis(150));
+    field_holds(&scene, "h");
+    pool.dispatch(in_dialog(packet_key(3, now_ms(), u16::from(b'x'))));
+    thread::sleep(Duration::from_millis(150));
+    field_holds(&scene, "hx");
+    pool.dispatch(in_dialog(value_change(4, now_ms(), DIALOG)));
+
+    thread::sleep(Duration::from_millis(900));
+    pool.shutdown();
+    let events: Vec<ActionEvent> = action_rx.try_iter().collect();
+    assert_eq!(types_and_keys(&events), vec!["key x"], "got {events:?}");
+}
+
 /// "h" typed into the dialog's field and the program's report of it,
 /// dispatched as the Input_Thread dispatches them.
 fn dispatch_typing_of_h(pool: &mut WorkerPool, scene: &Arc<Mutex<FocusScene>>) {
@@ -7912,6 +8509,28 @@ fn a_first_text_key_described_after_the_person_moved_focus_is_masked_on_no_eleme
     assert_eq!(
         typed_actions_of(&events),
         vec!["type •••••••• on "],
+        "got {events:?}"
+    );
+}
+
+/// The focused element is read for a key, and the focus stood across that
+/// read; the person moves the focus only while the rest of its description
+/// (the search of a large window) is made. The key is its field's, with its
+/// character and the whole description, not a key on no element.
+#[test]
+fn a_focus_move_while_a_key_s_description_is_made_whole_leaves_the_key_its_field() {
+    let (mut backend, _scene, _) = MovingFocusBackend::new(file_name_field(""));
+    backend.whole_moves_focus = true;
+    let harness = WorkerTestHarness::new(backend);
+
+    harness.send_event(in_dialog(packet_key(1, now_ms(), u16::from(b's'))));
+
+    thread::sleep(Duration::from_millis(900));
+    let events = harness.shutdown();
+
+    assert_eq!(
+        typed_actions_of(&events),
+        vec!["key s on Dialog > Edit:File name (whole)"],
         "got {events:?}"
     );
 }
@@ -11153,6 +11772,248 @@ fn on_field(actions: &[&str]) -> Vec<String> {
     actions.iter().map(|a| format!("{a} {IN_FIELD}")).collect()
 }
 
+/// A program made the field a password field after it was described as a
+/// plain one (no event told the desktop): the value change is read from the
+/// field as it is now, a password field, so the key is one masked `type`,
+/// whether the field answers a value read or refuses it, and its character is
+/// written nowhere.
+#[test]
+fn regression_noissue_a_field_that_became_a_password_field_after_its_description_writes_a_masked_type(
+) {
+    for reads in [vec![Some(("s", 1))], vec![None]] {
+        let controls = Controls {
+            reads: reads.into_iter().collect(),
+            password: vec![FIELD],
+            ..field_controls("")
+        };
+        let (backend, _scene, _queries, controls) =
+            MovingFocusBackend::with_controls(save_button_focused(), controls);
+        let harness = WorkerTestHarness::new(backend);
+        let t = now_ms();
+        harness.send_event(numbered_in_field(packet_key(1, t, u16::from(b's')), 1));
+        harness.send_event(control_value_change(2, t + 1, FIELD));
+        thread::sleep(Duration::from_millis(300));
+        let actions = typed_actions_of(&harness.shutdown());
+        let masked = format!("type {PASSWORD_MASK}");
+        assert_eq!(
+            actions,
+            on_field(&[masked.as_str()]),
+            "one masked type, no key naming the character"
+        );
+        assert_eq!(
+            controls.lock().unwrap().value_reads,
+            0,
+            "the value is not read"
+        );
+    }
+}
+
+/// A program turned an edit control into a password field in place after it
+/// was described as a plain one, and no value change of it comes: the keys
+/// typed into it are its masked `type` from the first, read from the window's
+/// style at each key, and no key names a character nor is its value read.
+#[test]
+fn regression_noissue_keys_typed_into_an_edit_control_turned_password_in_place_are_its_masked_type()
+{
+    let controls = Controls {
+        password_style: vec![FIELD],
+        ..field_controls("")
+    };
+    let (backend, _scene, _queries, controls) =
+        MovingFocusBackend::with_controls(save_button_focused(), controls);
+    let harness = WorkerTestHarness::new(backend);
+    let t = now_ms();
+    for (i, c) in b"sef".iter().copied().enumerate() {
+        let n = i as u64 + 1;
+        harness.send_event(numbered_in_field(packet_key(n, t + n, u16::from(c)), n));
+    }
+    thread::sleep(Duration::from_millis(300));
+    let actions = typed_actions_of(&harness.shutdown());
+    let masked = format!("type {PASSWORD_MASK}");
+    assert_eq!(actions, on_field(&[masked.as_str()]), "one masked type");
+    assert_eq!(
+        controls.lock().unwrap().value_reads,
+        0,
+        "the value is not read"
+    );
+}
+
+/// A program turned an edit control into a password field in place while
+/// the person typed into it: the keys of that field still buffered when a key
+/// first finds the style (no value change came for them) are part of its
+/// masked `type`, not keys naming their characters.
+#[test]
+fn regression_noissue_keys_buffered_before_an_edit_control_turned_password_join_its_masked_type() {
+    let (backend, _scene, _queries, controls) =
+        MovingFocusBackend::with_controls(save_button_focused(), field_controls(""));
+    let harness = WorkerTestHarness::new(backend);
+    let t = now_ms();
+    harness.send_event(numbered_in_field(packet_key(1, t, u16::from(b'a')), 1));
+    harness.send_event(numbered_in_field(packet_key(2, t + 1, u16::from(b'b')), 2));
+    thread::sleep(Duration::from_millis(100));
+    controls.lock().unwrap().password_style.push(FIELD);
+    harness.send_event(numbered_in_field(packet_key(3, t + 2, u16::from(b'c')), 3));
+    thread::sleep(Duration::from_millis(300));
+    let actions = typed_actions_of(&harness.shutdown());
+    let masked = format!("type {PASSWORD_MASK}");
+    assert_eq!(actions, on_field(&[masked.as_str()]), "one masked type");
+}
+
+/// The same where the key's control cannot be described and its element is
+/// the focused one: the control it was pressed in carries the style, so its
+/// keys are the field's masked `type` all the same.
+#[test]
+fn regression_noissue_keys_named_by_the_focus_in_an_edit_control_turned_password_are_masked() {
+    let (backend, _scene, _queries, _controls) = MovingFocusBackend::with_controls(
+        FocusScene {
+            epoch: 1,
+            foreground: DIALOG,
+            element: scene_element("Edit", "Dialog > Edit:File name", Some("")),
+        },
+        Controls {
+            focused: FIELD,
+            password_style: vec![FIELD],
+            ..Default::default()
+        },
+    );
+    let harness = WorkerTestHarness::new(backend);
+    let t = now_ms();
+    for (i, c) in b"sef".iter().copied().enumerate() {
+        let n = i as u64 + 1;
+        harness.send_event(numbered_in_field(packet_key(n, t + n, u16::from(c)), n));
+    }
+    thread::sleep(Duration::from_millis(300));
+    let actions = typed_actions_of(&harness.shutdown());
+    assert!(
+        actions.iter().all(|a| !a.starts_with("key ")),
+        "no key names a character: {actions:?}"
+    );
+    assert!(
+        actions
+            .iter()
+            .any(|a| a.starts_with(&format!("type {PASSWORD_MASK}"))),
+        "a masked type: {actions:?}"
+    );
+}
+
+/// A character code entered with Alt and the keypad into an edit control a
+/// program turned into a password field in place is part of its masked
+/// `type`, as in any password field: no key spells the code.
+#[test]
+fn regression_noissue_an_alt_code_typed_into_an_edit_control_turned_password_is_masked() {
+    let controls = Controls {
+        password_style: vec![FIELD],
+        ..field_controls("")
+    };
+    let (backend, _scene, _queries, _controls) =
+        MovingFocusBackend::with_controls(save_button_focused(), controls);
+    let harness = WorkerTestHarness::new(backend);
+    let t = now_ms();
+    for (i, key_code) in [0x60, 0x69, 0x67].into_iter().enumerate() {
+        let n = i as u64 + 1;
+        let mut key = numbered_in_field(layout_key(n, t + n, key_code), n);
+        key.modifiers = (false, false, true, false);
+        harness.send_event(key);
+    }
+    thread::sleep(Duration::from_millis(300));
+    let actions = typed_actions_of(&harness.shutdown());
+    assert!(
+        actions.iter().all(|a| !a.starts_with("key ")),
+        "no key spells the code: {actions:?}"
+    );
+}
+
+/// Keys of the field still waiting when a key that enters no text first
+/// finds the style (a Backspace) are the field's masked `type`, not keys.
+#[test]
+fn regression_noissue_keys_waiting_when_a_backspace_finds_an_edit_control_turned_password_are_masked(
+) {
+    let (backend, _scene, _queries, controls) =
+        MovingFocusBackend::with_controls(save_button_focused(), field_controls(""));
+    let harness = WorkerTestHarness::new(backend);
+    let t = now_ms();
+    harness.send_event(numbered_in_field(packet_key(1, t, u16::from(b'a')), 1));
+    harness.send_event(numbered_in_field(packet_key(2, t + 1, u16::from(b'b')), 2));
+    thread::sleep(Duration::from_millis(100));
+    controls.lock().unwrap().password_style.push(FIELD);
+    harness.send_event(numbered_in_field(layout_key(3, t + 2, 0x08), 3)); // Backspace
+    harness.send_event(numbered_in_field(packet_key(4, t + 3, u16::from(b'c')), 4));
+    thread::sleep(Duration::from_millis(300));
+    let actions = typed_actions_of(&harness.shutdown());
+    assert!(
+        !actions
+            .iter()
+            .any(|a| a.starts_with("key a ") || a.starts_with("key b ")),
+        "no key names a character typed: {actions:?}"
+    );
+}
+
+/// An edit control whose window carries no password style is typed into as
+/// before: its keys and its value change are written as they were typed.
+#[test]
+fn regression_noissue_an_edit_control_with_no_password_style_keeps_its_keys() {
+    let (backend, _scene, _queries, _controls) =
+        MovingFocusBackend::with_controls(save_button_focused(), field_controls(""));
+    let harness = WorkerTestHarness::new(backend);
+    let t = now_ms();
+    harness.send_event(numbered_in_field(packet_key(1, t, u16::from(b's')), 1));
+    thread::sleep(Duration::from_millis(300));
+    let actions = typed_actions_of(&harness.shutdown());
+    assert_eq!(actions, on_field(&["key s"]));
+}
+
+/// Once the field has answered that it is a password field, it is one for
+/// the keys after: a key whose value change never comes (the capture stops
+/// first) is part of the masked `type`, not a key naming its character.
+#[test]
+fn regression_noissue_a_key_after_a_field_answered_it_is_a_password_field_is_masked() {
+    let controls = Controls {
+        password: vec![FIELD],
+        ..field_controls("")
+    };
+    let (backend, _scene, _queries, controls) =
+        MovingFocusBackend::with_controls(save_button_focused(), controls);
+    let harness = WorkerTestHarness::new(backend);
+    let t = now_ms();
+    harness.send_event(numbered_in_field(packet_key(1, t, u16::from(b's')), 1));
+    harness.send_event(control_value_change(2, t + 1, FIELD));
+    harness.send_event(numbered_in_field(packet_key(3, t + 2, u16::from(b'e')), 2));
+    thread::sleep(Duration::from_millis(300));
+    let actions = typed_actions_of(&harness.shutdown());
+    assert!(
+        actions.iter().all(|a| !a.starts_with("key ")),
+        "no key names a character: {actions:?}"
+    );
+    assert_eq!(
+        controls.lock().unwrap().value_reads,
+        0,
+        "the value is not read"
+    );
+}
+
+/// A dead key in a field that answers it is a password field does not read
+/// the field's value to name what its accent may join.
+#[test]
+fn regression_noissue_a_dead_key_in_a_field_that_answers_password_reads_no_value() {
+    let controls = Controls {
+        password: vec![FIELD],
+        ..field_controls("")
+    };
+    let (backend, _scene, _queries, controls) =
+        MovingFocusBackend::with_controls(save_button_focused(), controls);
+    let harness = WorkerTestHarness::new(backend);
+    let mut key = dead_key(1);
+    key.callback_params[1] = FIELD;
+    harness.send_event(key);
+    thread::sleep(Duration::from_millis(300));
+    harness.shutdown();
+    assert_eq!(
+        controls.lock().unwrap().value_reads,
+        0,
+        "the value is not read"
+    );
+}
+
 // Regression: #761 — the value of the second `a` was read after the
 // Backspace had landed, and the `type` written at the Backspace held "a"
 // where the person had "aa".
@@ -11608,6 +12469,71 @@ fn type_ab_enter_read_late(
     harness.send_event(numbered_in_field(layout_key(4, t + 3, 0x0D), 3)); // Enter
     thread::sleep(Duration::from_millis(300));
     (harness.shutdown(), controls)
+}
+
+/// The identity the stand-in backend gives a field: its id's bytes.
+fn field_key(id: &str) -> FieldKey {
+    FieldKey::from(id.bytes().map(i64::from).collect::<Vec<i64>>())
+}
+
+/// A field an earlier watch's event answered a password field for stays one
+/// at key time: in a later watch, keys typed into it and ended before any
+/// value change arrives are its masked `type`, never keys named by their
+/// characters.
+#[test]
+fn keys_typed_into_a_field_marked_by_an_earlier_watch_are_its_masked_type() {
+    let arranged = field_controls("");
+    arranged.slot.begin_field(1000, Some(field_key(FIELD_ID)));
+    arranged.slot.keep(1000, 1, CarriedEvent::Password);
+    arranged.slot.begin(0);
+    let (backend, _scene, _queries, controls) =
+        MovingFocusBackend::with_controls(save_button_focused(), arranged);
+    let harness = WorkerTestHarness::new(backend);
+    let t = now_ms();
+    harness.send_event(numbered_in_field(packet_key(1, t, u16::from(b'x')), 1));
+    harness.send_event(numbered_in_field(packet_key(2, t + 1, u16::from(b'y')), 2));
+    harness.send_event(numbered_in_field(layout_key(3, t + 2, 0x0D), 3)); // Enter
+    let events = harness.shutdown();
+    let typed = typed_actions_of(&events);
+    assert!(
+        !typed
+            .iter()
+            .any(|a| a.contains("key x") || a.contains("key y")),
+        "got {events:?}"
+    );
+    assert_eq!(
+        typed,
+        on_field(&["type ••••••••", "key Enter"]),
+        "got {events:?}"
+    );
+    assert!(controls.lock().unwrap().watched.len() <= 1);
+}
+
+/// A password answer that arrives while keys of the same, first watch of the
+/// field are still buffered leaves those keys to the value change it masks:
+/// none of them is written as a key named by its character.
+#[test]
+fn keys_buffered_before_a_password_answer_of_the_same_watch_are_not_written_as_keys() {
+    let (backend, _scene, _queries, controls) =
+        MovingFocusBackend::with_controls(save_button_focused(), field_controls(""));
+    let harness = WorkerTestHarness::new(backend);
+    let t = now_ms();
+    harness.send_event(numbered_in_field(packet_key(1, t, u16::from(b'a')), 1));
+    harness.send_event(numbered_in_field(packet_key(2, t + 1, u16::from(b'b')), 2));
+    thread::sleep(Duration::from_millis(150));
+    controls.lock().unwrap().carry((FIELD_ID, 1, Ev::Password));
+    harness.send_event(numbered_in_field(packet_key(3, t + 2, u16::from(b'c')), 3));
+    harness.send_event(control_value_change(4, t + 3, FIELD));
+    harness.send_event(numbered_in_field(layout_key(5, t + 4, 0x0D), 4)); // Enter
+    thread::sleep(Duration::from_millis(300));
+    let events = harness.shutdown();
+    let typed = typed_actions_of(&events);
+    assert!(
+        !typed
+            .iter()
+            .any(|a| a.starts_with("key a") || a.starts_with("key b") || a.starts_with("key c")),
+        "got {typed:?}"
+    );
 }
 
 /// What the file holds when no value of the field was taken: the keys alone.
@@ -13618,6 +14544,33 @@ fn a_key_that_is_dead_only_unshifted_is_no_dead_key_when_pressed_with_shift() {
             "asked: {asked}"
         );
     }
+}
+
+/// A field a program made a password field after it was described shows in
+/// the block as a masked field does: its value change fills no value step,
+/// since the ask whether it is a password field is timed with the read it
+/// spares.
+#[test]
+fn a_field_that_answers_it_is_a_password_field_fills_no_value_step() {
+    let controls = Controls {
+        password: vec![FIELD],
+        ..field_with_reads(&[("s", 1)])
+    };
+    let (backend, _scene, _queries, _controls) =
+        MovingFocusBackend::with_controls(save_button_focused(), controls);
+    let block = block_of(backend, |harness| {
+        let t = now_ms();
+        harness.send_event(numbered_in_field(packet_key(1, t, u16::from(b's')), 1));
+        harness.send_event(control_value_change(2, t + 1, FIELD));
+    });
+    let value = block
+        .lines()
+        .find(|l| l.starts_with("capture-timings value-change value "));
+    assert!(value.is_some_and(|l| l.ends_with(" -")), "{block:?}");
+    let total = block
+        .lines()
+        .find(|l| l.starts_with("capture-timings value-change total "));
+    assert!(total.is_some_and(|l| !l.ends_with(" -")), "{block:?}");
 }
 
 /// A key that is dead with Shift or with AltGr held (the Danish acute key
@@ -16635,4 +17588,688 @@ fn regression_773_a_dead_key_whose_field_was_read_ahead_is_a_key_before_a_later_
             "type a\u{b4}\u{b4}xb"
         ]
     );
+}
+
+// ---------------------------------------------------------------------------
+// An element a worker describes for an event, and the process that provides
+// it (DCP-14): the scope filters judged the event's process, and the element
+// is written only where they keep its own.
+// ---------------------------------------------------------------------------
+
+mod described_element_scope {
+    use super::*;
+    use docent_desktop_lib::capture::{CaptureMode, ProvidedBy};
+
+    /// A process the scope filters leave out (not the target, or Docent's).
+    const LEFT_OUT: u32 = 77;
+    /// A process, other than the event's, that the scope filters keep.
+    const KEPT: u32 = 55;
+    /// What the left-out program shows; never to be written.
+    const ITS_TEXT: &str = "Private notes";
+
+    /// The rectangle a window handle stands for in these cases.
+    fn rect_of(window_handle: i64) -> docent_desktop_lib::capture::WindowRect {
+        docent_desktop_lib::capture::WindowRect {
+            x: window_handle as i32,
+            y: 7,
+            width: 640,
+            height: 480,
+        }
+    }
+
+    /// A backend whose focused element and element at every point is
+    /// `element`, and whose scope filters keep every process but
+    /// [`LEFT_OUT`]. `asked` lists the processes the filters were asked about.
+    struct ScopeBackend {
+        element: ElementDescription,
+        selection: Option<SelectionControl>,
+        /// The selected item, read from the focus again after the element:
+        /// the focus can have moved on between the two reads.
+        selected_item: Option<ElementDescription>,
+        /// No element can be described: only the selected item is read.
+        describes_nothing: bool,
+        asked: Arc<Mutex<Vec<(u32, i64)>>>,
+    }
+
+    /// An element `process_id` provides, in `window` (`0`: none resolved).
+    fn provided(tag: &str, process_id: u32, window: i64) -> ElementDescription {
+        let mut element = scene_element(tag, &format!("Other > {tag}:{ITS_TEXT}"), Some(ITS_TEXT));
+        element.provided_by = Some(ProvidedBy { process_id, window });
+        element
+    }
+
+    fn backend(element: ElementDescription) -> ScopeBackend {
+        ScopeBackend {
+            element,
+            selection: None,
+            selected_item: None,
+            describes_nothing: false,
+            asked: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+
+    impl AccessibilityBackend for ScopeBackend {
+        fn init(&mut self) -> Result<(), CaptureError> {
+            Ok(())
+        }
+        fn cleanup(&mut self) {}
+        fn element_at_point(&self, _x: i32, _y: i32) -> Option<ElementDescription> {
+            Some(self.element.clone())
+        }
+        fn focused_element(&self) -> Option<ElementDescription> {
+            (!self.describes_nothing).then(|| self.element.clone())
+        }
+        fn selection_control(&self, _raw: &RawEvent) -> Option<SelectionControl> {
+            self.selection.clone()
+        }
+        fn window_title(&self, _window_handle: i64) -> String {
+            "Recorded".to_string()
+        }
+        fn process_name(&self, _window_handle: i64) -> String {
+            "recorded.exe".to_string()
+        }
+        fn read_file_dialog_path(&self, _window_handle: i64) -> Option<(String, String)> {
+            None
+        }
+        fn root_window_handle(&self, window_handle: i64) -> i64 {
+            window_handle
+        }
+        fn window_rect(
+            &self,
+            window_handle: i64,
+        ) -> Option<docent_desktop_lib::capture::WindowRect> {
+            Some(rect_of(window_handle))
+        }
+        fn selected_item_name(&self, _window_handle: i64) -> Option<(ElementDescription, String)> {
+            let item = self.selected_item.clone()?;
+            let name = item.text.clone().unwrap_or_default();
+            Some((item, name))
+        }
+        fn process_id_of(&self, window_handle: i64) -> u32 {
+            // The event's window is its process's; every other window is
+            // another process's.
+            if window_handle == DIALOG {
+                EVENT_PROCESS
+            } else {
+                KEPT
+            }
+        }
+        fn scope_keeps_process(&self, process_id: u32, window: i64) -> bool {
+            self.asked.lock().unwrap().push((process_id, window));
+            process_id != LEFT_OUT
+        }
+        /// The scrolled container at every point is `element`.
+        fn scroll_position_at_point(&self, _x: i32, _y: i32) -> Option<ScrollPosition> {
+            Some(ScrollPosition {
+                element: self.element.clone(),
+                vertical_percent: 40.0,
+                horizontal_percent: -1.0,
+            })
+        }
+    }
+
+    /// What one event of `event_type`, named `DIALOG` and of
+    /// [`EVENT_PROCESS`], writes against `backend`.
+    fn written(backend: ScopeBackend, event_type: RawEventType) -> Vec<ActionEvent> {
+        written_for(backend, make_raw_event(event_type, DIALOG))
+    }
+
+    fn written_for(backend: ScopeBackend, mut raw: RawEvent) -> Vec<ActionEvent> {
+        let harness = WorkerTestHarness::new(backend);
+        raw.sequence_id = 1;
+        harness.send_event(raw);
+        thread::sleep(Duration::from_millis(100));
+        harness.shutdown()
+    }
+
+    /// The elements written, each with its action's mode and context.
+    fn elements_of(events: &[ActionEvent]) -> Vec<(&ElementDescription, CaptureMode, Option<i64>)> {
+        events
+            .iter()
+            .flat_map(|e| {
+                let elements: Vec<&ElementDescription> = match &e.payload {
+                    ActionPayload::Focus { element }
+                    | ActionPayload::Select { element, .. }
+                    | ActionPayload::Click { element, .. }
+                    | ActionPayload::RightClick { element, .. }
+                    | ActionPayload::DragStart { element, .. } => vec![element],
+                    ActionPayload::Drop {
+                        element,
+                        source_element,
+                        ..
+                    } => std::iter::once(element).chain(source_element).collect(),
+                    _ => vec![],
+                };
+                elements
+                    .into_iter()
+                    .map(|element| (element, e.capture_mode.clone(), e.context_id))
+            })
+            .collect()
+    }
+
+    /// Nothing written holds a word the left-out program shows.
+    fn assert_nothing_of_the_left_out_program(events: &[ActionEvent]) {
+        let written = serde_json::to_string(events).unwrap();
+        assert!(!written.contains(ITS_TEXT), "got {written}");
+        assert!(!written.contains("Other >"), "got {written}");
+    }
+
+    // ---- select ----------------------------------------------------------
+
+    fn list_control(process_id: u32, window: i64) -> SelectionControl {
+        SelectionControl {
+            element: provided("List", process_id, window),
+            item: Some(ITS_TEXT.to_string()),
+            nothing_chosen: false,
+            holds_focus: true,
+            own_edit: 0,
+        }
+    }
+
+    /// The control of a selection is read from the focus where the event's
+    /// window names none: a control a left-out process provides writes no
+    /// `select`.
+    #[test]
+    fn a_select_in_a_control_a_left_out_process_provides_writes_nothing() {
+        let mut scope = backend(provided("List", LEFT_OUT, DIALOG));
+        scope.selection = Some(list_control(LEFT_OUT, DIALOG));
+        let events = written(scope, RawEventType::Selection);
+        assert_eq!(elements_of(&events), vec![], "got {events:?}");
+        assert_nothing_of_the_left_out_program(&events);
+    }
+
+    /// Where no control was read, the focused element stands for it: one a
+    /// left-out process provides writes no `select`, whatever it is (a list,
+    /// or a field whose value would be the `select`'s).
+    #[test]
+    fn a_select_described_from_a_focused_element_of_a_left_out_process_writes_nothing() {
+        for tag in ["List", "Edit"] {
+            let events = written(backend(provided(tag, LEFT_OUT, 0)), RawEventType::Selection);
+            assert_eq!(elements_of(&events), vec![], "{tag}: got {events:?}");
+            assert_nothing_of_the_left_out_program(&events);
+        }
+    }
+
+    /// As DCP-14 states it: a control in another window of
+    /// another process is not the one the event's window reported, also
+    /// where the filters keep that process.
+    #[test]
+    fn a_select_in_a_control_in_another_process_s_window_writes_nothing() {
+        let mut scope = backend(provided("List", KEPT, NOTEPAD));
+        scope.selection = Some(list_control(KEPT, NOTEPAD));
+        let events = written(scope, RawEventType::Selection);
+        assert_eq!(elements_of(&events), vec![], "got {events:?}");
+        let events = written(
+            backend(provided("List", KEPT, NOTEPAD)),
+            RawEventType::Selection,
+        );
+        assert_eq!(elements_of(&events), vec![], "got {events:?}");
+    }
+
+    /// The item chosen is read from the focus after the control was
+    /// described, and the focus can have moved on in between: an item a
+    /// left-out process provides, or one in another process's window, is
+    /// not the `select`'s value. The control's own name is, as where no
+    /// item is readable.
+    #[test]
+    fn a_select_takes_no_value_from_an_item_outside_the_scope() {
+        for item in [
+            provided("ListItem", LEFT_OUT, DIALOG),
+            provided("ListItem", 0, DIALOG),
+            provided("ListItem", KEPT, NOTEPAD),
+        ] {
+            let mut list = scene_element("List", "Dialog > List:Fruit", None);
+            list.provided_by = Some(ProvidedBy {
+                process_id: EVENT_PROCESS,
+                window: DIALOG,
+            });
+            let mut scope = backend(list);
+            scope.selected_item = Some(item.clone());
+            let events = written(scope, RawEventType::Selection);
+            let values: Vec<&str> = events
+                .iter()
+                .filter_map(|e| match &e.payload {
+                    ActionPayload::Select { value, .. } => Some(value.as_str()),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(values, vec!["Dialog > List:Fruit"], "{item:?}");
+            assert_nothing_of_the_left_out_program(&events);
+        }
+    }
+
+    /// Where the control could not be described, the `select` is the
+    /// stand-in with the item as its value: an item outside the scope
+    /// leaves the value empty.
+    #[test]
+    fn a_select_on_an_undescribed_control_takes_no_value_from_an_item_outside_the_scope() {
+        let mut scope = backend(provided("List", EVENT_PROCESS, DIALOG));
+        scope.describes_nothing = true;
+        scope.selected_item = Some(provided("ListItem", LEFT_OUT, DIALOG));
+        let events = written(scope, RawEventType::Selection);
+        let selects: Vec<(&str, &str)> = events
+            .iter()
+            .filter_map(|e| match &e.payload {
+                ActionPayload::Select { element, value } => {
+                    Some((element.tag.as_str(), value.as_str()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(selects, vec![("Unknown", "")], "got {events:?}");
+        assert_nothing_of_the_left_out_program(&events);
+    }
+
+    /// An item the event's own process provides is the value, as before.
+    #[test]
+    fn a_select_takes_the_value_of_an_item_in_scope() {
+        let mut scope = backend(provided("List", EVENT_PROCESS, DIALOG));
+        scope.selected_item = Some(provided("ListItem", EVENT_PROCESS, DIALOG));
+        let events = written(scope, RawEventType::Selection);
+        assert!(
+            events.iter().any(|e| matches!(
+                &e.payload,
+                ActionPayload::Select { value, .. } if value == ITS_TEXT
+            )),
+            "got {events:?}"
+        );
+    }
+
+    /// A control a kept process provides inside the event's window is
+    /// written.
+    #[test]
+    fn a_select_in_a_control_a_kept_process_provides_inside_the_events_window_is_written() {
+        let mut scope = backend(provided("List", KEPT, DIALOG));
+        scope.selection = Some(list_control(KEPT, DIALOG));
+        let events = written(scope, RawEventType::Selection);
+        assert_eq!(elements_of(&events).len(), 1, "got {events:?}");
+    }
+
+    /// An element the event's own process provides is that process's, which
+    /// the filters judged before the event reached a worker.
+    #[test]
+    fn the_filters_are_not_asked_again_about_the_events_own_process() {
+        let scope = backend(provided("Button", EVENT_PROCESS, 0));
+        let asked = scope.asked.clone();
+        let events = written(scope, RawEventType::Click);
+        assert_eq!(elements_of(&events).len(), 1, "got {events:?}");
+        assert_eq!(*asked.lock().unwrap(), vec![]);
+    }
+
+    // ---- click, right-click, drag start, drop ----------------------------
+
+    /// The stand-in of a point where nothing resolved (DCP-3), named by the
+    /// window the input was in.
+    fn is_the_stand_in(element: &ElementDescription) -> bool {
+        element.tag == "unknown"
+            && element.name.as_deref() == Some("Recorded")
+            && element.selector == "coord:100,200"
+            && element.locators.is_empty()
+    }
+
+    /// The person's press is in the recording's scope and is written; the
+    /// element a left-out process provides at its point by the time a worker
+    /// describes it is not.
+    #[test]
+    fn a_press_whose_point_holds_an_element_of_a_left_out_process_is_written_with_the_stand_in() {
+        for event_type in [
+            RawEventType::Click,
+            RawEventType::RightClick,
+            RawEventType::DragStart {
+                source_coords: (100, 200),
+            },
+            RawEventType::Drop {
+                source_coords: None,
+            },
+        ] {
+            let events = written(
+                backend(provided("Button", LEFT_OUT, NOTEPAD)),
+                event_type.clone(),
+            );
+            let elements = elements_of(&events);
+            assert_eq!(elements.len(), 1, "{event_type:?}: got {events:?}");
+            let (element, mode, context) = &elements[0];
+            assert!(is_the_stand_in(element), "{event_type:?}: got {element:?}");
+            assert_eq!(*mode, CaptureMode::Coordinate, "{event_type:?}");
+            assert_eq!(*context, Some(DIALOG), "{event_type:?}");
+            assert_nothing_of_the_left_out_program(&events);
+        }
+    }
+
+    /// A drop states where its drag began: the stand-in its drag start
+    /// wrote, not the element of the left-out process.
+    #[test]
+    fn a_drop_names_the_stand_in_its_drag_start_wrote() {
+        let harness = WorkerTestHarness::new(backend(provided("Button", LEFT_OUT, NOTEPAD)));
+        let mut start = make_raw_event(
+            RawEventType::DragStart {
+                source_coords: (100, 200),
+            },
+            DIALOG,
+        );
+        start.sequence_id = 1;
+        let mut drop = make_raw_event(
+            RawEventType::Drop {
+                source_coords: Some((100, 200)),
+            },
+            DIALOG,
+        );
+        drop.sequence_id = 2;
+        harness.send_event(start);
+        harness.send_event(drop);
+        thread::sleep(Duration::from_millis(100));
+        let events = harness.shutdown();
+        let elements = elements_of(&events);
+        assert_eq!(elements.len(), 3, "got {events:?}");
+        assert!(elements
+            .iter()
+            .all(|(element, _, _)| is_the_stand_in(element)));
+        assert_nothing_of_the_left_out_program(&events);
+    }
+
+    /// The description made at the click, which the hook waited on, is
+    /// judged the same way.
+    #[test]
+    fn a_click_described_at_the_click_on_an_element_of_a_left_out_process_takes_the_stand_in() {
+        let mut click = make_raw_event(RawEventType::Click, DIALOG);
+        click.pre_captured_element = Some(provided("Button", LEFT_OUT, NOTEPAD));
+        // The point now holds an element of the event's own process: the
+        // click was described at the click, and nothing is described again.
+        let events = written_for(backend(provided("Button", EVENT_PROCESS, DIALOG)), click);
+        let elements = elements_of(&events);
+        assert_eq!(elements.len(), 1, "got {events:?}");
+        assert!(is_the_stand_in(elements[0].0), "got {:?}", elements[0].0);
+        assert_eq!(elements[0].1, CaptureMode::Coordinate);
+        assert_nothing_of_the_left_out_program(&events);
+    }
+
+    /// An application whose window a frame of another process holds: the
+    /// press is the frame's process's, the element the application's, which
+    /// the filters keep. It is written as described.
+    #[test]
+    fn a_press_on_an_element_a_kept_process_provides_is_written_as_described() {
+        for event_type in [
+            RawEventType::Click,
+            RawEventType::DragStart {
+                source_coords: (100, 200),
+            },
+            RawEventType::Drop {
+                source_coords: None,
+            },
+        ] {
+            let scope = backend(provided("Button", KEPT, DIALOG));
+            let asked = scope.asked.clone();
+            let events = written(scope, event_type.clone());
+            let elements = elements_of(&events);
+            assert_eq!(elements.len(), 1, "{event_type:?}: got {events:?}");
+            assert_eq!(elements[0].0.tag, "Button", "{event_type:?}");
+            assert_eq!(elements[0].1, CaptureMode::Accessibility, "{event_type:?}");
+            assert_eq!(*asked.lock().unwrap(), vec![(KEPT, DIALOG)]);
+        }
+    }
+
+    /// The container a settled scroll is read at, against `backend`: the
+    /// scroll's one element, `None` where it names none.
+    fn scroll_container(backend: ScopeBackend) -> Option<ElementDescription> {
+        let harness = WorkerTestHarness::new(backend);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis() as u64;
+        for i in 0..5 {
+            let mut raw = make_raw_event(RawEventType::Scroll, DIALOG);
+            raw.sequence_id = i + 1;
+            raw.timestamp = now + i * 20;
+            raw.scroll_delta = 100.0;
+            harness.send_event(raw);
+        }
+        thread::sleep(Duration::from_millis(600));
+        let events = harness.shutdown();
+        let scrolls: Vec<_> = events
+            .iter()
+            .filter_map(|e| match &e.payload {
+                ActionPayload::Scroll { element, .. } => Some(element.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(scrolls.len(), 1, "one scroll expected, got {events:?}");
+        scrolls.into_iter().next().unwrap()
+    }
+
+    /// The container is read after the scroll settled, when the window at
+    /// the point can have changed: a container a left-out process provides is
+    /// not written, and the scroll is.
+    #[test]
+    fn a_settled_scroll_names_no_container_a_left_out_process_provides() {
+        assert_eq!(
+            scroll_container(backend(provided("List", LEFT_OUT, DIALOG))),
+            None
+        );
+    }
+
+    #[test]
+    fn a_settled_scroll_names_no_container_in_another_process_s_window() {
+        assert_eq!(
+            scroll_container(backend(provided("List", KEPT, DIALOG + 1))),
+            None
+        );
+    }
+
+    #[test]
+    fn a_settled_scroll_names_a_container_a_kept_process_provides_inside_its_window() {
+        let container = scroll_container(backend(provided("List", KEPT, DIALOG)));
+        assert_eq!(container.map(|c| c.tag), Some("List".to_string()));
+    }
+
+    /// A stand-in is read from no provider and states none: a platform that
+    /// states no provider for its elements writes them as before.
+    #[test]
+    fn an_element_that_states_no_provider_is_written() {
+        let mut element = provided("Button", LEFT_OUT, DIALOG);
+        element.provided_by = None;
+        let scope = backend(element);
+        let asked = scope.asked.clone();
+        let events = written(scope, RawEventType::Click);
+        assert_eq!(elements_of(&events)[0].0.tag, "Button", "got {events:?}");
+        assert_eq!(*asked.lock().unwrap(), vec![]);
+    }
+}
+
+/// The second read of a keystroke's field (the one that makes its
+/// description whole) cannot make a password field less sensitive, nor move
+/// the keystroke to another program, nor leave it no field.
+mod second_read_of_a_keys_field {
+    use super::*;
+
+    fn password_field() -> FocusScene {
+        let mut element = scene_element("Edit", "Dialog > Edit:Password", None);
+        element.element_type = Some("password".to_string());
+        element.provided_by = Some(docent_desktop_lib::capture::ProvidedBy {
+            process_id: 41,
+            window: DIALOG,
+        });
+        FocusScene {
+            epoch: 5,
+            foreground: DIALOG,
+            element,
+        }
+    }
+
+    fn keys_typed_with(
+        whole_read: Option<fn(&ElementDescription) -> ElementDescription>,
+    ) -> Vec<ActionEvent> {
+        let (mut backend, _scene, _) = MovingFocusBackend::new(password_field());
+        backend.whole_read = whole_read;
+        let harness = WorkerTestHarness::new(backend);
+        harness.send_event(in_dialog(packet_key(1, now_ms(), u16::from(b's'))));
+        thread::sleep(Duration::from_millis(900));
+        harness.shutdown()
+    }
+
+    fn masked_on_the_password_field() -> Vec<String> {
+        vec!["type •••••••• on Dialog > Edit:Password".to_string()]
+    }
+
+    #[test]
+    fn a_field_gone_by_the_second_read_keeps_the_first_description() {
+        // What the platform's whole read gives of an element gone by then:
+        // its kind and path unknown, every other property at its default.
+        let events = keys_typed_with(Some(|_| ElementDescription {
+            tag: "Unknown".into(),
+            selector: "Unknown".into(),
+            ..Default::default()
+        }));
+        assert_eq!(typed_actions_of(&events), masked_on_the_password_field());
+    }
+
+    #[test]
+    fn a_second_read_that_finds_no_password_style_leaves_the_key_masked() {
+        let events = keys_typed_with(Some(|first| ElementDescription {
+            element_type: None,
+            value: Some("s".into()),
+            text: Some("s".into()),
+            ..first.clone()
+        }));
+        assert_eq!(typed_actions_of(&events), masked_on_the_password_field());
+    }
+
+    #[test]
+    fn the_program_of_the_key_is_the_first_reads() {
+        let events = keys_typed_with(Some(|first| ElementDescription {
+            provided_by: Some(docent_desktop_lib::capture::ProvidedBy {
+                process_id: 77,
+                window: 9,
+            }),
+            ..first.clone()
+        }));
+        let processes: Vec<_> = events
+            .iter()
+            .filter_map(|e| match &e.payload {
+                ActionPayload::Type { element, .. } | ActionPayload::Key { element, .. } => {
+                    Some(element.provided_by.map(|p| p.process_id))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(processes, vec![Some(41)]);
+    }
+
+    /// A field the storage judges sensitive by its name or id (a card
+    /// number, say) whose second read gives other ones: the key carries the
+    /// first read's facts, by which the storage still masks it.
+    #[test]
+    fn the_first_reads_field_facts_go_with_the_key() {
+        let (mut backend, _scene, _) = MovingFocusBackend::new(FocusScene {
+            epoch: 5,
+            foreground: DIALOG,
+            element: scene_element("Edit", "Dialog > Edit:cardNumber", None),
+        });
+        backend.whole_read = Some(|first| ElementDescription {
+            id: Some("Dialog > Edit:Notes".into()),
+            name: Some("Notes".into()),
+            raw_name: None,
+            ..first.clone()
+        });
+        let harness = WorkerTestHarness::new(backend);
+        harness.send_event(in_dialog(packet_key(1, now_ms(), u16::from(b'4'))));
+        thread::sleep(Duration::from_millis(900));
+        let events = harness.shutdown();
+        let carried: Vec<_> = events
+            .iter()
+            .filter_map(|e| match &e.payload {
+                ActionPayload::Type { element, .. } | ActionPayload::Key { element, .. } => Some(
+                    element
+                        .moved_from
+                        .iter()
+                        .filter_map(|f| f.id.clone())
+                        .collect::<Vec<_>>(),
+                ),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(carried, vec![vec!["Dialog > Edit:cardNumber".to_string()]]);
+    }
+
+    /// The same field's value change, a `type`: its element keeps the first
+    /// read's id and name, by which the storage masks a value.
+    #[test]
+    fn a_field_whose_second_read_lost_its_name_and_id_keeps_the_first_reads() {
+        let (mut backend, _scene, _) = MovingFocusBackend::new(FocusScene {
+            epoch: 5,
+            foreground: DIALOG,
+            element: scene_element("Edit", "Dialog > Edit:cardNumber", None),
+        });
+        backend.whole_read = Some(|first| ElementDescription {
+            id: None,
+            name: None,
+            raw_name: None,
+            ..first.clone()
+        });
+        let harness = WorkerTestHarness::new(backend);
+        harness.send_event(in_dialog(packet_key(1, now_ms(), u16::from(b'4'))));
+        thread::sleep(Duration::from_millis(900));
+        let events = harness.shutdown();
+        let facts: Vec<_> = events
+            .iter()
+            .filter_map(|e| match &e.payload {
+                ActionPayload::Type { element, .. } | ActionPayload::Key { element, .. } => Some((
+                    element.id.clone(),
+                    element.provider_name().map(str::to_string),
+                )),
+                _ => None,
+            })
+            .collect();
+        let card = Some("Dialog > Edit:cardNumber".to_string());
+        assert_eq!(facts, vec![(card.clone(), card)]);
+    }
+
+    #[test]
+    fn a_second_read_whose_own_kind_is_unknown_keeps_the_first_description() {
+        let events = keys_typed_with(Some(|first| ElementDescription {
+            tag: "Edit".into(),
+            selector: "Unknown".into(),
+            element_type: None,
+            ..first.clone()
+        }));
+        assert_eq!(typed_actions_of(&events), masked_on_the_password_field());
+    }
+
+    /// A second read that says password where the first did not, its own
+    /// kind unknown: the field is a password field all the same.
+    #[test]
+    fn a_gone_second_read_that_says_password_masks_the_key() {
+        let (mut backend, _scene, _) = MovingFocusBackend::new(FocusScene {
+            epoch: 5,
+            foreground: DIALOG,
+            element: scene_element("Edit", "Dialog > Edit:Password", None),
+        });
+        backend.whole_read = Some(|first| ElementDescription {
+            selector: "Unknown".into(),
+            element_type: Some("password".into()),
+            ..first.clone()
+        });
+        let harness = WorkerTestHarness::new(backend);
+        harness.send_event(in_dialog(packet_key(1, now_ms(), u16::from(b's'))));
+        thread::sleep(Duration::from_millis(900));
+        let events = harness.shutdown();
+        assert_eq!(typed_actions_of(&events), masked_on_the_password_field());
+    }
+
+    #[test]
+    fn a_password_fields_whole_read_keeps_no_text() {
+        let events = keys_typed_with(Some(|first| ElementDescription {
+            text: Some("QXJZ".into()),
+            ..first.clone()
+        }));
+        let texts: Vec<_> = events
+            .iter()
+            .filter_map(|e| match &e.payload {
+                ActionPayload::Type { element, .. } | ActionPayload::Key { element, .. } => {
+                    Some(element.text.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(texts, vec![None]);
+    }
 }

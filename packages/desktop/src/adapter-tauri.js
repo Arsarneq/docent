@@ -173,29 +173,86 @@ function _resetReorderState() {
 
 // Sensitive-data redaction at the desktop storage chokepoint. The Rust
 // capture layer masks passwords (native UIA `IsPassword` signal); this catches
-// the rest with the SHARED field-sensitivity util — a cc/ssn/secret field named
-// in the accessibility tree — before the action enters the pending list (and so
-// the stored/exported recording). `isSensitiveField` also matches the
-// password element_type, so this is also where the desktop `redacted` marker is
-// set, keeping the marker single-sourced with the extension. Mutates in place.
+// the rest with the SHARED field-sensitivity rule, `isSensitiveField`, which
+// judges each element description of the action on its own (the action's
+// element and a `drop`'s dragged element) before the action enters the pending
+// list, and so the stored and exported recording. `isSensitiveField` also
+// matches the password element_type, so this is also where the desktop
+// `redacted` marker is set, keeping the marker single-sourced with the
+// extension. Mutates in place.
 //
-// `element.locators` passes through UNTOUCHED by design: every desktop locator
-// strategy is identity-derived (ids, control types, labels, tree paths — the
-// very signals the detection keys on), never the typed value, which lives in
-// `action.value` and is masked here. `element.text` never holds the typed
-// value, but a read-only value or a name shown there can still be sensitive,
-// so it is nulled too. Masking a label would both destroy the locator and mask
-// a non-secret — redaction stays conservative.
-function _redactSensitive(action) {
-  const el = action && action.element;
-  if (el && typeof el === 'object' && !el.redacted && isSensitiveField(el)) {
-    if (typeof action.value === 'string') action.value = SENSITIVE_MASK;
-    // The length of a masked text is no part of the file.
-    delete el.text_truncated;
-    delete el.text_original_length;
-    el.text = null;
-    el.redacted = true;
+// The work is split with the native layer, which alone reads the
+// accessibility tree. It writes an element that is editable, sits inside an
+// editable element or holds one without its name (session format, Entered
+// text; desktop capture-principles DCP-11 and DCP-15), and hands over two
+// fields of the action stream on each description:
+// `_raw_name`, the element's own name where it withheld it, and `_name_free`,
+// the element's `selector` and `tree_path` value with no name but its window's
+// title. Here the field is judged by the name the provider reports (`_raw_name`
+// where there is one), so a field the native layer wrote without its name is
+// still told by it. A sensitive element is stored with no `name`, no `text`,
+// no `role_name` locator and the paths of `_name_free`: its own name and the
+// names of the elements around it are no part of what is stored. Both fields
+// are deleted from every description, sensitive or not, so neither is ever
+// stored. The identity locators that hold no name (`automation_id`,
+// `class_name`) and a label that is an element of its own (`labeled_by`) stay.
+//
+// The name the provider reports is kept beside the description, never on it,
+// for the one question of whether two descriptions are one field
+// (`_sameField`).
+const _reportedNames = new WeakMap();
+
+// A key that enters text may have gone to the field typed into before a
+// program moved the focus unreported; the native layer writes it on the field
+// focused now and hands over a third field of the action stream, `_moved_from`,
+// the facts each such field's sensitivity is judged by (desktop
+// capture-principles DCP-11, DCP-16). Where any of them is sensitive the key,
+// or a typed value, is masked on the element it names, whatever that element is. The field is deleted from every description, so it is never stored.
+const _movedFromSensitive = new WeakSet();
+
+function _redactElement(el) {
+  if (!el || typeof el !== 'object') return false;
+  const { _raw_name: rawName, _name_free: nameFree, _moved_from: movedFrom } = el;
+  delete el._raw_name;
+  delete el._name_free;
+  delete el._moved_from;
+  if (Array.isArray(movedFrom) && movedFrom.some((facts) => isSensitiveField(facts))) {
+    _movedFromSensitive.add(el);
   }
+  _reportedNames.set(el, typeof rawName === 'string' ? rawName : (el.name ?? null));
+  if (el.redacted) return false;
+  const judged = typeof rawName === 'string' ? { ...el, name: rawName } : el;
+  if (!isSensitiveField(judged)) return false;
+  el.name = null;
+  // The length of a masked text is no part of the file.
+  delete el.text_truncated;
+  delete el.text_original_length;
+  el.text = null;
+  el.redacted = true;
+  if (Array.isArray(el.locators)) {
+    el.locators = el.locators.filter((l) => l?.strategy !== 'role_name');
+  }
+  if (nameFree && typeof nameFree === 'object' && typeof nameFree.selector === 'string') {
+    el.selector = nameFree.selector;
+    if (Array.isArray(el.locators)) {
+      el.locators = el.locators.flatMap((l) => {
+        if (l?.strategy !== 'tree_path') return [l];
+        return typeof nameFree.tree_path === 'string' ? [{ ...l, value: nameFree.tree_path }] : [];
+      });
+    }
+  }
+  return true;
+}
+
+function _redactSensitive(action) {
+  if (!action || typeof action !== 'object') return action;
+  const redacted = _redactElement(action.element);
+  // A value typed in a field whose facts before were a sensitive field's is
+  // masked as a key there is (see _movedFromSensitive).
+  if ((redacted || _movedFromSensitive.has(action.element)) && typeof action.value === 'string') {
+    action.value = SENSITIVE_MASK;
+  }
+  _redactElement(action.source_element);
   return action;
 }
 
@@ -310,9 +367,23 @@ const _NON_TEXT_CONTROL_TAGS = new Set([
 function _keyEntersText(action, entersNoText = false) {
   if (entersNoText) return false;
   const { ctrl = false, alt = false, meta = false, alt_graph = false } = action.modifiers || {};
-  if (meta || (!alt_graph && ctrl !== alt)) return false;
   const key = action.key;
   if (typeof key !== 'string' || key === '') return false;
+  // Alt held with keys of the numeric keypad enters the character with that
+  // code, so each such key is text, though Alt makes a shortcut of every
+  // other key. A keypad key is told by its name (NumLock on, or a key sent
+  // with no physical key) or by its physical key (NumLock off, where it is
+  // named as a navigation key).
+  if (
+    alt &&
+    !ctrl &&
+    !meta &&
+    !alt_graph &&
+    (/^Numpad\d$/.test(key) || /^Numpad\d$/.test(action.code ?? ''))
+  ) {
+    return true;
+  }
+  if (meta || (!alt_graph && ctrl !== alt)) return false;
   return !_NON_TEXT_KEY_NAMES.has(key) && !/^F\d+$/.test(key);
 }
 
@@ -327,9 +398,14 @@ function _placeInWindow(element) {
   return cut === -1 ? '' : path.slice(cut + 3);
 }
 
-// Whether two descriptions read in one window are of the same element: by
+// Whether two descriptions read in one window are of the same element. Two
+// whose providers report another name or another automation id are two
+// elements: sibling fields of one control type share their place and their
+// selector (desktop capture-principles DCP-9, one field or two). Past that: by
 // their place under the window where both carry one, by selector otherwise.
 function _sameField(a, b) {
+  if ((a.id ?? null) !== (b.id ?? null)) return false;
+  if ((_reportedNames.get(a) ?? null) !== (_reportedNames.get(b) ?? null)) return false;
   const placeA = _placeInWindow(a);
   const placeB = _placeInWindow(b);
   if (placeA !== null && placeB !== null) return placeA === placeB;
@@ -404,11 +480,14 @@ function _insertOrdered(action) {
   const typedOnSensitiveField =
     received.type === 'key' &&
     !!received.element &&
-    received.element.redacted === true &&
-    // A key whose element could not be described carries the window's title
-    // as its name; a title is no field name, so it decides nothing here.
-    !(received.element.tag === 'Unknown' && received.element.selector === '') &&
-    !_NON_TEXT_CONTROL_TAGS.has(received.element.tag) &&
+    ((received.element.redacted === true &&
+      // A key whose element could not be described carries the window's title
+      // as its name; a title is no field name, so it decides nothing here.
+      !(received.element.tag === 'Unknown' && received.element.selector === '') &&
+      !_NON_TEXT_CONTROL_TAGS.has(received.element.tag)) ||
+      // A key that may have gone to a sensitive field before an unreported
+      // focus move: what the element focused now takes plays no part.
+      _movedFromSensitive.has(received.element)) &&
     _keyEntersText(received, entersNoText === true);
   const cleanAction = typedOnSensitiveField ? _maskedTypeFromKey(received) : received;
   // Which of the keys that were down are held keys of the recording is known

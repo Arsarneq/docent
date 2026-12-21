@@ -80,6 +80,17 @@ pub fn carried_of(
     }
 }
 
+/// A field's identity as the platform reads it, to know the field again in a
+/// later watch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FieldKey(Vec<i64>);
+
+impl From<Vec<i64>> for FieldKey {
+    fn from(parts: Vec<i64>) -> Self {
+        Self(parts)
+    }
+}
+
 /// The most events of one watch the slot holds. Past it, the event of the
 /// lowest key is let go of first.
 const KEPT_EVENTS: usize = 64;
@@ -92,6 +103,12 @@ const KEPT_EVENTS: usize = 64;
 /// event of its key comes, when a key above its own is asked for, when its own
 /// key is given its value, when an event answers a password field, and when
 /// the watch ends.
+///
+/// It also remembers, for the rest of the capture, every field an event of
+/// its answered a password field for: a later watch of such a field gives
+/// every key a password answer from its start (DCP-11). None is forgotten
+/// before the capture stops, so the list grows by one per such field. A field
+/// the platform could not name is not remembered.
 #[derive(Debug, Default)]
 pub struct Slot {
     current: AtomicU64,
@@ -107,6 +124,13 @@ struct Kept {
     /// For each key above `asked`, the newest event stamped with it: the
     /// value it carried, or `None` where it brought no password answer.
     by_key: BTreeMap<u64, Option<String>>,
+    /// The field watched, where the platform named it.
+    field: Option<FieldKey>,
+    /// Whether the field was marked by an earlier watch when this one began.
+    marked_before: bool,
+    /// The fields an event answered a password field for. Kept across
+    /// watches, until the capture stops.
+    marked: Vec<FieldKey>,
     /// The highest key asked for, less one: no event at or below it is kept.
     /// An event of the key asked for that comes after it was asked for is
     /// kept, as the value of a later change of that key.
@@ -119,16 +143,35 @@ impl std::fmt::Debug for Kept {
             .field("password", &self.password.is_some())
             .field("events", &self.by_key.len())
             .field("asked", &self.asked)
+            .field("marked", &self.marked.len())
             .finish()
     }
 }
 
 impl Slot {
-    /// Make `watch` the current one (`0`: none), letting go of what was kept.
-    pub fn begin(&self, watch: u64) {
+    /// Make `watch` the current one (`0`: none), letting go of the events kept
+    /// of the watch before; the fields marked stay. The field it watches is
+    /// `field`, where the platform named it: a field marked before gives every
+    /// key a password answer from the start.
+    pub fn begin_field(&self, watch: u64, field: Option<FieldKey>) {
         let mut kept = self.lock();
         self.current.store(watch, Ordering::SeqCst);
-        *kept = Kept::default();
+        let marked = std::mem::take(&mut kept.marked);
+        let marked_before = field.as_ref().is_some_and(|field| marked.contains(field));
+        *kept = Kept {
+            password: marked_before.then_some(0),
+            field,
+            marked_before,
+            marked,
+            ..Kept::default()
+        };
+    }
+
+    /// Make `watch` the current one (`0`: none) on a field the platform did
+    /// not name, letting go of the events kept of the watch before; the fields
+    /// marked stay.
+    pub fn begin(&self, watch: u64) {
+        self.begin_field(watch, None);
     }
 
     /// Whether `watch` is the current watch.
@@ -148,6 +191,11 @@ impl Slot {
             Carried::Password => {
                 kept.password = Some(stamp);
                 kept.by_key.clear();
+                if let Some(field) = kept.field.clone() {
+                    if !kept.marked.contains(&field) {
+                        kept.marked.push(field);
+                    }
+                }
                 return;
             }
             Carried::Value(value) => Some(value),
@@ -193,6 +241,15 @@ impl Slot {
             stamp: number,
             carried: Carried::Value(value),
         })
+    }
+
+    /// Whether `watch`, while it is the current watch, is on a field an event
+    /// of an earlier watch answered a password field for. An answer of this
+    /// watch's own events is not counted: it is given with the field's value
+    /// change ([`Slot::take`]).
+    pub fn marked_before(&self, watch: u64) -> bool {
+        let kept = self.lock();
+        self.is_current(watch) && kept.marked_before
     }
 
     /// The lock, also where a holder panicked: what it guards is whole at
@@ -259,14 +316,16 @@ impl<F: Send + 'static> ValueListener<F> {
     }
 
     /// Watch `field`, typed into in window `window`, in place of the field
-    /// watched before. Returns at once with the watch's number, never `0`.
-    pub fn watch(&self, field: F, window: i64) -> u64 {
+    /// watched before; `key` is the field's identity, where the platform could
+    /// read one (see [`Slot::begin_field`]). Returns at once with the watch's
+    /// number, never `0`.
+    pub fn watch(&self, field: F, window: i64, key: Option<FieldKey>) -> u64 {
         let watch = self
             .last
             .fetch_add(1, Ordering::SeqCst)
             .wrapping_add(1)
             .max(1);
-        self.slot.begin(watch);
+        self.slot.begin_field(watch, key);
         if self
             .orders
             .send(Order::Watch {
@@ -291,6 +350,12 @@ impl<F: Send + 'static> ValueListener<F> {
     /// `number` (see [`Slot::take`]).
     pub fn take(&self, watch: u64, number: u64) -> Option<CarriedValue> {
         self.slot.take(watch, number)
+    }
+
+    /// Whether `watch` is on a field an earlier watch marked a password
+    /// field's (see [`Slot::marked_before`]).
+    pub fn marked_before(&self, watch: u64) -> bool {
+        self.slot.marked_before(watch)
     }
 }
 
@@ -531,6 +596,93 @@ mod tests {
         assert_eq!(taken(&slot, 1, 65), Some(value("65")));
     }
 
+    // A password answer marks the field it came from for the rest of the
+    // capture: a later watch of the same field gives every key a password
+    // answer, also where its own events answer no password field (DCP-11).
+
+    fn key(id: i64) -> Option<FieldKey> {
+        Some(FieldKey::from(vec![1, id]))
+    }
+
+    #[test]
+    fn a_password_answer_holds_for_a_later_watch_of_the_same_field() {
+        let slot = Slot::default();
+        slot.begin_field(1, key(7));
+        slot.keep(1, 1, Carried::Password);
+        slot.begin(0);
+        slot.begin_field(2, key(7));
+        slot.keep(2, 3, value("abc"));
+        assert_eq!(taken(&slot, 2, 3), Some(Carried::Password));
+        assert_eq!(
+            taken(&slot, 2, 0),
+            Some(Carried::Password),
+            "a key not numbered"
+        );
+    }
+
+    #[test]
+    fn a_password_answer_marks_no_other_field() {
+        let slot = Slot::default();
+        slot.begin_field(1, key(7));
+        slot.keep(1, 1, Carried::Password);
+        slot.begin_field(2, key(8));
+        slot.keep(2, 3, value("abc"));
+        assert_eq!(taken(&slot, 2, 3), Some(value("abc")));
+    }
+
+    #[test]
+    fn a_field_the_platform_cannot_name_carries_no_mark_to_a_later_watch() {
+        let slot = Slot::default();
+        slot.begin_field(1, None);
+        slot.keep(1, 1, Carried::Password);
+        slot.begin_field(2, None);
+        slot.keep(2, 3, value("abc"));
+        assert_eq!(taken(&slot, 2, 3), Some(value("abc")));
+    }
+
+    /// A password answer of a watch's own events marks the field for later
+    /// watches only: the watch it came in gives it with the value change.
+    #[test]
+    fn an_answer_of_the_watch_itself_is_not_a_mark_from_before() {
+        let slot = Slot::default();
+        slot.begin_field(1, key(7));
+        slot.keep(1, 1, Carried::Password);
+        assert!(!slot.marked_before(1));
+        assert_eq!(taken(&slot, 1, 2), Some(Carried::Password));
+        slot.begin_field(2, key(7));
+        assert!(slot.marked_before(2));
+        slot.keep(2, 3, Carried::Password);
+        assert!(slot.marked_before(2), "an answer in a marked field's watch");
+    }
+
+    /// The slot forgets no marked field before the capture stops.
+    #[test]
+    fn the_slot_remembers_every_marked_field_until_the_capture_stops() {
+        let slot = Slot::default();
+        for id in 1..=200i64 {
+            slot.begin_field(id as u64, key(id));
+            slot.keep(id as u64, 1, Carried::Password);
+        }
+        slot.begin_field(300, key(1));
+        slot.keep(300, 1, value("a"));
+        assert_eq!(taken(&slot, 300, 1), Some(Carried::Password));
+        assert!(slot.marked_before(300));
+    }
+
+    #[test]
+    fn a_marked_field_is_remembered_once_however_often_it_answers() {
+        let slot = Slot::default();
+        for watch in 1..=5u64 {
+            slot.begin_field(watch, key(7));
+            slot.keep(watch, 1, Carried::Password);
+        }
+        assert_eq!(
+            format!("{slot:?}").matches("marked: 1").count(),
+            1,
+            "{slot:?}"
+        );
+    }
+
     /// What a stand-in platform was asked, in order.
     type Asked = Arc<Mutex<Vec<String>>>;
 
@@ -594,7 +746,7 @@ mod tests {
         };
         let listener = ValueListener::start("test-value-listener", move || Some(recorder))
             .expect("the thread starts");
-        let first = listener.watch("a".to_string(), 7);
+        let first = listener.watch("a".to_string(), 7, None);
         assert_eq!(asked_until(&asked, 1), vec![format!("watch a as {first}")]);
         listener
             .slot
@@ -604,7 +756,7 @@ mod tests {
             Some(Carried::Value("ab".to_string()))
         );
 
-        let second = listener.watch("b".to_string(), 7);
+        let second = listener.watch("b".to_string(), 7, None);
         assert_ne!(first, second);
         assert_eq!(
             listener.take(first, 3),
@@ -648,7 +800,7 @@ mod tests {
         };
         let listener = ValueListener::start("test-value-listener", move || Some(recorder))
             .expect("the thread starts");
-        let watch = listener.watch("a".to_string(), 7);
+        let watch = listener.watch("a".to_string(), 7, None);
         entered
             .recv_timeout(Duration::from_secs(5))
             .expect("the platform was asked to watch");
@@ -690,7 +842,7 @@ mod tests {
         };
         let listener = ValueListener::start("test-value-listener", move || Some(recorder))
             .expect("the thread starts");
-        listener.watch("a".to_string(), 7);
+        listener.watch("a".to_string(), 7, None);
         entered
             .recv_timeout(Duration::from_secs(5))
             .expect("the platform was asked to watch");
@@ -699,7 +851,7 @@ mod tests {
         let caller = std::thread::Builder::new()
             .name("test-caller".to_string())
             .spawn(move || {
-                listener.watch("b".to_string(), 7);
+                listener.watch("b".to_string(), 7, None);
                 listener.unwatch();
                 listener.stop();
                 let _ = done_tx.send(());

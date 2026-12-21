@@ -18,7 +18,7 @@
     },
     "frame_src": {
       "type": ["string", "null"],
-      "description": "Iframe URL if the action occurred inside an iframe. Null for the top frame; absent on the actions the worker records (navigate, always a top-frame navigation, and the context lifecycle)."
+      "description": "Iframe URL if the action occurred inside an iframe, masked as a navigate url is. Null for the top frame; absent on the actions the worker records (navigate, always a top-frame navigation, and the context lifecycle)."
     },
     "action_navigate": {
       "properties": {
@@ -43,7 +43,7 @@
         },
         "url": {
           "type": "string",
-          "description": "The destination URL. Values of sensitive query parameters are masked at capture; the masked parameter names (matched case-insensitively, after their escapes are decoded) are exactly: token, access_token, id_token, refresh_token, auth, authorization, api_key, apikey, key, secret, client_secret, password, pwd, session, sessionid, sid, otp, code, signature, sig, sso. Everything else in the URL is preserved byte for byte."
+          "description": "The destination URL. Values of sensitive parameters in the query and the fragment, and the password in the user information, are masked at capture; the masked parameter names (matched case-insensitively, after their escapes are decoded) are exactly: token, access_token, id_token, refresh_token, auth, authorization, api_key, apikey, key, secret, client_secret, password, pwd, session, sessionid, sid, otp, code, signature, sig, sso. Everything else in the URL is preserved byte for byte."
         },
         "context_id": {
           "$ref": "#/$defs/context_id"

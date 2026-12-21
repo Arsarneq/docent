@@ -13,8 +13,8 @@ use core::mem::ManuallyDrop;
 use windows_core::{IUnknown, BSTR};
 
 use super::win32_bindings::{
-    VariantClear, VARENUM, VARIANT, VARIANT_FALSE, VARIANT_TRUE, VARTYPE, VT_BOOL, VT_BSTR, VT_I4,
-    VT_R8, VT_UNKNOWN,
+    VariantClear, VARENUM, VARIANT, VARIANT_FALSE, VARIANT_TRUE, VARTYPE, VT_ARRAY, VT_BOOL,
+    VT_BSTR, VT_I4, VT_R8, VT_UNKNOWN,
 };
 
 /// One owned `VARIANT` value: built from a Rust value, read strictly by type,
@@ -87,6 +87,33 @@ impl Variant {
     pub fn as_bstr(&self) -> Option<&BSTR> {
         // SAFETY: the VARTYPE check selects the union field that is initialised.
         (self.vt() == VT_BSTR).then(|| unsafe { &*self.0.Anonymous.Anonymous.Anonymous.bstrVal })
+    }
+
+    /// The numbers a one-dimensional `VT_ARRAY | VT_I4` value holds (a UI
+    /// Automation RuntimeId), copied out; `None` for any other VARTYPE, for a
+    /// null array and for an array of another shape.
+    pub fn as_i32_array(&self) -> Option<Vec<i32>> {
+        if self.vt() != VT_ARRAY | VT_I4 {
+            return None;
+        }
+        // SAFETY: the VARTYPE check selects the union field that is initialised.
+        let array = unsafe { self.0.Anonymous.Anonymous.Anonymous.parray };
+        if array.is_null() {
+            return None;
+        }
+        // SAFETY: a non-null `parray` of an owned VARIANT points at a live
+        // SAFEARRAY until the VARIANT is cleared, which `&self` outlasts.
+        let array = unsafe { &*array };
+        if array.cDims != 1
+            || array.cbElements as usize != core::mem::size_of::<i32>()
+            || array.pvData.is_null()
+        {
+            return None;
+        }
+        let len = array.rgsabound[0].cElements as usize;
+        // SAFETY: a one-dimensional array of 4-byte elements holds `len`
+        // `i32`s at `pvData`.
+        Some(unsafe { core::slice::from_raw_parts(array.pvData as *const i32, len) }.to_vec())
     }
 
     /// The interface a `VT_UNKNOWN` value holds; `None` for any other VARTYPE
@@ -215,6 +242,40 @@ mod tests {
             flag.load(Ordering::SeqCst),
             "the drop's VariantClear released the one reference"
         );
+    }
+
+    #[test]
+    fn an_i32_array_is_copied_out_and_any_other_shape_reads_as_none() {
+        use crate::capture::win32_bindings::{SAFEARRAY, SAFEARRAYBOUND, VARTYPE, VT_ARRAY};
+        let mut numbers = [42i32, 7, 1024];
+        let mut array = SAFEARRAY {
+            cDims: 1,
+            cbElements: 4,
+            pvData: numbers.as_mut_ptr().cast(),
+            rgsabound: [SAFEARRAYBOUND {
+                cElements: numbers.len() as u32,
+                lLbound: 0,
+            }],
+            ..Default::default()
+        };
+        let holding = |array: *mut SAFEARRAY| {
+            let mut raw = Variant::tagged(VT_I4);
+            // SAFETY: the tag written selects the array field written.
+            unsafe {
+                (*raw.Anonymous.Anonymous).vt = VARTYPE((VT_ARRAY | VT_I4) as u16);
+                (*raw.Anonymous.Anonymous).Anonymous.parray = array;
+            }
+            // The array lives on this test's stack: the wrapper must not clear it.
+            core::mem::ManuallyDrop::new(unsafe { Variant::from_raw(raw) })
+        };
+        assert_eq!(holding(&mut array).as_i32_array(), Some(vec![42, 7, 1024]));
+        assert_eq!(holding(core::ptr::null_mut()).as_i32_array(), None);
+        array.cDims = 2;
+        assert_eq!(holding(&mut array).as_i32_array(), None);
+        array.cDims = 1;
+        array.cbElements = 2;
+        assert_eq!(holding(&mut array).as_i32_array(), None);
+        assert_eq!(Variant::from(7).as_i32_array(), None);
     }
 
     #[test]

@@ -21,7 +21,9 @@
  * panel reports its view; a start keeps the backstop alarm it finds; a
  * conflict resolved while a cycle is held stays resolved; side panels and
  * panels in tabs are each found among the panels that reported; a cycle the
- * browser cuts off leaves a state the next cycle pushes from; a running
+ * browser cuts off leaves a state the next cycle pushes from; only a page of
+ * the extension's own reports a view or opens a recording for a panel, and a
+ * port from a web page is cut off; a running
  * cycle keeps the worker busy; and a rename or a reorder made while a cycle's
  * pull or push is held reaches the server.
  *
@@ -31,6 +33,7 @@
 import { describe, it, beforeEach, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { shownConflictDigest } from '../../shared/conflict-resolution.js';
 
 const SYNC_STATE_KEY = 'docentSyncState';
 const SYNC_URL_KEY = 'docentSyncUrl';
@@ -276,6 +279,9 @@ function openPanel(documentId, { connect = true, in: where = 'side-panel' } = {}
         onMessage: { addListener: (fn) => listeners.message.push(fn) },
         onDisconnect: { addListener: (fn) => listeners.disconnect.push(fn) },
         postMessage() {},
+        disconnect() {
+          panel.cutOff = true;
+        },
       };
       connectListener(port);
       panel.port = port;
@@ -292,6 +298,52 @@ function openPanel(documentId, { connect = true, in: where = 'side-panel' } = {}
   if (connect) panel.reconnect();
   return panel;
 }
+
+/**
+ * The sender Chrome gives a content script's message or port in a web page:
+ * the extension's own id, with the page's url and origin. `documentId: null`
+ * leaves the document id out.
+ */
+function pageSender({ documentId = 'page-doc' } = {}) {
+  return {
+    id: 'test-id',
+    url: 'https://example.test/form',
+    origin: 'https://example.test',
+    frameId: 0,
+    tab: { id: 7, url: 'https://example.test/form', windowId: 1 },
+    ...(documentId ? { documentId, documentLifecycle: 'active' } : {}),
+  };
+}
+
+/**
+ * A port named as a panel's, connected from a web page (`pageSender`); `report`
+ * posts a view on it, naming the panel id given.
+ */
+function connectFromPage(options) {
+  const listeners = { message: [], disconnect: [] };
+  const port = {
+    name: 'docent-panel',
+    sender: pageSender(options),
+    onMessage: { addListener: (fn) => listeners.message.push(fn) },
+    onDisconnect: { addListener: (fn) => listeners.disconnect.push(fn) },
+    postMessage() {},
+    disconnected: false,
+    disconnect() {
+      port.disconnected = true;
+    },
+  };
+  connectListener(port);
+  return {
+    port,
+    report(recording_id, panel_id = 'page-panel') {
+      for (const fn of listeners.message) fn({ type: 'PANEL_VIEW', recording_id, panel_id }, port);
+    },
+  };
+}
+
+/** A panel message sent from a web page (`pageSender`). */
+const askFromPage = (message) =>
+  new Promise((resolve) => messageListener(message, pageSender(), resolve));
 
 /**
  * Hold the next request to the server, or the next with `method`, until
@@ -579,6 +631,79 @@ describe('panels open as a side panel or in a tab', () => {
     panel.show(null);
     assert.equal((await ask({ type: 'SYNC_RUN' }, 'side')).result.halted, false);
     assert.ok(reviewed(ids), 'once the side panel says it left, the change is offered');
+  });
+});
+
+// A panel's port and the panel id a panel names are the extension's own pages'
+// surface (extension runtime ERT-7): only such a page's view counts.
+describe('who may report a view', () => {
+  it("a side panel's port, whose sender names only the extension's id, url and origin, is kept", async () => {
+    const ids = await agreedRecording();
+    const panel = openPanel('side');
+    panel.show(ids.recording_id);
+    renameOnServer(ids);
+
+    assert.equal(panel.cutOff, undefined, 'the port is kept');
+    assert.equal((await ask({ type: 'SYNC_RUN' }, 'side')).result.halted, false);
+    assert.equal(reviewed(ids), false, 'the recording the side panel shows is locked');
+  });
+
+  it('a port from a web page is cut off, and the view it reports locks nothing', async () => {
+    const ids = await agreedRecording();
+    const page = connectFromPage();
+    page.report(ids.recording_id);
+    renameOnServer(ids);
+
+    assert.equal(page.port.disconnected, true, 'the port is cut off');
+    assert.equal((await ask({ type: 'SYNC_RUN' })).result.halted, false);
+    assert.ok(reviewed(ids), 'the change is offered');
+  });
+
+  it('a port from a web page that names no document does not stand for a side panel that has not reported', async () => {
+    await agreedRecording();
+    openPanel('side', { connect: false });
+    connectFromPage({ documentId: null }).report(null);
+    mock.timers.enable({ apis: ['setTimeout'] });
+
+    const run = ask({ type: 'SYNC_RUN' }, 'side');
+    await settle();
+    mock.timers.tick(STEP_BOUND_MS);
+    const { result } = await run;
+
+    assert.equal(result.halted, true);
+    assert.equal(result.haltReason, 'internal-error');
+  });
+
+  it("a view from a web page naming a panel's id leaves the recording that panel opened shown", async () => {
+    const ids = await agreedRecording();
+    openPanel('side').show(null);
+    renameOnServer(ids);
+    await ask({ type: 'RECORDING_OPEN', ...ids }, 'side');
+
+    const page = connectFromPage();
+    page.report(null, 'side');
+
+    assert.equal((await ask({ type: 'SYNC_RUN' }, 'side')).result.halted, false);
+    assert.equal(reviewed(ids), false, 'the recording the side panel opened is locked');
+  });
+
+  it('a recording opened or made from a web page with a panel id is refused, and counts as shown for no panel', async () => {
+    const ids = await agreedRecording();
+    openPanel('side').show(null);
+    renameOnServer(ids);
+
+    const opened = await askFromPage({ type: 'RECORDING_OPEN', ...ids, panel_id: 'side' });
+    const made = await askFromPage({
+      type: 'RECORDING_CREATE',
+      project_id: ids.project_id,
+      name: 'From a page',
+      panel_id: 'side',
+    });
+
+    assert.equal(opened.ok, false);
+    assert.equal(made.ok, false);
+    assert.equal((await ask({ type: 'SYNC_RUN' }, 'side')).result.halted, false);
+    assert.ok(reviewed(ids), 'the change is offered');
   });
 });
 
@@ -885,7 +1010,14 @@ describe('a decision while a cycle is held (sync protocol SP-19)', () => {
     const { release, arrived } = holdServer();
     const run = ask({ type: 'SYNC_RUN' });
     await arrived;
-    const decided = await ask({ type: 'SYNC_DECIDE', action: 'resolve', unitRef, side: 'local' });
+    const shown = shownConflictDigest(storageData[SYNC_STATE_KEY].conflicts[unitRef]);
+    const decided = await ask({
+      type: 'SYNC_DECIDE',
+      action: 'resolve',
+      unitRef,
+      side: 'local',
+      shown,
+    });
     assert.equal(decided.applied, true);
     release();
     assert.equal((await run).result.halted, false);

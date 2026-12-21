@@ -86,8 +86,10 @@ function canonicalForm(value) {
   }
 
   // Plain objects: emit keys in sorted order so object key order can never
-  // affect the result, dropping any `undefined` values for stability.
-  const result = {};
+  // affect the result, dropping any `undefined` values for stability. The
+  // result has no prototype, so every own key of pulled JSON, `__proto__`
+  // included, is kept as a key and counts in the canonical string.
+  const result = Object.create(null);
   for (const key of Object.keys(value).sort()) {
     const child = value[key];
     if (child === undefined) continue;

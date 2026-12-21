@@ -6,7 +6,9 @@
 // mapping function produces an `ElementDescription` with all required fields
 // populated according to the mapping rules.
 
-use docent_desktop_lib::capture::element_mapping::{map_element, NativeElementProperties};
+use docent_desktop_lib::capture::element_mapping::{
+    map_element, ChainNode, HeldRegions, NativeElementProperties,
+};
 use proptest::prelude::*;
 
 // ---------------------------------------------------------------------------
@@ -38,8 +40,11 @@ fn arb_optional_string() -> impl Strategy<Value = String> {
 }
 
 /// Strategy for tree path segments.
-fn arb_tree_path() -> impl Strategy<Value = Vec<String>> {
-    prop::collection::vec("[A-Za-z]+:[A-Za-z0-9 ]*", 0..=5)
+fn arb_tree_path() -> impl Strategy<Value = Vec<ChainNode>> {
+    prop::collection::vec(
+        ("[A-Za-z]+", "[A-Za-z0-9 ]*").prop_map(|(tag, name)| ChainNode::named(&tag, &name)),
+        0..=5,
+    )
 }
 
 /// Strategy for a complete `NativeElementProperties` struct.
@@ -65,6 +70,9 @@ fn arb_native_properties() -> impl Strategy<Value = NativeElementProperties> {
                 value_read_only,
                 tree_path,
             )| {
+                // The element is the chain's last node: its name is that
+                // node's, as the walk reads both from the same element.
+                let name = tree_path.last().map_or(name, |node| node.name.clone());
                 NativeElementProperties {
                     tag,
                     automation_id,
@@ -73,7 +81,8 @@ fn arb_native_properties() -> impl Strategy<Value = NativeElementProperties> {
                     is_password,
                     value: Some(value),
                     value_read_only,
-                    tree_path,
+                    chain: tree_path,
+                    held_regions: HeldRegions::none(),
                     ..Default::default()
                 }
             },
@@ -84,6 +93,25 @@ fn arb_native_properties() -> impl Strategy<Value = NativeElementProperties> {
 // Property test
 // ---------------------------------------------------------------------------
 
+/// Whether `name` may hold the entered `text`, as the mapping judges it: the
+/// text whole, or a run of eight of its characters.
+fn holds_text(name: &str, text: &str) -> bool {
+    let text = text.trim();
+    if text.is_empty() || name.is_empty() {
+        return false;
+    }
+    if name.contains(text) {
+        return true;
+    }
+    let text: Vec<char> = text.chars().collect();
+    let name: Vec<char> = name.chars().collect();
+    text.len() >= 8
+        && name.len() >= 8
+        && text
+            .windows(8)
+            .any(|run| name.windows(8).any(|part| part == run))
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(200))]
 
@@ -92,18 +120,27 @@ proptest! {
     /// For any random property set, `map_element` produces an
     /// `ElementDescription` where:
     /// - `tag` is copied verbatim from the platform-supplied `tag`
-    /// - `selector` is always a String (may be empty for empty tree_path)
+    /// - `selector` is always a String (may be empty for an empty chain)
     /// - When `is_password` is true, `element_type` is `Some("password")` and
     ///   `text` is `None`
-    /// - When `is_password` is false and a read-only value or the name is
-    ///   non-empty, `text` is `Some(...)` with length ≤ 101 chars (100 +
-    ///   ellipsis); a value a person can enter is never the text
+    /// - An element a person can enter text in (a password field, or a value
+    ///   not reported read-only) writes a node's name only where the name
+    ///   holds none of its value; a password field's value is not known, so
+    ///   it writes no name and no `text`
+    /// - Otherwise, when a read-only value or the name is non-empty, `text`
+    ///   is `Some(...)` with length ≤ 101 chars (100 + ellipsis)
     /// - `id` is `Some(...)` iff `automation_id` is non-empty
-    /// - `name` is `Some(...)` iff `name` is non-empty
+    /// - `name` is `Some(...)` iff `name` is non-empty and, for an element a
+    ///   person can enter text in, holds none of its value
     /// - `role` is `Some(...)` iff `localized_control_type` is non-empty
     #[test]
     fn element_mapping_completeness(props in arb_native_properties()) {
         let el = map_element(&props);
+        // The generated value is always present, so the element is one a
+        // person can enter text in unless the value is reported read-only.
+        let editable = props.is_password || !props.value_read_only;
+        let value = props.value.as_deref().unwrap_or("");
+        let withheld = |name: &str| editable && (props.is_password || holds_text(name, value));
 
         // -- tag is copied verbatim from the platform-supplied tag ----------
         prop_assert!(!el.tag.is_empty(), "tag must be non-empty");
@@ -115,14 +152,25 @@ proptest! {
 
         // -- selector is always a String ------------------------------------
         // (may be empty when tree_path is empty)
-        if props.tree_path.is_empty() {
+        if props.chain.is_empty() {
             prop_assert_eq!(&el.selector, "", "selector must be empty for empty tree_path");
         } else {
-            let expected_selector = props.tree_path.join(" > ");
+            let expected_selector = props
+                .chain
+                .iter()
+                .map(|node| {
+                    if withheld(&node.name) || node.name.is_empty() {
+                        node.tag.clone()
+                    } else {
+                        format!("{}:{}", node.tag, node.name)
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" > ");
             prop_assert_eq!(
                 &el.selector,
                 &expected_selector,
-                "selector must be tree_path segments joined with ' > '"
+                "selector must be the chain's segments joined with ' > ', without the names that hold an editable element's value"
             );
         }
 
@@ -145,7 +193,9 @@ proptest! {
         }
 
         // -- text truncation ------------------------------------------------
-        if !props.is_password {
+        if withheld(&props.name) {
+            prop_assert!(el.text.is_none(), "an element whose name is withheld has no text");
+        } else {
             // A value a person can enter is never the text (only a
             // read-only one is), so its source is the name then.
             let value = props
@@ -205,11 +255,11 @@ proptest! {
             );
         }
 
-        // -- name: Some iff name is non-empty -------------------------------
-        if props.name.is_empty() {
+        // -- name: Some iff name is non-empty and the element not editable --
+        if props.name.is_empty() || withheld(&props.name) {
             prop_assert!(
                 el.name.is_none(),
-                "name must be None when name is empty"
+                "name must be None when name is empty or holds the element's value"
             );
         } else {
             prop_assert_eq!(
@@ -233,4 +283,40 @@ proptest! {
             );
         }
     }
+}
+
+/// The description states what provides the element, as the platform read
+/// it: the worker judges by it whether the element is in the recording's
+/// scope (DCP-14). A provider that named no process is stated as such (`0`),
+/// which is not the same as a description read from no provider.
+#[test]
+fn a_mapped_description_states_the_process_and_window_it_was_read_from() {
+    use docent_desktop_lib::capture::ProvidedBy;
+    let mapped = map_element(&NativeElementProperties {
+        tag: "Button".to_string(),
+        process_id: 4242,
+        top_level_window: 0x77,
+        ..Default::default()
+    });
+    assert_eq!(
+        mapped.provided_by,
+        Some(ProvidedBy {
+            process_id: 4242,
+            window: 0x77
+        })
+    );
+    let unread = map_element(&NativeElementProperties::default());
+    assert_eq!(
+        unread.provided_by,
+        Some(ProvidedBy {
+            process_id: 0,
+            window: 0
+        })
+    );
+    // Never written: the description serializes without it.
+    let written = serde_json::to_string(&mapped).unwrap();
+    assert!(
+        !written.contains("4242") && !written.contains("provided"),
+        "got {written}"
+    );
 }
