@@ -898,13 +898,42 @@ pub fn found_down_the_path<N: Clone>(
     found
 }
 
+/// The live chain a click is settled against ([`settled_regions`]): the
+/// chain at the point, and, where a node of the clicked path below its
+/// window root is not there, the path's nodes found where they are now
+/// (`found`, [`found_down_the_path`]) after it. Not looked up where the point
+/// shows another window (a node not found there says nothing of its name
+/// already) or could not be read at all.
+pub fn live_with_path_found(
+    point: &[ChainNode],
+    chain: &[ChainNode],
+    window_root_offset: Option<usize>,
+    another_window: bool,
+    found: impl FnOnce() -> Vec<ChainNode>,
+) -> Vec<ChainNode> {
+    let mut live = point.to_vec();
+    let off_the_point = chain
+        .iter()
+        .skip(window_root_offset.map_or(usize::MAX, |at| at + 1))
+        .any(|node| {
+            !point
+                .iter()
+                .any(|live| !node.runtime_id.is_empty() && live.runtime_id == node.runtime_id)
+        });
+    if off_the_point && !another_window && !point.is_empty() {
+        live.extend(found());
+    }
+    live
+}
+
 /// How many windows [`SearchCosts`] keeps the cost of.
 pub const SEARCH_COSTS_KEPT: usize = 16;
 
 /// How long the last search of each of the most recent windows took, for a
-/// description that may not wait long (a key's or a value change's): it
-/// searches only a window whose last search ended within its bound, and
-/// otherwise keeps its early read, as where it waited on a search of its
+/// description that may not wait long (a key's, a value change's or a
+/// selection's a key made): it searches only a window whose last search
+/// ended within its bound, and otherwise is made of the element's own reads,
+/// as where it waited on a search of its
 /// path past that bound ([`AfterWait::KeepEarly`]).
 #[derive(Debug, Default)]
 pub struct SearchCosts {
@@ -940,10 +969,10 @@ pub enum AfterWait {
     Take,
     /// Search the window itself, beside the search still running.
     SearchBeside,
-    /// Keep the description made before the search: every name on its path
-    /// withheld but the top-level window's title. For a description that
-    /// may not wait long (a key's or a value change's, whose later keys wait
-    /// behind it).
+    /// Make the description of the element's own reads, without the search:
+    /// every name on its path withheld but the top-level window's title. For
+    /// a description that may not wait long (a key's, a value change's or a
+    /// selection's a key made, whose later keys wait behind it).
     KeepEarly,
     /// The search ended with nothing handed over: look again for a kept
     /// search or one running.
@@ -4679,6 +4708,57 @@ mod tests {
             settled_regions(&chain, false, &live, HeldRegions::none()),
             HeldRegions::none()
         );
+    }
+
+    #[test]
+    fn a_click_s_path_is_looked_up_off_the_point_only_where_that_can_tell_its_names() {
+        let chain = vec![
+            node_with_id("Window", "Start", 1),
+            node_with_id("Pane", "", 2),
+            node_with_id("List", "All", 3),
+            node_with_id("Group", "#", 4),
+        ];
+        let point = vec![chain[0].clone(), node_with_id("Group", "A", 9)];
+        let asked = std::cell::Cell::new(0);
+        let found = |nodes: Vec<ChainNode>| {
+            asked.set(asked.get() + 1);
+            nodes
+        };
+        // Off the point: looked up, the nodes found added after the point's.
+        let live = live_with_path_found(&point, &chain, Some(0), false, || {
+            found(chain[1..].to_vec())
+        });
+        assert_eq!(asked.get(), 1);
+        assert_eq!(live.len(), 5);
+        assert_eq!(
+            settled_regions(&chain, false, &live, HeldRegions::none()),
+            HeldRegions::none()
+        );
+        // Found renamed or editable where it is now: withheld as before.
+        let mut renamed = chain[1..].to_vec();
+        renamed[1].name = "All QXJZ".into();
+        let live = live_with_path_found(&point, &chain, Some(0), false, || found(renamed.clone()));
+        assert_eq!(
+            settled_regions(&chain, false, &live, HeldRegions::none()),
+            HeldRegions::Read {
+                innermost_holder: None,
+                renamed: vec![2],
+            }
+        );
+        let mut editable = chain[1..].to_vec();
+        editable[1].editable = true;
+        let live = live_with_path_found(&point, &chain, Some(0), false, || found(editable.clone()));
+        assert_eq!(
+            settled_regions(&chain, false, &live, HeldRegions::none()),
+            HeldRegions::every_node(&chain)
+        );
+        // Not looked up where the point shows the whole path, where it shows
+        // another window, or where the point could not be read at all.
+        asked.set(0);
+        let _ = live_with_path_found(&chain, &chain, Some(0), false, || found(Vec::new()));
+        let _ = live_with_path_found(&point, &chain, Some(0), true, || found(Vec::new()));
+        let _ = live_with_path_found(&[], &chain, Some(0), false, || found(Vec::new()));
+        assert_eq!(asked.get(), 0);
     }
 
     #[test]

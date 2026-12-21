@@ -90,10 +90,10 @@ use windows_core::{implement, Error, IUnknown, Interface, BOOL, BSTR, PWSTR};
 
 use super::element_mapping::{
     after_wait, count_candidates, editability, found_down_the_path, held_regions_found,
-    holder_without_walks, map_element, map_element_unsettled, mark_own_region, may_skip_gone,
-    name_is_written, no_longer_there, object_changes_window, own_region_ids,
-    point_shows_another_window, searches_for_regions, settled, settled_regions, texts_beside_from,
-    walk_tree_path, AfterWait, ChainNode, Editability, HeldRegions, LabelFacts,
+    holder_without_walks, live_with_path_found, map_element, map_element_unsettled,
+    mark_own_region, may_skip_gone, name_is_written, no_longer_there, object_changes_window,
+    own_region_ids, point_shows_another_window, searches_for_regions, settled, settled_regions,
+    texts_beside_from, walk_tree_path, AfterWait, ChainNode, Editability, HeldRegions, LabelFacts,
     LocatorMeasurements, NativeElementProperties, NodeBeside, RegionMemo, RegionText, SearchCosts,
     SearchHandOff, SearchTurn, Settlement, TextReadOnly, TextsBeside, TreePathNode, WindowChanges,
     CANDIDATES,
@@ -5022,15 +5022,17 @@ static REGION_SEARCHES: std::sync::LazyLock<(
 /// another worker before it searches itself.
 const SEARCH_WAIT: Duration = Duration::from_secs(5);
 
-/// The longest the typing worker's description of a key's or value change's
-/// field waits on such a search ([`AfterWait::KeepEarly`]): the keys behind
-/// it wait too, and a dialog a key closes is gone before a long search ends.
+/// The longest the typing worker's description of a key, a value change or
+/// a selection a key made waits on such a search ([`AfterWait::KeepEarly`]):
+/// the keys behind it wait too, and a dialog a key closes is gone before a
+/// long search ends.
 const TYPING_SEARCH_WAIT: Duration = Duration::from_millis(150);
 
 thread_local! {
     /// Set while the typing worker settles a marked element
-    /// ([`AccessibilityBackend::settle_marked`]): its descriptions wait on a
-    /// running search for [`TYPING_SEARCH_WAIT`] only.
+    /// ([`AccessibilityBackend::settle_marked`]) or describes a selection a
+    /// key made ([`AccessibilityBackend::bounded`]): its descriptions wait on
+    /// a running search for [`TYPING_SEARCH_WAIT`] only.
     static WAIT_BOUNDED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -5092,8 +5094,9 @@ impl Drop for RunningSearch {
 /// What a description takes of its window's search: one kept, one a worker
 /// running a search of the same path hands over, or the token it searches
 /// under, registered; a description bounded for the keys
-/// ([`WAIT_BOUNDED`]) that still finds the search running after its wait
-/// keeps its early read ([`after_wait`]).
+/// ([`WAIT_BOUNDED`]) that still finds the search running after its wait,
+/// or whose window's last search took longer ([`SearchCosts`]), is made of
+/// the element's own reads ([`after_wait`]).
 fn region_search_taken(chain: &[ChainNode], view: u8, window: i64) -> SearchTaken {
     let bounded = WAIT_BOUNDED.with(std::cell::Cell::get);
     let wait = if bounded {
@@ -5918,19 +5921,13 @@ unsafe fn settle_pre_captured(
     );
     // A node of the path the point no longer shows is looked up where it is
     // now: no longer under the point is not gone.
-    let mut live_chain = live_chain;
-    let off_the_point = props
-        .chain
-        .iter()
-        .skip(props.window_root_offset.map_or(usize::MAX, |at| at + 1))
-        .any(|node| {
-            !live_chain
-                .iter()
-                .any(|live| !node.runtime_id.is_empty() && live.runtime_id == node.runtime_id)
-        });
-    if off_the_point && !live_chain.is_empty() {
-        live_chain.extend(path_found_where_it_is(uia, &window_root, props));
-    }
+    let live_chain = live_with_path_found(
+        &live_chain,
+        &props.chain,
+        props.window_root_offset,
+        another_window,
+        || path_found_where_it_is(uia, &window_root, props),
+    );
     let held_regions = settled_regions(&props.chain, another_window, &live_chain, searched);
     Some(Settlement {
         held_regions,
@@ -5954,6 +5951,19 @@ unsafe fn path_found_where_it_is(
     let Ok(walker) = uia.ControlViewWalker() else {
         return Vec::new();
     };
+    let id_of = |node: &IUIAutomationElement| -> Vec<i32> {
+        node.GetCurrentPropertyValue(UIA_RuntimeIdPropertyId)
+            .ok()
+            .and_then(|v| Variant::from_raw(v).as_i32_array())
+            .unwrap_or_default()
+    };
+    // The children of a node up to the first with the identity of a node of
+    // the path, at most `MAX_PATH_SIBLINGS` of them.
+    let wanted: Vec<Vec<i32>> = props
+        .chain
+        .iter()
+        .map(|node| node.runtime_id.clone())
+        .collect();
     let children = |node: &IUIAutomationElement| -> Vec<IUIAutomationElement> {
         let mut found = Vec::new();
         let mut child = walker.GetFirstChildElement(node).ok();
@@ -5961,16 +5971,15 @@ unsafe fn path_found_where_it_is(
             if found.len() >= MAX_PATH_SIBLINGS {
                 break;
             }
+            let id = id_of(&current);
+            let met = !id.is_empty() && wanted.contains(&id);
             child = walker.GetNextSiblingElement(&current).ok();
             found.push(current);
+            if met {
+                break;
+            }
         }
         found
-    };
-    let id_of = |node: &IUIAutomationElement| -> Vec<i32> {
-        node.GetCurrentPropertyValue(UIA_RuntimeIdPropertyId)
-            .ok()
-            .and_then(|v| Variant::from_raw(v).as_i32_array())
-            .unwrap_or_default()
     };
     found_down_the_path(
         window_root.clone(),
@@ -7505,7 +7514,8 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
             return first;
         }
         // The keys behind this one wait on it: a search of the window still
-        // running after a short wait leaves the first description standing.
+        // running after a short wait leaves a description of the element's
+        // own reads, no name written but the window's title.
         let whole = {
             let _bounded = WaitBounded::set();
             unsafe { uia_element_to_description(uia, &marked) }

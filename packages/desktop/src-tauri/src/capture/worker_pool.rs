@@ -6789,9 +6789,7 @@ fn handle_selection<B: AccessibilityBackend>(
 ) {
     let key_number = selection_key_number(raw);
     let click = selection_click(raw);
-    // Described with the typing worker's short wait: the keys behind the
-    // selection wait on it.
-    backend.bounded(|| {
+    let write = || {
         write_selection(
             raw,
             backend,
@@ -6803,7 +6801,15 @@ fn handle_selection<B: AccessibilityBackend>(
             key_number,
             click,
         )
-    });
+    };
+    // A selection a key made is taken by the worker that writes keys
+    // ([`WorkerPool::select_worker`]): described with its short wait, as the
+    // keys behind it wait on it.
+    if key_number != 0 {
+        backend.bounded(write);
+    } else {
+        write();
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -10410,41 +10416,41 @@ mod tests {
     }
 
     #[test]
-    fn a_selection_is_described_with_the_short_wait_the_keys_behind_it_need() {
-        // The worker that writes keys also takes selections, in order: a
-        // selection's description that waited on a long search of its
-        // window would hold the keys behind it.
-        let backend = NamesBackend {
-            focused: Mutex::new(
-                [ElementDescription {
-                    tag: "ListItem".into(),
-                    selector: "Window:T > ListItem".into(),
-                    ..Default::default()
-                }]
-                .into(),
-            ),
-            ..Default::default()
-        };
-        let (tx, _rx) = mpsc::channel::<ActionEvent>();
-        let pending: SharedPendingBuffers = Arc::new(Mutex::new(PendingBuffers::new()));
-        let mut state = WorkerState::new(
-            Arc::new(NamedPresses::new()),
-            Arc::default(),
-            Arc::default(),
-        );
-        handle_selection(
-            &RawEvent {
+    fn a_selection_a_key_made_is_described_with_the_short_wait_the_keys_behind_it_need() {
+        // A selection a key made goes to the worker that writes keys, in
+        // order: a description that waited on a long search of its window
+        // would hold the keys behind it. A selection no key made goes to any
+        // worker, where no key waits behind it.
+        let bounded_reads = |key_number: i64| {
+            let backend = NamesBackend {
+                focused: Mutex::new(
+                    [ElementDescription {
+                        tag: "ListItem".into(),
+                        selector: "Window:T > ListItem".into(),
+                        ..Default::default()
+                    }]
+                    .into(),
+                ),
+                ..Default::default()
+            };
+            let (tx, _rx) = mpsc::channel::<ActionEvent>();
+            let pending: SharedPendingBuffers = Arc::new(Mutex::new(PendingBuffers::new()));
+            let mut state = WorkerState::new(
+                Arc::new(NamedPresses::new()),
+                Arc::default(),
+                Arc::default(),
+            );
+            let mut raw = RawEvent {
                 event_type: RawEventType::Selection,
                 ..control_key_raw_event(0, 1)
-            },
-            &backend,
-            &tx,
-            Some(42),
-            &pending,
-            &mut state,
-            None,
-        );
-        assert_eq!(*backend.focus_read_bounded.lock().unwrap(), vec![true]);
+            };
+            raw.callback_params[2] = key_number;
+            handle_selection(&raw, &backend, &tx, Some(42), &pending, &mut state, None);
+            let reads = backend.focus_read_bounded.lock().unwrap().clone();
+            reads
+        };
+        assert_eq!(bounded_reads(7), vec![true]);
+        assert_eq!(bounded_reads(0), vec![false]);
     }
 
     #[test]
