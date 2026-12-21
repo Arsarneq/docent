@@ -93,23 +93,52 @@ fn arb_native_properties() -> impl Strategy<Value = NativeElementProperties> {
 // Property test
 // ---------------------------------------------------------------------------
 
-/// Whether `name` may hold the entered `text`, as the mapping judges it: the
-/// text whole, or a run of eight of its characters.
+/// A text as Session Format (Entered text) compares it with a name: every
+/// run of white space one space, no zero-width character, no space at
+/// either end, and no difference of case.
+fn as_compared(text: &str) -> Vec<char> {
+    let kept: String = text
+        .chars()
+        .filter(|c| {
+            !matches!(
+                c,
+                '\u{200b}' | '\u{200c}' | '\u{200d}' | '\u{2060}' | '\u{feff}'
+            )
+        })
+        .collect();
+    kept.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+        .chars()
+        .collect()
+}
+
+/// Whether `name` holds the entered `text`, as Session Format (Entered text)
+/// states it: the name holds the text whole; the text holds the name and the
+/// name has four characters or more; the name ends in the text's first four
+/// characters or more (fewer where the text is shorter); or the two share a
+/// run of eight characters. An empty text is held by no name.
 fn holds_text(name: &str, text: &str) -> bool {
-    let text = text.trim();
+    let text = as_compared(text);
+    let name = as_compared(name);
     if text.is_empty() || name.is_empty() {
         return false;
     }
-    if name.contains(text) {
+    let contains = |whole: &[char], part: &[char]| {
+        part.len() <= whole.len() && whole.windows(part.len()).any(|w| w == part)
+    };
+    if contains(&name, &text) {
         return true;
     }
-    let text: Vec<char> = text.chars().collect();
-    let name: Vec<char> = name.chars().collect();
-    text.len() >= 8
-        && name.len() >= 8
-        && text
-            .windows(8)
-            .any(|run| name.windows(8).any(|part| part == run))
+    if name.len() >= 4 && contains(&text, &name) {
+        return true;
+    }
+    let fewest = text.len().min(4);
+    if (fewest..=text.len().min(name.len())).any(|k| name.ends_with(&text[..k])) {
+        return true;
+    }
+    text.len() >= 8 && name.len() >= 8 && text.windows(8).any(|run| contains(&name, run))
 }
 
 proptest! {
@@ -319,4 +348,25 @@ fn a_mapped_description_states_the_process_and_window_it_was_read_from() {
         !written.contains("4242") && !written.contains("provided"),
         "got {written}"
     );
+}
+
+#[test]
+fn a_name_that_holds_the_value_whole_in_another_case_is_not_written() {
+    // The input element_mapping_completeness drew on main 29ccabe: a one-node
+    // chain named "K" whose own value, not read-only, is "k". The name holds
+    // the value whole once case is folded (Session Format: Entered text), so
+    // neither the selector nor the name writes it.
+    let props = NativeElementProperties {
+        tag: "Button".to_string(),
+        name: "K".to_string(),
+        value: Some("k".to_string()),
+        value_read_only: false,
+        chain: vec![ChainNode::named("A", "K")],
+        held_regions: HeldRegions::none(),
+        ..Default::default()
+    };
+    let el = map_element(&props);
+    assert_eq!(el.selector, "A");
+    assert_eq!(el.name, None);
+    assert!(holds_text("K", "k"));
 }
