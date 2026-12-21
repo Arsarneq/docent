@@ -1061,9 +1061,18 @@ pub fn settled_regions(
     }
     if let HeldRegions::Unfinished { element_holds, .. } = searched {
         // The walks did not finish: every node above the element stays taken
-        // to hold a region; a node gone or renamed since is listed.
+        // to hold a region; a node gone or renamed since is listed. The
+        // element's own report at the write counts too.
+        let element_reports = chain
+            .last()
+            .and_then(live_of)
+            .is_some_and(|live| live.holds_editable);
         return HeldRegions::Unfinished {
-            element_holds,
+            element_holds: if element_reports {
+                Some(true)
+            } else {
+                element_holds
+            },
             renamed: chain
                 .iter()
                 .enumerate()
@@ -4468,6 +4477,29 @@ mod tests {
             HeldRegions::Unfinished {
                 element_holds: None,
                 renamed: vec![1],
+            }
+        );
+    }
+
+    #[test]
+    fn a_click_settled_by_a_search_that_did_not_finish_counts_the_elements_own_report_at_the_write()
+    {
+        let chain = clicked_button_chain();
+        let last = chain.len() - 1;
+        // The clicked element reports part of its text editable when the
+        // click is written: it holds a region, whatever its subtree search
+        // found.
+        let mut live = chain.clone();
+        live[last].holds_editable = true;
+        let searched = HeldRegions::Unfinished {
+            element_holds: Some(false),
+            renamed: Vec::new(),
+        };
+        assert_eq!(
+            settled_regions(&chain, false, &live, searched),
+            HeldRegions::Unfinished {
+                element_holds: Some(true),
+                renamed: Vec::new(),
             }
         );
     }
