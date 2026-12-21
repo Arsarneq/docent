@@ -89,13 +89,13 @@ use super::win32_bindings::{RtlGetVersion, ToUnicodeEx, OSVERSIONINFOW};
 use windows_core::{implement, Error, IUnknown, Interface, BOOL, BSTR, PWSTR};
 
 use super::element_mapping::{
-    count_candidates, editability, held_regions_found, holder_without_walks, map_element,
-    map_element_unsettled, mark_own_region, may_skip_gone, name_is_written, no_longer_there,
-    object_changes_window, own_region_ids, point_shows_another_window, searches_for_regions,
-    settled, settled_regions, texts_beside_from, walk_tree_path, ChainNode, Editability,
-    HeldRegions, LabelFacts, LocatorMeasurements, NativeElementProperties, NodeBeside, RegionMemo,
-    RegionText, SearchHandOff, SearchTurn, Settlement, TextReadOnly, TextsBeside, TreePathNode,
-    WindowChanges, CANDIDATES,
+    after_wait, count_candidates, editability, held_regions_found, holder_without_walks,
+    map_element, map_element_unsettled, mark_own_region, may_skip_gone, name_is_written,
+    no_longer_there, object_changes_window, own_region_ids, point_shows_another_window,
+    searches_for_regions, settled, settled_regions, texts_beside_from, walk_tree_path, AfterWait,
+    ChainNode, Editability, HeldRegions, LabelFacts, LocatorMeasurements, NativeElementProperties,
+    NodeBeside, RegionMemo, RegionText, SearchCosts, SearchHandOff, SearchTurn, Settlement,
+    TextReadOnly, TextsBeside, TreePathNode, WindowChanges, CANDIDATES,
 };
 use super::hook_diagnostics;
 use super::hook_watch::{self, HookWatch};
@@ -5009,6 +5009,7 @@ enum UiaView {
 struct RegionSearches {
     memo: RegionMemo,
     running: SearchHandOff,
+    costs: SearchCosts,
 }
 
 static REGION_SEARCHES: std::sync::LazyLock<(
@@ -5019,6 +5020,46 @@ static REGION_SEARCHES: std::sync::LazyLock<(
 /// The longest a description waits on a search of the same path running in
 /// another worker before it searches itself.
 const SEARCH_WAIT: Duration = Duration::from_secs(5);
+
+/// The longest the typing worker's description of a key's or value change's
+/// field waits on such a search ([`AfterWait::KeepEarly`]): the keys behind
+/// it wait too, and a dialog a key closes is gone before a long search ends.
+const TYPING_SEARCH_WAIT: Duration = Duration::from_millis(150);
+
+thread_local! {
+    /// Set while the typing worker settles a marked element
+    /// ([`AccessibilityBackend::settle_marked`]): its descriptions wait on a
+    /// running search for [`TYPING_SEARCH_WAIT`] only.
+    static WAIT_BOUNDED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// [`WAIT_BOUNDED`] set for as long as it lives, cleared on drop (also on a
+/// panic the worker catches).
+struct WaitBounded;
+
+impl WaitBounded {
+    fn set() -> Self {
+        WAIT_BOUNDED.with(|bounded| bounded.set(true));
+        WaitBounded
+    }
+}
+
+impl Drop for WaitBounded {
+    fn drop(&mut self) {
+        WAIT_BOUNDED.with(|bounded| bounded.set(false));
+    }
+}
+
+/// What a description takes of its window's search ([`region_search_taken`]).
+enum SearchTaken {
+    /// A kept search, or what a search of the same path handed over.
+    Found((HeldRegions, TextsBeside)),
+    /// It searches, registered under the token where its path has one.
+    Search(Option<u64>),
+    /// A search of its path still runs past a bounded wait: the description
+    /// is not made, and its early read stands.
+    KeepEarly,
+}
 
 fn region_searches() -> std::sync::MutexGuard<'static, RegionSearches> {
     REGION_SEARCHES
@@ -5044,13 +5085,17 @@ impl Drop for RunningSearch {
 }
 
 /// What a description takes of its window's search: one kept, one a worker
-/// running a search of the same path hands over, or `Err` with the token it
-/// searches under, registered.
-fn region_search_taken(
-    chain: &[ChainNode],
-    view: u8,
-    window: i64,
-) -> Result<(HeldRegions, TextsBeside), Option<u64>> {
+/// running a search of the same path hands over, or the token it searches
+/// under, registered; a description bounded for the keys
+/// ([`WAIT_BOUNDED`]) that still finds the search running after its wait
+/// keeps its early read ([`after_wait`]).
+fn region_search_taken(chain: &[ChainNode], view: u8, window: i64) -> SearchTaken {
+    let bounded = WAIT_BOUNDED.with(std::cell::Cell::get);
+    let wait = if bounded {
+        TYPING_SEARCH_WAIT
+    } else {
+        SEARCH_WAIT
+    };
     let mut searches = region_searches();
     loop {
         let current = WINDOW_CHANGES
@@ -5061,24 +5106,42 @@ fn region_search_taken(
             .memo
             .found_marked(chain, view, Instant::now(), current)
         {
-            return Ok(found);
+            return SearchTaken::Found(found);
         }
         match searches.running.turn(chain, view, Instant::now()) {
-            SearchTurn::Search { token } => return Err(token),
+            SearchTurn::Search { token } => {
+                // A description bounded for the keys does not start a search
+                // of a window whose last search ran past its wait.
+                if bounded && !searches.costs.may_search_within(window, wait) {
+                    searches.running.abandon(token);
+                    REGION_SEARCHES.1.notify_all();
+                    return SearchTaken::KeepEarly;
+                }
+                return SearchTaken::Search(token);
+            }
             SearchTurn::Wait { token } => {
                 let (guard, _) = REGION_SEARCHES
                     .1
-                    .wait_timeout_while(searches, SEARCH_WAIT, |searches| {
-                        searches.running.running(token)
-                    })
+                    .wait_timeout_while(searches, wait, |searches| searches.running.running(token))
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
                 searches = guard;
-                if let Some(found) = searches.running.handed(token) {
-                    return Ok(found);
-                }
-                if searches.running.running(token) {
-                    // Still running past the wait: search beside it.
-                    return Err(searches.running.start(chain, view, Instant::now()));
+                let handed = searches.running.handed(token);
+                let still_running = searches.running.running(token);
+                match after_wait(handed.is_some(), still_running, bounded) {
+                    AfterWait::Take => {
+                        if let Some(found) = handed {
+                            return SearchTaken::Found(found);
+                        }
+                    }
+                    AfterWait::KeepEarly => return SearchTaken::KeepEarly,
+                    AfterWait::SearchBeside => {
+                        return SearchTaken::Search(searches.running.start(
+                            chain,
+                            view,
+                            Instant::now(),
+                        ));
+                    }
+                    AfterWait::AskAgain => {}
                 }
             }
         }
@@ -5115,8 +5178,9 @@ unsafe fn describe_in_view(
         let window = window_handle;
         let found = region_search_taken(&props.chain, view_key, window);
         let (regions, texts) = match found {
-            Ok(found) => found,
-            Err(token) => {
+            SearchTaken::Found(found) => found,
+            SearchTaken::KeepEarly => return None,
+            SearchTaken::Search(token) => {
                 let own_field = element
                     .CurrentNativeWindowHandle()
                     .map(|handle| handle.0 as i64)
@@ -5126,6 +5190,7 @@ unsafe fn describe_in_view(
                     .ok()
                     .map(|mut changes| changes.mark(window, own_field));
                 let mut running = RunningSearch { token, done: false };
+                let started = Instant::now();
                 let (regions, texts) = search_held_regions(
                     uia,
                     root,
@@ -5136,6 +5201,7 @@ unsafe fn describe_in_view(
                 );
                 {
                     let mut searches = region_searches();
+                    searches.costs.record(window, started.elapsed());
                     searches.memo.keep_marked(
                         &props.chain,
                         view_key,
@@ -7363,7 +7429,13 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
         if unsafe { marked.CurrentProcessId() }.is_err() {
             return first;
         }
-        let Some(whole) = (unsafe { uia_element_to_description(uia, &marked) }) else {
+        // The keys behind this one wait on it: a search of the window still
+        // running after a short wait leaves the first description standing.
+        let whole = {
+            let _bounded = WaitBounded::set();
+            unsafe { uia_element_to_description(uia, &marked) }
+        };
+        let Some(whole) = whole else {
             return first;
         };
         // Gone during the read: what was read of it is in part defaults.

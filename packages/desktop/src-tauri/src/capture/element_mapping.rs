@@ -854,6 +854,71 @@ impl SearchHandOff {
     }
 }
 
+/// How many windows [`SearchCosts`] keeps the cost of.
+pub const SEARCH_COSTS_KEPT: usize = 16;
+
+/// How long the last search of each of the most recent windows took, for a
+/// description that may not wait long (a key's or a value change's): it
+/// searches only a window whose last search ended within its bound, and
+/// otherwise keeps its early read, as where it waited on a search of its
+/// path past that bound ([`AfterWait::KeepEarly`]).
+#[derive(Debug, Default)]
+pub struct SearchCosts {
+    /// (window handle, duration of its last search), oldest first.
+    last: Vec<(i64, Duration)>,
+}
+
+impl SearchCosts {
+    /// Keep `cost` as the duration of the last search of `window`.
+    pub fn record(&mut self, window: i64, cost: Duration) {
+        self.last.retain(|(kept, _)| *kept != window);
+        self.last.push((window, cost));
+        if self.last.len() > SEARCH_COSTS_KEPT {
+            self.last.remove(0);
+        }
+    }
+
+    /// Whether a description bounded to `bound` may search `window`: its last
+    /// search is not known, or ended within `bound`.
+    pub fn may_search_within(&self, window: i64, bound: Duration) -> bool {
+        self.last
+            .iter()
+            .find(|(kept, _)| *kept == window)
+            .is_none_or(|(_, cost)| *cost <= bound)
+    }
+}
+
+/// What a description does once its wait on a running search of its path
+/// ends ([`after_wait`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AfterWait {
+    /// Take what that search found.
+    Take,
+    /// Search the window itself, beside the search still running.
+    SearchBeside,
+    /// Keep the description made before the search: every name on its path
+    /// withheld but the top-level window's title. For a description that
+    /// may not wait long (a key's or a value change's, whose later keys wait
+    /// behind it).
+    KeepEarly,
+    /// The search ended with nothing handed over: look again for a kept
+    /// search or one running.
+    AskAgain,
+}
+
+/// What a description does after waiting on a running search of its path:
+/// `handed`, that search finished and handed over what it found;
+/// `still_running`, it is running past the wait; `bounded`, the description
+/// may wait only briefly.
+pub fn after_wait(handed: bool, still_running: bool, bounded: bool) -> AfterWait {
+    match (handed, still_running, bounded) {
+        (true, _, _) => AfterWait::Take,
+        (false, true, true) => AfterWait::KeepEarly,
+        (false, true, false) => AfterWait::SearchBeside,
+        (false, false, _) => AfterWait::AskAgain,
+    }
+}
+
 /// What a search of a window for editable nodes shows of the chain of an
 /// element: the innermost of the chain's nodes that holds one. Each node of
 /// `editable` is followed up (`parent_of`: the node above, `None` where that
@@ -1047,21 +1112,26 @@ pub fn settled_regions(
     // then says nothing of its name. A node found again with another name is
     // renamed either way.
     //
+    let changed = |node: &ChainNode| match live_of(node) {
+        Some(live) => live.name != node.name,
+        None => !another_window,
+    };
     // The clicked element itself keeps its own name as read at the click
     // where it reported neither editable nor a region then, nor where it is
     // still there now: a click often renames or replaces its own element (a
-    // folder it expands, a list it swaps out).
+    // folder it expands, a list it swaps out). Not found again counts only
+    // where the path was read again and the element has an identity to be
+    // found by.
     let element_at = chain.len().checked_sub(1);
     let changed_at = |index: usize, node: &ChainNode| {
         let plain_element = Some(index) == element_at
             && !node.editable
             && !node.holds_editable
-            && live_of(node).is_none_or(|live| !live.editable && !live.holds_editable);
-        !plain_element
             && match live_of(node) {
-                Some(live) => live.name != node.name,
-                None => !another_window,
-            }
+                Some(live) => !live.editable && !live.holds_editable,
+                None => !live_chain.is_empty() && !node.runtime_id.is_empty(),
+            };
+        !plain_element && changed(node)
     };
     // A node found editable now and not at the click: what it holds was
     // entered, and no text of it is known, so no node of the chain keeps its
@@ -1100,12 +1170,9 @@ pub fn settled_regions(
     else {
         // A search that did not complete: a node gone or renamed since may
         // have been named by what was entered, and no search shows which
-        // nodes hold none, so no node keeps its name.
-        if chain
-            .iter()
-            .enumerate()
-            .any(|(index, node)| changed_at(index, node))
-        {
+        // nodes hold none, so no node keeps its name, the clicked element's
+        // own included.
+        if chain.iter().any(changed) {
             return HeldRegions::every_node(chain);
         }
         return HeldRegions::Unknown;
@@ -4534,6 +4601,31 @@ mod tests {
                 renamed: vec![2],
             }
         );
+        // Gone where the rest of the path is found again: its name is kept.
+        let gone = chain[..2].to_vec();
+        assert_eq!(
+            settled_regions(&chain, false, &gone, HeldRegions::none()),
+            HeldRegions::none()
+        );
+        // Not where the path could not be read again at all, nor where the
+        // element has no identity to be found again by: neither is known to
+        // be gone.
+        assert_eq!(
+            settled_regions(&chain, false, &[], HeldRegions::none()),
+            HeldRegions::Read {
+                innermost_holder: None,
+                renamed: vec![0, 1, 2],
+            }
+        );
+        let mut nameless_id = chain.clone();
+        nameless_id[2].runtime_id = Vec::new();
+        assert_eq!(
+            settled_regions(&nameless_id, false, &live, HeldRegions::none()),
+            HeldRegions::Read {
+                innermost_holder: None,
+                renamed: vec![2],
+            }
+        );
         // Nor where another field's value stands in the name.
         let el = map_element(&NativeElementProperties {
             held_regions: settled_regions(&chain, false, &live, HeldRegions::none()),
@@ -4729,6 +4821,43 @@ mod tests {
             searches.handed(first),
             Some((holder(1), TextsBeside::default()))
         );
+    }
+
+    #[test]
+    fn a_description_that_may_not_wait_long_keeps_its_early_read_where_the_search_still_runs() {
+        // What the search waited on found is taken, bounded or not.
+        assert_eq!(after_wait(true, false, true), AfterWait::Take);
+        assert_eq!(after_wait(true, false, false), AfterWait::Take);
+        // Still running past the wait: a description bounded for the keys
+        // keeps its early read; any other searches beside it.
+        assert_eq!(after_wait(false, true, true), AfterWait::KeepEarly);
+        assert_eq!(after_wait(false, true, false), AfterWait::SearchBeside);
+        // Ended with nothing handed over: the description asks again.
+        assert_eq!(after_wait(false, false, true), AfterWait::AskAgain);
+        assert_eq!(after_wait(false, false, false), AfterWait::AskAgain);
+    }
+
+    #[test]
+    fn a_description_that_may_not_wait_long_searches_only_a_window_whose_last_search_was_short() {
+        let bound = Duration::from_millis(150);
+        let mut costs = SearchCosts::default();
+        // A window never searched may be searched: its cost is not known.
+        assert!(costs.may_search_within(1, bound));
+        // A short last search allows another; a long one does not.
+        costs.record(1, Duration::from_millis(80));
+        assert!(costs.may_search_within(1, bound));
+        costs.record(2, Duration::from_millis(600));
+        assert!(!costs.may_search_within(2, bound));
+        assert!(costs.may_search_within(1, bound));
+        // The last search of a window counts, not an earlier one.
+        costs.record(2, Duration::from_millis(120));
+        assert!(costs.may_search_within(2, bound));
+        // Only the most recent windows are kept; the oldest is forgotten.
+        costs.record(3, Duration::from_millis(900));
+        for window in 10..10 + SEARCH_COSTS_KEPT as i64 {
+            costs.record(window, Duration::from_millis(10));
+        }
+        assert!(costs.may_search_within(3, bound));
     }
 
     #[test]
@@ -5250,20 +5379,20 @@ mod tests {
             settled_regions(&chain, false, &gone, HeldRegions::Unknown),
             HeldRegions::every_node(&chain)
         );
-        // The clicked element alone renamed or gone, where it reported
-        // neither editable nor a region at the click or now: its own name
-        // is kept as read at the click.
+        // The clicked element alone renamed or gone: a search that did not
+        // complete shows no node holding none, so no name is kept, the
+        // element's own included.
         let mut own = chain.clone();
         own[2].name = "Comment: QXJZ W".into();
         assert_eq!(
             settled_regions(&chain, false, &own, HeldRegions::Unknown),
-            HeldRegions::Unknown
+            HeldRegions::every_node(&chain)
         );
         let mut own_gone = chain.clone();
         own_gone.pop();
         assert_eq!(
             settled_regions(&chain, false, &own_gone, HeldRegions::Unknown),
-            HeldRegions::Unknown
+            HeldRegions::every_node(&chain)
         );
         // One that reports a region now is listed.
         let mut own_holding = own.clone();
@@ -5353,12 +5482,12 @@ mod tests {
             None,
             true
         ));
-        // Every node then counts as gone, the clicked element aside.
+        // Every node then counts as gone.
         assert_eq!(
             settled_regions(&chain, false, &[], HeldRegions::none()),
             HeldRegions::Read {
                 innermost_holder: None,
-                renamed: vec![0, 1],
+                renamed: vec![0, 1, 2],
             }
         );
     }
