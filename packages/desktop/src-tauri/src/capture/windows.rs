@@ -89,13 +89,14 @@ use super::win32_bindings::{RtlGetVersion, ToUnicodeEx, OSVERSIONINFOW};
 use windows_core::{implement, Error, IUnknown, Interface, BOOL, BSTR, PWSTR};
 
 use super::element_mapping::{
-    after_wait, count_candidates, editability, held_regions_found, holder_without_walks,
-    map_element, map_element_unsettled, mark_own_region, may_skip_gone, name_is_written,
-    no_longer_there, object_changes_window, own_region_ids, point_shows_another_window,
-    searches_for_regions, settled, settled_regions, texts_beside_from, walk_tree_path, AfterWait,
-    ChainNode, Editability, HeldRegions, LabelFacts, LocatorMeasurements, NativeElementProperties,
-    NodeBeside, RegionMemo, RegionText, SearchCosts, SearchHandOff, SearchTurn, Settlement,
-    TextReadOnly, TextsBeside, TreePathNode, WindowChanges, CANDIDATES,
+    after_wait, count_candidates, editability, found_down_the_path, held_regions_found,
+    holder_without_walks, map_element, map_element_unsettled, mark_own_region, may_skip_gone,
+    name_is_written, no_longer_there, object_changes_window, own_region_ids,
+    point_shows_another_window, searches_for_regions, settled, settled_regions, texts_beside_from,
+    walk_tree_path, AfterWait, ChainNode, Editability, HeldRegions, LabelFacts,
+    LocatorMeasurements, NativeElementProperties, NodeBeside, RegionMemo, RegionText, SearchCosts,
+    SearchHandOff, SearchTurn, Settlement, TextReadOnly, TextsBeside, TreePathNode, WindowChanges,
+    CANDIDATES,
 };
 use super::hook_diagnostics;
 use super::hook_watch::{self, HookWatch};
@@ -5033,20 +5034,23 @@ thread_local! {
     static WAIT_BOUNDED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// [`WAIT_BOUNDED`] set for as long as it lives, cleared on drop (also on a
-/// panic the worker catches).
-struct WaitBounded;
+/// [`WAIT_BOUNDED`] set for as long as it lives, put back as it was on drop
+/// (also on a panic the worker catches).
+struct WaitBounded {
+    before: bool,
+}
 
 impl WaitBounded {
     fn set() -> Self {
-        WAIT_BOUNDED.with(|bounded| bounded.set(true));
-        WaitBounded
+        WaitBounded {
+            before: WAIT_BOUNDED.with(|bounded| bounded.replace(true)),
+        }
     }
 }
 
 impl Drop for WaitBounded {
     fn drop(&mut self) {
-        WAIT_BOUNDED.with(|bounded| bounded.set(false));
+        WAIT_BOUNDED.with(|bounded| bounded.set(self.before));
     }
 }
 
@@ -5056,8 +5060,9 @@ enum SearchTaken {
     Found((HeldRegions, TextsBeside)),
     /// It searches, registered under the token where its path has one.
     Search(Option<u64>),
-    /// A search of its path still runs past a bounded wait: the description
-    /// is not made, and its early read stands.
+    /// A search of its path still runs past a bounded wait, or the
+    /// window's last search took longer: the description is made of the
+    /// element's own reads, no name written but the window's title.
     KeepEarly,
 }
 
@@ -5179,7 +5184,9 @@ unsafe fn describe_in_view(
         let found = region_search_taken(&props.chain, view_key, window);
         let (regions, texts) = match found {
             SearchTaken::Found(found) => found,
-            SearchTaken::KeepEarly => return None,
+            // The element's own reads stand: no name written but the
+            // window's title.
+            SearchTaken::KeepEarly => return Some(map_element_unsettled(props, window_handle)),
             SearchTaken::Search(token) => {
                 let own_field = element
                     .CurrentNativeWindowHandle()
@@ -5909,12 +5916,75 @@ unsafe fn settle_pre_captured(
         UiaView::Control,
         live_element.as_ref().filter(|_| same_element),
     );
+    // A node of the path the point no longer shows is looked up where it is
+    // now: no longer under the point is not gone.
+    let mut live_chain = live_chain;
+    let off_the_point = props
+        .chain
+        .iter()
+        .skip(props.window_root_offset.map_or(usize::MAX, |at| at + 1))
+        .any(|node| {
+            !live_chain
+                .iter()
+                .any(|live| !node.runtime_id.is_empty() && live.runtime_id == node.runtime_id)
+        });
+    if off_the_point && !live_chain.is_empty() {
+        live_chain.extend(path_found_where_it_is(uia, &window_root, props));
+    }
     let held_regions = settled_regions(&props.chain, another_window, &live_chain, searched);
     Some(Settlement {
         held_regions,
         texts_beside,
         label_holds_editable,
     })
+}
+
+/// Most children of one node looked at for a node of a clicked path
+/// ([`found_down_the_path`]).
+const MAX_PATH_SIBLINGS: usize = 256;
+
+/// The nodes of a clicked path below its window root as they are now, found
+/// from `window_root` down the path by identity ([`found_down_the_path`]),
+/// each read as the tree-path walk reads a node.
+unsafe fn path_found_where_it_is(
+    uia: &IUIAutomation,
+    window_root: &IUIAutomationElement,
+    props: &NativeElementProperties,
+) -> Vec<ChainNode> {
+    let Ok(walker) = uia.ControlViewWalker() else {
+        return Vec::new();
+    };
+    let children = |node: &IUIAutomationElement| -> Vec<IUIAutomationElement> {
+        let mut found = Vec::new();
+        let mut child = walker.GetFirstChildElement(node).ok();
+        while let Some(current) = child {
+            if found.len() >= MAX_PATH_SIBLINGS {
+                break;
+            }
+            child = walker.GetNextSiblingElement(&current).ok();
+            found.push(current);
+        }
+        found
+    };
+    let id_of = |node: &IUIAutomationElement| -> Vec<i32> {
+        node.GetCurrentPropertyValue(UIA_RuntimeIdPropertyId)
+            .ok()
+            .and_then(|v| Variant::from_raw(v).as_i32_array())
+            .unwrap_or_default()
+    };
+    found_down_the_path(
+        window_root.clone(),
+        &props.chain,
+        props.window_root_offset,
+        children,
+        id_of,
+        MAX_PATH_SIBLINGS,
+    )
+    .into_iter()
+    .map(|(_, element)| {
+        UiaPathNode::read(uia, None, None, timing::ExtraReads::Always, element, false).chain_node
+    })
+    .collect()
 }
 
 /// Read one property of a UIA element as an owned [`Variant`]. This is the one
@@ -7413,6 +7483,11 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
         };
         *self.marked.borrow_mut() = Some(focused);
         Some(description)
+    }
+
+    fn bounded<R>(&self, describe: impl FnOnce() -> R) -> R {
+        let _bounded = WaitBounded::set();
+        describe()
     }
 
     fn settle_marked(&self, first: ElementDescription) -> ElementDescription {

@@ -854,6 +854,50 @@ impl SearchHandOff {
     }
 }
 
+/// The nodes of a clicked path below its window root found where they are
+/// now, each with the index of the chain node it is: from `root`, the window
+/// root as it is now, down the path, a child told by its identity
+/// (`id_of`) among the first `max_siblings` of `children`. The way down ends
+/// at a node not found or a node with no identity, and finds nothing where
+/// `root` is not the path's window root. A click can leave its path in place
+/// but no longer under the point (Start's letter grid shown over its list),
+/// which says nothing of the path's names.
+pub fn found_down_the_path<N: Clone>(
+    root: N,
+    chain: &[ChainNode],
+    window_root_offset: Option<usize>,
+    children: impl Fn(&N) -> Vec<N>,
+    id_of: impl Fn(&N) -> Vec<i32>,
+    max_siblings: usize,
+) -> Vec<(usize, N)> {
+    let mut found = Vec::new();
+    let Some(root_at) = window_root_offset else {
+        return found;
+    };
+    let Some(root_node) = chain.get(root_at) else {
+        return found;
+    };
+    if root_node.runtime_id.is_empty() || id_of(&root) != root_node.runtime_id {
+        return found;
+    }
+    let mut current = root;
+    for (index, node) in chain.iter().enumerate().skip(root_at + 1) {
+        if node.runtime_id.is_empty() {
+            break;
+        }
+        let Some(next) = children(&current)
+            .into_iter()
+            .take(max_siblings)
+            .find(|child| id_of(child) == node.runtime_id)
+        else {
+            break;
+        };
+        found.push((index, next.clone()));
+        current = next;
+    }
+    found
+}
+
 /// How many windows [`SearchCosts`] keeps the cost of.
 pub const SEARCH_COSTS_KEPT: usize = 16;
 
@@ -4562,6 +4606,78 @@ mod tests {
                 element_holds: None,
                 renamed: vec![1],
             }
+        );
+    }
+
+    #[test]
+    fn a_path_node_the_point_no_longer_shows_is_found_where_it_is_now() {
+        // Start: Window(1) > Pane(2) > List "All"(3) > Group "#"(4). The click
+        // on "#" shows the letter grid at the point; the list is still there.
+        let chain = vec![
+            node_with_id("Window", "Start", 1),
+            node_with_id("Pane", "", 2),
+            node_with_id("List", "All", 3),
+            node_with_id("Group", "#", 4),
+        ];
+        // The tree now: 1 > 2 > {9, 3 > {5, 4}}; nodes are their ids.
+        let children = |node: &i32| -> Vec<i32> {
+            match node {
+                1 => vec![2],
+                2 => vec![9, 3],
+                3 => vec![5, 4],
+                _ => vec![],
+            }
+        };
+        let id_of = |node: &i32| vec![*node];
+        assert_eq!(
+            found_down_the_path(1, &chain, Some(0), children, id_of, 8),
+            vec![(1, 2), (2, 3), (3, 4)]
+        );
+        // A node no longer there ends the way down: those below it are not
+        // found either.
+        let without_list = |node: &i32| -> Vec<i32> {
+            match node {
+                1 => vec![2],
+                2 => vec![9],
+                _ => vec![],
+            }
+        };
+        assert_eq!(
+            found_down_the_path(1, &chain, Some(0), without_list, id_of, 8),
+            vec![(1, 2)]
+        );
+        // So does a node with no identity, and a node past the cap of
+        // siblings looked at.
+        let mut nameless = chain.clone();
+        nameless[2].runtime_id = Vec::new();
+        assert_eq!(
+            found_down_the_path(1, &nameless, Some(0), children, id_of, 8),
+            vec![(1, 2)]
+        );
+        assert_eq!(
+            found_down_the_path(1, &chain, Some(0), children, id_of, 1),
+            vec![(1, 2)]
+        );
+        // A root that is not the path's window root, or no root on the path,
+        // finds nothing.
+        assert_eq!(
+            found_down_the_path(7, &chain, Some(0), children, id_of, 8),
+            vec![]
+        );
+        assert_eq!(
+            found_down_the_path(1, &chain, None, children, id_of, 8),
+            vec![]
+        );
+        // Found again off the point, the list keeps its name at the write.
+        let found: Vec<ChainNode> = found_down_the_path(1, &chain, Some(0), children, id_of, 8)
+            .into_iter()
+            .map(|(index, _)| chain[index].clone())
+            .collect();
+        let point = [chain[0].clone(), node_with_id("Group", "A", 9)];
+        let live: Vec<ChainNode> = point.iter().cloned().chain(found).collect();
+        assert_eq!(
+            settled_regions(&chain, false, &live, HeldRegions::none()),
+            HeldRegions::none()
         );
     }
 

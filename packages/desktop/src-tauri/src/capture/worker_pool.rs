@@ -2418,6 +2418,15 @@ pub trait AccessibilityBackend: Send + 'static {
         first
     }
 
+    /// Run `describe` with the short wait of the typing worker, whose later
+    /// keys wait behind each event it takes: a search of a window still
+    /// running after that wait, or one whose last search took longer, leaves
+    /// the description made of the element's own reads, no name written but
+    /// the window's title.
+    fn bounded<R>(&self, describe: impl FnOnce() -> R) -> R {
+        describe()
+    }
+
     /// Whether the element focused right now is the one last marked by
     /// [`focused_element_marked`](Self::focused_element_marked): the same
     /// element, not an equal description. A check of identity only, far
@@ -6780,6 +6789,35 @@ fn handle_selection<B: AccessibilityBackend>(
 ) {
     let key_number = selection_key_number(raw);
     let click = selection_click(raw);
+    // Described with the typing worker's short wait: the keys behind the
+    // selection wait on it.
+    backend.bounded(|| {
+        write_selection(
+            raw,
+            backend,
+            action_sender,
+            context_id,
+            pending,
+            state,
+            window_rect,
+            key_number,
+            click,
+        )
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_selection<B: AccessibilityBackend>(
+    raw: &RawEvent,
+    backend: &B,
+    action_sender: &mpsc::Sender<ActionEvent>,
+    context_id: Option<i64>,
+    pending: &SharedPendingBuffers,
+    state: &mut WorkerState,
+    window_rect: Option<WindowRect>,
+    key_number: u64,
+    click: u64,
+) {
     // The select's element is the control the choice was made in, its value
     // the item chosen, as on the extension (core CP-19), the control read
     // from the event itself.
@@ -10194,6 +10232,10 @@ mod tests {
         dialog_path: Option<(String, String)>,
         settles_to: Option<ElementDescription>,
         settle_asked: Mutex<Vec<(i32, i32)>>,
+        /// Inside [`AccessibilityBackend::bounded`] now, and whether each
+        /// focus read was made there.
+        in_bounded: std::sync::atomic::AtomicBool,
+        focus_read_bounded: Mutex<Vec<bool>>,
     }
 
     impl AccessibilityBackend for NamesBackend {
@@ -10205,7 +10247,17 @@ mod tests {
             None
         }
         fn focused_element(&self) -> Option<ElementDescription> {
+            self.focus_read_bounded
+                .lock()
+                .unwrap()
+                .push(self.in_bounded.load(Ordering::SeqCst));
             self.focused.lock().unwrap().pop_front()
+        }
+        fn bounded<R>(&self, describe: impl FnOnce() -> R) -> R {
+            self.in_bounded.store(true, Ordering::SeqCst);
+            let result = describe();
+            self.in_bounded.store(false, Ordering::SeqCst);
+            result
         }
         fn settle_names(&self, element: ElementDescription, x: i32, y: i32) -> ElementDescription {
             self.settle_asked.lock().unwrap().push((x, y));
@@ -10355,6 +10407,44 @@ mod tests {
                 || file_pick.is_some(),
             "the dialog was read at the click on its Save button"
         );
+    }
+
+    #[test]
+    fn a_selection_is_described_with_the_short_wait_the_keys_behind_it_need() {
+        // The worker that writes keys also takes selections, in order: a
+        // selection's description that waited on a long search of its
+        // window would hold the keys behind it.
+        let backend = NamesBackend {
+            focused: Mutex::new(
+                [ElementDescription {
+                    tag: "ListItem".into(),
+                    selector: "Window:T > ListItem".into(),
+                    ..Default::default()
+                }]
+                .into(),
+            ),
+            ..Default::default()
+        };
+        let (tx, _rx) = mpsc::channel::<ActionEvent>();
+        let pending: SharedPendingBuffers = Arc::new(Mutex::new(PendingBuffers::new()));
+        let mut state = WorkerState::new(
+            Arc::new(NamedPresses::new()),
+            Arc::default(),
+            Arc::default(),
+        );
+        handle_selection(
+            &RawEvent {
+                event_type: RawEventType::Selection,
+                ..control_key_raw_event(0, 1)
+            },
+            &backend,
+            &tx,
+            Some(42),
+            &pending,
+            &mut state,
+            None,
+        );
+        assert_eq!(*backend.focus_read_bounded.lock().unwrap(), vec![true]);
     }
 
     #[test]
