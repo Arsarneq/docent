@@ -2420,9 +2420,9 @@ pub trait AccessibilityBackend: Send + 'static {
 
     /// Run `describe` with the short wait of the typing worker, whose later
     /// keys wait behind each event it takes: a search of a window still
-    /// running after that wait, or one whose last search took longer, leaves
-    /// the description made of the element's own reads, no name written but
-    /// the window's title.
+    /// running after that wait, or one whose last search is not known to
+    /// have taken less, leaves the description made of the element's own
+    /// reads, no name written but the window's title.
     fn bounded<R>(&self, describe: impl FnOnce() -> R) -> R {
         describe()
     }
@@ -10419,8 +10419,8 @@ mod tests {
     fn a_selection_a_key_made_is_described_with_the_short_wait_the_keys_behind_it_need() {
         // A selection a key made goes to the worker that writes keys, in
         // order: a description that waited on a long search of its window
-        // would hold the keys behind it. A selection no key made goes to any
-        // worker, where no key waits behind it.
+        // would hold the keys behind it. A selection no key made is routed by
+        // its window and keeps the full wait.
         let bounded_reads = |key_number: i64| {
             let backend = NamesBackend {
                 focused: Mutex::new(

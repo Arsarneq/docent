@@ -951,13 +951,14 @@ impl SearchCosts {
         }
     }
 
-    /// Whether a description bounded to `bound` may search `window`: its last
-    /// search is not known, or ended within `bound`.
+    /// Whether a description bounded to `bound` may search `window` itself:
+    /// its last search is known and ended within `bound`. A window never
+    /// searched, or forgotten, is searched by another thread instead.
     pub fn may_search_within(&self, window: i64, bound: Duration) -> bool {
         self.last
             .iter()
             .find(|(kept, _)| *kept == window)
-            .is_none_or(|(_, cost)| *cost <= bound)
+            .is_some_and(|(_, cost)| *cost <= bound)
     }
 }
 
@@ -5025,7 +5026,7 @@ mod tests {
         assert_eq!(after_wait(true, false, true), AfterWait::Take);
         assert_eq!(after_wait(true, false, false), AfterWait::Take);
         // Still running past the wait: a description bounded for the keys
-        // keeps its early read; any other searches beside it.
+        // is made of the element's own reads; any other searches beside it.
         assert_eq!(after_wait(false, true, true), AfterWait::KeepEarly);
         assert_eq!(after_wait(false, true, false), AfterWait::SearchBeside);
         // Ended with nothing handed over: the description asks again.
@@ -5037,8 +5038,11 @@ mod tests {
     fn a_description_that_may_not_wait_long_searches_only_a_window_whose_last_search_was_short() {
         let bound = Duration::from_millis(150);
         let mut costs = SearchCosts::default();
-        // A window never searched may be searched: its cost is not known.
-        assert!(costs.may_search_within(1, bound));
+        // A window never searched is not searched by it: Save As opens, its
+        // first search would take a second, and the Escape pressed meanwhile
+        // would be taken after the dialog has closed. The search is handed
+        // on, and the description is made of the element's own reads.
+        assert!(!costs.may_search_within(1, bound));
         // A short last search allows another; a long one does not.
         costs.record(1, Duration::from_millis(80));
         assert!(costs.may_search_within(1, bound));
@@ -5048,12 +5052,14 @@ mod tests {
         // The last search of a window counts, not an earlier one.
         costs.record(2, Duration::from_millis(120));
         assert!(costs.may_search_within(2, bound));
-        // Only the most recent windows are kept; the oldest is forgotten.
-        costs.record(3, Duration::from_millis(900));
+        // Only the most recent windows are kept; the oldest is forgotten,
+        // and is then a window never searched.
+        costs.record(3, Duration::from_millis(80));
+        assert!(costs.may_search_within(3, bound));
         for window in 10..10 + SEARCH_COSTS_KEPT as i64 {
             costs.record(window, Duration::from_millis(10));
         }
-        assert!(costs.may_search_within(3, bound));
+        assert!(!costs.may_search_within(3, bound));
     }
 
     #[test]

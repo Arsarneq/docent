@@ -28,7 +28,7 @@
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -5056,6 +5056,67 @@ impl Drop for WaitBounded {
     }
 }
 
+/// A search handed on by a description that may not wait for it
+/// ([`SearchTaken::KeepEarly`]): the element whose window is searched, and
+/// that window's top-level handle.
+struct HandedSearch(AgileElement, i64);
+
+/// The thread that runs the searches handed on ([`hand_on_search`]).
+static SEARCH_HELPER: std::sync::OnceLock<std::sync::Mutex<mpsc::Sender<HandedSearch>>> =
+    std::sync::OnceLock::new();
+
+/// Hand the search of `element`'s window to a thread of its own, which
+/// describes the element with the search and keeps what it found for the
+/// descriptions after (`RegionMemo`, `SearchCosts`). An element that cannot
+/// be used from another thread is not handed on.
+unsafe fn hand_on_search(element: &IUIAutomationElement, window_handle: i64) {
+    let Some(agile) = AgileElement::of(element) else {
+        return;
+    };
+    let sender = SEARCH_HELPER.get_or_init(|| std::sync::Mutex::new(spawn_search_helper()));
+    if let Ok(sender) = sender.lock() {
+        let _ = sender.send(HandedSearch(agile, input_root_of(window_handle)));
+    }
+}
+
+/// The search helper's thread, with its own apartment and client. Of the
+/// searches handed on while it was busy, it runs only the latest of each
+/// window.
+fn spawn_search_helper() -> mpsc::Sender<HandedSearch> {
+    let (sender, receiver) = mpsc::channel::<HandedSearch>();
+    let _ = std::thread::Builder::new()
+        .name("docent-search-helper".into())
+        .spawn(move || unsafe {
+            let Some(_apartment) = CoInitializeEx(None, COINIT_MULTITHREADED as u32)
+                .ok()
+                .ok()
+                .map(|()| ComApartment)
+            else {
+                return;
+            };
+            let Ok(uia) =
+                CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_ALL as u32)
+            else {
+                return;
+            };
+            while let Ok(first) = receiver.recv() {
+                let mut handed = vec![first];
+                while let Ok(more) = receiver.try_recv() {
+                    handed.push(more);
+                }
+                let mut windows: Vec<i64> = Vec::new();
+                for HandedSearch(AgileElement(element), root) in handed.into_iter().rev() {
+                    if windows.contains(&root) {
+                        continue;
+                    }
+                    windows.push(root);
+                    let _ = describe_in_view(&uia, &element, UiaView::Control);
+                }
+            }
+        });
+    sender
+}
+
 /// What a description takes of its window's search ([`region_search_taken`]).
 enum SearchTaken {
     /// A kept search, or what a search of the same path handed over.
@@ -5063,9 +5124,11 @@ enum SearchTaken {
     /// It searches, registered under the token where its path has one.
     Search(Option<u64>),
     /// A search of its path still runs past a bounded wait, or the
-    /// window's last search took longer: the description is made of the
-    /// element's own reads, no name written but the window's title.
-    KeepEarly,
+    /// window's search cost is not known to be within that wait: the
+    /// description is made of the element's own reads, no name written but
+    /// the window's title. `hand_on`: no search of the path runs, and one is
+    /// handed to another thread ([`hand_on_search`]).
+    KeepEarly { hand_on: bool },
 }
 
 fn region_searches() -> std::sync::MutexGuard<'static, RegionSearches> {
@@ -5095,8 +5158,10 @@ impl Drop for RunningSearch {
 /// running a search of the same path hands over, or the token it searches
 /// under, registered; a description bounded for the keys
 /// ([`WAIT_BOUNDED`]) that still finds the search running after its wait,
-/// or whose window's last search took longer ([`SearchCosts`]), is made of
-/// the element's own reads ([`after_wait`]).
+/// or whose window's last search is not known to have taken less
+/// ([`SearchCosts`]), is made of the element's own reads ([`after_wait`]);
+/// in the second case the search is handed to another thread
+/// ([`hand_on_search`]).
 fn region_search_taken(chain: &[ChainNode], view: u8, window: i64) -> SearchTaken {
     let bounded = WAIT_BOUNDED.with(std::cell::Cell::get);
     let wait = if bounded {
@@ -5119,11 +5184,12 @@ fn region_search_taken(chain: &[ChainNode], view: u8, window: i64) -> SearchTake
         match searches.running.turn(chain, view, Instant::now()) {
             SearchTurn::Search { token } => {
                 // A description bounded for the keys does not start a search
-                // of a window whose last search ran past its wait.
+                // of a window whose search cost is not known to be within its
+                // wait: the keys behind it would wait on that search.
                 if bounded && !searches.costs.may_search_within(window, wait) {
                     searches.running.abandon(token);
                     REGION_SEARCHES.1.notify_all();
-                    return SearchTaken::KeepEarly;
+                    return SearchTaken::KeepEarly { hand_on: true };
                 }
                 return SearchTaken::Search(token);
             }
@@ -5141,7 +5207,7 @@ fn region_search_taken(chain: &[ChainNode], view: u8, window: i64) -> SearchTake
                             return SearchTaken::Found(found);
                         }
                     }
-                    AfterWait::KeepEarly => return SearchTaken::KeepEarly,
+                    AfterWait::KeepEarly => return SearchTaken::KeepEarly { hand_on: false },
                     AfterWait::SearchBeside => {
                         return SearchTaken::Search(searches.running.start(
                             chain,
@@ -5189,7 +5255,12 @@ unsafe fn describe_in_view(
             SearchTaken::Found(found) => found,
             // The element's own reads stand: no name written but the
             // window's title.
-            SearchTaken::KeepEarly => return Some(map_element_unsettled(props, window_handle)),
+            SearchTaken::KeepEarly { hand_on } => {
+                if hand_on {
+                    hand_on_search(element, window_handle);
+                }
+                return Some(map_element_unsettled(props, window_handle));
+            }
             SearchTaken::Search(token) => {
                 let own_field = element
                     .CurrentNativeWindowHandle()
