@@ -279,6 +279,10 @@ pub struct ChainNode {
     /// ([`mark_own_region`]). The element is not inside it, and its region's
     /// text is known.
     pub own_region: bool,
+    /// The node is an application's top-level window: a window of its own
+    /// that no other window holds, and not the desktop. A dialog's owner sits
+    /// above the dialog's window root as one.
+    pub application_window: bool,
 }
 
 /// A node's value as it was read, kept only until it is compared with the
@@ -312,7 +316,7 @@ pub fn mark_own_region(props: &mut NativeElementProperties) {
 
 /// The identities that count as the element's own region in a search: the
 /// element's, and those of the nodes above it [`mark_own_region`] marked.
-fn own_region_ids(chain: &[ChainNode]) -> Vec<Vec<i32>> {
+pub fn own_region_ids(chain: &[ChainNode]) -> Vec<Vec<i32>> {
     let last = chain.len().saturating_sub(1);
     chain
         .iter()
@@ -359,6 +363,17 @@ pub enum HeldRegions {
     /// shows that a node holds no editable region.
     #[default]
     Unknown,
+    /// The window was searched and its editable nodes found, but the walks
+    /// from them did not show which nodes of the chain hold one
+    /// ([`held_regions_found`]): every node above the element is taken to
+    /// hold one. The element itself is taken to hold one too unless a search
+    /// of its own subtree finished and found no editable node
+    /// (`element_holds`: `Some(false)`; `None` where that was not asked).
+    Unfinished {
+        element_holds: Option<bool>,
+        /// As [`HeldRegions::Read`]'s.
+        renamed: Vec<usize>,
+    },
     /// The window was searched.
     Read {
         /// Index into the chain of the innermost node that holds an editable
@@ -391,6 +406,15 @@ impl HeldRegions {
     pub fn every_node(chain: &[ChainNode]) -> Self {
         HeldRegions::Read {
             innermost_holder: chain.len().checked_sub(1),
+            renamed: Vec::new(),
+        }
+    }
+
+    /// The walks of a search did not finish: every node is taken to hold a
+    /// region until the element's own subtree is asked.
+    pub fn unfinished(_chain: &[ChainNode]) -> Self {
+        HeldRegions::Unfinished {
+            element_holds: None,
             renamed: Vec::new(),
         }
     }
@@ -716,9 +740,105 @@ impl RegionMemo {
         mark: Option<ChangeMark>,
     ) {
         self.last = match (Self::path_ids(chain), &regions) {
-            (Some(ids), HeldRegions::Read { .. }) => Some((ids, view, at, regions, texts, mark)),
+            (Some(ids), HeldRegions::Read { .. } | HeldRegions::Unfinished { .. }) => {
+                Some((ids, view, at, regions, texts, mark))
+            }
             _ => None,
         };
+    }
+}
+
+/// The window searches the workers are running, so that a description of a
+/// path a search is already running for waits for that search and takes what
+/// it found ([`SearchHandOff::handed`]), instead of searching the same window
+/// beside it. What it takes was found by a search that was running when it
+/// began to wait, whatever changed in the window during that search.
+#[derive(Debug, Default)]
+pub struct SearchHandOff {
+    running: Vec<(Vec<Vec<i32>>, u8)>,
+    finished: u64,
+    last: Option<HandedSearch>,
+}
+
+/// The last search a [`SearchHandOff`] saw finish: its path, view, number
+/// and what it found.
+type HandedSearch = (Vec<Vec<i32>>, u8, u64, HeldRegions, TextsBeside);
+
+/// What a description does about its window's search ([`SearchHandOff::turn`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchTurn {
+    /// It searches; where its path has identities the search is registered,
+    /// and must be finished or abandoned.
+    Search,
+    /// A search for the same path is running: wait for it, then ask
+    /// [`SearchHandOff::handed`] with `seen`.
+    Wait { seen: u64 },
+}
+
+impl SearchHandOff {
+    fn key(chain: &[ChainNode], view: u8) -> Option<(Vec<Vec<i32>>, u8)> {
+        RegionMemo::path_ids(chain).map(|ids| (ids, view))
+    }
+
+    /// Whether to search or to wait for the search running for this path.
+    pub fn turn(&mut self, chain: &[ChainNode], view: u8) -> SearchTurn {
+        let Some(key) = Self::key(chain, view) else {
+            return SearchTurn::Search;
+        };
+        if self.running.contains(&key) {
+            return SearchTurn::Wait {
+                seen: self.finished,
+            };
+        }
+        self.running.push(key);
+        SearchTurn::Search
+    }
+
+    /// Whether a search for this path is running.
+    pub fn running(&self, chain: &[ChainNode], view: u8) -> bool {
+        Self::key(chain, view).is_some_and(|key| self.running.contains(&key))
+    }
+
+    /// A registered search finished with what it found. One that did not
+    /// complete is handed to nobody.
+    pub fn finish(
+        &mut self,
+        chain: &[ChainNode],
+        view: u8,
+        regions: HeldRegions,
+        texts: TextsBeside,
+    ) {
+        let Some(key) = Self::key(chain, view) else {
+            return;
+        };
+        self.running.retain(|running| *running != key);
+        self.finished += 1;
+        self.last = match regions {
+            HeldRegions::Unknown => None,
+            regions => Some((key.0, key.1, self.finished, regions, texts)),
+        };
+    }
+
+    /// A registered search that ended with nothing to hand over.
+    pub fn abandon(&mut self, chain: &[ChainNode], view: u8) {
+        if let Some(key) = Self::key(chain, view) {
+            self.running.retain(|running| *running != key);
+        }
+    }
+
+    /// What the search this path waited for found: the last search to
+    /// finish, where it was for this path and finished after the wait began
+    /// (`seen`).
+    pub fn handed(
+        &self,
+        chain: &[ChainNode],
+        view: u8,
+        seen: u64,
+    ) -> Option<(HeldRegions, TextsBeside)> {
+        let key = Self::key(chain, view)?;
+        let (ids, kept_view, number, regions, texts) = self.last.as_ref()?;
+        (*ids == key.0 && *kept_view == key.1 && *number > seen)
+            .then(|| (regions.clone(), texts.clone()))
     }
 }
 
@@ -768,10 +888,10 @@ pub fn held_regions_found<N: Clone>(
         return HeldRegions::none();
     }
     let Some(in_window) = window_root_offset.and_then(|root| chain.get(root..)) else {
-        return HeldRegions::every_node(chain);
+        return HeldRegions::unfinished(chain);
     };
     if in_window.iter().any(|node| node.runtime_id.is_empty()) {
-        return HeldRegions::every_node(chain);
+        return HeldRegions::unfinished(chain);
     }
     let chain_index = |id: &[i32]| chain.iter().rposition(|node| node.runtime_id == id);
     let mut innermost_holder: Option<usize> = None;
@@ -785,7 +905,7 @@ pub fn held_regions_found<N: Clone>(
         for _ in 0..MAX_HOLDER_WALK {
             let id = id_of(&current);
             if id.is_empty() {
-                return HeldRegions::every_node(chain);
+                return HeldRegions::unfinished(chain);
             }
             if let Some(index) = chain_index(&id) {
                 innermost_holder = Some(innermost_holder.map_or(index, |held| held.max(index)));
@@ -797,7 +917,9 @@ pub fn held_regions_found<N: Clone>(
                 break;
             }
             passed.push(id);
-            match parent_of(&current) {
+            // A read that fails is asked once more: a provider can fail one
+            // read while its tree changes.
+            match parent_of(&current).or_else(|| parent_of(&current)) {
                 Some(parent) => current = parent,
                 None => {
                     // A node no longer there holds nothing: the walk ends
@@ -815,7 +937,7 @@ pub fn held_regions_found<N: Clone>(
         // chain: one that met neither the chain nor an earlier walk did not
         // complete.
         if !met {
-            return HeldRegions::every_node(chain);
+            return HeldRegions::unfinished(chain);
         }
         // The element itself holds a region: no node is further in.
         if innermost_holder.is_some_and(|held| held + 1 == chain.len()) {
@@ -825,6 +947,46 @@ pub fn held_regions_found<N: Clone>(
     HeldRegions::Read {
         innermost_holder,
         renamed: Vec::new(),
+    }
+}
+
+/// What [`held_regions_found`] would find, where it follows from fewer
+/// reads than its walks: the window holds an editable node beside the
+/// element (`beside`: one the search found that is not the element or its own
+/// region), and the element's own subtree was searched and found to hold one
+/// or none (`element_holds`). A node beside the element sits under the window
+/// root, so where the element holds none the innermost holder is at most its
+/// parent; it is the parent where the parent is the window root, or where a
+/// search of the parent's subtree finished and found a node beside the
+/// element there (`beside_parent`: `Some(true)`). `None` where the walks are
+/// still needed: the element's subtree was not searched, the window root was
+/// not found, a node of the chain from the root down has no identity, or the
+/// parent's subtree was not searched or holds no node beside the element.
+pub fn holder_without_walks(
+    chain: &[ChainNode],
+    window_root_offset: Option<usize>,
+    beside: bool,
+    element_holds: Option<bool>,
+    beside_parent: Option<bool>,
+) -> Option<HeldRegions> {
+    if !beside {
+        return Some(HeldRegions::none());
+    }
+    let root = window_root_offset.filter(|&root| root < chain.len())?;
+    if chain[root..].iter().any(|node| node.runtime_id.is_empty()) {
+        return None;
+    }
+    let element = chain.len() - 1;
+    let holder = |index: usize| HeldRegions::Read {
+        innermost_holder: Some(index),
+        renamed: Vec::new(),
+    };
+    match element_holds? {
+        true => Some(holder(element)),
+        false => {
+            let parent = element.checked_sub(1).filter(|&parent| parent >= root)?;
+            (parent == root || beside_parent == Some(true)).then(|| holder(parent))
+        }
     }
 }
 
@@ -884,6 +1046,19 @@ pub fn settled_regions(
         .any(|node| !node.editable && live_of(node).is_some_and(|live| live.editable))
     {
         return HeldRegions::every_node(chain);
+    }
+    if let HeldRegions::Unfinished { element_holds, .. } = searched {
+        // The walks did not finish: every node above the element stays taken
+        // to hold a region; a node gone or renamed since is listed.
+        return HeldRegions::Unfinished {
+            element_holds,
+            renamed: chain
+                .iter()
+                .enumerate()
+                .filter(|(_, node)| changed(node))
+                .map(|(index, _)| index)
+                .collect(),
+        };
     }
     let HeldRegions::Read {
         innermost_holder, ..
@@ -1261,6 +1436,18 @@ fn withheld_nodes(props: &NativeElementProperties) -> Vec<bool> {
     let own_text = own_text(props);
     let (searched_holder, renamed): (Option<usize>, &[usize]) = match &props.held_regions {
         HeldRegions::Unknown => (None, &[]),
+        // Every node above the element holds one; the element too unless its
+        // own subtree was searched and holds none.
+        HeldRegions::Unfinished {
+            element_holds,
+            renamed,
+        } => (
+            match element_holds {
+                Some(false) => count.checked_sub(2),
+                _ => count.checked_sub(1),
+            },
+            renamed,
+        ),
         HeldRegions::Read {
             innermost_holder,
             renamed,
@@ -1299,7 +1486,12 @@ fn withheld_nodes(props: &NativeElementProperties) -> Vec<bool> {
         // identity: kept wherever the window is not itself editable, also
         // where another field's value stands in it.
         withheld[root] = root_editable;
-        withheld[..root].fill(true);
+        // Above the root, an application's own window (a dialog's owner)
+        // keeps its title on the same terms; any other node (the desktop's
+        // pane) is never named.
+        for (i, node) in props.chain[..root].iter().enumerate() {
+            withheld[i] = !node.application_window || node.editable || node.holds_editable;
+        }
     }
     withheld
 }
@@ -4094,6 +4286,310 @@ mod tests {
         }
     }
 
+    /// The Save As dialog's Save button: the desktop, Notepad's window (the
+    /// dialog's owner, a top-level window of its own), the dialog (the window
+    /// root) and the button.
+    fn owned_dialog_props(held_regions: HeldRegions) -> NativeElementProperties {
+        let owner = ChainNode {
+            application_window: true,
+            ..node_with_id("Window", "Untitled - Notepad", 2)
+        };
+        let dialog = ChainNode {
+            application_window: true,
+            ..node_with_id("Window", "Save As", 3)
+        };
+        NativeElementProperties {
+            window_root_offset: Some(2),
+            ..chain_props(
+                vec![
+                    node_with_id("Pane", "Desktop 1", 1),
+                    owner,
+                    dialog,
+                    node_with_id("Button", "Save", 4),
+                ],
+                held_regions,
+            )
+        }
+    }
+
+    #[test]
+    fn an_owner_window_above_the_window_root_keeps_its_title_and_the_desktop_none() {
+        for regions in [
+            HeldRegions::none(),
+            holder(2),
+            HeldRegions::Unfinished {
+                element_holds: Some(false),
+                renamed: Vec::new(),
+            },
+        ] {
+            let el = map_element(&owned_dialog_props(regions.clone()));
+            assert_eq!(
+                el.selector, "Pane > Window:Untitled - Notepad > Window:Save As > Button:Save",
+                "{regions:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_owner_window_that_reports_itself_editable_or_holding_a_region_has_no_title() {
+        let mut props = owned_dialog_props(HeldRegions::none());
+        props.chain[1] = props.chain[1]
+            .clone()
+            .with_editability(Editability::HoldsRegion);
+        assert_eq!(
+            map_element(&props).selector,
+            "Pane > Window > Window:Save As > Button:Save"
+        );
+        // Editable as a whole, everything below it sits inside it.
+        props.chain[1] = props.chain[1]
+            .clone()
+            .with_editability(Editability::Editable);
+        assert_eq!(
+            map_element(&props).selector,
+            "Pane > Window > Window:Save As > Button"
+        );
+    }
+
+    #[test]
+    fn a_search_that_did_not_finish_keeps_the_elements_own_name_where_its_own_subtree_holds_no_field(
+    ) {
+        // The walks did not finish (a menu closing under them); a search of
+        // the clicked item's own subtree finished and found no editable node.
+        let chain = clicked_button_chain();
+        let el = map_element(&chain_props(
+            chain.clone(),
+            HeldRegions::Unfinished {
+                element_holds: Some(false),
+                renamed: Vec::new(),
+            },
+        ));
+        // The ancestors stay as if they held a region.
+        assert_eq!(el.selector, "Window:T > Pane > Button:Comment: QXJZ");
+        assert_eq!(el.name.as_deref(), Some("Comment: QXJZ"));
+    }
+
+    #[test]
+    fn a_search_that_did_not_finish_withholds_the_elements_name_where_its_subtree_holds_a_field_or_is_unknown(
+    ) {
+        for element_holds in [Some(true), None] {
+            let el = map_element(&chain_props(
+                clicked_button_chain(),
+                HeldRegions::Unfinished {
+                    element_holds,
+                    renamed: Vec::new(),
+                },
+            ));
+            assert_eq!(el.selector, "Window:T > Pane > Button", "{element_holds:?}");
+            assert_eq!(el.name, None);
+        }
+    }
+
+    #[test]
+    fn a_search_that_did_not_finish_withholds_an_own_name_another_fields_value_stands_in() {
+        // The button is named after what was typed in the card's field (10).
+        let chain = clicked_button_chain();
+        let mut props = chain_props(
+            chain.clone(),
+            HeldRegions::Unfinished {
+                element_holds: Some(false),
+                renamed: Vec::new(),
+            },
+        );
+        props.texts_beside =
+            texts_beside_from(&chain, [NodeBeside::new(vec![10], "Edit", Some("QXJZ"))]);
+        let el = map_element(&props);
+        assert_eq!(el.selector, "Window:T > Pane > Button");
+        // And a renamed element stays withheld.
+        let renamed = map_element(&chain_props(
+            chain,
+            HeldRegions::Unfinished {
+                element_holds: Some(false),
+                renamed: vec![2],
+            },
+        ));
+        assert_eq!(renamed.selector, "Window:T > Pane > Button");
+    }
+
+    #[test]
+    fn a_walk_whose_read_of_the_node_above_failed_once_is_tried_again() {
+        // The read above the group (11) fails the first time only.
+        let tree = Tree(vec![(10, 11), (11, 3), (3, 2), (2, 1)]);
+        let chain = clicked_button_chain();
+        let failed = std::cell::Cell::new(false);
+        let found = held_regions_found(
+            &chain,
+            Some(0),
+            [10],
+            tree.id_of(),
+            |node| {
+                if *node == 11 && !failed.get() {
+                    failed.set(true);
+                    return None;
+                }
+                tree.parent_of()(node)
+            },
+            |_, _| false,
+        );
+        assert_eq!(found, holder(2));
+        // A read that fails twice leaves the search unfinished.
+        let cut = Tree(vec![(10, 11), (11, 0), (3, 2), (2, 1)]);
+        assert_eq!(
+            cut.search(&chain, Some(0), &[10]),
+            HeldRegions::unfinished(&chain)
+        );
+    }
+
+    #[test]
+    fn a_click_settled_by_a_search_that_did_not_finish_keeps_its_ancestors_withheld() {
+        let chain = clicked_button_chain();
+        // Nothing changed since the click: still unfinished, the ancestors
+        // held, the element's own subtree not yet asked.
+        assert_eq!(
+            settled_regions(&chain, false, &chain, HeldRegions::unfinished(&chain)),
+            HeldRegions::unfinished(&chain)
+        );
+        // The pane renamed since: listed.
+        let mut renamed = chain.clone();
+        renamed[1].name = "Card".to_string();
+        assert_eq!(
+            settled_regions(&chain, false, &renamed, HeldRegions::unfinished(&chain)),
+            HeldRegions::Unfinished {
+                element_holds: None,
+                renamed: vec![1],
+            }
+        );
+    }
+
+    /// The Save As dialog's File name field: the window root (1), a pane (2),
+    /// the combo box (3) and its edit field (4).
+    fn file_name_chain() -> Vec<ChainNode> {
+        vec![
+            node_with_id("Window", "Save As", 1),
+            node_with_id("Pane", "", 2),
+            node_with_id("ComboBox", "File name:", 3),
+            node_with_id("Edit", "File name:", 4),
+        ]
+    }
+
+    #[test]
+    fn the_holder_follows_without_walks_where_the_element_and_its_parent_were_searched() {
+        let chain = file_name_chain();
+        // The field holds no editable node; the combo box holds one beside it.
+        assert_eq!(
+            holder_without_walks(&chain, Some(0), true, Some(false), Some(true)),
+            Some(holder(2))
+        );
+        // The field holds one: it is the innermost holder.
+        assert_eq!(
+            holder_without_walks(&chain, Some(0), true, Some(true), None),
+            Some(holder(3))
+        );
+        // Nothing beside the element in the window: no node holds one.
+        assert_eq!(
+            holder_without_walks(&chain, Some(0), false, None, None),
+            Some(HeldRegions::none())
+        );
+        // A button straight under the window root: the root holds what the
+        // search found.
+        let button = vec![
+            node_with_id("Window", "Save As", 1),
+            node_with_id("Button", "Save", 5),
+        ];
+        assert_eq!(
+            holder_without_walks(&button, Some(0), true, Some(false), None),
+            Some(holder(0))
+        );
+    }
+
+    #[test]
+    fn the_walks_are_needed_where_a_search_of_the_element_or_its_parent_did_not_settle_it() {
+        let chain = file_name_chain();
+        for (element_holds, beside_parent) in [
+            (None, Some(true)),
+            (Some(false), None),
+            (Some(false), Some(false)),
+        ] {
+            assert_eq!(
+                holder_without_walks(&chain, Some(0), true, element_holds, beside_parent),
+                None,
+                "{element_holds:?} {beside_parent:?}"
+            );
+        }
+        // No window root, or a node from the root down with no identity.
+        assert_eq!(
+            holder_without_walks(&chain, None, true, Some(true), None),
+            None
+        );
+        let mut unnamed = chain.clone();
+        unnamed[1].runtime_id = Vec::new();
+        assert_eq!(
+            holder_without_walks(&unnamed, Some(0), true, Some(false), Some(true)),
+            None
+        );
+    }
+
+    #[test]
+    fn the_holder_found_without_walks_is_the_one_the_walks_find() {
+        // The combo box (3) holds a list (10) beside the field (4); another
+        // field (12) sits in the pane (2).
+        let tree = Tree(vec![(10, 3), (12, 2), (4, 3), (3, 2), (2, 1)]);
+        let chain = file_name_chain();
+        assert_eq!(
+            tree.search(&chain, Some(0), &[12, 10, 4]),
+            holder_without_walks(&chain, Some(0), true, Some(false), Some(true)).unwrap()
+        );
+    }
+
+    #[test]
+    fn a_description_of_a_path_already_searched_waits_and_takes_what_that_search_found() {
+        let chain = file_name_chain();
+        let mut searches = SearchHandOff::default();
+        assert_eq!(searches.turn(&chain, 0), SearchTurn::Search);
+        assert!(searches.running(&chain, 0));
+        let SearchTurn::Wait { seen } = searches.turn(&chain, 0) else {
+            panic!("a second description searches beside the first");
+        };
+        assert_eq!(searches.handed(&chain, 0, seen), None);
+        searches.finish(&chain, 0, holder(2), TextsBeside(vec!["x".into()]));
+        assert!(!searches.running(&chain, 0));
+        assert_eq!(
+            searches.handed(&chain, 0, seen),
+            Some((holder(2), TextsBeside(vec!["x".into()])))
+        );
+        // A description that comes after it finished searches anew.
+        assert_eq!(searches.turn(&chain, 0), SearchTurn::Search);
+    }
+
+    #[test]
+    fn a_search_is_handed_only_for_its_own_path_and_view_and_only_once_complete() {
+        let chain = file_name_chain();
+        let mut other = file_name_chain();
+        other[3].runtime_id = vec![40];
+        let mut searches = SearchHandOff::default();
+        assert_eq!(searches.turn(&chain, 0), SearchTurn::Search);
+        // Another path, or another view, searches beside it.
+        assert_eq!(searches.turn(&other, 0), SearchTurn::Search);
+        assert_eq!(searches.turn(&chain, 1), SearchTurn::Search);
+        let SearchTurn::Wait { seen } = searches.turn(&chain, 0) else {
+            panic!("no wait");
+        };
+        searches.finish(&other, 0, holder(1), TextsBeside::default());
+        assert_eq!(searches.handed(&chain, 0, seen), None);
+        // A search that did not complete hands nothing over.
+        searches.finish(&chain, 0, HeldRegions::Unknown, TextsBeside::default());
+        assert_eq!(searches.handed(&chain, 0, seen), None);
+        // One abandoned frees its path.
+        searches.finish(&chain, 1, holder(1), TextsBeside::default());
+        assert_eq!(searches.turn(&chain, 1), SearchTurn::Search);
+        searches.abandon(&chain, 1);
+        assert!(!searches.running(&chain, 1));
+        // A path without identities is never registered.
+        let mut unnamed = file_name_chain();
+        unnamed[2].runtime_id = Vec::new();
+        assert_eq!(searches.turn(&unnamed, 0), SearchTurn::Search);
+        assert!(!searches.running(&unnamed, 0));
+    }
+
     #[test]
     fn the_search_marks_the_innermost_node_of_the_chain_an_editable_node_is_under() {
         // An edit field (10) in a group (11) in the button; another (12)
@@ -4319,7 +4815,7 @@ mod tests {
         chain[2].runtime_id = Vec::new();
         assert_eq!(
             tree.search(&chain, Some(0), &[10]),
-            HeldRegions::every_node(&chain)
+            HeldRegions::unfinished(&chain)
         );
         // Where nothing editable was found, no node holds one.
         assert_eq!(tree.search(&chain, Some(0), &[]), HeldRegions::none());
@@ -4340,13 +4836,13 @@ mod tests {
         let chain = clicked_button_chain();
         assert_eq!(
             tree.search(&chain, None, &[20]),
-            HeldRegions::every_node(&chain)
+            HeldRegions::unfinished(&chain)
         );
         // Also where a walk does meet the chain; with nothing found, no node
         // holds one.
         assert_eq!(
             tree.search(&chain, None, &[2]),
-            HeldRegions::every_node(&chain)
+            HeldRegions::unfinished(&chain)
         );
         assert_eq!(tree.search(&chain, None, &[]), HeldRegions::none());
     }
@@ -4358,13 +4854,13 @@ mod tests {
         let cut = Tree(vec![(10, 11), (11, 0), (3, 2), (2, 1)]);
         assert_eq!(
             cut.search(&chain, Some(0), &[10]),
-            HeldRegions::every_node(&chain)
+            HeldRegions::unfinished(&chain)
         );
         // A node on the walk reports no identity.
         let unnamed = Tree(vec![(10, 99), (99, 2), (3, 2), (2, 1)]);
         assert_eq!(
             unnamed.search(&chain, Some(0), &[10]),
-            HeldRegions::every_node(&chain)
+            HeldRegions::unfinished(&chain)
         );
         // The walk is longer than its cap.
         let mut deep: Vec<(i32, i32)> = (100..100 + MAX_HOLDER_WALK as i32)
@@ -4374,7 +4870,7 @@ mod tests {
         deep.extend([(3, 2), (2, 1)]);
         assert_eq!(
             Tree(deep.clone()).search(&chain, Some(0), &[101]),
-            HeldRegions::every_node(&chain)
+            HeldRegions::unfinished(&chain)
         );
         // One node fewer and the walk reaches the button.
         assert_eq!(Tree(deep).search(&chain, Some(0), &[102]), holder(2));
@@ -4446,8 +4942,8 @@ mod tests {
                 |start: &i32, stopped: &i32| *stopped == 11 && *start != 13,
             )
         };
-        assert_eq!(search(&[13, 10]), HeldRegions::every_node(&chain));
-        assert_eq!(search(&[10, 13]), HeldRegions::every_node(&chain));
+        assert_eq!(search(&[13, 10]), HeldRegions::unfinished(&chain));
+        assert_eq!(search(&[10, 13]), HeldRegions::unfinished(&chain));
     }
 
     #[test]
@@ -4464,7 +4960,7 @@ mod tests {
             cut.parent_of(),
             |_: &i32, node: &i32| *node == 10,
         );
-        assert_eq!(found, HeldRegions::every_node(&chain));
+        assert_eq!(found, HeldRegions::unfinished(&chain));
     }
 
     #[test]

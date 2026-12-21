@@ -89,12 +89,13 @@ use super::win32_bindings::{RtlGetVersion, ToUnicodeEx, OSVERSIONINFOW};
 use windows_core::{implement, Error, IUnknown, Interface, BOOL, BSTR, PWSTR};
 
 use super::element_mapping::{
-    count_candidates, editability, held_regions_found, map_element, map_element_unsettled,
-    mark_own_region, may_skip_gone, name_is_written, no_longer_there, object_changes_window,
-    point_shows_another_window, searches_for_regions, settled, settled_regions, texts_beside_from,
-    walk_tree_path, ChainNode, Editability, HeldRegions, LabelFacts, LocatorMeasurements,
-    NativeElementProperties, NodeBeside, RegionMemo, RegionText, Settlement, TextReadOnly,
-    TextsBeside, TreePathNode, WindowChanges, CANDIDATES,
+    count_candidates, editability, held_regions_found, holder_without_walks, map_element,
+    map_element_unsettled, mark_own_region, may_skip_gone, name_is_written, no_longer_there,
+    object_changes_window, own_region_ids, point_shows_another_window, searches_for_regions,
+    settled, settled_regions, texts_beside_from, walk_tree_path, ChainNode, Editability,
+    HeldRegions, LabelFacts, LocatorMeasurements, NativeElementProperties, NodeBeside, RegionMemo,
+    RegionText, SearchHandOff, SearchTurn, Settlement, TextReadOnly, TextsBeside, TreePathNode,
+    WindowChanges, CANDIDATES,
 };
 use super::hook_diagnostics;
 use super::hook_watch::{self, HookWatch};
@@ -5001,10 +5002,90 @@ enum UiaView {
     Raw,
 }
 
-thread_local! {
-    /// The last search of a window this thread made, for
-    /// [`describe_in_view`] ([`RegionMemo`]).
-    static REGION_MEMO: std::cell::RefCell<RegionMemo> = std::cell::RefCell::new(RegionMemo::default());
+/// The window searches of every worker, for [`describe_in_view`]: the last
+/// one kept ([`RegionMemo`]) and those running ([`SearchHandOff`]), with the
+/// signal a description waiting on a running search is woken by.
+#[derive(Default)]
+struct RegionSearches {
+    memo: RegionMemo,
+    running: SearchHandOff,
+}
+
+static REGION_SEARCHES: std::sync::LazyLock<(
+    std::sync::Mutex<RegionSearches>,
+    std::sync::Condvar,
+)> = std::sync::LazyLock::new(Default::default);
+
+/// The longest a description waits on a search of the same path running in
+/// another worker before it searches itself.
+const SEARCH_WAIT: Duration = Duration::from_secs(5);
+
+fn region_searches() -> std::sync::MutexGuard<'static, RegionSearches> {
+    REGION_SEARCHES
+        .0
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// A registered search ([`SearchTurn::Search`]) that is abandoned, and its
+/// waiters woken, unless it finishes.
+struct RunningSearch<'a> {
+    chain: &'a [ChainNode],
+    view: u8,
+    done: bool,
+}
+
+impl Drop for RunningSearch<'_> {
+    fn drop(&mut self) {
+        if !self.done {
+            region_searches().running.abandon(self.chain, self.view);
+            REGION_SEARCHES.1.notify_all();
+        }
+    }
+}
+
+/// What a description takes of its window's search: one kept, one a worker
+/// running a search of the same path hands over, or `None`: it searches,
+/// registered.
+fn region_search_taken(
+    chain: &[ChainNode],
+    view: u8,
+    window: i64,
+) -> Option<(HeldRegions, TextsBeside)> {
+    let mut searches = region_searches();
+    let mut waited = false;
+    loop {
+        let current = WINDOW_CHANGES
+            .lock()
+            .ok()
+            .and_then(|changes| changes.current(window));
+        if let Some(found) = searches
+            .memo
+            .found_marked(chain, view, Instant::now(), current)
+        {
+            return Some(found);
+        }
+        match searches.running.turn(chain, view) {
+            SearchTurn::Search => return None,
+            SearchTurn::Wait { .. } if waited => {
+                // Still running past the wait: search beside it.
+                return None;
+            }
+            SearchTurn::Wait { seen } => {
+                let (guard, _) = REGION_SEARCHES
+                    .1
+                    .wait_timeout_while(searches, SEARCH_WAIT, |searches| {
+                        searches.running.running(chain, view)
+                    })
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                searches = guard;
+                if let Some(found) = searches.running.handed(chain, view, seen) {
+                    return Some(found);
+                }
+                waited = true;
+            }
+        }
+    }
 }
 
 /// [`uia_element_to_description`] in `view`.
@@ -5035,14 +5116,7 @@ unsafe fn describe_in_view(
         // ([`WindowChanges`]); a field that is a window of its own keeps it
         // through its own value changes.
         let window = window_handle;
-        let current = WINDOW_CHANGES
-            .lock()
-            .ok()
-            .and_then(|changes| changes.current(window));
-        let found = REGION_MEMO.with(|memo| {
-            memo.borrow()
-                .found_marked(&props.chain, view_key, now, current)
-        });
+        let found = region_search_taken(&props.chain, view_key, window);
         let (regions, texts) = match found {
             Some(found) => found,
             None => {
@@ -5054,18 +5128,35 @@ unsafe fn describe_in_view(
                     .lock()
                     .ok()
                     .map(|mut changes| changes.mark(window, own_field));
-                let (regions, texts) =
-                    search_held_regions(uia, root, &props.chain, props.window_root_offset, view);
-                REGION_MEMO.with(|memo| {
-                    memo.borrow_mut().keep_marked(
+                let mut running = RunningSearch {
+                    chain: &props.chain,
+                    view: view_key,
+                    done: false,
+                };
+                let (regions, texts) = search_held_regions(
+                    uia,
+                    root,
+                    &props.chain,
+                    props.window_root_offset,
+                    view,
+                    Some(element),
+                );
+                {
+                    let mut searches = region_searches();
+                    searches.memo.keep_marked(
                         &props.chain,
                         view_key,
                         now,
                         regions.clone(),
                         texts.clone(),
                         mark,
-                    )
-                });
+                    );
+                    searches
+                        .running
+                        .finish(&props.chain, view_key, regions.clone(), texts.clone());
+                }
+                running.done = true;
+                REGION_SEARCHES.1.notify_all();
                 (regions, texts)
             }
         };
@@ -5495,6 +5586,7 @@ unsafe fn search_held_regions(
     chain: &[ChainNode],
     window_root_offset: Option<usize>,
     view: UiaView,
+    element: Option<&IUIAutomationElement>,
 ) -> (HeldRegions, TextsBeside) {
     // Nothing a search could find would be matched: no call is made.
     if window_root_offset.is_none() {
@@ -5521,6 +5613,12 @@ unsafe fn search_held_regions(
     else {
         return (HeldRegions::Unknown, TextsBeside::default());
     };
+    // Whether a password field was among them, by its kept facts: where one
+    // was, the walks' unfinished answer stands for the element too.
+    let password_found = find.is_some()
+        && editable
+            .iter()
+            .any(|node| node_facts(node, true).is_password);
     let texts = texts_beside_from(
         chain,
         editable.iter().map(|node| {
@@ -5551,6 +5649,32 @@ unsafe fn search_held_regions(
     let Ok(walker) = walker else {
         return (HeldRegions::Unknown, TextsBeside::default());
     };
+    // The element's own subtree, and its parent's where the parent is below
+    // the window root, searched first: where they settle the innermost
+    // holder, no walk is made ([`holder_without_walks`]). Not where a password
+    // field was found: its walk answers for itself.
+    let own = own_region_ids(chain);
+    let beside = editable
+        .iter()
+        .any(|node| !own.contains(&node_facts(node, find.is_some()).runtime_id));
+    let element_holds = element
+        .filter(|_| beside && !password_found)
+        .and_then(|element| holds_editable_region(uia, element));
+    let beside_parent = match (element, element_holds) {
+        (Some(element), Some(false)) => {
+            beside_in_parent(uia, &walker, element, chain, window_root_offset, &own)
+        }
+        _ => None,
+    };
+    if let Some(regions) = holder_without_walks(
+        chain,
+        window_root_offset,
+        beside,
+        element_holds,
+        beside_parent,
+    ) {
+        return (regions, texts);
+    }
     let regions = held_regions_found(
         chain,
         window_root_offset,
@@ -5577,7 +5701,72 @@ unsafe fn search_held_regions(
             )
         },
     );
+    let regions = match (regions, element_holds) {
+        // The element's subtree, already searched above.
+        (
+            HeldRegions::Unfinished {
+                element_holds: None,
+                renamed,
+            },
+            Some(holds),
+        ) => HeldRegions::Unfinished {
+            element_holds: Some(holds),
+            renamed,
+        },
+        (regions, _) => with_element_subtree_asked(uia, regions, element, password_found),
+    };
     (regions, texts)
+}
+
+/// Whether the parent of `element` in the walker's view, where it is the
+/// chain's node above the element and below the window root, holds an
+/// editable node that is neither the element nor its own region (`own`):
+/// `None` where it is not such a node or the search did not complete.
+unsafe fn beside_in_parent(
+    uia: &IUIAutomation,
+    walker: &IUIAutomationTreeWalker,
+    element: &IUIAutomationElement,
+    chain: &[ChainNode],
+    window_root_offset: Option<usize>,
+    own: &[Vec<i32>],
+) -> Option<bool> {
+    let root = window_root_offset?;
+    let at = chain.len().checked_sub(2).filter(|&at| at > root)?;
+    let parent = walker.GetParentElement(element).ok()?;
+    if node_facts(&parent, false).runtime_id != chain[at].runtime_id {
+        return None;
+    }
+    let request = node_cache_request(uia, UiaView::Control);
+    let nodes = editable_nodes_in(uia, &parent, TreeScope_Descendants, request.as_ref())?;
+    Some(
+        nodes
+            .iter()
+            .any(|node| !own.contains(&node_facts(node, request.is_some()).runtime_id)),
+    )
+}
+
+/// A search whose walks did not finish, with the element's own subtree
+/// asked ([`HeldRegions::Unfinished`]): searched for editable nodes, where
+/// the element is known and no password field was found in the window.
+unsafe fn with_element_subtree_asked(
+    uia: &IUIAutomation,
+    regions: HeldRegions,
+    element: Option<&IUIAutomationElement>,
+    password_found: bool,
+) -> HeldRegions {
+    match (regions, element) {
+        (
+            HeldRegions::Unfinished {
+                element_holds: None,
+                renamed,
+            },
+            Some(element),
+        ) if !password_found => HeldRegions::Unfinished {
+            element_holds: holds_editable_region(uia, element),
+            renamed,
+        },
+        (regions, _) => regions,
+    }
 }
 
 /// Whether `element` is no longer there ([`no_longer_there`]): a read of it
@@ -5651,12 +5840,15 @@ unsafe fn settle_pre_captured(
         .filter(|label| get_string_property(label, UIA_NamePropertyId) == props.labeled_by)
         .and_then(|label| holds_editable_region(uia, &label));
 
+    // The element's own subtree is asked of the element still at the point,
+    // where it is the one described.
     let (searched, texts_beside) = search_held_regions(
         uia,
         &window_root,
         &props.chain,
         props.window_root_offset,
         UiaView::Control,
+        live_element.as_ref().filter(|_| same_element),
     );
     let held_regions = settled_regions(&props.chain, another_window, &live_chain, searched);
     Some(Settlement {
@@ -6024,6 +6216,18 @@ unsafe fn top_level_hwnd(native_hwnd: i32) -> i64 {
     }
 }
 
+/// Whether a node's own window (`native_handle`, 0: none) is an
+/// application's top-level window ([`ChainNode::application_window`]): a
+/// window no other window holds, other than the desktop's.
+unsafe fn is_application_window(native_handle: i32) -> bool {
+    if native_handle == 0 {
+        return false;
+    }
+    let hwnd = HWND(native_handle as isize as *mut _);
+    GetAncestor(hwnd, GA_ROOT as u32) == hwnd
+        && get_class_name(hwnd) != super::element_mapping::DESKTOP_WINDOW_CLASS
+}
+
 /// Build the chain of nodes leading to a UIA element: [`walk_tree_path`]
 /// over the nodes of `view`, which holds the cap, the
 /// window-root rule and the language rule, each node annotated with which of
@@ -6122,6 +6326,7 @@ impl<'a> UiaPathNode<'a> {
             tag: control_type_name(facts.control_type_id).to_string(),
             name: facts.name.clone(),
             runtime_id: facts.runtime_id.clone(),
+            application_window: is_application_window(facts.native_handle),
             ..Default::default()
         }
         .with_editability(node_editability(uia, &element, &facts, reads));
