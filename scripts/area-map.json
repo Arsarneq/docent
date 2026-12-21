@@ -1049,6 +1049,16 @@
       "governed-by": ["docs/architecture/system/capture-principles.md", "docs/test/desktop-rust.md"]
     },
     {
+      "path": "packages/desktop/src-tauri/tests/support/locator_pairs.rs",
+      "reason": "The pair rules of a locator candidate's measured statistics (a numeric index needs a count and stays below it, a count is at least one, an index null without a count is a measured zero) that the Windows capture tests hold their recordings to. The Rust test guide states the rules the test binaries hold.",
+      "governed-by": ["docs/test/desktop-rust.md"]
+    },
+    {
+      "path": "packages/desktop/src-tauri/tests/locator_pairs_test.rs",
+      "reason": "The test binary that holds the locator pair rules on every platform, so a rule the Windows capture tests apply is itself tested without a window. The suite orientation lists the binary.",
+      "governed-by": ["docs/test/desktop-rust.md"]
+    },
+    {
       "path": "packages/desktop/src-tauri/tests/real_window_tests_test.rs",
       "reason": "The guard that a unit test opening a real window or dialog runs one at a time, and that an integration test sharing the desktop holds the desktop guard: it reads the crate's source and its test files and fails where such a test lacks the serial mark or the guard. It states no capture rule; the suite orientation lists the binary.",
       "governed-by": ["docs/test/desktop-rust.md"]
