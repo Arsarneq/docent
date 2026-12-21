@@ -1364,10 +1364,29 @@ describe('isSensitiveElement', () => {
   });
 
   it('regression_noissue_the_recorder_tells_an_expiry_as_the_shared_rule_does', () => {
-    assert.equal(String(isExpiryName), String(sharedIsExpiryName));
-    assert.equal(String(isCardNumberOrCodeName), String(sharedIsCardNumberOrCodeName));
-    assert.equal(String(nameWords), String(sharedNameWords));
-    assert.equal(String(isOneTimeCodeName), String(sharedIsOneTimeCodeName));
+    // The two copies hold one source text. The mutation run's instrumenter
+    // rewrites the recorder's copy, so there the text differs by construction
+    // and the behavior check below carries the comparison alone.
+    if (!String(isExpiryName).includes('stryMutAct_')) {
+      assert.equal(String(isExpiryName), String(sharedIsExpiryName));
+      assert.equal(String(isCardNumberOrCodeName), String(sharedIsCardNumberOrCodeName));
+      assert.equal(String(nameWords), String(sharedNameWords));
+      assert.equal(String(isOneTimeCodeName), String(sharedIsOneTimeCodeName));
+    }
+    for (const text of [
+      'billingExpiry',
+      'exp_mmyy',
+      'cardNumber',
+      'otp_code',
+      'resend_otp',
+      'URLField2',
+    ]) {
+      assert.deepEqual(nameWords(text), sharedNameWords(text), text);
+      assert.deepEqual(nameWords(text, false), sharedNameWords(text, false), text);
+      assert.equal(isExpiryName(text), sharedIsExpiryName(text), text);
+      assert.equal(isCardNumberOrCodeName(text), sharedIsCardNumberOrCodeName(text), text);
+      assert.equal(isOneTimeCodeName(text), sharedIsOneTimeCodeName(text), text);
+    }
     for (const name of [
       'billingExpiry',
       'payment[exp_month]',

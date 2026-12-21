@@ -19,8 +19,8 @@ jobs:
   # own past runs. Raising one is an edit to its own line.
 
   stryker-shared:
-    # Measured maximum: 44 minutes for the Stryker step (2026-12-13).
-    timeout-minutes: 75
+    # Measured maximum: 61 minutes for the Stryker step (2026-12-21).
+    timeout-minutes: 100
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -151,14 +151,17 @@ jobs:
   # since both values count every combination. fail-fast is off so every shard reports its own
   # slice whatever another one does. Every bound and step below applies per
   # shard. The shard count is set so the slowest shard's cargo-mutants step
-  # sits well under that step's bound.
+  # sits well under that step's bound: the 2026-12-21 run listed 518 mutants
+  # (the scope had grown from 228 on 2026-12-13, mostly in element_mapping.rs)
+  # at about 1.5 minutes each on average, and six shards of 87 ran past 110
+  # minutes. Sixteen shards of 32 or 33 leave the slowest near an hour.
   cargo-mutants-desktop:
     timeout-minutes: 140
     runs-on: windows-latest
     strategy:
       fail-fast: false
       matrix:
-        shard: [0, 1, 2, 3, 4, 5]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
