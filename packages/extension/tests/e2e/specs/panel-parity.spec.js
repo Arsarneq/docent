@@ -83,8 +83,8 @@ definePanelParityScenarios({ test, expect });
 
 // Leaving a re-record through a breadcrumb discards what it captured, as Cancel
 // does. The desktop pins the same in its suite ("leaving a re-record through a
-// breadcrumb discards what it captured"); here the pending buffer is read where
-// the worker keeps it, since no recording is open to show it.
+// breadcrumb discards what it captured"); here the captured actions are read
+// where the worker keeps them, since no recording is open to show it.
 for (const crumb of ['#bc-project', '#bc-projects']) {
   test(`leaving a re-record through ${crumb} discards what it captured`, async ({
     panel,
@@ -103,9 +103,13 @@ for (const crumb of ['#bc-project', '#bc-projects']) {
     await page.waitForSelector('#view-recording.hidden', { state: 'attached' });
 
     const held = () =>
-      serviceWorker.evaluate(
-        async () => (await chrome.storage.local.get('pendingCount')).pendingCount,
-      );
+      serviceWorker.evaluate(async () => {
+        const { pendingActions, waitingActions } = await chrome.storage.local.get([
+          'pendingActions',
+          'waitingActions',
+        ]);
+        return [...pendingActions, ...Object.values(waitingActions ?? {}).flat()].length;
+      });
     await expect.poll(held).toBe(0);
   });
 }

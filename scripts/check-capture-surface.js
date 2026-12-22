@@ -447,8 +447,8 @@ export const ADMITTED_REGISTRATIONS = [
   {
     file: PANEL_ADAPTER_PATH,
     api: 'chrome.storage.onChanged',
-    occurrences: 4,
-    why: "The panel adapter's four watches on the storage the worker writes, one per thing the panel UI reflects: the sync state behind the Auto-Sync controls (`onSyncStateChange`), the pending-action count (`onPendingCountChange`), each captured action as the step list appends it (`onActionEvent`), and the storage-quota band the pressure banner shows (`onStorageQuotaChange`). Each reads back what the extension already recorded; the panel is the recording UI, never a recorded application.",
+    occurrences: 3,
+    why: "The panel adapter's three watches on the storage the worker writes, one per thing the panel UI reflects: the sync state behind the Auto-Sync controls (`onSyncStateChange`), the captured actions in no step (`onCapturedActionsChange`), and the storage-quota band the pressure banner shows (`onStorageQuotaChange`). Each reads back what the extension already recorded; the panel is the recording UI, never a recorded application.",
   },
   {
     file: PANEL_ADAPTER_PATH,

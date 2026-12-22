@@ -25,8 +25,11 @@
  *                        panel that last opened or created one set it
  *   activeRecordingId  — recording capture goes to
  *   recording          — whether the content script should capture events
- *   pendingActions[]   — actions captured since last step boundary
- *   pendingCount       — length of pendingActions (for panel commit button)
+ *   pendingActions[]   — actions captured into that recording since the last
+ *                        step boundary, or since it was opened
+ *   pendingCount       — length of pendingActions
+ *   waitingActions     — by recording id, captured actions in no step that wait
+ *                        while capture goes elsewhere or a step is re-recorded
  *
  * This file is part of Docent.
  * Licensed under the GNU General Public License v3.0
@@ -116,6 +119,17 @@ let liveRecording = false;
 // start, so a sync cycle's reconcile step reads it synchronously (sync
 // protocol SP-7).
 let livePendingCount = 0;
+
+// The captured actions that wait in no step, by the recording they belong to:
+// { recording_id → actions }. `pendingActions` holds what is captured now into
+// the active recording; what was captured there before capture moved on, or
+// before a re-record began, waits here until the person commits or clears it.
+// Written through to storage by storeWaiting.
+let waitingActions = new Map();
+
+// Where a list waits that names no recording: an earlier version could leave
+// one. The first recording the person opens takes it (moveCaptureTo).
+const NO_RECORDING = '';
 
 // Active-frame registry: tabId → Set<frameId> of the frames registered as
 // trusted — seeded from the browser's frame table at record-start and written
@@ -494,7 +508,12 @@ globalThis.__docentCaptureBookkeeping = Object.freeze({
 chrome.runtime.onInstalled.addListener(async ({ reason }) => {
   if (reason === 'install') {
     await inWriteQueue(async () => {
-      await chrome.storage.local.set({ projects: [], pendingActions: [], pendingCount: 0 });
+      await chrome.storage.local.set({
+        projects: [],
+        pendingActions: [],
+        pendingCount: 0,
+        waitingActions: {},
+      });
       livePendingCount = 0;
     });
   }
@@ -511,6 +530,7 @@ const stateRestored = (async () => {
     'activeRecordingId',
     'recording',
     'pendingCount',
+    'waitingActions',
     STORAGE_QUOTA_KEY,
   ]);
   // A list an earlier version stored can hold null where a decision removed a
@@ -530,6 +550,7 @@ const stateRestored = (async () => {
   // running with the panel closed across SW restarts.
   liveRecording = stored.recording === true;
   livePendingCount = stored.pendingCount ?? 0;
+  waitingActions = new Map(Object.entries(stored.waitingActions ?? {}));
 
   // Rehydrate the storage-quota gate (#127) so an MV3 suspension doesn't silently
   // forget the user's "keep recording" override or the warn and exceeded hysteresis — otherwise
@@ -736,17 +757,23 @@ async function resumeCaptureDespitePressure() {
 // its `preferred_languages`: the browser's ordered language preference as this
 // worker reads it, null where the browser gives no list (session-format states
 // the field).
-async function appendToPending(actions) {
+// `into` is the recording capture went to when the event arrived
+// (capturedInto): where capture has moved on since, the actions join the ones
+// waiting there, never another recording's.
+async function appendToPending(actions, into) {
   if (storagePaused) return false; // paused for storage pressure — drop new captures
-  const { pendingActions } = await chrome.storage.local.get('pendingActions');
+  const late = into !== activeRecordingId;
+  const recording = recordingWithId(into);
+  if (late && !recording) return true; // deleted meanwhile, and its actions with it
+  const pendingActions = late ? waitingIn(into) : await getPendingActions();
   const languages = globalThis.navigator?.languages;
   const preferred = Array.isArray(languages) ? [...languages] : null;
   // The tabs this capture session introduced (ECP-19): an action in a tab the
   // recording has not introduced takes a context_switch into it first.
-  let introductions = await readIntroductions(pendingActions);
+  let introductions = await readIntroductions(recording, pendingActions);
   // Typing into a sensitive field is one masked `type`: one that repeats the
   // action stored just before it is not stored again (lib/redaction-logic.js).
-  const updated = [...(pendingActions ?? [])];
+  const updated = [...pendingActions];
   for (const action of actions) {
     const { state, drop, switchAhead } = introduceContext(introductions, action);
     introductions = state;
@@ -774,13 +801,17 @@ async function appendToPending(actions) {
   // fails leaves no tab counted as introduced by a switch it never stored.
   const keepIntroductions = () =>
     chrome.storage.session.set({ [introductionsKey(introductions.recording)]: introductions });
-  if (updated.length === (pendingActions ?? []).length) {
+  if (updated.length === pendingActions.length) {
     await keepIntroductions();
     return true;
   }
   try {
-    await chrome.storage.local.set({ pendingActions: updated, pendingCount: updated.length });
-    livePendingCount = updated.length;
+    if (late) {
+      await storeWaiting(new Map(waitingActions).set(into, updated));
+    } else {
+      await chrome.storage.local.set({ pendingActions: updated, pendingCount: updated.length });
+      livePendingCount = updated.length;
+    }
     await keepIntroductions();
   } catch (err) {
     if (isQuotaError(err)) {
@@ -798,10 +829,21 @@ async function appendToPending(actions) {
 }
 
 /** Append one action: false where it was dropped for storage, true otherwise; rejects where its write failed. */
-async function appendSwAction(action) {
+async function appendSwAction(action, into) {
   const safe = redactSensitive(action);
-  return inWriteQueue(() => appendToPending([safe]));
+  return inWriteQueue(() => appendToPending([safe], into));
 }
+
+/**
+ * The recording capture goes to as an event arrives. Read before the event's
+ * handling awaits anything else, since capture can move on meanwhile. Where
+ * the stored state could not be read, none is known.
+ */
+const capturedInto = () =>
+  stateRestored.then(
+    () => activeRecordingId,
+    () => null,
+  );
 
 /**
  * Bring back what a suspended worker or a clear can leave missing, ahead of a
@@ -843,6 +885,7 @@ async function validateAndAppend(action, sender) {
   // in that time, its report late, is not known to have been. Where such a
   // key's frame is to be asked first, the watch takes a hold for it.
   const heldElsewhere = watchKeysHeldElsewhere(action, sender);
+  const arrivedInto = capturedInto();
   // What a frame sends behind its pointer press is stored behind what the
   // press made the tab's other frames write. The hold is read before anything
   // is awaited, so the frame's messages keep their order, and waited on only
@@ -881,7 +924,7 @@ async function validateAndAppend(action, sender) {
   // the focus: it is named ahead of the keys the frame saw go down (#779).
   const elsewhere = heldElsewhere?.take() ?? [];
   if (elsewhere.length > 0) action.held_keys = [...elsewhere, ...action.held_keys];
-  return appendSwAction(action);
+  return appendSwAction(action, await arrivedInto);
 }
 
 async function isRecording() {
@@ -902,6 +945,7 @@ async function wasRecentUserAction(withinMs = TAB_CREATED_USER_ACTION_WINDOW) {
 // lib/navigation-logic.js; this listener supplies the recording state, the clock
 // and the new-tab timestamp, and owns the append and the last-URL marker.
 chrome.webNavigation.onCommitted.addListener(async (details) => {
+  const into = await capturedInto();
   if (!(await isRecording())) return;
   const decision = classifyNavigation(details, {
     now: Date.now(),
@@ -919,16 +963,19 @@ chrome.webNavigation.onCommitted.addListener(async (details) => {
     // the proxy for the context menu selection, recorded directly — no duplicate
     // check and no marker.
     await inWriteQueue(() =>
-      appendToPending([
-        redactSensitive({
-          type: 'navigate',
-          nav_type: navType,
-          timestamp: Date.now(),
-          url: details.url,
-          context_id: details.tabId,
-          capture_mode: 'dom',
-        }),
-      ]),
+      appendToPending(
+        [
+          redactSensitive({
+            type: 'navigate',
+            nav_type: navType,
+            timestamp: Date.now(),
+            url: details.url,
+            context_id: details.tabId,
+            capture_mode: 'dom',
+          }),
+        ],
+        into,
+      ),
     );
     return;
   }
@@ -939,16 +986,15 @@ chrome.webNavigation.onCommitted.addListener(async (details) => {
     const normalised = normaliseNavigationUrl(details.url);
     const { lastTabNavUrl: stored } = await chrome.storage.local.get('lastTabNavUrl');
     if (isDuplicateNavigation(normalised, navType, stored)) return;
-    const appended = await appendToPending([
-      redactSensitive({
-        type: 'navigate',
-        nav_type: navType,
-        timestamp: Date.now(),
-        url: details.url,
-        context_id: details.tabId,
-        capture_mode: 'dom',
-      }),
-    ]);
+    const navigate = redactSensitive({
+      type: 'navigate',
+      nav_type: navType,
+      timestamp: Date.now(),
+      url: details.url,
+      context_id: details.tabId,
+      capture_mode: 'dom',
+    });
+    const appended = await appendToPending([navigate], into);
     // Only advance the dedup marker once the navigation is actually recorded.
     // If the capture was dropped by the storage pause, leaving the marker behind
     // would suppress a later genuine re-navigation to the same URL as a phantom
@@ -1000,6 +1046,7 @@ chrome.tabs.onActivated.addListener(async ({ tabId, windowId: _windowId }) => {
   // can go to it unreported. Read before anything is awaited, and from the
   // browser, which a busy page does not delay.
   heldKeysRelay.forgetKeys();
+  const into = await capturedInto();
   if (!(await isRecording())) return;
   // Suppress auto-switch to a just-removed tab's replacement (fallback: timing)
   if (Date.now() - lastTabRemovedTimestamp < TAB_REMOVED_SWITCH_SUPPRESSION) return;
@@ -1014,14 +1061,17 @@ chrome.tabs.onActivated.addListener(async ({ tabId, windowId: _windowId }) => {
   const tab = await chrome.tabs.get(tabId);
   if (!tab.url || tab.url.startsWith('chrome://') || tab.url.startsWith('chrome-extension://'))
     return;
-  await appendSwAction({
-    type: 'context_switch',
-    timestamp: Date.now(),
-    context_id: tabId,
-    source: tab.url,
-    title: tab.title ?? null,
-    capture_mode: 'dom',
-  });
+  await appendSwAction(
+    {
+      type: 'context_switch',
+      timestamp: Date.now(),
+      context_id: tabId,
+      source: tab.url,
+      title: tab.title ?? null,
+      capture_mode: 'dom',
+    },
+    into,
+  );
 });
 
 // New context opened — the proxy for a browser chrome action (Ctrl+T, Ctrl+N,
@@ -1035,6 +1085,7 @@ chrome.tabs.onCreated.addListener((tab) => {
   const handled = (async () => {
     lastTabCreatedTimestamp = Date.now();
     lastTabCreatedId = tab.id;
+    const into = await capturedInto();
     const recording = await isRecording();
     // A recent in-page user action marks this tab page-opened; read only while recording.
     const decision = shouldCaptureTabCreated(tab, {
@@ -1047,14 +1098,17 @@ chrome.tabs.onCreated.addListener((tab) => {
     // The mark is written beside the append rather than ahead of it, so the
     // context_open is not held back by a second storage write.
     const marked = decision.pageOpened ? pageOpenedTabs.add(tab.id) : null;
-    await appendSwAction({
-      type: 'context_open',
-      timestamp: Date.now(),
-      context_id: tab.id,
-      opener_context_id: tab.openerTabId ?? null,
-      source: tab.url || null,
-      capture_mode: 'dom',
-    });
+    await appendSwAction(
+      {
+        type: 'context_open',
+        timestamp: Date.now(),
+        context_id: tab.id,
+        opener_context_id: tab.openerTabId ?? null,
+        source: tab.url || null,
+        capture_mode: 'dom',
+      },
+      into,
+    );
     await marked;
   })().finally(() => {
     if (tabCreations.get(tab.id) === handled) tabCreations.delete(tab.id);
@@ -1074,6 +1128,7 @@ chrome.tabs.onRemoved.addListener(async (tabId, removeInfo) => {
   heldKeysRelay.forgetTab(tabId);
   // The tab is gone — drop all of its frames from the active-frame registry.
   activeFrames.delete(tabId);
+  const arrivedInto = capturedInto();
   const wasPageOpened = await pageOpenedTabs.take(tabId);
   if (!(await isRecording())) return;
   // Cascading close (entire window closing) — not a distinct user action.
@@ -1084,13 +1139,16 @@ chrome.tabs.onRemoved.addListener(async (tabId, removeInfo) => {
   // If there's NO recent action, the user closed it manually (Ctrl+W, X button).
   if (wasPageOpened && (await wasRecentUserAction(TAB_CLOSED_USER_ACTION_WINDOW))) return;
   // Otherwise it's a browser chrome action (Ctrl+W, click X) — capture as proxy.
-  await appendSwAction({
-    type: 'context_close',
-    timestamp: Date.now(),
-    context_id: tabId,
-    window_closing: false,
-    capture_mode: 'dom',
-  });
+  await appendSwAction(
+    {
+      type: 'context_close',
+      timestamp: Date.now(),
+      context_id: tabId,
+      window_closing: false,
+      capture_mode: 'dom',
+    },
+    await arrivedInto,
+  );
 });
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
@@ -1103,6 +1161,16 @@ function getActiveRecording() {
   const project = getActiveProject();
   if (!project) return null;
   return findRecording(project, activeRecordingId) ?? null;
+}
+
+/** The stored recording with this id, in whichever project, or null. */
+function recordingWithId(id) {
+  if (id === null || !Array.isArray(projects)) return null;
+  for (const project of projects) {
+    const recording = findRecording(project, id);
+    if (recording) return recording;
+  }
+  return null;
 }
 
 // A panel message names its target: each open panel shows a project and a
@@ -1139,7 +1207,10 @@ async function persist() {
  * runs (sync protocol SP-7).
  */
 async function adoptProjects(next) {
+  const before = recordingIdsOf(projects);
   projects = next;
+  const kept = new Set(recordingIdsOf(next));
+  await forgetCapturedIn(before.filter((id) => !kept.has(id)));
   if (!getActiveRecording()) await setRecording(false);
   await persist();
 }
@@ -1147,7 +1218,13 @@ async function adoptProjects(next) {
 /** The notice each open panel takes as its cue to look again at what it shows. */
 const SYNC_CYCLE_ENDED = 'SYNC_CYCLE_ENDED';
 
+// How many times capture was turned off. A start waits for the recorder to be
+// put in the pages before it turns capture on, and one that finds a stop or a
+// move to another recording came meanwhile turns nothing on.
+let captureStops = 0;
+
 async function setRecording(value) {
+  if (value !== true) captureStops++;
   // Update the in-memory capture mirror eagerly so the Auto-Sync scheduler sees
   // the new value immediately — in particular, a RECORDING_STOP must clear the
   // flag BEFORE its Auto-Sync trigger fires, or the scheduler would drop
@@ -1187,9 +1264,72 @@ async function injectContentScript() {
   );
 }
 
-/** Empty the pending buffer. Runs in the write queue: a caller already in it calls emptyPending. */
-function clearPending() {
-  return inWriteQueue(emptyPending);
+/** The actions waiting in the recording `id`, captured before the ones captured now. */
+const waitingIn = (id) => waitingActions.get(id) ?? [];
+
+/**
+ * Store the waiting actions, with what else the same write takes. The worker's
+ * own map changes only once the write is through, so a write that fails leaves
+ * every action where it was. Runs in the write queue.
+ */
+async function storeWaiting(next, alongside = {}) {
+  await chrome.storage.local.set({ waitingActions: Object.fromEntries(next), ...alongside });
+  waitingActions = next;
+}
+
+/**
+ * The waiting actions with the pending ones added to those of the active
+ * recording, and the empty pending buffer that goes with them, for storeWaiting.
+ */
+async function pendingSetAside() {
+  const pendingActions = await getPendingActions();
+  const next = new Map(waitingActions);
+  const id = activeRecordingId ?? NO_RECORDING;
+  if (pendingActions.length > 0) next.set(id, [...waitingIn(id), ...pendingActions]);
+  return { next, emptied: { pendingActions: [], pendingCount: 0 } };
+}
+
+/**
+ * Make `recordingId` (or no recording) the one capture goes to. Capture into
+ * the recording left stops, with the typing not yet written ended into it, and
+ * its actions in no step wait there. One write takes the actions and the
+ * active ids, so none is ever another recording's. With `opened`, a list that
+ * names no recording goes to this one.
+ */
+async function moveCaptureTo(projectId, recordingId, { opened = false } = {}) {
+  if (await isRecording()) await endTypingInEveryFrame();
+  await setRecording(false);
+  await inWriteQueue(async () => {
+    const { next, emptied } = await pendingSetAside();
+    if (opened && next.has(NO_RECORDING)) {
+      next.set(recordingId, [...next.get(NO_RECORDING), ...(next.get(recordingId) ?? [])]);
+      next.delete(NO_RECORDING);
+    }
+    await storeWaiting(next, {
+      ...emptied,
+      activeProjectId: projectId,
+      activeRecordingId: recordingId,
+    });
+    livePendingCount = 0;
+    activeProjectId = projectId;
+    activeRecordingId = recordingId;
+  });
+}
+
+/** The ids of every recording in `list`; none where the stored value is no list. */
+function recordingIdsOf(list) {
+  if (!Array.isArray(list)) return [];
+  return list.flatMap((project) => (project.recordings ?? []).map((r) => r.recording_id));
+}
+
+/** Remove the captured actions of recordings that are deleted, with their recordings. */
+function forgetCapturedIn(recordingIds) {
+  return inWriteQueue(async () => {
+    const next = new Map(waitingActions);
+    for (const id of recordingIds) next.delete(id);
+    if (next.size < waitingActions.size) await storeWaiting(next);
+    if (livePendingCount > 0 && recordingIds.includes(activeRecordingId)) await emptyPending();
+  });
 }
 
 // Where the record of the tabs a recording's capture sessions introduced is
@@ -1198,19 +1338,23 @@ function clearPending() {
 // ids name other tabs, starts without it.
 const introductionsKey = (recordingId) => `contextIntroductions:${recordingId}`;
 
-/** The record a capture session starts with, from the one kept (ECP-19). */
-function introductionsFrom(kept, pendingActions) {
-  const recording = getActiveRecording();
+/**
+ * The record a capture session starts with, from the one kept (ECP-19). In a
+ * re-record the waiting actions introduce no tab: a Clear can take them away
+ * after the re-record is a step.
+ */
+function introductionsFrom(recording, kept, pendingActions, { rerecord = false } = {}) {
+  const waiting = rerecord ? [] : waitingIn(recording?.recording_id ?? NO_RECORDING);
   return introductionsAtStart(
     kept ?? null,
     recording?.recording_id ?? null,
-    heldContexts(recording, pendingActions),
+    heldContexts(recording, [...waiting, ...pendingActions]),
   );
 }
 
-/** The record kept for the active recording, or none. */
-async function keptIntroductions() {
-  const key = introductionsKey(getActiveRecording()?.recording_id ?? null);
+/** The record kept for a recording, or none. */
+async function keptIntroductions(recording) {
+  const key = introductionsKey(recording?.recording_id ?? null);
   return (await chrome.storage.session.get(key))[key] ?? null;
 }
 
@@ -1218,8 +1362,8 @@ async function keptIntroductions() {
  * The record of the tabs introduced. Where none is kept (a new browser
  * session under a running capture), none counts as introduced.
  */
-async function readIntroductions(pendingActions) {
-  return (await keptIntroductions()) ?? introductionsFrom(null, pendingActions);
+async function readIntroductions(recording, pendingActions) {
+  return (await keptIntroductions(recording)) ?? introductionsFrom(recording, null, pendingActions);
 }
 
 /**
@@ -1228,17 +1372,25 @@ async function readIntroductions(pendingActions) {
  * recording holds it and the recording still has an entry in it. Runs in the
  * write queue.
  */
-async function startIntroductions() {
-  const [{ pendingActions }, kept] = await Promise.all([
-    chrome.storage.local.get('pendingActions'),
-    keptIntroductions(),
+async function startIntroductions({ rerecord = false } = {}) {
+  const recording = getActiveRecording();
+  const [pendingActions, kept] = await Promise.all([
+    getPendingActions(),
+    keptIntroductions(recording),
   ]);
-  const introductions = introductionsFrom(kept, pendingActions);
+  const introductions = introductionsFrom(recording, kept, pendingActions, { rerecord });
   await chrome.storage.session.set({ [introductionsKey(introductions.recording)]: introductions });
 }
 
-async function emptyPending() {
-  await chrome.storage.local.set({ pendingActions: [], pendingCount: 0 });
+/**
+ * Empty the pending buffer, and with `waitingToo` the active recording's
+ * waiting actions, in one write that takes `alongside` too. Runs in the write
+ * queue.
+ */
+async function emptyPending({ waitingToo = false, alongside = {} } = {}) {
+  const next = new Map(waitingActions);
+  if (waitingToo) next.delete(activeRecordingId);
+  await storeWaiting(next, { ...alongside, pendingActions: [], pendingCount: 0 });
   livePendingCount = 0;
   // Freeing pending actions may drop usage below the resume threshold — re-evaluate
   // so capture resumes (and the panel banner clears) without waiting for the next write.
@@ -1457,16 +1609,19 @@ async function holdStep() {
   };
 }
 
-/** Pending actions belong to the recording capture goes to. */
+/** Every recording with captured actions in no step, whether capture goes to it or not. */
 function recordingsWithPendingActions() {
-  return livePendingCount > 0 && activeRecordingId ? new Set([activeRecordingId]) : new Set();
+  const holding = new Set(waitingActions.keys());
+  holding.delete(NO_RECORDING);
+  if (livePendingCount > 0 && activeRecordingId) holding.add(activeRecordingId);
+  return holding;
 }
 
 /** What the person is doing, read as it stands whenever the cycle asks. */
 const workerLiveState = {
   isCaptureActive: () => liveRecording === true,
-  // The recordings the panels show, and the one holding pending actions
-  // while it holds them, shown or not.
+  // The recordings the panels show, and the ones holding pending actions
+  // while they hold them, shown or not.
   getLockedRecordingIds: () => {
     const locked = panelViews.shown();
     for (const id of recordingsWithPendingActions()) locked.add(id);
@@ -1816,10 +1971,8 @@ async function handle(msg) {
     case 'PROJECT_CREATE': {
       const project = createProject(msg.name);
       projects.push(project);
-      activeProjectId = project.project_id;
-      activeRecordingId = null;
-      // No recording is active, so capture stops, as on PROJECT_OPEN.
-      await setRecording(false);
+      // No recording is active, so capture stops, as on opening another project.
+      await moveCaptureTo(project.project_id, null);
       await persist();
       return { ok: true, project };
     }
@@ -1827,10 +1980,8 @@ async function handle(msg) {
     case 'PROJECT_OPEN': {
       const project = projects.find((p) => p.project_id === msg.project_id);
       if (!project) return { ok: false, error: 'Project not found' };
-      activeProjectId = project.project_id;
-      activeRecordingId = null;
-      await setRecording(false);
-      await chrome.storage.local.set({ activeProjectId, activeRecordingId });
+      // Opening the project capture goes to changes nothing about the capture.
+      if (project.project_id !== activeProjectId) await moveCaptureTo(project.project_id, null);
       return { ok: true, project };
     }
 
@@ -1841,11 +1992,15 @@ async function handle(msg) {
     }
 
     case 'PROJECT_DELETE': {
+      const deleted = projects.filter((p) => p.project_id === msg.project_id);
       projects = projects.filter((p) => p.project_id !== msg.project_id);
+      if (activeProjectId === msg.project_id) {
+        await setRecording(false);
+      }
+      await forgetCapturedIn(recordingIdsOf(deleted));
       if (activeProjectId === msg.project_id) {
         activeProjectId = null;
         activeRecordingId = null;
-        await setRecording(false);
       }
       await persist();
       return { ok: true };
@@ -1878,16 +2033,17 @@ async function handle(msg) {
       if (!project) return PROJECT_NOT_FOUND;
       const recording = createRecording(project, msg.name);
       // The new recording is the one capture goes to.
-      activeProjectId = project.project_id;
-      activeRecordingId = recording.recording_id;
-      await clearPending();
+      await moveCaptureTo(project.project_id, recording.recording_id);
+      const stops = captureStops;
       await inWriteQueue(startIntroductions);
       await persist();
       // Leading clear ahead of this route's seed; doubling stated at the recording-flag watch.
       clearActiveFrames();
       await injectContentScript();
       await seedActiveFrames();
-      await setRecording(true);
+      if (activeRecordingId === recording.recording_id && stops === captureStops) {
+        await setRecording(true);
+      }
       panelViews.opened(msg.panel_id, recording.recording_id);
       return { ok: true, recording, project };
     }
@@ -1897,11 +2053,10 @@ async function handle(msg) {
       if (!project) return PROJECT_NOT_FOUND;
       const recording = findRecording(project, msg.recording_id);
       if (!recording) return RECORDING_NOT_FOUND;
-      activeProjectId = project.project_id;
-      activeRecordingId = recording.recording_id;
-      await clearPending();
-      await setRecording(false);
-      await chrome.storage.local.set({ activeProjectId, activeRecordingId });
+      // Opening the recording capture goes to changes nothing about the capture.
+      if (!namesActive(msg)) {
+        await moveCaptureTo(project.project_id, recording.recording_id, { opened: true });
+      }
       panelViews.opened(msg.panel_id, recording.recording_id);
       return { ok: true, recording, activeSteps: resolveActiveSteps(recording) };
     }
@@ -1911,10 +2066,9 @@ async function handle(msg) {
       if (!project) return PROJECT_NOT_FOUND;
       if (!findRecording(project, msg.recording_id)) return RECORDING_NOT_FOUND;
       project.recordings = project.recordings.filter((r) => r.recording_id !== msg.recording_id);
-      if (activeRecordingId === msg.recording_id) {
-        activeRecordingId = null;
-        await setRecording(false);
-      }
+      if (activeRecordingId === msg.recording_id) await setRecording(false);
+      await forgetCapturedIn([msg.recording_id]);
+      if (activeRecordingId === msg.recording_id) activeRecordingId = null;
       await persist();
       return { ok: true, project };
     }
@@ -1951,11 +2105,16 @@ async function handle(msg) {
     case 'RECORDING_START': {
       if (!namesActive(msg)) return NOT_ACTIVE;
       if (!getActiveRecording()) return { ok: false, error: 'No active recording' };
-      await inWriteQueue(startIntroductions);
+      const stops = captureStops;
+      await inWriteQueue(() => startIntroductions({ rerecord: msg.rerecord === true }));
+      // Capture can have moved on while this waited.
+      if (!namesActive(msg)) return NOT_ACTIVE;
       // Leading clear ahead of this route's seed; doubling stated at the recording-flag watch.
       clearActiveFrames();
       await injectContentScript();
       await seedActiveFrames();
+      if (!namesActive(msg)) return NOT_ACTIVE;
+      if (stops !== captureStops) return { ok: false, error: 'Capture was stopped' };
       await setRecording(true);
       return { ok: true };
     }
@@ -1966,6 +2125,8 @@ async function handle(msg) {
       if (capturing && !namesActive(msg)) return NOT_ACTIVE;
       // The typing not yet written is input of this recording.
       if (capturing) await endTypingInEveryFrame();
+      // Capture can have moved on, and started there, while this waited.
+      if (capturing && !namesActive(msg)) return NOT_ACTIVE;
       await setRecording(false);
       return { ok: true };
     }
@@ -1974,12 +2135,31 @@ async function handle(msg) {
       if (!namesActive(msg)) return NOT_ACTIVE;
       // The typing not yet written is input of the step being discarded.
       if (await isRecording()) await endTypingInEveryFrame();
+      // Clear takes every action in no step. In a re-record (`rerecord`) it takes
+      // the re-record's own, and the ones that waited when it began stay.
       // What the discard leaves introduces the tabs from then on (ECP-19).
-      await inWriteQueue(async () => {
-        await emptyPending();
-        await startIntroductions();
+      return inWriteQueue(async () => {
+        // Capture can have moved on while this waited.
+        if (!namesActive(msg)) return NOT_ACTIVE;
+        await emptyPending({ waitingToo: !msg.rerecord });
+        await startIntroductions({ rerecord: msg.rerecord === true });
+        return { ok: true };
       });
-      return { ok: true };
+    }
+
+    // A re-record begins: the actions captured for the next step wait, so the
+    // buffer holds the re-record's own from here.
+    case 'RECORDING_SET_ASIDE': {
+      if (!namesActive(msg)) return NOT_ACTIVE;
+      if (await isRecording()) await endTypingInEveryFrame();
+      return inWriteQueue(async () => {
+        // Capture can have moved on while this waited.
+        if (!namesActive(msg)) return NOT_ACTIVE;
+        const { next, emptied } = await pendingSetAside();
+        await storeWaiting(next, emptied);
+        livePendingCount = 0;
+        return { ok: true };
+      });
     }
 
     // The user chose to keep recording past the storage-pressure warning (#127).
@@ -1993,8 +2173,7 @@ async function handle(msg) {
 
     case 'STEP_COMMIT': {
       if (!namesActive(msg)) return NOT_ACTIVE;
-      const recording = getActiveRecording();
-      if (!recording) return { ok: false, error: 'No active recording' };
+      if (!getActiveRecording()) return { ok: false, error: 'No active recording' };
 
       // The typing not yet written is input of this step. The panel and the
       // control channel stop capture ahead of their commit, so their typing
@@ -2003,10 +2182,20 @@ async function handle(msg) {
       // The buffer is read, taken into the step and emptied as one task of the
       // write queue, so an append queued ahead of it is in this step and none
       // is erased between the read and the emptying.
-      const committed = await inWriteQueue(async () => {
-        const pendingActions = await getPendingActions();
+      return inWriteQueue(async () => {
+        // Capture can have moved on while this waited.
+        if (!namesActive(msg)) return NOT_ACTIVE;
+        const captured = await getPendingActions();
+        // Read with no wait before the step goes in: a decision on a review can
+        // have put another copy of the recording in its place.
+        const recording = getActiveRecording();
+        if (!recording) return NOT_ACTIVE;
         const activeSteps = resolveActiveSteps(recording);
         const isRerecord = !!msg.logical_id;
+        // A new step takes every action of the recording in no step, the waiting
+        // ones first; a re-record takes its own, and the waiting ones stay.
+        const taken = isRerecord ? [] : waitingIn(recording.recording_id);
+        const pendingActions = [...taken, ...captured];
 
         if (!isRerecord && pendingActions.length === 0) {
           return { ok: false, error: 'No actions recorded for this step' };
@@ -2033,14 +2222,18 @@ async function handle(msg) {
           logical_id: msg.logical_id,
         });
 
+        // One write stores the step and takes its actions out of the lists: a
+        // write that fails, or a worker stopped here, leaves them where they
+        // were, with no step.
         addStepRecord(recording, step);
-        await emptyPending();
-        return { ok: true, step };
+        try {
+          await emptyPending({ waitingToo: !isRerecord, alongside: { projects } });
+        } catch (err) {
+          recording.steps = recording.steps.filter((record) => record !== step);
+          throw err;
+        }
+        return { ok: true, step, activeSteps: resolveActiveSteps(recording) };
       });
-      if (!committed.ok) return committed;
-      await persist();
-
-      return { ok: true, step: committed.step, activeSteps: resolveActiveSteps(recording) };
     }
 
     case 'STEP_DELETE': {
