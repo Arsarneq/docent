@@ -870,6 +870,7 @@ textarea:focus {
   position: sticky;
   bottom: 8px;
   margin: 12px 14px 0;
+
   /* The banner tint alone lets the view behind it show through. */
   background:
     linear-gradient(var(--color-accent-soft), var(--color-accent-soft)), var(--color-bg);
