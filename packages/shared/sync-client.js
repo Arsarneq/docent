@@ -2241,8 +2241,10 @@ export async function sync(serverUrl, apiKey, localProjects, schema, validator, 
       autoAppliedUpdates = outcome.autoAppliedUpdates;
       autoAppliedDeletions = outcome.autoAppliedDeletions;
       leftOut = outcome.leftOut;
-      state.leftOut = leftOut;
       const { heldBack, unread, declined, deletedHere } = outcome;
+      // What an earlier cycle left out of a project this one did not read
+      // still waits, so it stays named in the state (SP-7).
+      state.leftOut = [...leftOut, ...state.leftOut.filter((item) => unread.has(item.project_id))];
 
       // 3c. Per-unit conflict-aware push assembly. Built
       // here, from the reconciled `state`, so the push phase

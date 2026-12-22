@@ -754,14 +754,14 @@ describe('the text of a sync that ends', () => {
     wholeProject: false,
     ...over,
   });
-  const OPEN_LINE = '• "Flow" in "Synced" is open: leave it in every window that shows it.';
+  const OPEN_LINE = '• "Flow" in "Synced" was open: leave it in every window that shows it.';
   const PENDING_LINE =
-    '• "Flow" in "Synced" has captured actions that are in no step: where it is open, commit or clear them and leave it; where it is not, open it, which discards them, and leave it.';
+    '• "Flow" in "Synced" had captured actions that were in no step: commit or clear them where it is open, and leave it. If you have left it and the next sync still names it, open it, which discards them, and leave it.';
 
   it('regression_1168_names_an_open_recording_the_sync_left_out', () => {
     assert.equal(
       syncSummaryText(result({ pulled: ['p1'], leftOut: [flow()] })),
-      `Pulled 1 project. Left out 1 recording.\n\nLeft out of the last sync, until you do this:\n${OPEN_LINE}`,
+      `Pulled 1 project. Left out 1 recording.\n\nLeft out of the last sync. The next sync takes each of these once you have done this:\n${OPEN_LINE}`,
     );
   });
 
@@ -769,16 +769,22 @@ describe('the text of a sync that ends', () => {
     const text = syncSummaryText(result({ leftOut: [flow({ reason: 'pending-actions' })] }));
     assert.equal(
       text,
-      `Left out 1 recording.\n\nLeft out of the last sync, until you do this:\n${PENDING_LINE}`,
+      `Left out 1 recording.\n\nLeft out of the last sync. The next sync takes each of these once you have done this:\n${PENDING_LINE}`,
     );
   });
 
   it('says of a project deleted on the server that it waits for the recording', () => {
     assert.equal(
       leftOutText([flow({ wholeProject: true })]),
-      'Left out of the last sync, until you do this:\n' +
-        '• "Flow" in "Synced", a project deleted on the server, is open: leave it in every window that shows it.',
+      'Left out of the last sync. The next sync takes each of these once you have done this:\n' +
+        '• "Flow" in "Synced", a project deleted on the server, was open: leave it in every window that shows it.',
     );
+  });
+
+  it('keeps each recording on one line, whatever its name holds', () => {
+    const text = leftOutText([flow({ recordingName: 'Fl\n\now', projectName: 'Syn\r\n ced' })]);
+    assert.equal(text.split('\n').length, 2);
+    assert.match(text, /"Fl ow" in "Syn ced"/);
   });
 
   it('names every recording left out, and is empty when there is none', () => {

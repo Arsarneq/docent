@@ -209,7 +209,7 @@
  * @property {Object<UnitRef, string>} dismissedIncoming - per-`unitRef` digest of the last declined incoming version, so the same incoming version is not re-offered as a Review
  * @property {ReconciliationSettings} settings - client-local reconciliation-policy and Auto-Sync settings; never transmitted to the server
  * @property {Object<string, Object<string, string[]>>} sentVersions - per-`project_id`, per-unit digests of the versions this client keeps of each unit it sent at its version here other than its baseline entry, oldest first (sync-protocol SP-10)
- * @property {LeftOutRecording[]} leftOut - what the last cycle that reconciled left out under a lock (sync-protocol SP-7); replaced by every such cycle
+ * @property {LeftOutRecording[]} leftOut - what the last cycle that read each project left out of it under a lock (sync-protocol SP-7)
  */
 
 /**

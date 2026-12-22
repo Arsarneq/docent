@@ -265,4 +265,32 @@ describe('what the sync state keeps of the recordings left out', () => {
     assert.deepEqual(result.leftOut, []);
     assert.deepEqual(store.getState().leftOut, [flowLeftOut()]);
   });
+
+  // The person has the recording open still, so nothing was sent: the notice
+  // stays until a cycle reads the project again.
+  const failing = {
+    'the server cannot be reached': async () => {
+      throw new TypeError('Failed to fetch');
+    },
+    'the list of projects is not given': async () => json(500),
+    'the project is not given': async (url) =>
+      url.endsWith('/projects')
+        ? json(200, [{ project_id: PROJECT_ID, name: 'Synced' }])
+        : json(500),
+  };
+  for (const [what, fetchStub] of Object.entries(failing)) {
+    it(`stays as it was after a cycle in which ${what}`, async () => {
+      serve(structuredClone(AGREED));
+      const store = agreedStore();
+      const local = flowWith(step(1), step(3));
+      await cycle(local, store, { open: [FLOW_ID] });
+
+      globalThis.fetch = fetchStub;
+      const { result } = await cycle(local, store, { open: [FLOW_ID] });
+
+      assert.equal(result.halted, false);
+      assert.deepEqual(result.leftOut, [], 'this cycle reconciled nothing of it');
+      assert.deepEqual(store.getState().leftOut, [flowLeftOut()]);
+    });
+  }
 });

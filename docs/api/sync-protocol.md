@@ -551,17 +551,24 @@ stays as it is, and nothing is pushed.
   recording is held whole: the deletion is neither applied nor offered while
   the lock holds, once the lock is gone the project is classified like any
   other, and [SP-13](#push-phase) states what the push does with it. Every
-  other unit still syncs. The client tells the user which recordings a cycle
-  left out: each locked recording that a change waits for, here or on the
-  server, by its name, with why it was left out and what the user can do so
-  that a later cycle takes it. It tells it where the user can find it after a
-  cycle they did not start, too, and never in the words of a cycle that had
-  nothing to send.
+  other unit still syncs.
+  So a cycle never removes or replaces a recording that is open when its
+  reconcile step runs, nor one a client keeps locked for its pending actions,
+  and never stops a running capture: a capture running at the reconcile step
+  halts the cycle instead.
 
-So a cycle never removes or replaces a recording that is open when its
-reconcile step runs, nor one a client keeps locked for its pending actions,
-and never stops a running capture: a capture running at the reconcile step
-halts the cycle instead.
+A cycle that leaves a locked recording out while a change waits for it reports
+that to the user:
+
+- **What waits** is a difference between the two sides that the cycle would act
+  on without the lock. A server version or deletion the user declined
+  ([SP-18](#declining-a-review)) does not wait while the local copy is
+  unchanged.
+- **What is said** is the recording's name, why it was left out, and what the
+  user can do so that a later cycle takes it. The report never reads like that
+  of a cycle with nothing to send.
+- **Where** is a place the user finds after an automatic cycle too. It stays
+  there until a cycle that reads the project leaves the recording out no more.
 
 ### Pull phase
 

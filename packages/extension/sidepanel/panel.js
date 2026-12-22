@@ -1837,6 +1837,8 @@ function updateSyncButton() {
  */
 function showLeftOut() {
   const text = syncSettings.serverUrl ? leftOutText(syncState?.leftOut) : '';
+  // Written only when it changes, so a screen reader reads it once.
+  if (syncLeftOut.textContent === text) return;
   syncLeftOut.textContent = text;
   syncLeftOut.classList.toggle('hidden', !text);
 }

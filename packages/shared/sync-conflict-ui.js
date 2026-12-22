@@ -851,10 +851,15 @@ function leftOutLine(item) {
   const deleted = item.wholeProject ? ', a project deleted on the server,' : '';
   const why =
     item.reason === 'pending-actions'
-      ? 'has captured actions that are in no step: where it is open, commit or clear them and ' +
-        'leave it; where it is not, open it, which discards them, and leave it.'
-      : 'is open: leave it in every window that shows it.';
-  return `• "${item.recordingName}" in "${item.projectName}"${deleted} ${why}`;
+      ? 'had captured actions that were in no step: commit or clear them where it is open, and ' +
+        'leave it. If you have left it and the next sync still names it, open it, which ' +
+        'discards them, and leave it.'
+      : 'was open: leave it in every window that shows it.';
+  // A name is typed or imported text: kept on the line that names it.
+  const [recording, project] = [item.recordingName, item.projectName].map((name) =>
+    String(name).replace(/\s+/g, ' '),
+  );
+  return `• "${recording}" in "${project}"${deleted} ${why}`;
 }
 
 /**
@@ -866,7 +871,10 @@ function leftOutLine(item) {
  */
 export function leftOutText(leftOut) {
   if (!leftOut?.length) return '';
-  return ['Left out of the last sync, until you do this:', ...leftOut.map(leftOutLine)].join('\n');
+  return [
+    'Left out of the last sync. The next sync takes each of these once you have done this:',
+    ...leftOut.map(leftOutLine),
+  ].join('\n');
 }
 
 /**

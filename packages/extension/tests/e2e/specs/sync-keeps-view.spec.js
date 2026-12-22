@@ -906,6 +906,10 @@ test.describe('regression_879: what the panel shows when a background sync ends'
     expect(dialogs.slice(before)).toEqual([]);
     const manifest = await (await fetch(`${server.baseUrl}/projects`)).json();
     expect(manifest.map((p) => p.name)).not.toContain('Synced');
+    // Read here, before leaving starts the cycle that settles it.
+    await expect(panelPage.locator('#sync-left-out')).toContainText(
+      '"Flow" in "Synced", a project deleted on the server, was open',
+    );
     await panelPage.click('#bc-projects');
     await panelPage.waitForSelector('#view-projects:not(.hidden)');
     await expect(
@@ -1189,8 +1193,9 @@ test.describe('regression_912: the sync lock is the recordings a recording view 
     await syncNow(other);
     expect(otherDialogs.at(-1)).not.toMatch(/to review/);
     expect(otherDialogs.at(-1)).toContain('Left out 1 recording.');
-    expect(otherDialogs.at(-1)).toContain('"Flow" in "Synced" is open');
-    await expect(other.locator('#sync-left-out')).toContainText('"Flow" in "Synced" is open');
+    expect(otherDialogs.at(-1)).toContain('"Flow" in "Synced" was open');
+    await expect(other.locator('#sync-left-out')).toBeVisible();
+    await expect(other.locator('#sync-left-out')).toContainText('"Flow" in "Synced" was open');
     expect(await storedNarrations(serviceWorker, 'Synced', 'Flow')).toEqual(['Before the sync']);
     await expect(syncedBadge(other)).toHaveCount(0);
 
@@ -1230,7 +1235,7 @@ test.describe('regression_912: the sync lock is the recordings a recording view 
       await other.click('#btn-toggle-recording');
       await expect(other.locator('#recording-badge')).toHaveText('Paused');
 
-      const named = '"Flow" in "Synced" is open';
+      const named = '"Flow" in "Synced" was open';
       if (mode === 'manual') {
         await syncNow(panelPage);
         expect(dialogs.at(-1)).toMatch(/^Pulled 1 project\. Left out 1 recording\./);
@@ -1244,6 +1249,7 @@ test.describe('regression_912: the sync lock is the recordings a recording view 
         await ended();
       }
       const leftOut = panelPage.locator('#sync-left-out');
+      await expect(leftOut).toBeVisible();
       await expect(leftOut).toContainText(named);
       expect(await serverNarrations(server.baseUrl, 'Flow')).toEqual(['Before the sync']);
 
@@ -1425,7 +1431,8 @@ test.describe('a recording that holds uncommitted actions is locked while it hol
     const said = dialogs.slice(before);
     expect(said.filter((m) => /halted|paused/i.test(m))).toEqual([]);
     expect(said.at(-1)).toContain('Left out 1 recording.');
-    expect(said.at(-1)).toContain('"Flow" in "Synced" has captured actions that are in no step');
+    expect(said.at(-1)).toContain('"Flow" in "Synced" had captured actions that were in no step');
+    await expect(panelPage.locator('#sync-left-out')).toBeVisible();
     await expect(panelPage.locator('#sync-left-out')).toContainText('"Flow" in "Synced"');
     expect(said.some((m) => /to review/.test(m))).toBe(false);
     expect(await storedNarrations(serviceWorker, 'Synced', 'Flow')).toEqual(['Before the sync']);
@@ -1474,8 +1481,9 @@ test.describe('a recording that holds uncommitted actions is locked while it hol
     await page.goto(url);
     await page.waitForSelector('#view-projects:not(.hidden)');
     await expect(syncedBadge(page)).toHaveCount(0);
+    await expect(page.locator('#sync-left-out')).toBeVisible();
     await expect(page.locator('#sync-left-out')).toContainText(
-      '"Flow" in "Synced" has captured actions that are in no step',
+      '"Flow" in "Synced" had captured actions that were in no step',
     );
     await new Promise((r) => setTimeout(r, DISPATCH_COOLDOWN_MS));
     const offered = await nextEnd();

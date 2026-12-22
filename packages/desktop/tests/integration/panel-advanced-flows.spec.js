@@ -1225,12 +1225,52 @@ test.describe('Desktop Panel — A recording left open is sent once it is left',
       // Regression: https://github.com/Arsarneq/docent/issues/1168
       expect(said).toHaveLength(1);
       expect(said[0]).toContain('Left out 1 recording.');
-      expect(said[0]).toContain('"R" in "P" is open');
+      expect(said[0]).toContain('"R" in "P" was open');
       await leave();
-      await expect(page.locator('#sync-left-out')).toContainText('"R" in "P" is open');
+      await expect(page.locator('#sync-left-out')).toBeVisible();
+      await expect(page.locator('#sync-left-out')).toContainText('"R" in "P" was open');
     }
     expect((await syncServer.sync())[0]).not.toMatch(/left out/i);
     expect(await serverNarrations()).toEqual(['a1', 'a2']);
+    await expect(page.locator('#sync-left-out')).toBeHidden();
+  });
+
+  // Regression: https://github.com/Arsarneq/docent/issues/1168
+  test('regression_1168_a_recording_with_captured_actions_is_named_until_no_sync_server_is_set', async ({
+    page,
+  }) => {
+    const syncServer = await syncedProject(page, []);
+    await openFromList(page, 'P', 'R');
+    await commitStep(page, 'a2');
+    await page.click('#btn-toggle-recording');
+    await page.click('#bc-projects');
+    await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 5000 });
+
+    // At the reconcile step R is open and paused, holding a captured action.
+    const said = await syncServer.syncWhile(async () => {
+      await openFromList(page, 'P', 'R');
+      await page.click('#btn-toggle-recording');
+      await expect(page.locator('#recording-badge')).toContainText('Recording');
+      await fireCaptureActions(page, [{ ...PULLABLE_CLICK, timestamp: Date.now() }]);
+      await expect(page.locator('#pending-action-count')).toHaveText('1');
+      await page.click('#btn-toggle-recording');
+      await expect(page.locator('#recording-badge')).not.toContainText('Recording');
+    });
+    const named = '"R" in "P" had captured actions that were in no step';
+    expect(said[0]).toContain(named);
+
+    await page.click('#bc-projects');
+    await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 5000 });
+    await expect(page.locator('#sync-left-out')).toBeVisible();
+    await expect(page.locator('#sync-left-out')).toContainText(named);
+
+    // With no sync server, no later sync would take it: nothing is said.
+    await page.click('#btn-settings');
+    await page.waitForSelector('#view-settings:not(.hidden)', { timeout: 5000 });
+    await page.fill('#settings-sync-url', '');
+    await page.click('#btn-settings-sync-save');
+    await page.click('#btn-settings-back');
+    await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 5000 });
     await expect(page.locator('#sync-left-out')).toBeHidden();
   });
 
@@ -1280,9 +1320,10 @@ test.describe('Desktop Panel — A recording left open is sent once it is left',
     }
 
     // Regression: https://github.com/Arsarneq/docent/issues/1168
-    await expect(page.locator('#sync-left-out')).toHaveText(/"R" in "P" is open/);
     await page.click('#bc-projects');
     await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 5000 });
+    await expect(page.locator('#sync-left-out')).toBeVisible();
+    await expect(page.locator('#sync-left-out')).toContainText('"R" in "P" was open');
     await page.clock.fastForward(61_000);
     await expect.poll(serverNarrations, { timeout: 10000 }).toEqual(['a1', 'a2']);
     await expect(page.locator('#sync-left-out')).toBeHidden();
