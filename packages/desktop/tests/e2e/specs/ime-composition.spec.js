@@ -80,7 +80,7 @@ function japaneseAvailable() {
  * program is no longer held, and Enter waits until Space has closed the list.
  * Nothing outside the program tells the suggestions for に from those for the
  * `n`, so Space waits a set time for them. They came 754 ms after the `i` at
- * the latest, in 194 first compositions measured on GitHub's Windows runner;
+ * the latest, in 250 first compositions measured on GitHub's Windows runner;
  * the 3 s are about four times that.
  */
 function firstComposition(pid) {
