@@ -186,12 +186,14 @@ async function withSteps(page, names) {
   for (const name of names) await commitOne(page, name);
 }
 
-/** Make every save the panel asks for from here on fail, as late as a slow disk. */
-const failSaves = (page) =>
+/** Make the next save the panel asks for fail, as late as a slow disk; the ones after it work. */
+const failNextSave = (page) =>
   page.evaluate(() => {
     const { invoke } = window.__TAURI__.core;
+    let failed = false;
     window.__TAURI__.core.invoke = async (cmd, args) => {
-      if (cmd !== 'save_state') return invoke(cmd, args);
+      if (cmd !== 'save_state' || failed) return invoke(cmd, args);
+      failed = true;
       await new Promise((resolve) => setTimeout(resolve, 100));
       throw new Error('disk full');
     };
@@ -454,6 +456,21 @@ test.describe('Desktop Panel — keys held down, choices and other windows', () 
     await expect(page.locator('#btn-settings-back')).toBeFocused();
   });
 
+  test('regression_1171_a_move_due_while_the_person_is_away_is_made_on_the_way_back', async ({
+    page,
+  }) => {
+    await withSteps(page, ['one']);
+    // Its button stays in sight, unlike one a view switch hides.
+    await page.locator(row('step-list', 1, 'edit')).focus();
+    await behind(page);
+    await page.evaluate((s) => document.querySelector(s).click(), row('step-list', 1, 'edit'));
+    await expect(page.locator('#rerecord-banner')).toBeVisible();
+    await page.waitForTimeout(200);
+    await expect(page.locator('#narration-input')).not.toBeFocused();
+    await inFront(page);
+    await expect(page.locator('#narration-input')).toBeFocused();
+  });
+
   test('regression_1171_a_press_that_leaves_focus_alone_is_no_click_beside', async ({ page }) => {
     await withSteps(page, ['one', 'two']);
     await page.locator(narration(1)).focus();
@@ -489,7 +506,7 @@ test.describe('Desktop Panel — keys held down, choices and other windows', () 
     page,
   }) => {
     await withSteps(page, ['one']);
-    await failSaves(page);
+    await failNextSave(page);
     await fireCaptureActions(page, [SUBMIT_CLICK]);
     await page.fill('#narration-input', 'two');
     await page.click('#btn-commit-step');
@@ -508,7 +525,7 @@ test.describe('Desktop Panel — keys held down, choices and other windows', () 
     await projectNamed(page, 'Meta');
     await page.click('#project-metadata-section summary');
     await page.click('#btn-add-project-metadata');
-    await failSaves(page);
+    await failNextSave(page);
     await page.keyboard.type('owner');
     // Leaving the key saves it.
     await page.keyboard.press('Tab');

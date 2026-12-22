@@ -58,15 +58,18 @@ From [`views.html`](../../../packages/shared/views/views.html) and
     of the project or recording just open, a step's text, its History, its
     Re-record, a review or conflict badge, or the Settings button. Where that
     row is gone, the row in its place has it.
-  - **A pressed control that goes away** passes focus on. A control that waits
-    while it works (Sync, for one) has focus again when it is done. A deleted
-    row leaves focus on the row that takes its place, or the one before where it
-    was the last: on Open, the step's text or the metadata key, never on Delete.
-    With no row left, it is on the control the view starts on, or on + Add for
-    metadata. Done this step and Re-record leave focus where the step starts,
-    and + Add in the new key. OK on a message and Dismiss on the notice leave
-    it on the control the person came from; a message at startup leaves it on
-    the first view's.
+  - **A press that takes its own control away, or leads on**, passes focus on:
+
+    | What the person did                                       | Focus is on                                                                                                                          |
+    | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+    | Pressed a control that waits while it works, as Sync does | That control again, when it is done                                                                                                  |
+    | Deleted a row                                             | The row that takes its place, or the one before where it was the last: on Open, the step's text or the metadata key, never on Delete |
+    | Deleted the last row left                                 | The control the view starts on, or + Add for metadata                                                                                |
+    | Pressed Done this step or Re-record                       | The control a recording starts on                                                                                                    |
+    | Pressed + Add under Metadata                              | The new key                                                                                                                          |
+    | Read a message or dismissed the notice                    | Where the press the message is about leads, and otherwise the control the person came from                                           |
+    | Read a message at startup                                 | The control the first view starts on                                                                                                 |
+
   - **An address or a port that is refused** has focus in its field, which is
     marked invalid and names the error's text as its description.
   - **A redraw the person did not ask for**, after a sync for example, keeps
@@ -101,10 +104,8 @@ From [`views.html`](../../../packages/shared/views/views.html) and
   `dialog` when it asks for text, named by its message. Focus starts in the
   field, on Cancel for a destructive question, and otherwise on OK; Escape
   answers as Cancel does, and an Enter or Space still held from before it
-  opened answers nothing. When it closes, focus is back on the control it
-  was opened from, or where the rule above puts it: when that control is gone
-  or can no longer be used, and when the press that led to the message also
-  moves focus on.
+  opened answers nothing. When it closes, focus is where the rule
+  above puts it.
   The notice beside it carries `role="status"` and takes no focus.
 - Focus indication: text, textarea, and password inputs replace the default
   outline with an accent border plus a shadow ring; every other control

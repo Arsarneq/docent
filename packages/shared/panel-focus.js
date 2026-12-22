@@ -183,20 +183,24 @@ export function createPanelFocus(views) {
 
   /**
    * The control that has or last had focus; null once the person clicked
-   * beside every control. `lost` while it cannot hold focus; `due` when it is
-   * where the person's own action goes once the panel has the keyboard.
-   * @type {{ el: HTMLElement, name: ControlName | null, lost: boolean, due: boolean } | null}
+   * beside every control. `lost` when focus is due back on it: it could not
+   * hold focus, or the person went from it to the notice.
+   * @type {{ el: HTMLElement, name: ControlName | null, lost: boolean } | null}
    */
   let held = null;
+
+  /** Whether the person has been on a control, or clicked beside them, since the panel opened. */
+  let begun = false;
 
   /** The control in sight the person pressed to switch the view, until it is switched. */
   let switchPressed = null;
 
-  /** The move that came due while a dialog was up; made once it has closed. */
-  let afterDialog = null;
+  /** The person's move that came due under a dialog or behind another window. */
+  let due = null;
 
-  function hold(el, { lost = false, due = false } = {}) {
-    held = { el, name: nameOf(el), lost, due };
+  function hold(el, lost = false) {
+    begun = true;
+    held = { el, name: nameOf(el), lost };
   }
 
   /** Whether focus is on nothing, or on a control that is gone or cannot be used. */
@@ -205,16 +209,13 @@ export function createPanelFocus(views) {
     return !active || active === document.body || !isUsable(active);
   }
 
-  /** Make `move` now, or, while a dialog has focus, once it has closed. */
-  function outsideDialog(move) {
-    if (inDialog(document.activeElement)) afterDialog = move;
-    else move();
-  }
+  /** Whether focus is the panel's to move: no dialog has it, and no other window. */
+  const canMove = () => document.hasFocus() && !inDialog(document.activeElement);
 
-  /** Focus `el`, or, while the panel does not have the keyboard, once it has. */
-  function focus(el) {
-    if (document.hasFocus()) el.focus();
-    else if (held) hold(el, { lost: true, due: true });
+  /** Make `move` now, or once the panel has focus back; a later move replaces it. */
+  function whenAble(move) {
+    if (canMove()) move();
+    else due = move;
   }
 
   function startOf(view) {
@@ -232,7 +233,7 @@ export function createPanelFocus(views) {
   /** Put focus that was lost to a redraw back, or on what took the control's place. */
   function settle() {
     if (!held) return;
-    const { el, name, due } = held;
+    const { el, name } = held;
     if (document.activeElement === el && isInSight(el) && !el.disabled) {
       // In place. Its row may have moved: that is where it is looked for next.
       hold(el);
@@ -242,7 +243,7 @@ export function createPanelFocus(views) {
     const again = el.isConnected ? el : sameControl(name);
     if (isWaiting(again)) {
       // It has focus again when it is done.
-      held = { el: again, name, lost: true, due };
+      held = { el: again, name, lost: true };
       return;
     }
     // Usable and never lost: the person took focus off it.
@@ -250,11 +251,11 @@ export function createPanelFocus(views) {
     const target = firstUsable(again, inPlaceOf(name)) ?? startOf(shownView);
     if (!target) return;
     if (!document.hasFocus()) {
-      hold(target, { lost: true, due });
+      hold(target, true);
       return;
     }
     // The person may have scrolled on since: what they look at stays in view.
-    target.focus({ preventScroll: !due });
+    target.focus({ preventScroll: true });
   }
 
   function show(view, item = null) {
@@ -262,7 +263,7 @@ export function createPanelFocus(views) {
     shownView = view;
     const pressed = switchPressed;
     switchPressed = null;
-    if (step.kind !== 'same') outsideDialog(() => land(view, step, pressed));
+    if (step.kind !== 'same') whenAble(() => land(view, step, pressed));
   }
 
   /** Put focus where `step` of the trail ends, in `view`; `pressed` is what switched it. */
@@ -280,13 +281,14 @@ export function createPanelFocus(views) {
         : opened.control;
     }
     target = firstUsable(target) ?? startOf(view);
-    if (target) focus(target);
+    target?.focus();
   }
 
   function goTo(control, from = null) {
-    outsideDialog(() => {
+    if (!isUsable(control)) return;
+    whenAble(() => {
       if (!isUsable(control)) return;
-      if (focusIsLost() || (from && document.activeElement === from)) focus(control);
+      if (focusIsLost() || (from && document.activeElement === from)) control.focus();
     });
   }
 
@@ -295,14 +297,14 @@ export function createPanelFocus(views) {
   }
 
   /**
-   * A dialog has closed. The browser gives focus back to the control it was
-   * opened from; what is left is a move that waited, and a control that is
-   * gone or off.
+   * The panel has focus back, from a dialog or from another window. The browser
+   * gives it to the control that had it; what is left is a move that waited,
+   * and a control that is gone or off.
    */
-  function closed() {
-    if (inDialog(document.activeElement)) return;
-    const move = afterDialog;
-    afterDialog = null;
+  function resume() {
+    if (!canMove()) return;
+    const move = due;
+    due = null;
     move?.();
     settle();
   }
@@ -315,14 +317,14 @@ export function createPanelFocus(views) {
       return;
     }
     field.setAttribute('aria-invalid', 'true');
-    if (document.hasFocus()) field.focus();
+    whenAble(() => field.focus());
   }
 
   document.addEventListener('focusin', (e) => {
     if (inDialog(e.target)) return;
     // The notice's Dismiss goes away when it is pressed: focus is due back on
     // the control the person came from.
-    if (!inNotice(e.target)) hold(e.target);
+    if (!begun || !inNotice(e.target)) hold(e.target);
     else if (held) held.lost = true;
   });
   document.addEventListener('pointerdown', (e) => {
@@ -331,7 +333,9 @@ export function createPanelFocus(views) {
     const page = document.documentElement;
     if (e.clientX >= page.clientWidth || e.clientY >= page.clientHeight) return;
     const forget = () => {
-      if (focusIsLost()) held = null;
+      if (!focusIsLost()) return;
+      begun = true;
+      held = null;
     };
     forget();
     // And once the press has done its own, which may leave focus where it is.
@@ -362,9 +366,17 @@ export function createPanelFocus(views) {
     true,
   );
 
-  window.addEventListener('focus', settle);
+  window.addEventListener('focus', resume);
   // `close` does not bubble.
-  document.addEventListener('close', closed, true);
+  document.addEventListener(
+    'close',
+    () => {
+      resume();
+      // A message at startup comes before the person is on any control.
+      if (!begun) goTo(startOf(shownView));
+    },
+    true,
+  );
   new MutationObserver(settle).observe(document.body, {
     subtree: true,
     childList: true,

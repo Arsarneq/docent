@@ -598,6 +598,22 @@ test.describe('Panel — keys held down, choices and other windows', () => {
     await expect(page.locator('#btn-settings-back')).toBeFocused();
   });
 
+  test('regression_1171_a_move_due_while_the_person_is_away_is_made_on_the_way_back', async ({
+    panelPage: page,
+    serviceWorker,
+  }) => {
+    await withSteps(page, serviceWorker, ['one']);
+    // Its button stays in sight, unlike one a view switch hides.
+    await page.locator(row('step-list', 1, 'edit')).focus();
+    await behind(page);
+    await page.evaluate((s) => document.querySelector(s).click(), row('step-list', 1, 'edit'));
+    await expect(page.locator('#rerecord-banner')).toBeVisible();
+    await page.waitForTimeout(200);
+    await expect(page.locator('#narration-input')).not.toBeFocused();
+    await inFront(page);
+    await expect(page.locator('#narration-input')).toBeFocused();
+  });
+
   test('regression_1171_a_press_that_leaves_focus_alone_is_no_click_beside', async ({
     panelPage: page,
     serviceWorker,
@@ -817,6 +833,56 @@ test.describe('Panel — keys held down, choices and other windows', () => {
       await page.waitForTimeout(100);
     }
     await expect(page.locator(row('project-list', 2, 'open'))).toBeFocused();
+  });
+
+  test('regression_1171_a_step_whose_capture_cannot_go_on_leaves_focus_where_the_next_starts', async ({
+    panelPage: page,
+    serviceWorker,
+  }) => {
+    await withSteps(page, serviceWorker, ['one']);
+    // The worker keeps the step and refuses to start capture again.
+    await page.evaluate(() => {
+      const real = chrome.runtime.sendMessage.bind(chrome.runtime);
+      chrome.runtime.sendMessage = async (message, ...rest) => {
+        const answer = await real(message, ...rest);
+        return message?.type === 'STEP_COMMIT'
+          ? { ...answer, resumeRefused: { error: 'No active recording' } }
+          : answer;
+      };
+    });
+    await serviceWorker.evaluate(() =>
+      chrome.storage.local.set({
+        pendingActions: [
+          { type: 'click', timestamp: Date.now(), element: { text: 'OK', selector: '#ok' } },
+        ],
+        pendingCount: 1,
+      }),
+    );
+    await page.fill('#narration-input', 'two');
+    await page.click('#btn-commit-step');
+    await expect(page.locator('#panel-dialog-message')).toContainText('Resume failed');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#panel-dialog')).toBeHidden();
+    await expect(page.locator('#narration-input')).toBeFocused();
+  });
+
+  test('regression_1171_the_panel_starts_on_its_first_control_once_the_message_is_read', async ({
+    context,
+    extensionId,
+  }) => {
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      const real = chrome.runtime.sendMessage.bind(chrome.runtime);
+      chrome.runtime.sendMessage = (message, ...rest) =>
+        message?.type === 'PROJECTS_LIST'
+          ? Promise.resolve({ ok: false, error: 'busy' })
+          : real(message, ...rest);
+    });
+    await page.goto(`chrome-extension://${extensionId}/sidepanel/index.html`);
+    await expect(page.locator('#panel-dialog-message')).toContainText('Loading projects failed');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#panel-dialog')).toBeHidden();
+    await expect(page.locator('#btn-new-project')).toBeFocused();
   });
 
   test('regression_1171_the_local_control_port_and_its_switch_keep_focus', async ({

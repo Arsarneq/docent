@@ -2624,7 +2624,4 @@ syncAutoSyncHostState();
 
 // Tell the user, once the panel is up, when their saved projects could not be
 // read: where the file was kept, or that nothing will be saved this run.
-if (loadProblem) {
-  // The message came before the person was on any control.
-  dialogs.alert(loadProblemMessage(loadProblem)).then(() => panelFocus.goToStart('projects', null));
-}
+if (loadProblem) dialogs.alert(loadProblemMessage(loadProblem));
