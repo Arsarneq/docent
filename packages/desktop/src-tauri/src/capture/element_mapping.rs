@@ -951,6 +951,11 @@ impl SearchCosts {
         }
     }
 
+    /// Whether the duration of a search of `window` is kept.
+    pub fn known(&self, window: i64) -> bool {
+        self.last.iter().any(|(kept, _)| *kept == window)
+    }
+
     /// Whether a description bounded to `bound` may search `window` itself:
     /// its last search is known and ended within `bound`. A window never
     /// searched, or forgotten, is searched by another thread instead.
@@ -1159,6 +1164,104 @@ pub fn may_skip_gone(both_gone: bool, said_password: bool) -> bool {
     both_gone && !said_password
 }
 
+/// How many identities [`FieldAncestors`] keeps per window before it counts
+/// every node of that window as one.
+pub const FIELD_ANCESTORS_KEPT: usize = 4096;
+
+/// How many windows [`FieldAncestors`] keeps records for.
+pub const FIELD_ANCESTOR_WINDOWS_KEPT: usize = 16;
+
+/// The identities of nodes that a description or a search before a click
+/// read at or above an editable element, per top-level window: a node of a
+/// click's path the click took out of its window stays without a name where
+/// it is one of them ([`settled_regions_knowing`]). A record past its cap
+/// counts every node of its window.
+#[derive(Debug, Default)]
+pub struct FieldAncestors {
+    /// (window, identities, past its cap), oldest window first.
+    windows: Vec<(i64, std::collections::HashSet<Vec<i32>>, bool)>,
+}
+
+impl FieldAncestors {
+    /// No record yet.
+    pub const fn new() -> Self {
+        FieldAncestors {
+            windows: Vec::new(),
+        }
+    }
+
+    /// Keep `ids` (empty ones left out) as read at or above an editable
+    /// element in `window`.
+    pub fn record(&mut self, window: i64, ids: Vec<Vec<i32>>) {
+        let ids: Vec<Vec<i32>> = ids.into_iter().filter(|id| !id.is_empty()).collect();
+        if ids.is_empty() {
+            return;
+        }
+        let at = match self.windows.iter().position(|(kept, _, _)| *kept == window) {
+            Some(at) => at,
+            None => {
+                if self.windows.len() >= FIELD_ANCESTOR_WINDOWS_KEPT {
+                    self.windows.remove(0);
+                }
+                self.windows
+                    .push((window, std::collections::HashSet::new(), false));
+                self.windows.len() - 1
+            }
+        };
+        let (_, kept, full) = &mut self.windows[at];
+        for id in ids {
+            if kept.len() >= FIELD_ANCESTORS_KEPT {
+                *full = true;
+                kept.clear();
+                break;
+            }
+            kept.insert(id);
+        }
+    }
+
+    /// Whether `id` was read at or above an editable element in `window`.
+    pub fn holds(&self, window: i64, id: &[i32]) -> bool {
+        self.windows
+            .iter()
+            .find(|(kept, _, _)| *kept == window)
+            .is_some_and(|(_, kept, full)| *full || kept.contains(id))
+    }
+}
+
+/// The identities of the nodes of a description's path that it shows to be
+/// at or above an editable element: every node where the element or a node
+/// of the path is editable (from the outermost editable node up), and the
+/// nodes up to the innermost holder its search found, every node above the
+/// element where that search did not finish.
+pub fn nodes_above_a_field(props: &NativeElementProperties) -> Vec<Vec<i32>> {
+    let chain = &props.chain;
+    let count = chain.len();
+    let mut upto: Option<usize> = None;
+    if own_editable(props) {
+        upto = count.checked_sub(1);
+    }
+    if let Some(editable) = chain
+        .iter()
+        .rposition(|node| node.editable || node.holds_editable)
+    {
+        upto = upto.max(Some(editable));
+    }
+    match &props.held_regions {
+        HeldRegions::Read {
+            innermost_holder, ..
+        } => upto = upto.max(*innermost_holder),
+        HeldRegions::Unfinished { .. } => upto = upto.max(count.checked_sub(2)),
+        HeldRegions::Unknown => {}
+    }
+    upto.map(|upto| {
+        chain[..=upto]
+            .iter()
+            .map(|node| node.runtime_id.clone())
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
 /// What is known of a chain read at a click (`chain`) once its window was
 /// searched afterwards (`searched`), `live_chain` being the chain of what is
 /// at the click's point at the search. What a node reported at the click
@@ -1175,6 +1278,20 @@ pub fn settled_regions(
     another_window: bool,
     live_chain: &[ChainNode],
     searched: HeldRegions,
+) -> HeldRegions {
+    settled_regions_knowing(chain, another_window, live_chain, searched, &|_| false)
+}
+
+/// [`settled_regions`], where `above_a_field` tells a node that a
+/// description or a search before the click read at or above an editable
+/// element ([`FieldAncestors`]): such a node the click took out of its window
+/// keeps no name.
+pub fn settled_regions_knowing(
+    chain: &[ChainNode],
+    another_window: bool,
+    live_chain: &[ChainNode],
+    searched: HeldRegions,
+    above_a_field: &dyn Fn(&ChainNode) -> bool,
 ) -> HeldRegions {
     let live_of = |node: &ChainNode| {
         live_chain
@@ -1201,10 +1318,11 @@ pub fn settled_regions(
     // swaps for another) keeps the name read at the click too, on facts
     // already held: where neither it nor any node below it on the path
     // reported editable (a password field among them) or holding a region at
-    // the click, and the search taken at the write (a kept one where one is
-    // within its time) finds no editable element at or below the nearest
-    // node above it that is still there. `searched_holder` is that search's
-    // innermost holder; `None` where no search tells which nodes hold none.
+    // the click, no description or search before the click read it at or
+    // above an editable element (`above_a_field`), and the search made at the
+    // write finds no editable element at or below the nearest node above it
+    // that is still there. `searched_holder` is that search's innermost
+    // holder; `None` where no search tells which nodes hold none.
     let gone_ancestor_kept = |index: usize, searched_holder: Option<Option<usize>>| {
         let Some(holder) = searched_holder else {
             return false;
@@ -1216,6 +1334,7 @@ pub fn settled_regions(
             && live_of(&chain[index]).is_none()
             && !live_chain.is_empty()
             && !chain[index].runtime_id.is_empty()
+            && !above_a_field(&chain[index])
             && chain[index..]
                 .iter()
                 .all(|below| !below.editable && !below.holds_editable)
@@ -4979,7 +5098,7 @@ mod tests {
                 renamed: vec![1, 2],
             }
         );
-        // A kept search taken at the write that found a field under the node
+        // The search made at the write that found a field under the node
         // still there above it withholds the name too.
         let mut button = chain.clone();
         button[2] = node_with_id("Button", "Next", 3);
@@ -4998,6 +5117,61 @@ mod tests {
                 renamed: vec![1],
             }
         );
+    }
+
+    #[test]
+    fn a_node_gone_after_the_click_that_a_field_read_before_it_was_under_has_no_name() {
+        // A row named by what its input holds: the person types in the
+        // input, then clicks the row's Save button, and the row is drawn
+        // anew with another identity.
+        let input_chain = vec![
+            node_with_id("Window", "Orders", 1),
+            node_with_id("DataItem", "Row 7 shipped", 2),
+            node_with_id("Edit", "Status", 3),
+        ];
+        let mut input = chain_props(input_chain.clone(), HeldRegions::none());
+        input.is_text_field = true;
+        let mut fields = FieldAncestors::default();
+        fields.record(10, nodes_above_a_field(&input));
+        let click_chain = vec![
+            input_chain[0].clone(),
+            input_chain[1].clone(),
+            node_with_id("Button", "Save", 4),
+        ];
+        let live = vec![click_chain[0].clone(), node_with_id("DataItem", "Row 7", 5)];
+        assert_eq!(
+            settled_regions_knowing(&click_chain, false, &live, HeldRegions::none(), &|node| {
+                fields.holds(10, &node.runtime_id)
+            }),
+            HeldRegions::Read {
+                innermost_holder: None,
+                renamed: vec![1],
+            }
+        );
+        // Another window's record says nothing of it.
+        assert_eq!(
+            settled_regions_knowing(&click_chain, false, &live, HeldRegions::none(), &|node| {
+                fields.holds(11, &node.runtime_id)
+            }),
+            HeldRegions::none()
+        );
+        // A search before the click whose holder is a node of the path
+        // counts that node and those above it.
+        let searched = chain_props(
+            click_chain.clone(),
+            HeldRegions::Read {
+                innermost_holder: Some(1),
+                renamed: Vec::new(),
+            },
+        );
+        assert_eq!(nodes_above_a_field(&searched), vec![vec![1], vec![2]]);
+        // A record past its cap counts every node.
+        let mut full = FieldAncestors::default();
+        for id in 0..=FIELD_ANCESTORS_KEPT as i32 {
+            full.record(12, vec![vec![100 + id]]);
+        }
+        assert!(full.holds(12, &[7]));
+        assert!(!full.holds(13, &[7]));
     }
 
     #[test]
@@ -5217,6 +5391,10 @@ mod tests {
         costs.record(2, Duration::from_millis(600));
         assert!(!costs.may_search_within(2, bound));
         assert!(costs.may_search_within(1, bound));
+        // Only a window whose cost is not known is searched by another
+        // thread: one known to be slow is left to the descriptions that may
+        // wait.
+        assert!(costs.known(2) && !costs.known(4));
         // The last search of a window counts, not an earlier one.
         costs.record(2, Duration::from_millis(120));
         assert!(costs.may_search_within(2, bound));

@@ -91,12 +91,12 @@ use windows_core::{implement, Error, IUnknown, Interface, BOOL, BSTR, PWSTR};
 use super::element_mapping::{
     after_wait, count_candidates, editability, found_down_the_path, held_regions_found,
     holder_without_walks, live_with_path_found, map_element, map_element_unsettled,
-    mark_own_region, may_skip_gone, name_is_written, no_longer_there, object_changes_window,
-    own_region_ids, point_shows_another_window, searches_for_regions, settled, settled_regions,
-    texts_beside_from, walk_tree_path, AfterWait, ChainNode, Editability, HeldRegions, LabelFacts,
-    LocatorMeasurements, NativeElementProperties, NodeBeside, RegionMemo, RegionText, SearchCosts,
-    SearchHandOff, SearchTurn, Settlement, TextReadOnly, TextsBeside, TreePathNode, WindowChanges,
-    CANDIDATES,
+    mark_own_region, may_skip_gone, name_is_written, no_longer_there, nodes_above_a_field,
+    object_changes_window, own_region_ids, point_shows_another_window, searches_for_regions,
+    settled, settled_regions_knowing, texts_beside_from, walk_tree_path, AfterWait, ChainNode,
+    Editability, FieldAncestors, HeldRegions, LabelFacts, LocatorMeasurements,
+    NativeElementProperties, NodeBeside, RegionMemo, RegionText, SearchCosts, SearchHandOff,
+    SearchTurn, Settlement, TextReadOnly, TextsBeside, TreePathNode, WindowChanges, CANDIDATES,
 };
 use super::hook_diagnostics;
 use super::hook_watch::{self, HookWatch};
@@ -5062,8 +5062,7 @@ impl Drop for WaitBounded {
 struct HandedSearch(AgileElement, i64);
 
 /// The thread that runs the searches handed on ([`hand_on_search`]).
-static SEARCH_HELPER: std::sync::OnceLock<std::sync::Mutex<mpsc::Sender<HandedSearch>>> =
-    std::sync::OnceLock::new();
+static SEARCH_HELPER: Mutex<Option<mpsc::Sender<HandedSearch>>> = Mutex::new(None);
 
 /// Hand the search of `element`'s window to a thread of its own, which
 /// describes the element with the search and keeps what it found for the
@@ -5073,10 +5072,22 @@ unsafe fn hand_on_search(element: &IUIAutomationElement, window_handle: i64) {
     let Some(agile) = AgileElement::of(element) else {
         return;
     };
-    let sender = SEARCH_HELPER.get_or_init(|| std::sync::Mutex::new(spawn_search_helper()));
-    if let Ok(sender) = sender.lock() {
-        let _ = sender.send(HandedSearch(agile, input_root_of(window_handle)));
-    }
+    let Ok(mut helper) = SEARCH_HELPER.lock() else {
+        return;
+    };
+    let handed = HandedSearch(agile, input_root_of(window_handle));
+    // A helper that has ended (it could not start, or its apartment or
+    // client failed) is started again once for this search.
+    let handed = match helper.as_ref() {
+        Some(sender) => match sender.send(handed) {
+            Ok(()) => return,
+            Err(mpsc::SendError(handed)) => handed,
+        },
+        None => handed,
+    };
+    let sender = spawn_search_helper();
+    let _ = sender.send(handed);
+    *helper = Some(sender);
 }
 
 /// The search helper's thread, with its own apartment and client. Of the
@@ -5110,7 +5121,11 @@ fn spawn_search_helper() -> mpsc::Sender<HandedSearch> {
                         continue;
                     }
                     windows.push(root);
-                    let _ = describe_in_view(&uia, &element, UiaView::Control);
+                    // A panic in one search leaves the helper running for
+                    // the next.
+                    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        describe_in_view(&uia, &element, UiaView::Control)
+                    }));
                 }
             }
         });
@@ -5189,7 +5204,12 @@ fn region_search_taken(chain: &[ChainNode], view: u8, window: i64) -> SearchTake
                 if bounded && !searches.costs.may_search_within(window, wait) {
                     searches.running.abandon(token);
                     REGION_SEARCHES.1.notify_all();
-                    return SearchTaken::KeepEarly { hand_on: true };
+                    // Handed on only where the cost is not known: a window
+                    // known to be slow is searched by the descriptions that
+                    // may wait, as before.
+                    return SearchTaken::KeepEarly {
+                        hand_on: !searches.costs.known(window),
+                    };
                 }
                 return SearchTaken::Search(token);
             }
@@ -5259,6 +5279,7 @@ unsafe fn describe_in_view(
                 if hand_on {
                     hand_on_search(element, window_handle);
                 }
+                record_field_ancestors(window_handle, nodes_above_a_field(&props));
                 return Some(map_element_unsettled(props, window_handle));
             }
             SearchTaken::Search(token) => {
@@ -5279,6 +5300,7 @@ unsafe fn describe_in_view(
                     props.window_root_offset,
                     view,
                     Some(element),
+                    window_handle,
                 );
                 {
                     let mut searches = region_searches();
@@ -5303,6 +5325,7 @@ unsafe fn describe_in_view(
         props.held_regions = regions;
         props.texts_beside = texts;
     }
+    record_field_ancestors(window_handle, nodes_above_a_field(&props));
     if let Some(label) = &label {
         if !props.label.in_chain && !props.label.editable {
             props.label.holds_editable = holds_editable_region(uia, label);
@@ -5727,6 +5750,7 @@ unsafe fn search_held_regions(
     window_root_offset: Option<usize>,
     view: UiaView,
     element: Option<&IUIAutomationElement>,
+    window_handle: i64,
 ) -> (HeldRegions, TextsBeside) {
     // Nothing a search could find would be matched: no call is made.
     if window_root_offset.is_none() {
@@ -5815,11 +5839,18 @@ unsafe fn search_held_regions(
     ) {
         return (regions, texts);
     }
+    // Every node a walk passes is at or above an editable element: kept for
+    // a click whose path loses one of them ([`FieldAncestors`]).
+    let walked = std::cell::RefCell::new(Vec::new());
     let regions = held_regions_found(
         chain,
         window_root_offset,
         editable,
-        |node| node_facts(node, up.is_some()).runtime_id,
+        |node| {
+            let id = node_facts(node, up.is_some()).runtime_id;
+            walked.borrow_mut().push(id.clone());
+            id
+        },
         |node| {
             match &up {
                 Some(request) => walker.GetParentElementBuildCache(node, request),
@@ -5855,7 +5886,25 @@ unsafe fn search_held_regions(
         },
         (regions, _) => with_element_subtree_asked(uia, regions, element, password_found),
     };
+    record_field_ancestors(window_handle, walked.into_inner());
     (regions, texts)
+}
+
+/// The nodes read at or above an editable element, per top-level window
+/// ([`FieldAncestors`]).
+static FIELD_ANCESTORS: Mutex<FieldAncestors> = Mutex::new(FieldAncestors::new());
+
+fn record_field_ancestors(window_handle: i64, ids: Vec<Vec<i32>>) {
+    if let Ok(mut fields) = FIELD_ANCESTORS.lock() {
+        fields.record(input_root_of(window_handle), ids);
+    }
+}
+
+fn read_above_a_field(window_handle: i64, node: &ChainNode) -> bool {
+    // A record that cannot be read counts every node.
+    FIELD_ANCESTORS.lock().map_or(true, |fields| {
+        fields.holds(input_root_of(window_handle), &node.runtime_id)
+    })
 }
 
 /// Whether the parent of `element` in the walker's view, where it is the
@@ -5989,6 +6038,7 @@ unsafe fn settle_pre_captured(
         props.window_root_offset,
         UiaView::Control,
         live_element.as_ref().filter(|_| same_element),
+        window_handle,
     );
     // A node of the path the point no longer shows is looked up where it is
     // now: no longer under the point is not gone.
@@ -5999,7 +6049,13 @@ unsafe fn settle_pre_captured(
         another_window,
         || path_found_where_it_is(uia, &window_root, props),
     );
-    let held_regions = settled_regions(&props.chain, another_window, &live_chain, searched);
+    let held_regions = settled_regions_knowing(
+        &props.chain,
+        another_window,
+        &live_chain,
+        searched,
+        &|node| read_above_a_field(window_handle, node),
+    );
     Some(Settlement {
         held_regions,
         texts_beside,
