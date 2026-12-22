@@ -434,6 +434,12 @@ jobs:
       - name: Validate ignore-rule agreement
         run: npm run lint:tracked-ignored
 
+      # The architecture figures are pictures built from a model in text. A
+      # committed picture can fall behind its model unseen; this asserts the
+      # model, the pictures and the documents that show them agree.
+      - name: Validate architecture figures
+        run: npm run lint:architecture-figures
+
       # Every Actions `uses:` must be pinned to a commit SHA, not a mutable tag.
       # Dependabot bumps the SHA + `# version` comment weekly.
       - name: Check GitHub Actions are SHA-pinned

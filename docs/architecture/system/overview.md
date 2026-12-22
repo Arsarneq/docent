@@ -10,45 +10,7 @@ The words used throughout: a **project** holds **recordings**, a recording holds
 
 ## Docent and what is around it
 
-Docent is two applications. Each records one kind of program and talks to its own surroundings.
-
-### The Chrome extension and what is around it
-
-```mermaid
-flowchart TB
-    person([Person])
-    pages[Web pages in the browser]
-    ext[Chrome extension]
-    local[Local process on the same machine]
-    extfile[("Extension .docent.json file")]
-    endpoint[HTTP endpoint the person configured]
-    server[Sync server the person hosts]
-
-    person -->|demonstrates a workflow| pages
-    pages -.->|user actions observed| ext
-    ext <-->|control channel, opt-in| local
-    ext <-->|export and import| extfile
-    ext -->|dispatch| endpoint
-    ext <-->|sync| server
-```
-
-### The desktop application and what is around it
-
-```mermaid
-flowchart TB
-    person([Person])
-    apps[Windows applications]
-    desk["Desktop application (Windows)"]
-    deskfile[("Desktop .docent.json file")]
-    endpoint[HTTP endpoint the person configured]
-    server[Sync server the person hosts]
-
-    person -->|demonstrates a workflow| apps
-    apps -.->|user actions observed| desk
-    desk <-->|export and import| deskfile
-    desk -->|dispatch| endpoint
-    desk <-->|sync| server
-```
+![The person demonstrates a workflow in web pages and in Windows applications. The Chrome extension observes the user actions in the pages and the desktop application those in the applications. The extension talks to a local process over the opt-in control channel. Each of the two exports to and imports from its own .docent.json file, dispatches to the HTTP endpoint the person configured and syncs with the sync server the person hosts](figures/context.png)
 
 The person also works in Docent's own panel on either platform: there they start and stop capture, add each step's context and commit the step.
 
@@ -74,35 +36,11 @@ Each platform has its own parts. Both run the shared core.
 
 ### The extension's parts
 
-```mermaid
-flowchart TB
-    rec[Recorder<br/>content script in each recorded frame]
-    sw[Service worker<br/>owns the model, runs sync]
-    cs[(chrome.storage)]
-    sp[Side panel<br/>the UI]
-    rec -->|APPEND_ACTION| sw
-    sw -->|writes model, pending buffer, sync state| cs
-    cs -.->|watched keys| sp
-    sp -->|panel protocol requests| sw
-    sp -->|writes settings| cs
-```
+![The recorder sends APPEND_ACTION to the service worker, the service worker writes the model, the pending buffer and the sync state to chrome.storage, the side panel watches keys there, sends panel protocol requests to the service worker and writes settings](figures/extension.png)
 
 ### The desktop application's parts
 
-```mermaid
-flowchart TB
-    cap[Capture layer<br/>Rust: input hooks, UI Automation workers]
-    ad[Platform adapter<br/>holds the pending list]
-    dp[Panel in the webview<br/>the UI, owns the model, runs sync]
-    cmd[Commands<br/>Rust: capture control, session, HTTP]
-    sf[(session.json)]
-    cm[(Windows Credential Manager)]
-    cap -->|capture:action events| ad
-    ad -->|pending actions| dp
-    dp -->|invoke| cmd
-    cmd --> sf
-    cmd --> cm
-```
+![The capture layer sends capture:action events to the platform adapter, the adapter gives the pending actions to the panel in the webview, the panel invokes the commands, and the commands read and write session.json and the Windows Credential Manager](figures/desktop.png)
 
 ### What both run
 
@@ -186,53 +124,13 @@ A captured action first waits in the pending list. It becomes part of the record
 
 ### In the extension
 
-```mermaid
-sequenceDiagram
-    actor Person
-    participant Recorder as Recorder in the page
-    participant Worker as Service worker
-    participant Store as chrome.storage.local
-    participant Panel as Side panel
-
-    Person->>Recorder: Acts in the page
-    Recorder->>Worker: APPEND_ACTION, password values already masked
-    Worker->>Worker: Check the sending frame, stamp the context, mask sensitive values
-    Worker->>Store: Append to the pending buffer
-    Store-->>Panel: Change signal, the live list shows the action
-    Person->>Panel: Adds step context and commits the step
-    Panel->>Worker: RECORDING_STOP
-    Worker->>Recorder: END_TYPING
-    Recorder->>Worker: APPEND_ACTION for typing not yet written
-    Panel->>Worker: STEP_COMMIT
-    Worker->>Store: Step added to the model, pending buffer emptied
-    Worker-->>Panel: The committed step
-```
+![The person acts in the page, the recorder sends APPEND_ACTION with password values masked, the service worker checks the sending frame, stamps the context, masks sensitive values and appends to the pending buffer in chrome.storage.local, and the change signal shows the action in the side panel. The person then adds step context and commits in the side panel, the side panel sends RECORDING_STOP, the service worker sends END_TYPING and the recorder answers with typing not yet written, then STEP_COMMIT adds the step to the model and empties the pending buffer, in chrome.storage.local, and returns the committed step](figures/extensionStep.png)
 
 Drawn from: [Extension runtime](../application/extension/runtime.md#capture-path) (Capture path, Panel protocol, Storage keys and write ownership, Change signals); [Extension capture ECP-3, ECP-9 and ECP-15](../application/extension/capture-principles.md).
 
 ### In the desktop application
 
-```mermaid
-sequenceDiagram
-    actor Person
-    participant Capture as Capture layer
-    participant Adapter as Platform adapter
-    participant Panel as Panel
-    participant Commands as Commands
-    participant File as session.json
-
-    Person->>Capture: Acts in the target application
-    Capture->>Capture: Give the event its place in the order, describe the element, build the action, mask password values
-    Capture->>Adapter: capture:action
-    Adapter->>Adapter: Put the action in its place, mask sensitive values
-    Adapter-->>Panel: The live list shows the action
-    Person->>Panel: Adds step context and commits the step
-    Panel->>Commands: stop_capture
-    Capture->>Adapter: capture:action for actions still under way, then barrier_complete
-    Panel->>Panel: Step added to the model, pending list emptied
-    Panel->>Commands: save_state
-    Commands->>File: Write a temporary file, then replace the session file
-```
+![The person acts in the target application, the capture layer gives the event its place in the order, describes the element, builds the action and masks password values, and sends capture:action to the platform adapter, which puts the action in its place and masks sensitive values, and the live list in the panel shows it. The person then adds step context and commits in the panel, the panel invokes stop_capture, the capture layer sends the actions still under way and then barrier_complete, the panel adds the step to the model and empties the pending list and invokes save_state, and the commands write a temporary file and then replace the session file](figures/desktopStep.png)
 
 With capture off, the panel calls `commit_barrier` in place of `stop_capture`.
 
@@ -244,35 +142,9 @@ Drawn from: [Desktop capture pipeline](../application/desktop/windows/capture-pi
 
 The same shared sync client runs on both platforms. Its host is the part that holds the model: the service worker in the extension, the panel in the desktop application. A cycle starts from the Sync button or from automatic sync.
 
-```mermaid
-sequenceDiagram
-    participant Host as Host of the model
-    participant Client as Shared sync client
-    participant State as Sync state
-    participant Server as Sync server
+![The host of the model asks the shared sync client to run a cycle; the client asks whether capture is running and which recordings are open or hold pending actions, pulls the projects from the server, then in one reconcile step reads the sync state and the local projects, asks again, reconciles, puts the reconciled projects in place and saves the state, then pushes what must reach the server and returns the result](figures/syncCycle.png)
 
-    Host->>Client: Run a cycle
-    Client->>Host: Is capture running? Which recordings are open or hold pending actions?
-    Note over Host,Client: A running capture stops the cycle, here and in the reconcile step
-    rect rgba(128, 128, 128, 0.12)
-        Note over Client,Server: Pull
-        Client->>Server: GET /projects
-        Client->>Server: GET /projects/:id for each project
-    end
-    rect rgba(128, 128, 128, 0.12)
-        Note over Host,State: Reconcile step, nothing the person does comes in between
-        Client->>Host: Ask the same questions again, read the local projects
-        Client->>State: Read
-        Client->>Client: Reconcile each project and recording against the last agreed state
-        Client->>Host: Put the reconciled projects in place
-        Client->>State: Save
-    end
-    rect rgba(128, 128, 128, 0.12)
-        Note over Client,Server: Push
-        Client->>Server: PUT /projects/:id for each project that must reach the server
-    end
-    Client-->>Host: Result, with what is left for the person
-```
+A running capture stops the cycle both where the client first asks and in the reconcile step. Nothing the person does comes in between the parts of the reconcile step.
 
 What a cycle leaves for the person is stated in the Sync Protocol: a review or a conflict in its [reconcile phase](../../api/sync-protocol.md#reconcile-phase), a recording the cycle left out in [SP-7](../../api/sync-protocol.md#sync-behavior). The panel shows a review or a conflict as an attention badge and reports a recording left out in its own notice ([Sync resolution UI](../../design/ui_ux/sync-resolution-ui.md)).
 
@@ -282,19 +154,20 @@ Drawn from: [Sync Protocol](../../api/sync-protocol.md#sync-behavior) (Overview;
 
 ## Keeping this document true
 
-No check in CI holds this document to its owning documents, and the [area map](../../../scripts/area-map.json) places it in no code area's doc set, so a pull request that changes code is not shown this document by the docs-disposition check. It is kept true by hand:
+No check in CI holds this document to its owning documents, and the [area map](../../../scripts/area-map.json) places it in the doc set of no area of the application code (its own area holds only the model, the pictures and the script that builds them), so a pull request that changes application code is not shown this document by the docs-disposition check. It is kept true by hand:
 
-- **Who and when.** The author of a change that adds, renames, moves or removes something an owning document names (a part, a message type, a command, a storage area, a flow between parts, where a piece of state is held or who changes it) reads the section of this document that shows it, and searches this document for each name in the same change:
+- **Who and when.** The author of a change that adds, renames, moves or removes something an owning document names (a part, a message type, a command, a storage area, a flow between parts, where a piece of state is held or who changes it) reads the section of this document that shows it, and searches this document and the model its figures are drawn from for each name in the same change:
 
   ```sh
-  git grep -n "<the name>" docs/architecture/system/overview.md
+  git grep -n "<the name>" docs/architecture/system/overview.md docs/architecture/system/model
   ```
 
-- **What a hit means.** Each figure and table has a "Drawn from" line under it. A hit above a line that names the changed section is corrected in the same pull request.
+- **What a hit means.** Each figure and table has a "Drawn from" line under it. A hit above a line that names the changed section is corrected in the same pull request. A hit in the model is corrected there, and the pictures are built again.
 - **Where it is recorded.** The pull request's change record says in one line what the change did to this document, or that it left it as it is.
 - **What would let a script ask.** With this document in the doc sets of the code areas it describes, the docs-disposition check would ask every change to those areas for a line about it.
 - **Names are spelled as the owning document spells them**, so the search finds them. A figure shows only parts, stores and messages an owning document names.
-- **A figure stays small.** One figure answers one question with about six boxes, seven at most. A figure that needs more is split.
-- **A figure is looked at before it lands.** The layout is automatic, so the author and the reviewer each look at the rendered figure, at the width GitHub's page gives it and at a phone's width: no line or label may cover another so that the meaning is lost, and the text reads without zooming. At a phone's width a figure up to three boxes wide reads as it is; a wider one, and a flow drawn as lanes side by side, reads once opened and turned. A figure that fails is split or laid out again.
-- **The figures are text.** They are [Mermaid](https://mermaid.js.org/) blocks, which GitHub renders, so a change to a figure is reviewed as a diff like any other line.
+- **A figure has one point, and tells it whole.** Before drawing a figure, and before judging one, say what it must tell its reader. It is right when it tells that clearly and in one piece: a flow is shown from its first step to its last, with who acts. A figure is split only where the split helps the reader, never to make it narrower. A wide figure is opened in full size, and that is fine.
+- **A figure is looked at before it lands.** The layout is automatic, so the author and the reviewer each look at the rendered picture: no line or label may cross or cover another so that the meaning is lost. A figure that fails is laid out again, in the model or by its layout, until it reads.
+- **The figures are views of one model.** The model is text, in [`model/`](model/docent.c4), written for [LikeC4](https://likec4.dev/): a part, a store or an arrow between parts is stated once there, and a figure of parts is a view that picks from it. A flow is a view that writes its own steps, in order, between parts the model declares, so a message that changes is corrected in the model's arrow and in each flow that sends it. A change to a figure is a change to the model, reviewed as a diff like any other line. Each picture's alt text, which a screen reader reads in the picture's place, is written in this document and corrected with it.
+- **The pictures are built, never drawn by hand.** `npm run build:architecture-figures` draws every view into [`figures/`](figures/) and records beside them what they were drawn from. It runs the pinned version of the tool through `npx`, and the tool draws in a headless Chromium: where that browser is missing, the tool prints the command that installs it. `npm run lint:architecture-figures` fails, in CI too, when the model has changed since the pictures were built, when a picture is not the one the build drew, when a view and its picture do not pair, or when a picture and the documents that show it do not. That check shows that a picture is current, never that it can be read.
 - **Detail stays in the owning document.** A fact that needs more than a row or an arrow belongs there, with a link from here.
