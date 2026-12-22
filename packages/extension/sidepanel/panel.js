@@ -74,7 +74,11 @@ import {
   DELETE_ANSWER,
   RENAME_ANSWER,
 } from '../shared/views/dialogs.js';
-import { metadataRowsFor, collectMetadata } from '../shared/views/metadata-editor.js';
+import {
+  addMetadataRow,
+  drawMetadataList,
+  readMetadataList,
+} from '../shared/views/metadata-list.js';
 
 // ─── Elements ─────────────────────────────────────────────────────────────────
 
@@ -668,7 +672,7 @@ function renderProjectDetail() {
   recordingList.innerHTML = '';
 
   // Render project metadata
-  renderMetadataList(projectMetadataList, activeProject.metadata);
+  drawMetadataList(projectMetadataList, activeProject.project_id, activeProject.metadata);
 
   const recordings = activeProject.recordings ?? [];
   recordingsEmpty.classList.toggle('hidden', recordings.length > 0);
@@ -969,7 +973,7 @@ function enterRecordingView() {
   // Apply current recording mode visibility
   applyRecordingMode(recordingMode);
   // Render recording metadata
-  renderMetadataList(recordingMetadataList, activeRecording.metadata);
+  drawMetadataList(recordingMetadataList, activeRecording.recording_id, activeRecording.metadata);
   updateRecordingUI();
   renderStepList();
   showView('recording');
@@ -2307,59 +2311,26 @@ btnSettingsBack.addEventListener('click', returnFromSettings);
 
 // ─── Metadata editor ──────────────────────────────────────────────────────────
 
-function renderMetadataList(container, metadata) {
-  container.innerHTML = '';
-  for (const { key, text, stored } of metadataRowsFor(metadata)) {
-    const row = document.createElement('div');
-    row.className = 'metadata-row';
-    row.innerHTML = `
-      <input class="metadata-key" type="text" value="${escapeHtml(key)}" placeholder="key" />
-      <span class="metadata-eq">=</span>
-      <input class="metadata-value" type="text" value="${escapeHtml(text)}" placeholder="value (comma = list)" />
-      <button class="btn btn--ghost btn--sm metadata-remove" title="Remove" aria-label="Remove">&times;</button>
-    `;
-    // The stored entry the row was drawn from: the shared editor writes an
-    // untouched row back with it (shared/views/metadata-editor.js).
-    row.storedMetadata = stored;
-    container.appendChild(row);
-  }
-}
-
-/** The map a save writes for what the list holds now, over the map it was drawn from. */
-function readMetadataList(container, stored) {
-  const rows = [...container.querySelectorAll('.metadata-row')].map((row) => ({
-    key: row.querySelector('.metadata-key').value,
-    text: row.querySelector('.metadata-value').value,
-    stored: row.storedMetadata,
-  }));
-  return collectMetadata(rows, stored);
-}
-
-function addMetadataRow(container) {
-  const row = document.createElement('div');
-  row.className = 'metadata-row';
-  row.innerHTML = `
-    <input class="metadata-key" type="text" value="" placeholder="key" />
-    <span class="metadata-eq">=</span>
-    <input class="metadata-value" type="text" value="" placeholder="value (comma = list)" />
-    <button class="btn btn--ghost btn--sm metadata-remove" title="Remove" aria-label="Remove">&times;</button>
-  `;
-  container.appendChild(row);
-}
-
 /**
  * Save the metadata the list now shows through its message, which names the
  * project or recording; the panel's copy takes the metadata once the worker
  * accepts it.
  */
-async function saveMetadata(holder, metadata, sendMetadata) {
+async function saveMetadata(holder, { metadata, taken }, sendMetadata) {
   const response = await sendMetadata(metadata ?? null);
   if (!response?.ok) {
     alertFailed('Saving metadata', response);
     return;
   }
-  if (metadata) holder.metadata = metadata;
-  else delete holder.metadata;
+  // A sync that ended meanwhile has the panel hold a newer copy of the same one.
+  const shown = holder.recording_id ? activeRecording : activeProject;
+  const same =
+    shown?.project_id === holder.project_id && shown?.recording_id === holder.recording_id;
+  for (const copy of same ? [holder, shown] : [holder]) {
+    if (metadata) copy.metadata = metadata;
+    else delete copy.metadata;
+  }
+  taken();
 }
 
 // Project metadata

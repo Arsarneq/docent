@@ -35,6 +35,7 @@ export default {
       'packages/shared/tests/unit/local-recording-deletion-push.test.js',
       'packages/shared/tests/unit/locked-project-deletion.test.js',
       'packages/shared/tests/unit/metadata-editor.test.js',
+      'packages/shared/tests/unit/metadata-list.test.js',
       'packages/shared/tests/unit/new-project-edit-push.test.js',
       'packages/shared/tests/unit/new-recording-edit-push.test.js',
       'packages/shared/tests/unit/placement-contract.test.js',

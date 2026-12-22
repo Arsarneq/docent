@@ -1498,6 +1498,168 @@ test.describe('a recording that holds uncommitted actions is locked while it hol
   });
 });
 
+// Regression: https://github.com/Arsarneq/docent/issues/1174. The end of a sync,
+// also one another panel asked for, draws the open project again.
+test.describe('regression_1174: metadata being typed when a sync ends', () => {
+  let server;
+  test.beforeEach(async () => {
+    server = await startReferenceServer();
+  });
+  test.afterEach(async () => {
+    await server?.stop();
+  });
+
+  /** Run a sync `panel` asks for to its end, `typing` staying the page in front. */
+  async function syncInOtherPanel(panel, typing) {
+    const ended = await nextCycleEnd(typing);
+    await panel.locator('#btn-sync').dispatchEvent('click');
+    await ended();
+    await expect(panel.locator('#btn-sync')).toHaveText('Sync', { timeout: 15000 });
+  }
+
+  test('regression_1174_a_metadata_row_being_typed_stays_when_a_sync_ends', async ({
+    context,
+    panelPage,
+    serviceWorker,
+  }) => {
+    collectDialogs(panelPage);
+    await prepare(panelPage, serviceWorker, server.baseUrl);
+    await converge(panelPage);
+
+    const typing = await context.newPage();
+    await typing.goto(panelPage.url());
+    await typing.waitForSelector('#view-projects:not(.hidden)');
+    await openSynced(typing);
+    const addRow = async (page, row) => {
+      await page.click('#btn-add-project-metadata');
+      await page.locator('#project-metadata-list .metadata-key').nth(row).click();
+    };
+    const stored = () =>
+      serviceWorker.evaluate(
+        async () =>
+          (await chrome.storage.local.get('projects')).projects.find((p) => p.name === 'Synced')
+            .metadata,
+      );
+    await typing.click('#project-metadata-section summary');
+    await addRow(typing, 0);
+    await typing.keyboard.type('en');
+
+    // The other panel gives the project metadata of its own, and syncs.
+    await openSynced(panelPage);
+    await panelPage.click('#project-metadata-section summary');
+    await addRow(panelPage, 0);
+    await panelPage.keyboard.type('team');
+    await panelPage.keyboard.press('Tab');
+    await expect.poll(stored).toEqual({ team: '' });
+    await panelPage.keyboard.type('a');
+    await panelPage.keyboard.press('Tab');
+    await expect.poll(stored).toEqual({ team: 'a' });
+    await panelPage.click('#bc-projects');
+    await typing.bringToFront();
+    await syncInOtherPanel(panelPage, typing);
+
+    const rows = typing.locator('#project-metadata-list .metadata-row');
+    await expect(rows).toHaveCount(1);
+    await expect(rows.locator('.metadata-key')).toHaveValue('en');
+    await expect(rows.locator('.metadata-key')).toBeFocused();
+
+    // The typing goes on where it was. Leaving the list saves it beside what
+    // the other panel saved, and the list then shows both.
+    await typing.keyboard.type('v');
+    await typing.keyboard.press('Tab');
+    await typing.keyboard.type('staging');
+    await typing.keyboard.press('Tab');
+    await typing.keyboard.press('Tab');
+    await expect(typing.locator('#btn-add-project-metadata')).toBeFocused();
+    await expect.poll(stored).toEqual({ team: 'a', env: 'staging' });
+    await expect(rows).toHaveCount(2);
+    await typing.close();
+  });
+
+  // The panel takes the project as it was before the save, and the save then
+  // reaches the worker: the next save builds on both.
+  test('a metadata save that a sync overtakes is kept by the next one', async ({
+    panelPage,
+    serviceWorker,
+  }) => {
+    collectDialogs(panelPage);
+    await prepare(panelPage, serviceWorker, server.baseUrl);
+    await converge(panelPage);
+    await openSynced(panelPage);
+    await panelPage.evaluate(() => {
+      const send = chrome.runtime.sendMessage.bind(chrome.runtime);
+      const released = new Promise((resolve) => (window.__releaseSave = resolve));
+      chrome.runtime.sendMessage = async (message) => {
+        if (message?.type === 'PROJECT_SET_METADATA') await released;
+        return send(message);
+      };
+    });
+    const keys = panelPage.locator('#project-metadata-list .metadata-key');
+    await panelPage.click('#project-metadata-section summary');
+    await panelPage.click('#btn-add-project-metadata');
+    await keys.first().click();
+    await panelPage.keyboard.type('env');
+    await panelPage.keyboard.press('Tab');
+    await panelPage.evaluate(() => document.activeElement.blur());
+    await syncInOtherPanel(panelPage, panelPage);
+    await panelPage.evaluate(() => window.__releaseSave());
+
+    await panelPage.click('#btn-add-project-metadata');
+    await keys.nth(1).click();
+    await panelPage.keyboard.type('team');
+    await panelPage.keyboard.press('Tab');
+    await expect
+      .poll(() =>
+        serviceWorker.evaluate(
+          async () =>
+            (await chrome.storage.local.get('projects')).projects.find((p) => p.name === 'Synced')
+              .metadata,
+        ),
+      )
+      .toEqual({ env: '', team: '' });
+  });
+
+  for (const [selector, open] of [
+    ['#new-project-name', (page) => page.click('#btn-new-project')],
+    [
+      '#new-recording-name',
+      async (page) => {
+        await openSynced(page);
+        await page.click('#btn-new-recording');
+      },
+    ],
+    [
+      '#narration-input',
+      async (page) => {
+        await openSynced(page);
+        await page.locator('#view-project [data-action="open"]').click();
+      },
+    ],
+    ['#settings-endpoint-url', (page) => page.click('#btn-settings')],
+    ['#settings-sync-api-key', (page) => page.click('#btn-settings')],
+  ]) {
+    test(`text being typed in ${selector} stays when a sync ends`, async ({
+      context,
+      panelPage,
+      serviceWorker,
+    }) => {
+      collectDialogs(panelPage);
+      await prepare(panelPage, serviceWorker, server.baseUrl);
+      await converge(panelPage);
+      const typing = await context.newPage();
+      await typing.goto(panelPage.url());
+      await typing.waitForSelector('#view-projects:not(.hidden)');
+      await open(typing);
+      await typing.click(selector);
+      await typing.keyboard.type('half ty');
+      await syncInOtherPanel(panelPage, typing);
+      await typing.keyboard.type('ped');
+      await expect(typing.locator(selector)).toHaveValue('half typed');
+      await typing.close();
+    });
+  }
+});
+
 // Regression: #977 — the review of a project's name and metadata, for a project
 // held here, says that accepting it leaves the recordings as they are. The panel
 // asks the worker for the projects held here before it draws the review; without
