@@ -293,10 +293,9 @@ A pause of a paused recording and a resume of a capturing one succeed and
 change nothing. A step committed through the channel with `narration` states no
 narration source: the narration was not typed into the panel.
 
-Two effects a command shares with the click it stands for: creating a
-recording discards the actions captured and not yet committed, and creating a
-project leaves them in the pending buffer, which the next recording opened or
-created discards.
+An effect a command shares with the click it stands for: creating a recording or
+a project leaves the actions captured and not yet committed in the recording
+they were captured in, where they wait until the person opens it.
 
 ---
 

@@ -21,30 +21,32 @@ A paste is recorded as the key you pasted with (Ctrl+V, for example), or as a **
 
 ## Pending actions
 
-While you record, each captured action joins the **Captured actions** list as one of the step's pending actions. They become part of the recording only when you commit the step:
+While you record, each captured action joins the **Captured actions** list as one of the recording's pending actions. They become part of a step only when you commit it, and they stay with the recording they were captured in until you commit or clear them:
 
-| You do                                                           | Pending actions                                                                                                |
-| ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| **Done this step** (**Commit** in simple mode)                   | Committed into the step. The next step starts from an empty list.                                              |
-| **Clear**                                                        | Discarded, after a confirmation.                                                                               |
-| **Pause**, then **Resume**                                       | Preserved.                                                                                                     |
-| Open or create any recording                                     | Discarded.                                                                                                     |
-| Open or create a project, or delete the recording or its project | Kept, but part of no recording: no step can take them, and opening or creating any recording discards them.    |
-| Restart the browser                                              | Kept until you open or create a recording, which discards it (the reopened panel starts at the projects list). |
+| You do                                                                               | Pending actions                                                           |
+| ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
+| **Done this step** (**Commit** in simple mode)                                       | Committed into the step. The next step starts from an empty list.         |
+| **Clear**                                                                            | Discarded, after a confirmation.                                          |
+| **Pause**, then **Resume**                                                           | Preserved.                                                                |
+| Leave the recording, close the panel, or open or create another recording or project | Kept in the recording they were captured in.                              |
+| Delete the recording or its project                                                  | Deleted with it.                                                          |
+| Restart the browser                                                                  | Kept in their recording (the reopened panel starts at the projects list). |
 
 The commit button stays disabled while the list is empty. In narration mode it also needs narration text.
 
-Closing the side panel does not stop capture: actions keep collecting while it is closed. The reopened panel starts at the projects list. Entering the recording again discards what collected in the meantime.
+A project's list of recordings says which of them have captured actions in no step, and how many. When you open such a recording, a note above the list says how many were captured earlier, so you see them before anything new joins them: the next step you commit takes them all, and **Clear** removes them.
 
-Re-recording a step (the pencil icon) starts from an empty list, and the step keeps its place in the list. Canceling a re-record discards the actions captured during it and does not restore the previous list. Leaving the recording through the breadcrumb ends a re-record the way Cancel does.
+Closing the side panel does not stop capture: actions keep collecting while it is closed. The reopened panel starts at the projects list. Opening the project and the recording again leaves capture running, with the actions in the list.
+
+Re-recording a step (the pencil icon) starts from an empty list, and the step keeps its place in the list. Actions already waiting for the next step are set aside and are back in the list once you commit or cancel the re-record. Canceling a re-record discards the actions captured during it, and so does **Clear** while you re-record. Leaving the recording through the breadcrumb ends a re-record the way Cancel does, and so does the pencil of another step, which starts that step's re-record. If you close the side panel in the middle of a re-record, the re-record ends, but nothing captured is thrown away: its actions join the ones waiting for the next step.
 
 ### Side panels in two windows
 
 Each browser window has its own side panel. Each panel works on the project and recording it shows: renaming, metadata, deleting, history and reordering act there. Capture is one per browser, though:
 
-- Actions, and the pending list, go to the recording last opened or created in any panel.
-- Opening or creating a project in any panel stops capture until a recording is opened or created.
-- After another panel opens or creates a project or a recording, this panel refuses **Resume**, **Done this step**, **Clear** and re-record with a message such as "Commit failed: Not the active recording". It refuses **Pause** the same way while the other panel is capturing.
+- Actions go to the recording last opened or created in any panel. Opening the one they already go to, or its project, changes nothing: capture goes on.
+- Opening another recording stops capture until you press **Resume**. Opening another project, or creating one, stops capture until a recording is opened or created. The actions captured so far stay with the recording they were captured in.
+- After another panel opens or creates another project or recording, this panel refuses **Resume**, **Done this step**, **Clear** and re-record with a message such as "Commit failed: Not the active recording". It refuses **Pause** the same way while the other panel is capturing.
 - A refused action changes nothing, and the panel then shows its recording as paused.
 
 To record into this panel's recording again, open it again from its project.
@@ -180,14 +182,14 @@ You can keep working while a sync runs, manual or automatic: what you record, cr
 
 ### Recordings a sync leaves out
 
-A sync does not touch a recording the server already holds while a side panel has it open or while captured actions wait for it: it does not change the recording, send the steps you committed in it, or remove its project. Captured actions hold it with the side panel closed too, until you commit or discard them, open or create a project, or delete that recording or its project ([Pending actions](#pending-actions)). A recording that is new to the server is sent even while it is open.
+A sync does not touch a recording the server already holds while a side panel has it open or while captured actions wait for it: it does not change the recording, send the steps you committed in it, or remove its project. Captured actions hold it with the side panel closed too, until you commit or clear them, or delete that recording or its project ([Pending actions](#pending-actions)). A recording that is new to the server is sent even while it is open.
 
 When something waits to be synced in such a recording, the summary counts it and names it. A notice above your projects names it too, after any sync, automatic ones included, until a sync reads its project and leaves nothing of it out:
 
-| The line says the recording               | What to do                                                                                                                                                                                                                      |
-| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| was open                                  | Leave the recording in every window that shows it.                                                                                                                                                                              |
-| had captured actions that were in no step | Where the recording is open, commit the actions with **Done this step** or discard them with **Clear**, then leave it. If you have left it and the next sync still names it, open it, which discards the actions, and leave it. |
+| The line says the recording               | What to do                                                                                                    |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| was open                                  | Leave the recording in every window that shows it.                                                            |
+| had captured actions that were in no step | Open the recording, commit the actions with **Done this step** or discard them with **Clear**, then leave it. |
 
 The next sync then takes it. A recording in a project that was deleted on the server is named the same way, and holds the whole project until you have done the same.
 
@@ -244,7 +246,7 @@ It cannot delete, rename, import, send, sync, or change a setting. It is off unt
 
 The export choice holds until local control turns off, which unticks the box again, so you choose at each turn-on. To change it, turn local control off and on again. While export is allowed, the banner says so. After each export, it names the project exported and counts the exports so far. An export holds the whole project open in the panel (every recording, with its full step history, deleted steps included). It is the same file the **Export** button writes. Whichever project you open while export is allowed is the one the program can export.
 
-While a program drives the panel, it moves by itself: a new project opens, a new recording starts, a committed step joins the list. Creating a recording or a project drops uncommitted captured actions, as when you do it yourself. A command sent while you re-record a step or commit one is refused, and the program is told why.
+While a program drives the panel, it moves by itself: a new project opens, a new recording starts, a committed step joins the list. Creating a recording or a project leaves uncommitted captured actions waiting in the recording they were captured in, as when you do it yourself. A command sent while you re-record a step or commit one is refused, and the program is told why.
 
 A program can also ask the panel where it stands. The panel always answers, even while you re-record a step, with:
 

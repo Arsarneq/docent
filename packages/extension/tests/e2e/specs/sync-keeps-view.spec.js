@@ -1386,11 +1386,14 @@ test.describe('a recording that holds uncommitted actions is locked while it hol
       async () => (await chrome.storage.local.get('pendingCount')).pendingCount,
     );
 
-  /** Open "Flow" from the list, which discards its uncommitted actions, and leave it. */
-  async function openAndLeaveFlow(page) {
+  /** Open "Flow" from the list, clear the actions that wait in it, and leave it. */
+  async function clearAndLeaveFlow(page) {
     await openSynced(page);
     await page.locator('#view-project [data-action="open"]').click();
     await page.waitForSelector('#view-recording:not(.hidden)');
+    await expect(page.locator('#pending-actions-note')).toBeVisible();
+    await page.click('#btn-clear-step');
+    await expect(page.locator('#pending-action-count')).toHaveText('0');
     await page.click('#bc-projects');
     await page.waitForSelector('#view-projects:not(.hidden)');
   }
@@ -1439,8 +1442,8 @@ test.describe('a recording that holds uncommitted actions is locked while it hol
     expect(await pendingCount(serviceWorker)).toBeGreaterThan(0);
     await expect(syncedBadge(panelPage)).toHaveCount(0);
 
-    // Opened, which discards the actions, and left: the next sync offers it.
-    await openAndLeaveFlow(panelPage);
+    // Opened, cleared and left: the next sync offers it.
+    await clearAndLeaveFlow(panelPage);
     await syncNow(panelPage);
     expect(dialogs.at(-1)).toMatch(/1 change to review/);
     expect(await storedNarrations(serviceWorker, 'Synced', 'Flow')).toEqual(['Before the sync']);
@@ -1474,7 +1477,7 @@ test.describe('a recording that holds uncommitted actions is locked while it hol
     expect(await storedNarrations(serviceWorker, 'Synced', 'Flow')).toEqual(['Before the sync']);
     expect(await pendingCount(serviceWorker)).toBeGreaterThan(0);
 
-    // A panel opened again shows nothing to review; opened and left, the
+    // A panel opened again shows nothing to review; cleared and left, the
     // recording's change is offered by the cycle the leaving starts.
     const page = await context.newPage();
     collectDialogs(page);
@@ -1487,7 +1490,7 @@ test.describe('a recording that holds uncommitted actions is locked while it hol
     );
     await new Promise((r) => setTimeout(r, DISPATCH_COOLDOWN_MS));
     const offered = await nextEnd();
-    await openAndLeaveFlow(page);
+    await clearAndLeaveFlow(page);
     await offered();
     await expect(syncedBadge(page)).toHaveCount(1);
     expect(await storedNarrations(serviceWorker, 'Synced', 'Flow')).toEqual(['Before the sync']);

@@ -756,7 +756,7 @@ describe('the text of a sync that ends', () => {
   });
   const OPEN_LINE = '• "Flow" in "Synced" was open: leave it in every window that shows it.';
   const PENDING_LINE =
-    '• "Flow" in "Synced" had captured actions that were in no step: commit or clear them where it is open, and leave it. If you have left it and the next sync still names it, open it, which discards them, and leave it.';
+    '• "Flow" in "Synced" had captured actions that were in no step: open it, commit or clear them, and leave it.';
 
   it('regression_1168_names_an_open_recording_the_sync_left_out', () => {
     assert.equal(

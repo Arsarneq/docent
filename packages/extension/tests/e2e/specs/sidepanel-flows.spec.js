@@ -78,7 +78,7 @@ const test = base.extend({
 
 /**
  * Simulate captured actions by writing to chrome.storage.local.
- * The panel's adapter.onPendingCountChange listener will fire.
+ * The panel's adapter.onCapturedActionsChange listener will fire.
  */
 async function simulateActions(serviceWorker, actions) {
   await serviceWorker.evaluate(async (acts) => {
@@ -1254,7 +1254,7 @@ test.describe('Side Panel — Two panels open', () => {
     await second.close();
   });
 
-  test('regression_661_refused_rerecord_commit_keeps_the_typed_narration', async ({
+  test('regression_661_a_rerecord_another_panel_ended_keeps_its_actions_and_the_typed_narration', async ({
     panelPage,
     serviceWorker,
     context,
@@ -1269,11 +1269,15 @@ test.describe('Side Panel — Two panels open', () => {
     await expect(panelPage.locator('#step-count')).toHaveText('1');
     await panelPage.locator('#step-list [data-action="edit"]').first().click();
     await expect(panelPage.locator('#rerecord-banner')).toBeVisible();
-
-    const second = await openElsewhere(context, extensionId);
     await simulateActions(serviceWorker, [CLICK]);
     await panelPage.fill('#narration-input', 'Typed again');
     await expect(panelPage.locator('#btn-commit-step')).toBeEnabled();
+
+    // Capture goes to the other panel's recording: the re-record is over here,
+    // and what it captured waits in its recording.
+    const second = await openElsewhere(context, extensionId);
+    await expect(panelPage.locator('#rerecord-banner')).toBeHidden();
+    await expect(panelPage.locator('#pending-actions-note')).toContainText('captured earlier');
 
     expect(await nextDialogText(panelPage, () => panelPage.click('#btn-commit-step'))).toBe(
       'Commit failed: Not the active recording',
@@ -1334,6 +1338,59 @@ test.describe('Side Panel — Two panels open', () => {
     await second.waitForSelector('#view-project:not(.hidden)', { timeout: 5000 });
     return second;
   }
+
+  test('opening the project capture goes to from another panel leaves capture running, and says so', async ({
+    panelPage,
+    serviceWorker,
+    context,
+    extensionId,
+  }) => {
+    await createProject(panelPage, 'Shown here');
+    await createRecording(panelPage, 'Flow A');
+    const second = await openSameProject(context, extensionId, 'Shown here');
+    expect(await capturing(serviceWorker)).toBe(true);
+    await expect(second.locator('#recording-badge')).toHaveText('Recording');
+    await simulateActions(serviceWorker, [CLICK]);
+    await second.locator('#recording-list [data-action="open"]').first().click();
+    await expect(second.locator('#recording-badge')).toHaveText('Recording');
+    await expect(second.locator('#pending-actions-note')).toContainText('captured earlier');
+    expect(await capturing(serviceWorker)).toBe(true);
+    await second.close();
+  });
+
+  test('the badge follows the capture another panel runs, through leaving, creating and deleting a project', async ({
+    panelPage,
+    serviceWorker,
+    context,
+    extensionId,
+  }) => {
+    await createProject(panelPage, 'Shown here');
+    await createRecording(panelPage, 'Flow A');
+    const second = await openSameProject(context, extensionId, 'Shown here');
+    second.on('dialog', (d) => d.accept());
+    const badge = second.locator('#recording-badge');
+    await second.click('#bc-projects');
+    await second.waitForSelector('#view-projects:not(.hidden)');
+    await expect(badge).toHaveText('Recording');
+    expect(await capturing(serviceWorker)).toBe(true);
+
+    // A new project has no recording for capture to go to.
+    await createProject(second, 'Created here');
+    await expect(badge).toHaveText('Idle');
+    expect(await capturing(serviceWorker)).toBe(false);
+
+    await panelPage.click('#bc-project');
+    await createRecording(panelPage, 'Flow B');
+    await second.click('#bc-projects');
+    await expect(badge).toHaveText('Recording');
+    await second
+      .locator('#project-list li', { hasText: 'Shown here' })
+      .locator('[data-action="delete"]')
+      .click();
+    await expect(badge).toHaveText('Idle');
+    expect(await capturing(serviceWorker)).toBe(false);
+    await second.close();
+  });
 
   /** Delete the open project's only recording from that page. */
   async function deleteTheRecording(page) {

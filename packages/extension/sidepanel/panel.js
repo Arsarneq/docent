@@ -67,6 +67,7 @@ import {
   renderStepList as renderStepListHtml,
   renderStepDetail as renderStepDetailHtml,
 } from '../shared/views/render.js';
+import { drawCapturedActions, showCapturedCounts } from '../shared/views/captured-actions.js';
 import {
   addMetadataRow,
   drawMetadataList,
@@ -331,13 +332,20 @@ async function stopCapture() {
   return response;
 }
 
+/** Whether capture runs now: into the recording named, or, with none named, into any. */
+async function isCapturing(recording_id) {
+  const live = await adapter.loadLiveState();
+  return live.recording && (!recording_id || live.activeRecordingId === recording_id);
+}
+
 /**
  * Start capture for the open recording after another action. The panel's
  * capture state follows only an accepted start; a refusal because another
- * panel has the active recording drops it.
+ * panel has the active recording drops it. `rerecord` says whether what is
+ * captured is a re-record's own.
  */
-async function startCapture() {
-  const response = await send({ type: 'RECORDING_START', ...shownIds() });
+async function startCapture({ rerecord = rerecordLogicalId !== null } = {}) {
+  const response = await send({ type: 'RECORDING_START', ...shownIds(), rerecord });
   if (refusedAsNotActive(response)) leaveCapture();
   else if (response?.ok) isRecording = true;
   return response;
@@ -353,33 +361,52 @@ function accepted(response) {
 }
 
 // ─── SW restart recovery ──────────────────────────────────────────────────────
-// pendingActions live in chrome.storage.local (writer: the service worker —
-// extension runtime ERT-3), so they survive SW suspension. The panel watches
-// pendingCount from local storage to keep the commit button in sync.
-adapter.onPendingCountChange((count) => {
-  pendingCount = count;
+// The captured actions in no step live in chrome.storage.local (writer: the
+// service worker, extension runtime ERT-3), so they survive SW suspension. The
+// panel reads them there each time they change and shows what it read.
+adapter.onCapturedActionsChange(() => showCaptured());
+
+const capturedElements = {
+  section: pendingActionsSection,
+  list: pendingActionList,
+  count: pendingActionCount,
+  note: $('pending-actions-note'),
+};
+// How many of the actions captured into the active recording were there when
+// the person opened it here: those, and the waiting ones, were captured earlier.
+let thereAtOpening = 0;
+let capturedReads = 0;
+
+/**
+ * Read the captured actions in no step, and show them: the live list and the
+ * commit buttons of the recording in view, and the rows of the project in view.
+ * A re-record shows its own; the ones that waited when it began are shown again
+ * when it ends. With `opening`, those already there count as captured earlier.
+ */
+async function showCaptured({ opening = false } = {}) {
+  const read = ++capturedReads;
+  const { active, captured } = await adapter.loadCapturedActions();
+  const shown = captured.get(activeRecording?.recording_id) ?? { waiting: [], now: [] };
+  if (opening) thereAtOpening = shown.now.length;
+  // A later read is on its way with what is there now.
+  if (read !== capturedReads) return;
+  // Another panel moved capture on: the re-record is over here, and what it
+  // captured waits in the recording with the rest.
+  if (rerecordLogicalId !== null && active !== activeRecording?.recording_id) {
+    leaveCapture();
+    return;
+  }
+  // The person committed or cleared them, or they wait.
+  if (shown.now.length < thereAtOpening) thereAtOpening = 0;
+  const own = rerecordLogicalId !== null;
+  const actions = own ? shown.now : [...shown.waiting, ...shown.now];
+  pendingCount = actions.length;
+  drawCapturedActions(capturedElements, actions, own ? 0 : shown.waiting.length + thereAtOpening);
   updateCommitButton();
-});
-
-// Live action list: render each action as it's captured
-adapter.onActionEvent((action) => {
-  appendLiveAction(action);
-});
-
-function appendLiveAction(action) {
-  // Numbered by its place in the list, as the step's detail view numbers it.
-  const html = renderStepDetailHtml([action], pendingActionList.children.length + 1);
-  pendingActionsSection.classList.remove('hidden');
-  const li = document.createElement('template');
-  li.innerHTML = html[0].trim();
-  pendingActionList.appendChild(li.content.firstChild);
-  pendingActionCount.textContent = pendingActionList.children.length;
-}
-
-function clearLiveActionList() {
-  pendingActionList.innerHTML = '';
-  pendingActionCount.textContent = '0';
-  pendingActionsSection.classList.add('hidden');
+  showCapturedCounts(
+    recordingList,
+    new Map([...captured].map(([id, { waiting, now }]) => [id, waiting.length + now.length])),
+  );
 }
 
 // ─── Storage-quota warning (#127) ──────────────────────────────────────────────
@@ -490,7 +517,8 @@ function updateBreadcrumb(viewKey) {
 
 bcProjects.addEventListener('click', async () => {
   await send({ type: 'RECORDING_STOP', ...shownIds() });
-  isRecording = false;
+  // A refused stop leaves the capture of another panel running.
+  isRecording = await isCapturing();
   // What a re-record captured goes with it, as on Cancel.
   if (rerecordLogicalId) await discardRerecordActions();
   endRerecord();
@@ -502,7 +530,8 @@ bcProjects.addEventListener('click', async () => {
 
 bcProject.addEventListener('click', async () => {
   await send({ type: 'RECORDING_STOP', ...shownIds() });
-  isRecording = false;
+  // A refused stop leaves the capture of another panel running.
+  isRecording = await isCapturing();
   // What a re-record captured goes with it, as on Cancel.
   if (rerecordLogicalId) await discardRerecordActions();
   endRerecord();
@@ -556,7 +585,8 @@ async function openProject(project_id) {
   }
   activeProject = response.project;
   activeRecording = null;
-  isRecording = false;
+  // Opening the project capture goes to leaves it running.
+  isRecording = await isCapturing();
   updateRecordingUI();
   renderProjectDetail();
   showView('project');
@@ -566,6 +596,9 @@ async function deleteProject(project_id, name) {
   if (!confirm(deleteProjectQuestionText(name))) return;
   const response = await send({ type: 'PROJECT_DELETE', project_id });
   if (!response?.ok) alertFailed('Delete', response);
+  // Deleting the project capture goes to stops it.
+  isRecording = await isCapturing();
+  updateRecordingUI();
   loadProjectsList();
 }
 
@@ -623,6 +656,9 @@ async function createProjectNamed(name) {
   if (!response?.ok) return response;
   activeProject = response.project;
   activeRecording = null;
+  // A new project has no recording for capture to go to, so capture stops.
+  isRecording = await isCapturing();
+  updateRecordingUI();
   renderProjectDetail();
   showView('project');
   return response;
@@ -675,6 +711,7 @@ function renderProjectDetail() {
     );
     recordingList.appendChild(li);
   });
+  showCaptured();
   updateDispatchButton();
 }
 
@@ -728,15 +765,18 @@ async function createRecordingNamed(name) {
     name,
   });
   if (!response?.ok) {
-    updateRecordingUI(); // the stop above stands: show capture as it now is
+    // The stop above stands: show capture as it now is.
+    isRecording = await isCapturing(activeRecording?.recording_id);
+    updateRecordingUI();
     return response;
   }
   activeProject = response.project;
   activeRecording = response.recording;
   activeSteps = [];
-  // An accepted create starts capture for the new recording.
-  isRecording = true;
-  enterRecordingView();
+  // An accepted create starts capture for the new recording, unless capture has
+  // been stopped or moved on meanwhile.
+  isRecording = await isCapturing(activeRecording.recording_id);
+  enterRecordingView({ created: true });
   return response;
 }
 
@@ -773,7 +813,8 @@ async function openRecording(recording_id) {
   }
   activeRecording = response.recording;
   activeSteps = response.activeSteps;
-  isRecording = false;
+  // Opening the recording capture goes to leaves it running.
+  isRecording = await isCapturing(recording_id);
   enterRecordingView();
 }
 
@@ -790,7 +831,7 @@ async function deleteRecording(recording_id, name) {
     await refreshSyncViews();
     return;
   }
-  isRecording = false;
+  isRecording = await isCapturing();
   activeProject = response.project;
   activeRecording = null;
   updateRecordingUI();
@@ -928,17 +969,14 @@ btnResultBack.addEventListener('click', () => showView('project'));
 
 // ─── Recording view ───────────────────────────────────────────────────────────
 
-function enterRecordingView() {
+function enterRecordingView({ created = false } = {}) {
   // A re-record belongs to the recording it was started in (#666).
   endRerecord();
   recordingTitle.textContent = activeRecording.name;
   recordingTitle.title = 'Click or press Enter to rename';
   recordingTitle.style.cursor = 'pointer';
-  // Read actual pendingCount via adapter rather than assuming 0
-  adapter.getPendingCount().then((count) => {
-    pendingCount = count;
-    updateCommitButton();
-  });
+  thereAtOpening = 0;
+  showCaptured({ opening: !created });
   // Apply current recording mode visibility
   applyRecordingMode(recordingMode);
   // Render recording metadata
@@ -1000,8 +1038,9 @@ recordingTitle.addEventListener('keydown', (e) => {
  * recording drops it.
  */
 async function setCapturing(on) {
+  const rerecord = rerecordLogicalId !== null;
   const response = on
-    ? await send({ type: 'RECORDING_START', ...shownIds() })
+    ? await send({ type: 'RECORDING_START', ...shownIds(), rerecord })
     : await send({ type: 'RECORDING_STOP', ...shownIds() });
   if (refusedAsNotActive(response)) {
     leaveCapture();
@@ -1035,17 +1074,16 @@ btnCommitStep.addEventListener('click', () =>
   commitStep(narrationInput, 'typed', rerecordLogicalId),
 );
 
-/** The Clear action: discard the actions captured since the last step. */
+/** The Clear action: discard the recording's actions in no step, or a re-record's own. */
 async function clearStep() {
-  const response = await send({ type: 'RECORDING_CLEAR', ...shownIds() });
+  const rerecord = rerecordLogicalId !== null;
+  const response = await send({ type: 'RECORDING_CLEAR', ...shownIds(), rerecord });
   if (!response?.ok) {
     if (refusedAsNotActive(response)) leaveCapture();
     alertFailed('Clear', response);
     return;
   }
-  pendingCount = 0;
-  updateCommitButton();
-  clearLiveActionList();
+  await showCaptured();
 }
 
 btnClearStep.addEventListener('click', async () => {
@@ -1070,7 +1108,7 @@ btnClearStepSimple.addEventListener('click', async () => {
 });
 
 async function commitStepSimple(logicalId) {
-  if (commitInProgress) return;
+  if (commitInProgress || rerecordOpening) return;
   commitInProgress = true;
   try {
     const stepType = document.querySelector('input[name="step-type"]:checked')?.value ?? 'action';
@@ -1110,7 +1148,6 @@ async function submitStepCommit(payload) {
 
   if (response?.ok) {
     activeSteps = response.activeSteps;
-    clearLiveActionList();
     renderStepList();
     // Clear re-record state if active
     if (rerecordLogicalId) {
@@ -1118,6 +1155,7 @@ async function submitStepCommit(payload) {
       rerecordBanner.classList.add('hidden');
       previousRecordingView = null;
     }
+    await showCaptured();
   }
 
   // Capture resumes only for the recording the commit was made in: a person
@@ -1177,7 +1215,7 @@ function focusNextStepStart(commitButton) {
 }
 
 async function commitStep(inputEl, source, logicalId) {
-  if (commitInProgress) return;
+  if (commitInProgress || rerecordOpening) return;
   commitInProgress = true;
   try {
     const narration = inputEl.value.trim();
@@ -1241,37 +1279,49 @@ function renderStepList() {
 
 // ─── Re-record ────────────────────────────────────────────────────────────────
 
+// A re-record is being opened: a second press, or a commit, waits for the next one.
+let rerecordOpening = false;
+
 async function openRerecord(step) {
   // A commit under way finishes first; it would clear the re-record it lands in.
-  if (commitInProgress) return;
-  rerecordLogicalId = step.logical_id;
-  previousRecordingView = isRecording;
-  if (isRecording) await stopCapture();
-  // Clear pending actions and start fresh capture for re-recording
-  const cleared = await send({ type: 'RECORDING_CLEAR', ...shownIds() });
-  if (!cleared?.ok) {
-    failRerecord(cleared);
-    return;
-  }
-  pendingCount = 0;
-  clearLiveActionList();
+  if (commitInProgress || rerecordOpening) return;
+  rerecordOpening = true;
+  try {
+    // Another step's re-record is cancelled for this one, and capture was as it
+    // was before that one.
+    const another = rerecordLogicalId !== null;
+    const wasRecording = another ? previousRecordingView : isRecording;
+    if (isRecording) await stopCapture();
+    if (another) await discardRerecordActions();
+    rerecordLogicalId = step.logical_id;
+    previousRecordingView = wasRecording;
+    // The actions captured for the next step wait while the step is redone.
+    const setAside = await send({ type: 'RECORDING_SET_ASIDE', ...shownIds() });
+    if (!setAside?.ok) {
+      failRerecord(setAside);
+      return;
+    }
+    await showCaptured();
 
-  // Show re-record banner
-  rerecordBanner.classList.remove('hidden');
-  rerecordBannerText.textContent = `Re-recording: ${step.narration || step.step_type || 'step'}`;
+    // Show re-record banner
+    rerecordBanner.classList.remove('hidden');
+    rerecordBannerText.textContent = `Re-recording: ${step.narration || step.step_type || 'step'}`;
 
-  // Pre-fill narration if in narration mode
-  if (recordingMode === 'narration' && step.narration) {
-    narrationInput.value = step.narration;
-  }
+    // Pre-fill narration if in narration mode
+    if (recordingMode === 'narration' && step.narration) {
+      narrationInput.value = step.narration;
+    }
 
-  const started = await startCapture();
-  if (!started?.ok) {
-    failRerecord(started);
-    return;
+    const started = await startCapture();
+    if (!started?.ok) {
+      failRerecord(started);
+      return;
+    }
+    updateRecordingUI();
+    updateCommitButton();
+  } finally {
+    rerecordOpening = false;
   }
-  updateRecordingUI();
-  updateCommitButton();
 }
 
 /** End a re-record the worker did not let start, and tell the person. */
@@ -1289,7 +1339,8 @@ function failRerecord(response) {
 
 /**
  * End a re-record without committing it: the logical id it would have reused
- * is dropped, the banner hidden and the narration field and live list reset.
+ * is dropped, the banner hidden, the narration field reset, and the actions
+ * that waited meanwhile shown again.
  * Cancel uses it, and so do the breadcrumbs and every entry into a recording
  * (#666), so a re-record never carries over into another recording.
  */
@@ -1298,7 +1349,7 @@ function endRerecord() {
   previousRecordingView = null;
   rerecordBanner.classList.add('hidden');
   narrationInput.value = '';
-  clearLiveActionList();
+  showCaptured();
 }
 
 /**
@@ -1308,9 +1359,8 @@ function endRerecord() {
  * leaves this panel's capture, as Clear does.
  */
 async function discardRerecordActions() {
-  const cleared = await send({ type: 'RECORDING_CLEAR', ...shownIds() });
+  const cleared = await send({ type: 'RECORDING_CLEAR', ...shownIds(), rerecord: true });
   if (refusedAsNotActive(cleared)) leaveCapture();
-  pendingCount = 0;
 }
 
 btnRerecordCancel.addEventListener('click', async () => {
@@ -1323,7 +1373,7 @@ btnRerecordCancel.addEventListener('click', async () => {
   const resume = previousRecordingView && isRecording;
   const stopped = await stopCapture();
   await discardRerecordActions();
-  const resumed = resume && stopped?.ok ? await startCapture() : null;
+  const resumed = resume && stopped?.ok ? await startCapture({ rerecord: false }) : null;
   endRerecord();
   settleFocus('recording');
   updateRecordingUI();
@@ -2157,8 +2207,7 @@ async function refreshViewAfterSync() {
   if (recording) {
     activeRecording = recording;
     // The badge says Recording only while capture goes to this recording.
-    const live = await adapter.loadLiveState();
-    isRecording = live.recording === true && live.activeRecordingId === recording.recording_id;
+    isRecording = await isCapturing(recording.recording_id);
     updateRecordingUI();
     // Redrawn even while another view covers it, so going back shows it.
     activeSteps = resolveActiveSteps(recording);
@@ -2355,11 +2404,11 @@ const controlExecutor = createControlExecutor({
   getState: () => ({
     project: activeProject,
     recording: activeRecording,
-    capturing: isRecording,
+    capturing: isRecording && activeRecording !== null,
     pendingCount,
     stepCount: activeRecording ? activeSteps.length : 0,
     rerecording: rerecordLogicalId !== null,
-    busy: commitInProgress,
+    busy: commitInProgress || rerecordOpening,
     storageQuota,
   }),
   createProject: holdingCommit(async (name) => {

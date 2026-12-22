@@ -105,6 +105,7 @@ test.describe('Desktop Re-record — leaving drains before it discards', () => {
       await page.waitForSelector('#view-project:not(.hidden)');
       // Past the drain's delivery, whichever order the panel took.
       await page.waitForTimeout(300);
+      await expect(page.locator('#recording-list')).not.toContainText('in no step');
 
       await openRecordingNamed('B');
       await page.waitForSelector('#view-recording:not(.hidden)');
@@ -117,9 +118,10 @@ test.describe('Desktop Re-record — leaving drains before it discards', () => {
   // capture without waiting for what the stop drains and cleared at once, so
   // the typing still open in the step left arrived after the clear and became
   // the re-record's first action, in a window only discarded actions had
-  // introduced.
+  // introduced. It belongs to the step the person was on, and is there again
+  // once the re-record ends.
   // https://github.com/Arsarneq/docent/issues/1125
-  test('regression_1125_what_the_stop_drains_at_a_re_record_start_is_discarded', async ({
+  test('regression_1125_what_the_stop_drains_at_a_re_record_start_waits_for_the_next_step', async ({
     page,
   }) => {
     await openPanel(page, server);
@@ -142,6 +144,57 @@ test.describe('Desktop Re-record — leaving drains before it discards', () => {
     await page.waitForTimeout(300);
 
     await expect(page.locator('#pending-action-count')).toHaveText('0');
+    await page.click('#btn-rerecord-cancel');
+    await expect(page.locator('#rerecord-banner')).toBeHidden();
+    await expect(page.locator('#pending-action-count')).toHaveText('1');
+    await expect(page.locator('#pending-action-list')).toContainText('held in the step left');
+  });
+
+  test('an action drained by the stop on the way out of a recording waits in that recording', async ({
+    page,
+  }) => {
+    await openPanel(page, server);
+    await seedRecordedStep(page, {
+      project: 'P',
+      recording: 'A',
+      actions: [click('a')],
+      narration: 'a1',
+    });
+    await page.evaluate(
+      (drained) => {
+        window.__drainOnNextStop = drained;
+      },
+      { ...click('held on leaving'), timestamp: Date.now() },
+    );
+    await page.click('#bc-project');
+    await page.waitForSelector('#view-project:not(.hidden)');
+    await expect(page.locator('#recording-list')).toContainText('1 captured action in no step');
+  });
+
+  // The backend numbers each capture's actions from the start. Pause ends a
+  // capture as every other stop does, so the actions of the next one follow
+  // those already waiting.
+  test('actions captured after a pause follow the ones captured before it', async ({ page }) => {
+    await openPanel(page, server);
+    await seedRecordedStep(page, {
+      project: 'P',
+      recording: 'A',
+      actions: [click('a')],
+      narration: 'a1',
+    });
+    const captured = (text, seq) => ({ ...click(text), timestamp: Date.now(), sequence_id: seq });
+    await fireCaptureActions(page, [captured('before 1', 1), captured('before 2', 2)]);
+    await expect(page.locator('#pending-action-count')).toHaveText('2');
+    await page.click('#btn-toggle-recording');
+    await expect(page.locator('#recording-badge')).toHaveText('Paused');
+    await page.click('#btn-toggle-recording');
+    await expect(page.locator('#recording-badge')).toHaveText('Recording');
+    await fireCaptureActions(page, [captured('after', 1)]);
+    await expect(page.locator('#pending-action-list li')).toContainText([
+      'before 1',
+      'before 2',
+      'after',
+    ]);
   });
 
   // Cancel on a re-record opened while paused ends its capture: the stop's
