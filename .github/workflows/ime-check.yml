@@ -1,0 +1,32 @@
+# Temporary, on this branch only: measures the first Japanese composition on
+# fresh Windows runners for docent#1181. Removed before the pull request.
+name: ime-check
+on:
+  push:
+    branches: [claude/project-thread-14149h]
+permissions:
+  contents: read
+jobs:
+  first:
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        copy: [1, 2]
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - shell: powershell
+        run: |
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\out" | Out-Null
+          powershell -NoProfile -ExecutionPolicy Bypass -File .github/ime-check/first-composition.ps1 -Out "$env:RUNNER_TEMP\out"
+          Get-ChildItem "$env:RUNNER_TEMP\out\*.txt" | ForEach-Object { "=== $($_.Name)"; Get-Content -Encoding UTF8 $_.FullName }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: out-${{ matrix.copy }}
+          path: ${{ runner.temp }}/out
+          retention-days: 7
