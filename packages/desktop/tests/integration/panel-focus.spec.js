@@ -1,14 +1,15 @@
 /**
- * Desktop Panel — focus after a view switch
+ * Desktop Panel — where focus is
  *
- * Each switch from one view to another that a person makes with the keyboard
- * leaves focus on a control the person can see, so the next key does
- * something. Every control is reached with Tab and worked with Enter. The
- * extension's panel is checked the same way in
+ * After every switch, press, delete, error, message and redraw focus is on the
+ * control the person carries on from (accessibility.md, "Focus is where the
+ * person carries on"), so the next key does something. The ways are worked with
+ * the mouse and with the keyboard: Tab to the control and Enter. The extension's panel
+ * is checked the same way in
  * `packages/extension/tests/e2e/specs/panel-focus.spec.js`.
  *
- * Covers issue #987, the follow-up to #973 (the New project and New recording
- * forms and the step commit).
+ * Covers issues #987 (a view switch), #1120 and #1171 (going back, redraws,
+ * errors, waiting controls and held keys).
  */
 
 import { test, expect } from './coverage-fixture.js';
@@ -184,6 +185,17 @@ async function withSteps(page, names) {
   await recordingNamed(page, 'Rec');
   for (const name of names) await commitOne(page, name);
 }
+
+/** Make every save the panel asks for from here on fail, as late as a slow disk. */
+const failSaves = (page) =>
+  page.evaluate(() => {
+    const { invoke } = window.__TAURI__.core;
+    window.__TAURI__.core.invoke = async (cmd, args) => {
+      if (cmd !== 'save_state') return invoke(cmd, args);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      throw new Error('disk full');
+    };
+  });
 
 const row = (list, n, action) => `#${list} li:nth-child(${n}) [data-action="${action}"]`;
 const narration = (n) => `#step-list li:nth-child(${n}) .step-narration`;
@@ -473,25 +485,59 @@ test.describe('Desktop Panel — keys held down, choices and other windows', () 
     }
   });
 
-  test('regression_1171_a_question_gives_focus_back_to_a_row_drawn_again_meanwhile', async ({
+  test('regression_1171_a_step_that_could_not_be_saved_leaves_focus_where_the_next_starts', async ({
     page,
   }) => {
-    await openPanel(page, server);
-    await projectNamed(page, 'Alpha');
-    await page.click('#bc-projects');
-    await toView(page, 'view-projects');
-    const del = page.locator(row('project-list', 1, 'delete'));
-    await del.click();
-    await expect(page.locator('#panel-dialog-cancel')).toBeFocused();
-    // What a sync that ends does: the same rows, as new elements.
-    await page.evaluate(() => {
-      const list = document.getElementById('project-list');
-      list.replaceChildren(...[...list.children].map((each) => each.cloneNode(true)));
-    });
-    await expect(page.locator('#panel-dialog-cancel')).toBeFocused();
-    await page.keyboard.press('Escape');
+    await withSteps(page, ['one']);
+    await failSaves(page);
+    await fireCaptureActions(page, [SUBMIT_CLICK]);
+    await page.fill('#narration-input', 'two');
+    await page.click('#btn-commit-step');
+    await expect(page.locator('#panel-dialog-message')).toContainText('Save failed');
+    // The button the message was opened from is off until there is a next step.
+    await page.keyboard.press('Enter');
     await expect(page.locator('#panel-dialog')).toBeHidden();
-    await expect(del).toBeFocused();
+    await expect(page.locator('#btn-commit-step')).toBeDisabled();
+    await expect(page.locator('#narration-input')).toBeFocused();
+  });
+
+  // Typing metadata while a slow disk refuses the save: the message comes in
+  // the notice, so the field keeps focus.
+  async function noticeWhileTyping(page) {
+    await openPanel(page, server);
+    await projectNamed(page, 'Meta');
+    await page.click('#project-metadata-section summary');
+    await page.click('#btn-add-project-metadata');
+    await failSaves(page);
+    await page.keyboard.type('owner');
+    // Leaving the key saves it.
+    await page.keyboard.press('Tab');
+    await expect(page.locator('#panel-notice')).toContainText('Save failed');
+    await page.keyboard.type('Ada');
+  }
+
+  test('regression_1171_dismiss_gives_focus_back_to_the_field_typed_in', async ({ page }) => {
+    await noticeWhileTyping(page);
+    await page.click('#panel-notice-dismiss');
+    await expect(page.locator('#panel-notice')).toBeHidden();
+    const value = page.locator('#project-metadata-list .metadata-value');
+    await expect(value).toBeFocused();
+    await page.keyboard.type(' L');
+    await expect(value).toHaveValue('Ada L');
+  });
+
+  test('regression_1171_dismiss_by_key_gives_focus_back_to_the_control_before_it', async ({
+    page,
+  }) => {
+    await noticeWhileTyping(page);
+    await tabTo(page, '#panel-notice-dismiss');
+    await page.keyboard.press('Shift+Tab');
+    const before = await focusState(page);
+    expect(before).toMatch(/^visible /);
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#panel-notice')).toBeHidden();
+    expect(await focusState(page)).toBe(before);
   });
 
   test('regression_1171_the_scroll_stays_over_a_redraw', async ({ page }) => {

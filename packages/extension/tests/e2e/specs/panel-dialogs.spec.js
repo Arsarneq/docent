@@ -254,8 +254,13 @@ test('a project an automatic sync removed is told without taking focus', async (
   await expect(page.locator('#panel-notice')).toContainText('Alpha');
   await expect(dialog(page)).toBeHidden();
   await expect(page.locator('#panel-notice-dismiss')).not.toBeFocused();
+  // Typing goes on where it was when the notice is dismissed.
+  await page.click('#btn-settings');
+  await page.fill('#settings-sync-url', 'https://sync.');
   await page.click('#panel-notice-dismiss');
   await expect(page.locator('#panel-notice')).toBeHidden();
+  await page.keyboard.type('test');
+  await expect(page.locator('#settings-sync-url')).toHaveValue('https://sync.test');
 });
 
 test('a panel closed with a question open deletes nothing', async ({

@@ -1,23 +1,21 @@
 /**
- * Panel — focus after a view switch
+ * Panel — where focus is
  *
- * Each switch from one view to another that a person makes with the keyboard
- * leaves focus on a control the person can see, so the next key does
- * something. Every control is reached with Tab and worked with Enter. The
- * desktop panel is checked the same way in
+ * After every switch, press, delete, error, message and redraw focus is on the
+ * control the person carries on from (accessibility.md, "Focus is where the
+ * person carries on"), so the next key does something. The ways are worked with
+ * the mouse and with the keyboard: Tab to the control and Enter. The desktop panel
+ * is checked the same way in
  * `packages/desktop/tests/integration/panel-focus.spec.js`.
  *
- * Covers issue #987, the follow-up to #973 (the New project and New recording
- * forms and the step commit).
+ * Covers issues #987 (a view switch), #1120 and #1171 (going back, redraws,
+ * errors, waiting controls and held keys).
  */
 
 import { test as base, expect, chromium } from '../helpers/guarded-test.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import {
-  onPanelDialog,
-  oncePanelDialog,
-} from '../../../../shared/tests/support/panel-dialog-events.js';
+import { onPanelDialog } from '../../../../shared/tests/support/panel-dialog-events.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const extensionPath = path.resolve(__dirname, '../../..');
@@ -724,7 +722,10 @@ test.describe('Panel — keys held down, choices and other windows', () => {
     await expect(page.locator('#narration-input')).toBeFocused();
   });
 
-  test('regression_1171_the_scroll_stays_over_a_redraw', async ({ panelPage: page }) => {
+  test('regression_1171_the_scroll_stays_over_a_redraw', async ({
+    panelPage: page,
+    serviceWorker,
+  }) => {
     await projectNamed(page, 'Meta');
     await recordingNamed(page, 'First');
     await page.click('#bc-project');
@@ -735,11 +736,9 @@ test.describe('Panel — keys held down, choices and other windows', () => {
       document.body.style.minHeight = '4000px';
       window.scrollTo(0, 1500);
     });
-    // Two redraws in a row, by the rename that draws the project again.
-    for (const name of ['Meta 2', 'Meta 3']) {
+    for (let sync = 0; sync < 2; sync++) {
       const before = await open.elementHandle();
-      await oncePanelDialog(page, (dialog) => dialog.accept(name));
-      await page.evaluate(() => document.getElementById('project-title').click());
+      await syncEnded(serviceWorker);
       await expect.poll(() => before.evaluate((el) => el.isConnected)).toBe(false);
       await expect(open).toBeFocused();
     }
@@ -785,6 +784,38 @@ test.describe('Panel — keys held down, choices and other windows', () => {
     await pressOn(page, '#bc-projects');
     await toView(page, 'view-projects');
     await expect(page.locator('#project-list li')).toHaveCount(2);
+    await expect(page.locator(row('project-list', 2, 'open'))).toBeFocused();
+  });
+
+  test('regression_1171_a_way_back_under_a_message_still_ends_on_the_row_in_its_place', async ({
+    panelPage: page,
+  }) => {
+    for (const name of ['Alpha', 'Bravo', 'Charlie']) {
+      await projectNamed(page, name);
+      if (name === 'Bravo') await recordingNamed(page, 'Rec');
+      await page.click('#bc-projects');
+      await toView(page, 'view-projects');
+    }
+    const project_id = await page
+      .locator('#project-list li')
+      .nth(1)
+      .getAttribute('data-project-id');
+    await pressOn(page, row('project-list', 2, 'open'));
+    await toView(page, 'view-project');
+    // Another window deletes it.
+    await page.evaluate(
+      (id) => chrome.runtime.sendMessage({ type: 'PROJECT_DELETE', project_id: id }),
+      project_id,
+    );
+    await pressOn(page, row('recording-list', 1, 'open'));
+    // The panel goes back to the list while the message is up.
+    await expect(page.locator('#panel-dialog-message')).toContainText('Open failed');
+    await toView(page, 'view-projects');
+    await expect(page.locator('#project-list li')).toHaveCount(2);
+    while (await page.locator('#panel-dialog').isVisible()) {
+      await page.keyboard.press('Enter');
+      await page.waitForTimeout(100);
+    }
     await expect(page.locator(row('project-list', 2, 'open'))).toBeFocused();
   });
 

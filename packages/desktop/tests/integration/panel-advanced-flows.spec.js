@@ -1077,6 +1077,29 @@ test.describe('Desktop Panel — A recording deleted while a sync runs', () => {
     expect(await recordingNames(page, 'P')).toEqual({ here: ['R'], server: ['R'] });
   });
 
+  test('regression_1171_a_delete_question_a_sync_ends_under_gives_focus_back_to_its_button', async ({
+    page,
+  }) => {
+    await syncedProject(page, []);
+    const del = page.locator('#project-list li').first().locator('[data-action="delete"]');
+    const before = await del.elementHandle();
+    await page.evaluate(() => window.__syncServer.hold('first'));
+    await page.click('#btn-sync');
+    await page.waitForFunction(() => window.__syncServer.reached);
+    await del.click();
+    await expect(page.locator('#panel-dialog-cancel')).toBeFocused();
+    await page.evaluate(() => window.__syncServer.release());
+    // The sync draws the list again under the question.
+    await expect.poll(() => before.evaluate((el) => el.isConnected)).toBe(false);
+    await expect(page.locator('#panel-dialog-cancel')).toBeFocused();
+    await page.keyboard.press('Enter');
+    // What the sync did is told next.
+    await expect(page.locator('#panel-dialog-ok')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#panel-dialog')).toBeHidden();
+    await expect(del).toBeFocused();
+  });
+
   // A sync can remove what a delete question names while it waits: the answer
   // then deletes nothing and says so.
   test('a_project_a_sync_removed_while_its_delete_question_is_up_is_told', async ({ page }) => {

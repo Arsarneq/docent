@@ -64,7 +64,9 @@ From [`views.html`](../../../packages/shared/views/views.html) and
     was the last: on Open, the step's text or the metadata key, never on Delete.
     With no row left, it is on the control the view starts on, or on + Add for
     metadata. Done this step and Re-record leave focus where the step starts,
-    and + Add in the new key.
+    and + Add in the new key. OK on a message and Dismiss on the notice leave
+    it on the control the person came from; a message at startup leaves it on
+    the first view's.
   - **An address or a port that is refused** has focus in its field, which is
     marked invalid and names the error's text as its description.
   - **A redraw the person did not ask for**, after a sync for example, keeps
@@ -100,7 +102,9 @@ From [`views.html`](../../../packages/shared/views/views.html) and
   field, on Cancel for a destructive question, and otherwise on OK; Escape
   answers as Cancel does, and an Enter or Space still held from before it
   opened answers nothing. When it closes, focus is back on the control it
-  was opened from, or where the rule above puts it when that control is gone.
+  was opened from, or where the rule above puts it: when that control is gone
+  or can no longer be used, and when the press that led to the message also
+  moves focus on.
   The notice beside it carries `role="status"` and takes no focus.
 - Focus indication: text, textarea, and password inputs replace the default
   outline with an accent border plus a shadow ring; every other control

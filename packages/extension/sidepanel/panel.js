@@ -1457,8 +1457,8 @@ async function confirmDeleteStep(logical_id) {
   const recording = held?.project?.recordings?.find((r) => r.recording_id === ids.recording_id);
   const now = recording && resolveActiveSteps(recording).find((s) => s.logical_id === logical_id);
   if (recording && now?.uuid !== shown) {
-    // Told before the redraw, which may put focus in the step's text: a message
-    // that comes while focus is in a field goes to the notice.
+    // Told before the redraw, which may put focus in the box for the next
+    // step: a message that comes while focus is in a field goes to the notice.
     dialogs.alert(changedMeanwhileText('step'));
     // Redrawn in place: capture may be running into this recording.
     await refreshViewAfterSync(dialogs.notice);

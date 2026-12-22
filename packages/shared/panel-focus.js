@@ -67,7 +67,7 @@ const LISTS = [
 ];
 
 /** What a row's controls are told apart by, beside `data-action`. */
-const ROW_PARTS = ['.step-narration', '.metadata-key', '.metadata-value', '.metadata-remove'];
+const ROW_PARTS = ['.step-narration'];
 
 /** The kinds of attention badge: a row can hold one of each, with one action. */
 const BADGE_KINDS = ['.attention-badge--conflict', '.attention-badge--review'];
@@ -96,6 +96,16 @@ function isUsable(el) {
 /** Whether `el` can be seen but not used for now, as a button is while it works. */
 function isWaiting(el) {
   return isInSight(el) && el.disabled === true;
+}
+
+/** Whether `el` is in the panel's dialog while it is open: it keeps its own focus. */
+function inDialog(el) {
+  return !!el?.closest?.('dialog[open]');
+}
+
+/** Whether `el` is in the panel's notice. */
+function inNotice(el) {
+  return !!el.closest?.('#panel-notice');
 }
 
 /** The rows of the list `spec` describes. */
@@ -182,6 +192,9 @@ export function createPanelFocus(views) {
   /** The control in sight the person pressed to switch the view, until it is switched. */
   let switchPressed = null;
 
+  /** The move that came due while a dialog was up; made once it has closed. */
+  let afterDialog = null;
+
   function hold(el, { lost = false, due = false } = {}) {
     held = { el, name: nameOf(el), lost, due };
   }
@@ -190,6 +203,12 @@ export function createPanelFocus(views) {
   function focusIsLost() {
     const active = document.activeElement;
     return !active || active === document.body || !isUsable(active);
+  }
+
+  /** Make `move` now, or, while a dialog has focus, once it has closed. */
+  function outsideDialog(move) {
+    if (inDialog(document.activeElement)) afterDialog = move;
+    else move();
   }
 
   /** Focus `el`, or, while the panel does not have the keyboard, once it has. */
@@ -243,7 +262,11 @@ export function createPanelFocus(views) {
     shownView = view;
     const pressed = switchPressed;
     switchPressed = null;
-    if (step.kind === 'same') return;
+    if (step.kind !== 'same') outsideDialog(() => land(view, step, pressed));
+  }
+
+  /** Put focus where `step` of the trail ends, in `view`; `pressed` is what switched it. */
+  function land(view, step, pressed) {
     // Focus on a control still in sight is the person's, unless that control
     // is what they switched the view with.
     if (!focusIsLost() && document.activeElement !== pressed) return;
@@ -261,12 +284,27 @@ export function createPanelFocus(views) {
   }
 
   function goTo(control, from = null) {
-    if (!isUsable(control)) return;
-    if (focusIsLost() || (from && document.activeElement === from)) focus(control);
+    outsideDialog(() => {
+      if (!isUsable(control)) return;
+      if (focusIsLost() || (from && document.activeElement === from)) focus(control);
+    });
   }
 
   function goToStart(view, from) {
     goTo(startOf(view), from);
+  }
+
+  /**
+   * A dialog has closed. The browser gives focus back to the control it was
+   * opened from; what is left is a move that waited, and a control that is
+   * gone or off.
+   */
+  function closed() {
+    if (inDialog(document.activeElement)) return;
+    const move = afterDialog;
+    afterDialog = null;
+    move?.();
+    settle();
   }
 
   function fieldError(field, line, message) {
@@ -280,11 +318,12 @@ export function createPanelFocus(views) {
     if (document.hasFocus()) field.focus();
   }
 
-  // A dialog keeps its own focus and gives it back when it closes.
-  const inDialog = (el) => !!el.closest?.('dialog');
-
   document.addEventListener('focusin', (e) => {
-    if (!inDialog(e.target)) hold(e.target);
+    if (inDialog(e.target)) return;
+    // The notice's Dismiss goes away when it is pressed: focus is due back on
+    // the control the person came from.
+    if (!inNotice(e.target)) hold(e.target);
+    else if (held) held.lost = true;
   });
   document.addEventListener('pointerdown', (e) => {
     if (inDialog(e.target) || e.target.closest(TAKES_FOCUS)) return;
@@ -324,9 +363,8 @@ export function createPanelFocus(views) {
   );
 
   window.addEventListener('focus', settle);
-  // The browser gives focus back to the control a dialog was opened from,
-  // unless a redraw took it meanwhile. `close` does not bubble.
-  document.addEventListener('close', settle, true);
+  // `close` does not bubble.
+  document.addEventListener('close', closed, true);
   new MutationObserver(settle).observe(document.body, {
     subtree: true,
     childList: true,
