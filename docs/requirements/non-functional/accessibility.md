@@ -36,20 +36,46 @@ From [`views.html`](../../../packages/shared/views/views.html) and
   rename on Enter or Space, as a click does. The step's text, which opens the
   step's recorded actions, takes focus and opens them on Enter or Space. A
   focused step's text moves the step up or down one place on Alt+Up and
-  Alt+Down, as a drag does; focus stays on the moved step, and a status region
-  says its new place ("Step 2 moved to place 1 of 3").
-- Focus lands where the person carries on: New project and New recording open with
-  focus in the name field, so a name can be typed at once. After Done this
-  step, focus is in "What are you about to do?", or on the chosen step type in
-  simple mode; focus the person moved elsewhere while the step was saved stays
-  there. Every other switch to another view, and cancelling a re-record,
-  leaves focus on a control the person can see: one already focused stays,
-  otherwise the control the view starts from takes it (+ New in the projects
-  list, + New recording in a project, "What are you about to do?" or the step
-  type in a recording, Back in a step's actions, its history and Settings),
-  or else the view's first control. A redraw of the view already shown moves
-  no focus, and a switch made while the panel does not have the keyboard moves
-  none.
+  Alt+Down, as a drag does; focus stays on the moved step, which stays in
+  view, and a status region says its new place ("Step 2 moved to place 1 of
+  3").
+- Focus is where the person carries on, by one rule in both panels
+  ([`panel-focus.js`](../../../packages/shared/panel-focus.js)):
+  - **A view the person opens** has focus on its first field, or on the control
+    it starts from, never one that deletes or discards:
+
+    | View                                                                                    | Focus starts on                                                     |
+    | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+    | Projects list                                                                           | + New                                                               |
+    | New project, New recording                                                              | The name, so it can be typed at once                                |
+    | Project                                                                                 | + New recording                                                     |
+    | Recording                                                                               | "What are you about to do?", or the chosen step type in simple mode |
+    | Choice of recordings to dispatch                                                        | Send all, which opens the confirmation                              |
+    | Dispatch confirmation                                                                   | Send                                                                |
+    | A step's actions, its history, Settings, a dispatch's result, a sync review or conflict | Back                                                                |
+
+  - **Going back** returns focus to the control the person left from: the row
+    of the project or recording just open, a step's text, its History, its
+    Re-record, a review or conflict badge, or the Settings button. Where that
+    row is gone, the row in its place has it.
+  - **A pressed control that goes away** passes focus on. A control that waits
+    while it works (Sync, for one) has focus again when it is done. A deleted
+    row leaves focus on the row that takes its place, or the one before where it
+    was the last: on Open, the step's text or the metadata key, never on Delete.
+    With no row left, it is on the control the view starts on, or on + Add for
+    metadata. Done this step and Re-record leave focus where the step starts,
+    and + Add in the new key.
+  - **An address or a port that is refused** has focus in its field, which is
+    marked invalid and names the error's text as its description.
+  - **A redraw the person did not ask for**, after a sync for example, keeps
+    focus on the same control, the cursor at its place in the text and the
+    panel scrolled where it was.
+  - **Focus moves only as an answer to the person's own action or to keep the
+    control they were on**, and only while the panel has the keyboard, so it is
+    never taken from another window; a move due meanwhile is made when the
+    person returns to the panel. Focus the person moved stays, and where nothing
+    had focus a redraw gives it to nothing. A key press works only the control
+    it went down on, not the one focus moves to, however long it is held.
 - The four radio option groups (step type and expectation in the recording
   view; theme and recording mode in Settings) are native radio inputs
   grouped under `role="radiogroup"`, each group named by an `aria-label`.
