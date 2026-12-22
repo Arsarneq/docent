@@ -177,3 +177,37 @@ for (const width of WIDTHS) {
     });
   });
 }
+
+// Regression: #1167 — the Local control setup block sat flush against both edges
+// of the panel. https://github.com/Arsarneq/docent/issues/1167
+for (const width of WIDTHS) {
+  test.describe(`Panel — Local control block at ${width} px`, () => {
+    test('regression_1167_local_control_keeps_the_side_margin', async ({ panelPage }) => {
+      await panelPage.setViewportSize({ width, height: 800 });
+      await panelPage.click('#btn-settings');
+      await panelPage.waitForSelector('#view-settings:not(.hidden)', { timeout: 5000 });
+      await panelPage.click('#btn-control-channel');
+      await panelPage.waitForSelector('#control-channel-setup:not(.hidden)', { timeout: 5000 });
+
+      const found = await panelPage.evaluate(() => {
+        const block = document.getElementById('control-channel-setup');
+        const back = document.getElementById('btn-settings-back').getBoundingClientRect();
+        const edge = Math.max(document.documentElement.clientWidth, 280);
+        const boxes = [...block.children]
+          .map((el) => el.getBoundingClientRect())
+          .filter((box) => box.width > 0);
+        return {
+          // The views' own side margin, as the Back button shows it.
+          margin: back.left,
+          left: Math.min(...boxes.map((box) => box.left)),
+          right: edge - Math.max(...boxes.map((box) => box.right)),
+          aboveView: back.top - Math.max(...boxes.map((box) => box.bottom)),
+        };
+      });
+
+      expect(found.left, 'left side margin').toBeGreaterThanOrEqual(found.margin);
+      expect(found.right, 'right side margin').toBeGreaterThanOrEqual(found.margin);
+      expect(found.aboveView, 'gap down to the view').toBeGreaterThan(0);
+    });
+  });
+}
