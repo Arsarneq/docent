@@ -471,6 +471,27 @@ test.describe('Desktop Panel — keys held down, choices and other windows', () 
     await expect(page.locator('#narration-input')).toBeFocused();
   });
 
+  test('regression_1171_focus_moved_on_while_a_step_is_saved_stays_there', async ({ page }) => {
+    await withSteps(page, ['one']);
+    await fireCaptureActions(page, [SUBMIT_CLICK]);
+    await page.fill('#narration-input', 'two');
+    await page.evaluate(() => {
+      const { invoke } = window.__TAURI__.core;
+      const held = new Promise((resolve) => (window.letSave = resolve));
+      window.__TAURI__.core.invoke = async (cmd, args) => {
+        if (cmd === 'save_state') await held;
+        return invoke(cmd, args);
+      };
+    });
+    await page.click('#btn-commit-step');
+    const history = page.locator(row('step-list', 1, 'history'));
+    await history.focus();
+    await page.evaluate(() => window.letSave());
+    // The list is drawn again with the new step, and the row is still theirs.
+    await expect(page.locator('.step-item')).toHaveCount(2);
+    await expect(history).toBeFocused();
+  });
+
   test('regression_1171_a_press_that_leaves_focus_alone_is_no_click_beside', async ({ page }) => {
     await withSteps(page, ['one', 'two']);
     await page.locator(narration(1)).focus();

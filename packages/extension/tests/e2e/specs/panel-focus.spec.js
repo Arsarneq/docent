@@ -223,8 +223,8 @@ test.describe('Panel — focus after a view switch', () => {
 
 // ─── Going back, redraws and errors (docent#1171) ─────────────────────────────
 
-async function commitOne(page, serviceWorker, name) {
-  await serviceWorker.evaluate(async () => {
+const captureOne = (serviceWorker) =>
+  serviceWorker.evaluate(async () => {
     await chrome.storage.local.set({
       pendingActions: [
         { type: 'click', timestamp: Date.now(), element: { text: 'OK', selector: '#ok' } },
@@ -232,6 +232,9 @@ async function commitOne(page, serviceWorker, name) {
       pendingCount: 1,
     });
   });
+
+async function commitOne(page, serviceWorker, name) {
+  await captureOne(serviceWorker);
   const steps = await page.locator('.step-item').count();
   await page.fill('#narration-input', name);
   await page.click('#btn-commit-step');
@@ -614,6 +617,33 @@ test.describe('Panel — keys held down, choices and other windows', () => {
     await expect(page.locator('#narration-input')).toBeFocused();
   });
 
+  test('regression_1171_focus_moved_on_while_a_step_is_saved_stays_there', async ({
+    panelPage: page,
+    serviceWorker,
+  }) => {
+    await withSteps(page, serviceWorker, ['one']);
+    await captureOne(serviceWorker);
+    await page.fill('#narration-input', 'two');
+    await page.evaluate(() => {
+      const real = chrome.runtime.sendMessage.bind(chrome.runtime);
+      const held = new Promise((resolve) => (window.letCommit = resolve));
+      chrome.runtime.sendMessage = async (message, ...rest) => {
+        if (message?.type === 'STEP_COMMIT') await held;
+        return real(message, ...rest);
+      };
+    });
+    await page.click('#btn-commit-step');
+    const history = page.locator(row('step-list', 1, 'history'));
+    await history.focus();
+    // The answer comes while the person is in another window.
+    await behind(page);
+    await page.evaluate(() => window.letCommit());
+    await expect(page.locator('.step-item')).toHaveCount(2);
+    await expect(page.locator('#narration-input')).toHaveValue('');
+    await inFront(page);
+    await expect(history).toBeFocused();
+  });
+
   test('regression_1171_a_press_that_leaves_focus_alone_is_no_click_beside', async ({
     panelPage: page,
     serviceWorker,
@@ -843,24 +873,16 @@ test.describe('Panel — keys held down, choices and other windows', () => {
     // The worker keeps the step and refuses to start capture again.
     await page.evaluate(() => {
       const real = chrome.runtime.sendMessage.bind(chrome.runtime);
-      chrome.runtime.sendMessage = async (message, ...rest) => {
-        const answer = await real(message, ...rest);
-        return message?.type === 'STEP_COMMIT'
-          ? { ...answer, resumeRefused: { error: 'No active recording' } }
-          : answer;
-      };
+      chrome.runtime.sendMessage = (message, ...rest) =>
+        message?.type === 'RECORDING_START'
+          ? Promise.resolve({ ok: false, error: 'No active recording' })
+          : real(message, ...rest);
     });
-    await serviceWorker.evaluate(() =>
-      chrome.storage.local.set({
-        pendingActions: [
-          { type: 'click', timestamp: Date.now(), element: { text: 'OK', selector: '#ok' } },
-        ],
-        pendingCount: 1,
-      }),
-    );
+    await captureOne(serviceWorker);
     await page.fill('#narration-input', 'two');
     await page.click('#btn-commit-step');
     await expect(page.locator('#panel-dialog-message')).toContainText('Resume failed');
+    await expect(page.locator('#recording-badge')).toHaveText('Paused');
     await page.keyboard.press('Enter');
     await expect(page.locator('#panel-dialog')).toBeHidden();
     await expect(page.locator('#narration-input')).toBeFocused();

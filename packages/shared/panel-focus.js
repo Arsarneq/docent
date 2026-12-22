@@ -209,6 +209,9 @@ export function createPanelFocus(views) {
     return !active || active === document.body || !isUsable(active);
   }
 
+  /** The control that has or last had focus, as it is drawn now, or null where it cannot be used. */
+  const heldNow = () => held && firstUsable(held.el, sameControl(held.name));
+
   /** Whether focus is the panel's to move: no dialog has it, and no other window. */
   const canMove = () => document.hasFocus() && !inDialog(document.activeElement);
 
@@ -288,7 +291,11 @@ export function createPanelFocus(views) {
     if (!isUsable(control)) return;
     whenAble(() => {
       if (!isUsable(control)) return;
-      if (focusIsLost() || (from && document.activeElement === from)) control.focus();
+      // A redraw may just have taken the control the person is on: it counts
+      // as theirs, drawn again.
+      const on = focusIsLost() ? heldNow() : document.activeElement;
+      if (!on || on === from) control.focus();
+      else settle();
     });
   }
 
