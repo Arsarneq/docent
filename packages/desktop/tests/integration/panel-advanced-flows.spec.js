@@ -1193,6 +1193,80 @@ test.describe('Desktop Panel — A server edit to a recording this client has no
   });
 });
 
+// The end of a sync draws the open project again (docent#1174).
+test.describe('Desktop Panel — metadata being typed when a sync ends', () => {
+  test('regression_1174_a_metadata_row_being_typed_stays_when_a_sync_ends', async ({ page }) => {
+    const syncServer = await syncedProject(page, []);
+    const rows = page.locator('#project-metadata-list .metadata-row');
+    const savedMetadata = () =>
+      page.evaluate(
+        () =>
+          JSON.parse(window.__TAURI__._getSavedState()).projects.find((p) => p.name === 'P')
+            .metadata,
+      );
+    await syncServer.syncWhile(async () => {
+      await openFromList(page, 'P');
+      await page.click('#project-metadata-section summary');
+      await page.click('#btn-add-project-metadata');
+      await rows.locator('.metadata-key').click();
+      await page.keyboard.type('env');
+      await page.keyboard.press('Tab');
+      await page.keyboard.type('staging');
+      // A whole number, which the stored map holds ahead of every other key.
+      await page.click('#btn-add-project-metadata');
+      await rows.nth(1).locator('.metadata-key').click();
+      await page.keyboard.type('1174');
+      await page.keyboard.press('Tab');
+      await page.keyboard.type('half');
+    });
+
+    const typing = rows.nth(1).locator('.metadata-value');
+    await expect(rows).toHaveCount(2);
+    await expect(typing).toHaveValue('half');
+    await expect(typing).toBeFocused();
+
+    // The typing goes on where it was, and is saved on leaving the field; the
+    // list then follows the stored map.
+    await page.keyboard.type(' typed');
+    await page.keyboard.press('Tab');
+    await expect.poll(savedMetadata).toEqual({ env: 'staging', 1174: 'half typed' });
+    await page.keyboard.press('Tab');
+    await expect(page.locator('#btn-add-project-metadata')).toBeFocused();
+    await expect(rows.first().locator('.metadata-key')).toHaveValue('1174');
+    await expect(rows).toHaveCount(2);
+  });
+
+  for (const [selector, open] of [
+    ['#new-project-name', (page) => page.click('#btn-new-project')],
+    [
+      '#new-recording-name',
+      async (page) => {
+        await openFromList(page, 'P');
+        await page.click('#btn-new-recording');
+      },
+    ],
+    [
+      '#narration-input',
+      async (page) => {
+        await openFromList(page, 'P', 'R');
+      },
+    ],
+    ['#settings-endpoint-url', (page) => page.click('#btn-settings')],
+    ['#settings-sync-api-key', (page) => page.click('#btn-settings')],
+  ]) {
+    test(`text being typed in ${selector} stays when a sync ends`, async ({ page }) => {
+      const syncServer = await syncedProject(page, []);
+      await syncServer.syncWhile(async () => {
+        await open(page);
+        await page.click(selector);
+        await page.keyboard.type('half ty');
+      });
+      await page.keyboard.type('ped');
+      await expect(page.locator(selector)).toHaveValue(/half typed$/);
+    });
+  }
+});
+
 // A recording open in the recording view is locked at the reconcile step
 // (sync protocol SP-7): a cycle sends it at the version the server holds, so
 // steps committed while it is open reach the server with the first sync after

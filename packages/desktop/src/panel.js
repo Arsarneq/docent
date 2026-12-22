@@ -87,8 +87,12 @@ import {
   renderStepList as renderStepListHtml,
   renderStepDetail as renderStepDetailHtml,
 } from '../shared/views/render.js';
-import { metadataRowsFor, collectMetadata } from '../shared/views/metadata-editor.js';
 import { createPanelFocus } from '../shared/panel-focus.js';
+import {
+  addMetadataRow,
+  drawMetadataList,
+  readMetadataList,
+} from '../shared/views/metadata-list.js';
 import {
   createProject,
   createRecording,
@@ -929,7 +933,7 @@ function renderProjectDetail() {
   recordingList.innerHTML = '';
 
   // Render project metadata
-  renderMetadataList(projectMetadataList, activeProject.metadata);
+  drawMetadataList(projectMetadataList, activeProject.project_id, activeProject.metadata);
 
   const recordings = activeProject.recordings ?? [];
   recordingsEmpty.classList.toggle('hidden', recordings.length > 0);
@@ -1178,7 +1182,7 @@ function enterRecordingView() {
   // Apply current recording mode visibility
   applyRecordingMode(recordingMode);
   // Render recording metadata
-  renderMetadataList(recordingMetadataList, activeRecording.metadata);
+  drawMetadataList(recordingMetadataList, activeRecording.recording_id, activeRecording.metadata);
   updateRecordingUI();
   renderStepList();
   showView('recording');
@@ -2472,90 +2476,46 @@ if (selfCaptureToggle) {
 
 // ─── Metadata editor ──────────────────────────────────────────────────────────
 
-function renderMetadataList(container, metadata) {
-  container.innerHTML = '';
-  for (const { key, text, stored } of metadataRowsFor(metadata)) {
-    const row = document.createElement('div');
-    row.className = 'metadata-row';
-    row.innerHTML = `
-      <input class="metadata-key" type="text" value="${escapeHtml(key)}" placeholder="key" />
-      <span class="metadata-eq">=</span>
-      <input class="metadata-value" type="text" value="${escapeHtml(text)}" placeholder="value (comma = list)" />
-      <button class="btn btn--ghost btn--sm metadata-remove" title="Remove" aria-label="Remove">&times;</button>
-    `;
-    // The stored entry the row was drawn from: the shared editor writes an
-    // untouched row back with it (shared/views/metadata-editor.js).
-    row.storedMetadata = stored;
-    container.appendChild(row);
-  }
-}
-
-/** The map a save writes for what the list holds now, over the map it was drawn from. */
-function readMetadataList(container, stored) {
-  const rows = [...container.querySelectorAll('.metadata-row')].map((row) => ({
-    key: row.querySelector('.metadata-key').value,
-    text: row.querySelector('.metadata-value').value,
-    stored: row.storedMetadata,
-  }));
-  return collectMetadata(rows, stored);
-}
-
-function addMetadataRow(container, pressed) {
-  const row = document.createElement('div');
-  row.className = 'metadata-row';
-  row.innerHTML = `
-    <input class="metadata-key" type="text" value="" placeholder="key" />
-    <span class="metadata-eq">=</span>
-    <input class="metadata-value" type="text" value="" placeholder="value (comma = list)" />
-    <button class="btn btn--ghost btn--sm metadata-remove" title="Remove" aria-label="Remove">&times;</button>
-  `;
-  container.appendChild(row);
-  panelFocus.goTo(row.querySelector('.metadata-key'), pressed);
+/** Save the metadata the list now shows on the project or recording it belongs to. */
+async function saveMetadata(holder, list) {
+  const { metadata, taken } = readMetadataList(list, holder.metadata);
+  if (metadata) holder.metadata = metadata;
+  else delete holder.metadata;
+  taken();
+  await saveState();
 }
 
 // Project metadata
 btnAddProjectMetadata.addEventListener('click', () => {
-  addMetadataRow(projectMetadataList, btnAddProjectMetadata);
+  panelFocus.goTo(addMetadataRow(projectMetadataList), btnAddProjectMetadata);
 });
 
 projectMetadataList.addEventListener('click', async (e) => {
   if (e.target.classList.contains('metadata-remove')) {
     e.target.closest('.metadata-row').remove();
-    const metadata = readMetadataList(projectMetadataList, activeProject.metadata);
-    if (metadata) activeProject.metadata = metadata;
-    else delete activeProject.metadata;
-    await saveState();
+    await saveMetadata(activeProject, projectMetadataList);
   }
 });
 
-projectMetadataList.addEventListener('change', async () => {
-  const metadata = readMetadataList(projectMetadataList, activeProject.metadata);
-  if (metadata) activeProject.metadata = metadata;
-  else delete activeProject.metadata;
-  await saveState();
-});
+projectMetadataList.addEventListener('change', () =>
+  saveMetadata(activeProject, projectMetadataList),
+);
 
 // Recording metadata
 btnAddRecordingMetadata.addEventListener('click', () => {
-  addMetadataRow(recordingMetadataList, btnAddRecordingMetadata);
+  panelFocus.goTo(addMetadataRow(recordingMetadataList), btnAddRecordingMetadata);
 });
 
 recordingMetadataList.addEventListener('click', async (e) => {
   if (e.target.classList.contains('metadata-remove')) {
     e.target.closest('.metadata-row').remove();
-    const metadata = readMetadataList(recordingMetadataList, activeRecording.metadata);
-    if (metadata) activeRecording.metadata = metadata;
-    else delete activeRecording.metadata;
-    await saveState();
+    await saveMetadata(activeRecording, recordingMetadataList);
   }
 });
 
-recordingMetadataList.addEventListener('change', async () => {
-  const metadata = readMetadataList(recordingMetadataList, activeRecording.metadata);
-  if (metadata) activeRecording.metadata = metadata;
-  else delete activeRecording.metadata;
-  await saveState();
-});
+recordingMetadataList.addEventListener('change', () =>
+  saveMetadata(activeRecording, recordingMetadataList),
+);
 
 // ─── Init ─────────────────────────────────────────────────────────────────────
 

@@ -40,7 +40,9 @@ const STAYING_SWITCHES = '#btn-settings, #bc-projects, #bc-project';
  * The panel's lists: how a row is told from the others when the list is drawn
  * again, the control a row starts on, and the control that takes focus when
  * the last row goes (the view's own start when none is named). `opensItem`: the
- * rows are the projects or recordings a view is opened on.
+ * rows are the projects or recordings a view is opened on. The metadata lists
+ * are not drawn again while focus is in them (views/metadata-list.js), so their
+ * rows are not told apart.
  */
 const LISTS = [
   {
@@ -58,7 +60,7 @@ const LISTS = [
   { list: 'step-list', idOf: (row) => row.dataset.logical, start: '.step-narration' },
   ...['project', 'recording'].map((owner) => ({
     list: `${owner}-metadata-list`,
-    idOf: (row) => row.querySelector('.metadata-key')?.value,
+    idOf: () => undefined,
     start: '.metadata-key',
     whenEmpty: `btn-add-${owner}-metadata`,
   })),
@@ -127,11 +129,10 @@ function sameControl(name) {
     return document.getElementById(name.within)?.querySelector(name.part) ?? null;
   const spec = LISTS.find(({ list }) => list === name.list);
   const rows = rowsOf(spec);
-  if (!name.rowId) return null; // a metadata row with no key yet is not told from another
-  // Metadata keys may repeat while they are typed: the row in the same place first.
-  const row = [rows[name.index], ...rows].find((each) => each && spec.idOf(each) === name.rowId);
+  const row = name.rowId && rows.find((each) => spec.idOf(each) === name.rowId);
+  if (!row) return null;
   // A badge whose kind changed is still the same badge.
-  return row?.querySelector(name.part + name.badge) ?? row?.querySelector(name.part) ?? null;
+  return row.querySelector(name.part + name.badge) ?? row.querySelector(name.part);
 }
 
 /** What stands where the row of a gone control stood. */
@@ -152,13 +153,6 @@ function openedFrom(item) {
     if (row) return { rowId: item, control: row.querySelector(spec.start) };
   }
   return null;
-}
-
-/** Give `el` the place in its text and the selection `from` had. */
-function keepCaret(from, el) {
-  // Null on a control with no text selection, a button or a radio.
-  if (from === el || from.selectionStart == null || el.selectionStart == null) return;
-  el.setSelectionRange(from.selectionStart, from.selectionEnd, from.selectionDirection);
 }
 
 /**
@@ -242,7 +236,6 @@ export function createPanelFocus(views) {
     }
     // The person may have scrolled on since: what they look at stays in view.
     target.focus({ preventScroll: !due });
-    if (target === again) keepCaret(el, target);
   }
 
   function show(view, item = null) {
@@ -290,12 +283,9 @@ export function createPanelFocus(views) {
   // A dialog keeps its own focus and gives it back when it closes.
   const inDialog = (el) => !!el.closest?.('dialog');
 
-  // Typing renames a metadata row, so a control is named again as it is typed in.
-  for (const type of ['focusin', 'input']) {
-    document.addEventListener(type, (e) => {
-      if (!inDialog(e.target)) hold(e.target);
-    });
-  }
+  document.addEventListener('focusin', (e) => {
+    if (!inDialog(e.target)) hold(e.target);
+  });
   document.addEventListener('pointerdown', (e) => {
     if (inDialog(e.target) || e.target.closest(TAKES_FOCUS)) return;
     // A press on the page's own scrollbar is no press beside the controls.

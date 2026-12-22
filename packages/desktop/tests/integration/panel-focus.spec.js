@@ -469,33 +469,26 @@ test.describe('Desktop Panel — keys held down, choices and other windows', () 
     }
   });
 
-  test('regression_1171_the_caret_and_the_scroll_stay_over_a_redraw', async ({ page }) => {
+  test('regression_1171_the_scroll_stays_over_a_redraw', async ({ page }) => {
     await openPanel(page, server);
     await projectNamed(page, 'Meta');
-    await page.click('#project-metadata-section summary');
-    await page.click('#btn-add-project-metadata');
-    await page.keyboard.type('owner');
-    await page.keyboard.press('Tab');
-    await page.keyboard.type('someone');
-    await page.keyboard.press('Shift+Tab');
-    await page.keyboard.press('Home');
-    await page.keyboard.press('ArrowRight');
-    await page.keyboard.press('ArrowRight');
-    const key = page.locator('#project-metadata-list .metadata-key');
-    // The person scrolls on, away from the field.
+    await recordingNamed(page, 'First');
+    await page.click('#bc-project');
+    const open = page.locator('#recording-list [data-action="open"]');
+    await open.focus();
+    // The person scrolls on, away from the row.
     await page.evaluate(() => {
       document.body.style.minHeight = '4000px';
       window.scrollTo(0, 1500);
     });
     // Two redraws in a row, by the rename that draws the project again.
     for (const name of ['Meta 2', 'Meta 3']) {
-      const before = await key.elementHandle();
+      const before = await open.elementHandle();
       page.once('dialog', (dialog) => dialog.accept(name));
       await page.evaluate(() => document.getElementById('project-title').click());
       await expect.poll(() => before.evaluate((el) => el.isConnected)).toBe(false);
-      await expect(key).toBeFocused();
+      await expect(open).toBeFocused();
     }
-    expect(await key.evaluate((el) => el.selectionStart)).toBe(2);
     expect(await page.evaluate(() => window.scrollY)).toBe(1500);
   });
 
