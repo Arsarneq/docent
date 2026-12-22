@@ -163,6 +163,33 @@ for (const theme of THEMES)
       expect(violations, formatViolations(violations)).toHaveLength(0);
     });
 
+    test('the panel dialog and notice have no violations', async ({ page }) => {
+      await openThemedPanel(page, theme);
+      await seedRecordedStep(page, {
+        project: 'Test Project',
+        recording: 'Flow',
+        actions: [OK_CLICK],
+        narration: 'Click OK',
+      });
+      const scan = async () => {
+        await expect(page.locator('#panel-dialog')).toBeVisible();
+        const violations = await runAxe(page);
+        expect(violations, formatViolations(violations)).toHaveLength(0);
+        await page.keyboard.press('Escape');
+      };
+      await page.locator('#step-list [data-action="delete"]').click();
+      await scan();
+      await page.click('#recording-title');
+      await scan();
+      await page.evaluate(async () => {
+        const { createDocumentDialogs } = await import('./shared/views/dialogs.js');
+        createDocumentDialogs(document).notice('A message nothing waits for.');
+      });
+      await expect(page.locator('#panel-notice')).toBeVisible();
+      const violations = await runAxe(page);
+      expect(violations, formatViolations(violations)).toHaveLength(0);
+    });
+
     // Regression: #1080 — the warning's red text on the soft accent
     // background was below 4.5 to 1 in the light theme, and no scan showed it.
     // https://github.com/Arsarneq/docent/issues/1080
