@@ -5,18 +5,52 @@ on:
 permissions:
   contents: read
 jobs:
-  probe:
+  calibrate:
     runs-on: windows-latest
     timeout-minutes: 15
     strategy:
       fail-fast: false
-      max-parallel: 12
       matrix:
         variant: [as-is, read-first]
-        n: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+        threads: [8, 16, 32]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: ./probe/first-start.ps1 -Variant ${{ matrix.variant }}
-        shell: pwsh
+      - shell: pwsh
+        run: |
+          Start-Process pwsh -WindowStyle Hidden -ArgumentList '-File','probe/load.ps1','-Threads','${{ matrix.threads }}'
+          do { Start-Sleep 1 } until ((Test-Path "$env:TEMP\load.txt") -and (Get-Content "$env:TEMP\load.txt").Count -ge 2)
+          ./probe/first-start.ps1 -Variant ${{ matrix.variant }}-load${{ matrix.threads }}
+          Get-Content "$env:TEMP\load.txt" | Select-Object -First 20
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: toolchain
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            packages/desktop/src-tauri/target
+          key: ${{ runner.os }}-cargo-rust-tests-${{ steps.toolchain.outputs.cachekey }}-${{ hashFiles('packages/desktop/src-tauri/Cargo.lock') }}
+      - shell: bash
+        run: |
+          mkdir -p packages/desktop/dist out
+          one() { (cd packages/desktop/src-tauri && cargo test --no-run --test capture_integration --message-format=json) > msgs.json; cp "$(jq -r 'select(.executable!=null and .target.name=="capture_integration")|.executable' msgs.json | tail -1 | tr -d '\r')" "out/$1.exe"; }
+          one before
+          git apply probe/fix.patch
+          one after
+          ls -l out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: tests
+          path: out/
+          retention-days: 1

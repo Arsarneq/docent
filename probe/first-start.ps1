@@ -29,7 +29,7 @@ function Start-One($n){
     Start-Sleep -Milliseconds 100 }
   Write-Host "RESULT variant=$Variant start=$n window=$win chrome_dll_loaded=$dllAt log=$logAt children=$kids"
   taskkill /F /T /PID $p.Id *>$null; Start-Sleep 2; Get-Process chrome -EA 0|Stop-Process -Force -EA 0 }
-if($Variant -eq 'read-first'){
+if($Variant -like 'read-first*'){
   $w=[Diagnostics.Stopwatch]::StartNew(); $sum=0; $buf=[byte[]]::new(1MB)
   foreach($f in Get-ChildItem $app -Recurse -File){ $s=[IO.File]::Open($f.FullName,'Open','Read','ReadWrite,Delete'); while(($k=$s.Read($buf,0,$buf.Length)) -gt 0){$sum+=$k}; $s.Dispose() }
   Write-Host "READ $([int]($sum/1MB)) MB in $([math]::Round($w.Elapsed.TotalSeconds,2)) s" }

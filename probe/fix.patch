@@ -1,0 +1,58 @@
+diff --git a/packages/desktop/src-tauri/tests/capture_integration.rs b/packages/desktop/src-tauri/tests/capture_integration.rs
+index f2b1b65..62bae4b 100644
+--- a/packages/desktop/src-tauri/tests/capture_integration.rs
++++ b/packages/desktop/src-tauri/tests/capture_integration.rs
+@@ -3383,6 +3383,45 @@ mod scroll_in_a_web_page {
+         }
+     }
+ 
++    /// Reads the browser's program files from disk once and prints how long
++    /// that took, so that starting the browser does not wait for the disk
++    /// (docent#1110). On a machine where the browser has not run yet its main
++    /// library, hundreds of megabytes, is loaded from disk before the browser
++    /// writes its log or shows a window, and on a busy disk that alone can
++    /// take longer than [`wait_for_page_window`] waits. The files read are
++    /// those beside the program and those directly in the version folders
++    /// there, which is where Chrome and Edge keep that library and the data
++    /// they start with.
++    fn read_program_files(exe: &std::path::Path) {
++        let start = Instant::now();
++        let folder = exe.parent().expect("the browser program is in a folder");
++        let entries = |folder: &std::path::Path| -> Vec<std::path::PathBuf> {
++            std::fs::read_dir(folder)
++                .unwrap_or_else(|error| panic!("list {}: {error}", folder.display()))
++                .map(|entry| entry.expect("read a folder entry").path())
++                .collect()
++        };
++        let beside = entries(folder);
++        let in_versions = beside
++            .iter()
++            .filter(|path| path.is_dir())
++            .flat_map(|folder| entries(folder));
++        let mut bytes = 0;
++        for path in beside.iter().cloned().chain(in_versions) {
++            if path.is_file() {
++                // A file that cannot be read is the browser's to fail on.
++                if let Ok(mut file) = std::fs::File::open(&path) {
++                    bytes += std::io::copy(&mut file, &mut std::io::sink()).unwrap_or(0);
++                }
++            }
++        }
++        eprintln!(
++            "read the browser's program files, {} MB, in {:?}",
++            bytes / 1_000_000,
++            start.elapsed()
++        );
++    }
++
+     fn start_browser() -> Browser {
+         let dir = std::env::temp_dir().join(format!("docent-nested-scroll-{}", std::process::id()));
+         let _ = std::fs::remove_dir_all(&dir);
+@@ -3393,6 +3432,7 @@ mod scroll_in_a_web_page {
+         let profile = dir.join("profile");
+         let exe = browser();
+         eprintln!("browser: {}", exe.display());
++        read_program_files(&exe);
+         let url = format!("file:///{}", page.display().to_string().replace('\\', "/"));
+         let child = Command::new(&exe)
+             .arg(format!("--user-data-dir={}", profile.display()))
