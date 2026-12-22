@@ -14,8 +14,8 @@
  * browser is missing the tool stops and prints the command that installs it.
  *
  * After a build, look at each changed picture before committing it: the layout
- * is automatic, and nothing here can tell whether a picture reads
- * (docs/architecture/system/overview.md, "Keeping this document true").
+ * is automatic, and nothing here can tell whether a person can make a
+ * picture out.
  *
  * Usage:
  *   node scripts/build-architecture-figures.js   # or: npm run build:architecture-figures
