@@ -79,8 +79,9 @@ function japaneseAvailable() {
  * keys after the first wait until its suggestions show, which is when the
  * program is no longer held, and Enter waits until Space has closed the list.
  * Nothing outside the program tells the suggestions for に from those for the
- * `n`, so Space waits a set time for them: they came within 350 ms of the `i`
- * in every run measured.
+ * `n`, so Space waits a set time for them. They came 754 ms after the `i` at
+ * the latest, in 194 first compositions measured on GitHub's Windows runner;
+ * the 3 s are about four times that.
  */
 function firstComposition(pid) {
   expect(ps('ime.ps1', ['-ProcessId', String(pid), '-Action', 'on']).text).toMatch(/open=1 /);
@@ -90,7 +91,7 @@ function firstComposition(pid) {
     expect(ps('suggestions.ps1', ['-ProcessId', String(pid), '-Until', until]).rc, message).toBe(0);
   sendInput([notepad, { click: { id: '15' } }, { wait: 500 }, { key: 'n', scan: true }]);
   suggestions('shown', 'the first key of the machine is answered with suggestions');
-  sendInput([notepad, { key: 'i', scan: true }, { wait: 700 }, { key: 'space', scan: true }]);
+  sendInput([notepad, { key: 'i', scan: true }, { wait: 3000 }, { key: 'space', scan: true }]);
   suggestions('gone', 'Space converts the composition, which closes the suggestions');
   sendInput([notepad, { key: 'enter', scan: true }]);
   const deadline = Date.now() + 30_000;
