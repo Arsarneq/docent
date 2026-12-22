@@ -2418,6 +2418,23 @@ pub trait AccessibilityBackend: Send + 'static {
         first
     }
 
+    /// Run `describe` with the short wait of the typing worker, whose later
+    /// keys wait behind each event it takes: a search of a window still
+    /// running after that wait, or one whose last search is not known to
+    /// have taken less, leaves the description made of the element's own
+    /// reads, no name written but the window's title.
+    fn bounded<R>(&self, describe: impl FnOnce() -> R) -> R {
+        describe()
+    }
+
+    /// [`Self::bounded`], for the description of a focus change that keys
+    /// take their element from: where it may not wait for its window's
+    /// search, that search is handed to another thread, also in a window
+    /// whose search is known to take long.
+    fn bounded_for_focus<R>(&self, describe: impl FnOnce() -> R) -> R {
+        self.bounded(describe)
+    }
+
     /// Whether the element focused right now is the one last marked by
     /// [`focused_element_marked`](Self::focused_element_marked): the same
     /// element, not an equal description. A check of identity only, far
@@ -5053,15 +5070,20 @@ fn describe_focus_change<B: AccessibilityBackend>(
         root => root,
     };
     let stands = || backend.focus_epoch() == epoch && backend.is_foreground_window(window);
-    let element = backend
-        .describe_focus_event(window, object, child)
-        .or_else(|| {
-            // The desktop itself names no control and takes no key.
-            if !stands() || backend.focused_is_desktop() {
-                return None;
-            }
-            backend.focused_element().filter(|_| stands())
-        })?;
+    // Made for the keys, which give it up after a short while
+    // ([`FocusLooks::WAIT`]): with the typing worker's short wait on the
+    // window's search.
+    let element = backend.bounded_for_focus(|| {
+        backend
+            .describe_focus_event(window, object, child)
+            .or_else(|| {
+                // The desktop itself names no control and takes no key.
+                if !stands() || backend.focused_is_desktop() {
+                    return None;
+                }
+                backend.focused_element().filter(|_| stands())
+            })
+    })?;
     Some((root, element))
 }
 
@@ -6780,6 +6802,41 @@ fn handle_selection<B: AccessibilityBackend>(
 ) {
     let key_number = selection_key_number(raw);
     let click = selection_click(raw);
+    let write = || {
+        write_selection(
+            raw,
+            backend,
+            action_sender,
+            context_id,
+            pending,
+            state,
+            window_rect,
+            key_number,
+            click,
+        )
+    };
+    // A selection a key made is taken by the worker that writes keys
+    // ([`WorkerPool::select_worker`]): described with its short wait, as the
+    // keys behind it wait on it.
+    if key_number != 0 {
+        backend.bounded(write);
+    } else {
+        write();
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_selection<B: AccessibilityBackend>(
+    raw: &RawEvent,
+    backend: &B,
+    action_sender: &mpsc::Sender<ActionEvent>,
+    context_id: Option<i64>,
+    pending: &SharedPendingBuffers,
+    state: &mut WorkerState,
+    window_rect: Option<WindowRect>,
+    key_number: u64,
+    click: u64,
+) {
     // The select's element is the control the choice was made in, its value
     // the item chosen, as on the extension (core CP-19), the control read
     // from the event itself.
@@ -10194,6 +10251,27 @@ mod tests {
         dialog_path: Option<(String, String)>,
         settles_to: Option<ElementDescription>,
         settle_asked: Mutex<Vec<(i32, i32)>>,
+        /// Inside [`AccessibilityBackend::bounded`] now, and whether each
+        /// focus read was made there.
+        in_bounded: std::sync::atomic::AtomicBool,
+        focus_read_bounded: Mutex<Vec<bool>>,
+        /// Inside [`AccessibilityBackend::bounded_for_focus`] now, and
+        /// whether each focus read was made there.
+        in_focus_bounded: std::sync::atomic::AtomicBool,
+        focus_read_for_focus: Mutex<Vec<bool>>,
+    }
+
+    impl NamesBackend {
+        fn note_focus_read(&self) {
+            self.focus_read_bounded
+                .lock()
+                .unwrap()
+                .push(self.in_bounded.load(Ordering::SeqCst));
+            self.focus_read_for_focus
+                .lock()
+                .unwrap()
+                .push(self.in_focus_bounded.load(Ordering::SeqCst));
+        }
     }
 
     impl AccessibilityBackend for NamesBackend {
@@ -10205,7 +10283,29 @@ mod tests {
             None
         }
         fn focused_element(&self) -> Option<ElementDescription> {
+            self.note_focus_read();
             self.focused.lock().unwrap().pop_front()
+        }
+        fn describe_focus_event(
+            &self,
+            _window: i64,
+            _object: i64,
+            _child: i64,
+        ) -> Option<ElementDescription> {
+            self.note_focus_read();
+            None
+        }
+        fn bounded<R>(&self, describe: impl FnOnce() -> R) -> R {
+            self.in_bounded.store(true, Ordering::SeqCst);
+            let result = describe();
+            self.in_bounded.store(false, Ordering::SeqCst);
+            result
+        }
+        fn bounded_for_focus<R>(&self, describe: impl FnOnce() -> R) -> R {
+            self.in_focus_bounded.store(true, Ordering::SeqCst);
+            let result = self.bounded(describe);
+            self.in_focus_bounded.store(false, Ordering::SeqCst);
+            result
         }
         fn settle_names(&self, element: ElementDescription, x: i32, y: i32) -> ElementDescription {
             self.settle_asked.lock().unwrap().push((x, y));
@@ -10354,6 +10454,75 @@ mod tests {
                 .any(|e| matches!(e.payload, ActionPayload::FileDialog { .. }))
                 || file_pick.is_some(),
             "the dialog was read at the click on its Save button"
+        );
+    }
+
+    #[test]
+    fn a_selection_a_key_made_is_described_with_the_short_wait_the_keys_behind_it_need() {
+        // A selection a key made goes to the worker that writes keys, in
+        // order: a description that waited on a long search of its window
+        // would hold the keys behind it. A selection no key made is routed by
+        // its window and keeps the full wait.
+        let bounded_reads = |key_number: i64| {
+            let backend = NamesBackend {
+                focused: Mutex::new(
+                    [ElementDescription {
+                        tag: "ListItem".into(),
+                        selector: "Window:T > ListItem".into(),
+                        ..Default::default()
+                    }]
+                    .into(),
+                ),
+                ..Default::default()
+            };
+            let (tx, _rx) = mpsc::channel::<ActionEvent>();
+            let pending: SharedPendingBuffers = Arc::new(Mutex::new(PendingBuffers::new()));
+            let mut state = WorkerState::new(
+                Arc::new(NamedPresses::new()),
+                Arc::default(),
+                Arc::default(),
+            );
+            let mut raw = RawEvent {
+                event_type: RawEventType::Selection,
+                ..control_key_raw_event(0, 1)
+            };
+            raw.callback_params[2] = key_number;
+            handle_selection(&raw, &backend, &tx, Some(42), &pending, &mut state, None);
+            let reads = backend.focus_read_bounded.lock().unwrap().clone();
+            reads
+        };
+        assert_eq!(bounded_reads(7), vec![true]);
+        assert_eq!(bounded_reads(0), vec![false]);
+    }
+
+    #[test]
+    fn the_element_a_focus_change_names_for_the_keys_is_described_with_the_short_wait() {
+        // The keys of a dialog just opened take the element described at its
+        // focus change, and give it up after a short while: a description
+        // that waited on the dialog's first search would come too late.
+        let backend = NamesBackend {
+            focused: Mutex::new(
+                [ElementDescription {
+                    tag: "Edit".into(),
+                    selector: "Window:Save As > Edit".into(),
+                    ..Default::default()
+                }]
+                .into(),
+            ),
+            ..Default::default()
+        };
+        let described = describe_focus_change(&backend, 1, 0, 0, 0);
+        assert!(described.is_some());
+        // Both reads, the focus event's and the focused element's, with the
+        // short wait of a focus change: its search, where it may not wait
+        // for one, is handed on.
+        assert_eq!(
+            *backend.focus_read_bounded.lock().unwrap(),
+            vec![true, true]
+        );
+        assert_eq!(
+            *backend.focus_read_for_focus.lock().unwrap(),
+            vec![true, true]
         );
     }
 
