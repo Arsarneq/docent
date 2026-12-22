@@ -288,6 +288,7 @@ the list is closed:
 | `project.export`                                     | No project is open                                                                                                       |
 | Every command but `status`                           | A person is re-recording a step in the panel, which `status` reports as the notice `rerecording_step` ([LC-9](#results)) |
 | Every command but `status`                           | A step commit a person started in the panel is still under way                                                           |
+| Every command but `status`                           | A question of the panel's is open, awaiting the person's answer (a message it shows refuses nothing)                     |
 
 A pause of a paused recording and a resume of a capturing one succeed and
 change nothing. A step committed through the channel with `narration` states no

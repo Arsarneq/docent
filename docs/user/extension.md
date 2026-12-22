@@ -246,7 +246,7 @@ It cannot delete, rename, import, send, sync, or change a setting. It is off unt
 
 The export choice holds until local control turns off, which unticks the box again, so you choose at each turn-on. To change it, turn local control off and on again. While export is allowed, the banner says so. After each export, it names the project exported and counts the exports so far. An export holds the whole project open in the panel (every recording, with its full step history, deleted steps included). It is the same file the **Export** button writes. Whichever project you open while export is allowed is the one the program can export.
 
-While a program drives the panel, it moves by itself: a new project opens, a new recording starts, a committed step joins the list. Creating a recording or a project leaves uncommitted captured actions waiting in the recording they were captured in, as when you do it yourself. A command sent while you re-record a step or commit one is refused, and the program is told why.
+While a program drives the panel, it moves by itself: a new project opens, a new recording starts, a committed step joins the list. Creating a recording or a project leaves uncommitted captured actions waiting in the recording they were captured in, as when you do it yourself. A command sent while you re-record a step, commit one, or have a question of the panel's open is refused, and the program is told why.
 
 A program can also ask the panel where it stands. The panel always answers, even while you re-record a step, with:
 

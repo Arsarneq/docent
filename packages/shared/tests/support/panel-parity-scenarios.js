@@ -20,6 +20,7 @@
  */
 
 import { resolveActiveSteps } from '../../lib/session.js';
+import { oncePanelDialog } from './panel-dialog-events.js';
 
 const TIMEOUT = 5000;
 
@@ -32,6 +33,12 @@ export const clickOn = (selector) => ({
   timestamp: Date.now(),
   element: { selector, text: selector },
 });
+
+/** Answer the next question OK, asked in the panel's own dialog or in a box of the platform. */
+async function answerOk(page) {
+  page.once('dialog', (dialog) => dialog.accept());
+  await oncePanelDialog(page, (dialog) => dialog.accept());
+}
 
 async function showing(page, view) {
   await page.waitForSelector(`#view-${view}:not(.hidden)`, { timeout: TIMEOUT });
@@ -164,7 +171,7 @@ export function definePanelParityScenarios({ test, expect }) {
 
       await expect(pendingCount(page)).toHaveText('1');
       await expect(page.locator('#pending-actions-note')).toBeVisible();
-      page.once('dialog', (dialog) => dialog.accept());
+      await answerOk(page);
       await page.click('#btn-clear-step');
       await expect(pendingCount(page)).toHaveText('0');
       await expect(page.locator('#pending-actions-note')).toBeHidden();
@@ -196,7 +203,7 @@ export function definePanelParityScenarios({ test, expect }) {
           await page.click('#btn-commit-step');
         } else {
           if (end !== 'cancel') {
-            page.once('dialog', (dialog) => dialog.accept());
+            await answerOk(page);
             await page.click('#btn-clear-step');
             await expect(pendingCount(page)).toHaveText('0');
           }

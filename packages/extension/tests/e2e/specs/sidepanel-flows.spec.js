@@ -15,6 +15,10 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { writeRawDump } from '../../../../shared/tests/support/coverage-run.js';
+import {
+  onPanelDialog,
+  oncePanelDialog,
+} from '../../../../shared/tests/support/panel-dialog-events.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const extensionPath = path.resolve(__dirname, '../../..');
@@ -148,7 +152,7 @@ test.describe('Side Panel — Delete Flows', () => {
     await expect(panelPage.locator('[data-action="open"]')).toHaveCount(1);
 
     // Delete
-    panelPage.on('dialog', (d) => d.accept());
+    await onPanelDialog(panelPage, (d) => d.accept());
     await panelPage.click('[data-action="delete"]');
     await panelPage.waitForTimeout(500);
 
@@ -172,7 +176,7 @@ test.describe('Side Panel — Delete Flows', () => {
     await panelPage.click('#bc-project');
     await panelPage.waitForSelector('#view-project', { timeout: 5000 });
 
-    panelPage.on('dialog', (d) => d.accept());
+    await onPanelDialog(panelPage, (d) => d.accept());
     await panelPage.click('[data-action="delete"]');
     await panelPage.waitForTimeout(500);
 
@@ -288,7 +292,7 @@ test.describe('Side Panel — Clear Pending Actions', () => {
     await panelPage.waitForTimeout(500);
 
     // Clear
-    panelPage.on('dialog', (d) => d.accept());
+    await onPanelDialog(panelPage, (d) => d.accept());
     await panelPage.click('#btn-clear-step');
     await panelPage.waitForTimeout(500);
 
@@ -358,7 +362,7 @@ test.describe('Side Panel — Delete Step', () => {
     await expect(panelPage.locator('#step-count')).toHaveText('1');
 
     // Delete it
-    panelPage.on('dialog', (d) => d.accept());
+    await onPanelDialog(panelPage, (d) => d.accept());
     await panelPage.click('[data-action="delete"]');
     await panelPage.waitForTimeout(500);
     await expect(panelPage.locator('#step-count')).toHaveText('0');
@@ -578,7 +582,7 @@ test.describe('Side Panel — Sync Flow', () => {
       };
     });
 
-    panelPage.on('dialog', (d) => d.accept());
+    await onPanelDialog(panelPage, (d) => d.accept());
     await panelPage.click('#btn-sync');
     await panelPage.waitForTimeout(2000);
     await expect(panelPage.locator('#btn-sync')).toHaveText('Sync');
@@ -959,7 +963,7 @@ test.describe('Side Panel — Two panels open', () => {
     await createProject(panelPage, 'Shown here');
     const second = await openElsewhere(context, extensionId);
 
-    panelPage.once('dialog', (d) => d.accept('Renamed here'));
+    await oncePanelDialog(panelPage, (d) => d.accept('Renamed here'));
     await panelPage.click('#project-title');
     await expect(panelPage.locator('#project-title')).toHaveText('Renamed here');
 
@@ -1020,7 +1024,7 @@ test.describe('Side Panel — Two panels open', () => {
     await expect(panelPage.locator('#step-count')).toHaveText('1');
     const second = await openElsewhere(context, extensionId);
 
-    panelPage.once('dialog', (d) => d.accept());
+    await oncePanelDialog(panelPage, (d) => d.accept());
     await panelPage.click('#step-list [data-action="delete"]');
     await expect(panelPage.locator('#step-count')).toHaveText('0');
 
@@ -1029,18 +1033,15 @@ test.describe('Side Panel — Two panels open', () => {
     await second.close();
   });
 
-  /**
-   * The text of the next dialog the page opens, accepted. The action is
-   * awaited only once the dialog is accepted: an open alert holds the page,
-   * so a click that opens one does not settle before it closes.
-   */
+  /** The text of the next question or message `act` brings up, which is then accepted. */
   async function nextDialogText(page, act) {
-    const shown = page.waitForEvent('dialog', { timeout: 5000 });
-    const acted = act();
-    const dialog = await shown;
-    const text = dialog.message();
-    await dialog.accept();
-    await acted;
+    let text = null;
+    await oncePanelDialog(page, async (dialog) => {
+      text = dialog.message();
+      await dialog.accept();
+    });
+    await act();
+    await expect.poll(() => text).not.toBeNull();
     return text;
   }
 
@@ -1195,7 +1196,7 @@ test.describe('Side Panel — Two panels open', () => {
     await second.waitForSelector('#view-projects:not(.hidden)', { timeout: 10000 });
     await second.click('#project-list [data-action="open"]');
     await second.waitForSelector('#view-project:not(.hidden)', { timeout: 5000 });
-    second.once('dialog', (d) => d.accept());
+    await oncePanelDialog(second, (d) => d.accept());
     await second.click('#recording-list [data-action="delete"]');
     await expect(second.locator('#recordings-empty')).toBeVisible();
 
@@ -1243,7 +1244,7 @@ test.describe('Side Panel — Two panels open', () => {
     await expect.poll(() => capturing(serviceWorker)).toBe(false);
 
     const dialogs = [];
-    panelPage.on('dialog', (d) => {
+    await onPanelDialog(panelPage, (d) => {
       dialogs.push(d.message());
       d.accept();
     });
@@ -1317,9 +1318,9 @@ test.describe('Side Panel — Two panels open', () => {
   });
 
   /** Accept every dialog the page opens from now on, keeping the alerts' texts. */
-  function failedAlerts(page) {
+  async function failedAlerts(page) {
     const texts = [];
-    page.on('dialog', (d) => {
+    await onPanelDialog(page, (d) => {
       if (/ failed: /.test(d.message())) texts.push(d.message());
       d.accept();
     });
@@ -1367,7 +1368,7 @@ test.describe('Side Panel — Two panels open', () => {
     await createProject(panelPage, 'Shown here');
     await createRecording(panelPage, 'Flow A');
     const second = await openSameProject(context, extensionId, 'Shown here');
-    second.on('dialog', (d) => d.accept());
+    await onPanelDialog(second, (d) => d.accept());
     const badge = second.locator('#recording-badge');
     await second.click('#bc-projects');
     await second.waitForSelector('#view-projects:not(.hidden)');
@@ -1394,7 +1395,7 @@ test.describe('Side Panel — Two panels open', () => {
 
   /** Delete the open project's only recording from that page. */
   async function deleteTheRecording(page) {
-    page.once('dialog', (d) => d.accept());
+    await oncePanelDialog(page, (d) => d.accept());
     await page.click('#recording-list [data-action="delete"]');
     await expect(page.locator('#recordings-empty')).toBeVisible();
   }
@@ -1420,7 +1421,7 @@ test.describe('Side Panel — Two panels open', () => {
     await expect(second.locator('#recording-list li')).toHaveCount(1);
     await deleteTheRecording(panelPage);
 
-    const alerts = failedAlerts(second);
+    const alerts = await failedAlerts(second);
     await second.click('#recording-list [data-action="delete"]');
     await expect.poll(() => alerts).toEqual(['Delete failed: Recording not found']);
     await expect(second.locator('#view-project')).toBeVisible();
@@ -1441,7 +1442,7 @@ test.describe('Side Panel — Two panels open', () => {
     const second = await openSameProject(context, extensionId, 'Shown here');
     await deleteTheRecording(second);
 
-    const alerts = failedAlerts(panelPage);
+    const alerts = await failedAlerts(panelPage);
     await panelPage.click('#step-list [data-action="delete"]');
     await expect.poll(() => alerts).toEqual(['Delete failed: Recording not found']);
     await expect(panelPage.locator('#view-recording')).toBeVisible();
@@ -1463,7 +1464,7 @@ test.describe('Side Panel — Two panels open', () => {
     const second = await openSameProject(context, extensionId, 'Shown here');
     await deleteTheRecording(second);
 
-    const alerts = failedAlerts(panelPage);
+    const alerts = await failedAlerts(panelPage);
     await panelPage.locator('.step-item').nth(1).dragTo(panelPage.locator('.step-item').nth(0));
     await expect.poll(() => alerts).toEqual(['Reorder failed: Recording not found']);
     // The list shows the order the steps still have.
@@ -1483,14 +1484,14 @@ test.describe('Side Panel — Two panels open', () => {
     const second = await context.newPage();
     await second.goto(`chrome-extension://${extensionId}/sidepanel/index.html`);
     await second.waitForSelector('#view-projects:not(.hidden)', { timeout: 10000 });
-    second.once('dialog', (d) => d.accept());
+    await oncePanelDialog(second, (d) => d.accept());
     await second
       .locator('#project-list li', { hasText: 'Shown here' })
       .locator('[data-action="delete"]')
       .click();
     await expect(second.locator('#project-list li', { hasText: 'Shown here' })).toHaveCount(0);
 
-    const alerts = failedAlerts(panelPage);
+    const alerts = await failedAlerts(panelPage);
     await panelPage.click('#btn-new-recording');
     await panelPage.waitForSelector('#view-new-recording:not(.hidden)', { timeout: 5000 });
     await panelPage.fill('#new-recording-name', 'Flow A');
