@@ -1003,7 +1003,7 @@ chrome.webNavigation.onCommitted.addListener(async (details) => {
     // Only advance the dedup marker once the navigation is actually recorded.
     // If the capture was dropped by the storage pause, leaving the marker behind
     // would suppress a later genuine re-navigation to the same URL as a phantom
-    // duplicate (#127 review).
+    // duplicate (#127).
     if (!appended) return;
     await chrome.storage.local.set({ lastTabNavUrl: normalised });
     setTimeout(async () => {

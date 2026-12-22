@@ -154,17 +154,17 @@ Drawn from: [Sync Protocol](../../api/sync-protocol.md#sync-behavior) (Overview;
 
 ## Keeping this document true
 
-No check in CI holds this document to its owning documents, and the [area map](../../../scripts/area-map.json) places it in the doc set of no area of the application code (its own area holds only the model, the pictures and the script that builds them), so a pull request that changes application code is not shown this document by the docs-disposition check. It is kept true by hand:
+No check in CI holds this document to its owning documents, and the docs-disposition check does not ask about it for a change to application code: the [area map](../../../scripts/area-map.json) places it in the doc set of its own area only. Were this document also in the doc sets of the code areas it describes, the check would ask about it for a change to those areas. When you add, rename, move or remove something an owning document names (a part, a message type, a command, a storage area, a flow between parts, where a piece of state is held or who changes it):
 
-- **Who and when.** The author of a change that adds, renames, moves or removes something an owning document names (a part, a message type, a command, a storage area, a flow between parts, where a piece of state is held or who changes it) reads the section of this document that shows it, and searches this document and the model its figures are drawn from for each name in the same change:
+1. Read each section here whose "Drawn from" line or table names the document you changed, whichever of its sections or clauses is cited. Something you added has no name here yet, so that is what finds its place.
+2. Search this document and the model its figures are drawn from for the name, the old one too on a rename:
 
-  ```sh
-  git grep -n "<the name>" docs/architecture/system/overview.md docs/architecture/system/model
-  ```
+   ```sh
+   git grep -n "<the name>" docs/architecture/system/overview.md docs/architecture/system/model
+   ```
 
-- **What a hit means.** Each figure and table has a "Drawn from" line under it. A hit above a line that names the changed section is corrected in the same pull request. A hit in the model is corrected there, and the pictures are built again.
-- **Where it is recorded.** The pull request's change record says in one line what the change did to this document, or that it left it as it is.
-- **What would let a script ask.** With this document in the doc sets of the code areas it describes, the docs-disposition check would ask every change to those areas for a line about it.
+3. Add what is missing and correct what your change made untrue, in the same pull request: something you added gets its row, or its part or arrow in the model, where the section shows things of its kind. After a change to the model, build the pictures again.
+
 - **Names are spelled as the owning document spells them**, so the search finds them. A figure shows only parts, stores and messages an owning document names.
 - **The figures are views of one model.** The model is text, in [`model/`](model/docent.c4), written for [LikeC4](https://likec4.dev/): a part, a store or an arrow between parts is stated once there, and a figure of parts is a view that picks from it. A flow is a view that writes its own steps, in order, between parts the model declares, so a message that changes is corrected in the model's arrow and in each flow that sends it. A change to a figure is a change to the model, reviewed as a diff like any other line. Each picture's alt text, which a screen reader reads in the picture's place, is written in this document and corrected with it.
 - **The pictures are built, never drawn by hand.** `npm run build:architecture-figures` draws every view into [`figures/`](figures/) and records beside them what they were drawn from. It runs the pinned version of the tool through `npx`, and the tool draws in a headless Chromium: where that browser is missing, the tool prints the command that installs it. `npm run lint:architecture-figures` fails, in CI too, when the model has changed since the pictures were built, when a picture is not the one the build drew, when a view and its picture do not pair, or when a picture and the documents that show it do not. That check shows that a picture is current, never that a person can make it out: the layout is automatic, so look at each picture the build changed before committing it.

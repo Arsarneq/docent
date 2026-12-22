@@ -25,8 +25,7 @@ describe('render.js uses the canonical active-view resolver', () => {
   // active-view resolution the clause registry pins to lib/session.js. It has no
   // live symptom here (the result feeds only a count, which is sort-invariant),
   // but the divergence is real. Guard the single implementation: render must
-  // import the canonical resolver and define no private copy. No GitHub issue —
-  // a confirmed defect worked from the local backlog.
+  // import the canonical resolver and define no private copy. No GitHub issue.
   it('regression_noissue_render_uses_canonical_resolveactivesteps', () => {
     const src = readFileSync(new URL('../../views/render.js', import.meta.url), 'utf8');
     assert.match(

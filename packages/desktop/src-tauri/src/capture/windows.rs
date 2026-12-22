@@ -204,7 +204,7 @@ const FAILED_START_JOIN_TIMEOUT: Duration = Duration::from_secs(2);
 /// How long `stop()` waits for the Input_Thread to exit after `WM_QUIT`
 /// before abandoning it. Its exit is normally milliseconds (unhook, COM
 /// uninit); a thread still running past this bound is stalled, and `stop()`
-/// returns rather than hang the app (BACKLOG B15).
+/// returns rather than hang the app.
 const STOP_INPUT_JOIN_TIMEOUT: Duration = Duration::from_secs(2);
 
 /// Upper bound `start()` waits for the Input_Thread to report its thread id.
@@ -1489,8 +1489,8 @@ impl CaptureLayer for WindowsCapture {
         // Join the Input_Thread, bounded: a thread that has not exited within
         // STOP_INPUT_JOIN_TIMEOUT (its quit was lost or its pump is wedged)
         // is abandoned with a warning and reclaimed at process exit, so stop
-        // never hangs on it (BACKLOG B15). With `active` cleared its hooks
-        // record nothing more.
+        // never hangs on it. With `active` cleared its hooks record nothing
+        // more.
         //
         // An error or panic from the thread is logged, not returned: the
         // barrier above already ran (by fallback drain if the thread was
@@ -9601,7 +9601,7 @@ mod tests {
 
     // -- stop() with a stalled input thread --------------------------------
 
-    /// Regression (BACKLOG B15, no issue): `stop()` joined the Input_Thread
+    /// Regression (no issue): `stop()` joined the Input_Thread
     /// with no bound, so an input thread that never exits (its `WM_QUIT` post
     /// failed, or its pump is wedged) hung `stop()` and the app with it. The
     /// fault seam is an "input thread" that blocks until the test lets it go
