@@ -512,7 +512,12 @@
 
   <div class="settings-group" id="settings-dispatch">
     <label class="settings-label">Dispatch endpoint</label>
-    <input id="settings-endpoint-url" type="text" placeholder="https://..." />
+    <input
+      id="settings-endpoint-url"
+      type="text"
+      placeholder="https://..."
+      aria-describedby="settings-endpoint-error"
+    />
     <p id="settings-endpoint-error" class="settings-field-error hidden"></p>
 
     <label class="settings-label mt-12">API key (optional)</label>
@@ -525,7 +530,12 @@
 
   <div class="settings-group" id="settings-sync">
     <label class="settings-label">Sync server</label>
-    <input id="settings-sync-url" type="text" placeholder="https://..." />
+    <input
+      id="settings-sync-url"
+      type="text"
+      placeholder="https://..."
+      aria-describedby="settings-sync-error"
+    />
     <p id="settings-sync-error" class="settings-field-error hidden"></p>
 
     <label class="settings-label mt-12">API key (optional)</label>

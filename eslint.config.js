@@ -143,6 +143,18 @@ export default [
     },
   },
   {
+    // The panel's focus rule, which runs in the panel's page alone.
+    files: ['packages/shared/panel-focus.js'],
+    languageOptions: {
+      globals: {
+        document: 'readonly',
+        window: 'readonly',
+        MutationObserver: 'readonly',
+        setTimeout: 'readonly',
+      },
+    },
+  },
+  {
     // Capture corpus (repo/CI artifact): the page server runs under Node; the
     // session drivers run in the corpus Playwright spec's Node context.
     files: ['corpus/**/*.js'],

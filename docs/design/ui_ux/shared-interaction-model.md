@@ -36,6 +36,10 @@ The authoring workflow is one design. The user guides document it once, and the 
 
 The behavior behind every verb is the shared layer's: the session model, import acceptance, dispatch delivery, the sync cycle, and the step/action rendering ([what the shared layer contains](../../architecture/system/shared-core.md#what-the-shared-layer-contains)).
 
+## Where focus is
+
+Keyboard focus follows one rule on both platforms: a view you open starts where you carry on, going back returns to the control you left, and a redraw leaves you where you were. [Accessibility](../../requirements/non-functional/accessibility.md) owns the rule, with the control each view starts on; the shared layer runs it ([Shared Core](../../architecture/system/shared-core.md#what-the-shared-layer-contains)).
+
 ## The deliberate platform differences
 
 Each difference is owned by a document:
