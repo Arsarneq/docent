@@ -847,6 +847,12 @@ textarea:focus {
   overflow-wrap: anywhere;
 }
 
+/* A long message scrolls by itself, so it opens at its top with the buttons in view. */
+.panel-dialog-message {
+  max-height: 55vh;
+  overflow-y: auto;
+}
+
 .panel-dialog input {
   margin-top: 8px;
 }
@@ -859,7 +865,12 @@ textarea:focus {
   margin-top: 14px;
 }
 
+/* It stays in sight on a view longer than the panel. */
 .panel-notice {
+  position: sticky;
+  bottom: 8px;
+  max-height: 40vh;
+  overflow-y: auto;
   margin: 12px 14px 0;
 }
 

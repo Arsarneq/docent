@@ -10,7 +10,8 @@
  * @property {(text: string, options?: { okLabel?: string, danger?: boolean }) => Promise<boolean>} confirm
  * @property {(text: string, value?: string, options?: { okLabel?: string }) => Promise<string|null>} prompt
  * @property {(text: string) => Promise<void>} alert
- * @property {(text: string) => void} notice - a message nothing waits for
+ * @property {(text: string) => void} notice - a message nothing waits for;
+ *   one that is still up is kept above the new one
  * @property {() => boolean} isOpen - a question or message is up or waiting
  */
 
@@ -22,7 +23,9 @@
  * @param {{ dialog: HTMLDialogElement, message: HTMLElement, input: HTMLInputElement,
  *   ok: HTMLElement, cancel: HTMLElement, notice: HTMLElement, noticeText: HTMLElement,
  *   noticeDismiss: HTMLElement }} el
- * @param {{ onClosed?: () => void }} [hooks] - `onClosed` runs after each dialog
+ * @param {{ onClosed?: () => void }} [hooks] - `onClosed` runs as each dialog
+ *   closes, before the asker has its answer; `isOpen` is then true only while
+ *   another question waits
  * @returns {Dialogs}
  */
 export function createPanelDialogs(el, { onClosed } = {}) {
@@ -37,9 +40,13 @@ export function createPanelDialogs(el, { onClosed } = {}) {
   };
   ok.addEventListener('click', accept);
   cancel.addEventListener('click', () => dialog.close());
+  // A key still held from before the dialog opened answers nothing.
+  dialog.addEventListener('keydown', (event) => {
+    if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault();
+  });
   input.addEventListener('keydown', (event) => {
     // An Enter that ends an input method's composition is not the answer.
-    if (event.key === 'Enter' && !event.isComposing) {
+    if (event.key === 'Enter' && !event.isComposing && !event.repeat) {
       event.preventDefault();
       accept();
     }
@@ -55,15 +62,17 @@ export function createPanelDialogs(el, { onClosed } = {}) {
       input.classList.toggle('hidden', kind !== 'prompt');
       input.value = value;
       dialog.setAttribute('role', kind === 'prompt' ? 'dialog' : 'alertdialog');
+      dialog.showModal();
+      // The browser fires `close` in a later task, so listening from here on hears it.
       dialog.addEventListener(
         'close',
         () => {
+          pending--;
           resolve({ accepted, value: input.value });
           onClosed?.();
         },
         { once: true },
       );
-      dialog.showModal();
       // A destructive question starts on Cancel, so a stray Enter keeps things.
       if (kind === 'prompt') {
         input.focus();
@@ -76,9 +85,13 @@ export function createPanelDialogs(el, { onClosed } = {}) {
   function ask(question) {
     pending++;
     const answer = queue.then(() => show(question));
-    queue = answer.then(() => {
-      pending--;
-    });
+    // A question that could not be shown leaves the ones after it their turn.
+    queue = answer.then(
+      () => {},
+      () => {
+        pending--;
+      },
+    );
     return answer;
   }
 
@@ -93,7 +106,10 @@ export function createPanelDialogs(el, { onClosed } = {}) {
       await ask({ text, kind: 'alert' });
     },
     notice: (text) => {
-      el.noticeText.textContent = text;
+      const unread = el.notice.classList.contains('hidden') ? '' : el.noticeText.textContent;
+      if (unread !== text && !unread.endsWith(`\n\n${text}`)) {
+        el.noticeText.textContent = unread ? `${unread}\n\n${text}` : text;
+      }
       el.notice.classList.remove('hidden');
     },
     isOpen: () => pending > 0,

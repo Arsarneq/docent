@@ -1,7 +1,7 @@
 /**
  * The panel's own question and message dialog (packages/shared/views/dialogs.js),
- * held against stand-in elements. The real dialog element, focus and Escape are
- * held by the extension's panel-dialogs.spec.js.
+ * held against stand-in elements. The real dialog element's focus, its Escape
+ * and the timing of its close event need a browser and are outside this suite.
  */
 
 /* global Event, EventTarget */
@@ -23,6 +23,7 @@ class FakeElement extends EventTarget {
     toggle: (name, force) => (force ? this.classes.add(name) : this.classes.delete(name)),
     add: (name) => this.classes.add(name),
     remove: (name) => this.classes.delete(name),
+    contains: (name) => this.classes.has(name),
   };
   setAttribute(name, value) {
     this.attributes[name] = value;
@@ -161,6 +162,73 @@ describe('panel dialogs — notice', () => {
     assert.equal(el.noticeText.textContent, 'Removed by a sync.');
     el.noticeDismiss.click();
     assert.equal(el.notice.classes.has('hidden'), true);
+  });
+
+  it('keeps an unread message when another arrives', () => {
+    const { el, dialogs } = panel();
+    dialogs.notice('One.');
+    dialogs.notice('Two.');
+    dialogs.notice('Two.');
+    assert.equal(el.noticeText.textContent, 'One.\n\nTwo.');
+    el.noticeDismiss.click();
+    dialogs.notice('Three.');
+    assert.equal(el.noticeText.textContent, 'Three.');
+  });
+});
+
+const keydown = (props) =>
+  Object.assign(new Event('keydown', { cancelable: true }), { key: 'Enter', ...props });
+
+describe('panel dialogs — the queue and the keys', () => {
+  it('goes on to the next question after one that could not be shown', async () => {
+    const { el, dialogs } = panel();
+    el.dialog.open = true;
+    await assert.rejects(dialogs.confirm('First?'), /already open/);
+    el.dialog.open = false;
+    assert.equal(dialogs.isOpen(), false);
+    const second = dialogs.confirm('Second?');
+    await turn();
+    el.ok.click();
+    assert.equal(await second, true);
+  });
+
+  it('has counted the question off when onClosed runs', async () => {
+    const seen = [];
+    const el = panel().el;
+    const dialogs = createPanelDialogs(el, { onClosed: () => seen.push(dialogs.isOpen()) });
+    dialogs.confirm('First?');
+    dialogs.confirm('Second?');
+    await turn();
+    el.ok.click();
+    await turn();
+    el.cancel.click();
+    await turn();
+    assert.deepEqual(seen, [true, false]);
+  });
+
+  it('a held Enter answers nothing', async () => {
+    const { el, dialogs } = panel();
+    dialogs.prompt('Rename project:', 'old');
+    await turn();
+    const inField = keydown({ repeat: true });
+    el.input.dispatchEvent(inField);
+    assert.equal(el.dialog.open, true);
+    const onButton = keydown({ repeat: true });
+    el.dialog.dispatchEvent(onButton);
+    assert.equal(onButton.defaultPrevented, true);
+    const fresh = keydown({ repeat: false });
+    el.dialog.dispatchEvent(fresh);
+    assert.equal(fresh.defaultPrevented, false);
+    el.cancel.click();
+  });
+
+  it('an Enter that ends a composition is not the answer', async () => {
+    const { el, dialogs } = panel();
+    dialogs.prompt('Rename project:', 'old');
+    await turn();
+    el.input.dispatchEvent(keydown({ isComposing: true }));
+    assert.equal(el.dialog.open, true);
+    el.cancel.click();
   });
 });
 

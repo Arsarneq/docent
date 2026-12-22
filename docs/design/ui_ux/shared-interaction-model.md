@@ -17,7 +17,7 @@ Both platforms render the same panel markup. The single shared fragment ([`views
 - the sync resolution view;
 - Settings.
 
-Beside the views the fragment holds the panel's own dialog, in which a panel asks its questions and gives its messages, and a notice for a message nothing waits for. The dialog is the panel's because a browser can let a person turn its own boxes off.
+Beside the views the fragment holds a dialog of the panel's own for questions and messages, and a notice for a message nothing waits for. The dialog is the panel's because a browser can let a person turn its own boxes off.
 
 The desktop assembly applies one deliberate text transform: the theme option "Follow browser" becomes "Follow system" ([Shared Core](../../architecture/system/shared-core.md#shared-views--one-fragment-two-shells) owns it).
 
