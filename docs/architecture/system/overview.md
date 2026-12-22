@@ -288,5 +288,6 @@ No check in CI holds this document to its owning documents, and the [area map](.
 - **What would let a script ask.** With this document in the doc sets of the code areas it describes, the docs-disposition check would ask every change to those areas for a line about it.
 - **Names are spelled as the owning document spells them**, so the search finds them. A figure shows only parts, stores and messages an owning document names.
 - **A figure stays small.** One figure answers one question with about six boxes. A figure that needs more is split.
+- **A figure is looked at before it lands.** The layout is automatic, so the author and the reviewer each look at the rendered figure, at the width GitHub's page gives it and at a phone's width: no line or label may cover another so that the meaning is lost, and the text reads without zooming. A flow with five or six lanes is the exception on a phone, where it reads once opened and turned. A figure that fails is split or laid out again.
 - **The figures are text.** They are [Mermaid](https://mermaid.js.org/) blocks, which GitHub renders, so a change to a figure is reviewed as a diff like any other line.
 - **Detail stays in the owning document.** A fact that needs more than a row or an arrow belongs there, with a link from here.
