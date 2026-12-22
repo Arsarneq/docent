@@ -20,6 +20,10 @@ import {
   SUBMIT_CLICK,
 } from './tauri-mock-fixture.js';
 import assert from 'node:assert/strict';
+import {
+  onPanelDialog,
+  oncePanelDialog,
+} from '../../../shared/tests/support/panel-dialog-events.js';
 
 const server = installTauriMockServer();
 
@@ -357,7 +361,7 @@ test.describe('Desktop Panel — Clear Button', () => {
     await expect(page.locator('#btn-commit-step')).toBeEnabled();
 
     // Accept confirm dialog
-    page.on('dialog', (dialog) => dialog.accept());
+    await onPanelDialog(page, (dialog) => dialog.accept());
     await page.click('#btn-clear-step');
     await page.waitForTimeout(500);
 
@@ -415,7 +419,7 @@ test.describe('Desktop Panel — Delete Step', () => {
     await expect(page.locator('.step-item')).toHaveCount(2);
 
     // Delete first step
-    page.on('dialog', (dialog) => dialog.accept());
+    await onPanelDialog(page, (dialog) => dialog.accept());
     await page.locator('[data-action="delete"]').first().click();
     await page.waitForTimeout(500);
 
@@ -583,7 +587,7 @@ test.describe('Desktop Panel — Delete Project', () => {
     await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 5000 });
     await expect(page.locator('.card-item')).toHaveCount(1);
 
-    page.on('dialog', (dialog) => dialog.accept());
+    await onPanelDialog(page, (dialog) => dialog.accept());
     await page.locator('[data-action="delete"]').first().click();
     await page.waitForTimeout(500);
 
@@ -659,7 +663,7 @@ test.describe('Desktop Panel — Recording Delete', () => {
 
     await expect(page.locator('.card-item')).toHaveCount(2);
 
-    page.on('dialog', (dialog) => dialog.accept());
+    await onPanelDialog(page, (dialog) => dialog.accept());
     await page.locator('[data-action="delete"]').first().click();
     await page.waitForTimeout(500);
 
@@ -681,7 +685,7 @@ test.describe('Desktop Panel — Recording Delete', () => {
     await page.waitForSelector('#view-project:not(.hidden)', { timeout: 5000 });
 
     // Delete the recording
-    page.on('dialog', (dialog) => dialog.accept());
+    await onPanelDialog(page, (dialog) => dialog.accept());
     await page.click('[data-action="delete"]');
     await page.waitForTimeout(500);
 
@@ -1043,7 +1047,7 @@ test.describe('Desktop Panel: what the capture is told at its start', () => {
   }) => {
     await withPendingInAnotherWindow(page, 'Cleared');
 
-    page.once('dialog', (dialog) => dialog.accept());
+    await oncePanelDialog(page, (dialog) => dialog.accept());
     await page.click('#btn-clear-step');
 
     await expect(page.locator('#pending-action-count')).toHaveText('0');
@@ -1058,7 +1062,7 @@ test.describe('Desktop Panel: what the capture is told at its start', () => {
   }) => {
     await withPendingInAnotherWindow(page, 'Cleared simply', { simple: true });
 
-    page.once('dialog', (dialog) => dialog.accept());
+    await oncePanelDialog(page, (dialog) => dialog.accept());
     await page.click('#btn-clear-step-simple');
 
     await expect(page.locator('#pending-action-count')).toHaveText('0');
@@ -1079,6 +1083,17 @@ test.describe('Desktop Panel: what the capture is told at its start', () => {
       .toEqual(['windows:1,2', 'start_capture']);
     const told = await recordingsTold(page);
     expect(new Set(told).size).toBe(1);
+  });
+
+  // A later Clear can take the waiting actions away, and with them the switch
+  // that introduced their window.
+  test('a re-record starts a capture without the windows only waiting actions are in', async ({
+    page,
+  }) => {
+    await withPendingInAnotherWindow(page, 'Waiting');
+    await page.locator('.step-item').first().locator('[data-action="edit"]').click();
+    await expect(page.locator('#rerecord-banner')).toBeVisible();
+    expect((await captureCommands(page)).slice(-2)).toEqual(['windows:1', 'start_capture']);
   });
 
   test('a re-record starts a capture with the windows the recording holds', async ({ page }) => {

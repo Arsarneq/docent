@@ -20,6 +20,7 @@
  */
 
 import { resolveActiveSteps } from '../../lib/session.js';
+import { oncePanelDialog } from './panel-dialog-events.js';
 
 const TIMEOUT = 5000;
 
@@ -32,6 +33,12 @@ export const clickOn = (selector) => ({
   timestamp: Date.now(),
   element: { selector, text: selector },
 });
+
+/** Answer the next question OK, asked in the panel's own dialog or in a box of the platform. */
+async function answerOk(page) {
+  page.once('dialog', (dialog) => dialog.accept());
+  await oncePanelDialog(page, (dialog) => dialog.accept());
+}
 
 async function showing(page, view) {
   await page.waitForSelector(`#view-${view}:not(.hidden)`, { timeout: TIMEOUT });
@@ -100,36 +107,163 @@ export function definePanelParityScenarios({ test, expect }) {
   }
 
   test.describe('Panel parity', () => {
-    // Opening a recording discards the actions pending when it opens, the
-    // other recording's and its own, so none of them can be committed into
-    // the recording now open.
-    for (const [label, reopen] of [
-      ['another recording', 'B'],
-      ['the same recording', 'A'],
-    ]) {
-      test(`opening ${label} discards the pending actions`, async ({ panel }) => {
+    // Captured actions stay with the recording they were captured in until the
+    // person commits or clears them: opening a recording, another one or the
+    // same, takes none of them away and gives none of them to another recording.
+    test('captured actions wait in their recording while another is worked on', async ({
+      panel,
+    }) => {
+      const { page } = panel;
+      await createProject(page, PROJECT);
+      await createRecording(page, 'B');
+      await captureAndCommit(panel, '#b1', 'b1', expect);
+      await backToProject(page);
+      await createRecording(page, 'A');
+      await captureAndCommit(panel, '#a1', 'a1', expect);
+      await panel.capture(clickOn('#left-behind'));
+      await expect(pendingCount(page)).toHaveText('1');
+
+      // The project view says which recording holds them.
+      await backToProject(page);
+      const row = (name) => page.locator('#recording-list li', { hasText: name });
+      await expect(row('A')).toContainText('1 captured action in no step');
+      await expect(row('B')).not.toContainText('in no step');
+
+      // The other recording has none of them, on the screen or in its step.
+      await openRecording(page, 'B');
+      await expect(pendingCount(page)).toHaveText('0');
+      await expect(page.locator('#pending-actions-note')).toBeHidden();
+      await captureAndCommit(panel, '#after-open', 'b2', expect);
+      const b = (await activeSteps(panel, 'B')).at(-1);
+      expect(b.actions.map((a) => a.element.selector)).toEqual(['#after-open']);
+
+      // Back in their own recording the person sees them before any new one
+      // joins them, and the step takes them all, in order.
+      await backToProject(page);
+      await openRecording(page, 'A');
+      await expect(pendingCount(page)).toHaveText('1');
+      await expect(page.locator('#pending-actions-note')).toContainText(
+        '1 action captured earlier',
+      );
+      await panel.capture(clickOn('#joins'));
+      await expect(pendingCount(page)).toHaveText('2');
+      await page.fill('#narration-input', 'a2');
+      await page.click('#btn-commit-step');
+      await expect(pendingCount(page)).toHaveText('0');
+      await expect(page.locator('#pending-actions-note')).toBeHidden();
+      const a = (await activeSteps(panel, 'A')).at(-1);
+      expect(a.actions.map((x) => x.element.selector)).toEqual(['#left-behind', '#joins']);
+      await backToProject(page);
+      await expect(row('A')).not.toContainText('in no step');
+    });
+
+    test('opening the same recording again keeps its captured actions, and Clear removes them', async ({
+      panel,
+    }) => {
+      const { page } = panel;
+      await createProject(page, PROJECT);
+      await createRecording(page, 'A');
+      await captureAndCommit(panel, '#a1', 'a1', expect);
+      await panel.capture(clickOn('#left-behind'));
+      await expect(pendingCount(page)).toHaveText('1');
+      await backToProject(page);
+      await openRecording(page, 'A');
+
+      await expect(pendingCount(page)).toHaveText('1');
+      await expect(page.locator('#pending-actions-note')).toBeVisible();
+      await answerOk(page);
+      await page.click('#btn-clear-step');
+      await expect(pendingCount(page)).toHaveText('0');
+      await expect(page.locator('#pending-actions-note')).toBeHidden();
+      await captureAndCommit(panel, '#after-clear', 'a2', expect);
+      const last = (await activeSteps(panel, 'A')).at(-1);
+      expect(last.actions.map((x) => x.element.selector)).toEqual(['#after-clear']);
+    });
+
+    // A re-record's take is the step's own: actions already waiting for the
+    // next step are neither in it nor lost with it.
+    for (const end of ['commit', 'cancel', 'Clear and cancel']) {
+      test(`actions waiting when a re-record starts are back after its ${end}`, async ({
+        panel,
+      }) => {
         const { page } = panel;
         await createProject(page, PROJECT);
-        await createRecording(page, 'B');
-        await captureAndCommit(panel, '#b1', 'b1', expect);
-        await backToProject(page);
-        await createRecording(page, 'A');
-        await captureAndCommit(panel, '#a1', 'a1', expect);
-
-        await panel.capture(clickOn('#left-behind'));
+        await createRecording(page, 'W');
+        await captureAndCommit(panel, '#w1', 'w1', expect);
+        await panel.capture(clickOn('#waiting'));
         await expect(pendingCount(page)).toHaveText('1');
-        await backToProject(page);
-        await openRecording(page, reopen);
 
+        await page.locator('.step-item').first().locator('[data-action="edit"]').click();
+        await expect(page.locator('#rerecord-banner')).toBeVisible();
         await expect(pendingCount(page)).toHaveText('0');
-        await page.fill('#narration-input', 'nothing to commit');
-        await expect(page.locator('#btn-commit-step')).toBeDisabled();
+        await panel.capture(clickOn('#take'));
+        await expect(pendingCount(page)).toHaveText('1');
+        if (end === 'commit') {
+          await page.fill('#narration-input', 'w1 again');
+          await page.click('#btn-commit-step');
+        } else {
+          if (end !== 'cancel') {
+            await answerOk(page);
+            await page.click('#btn-clear-step');
+            await expect(pendingCount(page)).toHaveText('0');
+          }
+          await page.click('#btn-rerecord-cancel');
+        }
+        await expect(page.locator('#rerecord-banner')).toBeHidden();
+        await expect(page.locator('#pending-action-list')).toContainText('#waiting');
+        await expect(pendingCount(page)).toHaveText('1');
 
-        await captureAndCommit(panel, '#after-open', `${reopen}2`, expect);
-        const last = (await activeSteps(panel, reopen)).at(-1);
-        expect(last.actions.map((a) => a.element.selector)).toEqual(['#after-open']);
+        await page.fill('#narration-input', 'w2');
+        await page.click('#btn-commit-step');
+        await expect(pendingCount(page)).toHaveText('0');
+        const steps = await activeSteps(panel, 'W');
+        expect(steps.map((s) => s.actions.map((x) => x.element.selector))).toEqual([
+          [end === 'commit' ? '#take' : '#w1'],
+          ['#waiting'],
+        ]);
       });
     }
+
+    // Re-recording another step cancels the re-record that is open: its take
+    // goes, and the actions waiting for the next step still wait.
+    test('re-recording another step while a re-record is open keeps the actions waiting', async ({
+      panel,
+    }) => {
+      const { page } = panel;
+      await createProject(page, PROJECT);
+      await createRecording(page, 'T');
+      await captureAndCommit(panel, '#t1', 't1', expect);
+      await captureAndCommit(panel, '#t2', 't2', expect);
+      await panel.capture(clickOn('#waiting'));
+      await expect(pendingCount(page)).toHaveText('1');
+
+      // Twice in a row, as a double-click presses it.
+      const redo = (n) => page.locator('.step-item').nth(n).locator('[data-action="edit"]');
+      await redo(0).dblclick();
+      await expect(page.locator('#rerecord-banner-text')).toContainText('t1');
+      await expect(page.locator('#recording-badge')).toHaveText('Recording');
+      await panel.capture(clickOn('#dropped-take'));
+      await expect(pendingCount(page)).toHaveText('1');
+      await redo(1).click();
+      await expect(page.locator('#rerecord-banner-text')).toContainText('t2');
+      await expect(pendingCount(page)).toHaveText('0');
+      await expect(page.locator('#recording-badge')).toHaveText('Recording');
+      await panel.capture(clickOn('#t2-again'));
+      await expect(pendingCount(page)).toHaveText('1');
+      await page.fill('#narration-input', 't2 again');
+      await page.click('#btn-commit-step');
+      await expect(page.locator('#rerecord-banner')).toBeHidden();
+      await expect(pendingCount(page)).toHaveText('1');
+      await page.fill('#narration-input', 't3');
+      await page.click('#btn-commit-step');
+      await expect(pendingCount(page)).toHaveText('0');
+      const steps = await activeSteps(panel, 'T');
+      expect(steps.map((s) => s.actions.map((x) => x.element.selector))).toEqual([
+        ['#t1'],
+        ['#t2-again'],
+        ['#waiting'],
+      ]);
+    });
 
     // docent#1128: the live list numbers its rows in order, as the step's
     // detail view numbers the same actions once committed.

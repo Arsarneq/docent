@@ -50,7 +50,7 @@ this architecture is what supplies it.
 | Dispatch core                    | `dispatch-core.js`, `dispatch-cooldown.js`                                                                                                                                                                   | The client half of the [Dispatch Protocol](../../api/dispatch.md): payload assembly, retries, and the send cooldown                                                                                                                                                                     |
 | HTTP seam                        | `lib/http-transport.js`                                                                                                                                                                                      | The settable transport the shared sync and dispatch code issue requests through, with the endpoint-URL policy and the time limit it holds every request to ([dispatch §DI-10, §DI-12](../../api/dispatch.md#transport-seam))                                                            |
 | Send gate                        | `lib/send-gate.js`                                                                                                                                                                                           | Whether Send is available, which recordings the send flow offers, and the confirmation values, for both panels ([dispatch §DI-13](../../api/dispatch.md#send-eligibility-and-the-post-send-cooldown))                                                                                   |
-| Views                            | `views/views.html`, `views/panel.css`, `views/render.js`, `views/adapter.js`, `views/dialogs.js`, `views/metadata-editor.js`, `views/metadata-list.js`                                                       | The panel's HTML structure and styles, the pure rendering functions and shared dialog texts, the panel's dialog, the metadata list both panels show and save, and the platform-adapter interface declaration                                                                            |
+| Views                            | `views/views.html`, `views/panel.css`, `views/render.js`, `views/adapter.js`, `views/dialogs.js`, `views/metadata-editor.js`, `views/metadata-list.js`, `views/captured-actions.js`                          | The panel's HTML structure and styles, the pure rendering functions and shared dialog texts, the panel's dialog, the metadata list and the captured actions both panels show, and the platform-adapter interface declaration                                                            |
 | Bundled assets                   | `assets/` (`icons/icon.svg`, `reading-guidance.md`)                                                                                                                                                          | Product assets riding the copy: the dispatch payload's reading guidance ([dispatch §DI-5](../../api/dispatch.md#reading-guidance)) is loaded by both adapters from the synced tree; the icon set's consumers read the source path                                                       |
 
 The shared package also carries its own unit suites (`packages/shared/tests/`, run by `npm run test:shared` against the source in place). Tests are excluded from the platform copies.
@@ -66,7 +66,7 @@ The shared modules themselves are platform-call-free. Each platform's panel driv
 - **Backend messaging.** `send(message)` is the seam's backend-messaging member. It is the extension panel's route to its service worker. On the desktop it is the route for the message types the Tauri adapter maps onto backend commands, which that adapter file enumerates. The typedef's own `send` entry states what each platform answers. The desktop panel also reaches the backend by `invoke` directly, under the caller and direct-invoke closures the [application shell](../application/desktop/windows/application-shell.md#the-command-surface) states.
 - **Settings persistence.** Load/save for dispatch settings, sync settings, the theme, and the default step-context mode, each backed by the platform's own storage ([Persistence](persistence.md)).
 - **Bundled assets.** The reading-guidance prose, the platform's composed schema, and the platform's generated import validator, each loaded from the synced `shared/` tree (below).
-- **The capture feed.** `onActionEvent` delivers each captured action to the panel as it arrives, with `getPendingCount`/`onPendingCountChange` beside it.
+- **The capture feed.** Each platform delivers its own: the desktop adapter hands the panel each captured action as it arrives and holds the pending actions; the extension's tells the panel that the captured actions changed, and the panel reads them from storage. Both draw them with `views/captured-actions.js`.
 - **Capability flags.** `hasNativeFileDialog` selects the export/import file flow.
 
 **SC-3.** Each platform's concrete adapter MUST implement every member the
@@ -110,18 +110,37 @@ adapters above, the large pieces are:
   backend, splices each into the pending list by `sequence_id`, applies the
   desktop redaction chokepoint
   ([desktop DCP-11](../application/desktop/windows/capture-principles.md#sensitive-value-redaction)),
-  and holds the list in memory.
+  and holds the list in memory, by the id of the
+  recording it was captured in ([Captured actions on the desktop](#captured-actions-on-the-desktop)).
 - **The capture layers themselves** — platform-native by nature (content
   script + service worker; low-level hooks + UI Automation workers) and
   governed by their own documents:
   [extension](../application/extension/capture-principles.md),
   [desktop](../application/desktop/windows/capture-principles.md).
 
+### Captured actions on the desktop
+
+Captured actions in no step belong to the recording they were captured in until the person commits or clears them, on both platforms. The extension's worker keeps them in storage, and [runtime §Panel protocol](../application/extension/runtime.md#panel-protocol) states what each message does to them. The desktop adapter keeps them in memory, and the panel asks it by these members:
+
+| The person                                                    | The adapter's member                                 | The open recording's actions                               | The other recordings' actions          |
+| ------------------------------------------------------------- | ---------------------------------------------------- | ---------------------------------------------------------- | -------------------------------------- |
+| Creates or opens another recording                            | `openPendingActions`                                 | Kept under the recording left; the one opened has its own  | Kept                                   |
+| Opens the same recording again, or creates or opens a project | `openPendingActions` once a recording is opened      | Kept                                                       | Kept                                   |
+| Starts a re-record                                            | `setPendingActionsAside`                             | Set aside; the list is the re-record's own                 | Kept                                   |
+| Commits a step                                                | `getPendingActions`, then `clearPendingActions`      | Into the step, all of them                                 | Kept                                   |
+| Commits a re-record                                           | The same, then `takePendingActionsBack`              | The re-record's into the step; the ones set aside are back | Kept                                   |
+| Presses Clear                                                 | `clearPendingActions`                                | Removed; in a re-record, the re-record's own only          | Kept                                   |
+| Cancels or leaves a re-record                                 | `clearPendingActions`, then `takePendingActionsBack` | The re-record's removed; the ones set aside are back       | Kept                                   |
+| Deletes a recording or a project, or accepts a deletion       | `keepPendingActionsOf`                               | Removed when it is the one deleted                         | Those of the recording deleted removed |
+| Quits the app                                                 | None                                                 | Gone                                                       | Gone                                   |
+
+The same click gives the same result on both platforms, with one difference: the desktop's are not persisted, so they are gone when the app quits, where the extension's outlast a browser restart ([Persistence](persistence.md#deliberately-ephemeral-state)).
+
 ---
 
 ## Shared views — one fragment, two shells
 
-[`scripts/inject-shared-views.js`](../../../scripts/inject-shared-views.js) assembles each platform's panel page from two committed sources: the platform's document shell (`index.shell.html`) and the single shared fragment `packages/shared/views/views.html`, which replaces the shell's `<!-- SHARED_VIEWS -->` marker. The desktop assembly applies one transform: the theme option label "Follow browser" becomes "Follow system". So both panels render the same view markup. The shared `views/panel.css` styles it, and the rendering functions in `views/render.js` populate it. The `views/render.js` functions are pure, with no DOM manipulation and no platform calls: each returns an HTML string, except `deleteProjectQuestionText`, which returns plain text for a confirm question (the extension's own dialog, the desktop's native box). So how a step or action is rendered, and what a shared dialog asks, is defined once.
+[`scripts/inject-shared-views.js`](../../../scripts/inject-shared-views.js) assembles each platform's panel page from two committed sources: the platform's document shell (`index.shell.html`) and the single shared fragment `packages/shared/views/views.html`, which replaces the shell's `<!-- SHARED_VIEWS -->` marker. The desktop assembly applies one transform: the theme option label "Follow browser" becomes "Follow system". So both panels render the same view markup. The shared `views/panel.css` styles it, and the rendering functions in `views/render.js` populate it. The `views/render.js` functions are pure, with no DOM manipulation and no platform calls: each returns an HTML string, except `deleteProjectQuestionText`, which returns plain text for a confirm question (the [panel's own dialog](#the-panels-own-dialog-and-notice)). So how a step or action is rendered, and what a shared dialog asks, is defined once.
 
 The two shells differ in:
 
@@ -133,14 +152,14 @@ The assembled `index.html` files are committed build output (see [freshness](#th
 
 ### The panel's own dialog and notice
 
-A panel that uses this part puts its questions and messages to the person in markup of its own, so that no setting of the browser or the webview can stop them from showing. The shared layer owns it whole: the markup (a modal `<dialog>` and a notice) is in `views/views.html`, its styles in `views/panel.css`, and its behavior in `views/dialogs.js`.
+Both panels put their questions and messages to the person in this part, so that no setting of the browser or the webview can stop them from showing. The shared layer owns it whole: the markup (a modal `<dialog>` and a notice) is in `views/views.html`, its styles in `views/panel.css`, and its behavior in `views/dialogs.js`.
 
 - A panel makes it once over its own document (`createDocumentDialogs`) and awaits the answer: `confirm`, `prompt` or `alert`. Questions queue, one up at a time in the order asked.
-- A message about something the person did not ask for, such as what an automatic sync did, goes to the notice, which takes no focus.
-- The caller owns what the question is about. The panel runs on while a dialog is open, so the caller checks after an answer as far as it needs to. The extension panel compares: the name of a project or recording to be deleted, the version of a step to be deleted, and which recording is shown before it clears. A rename is sent to the item it was asked about, and the worker refuses one that is gone.
+- A message about something the person did not ask for, such as what an automatic sync did, goes to the notice, which takes no focus. So does any message that arrives while a text field has the focus: a dialog would end what is being typed there.
+- The caller owns what the question is about. The panel runs on while a dialog is open, so the caller checks after an answer as far as it needs to. Both panels compare: the name of a project or recording to be deleted, the version of a step to be deleted, and which recording is shown before it clears. A rename goes to the item it was asked about, and one that is gone by then is not renamed: the extension's worker refuses it, and the desktop panel looks the item up again.
 - `isAsking` says a question is waiting; a panel uses it to hold off what must not happen under a question, such as a local control command ([control channel LC-8](../../api/control-channel.md#the-command-set)).
 
-The extension panel asks and tells through this part. The desktop panel asks and tells in the platform's native boxes. File open and save stay the system's own on both.
+File open and save stay the system's own on both.
 
 ---
 

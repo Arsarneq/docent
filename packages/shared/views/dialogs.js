@@ -9,7 +9,8 @@
  * @typedef {object} Dialogs
  * @property {(text: string, options?: { okLabel?: string, danger?: boolean }) => Promise<boolean>} confirm
  * @property {(text: string, value?: string, options?: { okLabel?: string }) => Promise<string|null>} prompt
- * @property {(text: string) => Promise<void>} alert
+ * @property {(text: string) => Promise<void>} alert - while a text field has
+ *   the focus the message goes to the notice instead, and nothing waits
  * @property {(text: string) => void} notice - a message nothing waits for;
  *   one that is still up is kept above the new one
  * @property {() => boolean} isOpen - a question or message is up or waiting
@@ -109,6 +110,18 @@ export function createPanelDialogs(el, { onClosed } = {}) {
     return answer;
   }
 
+  function notice(text) {
+    const unread = el.notice.classList.contains('hidden') ? '' : el.noticeText.textContent;
+    if (unread !== text && !unread.endsWith(`\n\n${text}`)) {
+      el.noticeText.textContent = unread ? `${unread}\n\n${text}` : text;
+    }
+    el.notice.classList.remove('hidden');
+  }
+
+  // A text field has the focus (the dialog's own rename field too): a dialog
+  // over it would end what is being typed there.
+  const typing = () => dialog.ownerDocument?.activeElement?.selectionStart != null;
+
   return {
     confirm: async (text, options = {}) =>
       (await ask({ ...options, text, kind: 'confirm' })).accepted,
@@ -117,15 +130,10 @@ export function createPanelDialogs(el, { onClosed } = {}) {
       return answer.accepted ? answer.value : null;
     },
     alert: async (text) => {
-      await ask({ text, kind: 'alert' });
+      if (typing()) notice(text);
+      else await ask({ text, kind: 'alert' });
     },
-    notice: (text) => {
-      const unread = el.notice.classList.contains('hidden') ? '' : el.noticeText.textContent;
-      if (unread !== text && !unread.endsWith(`\n\n${text}`)) {
-        el.noticeText.textContent = unread ? `${unread}\n\n${text}` : text;
-      }
-      el.notice.classList.remove('hidden');
-    },
+    notice,
     isOpen: () => pending > 0,
     isAsking: () => asking > 0,
   };

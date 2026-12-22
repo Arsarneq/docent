@@ -1145,6 +1145,7 @@ describe('SERVICE WORKER: APPEND_ACTION sender validation', () => {
   const pressHoldKey = () => null;
   // No key is reported as held in another frame in these cases.
   const watchKeysHeldElsewhere = () => null;
+  const capturedInto = async () => 'recording';
   async function appendSwAction(action) {
     storageData.pendingActions = [...storageData.pendingActions, action];
     storageData.pendingCount = storageData.pendingActions.length;
@@ -1159,6 +1160,7 @@ describe('SERVICE WORKER: APPEND_ACTION sender validation', () => {
     // in that time, its report late, is not known to have been. Where such a
     // key's frame is to be asked first, the watch takes a hold for it.
     const heldElsewhere = watchKeysHeldElsewhere(action, sender);
+    const arrivedInto = capturedInto();
     // What a frame sends behind its pointer press is stored behind what the
     // press made the tab's other frames write. The hold is read before anything
     // is awaited, so the frame's messages keep their order, and waited on only
@@ -1197,7 +1199,7 @@ describe('SERVICE WORKER: APPEND_ACTION sender validation', () => {
     // the focus: it is named ahead of the keys the frame saw go down (#779).
     const elsewhere = heldElsewhere?.take() ?? [];
     if (elsewhere.length > 0) action.held_keys = [...elsewhere, ...action.held_keys];
-    return appendSwAction(action);
+    return appendSwAction(action, await arrivedInto);
   }
   // -- END MIRRORED APPEND CHOKEPOINT --
 
@@ -1464,19 +1466,9 @@ describe('SERVICE WORKER: messages from a panel that is not the last to open a p
     assert.equal(workerStorage.activeRecordingId, shown.recording_id);
   });
 
-  // Opening or creating any recording discards the pending actions
-  // (docs/user/extension.md#pending-actions).
-  it('creating a recording drops the actions captured and not committed', async () => {
-    await send({ type: 'RECORDING_CREATE', project_id: shown.project_id, name: 'New' });
-    assert.deepEqual(workerStorage.pendingActions, []);
-    assert.equal(workerStorage.pendingCount, 0);
-  });
-
-  it('opening a recording drops the actions captured and not committed', async () => {
-    await send({ type: 'RECORDING_OPEN', ...shown });
-    assert.deepEqual(workerStorage.pendingActions, []);
-    assert.equal(workerStorage.pendingCount, 0);
-  });
+  // Opening or creating another recording leaves the captured actions waiting
+  // in their own (docs/user/extension.md#pending-actions); the cases are in
+  // service-worker-waiting-actions.test.js.
 
   // The worker's own sync-state store halts a cycle it cannot write
   // (sync-protocol SP-19): nothing is pushed. The control run, with writes
@@ -1687,8 +1679,9 @@ describe('SERVICE WORKER: messages from a panel that is not the last to open a p
     assert.equal(workerStorage.activeProjectId, project.project_id);
     assert.equal(workerStorage.activeRecordingId, null);
     assert.equal(workerStorage.recording, false, 'no recording for capture to go to');
-    // As after PROJECT_OPEN, the uncommitted action is left where it was.
-    assert.equal(workerStorage.pendingActions.length, 1);
+    // The uncommitted action waits in the recording it was captured in.
+    assert.equal(workerStorage.pendingActions.length, 0);
+    assert.equal(workerStorage.waitingActions[other.recording_id].length, 1);
     // The panel that was capturing can still stop.
     const response = await send({ type: 'RECORDING_STOP', ...other });
     assert.deepEqual(response, { ok: true });

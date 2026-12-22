@@ -25,7 +25,7 @@ same contract is held by
 
 - While a recording is open, captured interactions accumulate as the step's
   **pending actions**; they enter the recording only when the user commits
-  the step. The pending-list rules (commit, clear, pause, discard on
+  the step. The pending-list rules (commit, clear, pause, kept on
   re-entry) are the
   [extension guide's](../../user/extension.md#pending-actions).
 - Guarantee: only real user actions enter the stream, with sensitive values

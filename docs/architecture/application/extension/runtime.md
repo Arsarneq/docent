@@ -158,7 +158,7 @@ names a binding that scope has never held, and is a defect rather than a use.
 
 The worker's startup surface is exactly two blocks:
 
-- **`chrome.runtime.onInstalled`.** On first install (`reason: "install"`), it seeds the empty model keys (`projects`, `pendingActions`, `pendingCount`).
+- **`chrome.runtime.onInstalled`.** On first install (`reason: "install"`), it seeds the empty model keys (`projects`, `pendingActions`, `pendingCount`, `waitingActions`).
 - **The module-scope restore block** runs at every worker start (first start or wake from suspension). It:
   - restores the model working copy from storage;
   - seeds the in-memory `recording` and `pendingCount` mirrors;
@@ -278,7 +278,7 @@ The closed set of request types the panel sends, by group:
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Projects          | `PROJECTS_LIST`, `PROJECTS_GET_ALL`, `PROJECT_CREATE`, `PROJECT_OPEN`, `PROJECT_GET`, `PROJECT_DELETE`, `PROJECT_RENAME`, `PROJECT_SET_METADATA` |
 | Recordings        | `RECORDING_CREATE`, `RECORDING_OPEN`, `RECORDING_DELETE`, `RECORDING_RENAME`, `RECORDING_SET_METADATA`                                           |
-| Recording control | `RECORDING_START`, `RECORDING_STOP`, `RECORDING_CLEAR`, `STORAGE_RESUME`                                                                         |
+| Recording control | `RECORDING_START`, `RECORDING_STOP`, `RECORDING_CLEAR`, `RECORDING_SET_ASIDE`, `STORAGE_RESUME`                                                  |
 | Steps             | `STEP_COMMIT`, `STEP_DELETE`, `STEPS_REORDER`                                                                                                    |
 | Import / export   | `PROJECT_IMPORT`, `PROJECT_EXPORT`                                                                                                               |
 | Sync              | `SYNC_RUN`, `SYNC_DECIDE`, `SYNC_SETTINGS_SET`                                                                                                   |
@@ -295,19 +295,40 @@ The side panels are counted because the browser names no document in a side pane
 The recordings a cycle locks ([SP-7](../../../api/sync-protocol.md#sync-behavior)) are:
 
 - each recording a recording view of an open panel shows when the reconcile step runs. A recording is shown from the worker's answer to the `RECORDING_OPEN` or `RECORDING_CREATE` that opened it until that panel next reports its view or its port closes, and a view opened over the recording (settings, a step's detail, its history, a review) keeps it shown. Each panel gives itself an id (`panel_id`), which its view reports and its `RECORDING_OPEN` and `RECORDING_CREATE` carry; the worker tells panels apart by it, side panels in several windows among them;
-- the active recording while pending actions wait for it, shown or not. The lock ends when the actions are committed into a step or discarded, which opening or creating any recording does, or when no recording is active any more: `PROJECT_CREATE`, `PROJECT_OPEN`, and `PROJECT_DELETE` of the active project or `RECORDING_DELETE` of the active recording leave none. Actions pending with no active recording are kept, but no step can take them (`STEP_COMMIT` answers `No active recording`), and the next `RECORDING_OPEN` or `RECORDING_CREATE` discards them.
+- each recording that holds pending actions, shown or not: the active recording's in the pending buffer, and any recording's in `waitingActions`. The lock ends when the actions are committed into a step or cleared, or the recording is deleted. A list in `waitingActions` that names no recording, as an earlier version could leave one, locks nothing.
 
-Capture runs only while there is an active recording. `PROJECT_CREATE` and `PROJECT_OPEN` stop it. So do `PROJECT_DELETE` of the active project, `RECORDING_DELETE` of the active recording, and a `SYNC_DECIDE` whose decision leaves the active recording out. None of them changes the pending buffer. A sync cycle never stops capture: while capture runs, a cycle halts ([SP-7](../../../api/sync-protocol.md#sync-behavior)).
+Captured actions in no step belong to the recording they were captured in until the person commits or clears them. The pending buffer (`pendingActions`) holds the ones captured into the active recording since it was opened or last committed; `waitingActions` holds, by recording id, the ones that wait. What each message does to them:
+
+| Message                                                                                                     | Pending buffer                                     | Waiting actions                                          | Capture                                                                                                  |
+| ----------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `RECORDING_CREATE`, `PROJECT_CREATE`, and `RECORDING_OPEN` or `PROJECT_OPEN` of another one than the active | Moves to the waiting actions of the recording left | Kept                                                     | Stops, once the typing not yet written has ended; `RECORDING_CREATE` then starts it in the new recording |
+| The first `RECORDING_OPEN` of another recording while a list an earlier version stored names no recording   | Moves as above                                     | That list goes to the recording opened, ahead of its own | Stops, as above                                                                                          |
+| `RECORDING_OPEN` of the active recording, `PROJECT_OPEN` of the active project                              | Kept                                               | Kept                                                     | Goes on                                                                                                  |
+| `RECORDING_SET_ASIDE`, sent when a re-record begins                                                         | Moves to the active recording's waiting actions    | Kept                                                     | Unchanged                                                                                                |
+| `STEP_COMMIT`                                                                                               | Into the step, after the waiting ones              | The active recording's into the step, first              | Unchanged                                                                                                |
+| `STEP_COMMIT` with a `logical_id`, a re-record's                                                            | Into the step                                      | Kept                                                     | Unchanged                                                                                                |
+| `RECORDING_CLEAR`                                                                                           | Emptied                                            | The active recording's removed                           | Unchanged                                                                                                |
+| `RECORDING_CLEAR` with `rerecord`                                                                           | Emptied                                            | Kept                                                     | Unchanged                                                                                                |
+| `RECORDING_DELETE`, `PROJECT_DELETE` or `SYNC_DECIDE` that deletes a recording                              | Emptied when it is the active one's                | Those of the recording removed                           | Stops when the active recording is deleted                                                               |
+
+Four rules hold for all of them:
+
+- Each move is one write of storage: the lists together with the new active ids, or with the step they went into. A write that fails leaves the actions where they were.
+- An event that arrives for one recording and is handled after capture has moved on joins that recording's waiting actions, never another recording's.
+- A start puts the recorder in the open pages before it turns capture on. One that finds capture stopped or moved on meanwhile turns nothing on.
+- `RECORDING_START` with `rerecord` counts no tab as introduced by a waiting action, which a later Clear can take away ([ECP-19](capture-principles.md)).
+
+Capture runs only while there is an active recording. `PROJECT_CREATE`, and `PROJECT_OPEN` of another project, stop it. So do `PROJECT_DELETE` of the active project, `RECORDING_DELETE` of the active recording, and a `SYNC_DECIDE` whose decision leaves the active recording out. A sync cycle never stops capture: while capture runs, a cycle halts ([SP-7](../../../api/sync-protocol.md#sync-behavior)).
 
 Every other message about one project or recording names it by ids. The `project_id` is that of the project the sending panel shows (for `PROJECT_DELETE`, the project it deletes). For a recording or its steps, the `recording_id` is that of the recording the action is for: the one the recording view shows, or a row of the project view's recording list. The worker reads its target from those ids alone:
 
 - **Resolved by the ids it carries.** `PROJECT_GET`, `PROJECT_RENAME`, `PROJECT_SET_METADATA`, `RECORDING_CREATE`, `RECORDING_OPEN`, `RECORDING_DELETE`, `RECORDING_RENAME`, `RECORDING_SET_METADATA`, `STEP_DELETE`, `STEPS_REORDER` and `PROJECT_EXPORT` act on the stored project and recording they name, or answer `{ ok: false, error: 'Project not found' }` or `{ ok: false, error: 'Recording not found' }` and change nothing.
-- **Refused unless they name the active ones.** `RECORDING_START`, `RECORDING_STOP`, `RECORDING_CLEAR` and `STEP_COMMIT` act on the capture state and the pending buffer, which belong to the active recording. Each is carried out only when its `project_id` and `recording_id` are the active project and recording. A missing `recording_id` matches only when no recording is active. Otherwise the message is answered `{ ok: false, error: 'Not the active recording' }` and changes nothing. A `RECORDING_STOP` while capture is off has no capture to protect, so it is carried out whatever it names, and changes nothing. A panel whose recording is no longer the active one learns it from that answer. The panel drops its own capture state and ends a re-record under way. Opening the recording again makes it the active one.
+- **Refused unless they name the active ones.** `RECORDING_START`, `RECORDING_STOP`, `RECORDING_CLEAR`, `RECORDING_SET_ASIDE` and `STEP_COMMIT` act on the capture state and the captured actions of the active recording. Each is carried out only when its `project_id` and `recording_id` are the active project and recording. A missing `recording_id` matches only when no recording is active. Otherwise the message is answered `{ ok: false, error: 'Not the active recording' }` and changes nothing. A `RECORDING_STOP` while capture is off has no capture to protect, so it is carried out whatever it names, and changes nothing. A panel whose recording is no longer the active one learns it from that answer. The panel drops its own capture state and ends a re-record under way. Opening the recording again makes it the active one.
 
 The panel reads `ok` on every answer before it uses the answer's fields. When the worker does not accept a message, the action it belongs to changes nothing in the panel. A click tells the person `<Action> failed: <error>` (the sync and resolution flows use their own `Sync failed` and `Could not resolve` wording). After a not-found answer, the panel shows the open project as the worker now holds it, or the projects list when the project is gone. Two things stand apart from that rule:
 
 - The panel drops its capture state on `Not the active recording`, as stated above.
-- The stop the panel sends when the person leaves reports no failure, since a refused stop there means capture belongs to another panel. After the person leaves a recording through a breadcrumb, the panel shows no capture whatever the answer. Cancelling a re-record ends the re-record whatever the answer.
+- The stop the panel sends when the person leaves reports no failure, since a refused stop there means capture belongs to another panel. The panel then shows whether capture runs, as storage holds it. Cancelling a re-record ends the re-record whatever the answer.
 
 A stop that an action sends first, as creating a recording does, stands when the action then fails.
 
@@ -366,7 +387,8 @@ for an existing key, MUST extend these tables in the same change.
 | `activeRecordingId`       | The id of the recording last opened or created in a panel, which captured actions go to; none once a project is opened or created, or `RECORDING_DELETE` or `PROJECT_DELETE` removes that recording or its project; a project list taken in without it leaves the id ([Panel protocol](#panel-protocol)) | Service worker                                                                  |
 | `recording`               | The capture flag: recorders capture and chrome proxies are recorded only while `true`                                                                                                                                                                                                                    | Service worker                                                                  |
 | `pendingActions`          | The pending buffer — actions captured since the last step boundary, already redacted at the chokepoint ([ECP-9](capture-principles.md#sensitive-value-redaction))                                                                                                                                        | Service worker                                                                  |
-| `pendingCount`            | `pendingActions.length`, maintained beside every buffer write                                                                                                                                                                                                                                            | Service worker                                                                  |
+| `pendingCount`            | `pendingActions.length`, written with every buffer write. The worker alone reads it, once at each start, for the count it holds in memory to answer a sync's lock check with no wait                                                                                                                     | Service worker                                                                  |
+| `waitingActions`          | The captured actions of each recording that wait in no step while capture goes elsewhere or a step is re-recorded, by recording id ([Panel protocol](#panel-protocol))                                                                                                                                   | Service worker                                                                  |
 | `lastUserActionTimestamp` | Recent in-page-action signal the worker's effect suppression reads ([ECP-8](capture-principles.md#filtering-approach))                                                                                                                                                                                   | Recorder                                                                        |
 | `lastTabNavUrl`           | Navigation dedup marker, self-clearing (~5 s)                                                                                                                                                                                                                                                            | Service worker                                                                  |
 | `docentStorageQuota`      | Published storage-pressure state ([ECP-11](capture-principles.md#storage-pressure))                                                                                                                                                                                                                      | Service worker                                                                  |
@@ -390,19 +412,18 @@ restart):
 Two consequences the rest of the runtime relies on: the model keys have a
 single writer, so the panel mutates the model only through the
 [panel protocol](#panel-protocol); and the pending buffer has a single
-writer whose serialized queue maintains `pendingActions` and `pendingCount`
-together, so they read as a consistent pair.
+writer whose serialized queue maintains `pendingActions`, `pendingCount` and `waitingActions`
+together, so they read as a consistent set.
 
 ### Change signals
 
-Five keys double as change signals, watched through `chrome.storage.onChanged`:
+Six keys double as change signals, watched through `chrome.storage.onChanged`:
 
-| Watcher                | Key                  | Drives                                                                               |
-| ---------------------- | -------------------- | ------------------------------------------------------------------------------------ |
-| Panel                  | `pendingActions`     | The live captured-actions list                                                       |
-| Panel                  | `pendingCount`       | Commit-button state                                                                  |
-| Panel                  | `docentStorageQuota` | The pressure banner                                                                  |
-| Panel                  | `docentSyncState`    | Sync attention indicators, the notice of the recordings left out, and settings state |
-| Worker                 | `recording`          | Injection, the frame-registry clear, and the capture mirror                          |
-| Worker                 | `docentSyncState`    | The Auto-Sync trigger                                                                |
-| Each injected recorder | `recording`          | Activating and deactivating the recorder in place                                    |
+| Watcher                | Key                                                     | Drives                                                                                                                                              |
+| ---------------------- | ------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Panel                  | `pendingActions`, `waitingActions`, `activeRecordingId` | The live captured-actions list, the commit buttons, and the captured actions named on a recording's row, all read from storage again at each change |
+| Panel                  | `docentStorageQuota`                                    | The pressure banner                                                                                                                                 |
+| Panel                  | `docentSyncState`                                       | Sync attention indicators, the notice of the recordings left out, and settings state                                                                |
+| Worker                 | `recording`                                             | Injection, the frame-registry clear, and the capture mirror                                                                                         |
+| Worker                 | `docentSyncState`                                       | The Auto-Sync trigger                                                                                                                               |
+| Each injected recorder | `recording`                                             | Activating and deactivating the recorder in place                                                                                                   |
