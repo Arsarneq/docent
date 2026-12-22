@@ -354,6 +354,7 @@ export async function answerMessage(app, { timeout = 15_000 } = {}) {
   const dialog = app.panel.locator('#panel-dialog');
   await expect(dialog).toBeVisible({ timeout });
   const text = await app.panel.locator('#panel-dialog-message').textContent();
+  await expect(app.panel.locator('#panel-dialog-ok')).toBeFocused();
   bringToFront(APP_PROCESS);
   sendInput([{ window: { process: `${APP_PROCESS}.exe` } }, { key: 'enter' }]);
   await expect(dialog).toBeHidden();

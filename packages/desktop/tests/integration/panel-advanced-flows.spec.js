@@ -315,6 +315,31 @@ async function holdSync(page) {
 }
 
 /** Open project `project` and, when named, its recording `recording`. */
+/**
+ * Hold a sync at its first request, ask a delete question with `ask`, let the
+ * sync bring the server's `edit` while the question is up, then answer Delete
+ * and expect `refusal`.
+ */
+async function answerAfterSync(page, edit, ask, refusal) {
+  const syncServer = await syncedProject(page, ['deletions']);
+  await syncServer.edit(edit);
+  await page.evaluate(() => window.__syncServer.hold('first'));
+  await page.click('#btn-sync');
+  await page.waitForFunction(() => window.__syncServer.reached);
+  await ask();
+  await expect(page.locator('#panel-dialog')).toBeVisible();
+  await page.evaluate(() => window.__syncServer.release());
+  await expect(page.locator('#btn-sync')).toHaveText('Sync');
+  const told = [];
+  await onPanelDialog(page, (dialog) => {
+    if (dialog.type() !== 'alert') return;
+    told.push(dialog.message());
+    dialog.accept();
+  });
+  await page.click('#panel-dialog-ok');
+  await expect.poll(() => told).toContain(refusal);
+}
+
 async function openFromList(page, project, recording) {
   await page
     .locator('#project-list li', { hasText: project })
@@ -1050,6 +1075,41 @@ test.describe('Desktop Panel — A recording deleted while a sync runs', () => {
     expect(await recordingNames(page, 'P')).toEqual({ here: ['R'], server: ['R'] });
     await syncServer.sync();
     expect(await recordingNames(page, 'P')).toEqual({ here: ['R'], server: ['R'] });
+  });
+
+  // A sync can remove what a delete question names while it waits: the answer
+  // then deletes nothing and says so.
+  test('a_project_a_sync_removed_while_its_delete_question_is_up_is_told', async ({ page }) => {
+    await answerAfterSync(
+      page,
+      (stored) => stored.clear(),
+      async () => {
+        await page
+          .locator('#project-list li')
+          .filter({ has: page.getByText('P', { exact: true }) })
+          .locator('[data-action="delete"]')
+          .click();
+      },
+      'The project "P" changed while you were deciding, so nothing was deleted.',
+    );
+    expect(await projectNames(page)).toEqual([]);
+  });
+
+  test('a_recording_a_sync_removed_while_its_delete_question_is_up_is_told', async ({ page }) => {
+    await answerAfterSync(
+      page,
+      (stored) => {
+        for (const payload of stored.values()) payload.recordings = [];
+      },
+      async () => {
+        await openFromList(page, 'P');
+        await page
+          .locator('#recording-list li', { hasText: 'R' })
+          .locator('[data-action="delete"]')
+          .click();
+      },
+      'The recording "R" changed while you were deciding, so nothing was deleted.',
+    );
   });
 
   test('a_synced_recording_deleted_while_the_pull_is_held_stays_deleted', async ({ page }) => {

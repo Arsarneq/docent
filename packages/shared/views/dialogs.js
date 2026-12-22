@@ -9,8 +9,8 @@
  * @typedef {object} Dialogs
  * @property {(text: string, options?: { okLabel?: string, danger?: boolean }) => Promise<boolean>} confirm
  * @property {(text: string, value?: string, options?: { okLabel?: string }) => Promise<string|null>} prompt
- * @property {(text: string) => Promise<void>} alert - while the person types in a
- *   field the message goes to the notice instead, and nothing waits
+ * @property {(text: string) => Promise<void>} alert - while a text field has
+ *   the focus the message goes to the notice instead, and nothing waits
  * @property {(text: string) => void} notice - a message nothing waits for;
  *   one that is still up is kept above the new one
  * @property {() => boolean} isOpen - a question or message is up or waiting
@@ -118,7 +118,8 @@ export function createPanelDialogs(el, { onClosed } = {}) {
     el.notice.classList.remove('hidden');
   }
 
-  // A text field with the caret in it: taking its focus would end the typing.
+  // A text field has the focus (the dialog's own rename field too): a dialog
+  // over it would end what is being typed there.
   const typing = () => dialog.ownerDocument?.activeElement?.selectionStart != null;
 
   return {

@@ -15,9 +15,8 @@
  * extension's suite on a copy at a newer version, and in the shared unit suite.
  *
  * The import types the file's path into the app's own open dialog, through the
- * input driver; the app does not record its own windows. The panel's alerts
- * are the app's native message boxes, outside the page: each is read as a
- * person reads it and closed with Enter.
+ * input driver; the app does not record its own windows. Each of the panel's
+ * messages is read from its own dialog and closed with a real Enter.
  */
 
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
