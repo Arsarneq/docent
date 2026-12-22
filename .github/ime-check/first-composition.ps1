@@ -45,14 +45,13 @@ foreach ($which in 'old', 'new') {
 # keys and the waits of the recorded tests.
 Copy-Item $trace "$Out\trace-first.txt"
 foreach ($n in 1..4) {
-  $file = "$env:RUNNER_TEMP\ime$n.txt"; Set-Content -NoNewline $file 'A'
-  $np = Start-Process notepad.exe $file -PassThru; Start-Sleep 2
+  $np = Start-Process notepad.exe -PassThru; Start-Sleep 2
   [void](Ps1 "$h\ime.ps1" @('-ProcessId', "$($np.Id)", '-Action', 'japanese'))
-  '[{"window":{"process":"notepad.exe","title":"^ime"}},{"click":{"id":"15"}},{"wait":500}]' | Set-Content -Encoding ASCII "$Out\click.json"
+  '[{"window":{"process":"notepad.exe","title":"Notepad$"}},{"click":{"id":"15"}},{"wait":500}]' | Set-Content -Encoding ASCII "$Out\click.json"
   [void](Ps1 "$e2e\driver\drive.ps1" @('-Steps', "$Out\click.json", '-Log', "$Out\click$n.log"))
   $on = Ps1 "$h\ime.ps1" @('-ProcessId', "$($np.Id)", '-Action', 'on')
   $steps = "$Out\steps.json"
-  '[{"window":{"process":"notepad.exe","title":"^ime"}},{"click":{"id":"15"}},{"wait":500},{"key":"end","scan":true},{"key":"n","scan":true},{"key":"i","scan":true},{"wait":700},{"key":"space","scan":true},{"wait":500},{"key":"enter","scan":true},{"wait":500}]' | Set-Content -Encoding ASCII $steps
+  '[{"window":{"process":"notepad.exe","title":"Notepad$"}},{"click":{"id":"15"}},{"wait":500},{"key":"n","scan":true},{"key":"i","scan":true},{"wait":700},{"key":"space","scan":true},{"wait":500},{"key":"enter","scan":true},{"wait":500}]' | Set-Content -Encoding ASCII $steps
   $d = Ps1 "$e2e\driver\drive.ps1" @('-Steps', $steps, '-Log', "$Out\\drive$n.log", '-GapMs', '30')
   Say "LATER $n on=[$on] text=$(Ps1 "$h\text.ps1" @('-ProcessId', "$($np.Id)"))"
   Stop-Process -Id $np.Id -Force; Start-Sleep 1
