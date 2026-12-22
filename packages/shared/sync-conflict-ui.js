@@ -139,8 +139,8 @@ function indicatorFromItem(item) {
  * Pure derivation: returns plain data, never touches the DOM.
  *
  * @param {import('./sync-types.js').SyncState | null | undefined} state
- * @param {object[]|null} projects - the projects held here, or null when they
- *   could not be read
+ * @param {object[]|null} projects - the projects held here, or null to ask only
+ *   whether there is an item ({@link itemNow})
  * @returns {AttentionIndicator[]}
  */
 export function deriveIndicators(state, projects) {
@@ -340,8 +340,8 @@ export function renderProjectRowBadge(badge) {
  * @param {import('./sync-types.js').SyncState | null | undefined} state
  * @param {import('./sync-types.js').UnitRef} unitRef
  * @param {ItemKind} requestedKind - the interface the user tried to open, or null
- * @param {object[]|null} projects - the projects held here, or null when they
- *   could not be read
+ * @param {object[]|null} projects - the projects held here, or null to ask only
+ *   whether there is an item ({@link itemNow})
  * @returns {WorkflowRoute}
  */
 export function routeWorkflow(state, unitRef, requestedKind, projects) {
@@ -711,9 +711,10 @@ function renderNoItem() {
  * @param {import('./sync-types.js').UnitRef} unitRef
  * @param {ItemKind} [requestedKind] - the interface the user tried to open, or
  *   omit to open whichever interface the item requires
- * @param {Array<{project_id: string}|null>} [projects] - the projects held here;
- *   a review of a project's own unit says what accepting it changes only when
- *   its project is among them
+ * @param {object[]|null} [projects] - the projects held here, which decide what
+ *   is shown: the item's kind, this device's side, and what accepting changes.
+ *   A caller that shows the result passes them; without them the item is as the
+ *   last cycle recorded it, which only answers whether there is one
  * @returns {{kind: ItemKind, redirected: boolean, html: string}}
  */
 export function renderWorkflow(state, unitRef, requestedKind = null, projects = null) {

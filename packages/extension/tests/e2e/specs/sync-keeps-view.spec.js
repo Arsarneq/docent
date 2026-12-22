@@ -439,6 +439,19 @@ async function leaveForList(page, serviceWorker) {
   await expect.poll(() => capturing(serviceWorker)).toBe(false);
 }
 
+/** From here on, or until released, the worker gives the panel no projects. */
+async function loseTheProjectsAnswer(page) {
+  await page.evaluate(() => {
+    const send = chrome.runtime.sendMessage;
+    window.__giveProjects = () => (chrome.runtime.sendMessage = send);
+    chrome.runtime.sendMessage = (message, ...rest) =>
+      message?.type === 'PROJECTS_GET_ALL'
+        ? Promise.reject(new Error('no answer'))
+        : send.call(chrome.runtime, message, ...rest);
+  });
+  return () => page.evaluate(() => void window.__giveProjects());
+}
+
 test.describe('regression_879: what the panel shows when a manual sync ends', () => {
   // A server per test: a server shared across tests hands the second test the
   // first test's pushed project, and its pull then judges data this spec wrote.
@@ -573,7 +586,7 @@ test.describe('regression_879: what the panel shows when a manual sync ends', ()
   async function openReviewDuringHeldSync(
     page,
     serviceWorker,
-    { autoAcceptUpdates = false, coveredBySettings = false } = {},
+    { autoAcceptUpdates = false, coveredBySettings = false, givenNoProjects = false } = {},
   ) {
     const dialogs = await collectDialogs(page);
     await leaveReviewPending(page, serviceWorker, server.baseUrl, dialogs);
@@ -592,6 +605,7 @@ test.describe('regression_879: what the panel shows when a manual sync ends', ()
 
     const workflow = await openSyncedReview(page);
     await expect(workflow).toContainText('Edited second');
+    if (givenNoProjects) await loseTheProjectsAnswer(page);
     if (coveredBySettings) {
       await page.click('#btn-settings');
       await page.waitForSelector('#view-settings:not(.hidden)');
@@ -657,6 +671,21 @@ test.describe('regression_879: what the panel shows when a manual sync ends', ()
     await expect
       .poll(() => storedNarrations(serviceWorker, 'Synced', 'Flow'))
       .toEqual(['Edited third']);
+  });
+
+  test('regression_1180_a_sync_settling_the_open_review_closes_it_also_when_the_worker_gives_no_projects', async ({
+    panelPage,
+    serviceWorker,
+  }) => {
+    const { workflow, after } = await openReviewDuringHeldSync(panelPage, serviceWorker, {
+      autoAcceptUpdates: true,
+      givenNoProjects: true,
+    });
+    await expect(workflow).toBeHidden();
+    await expect
+      .poll(() => after())
+      .toContain('The sync left nothing to resolve for the item you had open.');
+    expect(after().filter((m) => /Sync failed/.test(m))).toEqual([]);
   });
 
   test('regression_879_sync_ending_on_a_project_view_keeps_it_and_shows_what_the_sync_brought', async ({
@@ -1844,5 +1873,57 @@ test.describe('regression_1180: a decision holds for the version here now', () =
       'Before the sync',
       'Later here',
     ]);
+  });
+
+  test('regression_1180_an_item_the_worker_gives_no_projects_for_is_not_shown_from_the_last_sync', async ({
+    panelPage,
+    serviceWorker,
+  }) => {
+    const dialogs = await collectDialogs(panelPage);
+    await leaveReviewPending(panelPage, serviceWorker, server.baseUrl, dialogs);
+    await openSynced(panelPage);
+    await loseTheProjectsAnswer(panelPage);
+
+    await panelPage.locator('#view-project .attention-badge').click();
+
+    await expect.poll(() => dialogs.at(-1)).toBe('Loading the item failed: no answer');
+    await expect(panelPage.locator('#view-sync-workflow')).toBeHidden();
+    await expect(panelPage.locator('#view-project')).toBeVisible();
+  });
+
+  test('regression_1180_the_projects_list_is_shown_without_badges_when_the_worker_gives_no_projects', async ({
+    panelPage,
+    serviceWorker,
+  }) => {
+    const dialogs = await collectDialogs(panelPage);
+    await leaveReviewPending(panelPage, serviceWorker, server.baseUrl, dialogs);
+    await openSynced(panelPage);
+    await loseTheProjectsAnswer(panelPage);
+
+    await panelPage.click('#bc-projects');
+
+    await expect.poll(() => dialogs.at(-1)).toBe('Loading the badges failed: no answer');
+    await expect(panelPage.locator('#view-projects li', { hasText: 'Synced' })).toBeVisible();
+    await expect(panelPage.locator('#view-projects .attention-badge')).toHaveCount(0);
+  });
+
+  test('regression_1180_an_item_that_failed_to_load_on_leaving_settings_opens_at_the_next_back', async ({
+    panelPage,
+    serviceWorker,
+  }) => {
+    const dialogs = await collectDialogs(panelPage);
+    await leaveReviewPending(panelPage, serviceWorker, server.baseUrl, dialogs);
+    const workflow = await openSyncedReview(panelPage);
+    await panelPage.click('#btn-settings');
+    await expect(workflow).toBeHidden();
+    const giveProjects = await loseTheProjectsAnswer(panelPage);
+    await panelPage.click('#btn-settings-back');
+    await expect.poll(() => dialogs.at(-1)).toBe('Loading the item failed: no answer');
+    await giveProjects();
+
+    await panelPage.click('#btn-settings-back');
+
+    await expect(workflow).toBeVisible();
+    await expect(workflow).toContainText('Review incoming change');
   });
 });

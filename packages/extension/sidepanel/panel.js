@@ -562,8 +562,10 @@ async function loadProjectsList(tell = dialogs.alert) {
     alertFailed('Loading projects', response, tell);
     return;
   }
+  const held = await heldProjects();
+  if (!held?.ok) alertFailed('Loading the badges', held, tell);
   const { projects } = response;
-  const indicators = deriveIndicators(syncState, await heldProjects());
+  const indicators = held?.ok ? deriveIndicators(syncState, held.projects) : [];
   projectList.innerHTML = '';
   projectsEmpty.classList.toggle('hidden', projects.length > 0);
 
@@ -2089,13 +2091,19 @@ function attachProjectRowBadges(li, badges) {
  *
  * @param {string} unitRef
  * @param {('review'|'conflict')} [requestedKind]
- * @returns {Promise<void>}
+ * @param {(text: string) => void} [tell] - says that the item could not be loaded
+ * @returns {Promise<boolean|void>} false when the item could not be loaded
  */
-async function openWorkflow(unitRef, requestedKind) {
+async function openWorkflow(unitRef, requestedKind, tell = dialogs.alert) {
   const opening = ++workflowOpenings;
-  const projects = await heldProjects();
+  const held = await heldProjects();
   // A later opening, or Back, started while this one waited: it decides the view.
   if (opening !== workflowOpenings) return;
+  if (!held?.ok) {
+    alertFailed('Loading the item', held, tell);
+    return false;
+  }
+  const { projects } = held;
   const { kind, html } = renderWorkflow(syncState, unitRef, requestedKind, projects);
   if (kind === null) {
     // Nothing to resolve (already resolved elsewhere) — just refresh the lists.
@@ -2111,20 +2119,19 @@ async function openWorkflow(unitRef, requestedKind) {
 }
 
 /**
- * The projects held here, which the badges and the resolution views read this
- * device's side from (sync protocol SP-16). They are asked of the worker each
- * time, not read from the rows this panel drew: another panel can change or
- * delete a project after the rows were drawn. Null when the worker does not
- * answer: an item is then shown as the last cycle recorded it, and the worker
- * refuses a decision on a review shown so, which is drawn again.
+ * The worker's answer with the projects held here, which the badges in the
+ * projects list and the resolution views read this device's side from (sync
+ * protocol SP-16). It is asked for each time, not read from the rows this panel
+ * drew: another panel can change or delete a project after the rows were drawn.
+ * Where it fails, nothing is drawn from what the last cycle recorded.
  *
- * @returns {Promise<object[]|null>}
+ * @returns {Promise<{ok: boolean, projects?: object[], error?: string}>}
  */
 async function heldProjects() {
   try {
-    return accepted(await send({ type: 'PROJECTS_GET_ALL' })).projects;
-  } catch {
-    return null;
+    return await send({ type: 'PROJECTS_GET_ALL' });
+  } catch (err) {
+    return { ok: false, error: err.message };
   }
 }
 
@@ -2304,12 +2311,12 @@ async function refreshViewAfterSync(tell = dialogs.alert) {
 async function redrawOpenWorkflow(tell) {
   const unitRef = workflowUnitRef;
   if (renderWorkflow(syncState, unitRef).kind === null) {
-    const { projects } = accepted(await send({ type: 'PROJECTS_GET_ALL' }));
+    const held = await heldProjects();
     workflowUnitRef = null;
     await refreshSyncViews();
-    tell(syncSettledNotice(unitRef, projects));
+    tell(syncSettledNotice(unitRef, held?.projects));
   } else {
-    await openWorkflow(unitRef);
+    await openWorkflow(unitRef, undefined, tell);
   }
 }
 
@@ -2364,12 +2371,13 @@ async function returnToOpenWorkflow() {
     return;
   }
   if (renderWorkflow(syncState, unitRef).kind === null) {
-    const projects = await heldProjects();
+    const held = await heldProjects();
     await refreshSyncViews();
-    dialogs.alert(syncSettledNotice(unitRef, projects));
+    dialogs.alert(syncSettledNotice(unitRef, held?.projects));
     return;
   }
-  await openWorkflow(unitRef);
+  // Settings still shows after a failed load, so the next Back tries again.
+  if ((await openWorkflow(unitRef)) === false) workflowUnitRef = unitRef;
 }
 
 btnSettingsBack.addEventListener('click', returnFromSettings);

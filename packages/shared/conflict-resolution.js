@@ -235,10 +235,9 @@ function reviewIsConflict(state, item, here) {
  *
  * @param {import('./sync-types.js').SyncState | null | undefined} state
  * @param {import('./sync-types.js').UnitRef} unitRef
- * @param {object[]|null} projects - the projects held here, or null when they
- *   could not be read: the item is then given as the cycle recorded it. A review
- *   given so says nothing of `held`, so a decision on it is stale and the panel
- *   shows it again
+ * @param {object[]|null} projects - the projects held here, or null to ask only
+ *   whether the unit has an item: it is then given as the cycle recorded it, and
+ *   is not one to show or decide on
  * @returns {{ kind: 'review'|'conflict'|null, item: import('./sync-types.js').ReviewItem | import('./sync-types.js').ConflictItem | null }}
  */
 export function itemNow(state, unitRef, projects) {

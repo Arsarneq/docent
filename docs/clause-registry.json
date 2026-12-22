@@ -1991,6 +1991,8 @@
         "a version of a recording whose project was deleted here meanwhile is not kept, and the panel is told why",
         "regression_1180_a_step_committed_while_a_review_waits_is_shown_and_kept",
         "regression_1180_an_accept_on_a_review_another_panel_made_a_conflict_changes_nothing",
+        "regression_1180_an_item_the_worker_gives_no_projects_for_is_not_shown_from_the_last_sync",
+        "regression_1180_the_projects_list_is_shown_without_badges_when_the_worker_gives_no_projects",
         "regression_1180_a_step_committed_while_the_conflict_waits_is_shown_and_kept",
         "regression_1180_a_step_committed_while_a_review_waits_makes_it_a_conflict_that_holds_it"
       ]
