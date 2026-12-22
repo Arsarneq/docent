@@ -1234,6 +1234,23 @@ impl FieldAncestors {
     }
 }
 
+/// The nodes of `chain` at and above the deepest one a search's walks met:
+/// a walk from an editable element that meets the path there passes under
+/// every node above it too.
+pub fn path_above_walked(chain: &[ChainNode], walked: &[Vec<i32>]) -> Vec<Vec<i32>> {
+    let deepest = chain
+        .iter()
+        .rposition(|node| !node.runtime_id.is_empty() && walked.contains(&node.runtime_id));
+    deepest
+        .map(|deepest| {
+            chain[..=deepest]
+                .iter()
+                .map(|node| node.runtime_id.clone())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// The identities of the nodes of a description's path that it shows to be
 /// at or above an editable element: every node where the element or a node
 /// of the path is editable (from the outermost editable node up), and the
@@ -5172,6 +5189,12 @@ mod tests {
             },
         );
         assert_eq!(nodes_above_a_field(&searched), vec![vec![1], vec![2]]);
+        // A walk that met the path at the row passes under the window too.
+        assert_eq!(
+            path_above_walked(&click_chain, &[vec![9], vec![2]]),
+            vec![vec![1], vec![2]]
+        );
+        assert!(path_above_walked(&click_chain, &[vec![9]]).is_empty());
         // A search whose walks did not finish shows no node to be above a
         // field: it records nothing of the path but what is editable.
         let unfinished = chain_props(click_chain.clone(), HeldRegions::unfinished(&click_chain));

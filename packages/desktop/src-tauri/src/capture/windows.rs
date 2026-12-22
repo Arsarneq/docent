@@ -92,11 +92,12 @@ use super::element_mapping::{
     after_wait, count_candidates, editability, found_down_the_path, held_regions_found,
     holder_without_walks, live_with_path_found, map_element, map_element_unsettled,
     mark_own_region, may_skip_gone, name_is_written, no_longer_there, nodes_above_a_field,
-    object_changes_window, own_region_ids, point_shows_another_window, searches_for_regions,
-    settled, settled_regions_knowing, texts_beside_from, walk_tree_path, AfterWait, ChainNode,
-    Editability, FieldAncestors, HeldRegions, LabelFacts, LocatorMeasurements,
-    NativeElementProperties, NodeBeside, RegionMemo, RegionText, SearchCosts, SearchHandOff,
-    SearchTurn, Settlement, TextReadOnly, TextsBeside, TreePathNode, WindowChanges, CANDIDATES,
+    object_changes_window, own_region_ids, path_above_walked, point_shows_another_window,
+    searches_for_regions, settled, settled_regions_knowing, texts_beside_from, walk_tree_path,
+    AfterWait, ChainNode, Editability, FieldAncestors, HeldRegions, LabelFacts,
+    LocatorMeasurements, NativeElementProperties, NodeBeside, RegionMemo, RegionText, SearchCosts,
+    SearchHandOff, SearchTurn, Settlement, TextReadOnly, TextsBeside, TreePathNode, WindowChanges,
+    CANDIDATES,
 };
 use super::hook_diagnostics;
 use super::hook_watch::{self, HookWatch};
@@ -5023,7 +5024,8 @@ static REGION_SEARCHES: std::sync::LazyLock<(
 const SEARCH_WAIT: Duration = Duration::from_secs(5);
 
 /// The longest the typing worker's description of a key, a value change or
-/// a selection a key made waits on such a search ([`AfterWait::KeepEarly`]):
+/// a selection a key made, or a focus change's description keys take their
+/// element from, waits on such a search ([`AfterWait::KeepEarly`]):
 /// the keys behind it wait too, and a dialog a key closes is gone before a
 /// long search ends.
 const TYPING_SEARCH_WAIT: Duration = Duration::from_millis(150);
@@ -5031,9 +5033,35 @@ const TYPING_SEARCH_WAIT: Duration = Duration::from_millis(150);
 thread_local! {
     /// Set while the typing worker settles a marked element
     /// ([`AccessibilityBackend::settle_marked`]) or describes a selection a
-    /// key made ([`AccessibilityBackend::bounded`]): its descriptions wait on
+    /// key made, and while a worker describes a focus change keys take their
+    /// element from ([`AccessibilityBackend::bounded`],
+    /// [`AccessibilityBackend::bounded_for_focus`]): its descriptions wait on
     /// a running search for [`TYPING_SEARCH_WAIT`] only.
     static WAIT_BOUNDED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Set with [`WAIT_BOUNDED`] for a focus change's description: a search
+    /// it may not wait for is handed on in any window, not only in one whose
+    /// search cost is not known.
+    static HAND_ON_ALWAYS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// [`HAND_ON_ALWAYS`] set for as long as it lives, put back as it was on
+/// drop.
+struct HandOnAlways {
+    before: bool,
+}
+
+impl HandOnAlways {
+    fn set() -> Self {
+        HandOnAlways {
+            before: HAND_ON_ALWAYS.with(|always| always.replace(true)),
+        }
+    }
+}
+
+impl Drop for HandOnAlways {
+    fn drop(&mut self) {
+        HAND_ON_ALWAYS.with(|always| always.set(self.before));
+    }
 }
 
 /// [`WAIT_BOUNDED`] set for as long as it lives, put back as it was on drop
@@ -5204,11 +5232,15 @@ fn region_search_taken(chain: &[ChainNode], view: u8, window: i64) -> SearchTake
                 if bounded && !searches.costs.may_search_within(window, wait) {
                     searches.running.abandon(token);
                     REGION_SEARCHES.1.notify_all();
-                    // Handed on only where the cost is not known: a window
-                    // known to be slow is searched by the descriptions that
-                    // may wait, as before.
+                    // Handed on where the cost is not known, or for a focus
+                    // change (one search per focus change, the helper keeping
+                    // the latest per window): a key's own description in a
+                    // window known to be slow leaves it to the descriptions
+                    // that may wait, as a value change drops the kept search
+                    // at every key.
                     return SearchTaken::KeepEarly {
-                        hand_on: !searches.costs.known(window),
+                        hand_on: !searches.costs.known(window)
+                            || HAND_ON_ALWAYS.with(std::cell::Cell::get),
                     };
                 }
                 return SearchTaken::Search(token);
@@ -5886,7 +5918,9 @@ unsafe fn search_held_regions(
         },
         (regions, _) => with_element_subtree_asked(uia, regions, element, password_found),
     };
-    record_field_ancestors(window_handle, walked.into_inner());
+    let mut walked = walked.into_inner();
+    walked.extend(path_above_walked(chain, &walked));
+    record_field_ancestors(window_handle, walked);
     (regions, texts)
 }
 
@@ -7626,6 +7660,12 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
 
     fn bounded<R>(&self, describe: impl FnOnce() -> R) -> R {
         let _bounded = WaitBounded::set();
+        describe()
+    }
+
+    fn bounded_for_focus<R>(&self, describe: impl FnOnce() -> R) -> R {
+        let _bounded = WaitBounded::set();
+        let _always = HandOnAlways::set();
         describe()
     }
 

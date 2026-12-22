@@ -2427,6 +2427,14 @@ pub trait AccessibilityBackend: Send + 'static {
         describe()
     }
 
+    /// [`Self::bounded`], for the description of a focus change that keys
+    /// take their element from: where it may not wait for its window's
+    /// search, that search is handed to another thread, also in a window
+    /// whose search is known to take long.
+    fn bounded_for_focus<R>(&self, describe: impl FnOnce() -> R) -> R {
+        self.bounded(describe)
+    }
+
     /// Whether the element focused right now is the one last marked by
     /// [`focused_element_marked`](Self::focused_element_marked): the same
     /// element, not an equal description. A check of identity only, far
@@ -5065,7 +5073,7 @@ fn describe_focus_change<B: AccessibilityBackend>(
     // Made for the keys, which give it up after a short while
     // ([`FocusLooks::WAIT`]): with the typing worker's short wait on the
     // window's search.
-    let element = backend.bounded(|| {
+    let element = backend.bounded_for_focus(|| {
         backend
             .describe_focus_event(window, object, child)
             .or_else(|| {
@@ -10247,6 +10255,23 @@ mod tests {
         /// focus read was made there.
         in_bounded: std::sync::atomic::AtomicBool,
         focus_read_bounded: Mutex<Vec<bool>>,
+        /// Inside [`AccessibilityBackend::bounded_for_focus`] now, and
+        /// whether each focus read was made there.
+        in_focus_bounded: std::sync::atomic::AtomicBool,
+        focus_read_for_focus: Mutex<Vec<bool>>,
+    }
+
+    impl NamesBackend {
+        fn note_focus_read(&self) {
+            self.focus_read_bounded
+                .lock()
+                .unwrap()
+                .push(self.in_bounded.load(Ordering::SeqCst));
+            self.focus_read_for_focus
+                .lock()
+                .unwrap()
+                .push(self.in_focus_bounded.load(Ordering::SeqCst));
+        }
     }
 
     impl AccessibilityBackend for NamesBackend {
@@ -10258,16 +10283,28 @@ mod tests {
             None
         }
         fn focused_element(&self) -> Option<ElementDescription> {
-            self.focus_read_bounded
-                .lock()
-                .unwrap()
-                .push(self.in_bounded.load(Ordering::SeqCst));
+            self.note_focus_read();
             self.focused.lock().unwrap().pop_front()
+        }
+        fn describe_focus_event(
+            &self,
+            _window: i64,
+            _object: i64,
+            _child: i64,
+        ) -> Option<ElementDescription> {
+            self.note_focus_read();
+            None
         }
         fn bounded<R>(&self, describe: impl FnOnce() -> R) -> R {
             self.in_bounded.store(true, Ordering::SeqCst);
             let result = describe();
             self.in_bounded.store(false, Ordering::SeqCst);
+            result
+        }
+        fn bounded_for_focus<R>(&self, describe: impl FnOnce() -> R) -> R {
+            self.in_focus_bounded.store(true, Ordering::SeqCst);
+            let result = self.bounded(describe);
+            self.in_focus_bounded.store(false, Ordering::SeqCst);
             result
         }
         fn settle_names(&self, element: ElementDescription, x: i32, y: i32) -> ElementDescription {
@@ -10476,7 +10513,17 @@ mod tests {
         };
         let described = describe_focus_change(&backend, 1, 0, 0, 0);
         assert!(described.is_some());
-        assert_eq!(*backend.focus_read_bounded.lock().unwrap(), vec![true]);
+        // Both reads, the focus event's and the focused element's, with the
+        // short wait of a focus change: its search, where it may not wait
+        // for one, is handed on.
+        assert_eq!(
+            *backend.focus_read_bounded.lock().unwrap(),
+            vec![true, true]
+        );
+        assert_eq!(
+            *backend.focus_read_for_focus.lock().unwrap(),
+            vec![true, true]
+        );
     }
 
     #[test]
