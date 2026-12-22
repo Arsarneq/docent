@@ -9,11 +9,18 @@
  */
 
 import { test as base, expect, chromium } from '../helpers/guarded-test.js';
+import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { writeRawDump } from '../../../../shared/tests/support/coverage-run.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const extensionPath = path.resolve(__dirname, '../../..');
+const rawDir = path.resolve(__dirname, '../coverage/raw');
+
+fs.mkdirSync(rawDir, { recursive: true });
+
+let coverageCounter = 0;
 
 const test = base.extend({
   context: async ({}, use) => {
@@ -54,9 +61,13 @@ const test = base.extend({
 
   panelPage: async ({ context, extensionId }, use) => {
     const page = await context.newPage();
+    await page.coverage.startJSCoverage({ resetOnNavigation: false });
     await page.goto(`chrome-extension://${extensionId}/sidepanel/index.html`);
     await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 10000 });
     await use(page);
+    // A case may close the panel itself; its coverage then goes unread.
+    if (page.isClosed()) return;
+    writeRawDump(rawDir, 'panel-dialogs', coverageCounter++, await page.coverage.stopJSCoverage());
     await page.close();
   },
 });
@@ -331,4 +342,32 @@ test('deleting a step asks in the panel, and Cancel keeps it', async ({
   await page.locator('#step-list [data-action="delete"]').click();
   await page.click('#panel-dialog-ok');
   await expect(page.locator('#step-list li')).toHaveCount(0);
+});
+
+test('an import that is refused is told in the panel', async ({ panelPage: page }) => {
+  const file = (name, text) => ({ name, mimeType: 'application/json', buffer: Buffer.from(text) });
+  await page.setInputFiles('#import-file-input', file('broken.docent.json', 'not json'));
+  await expect(page.locator('#panel-dialog-message')).toContainText('Could not read file');
+  await page.click('#panel-dialog-ok');
+  await page.setInputFiles('#import-file-input', file('empty.docent.json', '{}'));
+  await expect(page.locator('#panel-dialog-message')).toContainText('Import failed');
+  await page.click('#panel-dialog-ok');
+});
+
+test('a rename the worker refuses is told and the view shows what is held', async ({
+  panelPage: page,
+  serviceWorker,
+}) => {
+  await page.locator('#project-list li', { hasText: 'Alpha' }).locator('button').first().click();
+  await page.click('#project-title');
+  const [{ project_id }] = await stored(serviceWorker);
+  await page.evaluate(
+    (project_id) => chrome.runtime.sendMessage({ type: 'PROJECT_DELETE', project_id }),
+    project_id,
+  );
+  await page.fill('#panel-dialog-input', 'Too late');
+  await page.click('#panel-dialog-ok');
+  await expect(page.locator('#panel-dialog-message')).toContainText('Rename failed');
+  await page.click('#panel-dialog-ok');
+  await expect(page.locator('#view-projects')).toBeVisible();
 });
