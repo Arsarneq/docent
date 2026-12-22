@@ -44,7 +44,7 @@ import {
   renderConflictWorkflow,
   discardQuestionText,
   askToKeepSide,
-  DISCARD_QUESTION_STALE,
+  decisionNotice,
   syncHaltMessage,
   syncRemovedNotice,
   syncSettledNotice,
@@ -52,7 +52,8 @@ import {
   leftOutText,
 } from '../../sync-conflict-ui.js';
 import { createEmptySyncState, upsertReview, upsertConflict } from '../../sync-store.js';
-import { shownConflictDigest } from '../../conflict-resolution.js';
+import { shownItemDigest } from '../../conflict-resolution.js';
+import { advanceBaseline } from '../../sync-baseline.js';
 
 // ─── Fixtures ───────────────────────────────────────────────────────────────
 
@@ -183,7 +184,9 @@ describe('Review workflow rendering', () => {
   it("a review of a project's own unit for a project held here shows its name and that the recordings are not changed", () => {
     const pid = '018f0000-0000-7000-8000-000000000977';
     const held = [{ project_id: pid, name: 'p', created_at: 'x', recordings: [] }];
-    const { html } = renderWorkflow(projectReviewState(pid), pid, null, held);
+    const state = projectReviewState(pid);
+    advanceBaseline(state, pid, held[0]);
+    const { html } = renderWorkflow(state, pid, null, held);
 
     assert.ok(html.includes('Renamed elsewhere'));
     assert.ok(
@@ -438,7 +441,7 @@ describe('a conflict whose copies hold a step record with different content', ()
       assert.deepEqual(decision, {
         keep: 'incoming',
         discardOtherVersions: [],
-        shown: shownConflictDigest(alike),
+        shown: shownItemDigest(alike),
       });
     });
 
@@ -452,7 +455,7 @@ describe('a conflict whose copies hold a step record with different content', ()
       assert.deepEqual(decision, {
         keep: 'local',
         discardOtherVersions: [U],
-        shown: shownConflictDigest(item),
+        shown: shownItemDigest(item),
       });
     });
 
@@ -464,7 +467,7 @@ describe('a conflict whose copies hold a step record with different content', ()
       };
       const decision = await askToKeepSide(two, 'incoming', () => true);
       assert.deepEqual(decision.discardOtherVersions, [U, 'u-2']);
-      assert.equal(decision.shown, shownConflictDigest(two));
+      assert.equal(decision.shown, shownItemDigest(two));
     });
 
     it('a question answered no, or closed, takes no decision', async () => {
@@ -473,8 +476,12 @@ describe('a conflict whose copies hold a step record with different content', ()
       }
     });
 
-    it('the notice for a conflict that changed while the question was open says to look again', () => {
-      assert.match(DISCARD_QUESTION_STALE, /changed while you were deciding/);
+    it('a decision not applied says why: the item changed, or its version has nowhere to go', () => {
+      for (const reason of ['stale', 'needs-confirmation', 'wrong-interface']) {
+        assert.match(decisionNotice(reason), /changed while you were deciding/);
+      }
+      assert.match(decisionNotice('apply-failed'), /nothing was changed/);
+      assert.equal(decisionNotice('not-found'), null);
     });
   });
 });
@@ -533,6 +540,41 @@ describe('Wrong-interface guard', () => {
 // ─── Activating an indicator opens the right workflow ─────────
 
 describe('Activating an indicator opens the workflow', () => {
+  it('a badge, and the view it opens, show what the item is now, also when a change or deletion here made a review a conflict', () => {
+    const agreed = {
+      project_id: 'p',
+      name: 'P',
+      created_at: 'x',
+      recordings: [{ recording_id: 'r', name: 'R', created_at: 'x', steps: [] }],
+    };
+    const [recording] = agreed.recordings;
+    const named = (name) => ({ ...agreed, name, recordings: [{ ...recording, name }] });
+    // The project's own kind, then the recording's.
+    for (const [change, projects, own, child] of [
+      ['unchanged', [agreed], 'review', 'review'],
+      ['changed here', [named('Mine')], 'conflict', 'conflict'],
+      ['changed here to the incoming version', [named('Theirs')], 'review', 'review'],
+      ['the recording deleted here', [{ ...agreed, recordings: [] }], 'review', 'conflict'],
+      // SP-10: the review of a project deleted here still offers it whole.
+      ['the project deleted here', [], 'review', 'conflict'],
+      ['projects not read', null, 'review', 'review'],
+    ]) {
+      const state = createEmptySyncState();
+      advanceBaseline(state, 'p', agreed);
+      upsertReview(state, 'p', { ...agreed, name: 'Theirs' });
+      upsertReview(state, 'p:r', { ...recording, name: 'Theirs' });
+
+      const indicators = deriveIndicators(state, projects);
+
+      assert.equal(getProjectIndicator(indicators, 'p').kind, own, `${change}: project`);
+      assert.equal(getRecordingIndicator(indicators, 'p', 'r').kind, child, `${change}: recording`);
+      const rolledUp = getProjectRowIndicators(indicators, 'p').at(-1);
+      assert.deepEqual([rolledUp.scope, rolledUp.kind], ['recording-rollup', child], change);
+      assert.equal(renderWorkflow(state, 'p', null, projects).kind, own, change);
+      assert.equal(renderWorkflow(state, 'p:r', null, projects).kind, child, change);
+    }
+  });
+
   it('derives one indicator per seeded item, labelled review vs conflict', () => {
     const state = seedState();
     const indicators = deriveIndicators(state);
