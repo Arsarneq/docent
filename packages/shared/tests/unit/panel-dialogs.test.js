@@ -269,5 +269,6 @@ describe('panel dialogs — on a document', () => {
       changedMeanwhileText('step'),
       'The step changed while you were deciding, so nothing was deleted.',
     );
+    assert.match(changedMeanwhileText('recording', 'A\nB'), /^The recording "A B" changed/);
   });
 });

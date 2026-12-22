@@ -15,6 +15,7 @@ import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { createHmac } from 'node:crypto';
 import { WebSocketServer } from 'ws';
+import { oncePanelDialog } from '../../../../shared/tests/support/panel-dialog-events.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const extensionPath = path.resolve(__dirname, '../../..');
@@ -854,7 +855,7 @@ test.describe('Local control channel', () => {
     const other = await context.newPage();
     await other.goto(`chrome-extension://${extensionId}/sidepanel/index.html`);
     await other.waitForSelector('#view-projects:not(.hidden)', { timeout: 10000 });
-    other.once('dialog', (d) => d.accept());
+    await oncePanelDialog(other, (d) => d.accept());
     await other
       .locator('#project-list li', { hasText: 'Alpha' })
       .locator('[data-action="delete"]')

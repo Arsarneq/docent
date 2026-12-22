@@ -143,6 +143,9 @@ export function createDocumentDialogs(doc, hooks) {
   );
 }
 
+/** A name shown in a message stands on one line, whatever it holds. */
+export const oneLine = (name) => String(name).replace(/\s+/g, ' ');
+
 /** How the two panels label the buttons of a delete and of a rename. */
 export const DELETE_ANSWER = Object.freeze({ okLabel: 'Delete', danger: true });
 export const RENAME_ANSWER = Object.freeze({ okLabel: 'Rename' });
@@ -155,6 +158,6 @@ export const RENAME_ANSWER = Object.freeze({ okLabel: 'Rename' });
  * @param {string} [name]
  */
 export function changedMeanwhileText(kind, name) {
-  const what = name ? `${kind} "${name}"` : kind;
+  const what = name ? `${kind} "${oneLine(name)}"` : kind;
   return `The ${what} changed while you were deciding, so nothing was deleted.`;
 }

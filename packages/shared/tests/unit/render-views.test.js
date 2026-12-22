@@ -391,3 +391,9 @@ describe('movedStatusText', () => {
     assert.equal(movedStatusText(2, 1, 3), 'Step 2 moved to place 1 of 3');
   });
 });
+
+describe('deleteProjectQuestionText with a name from outside', () => {
+  it('keeps the name on one line', () => {
+    assert.match(deleteProjectQuestionText('A\r\n\nB'), /^Delete project "A B" from this device\?/);
+  });
+});

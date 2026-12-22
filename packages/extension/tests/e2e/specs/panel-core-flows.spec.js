@@ -8,6 +8,10 @@
 import { test as base, expect, chromium } from '../helpers/guarded-test.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import {
+  onPanelDialog,
+  oncePanelDialog,
+} from '../../../../shared/tests/support/panel-dialog-events.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const extensionPath = path.resolve(__dirname, '../../..');
@@ -237,7 +241,7 @@ test.describe('Clear Button', () => {
     await expect(panelPage.locator('#btn-commit-step')).toBeEnabled();
 
     // Accept the confirm dialog that clear triggers
-    panelPage.on('dialog', (dialog) => dialog.accept());
+    await onPanelDialog(panelPage, (dialog) => dialog.accept());
 
     // Click clear
     await panelPage.click('#btn-clear-step');
@@ -259,15 +263,13 @@ test.describe('Clear Button', () => {
     await panelPage.fill('#narration-input', 'Some step');
     await expect(panelPage.locator('#btn-commit-step')).toBeEnabled();
 
-    const shown = new Promise((resolve) => {
-      panelPage.once('dialog', async (dialog) => {
-        const message = dialog.message();
-        await dialog.dismiss();
-        resolve(message);
-      });
+    const asked = [];
+    await oncePanelDialog(panelPage, async (dialog) => {
+      asked.push(dialog.message());
+      await dialog.dismiss();
     });
     await panelPage.click('#btn-clear-step');
-    expect(await shown).toBe('Clear all recorded actions for this step?');
+    await expect.poll(() => asked[0]).toBe('Clear all recorded actions for this step?');
     await panelPage.waitForTimeout(500);
 
     await expect(panelPage.locator('#btn-commit-step')).toBeEnabled();
@@ -372,7 +374,7 @@ test.describe('Delete Step', () => {
     await expect(panelPage.locator('.step-item')).toHaveCount(2);
 
     // Accept confirm dialog
-    panelPage.on('dialog', (dialog) => dialog.accept());
+    await onPanelDialog(panelPage, (dialog) => dialog.accept());
 
     // Delete the first step
     await panelPage.locator('[data-action="delete"]').first().click();
@@ -597,7 +599,7 @@ test.describe('Delete Project', () => {
 
     // Accept confirm dialog and delete
     const asked = [];
-    panelPage.on('dialog', (dialog) => {
+    await onPanelDialog(panelPage, (dialog) => {
       asked.push(dialog.message());
       dialog.accept();
     });

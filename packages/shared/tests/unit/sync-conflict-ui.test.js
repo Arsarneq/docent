@@ -828,3 +828,34 @@ describe('the text of a sync that ends', () => {
     );
   });
 });
+
+describe('names from outside in a message', () => {
+  const name = 'A\n\nPushed 9 projects.';
+
+  it('stand on one line in the removed and settled notices', () => {
+    assert.equal(
+      syncRemovedNotice('project', name),
+      'Project "A Pushed 9 projects." was removed by the sync.',
+    );
+    assert.equal(
+      syncSettledNotice('p', [{ project_id: 'p', name }]),
+      'The sync left nothing to resolve for "A Pushed 9 projects.".',
+    );
+  });
+
+  it('stand on one line in the list of skipped projects', () => {
+    const text = syncSummaryText({
+      halted: false,
+      pushed: [],
+      pulled: [],
+      mismatched: [{ message: `Skipped "${name}": older format` }],
+      autoAppliedUpdates: [],
+      autoAppliedDeletions: [],
+      review: [],
+      conflicts: [],
+      errors: [],
+      leftOut: [],
+    });
+    assert.ok(text.endsWith('\n• Skipped "A Pushed 9 projects.": older format'), text);
+  });
+});

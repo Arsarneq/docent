@@ -53,6 +53,7 @@ import { resolveActiveSteps } from '../../../shared/lib/session.js';
 import { uuidv7 } from '../../../shared/lib/uuid-v7.js';
 import { DISPATCH_COOLDOWN_MS } from '../../../shared/dispatch-cooldown.js';
 import { writeRawDump } from '../../../../shared/tests/support/coverage-run.js';
+import { onPanelDialog } from '../../../../shared/tests/support/panel-dialog-events.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const extensionPath = path.resolve(__dirname, '../../..');
@@ -135,6 +136,8 @@ async function storedNarrations(serviceWorker, projectName, recordingName) {
 }
 
 async function commitStep(page, serviceWorker, narration) {
+  // A message still up leaves the rest of the panel out of reach.
+  await expect(page.locator('#panel-dialog')).toBeHidden();
   await simulateActions(serviceWorker, [NAVIGATE]);
   await page.fill('#narration-input', narration);
   await expect(page.locator('#btn-commit-step')).toBeEnabled();
@@ -359,9 +362,9 @@ async function resetServer(baseUrl) {
 }
 
 /** The panel's dialogs, collected and accepted. */
-function collectDialogs(page) {
+async function collectDialogs(page) {
   const dialogs = [];
-  page.on('dialog', (d) => {
+  await onPanelDialog(page, (d) => {
     dialogs.push(d.message());
     d.accept();
   });
@@ -451,7 +454,7 @@ test.describe('regression_879: what the panel shows when a manual sync ends', ()
     panelPage,
     serviceWorker,
   }) => {
-    const dialogs = collectDialogs(panelPage);
+    const dialogs = await collectDialogs(panelPage);
     await prepare(panelPage, serviceWorker, server.baseUrl);
     const release = await startHeldSync(panelPage, server.baseUrl);
 
@@ -479,7 +482,7 @@ test.describe('regression_879: what the panel shows when a manual sync ends', ()
     panelPage,
     serviceWorker,
   }) => {
-    const dialogs = collectDialogs(panelPage);
+    const dialogs = await collectDialogs(panelPage);
     await prepare(panelPage, serviceWorker, server.baseUrl);
     const release = await startHeldSync(panelPage, server.baseUrl);
 
@@ -506,7 +509,7 @@ test.describe('regression_879: what the panel shows when a manual sync ends', ()
     panelPage,
     serviceWorker,
   }) => {
-    const dialogs = collectDialogs(panelPage);
+    const dialogs = await collectDialogs(panelPage);
     await prepare(panelPage, serviceWorker, server.baseUrl, { autoAcceptDeletions: true });
     await converge(panelPage);
     // The project is removed on the server after the two sides converged.
@@ -536,7 +539,7 @@ test.describe('regression_879: what the panel shows when a manual sync ends', ()
     panelPage,
     serviceWorker,
   }) => {
-    const dialogs = collectDialogs(panelPage);
+    const dialogs = await collectDialogs(panelPage);
     await prepare(panelPage, serviceWorker, server.baseUrl, { autoAcceptDeletions: true });
     await converge(panelPage);
     // Only the recording is removed on the server; its project stays.
@@ -572,7 +575,7 @@ test.describe('regression_879: what the panel shows when a manual sync ends', ()
     serviceWorker,
     { autoAcceptUpdates = false, coveredBySettings = false } = {},
   ) {
-    const dialogs = collectDialogs(page);
+    const dialogs = await collectDialogs(page);
     await leaveReviewPending(page, serviceWorker, server.baseUrl, dialogs);
     // Another client edits it again before the next sync ends.
     await editOnServer(server.baseUrl, (payload) => {
@@ -650,7 +653,7 @@ test.describe('regression_879: what the panel shows when a manual sync ends', ()
     });
     await expect(workflow).toBeHidden();
     // A message of its own that names the item, beside the summary.
-    expect(after().some((m) => /Flow/.test(m))).toBe(true);
+    await expect.poll(() => after().some((m) => /Flow/.test(m))).toBe(true);
     await expect
       .poll(() => storedNarrations(serviceWorker, 'Synced', 'Flow'))
       .toEqual(['Edited third']);
@@ -660,7 +663,7 @@ test.describe('regression_879: what the panel shows when a manual sync ends', ()
     panelPage,
     serviceWorker,
   }) => {
-    panelPage.on('dialog', (d) => d.accept());
+    await onPanelDialog(panelPage, (d) => d.accept());
     await prepare(panelPage, serviceWorker, server.baseUrl);
     await converge(panelPage);
     // Another client adds a recording to "Synced".
@@ -690,7 +693,7 @@ test.describe('regression_879: what the panel shows when a manual sync ends', ()
     panelPage,
     serviceWorker,
   }) => {
-    const dialogs = collectDialogs(panelPage);
+    const dialogs = await collectDialogs(panelPage);
     await prepare(panelPage, serviceWorker, server.baseUrl, { autoAcceptDeletions: true });
     await converge(panelPage);
     // Only the recording is removed on the server; its project stays.
@@ -723,7 +726,7 @@ test.describe('regression_879: what the panel shows when a manual sync ends', ()
     panelPage,
     serviceWorker,
   }) => {
-    const dialogs = collectDialogs(panelPage);
+    const dialogs = await collectDialogs(panelPage);
     await leaveReviewPending(panelPage, serviceWorker, server.baseUrl, dialogs, {
       autoAcceptDeletions: true,
     });
@@ -740,7 +743,7 @@ test.describe('regression_879: what the panel shows when a manual sync ends', ()
     await expect(workflow).toBeHidden();
     await expect(panelPage.locator('#view-projects')).toBeVisible();
     await expect(panelPage.locator('#view-projects li', { hasText: 'Synced' })).toHaveCount(0);
-    expect(dialogs.slice(before).some((m) => /Synced/.test(m))).toBe(true);
+    await expect.poll(() => dialogs.slice(before).some((m) => /Synced/.test(m))).toBe(true);
   });
 });
 
@@ -774,7 +777,7 @@ test.describe('regression_879: what the panel shows when a background sync ends'
     panelPage,
     serviceWorker,
   }) => {
-    collectDialogs(panelPage);
+    await collectDialogs(panelPage);
     const release = await recordWhileCycleHeld(context, panelPage, serviceWorker);
     const ended = await nextCycleEnd(panelPage);
 
@@ -804,7 +807,7 @@ test.describe('regression_879: what the panel shows when a background sync ends'
     panelPage,
     serviceWorker,
   }) => {
-    panelPage.on('dialog', (d) => d.accept());
+    await onPanelDialog(panelPage, (d) => d.accept());
     const release = await recordWhileCycleHeld(context, panelPage, serviceWorker);
     // A second panel on the projects list hears the cycle end.
     const observer = await context.newPage();
@@ -827,7 +830,7 @@ test.describe('regression_879: what the panel shows when a background sync ends'
     panelPage,
     serviceWorker,
   }) => {
-    const dialogs = collectDialogs(panelPage);
+    const dialogs = await collectDialogs(panelPage);
     // A project view is not locked, so a cycle can remove the project it shows.
     await prepare(panelPage, serviceWorker, server.baseUrl, { autoAcceptDeletions: true });
     await converge(panelPage);
@@ -869,7 +872,7 @@ test.describe('regression_879: what the panel shows when a background sync ends'
     panelPage,
     serviceWorker,
   }) => {
-    const dialogs = collectDialogs(panelPage);
+    const dialogs = await collectDialogs(panelPage);
     await prepare(panelPage, serviceWorker, server.baseUrl, { autoAcceptDeletions: true });
     await converge(panelPage);
     await turnAutoSyncOn(panelPage);
@@ -932,7 +935,7 @@ test.describe('regression_879: a sync ending in one panel while another records'
     panelPage,
     serviceWorker,
   }) => {
-    panelPage.on('dialog', (d) => d.accept());
+    await onPanelDialog(panelPage, (d) => d.accept());
     await prepare(panelPage, serviceWorker, server.baseUrl);
     // A second recording, in its own project, for the other panel to record in.
     await openElsewhere(panelPage, serviceWorker);
@@ -1042,7 +1045,7 @@ for (const mode of ['manual', 'automatic']) {
       panelPage,
       serviceWorker,
     }) => {
-      const dialogs = collectDialogs(panelPage);
+      const dialogs = await collectDialogs(panelPage);
       await agreed(mode, panelPage, serviceWorker, server.baseUrl);
       const { release, ended } = await startHeldCycle(mode, context, panelPage, server.baseUrl);
 
@@ -1077,7 +1080,7 @@ for (const mode of ['manual', 'automatic']) {
       panelPage,
       serviceWorker,
     }) => {
-      const dialogs = collectDialogs(panelPage);
+      const dialogs = await collectDialogs(panelPage);
       await agreed(mode, panelPage, serviceWorker, server.baseUrl);
       const { release, ended } = await startHeldCycle(mode, context, panelPage, server.baseUrl);
 
@@ -1131,7 +1134,7 @@ test.describe('regression_912: the sync lock is the recordings a recording view 
     panelPage,
     serviceWorker,
   }) => {
-    const dialogs = collectDialogs(panelPage);
+    const dialogs = await collectDialogs(panelPage);
     // "Flow" is the recording last opened; prepare leaves it for the list.
     await changedElsewhere(panelPage, serviceWorker);
 
@@ -1148,7 +1151,7 @@ test.describe('regression_912: the sync lock is the recordings a recording view 
     panelPage,
     serviceWorker,
   }) => {
-    collectDialogs(panelPage);
+    await collectDialogs(panelPage);
     await changedElsewhere(panelPage, serviceWorker, { auto: true });
 
     // The person opens "Flow" and leaves it for the list: leaving starts a cycle.
@@ -1169,7 +1172,7 @@ test.describe('regression_912: the sync lock is the recordings a recording view 
     panelPage,
     serviceWorker,
   }) => {
-    collectDialogs(panelPage);
+    await collectDialogs(panelPage);
     await changedElsewhere(panelPage, serviceWorker);
 
     // This panel shows "Flow", as in one window.
@@ -1179,7 +1182,7 @@ test.describe('regression_912: the sync lock is the recordings a recording view 
 
     // A second panel, as in another window, opens "Flow" too and leaves it for the list.
     const other = await context.newPage();
-    const otherDialogs = collectDialogs(other);
+    const otherDialogs = await collectDialogs(other);
     await other.goto(panelPage.url());
     await other.waitForSelector('#view-projects:not(.hidden)');
     await openSynced(other);
@@ -1218,7 +1221,7 @@ test.describe('regression_912: the sync lock is the recordings a recording view 
       panelPage,
       serviceWorker,
     }) => {
-      const dialogs = collectDialogs(panelPage);
+      const dialogs = await collectDialogs(panelPage);
       await prepare(panelPage, serviceWorker, server.baseUrl);
       await converge(panelPage);
       if (mode === 'automatic') await turnAutoSyncOn(panelPage);
@@ -1226,7 +1229,7 @@ test.describe('regression_912: the sync lock is the recordings a recording view 
       // The other panel, as in another window, commits a step in "Flow" and
       // pauses with the recording open.
       const other = await context.newPage();
-      collectDialogs(other);
+      await collectDialogs(other);
       await other.goto(panelPage.url());
       await other.waitForSelector('#view-projects:not(.hidden)');
       await openSyncedFlowAndRecord(other);
@@ -1284,7 +1287,7 @@ test.describe('regression_910: a decision taken while an automatic cycle runs is
     panelPage,
     serviceWorker,
   }) => {
-    const dialogs = collectDialogs(panelPage);
+    const dialogs = await collectDialogs(panelPage);
     await leaveReviewPending(panelPage, serviceWorker, server.baseUrl, dialogs);
     await turnAutoSyncOn(panelPage);
     const { release, ended } = await startHeldCycle(
@@ -1422,7 +1425,7 @@ test.describe('a recording that holds uncommitted actions is locked while it hol
     panelPage,
     serviceWorker,
   }) => {
-    const dialogs = collectDialogs(panelPage);
+    const dialogs = await collectDialogs(panelPage);
     await leftHoldingActions(panelPage, serviceWorker);
     const before = dialogs.length;
 
@@ -1453,7 +1456,7 @@ test.describe('a recording that holds uncommitted actions is locked while it hol
     panelPage,
     serviceWorker,
   }) => {
-    collectDialogs(panelPage);
+    await collectDialogs(panelPage);
     const nextEnd = await countWorkerCycleEnds(serviceWorker);
     await leftHoldingActions(panelPage, serviceWorker, { auto: true });
     // Another client adds a project: a cycle that runs, rather than halts,
@@ -1477,7 +1480,7 @@ test.describe('a recording that holds uncommitted actions is locked while it hol
     // A panel opened again shows nothing to review; opened and left, the
     // recording's change is offered by the cycle the leaving starts.
     const page = await context.newPage();
-    collectDialogs(page);
+    await collectDialogs(page);
     await page.goto(url);
     await page.waitForSelector('#view-projects:not(.hidden)');
     await expect(syncedBadge(page)).toHaveCount(0);
@@ -1512,7 +1515,7 @@ test.describe('regression_977: the review of a project held here', () => {
     panelPage,
     serviceWorker,
   }) => {
-    const dialogs = collectDialogs(panelPage);
+    const dialogs = await collectDialogs(panelPage);
     await prepare(panelPage, serviceWorker, server.baseUrl);
     await converge(panelPage);
     await editOnServer(server.baseUrl, (payload) => {
@@ -1578,7 +1581,7 @@ test.describe('regression_977: the review of a project held here', () => {
     panelPage,
     serviceWorker,
   }) => {
-    const dialogs = collectDialogs(panelPage);
+    const dialogs = await collectDialogs(panelPage);
     await prepare(panelPage, serviceWorker, server.baseUrl);
     await converge(panelPage);
     await editOnServer(server.baseUrl, (payload) => {

@@ -17,6 +17,7 @@ import { test as base, expect, chromium } from '../helpers/guarded-test.js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { oncePanelDialog } from '../../../../shared/tests/support/panel-dialog-events.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const extensionPath = path.resolve(__dirname, '../../..');
@@ -164,14 +165,14 @@ test.describe('Panel — main flow with the keyboard alone', () => {
     await expect.poll(() => narrations(page)).toEqual(['Second step', 'First step']);
 
     // Rename the recording.
-    page.once('dialog', (dialog) => dialog.accept('Keys Flow renamed'));
+    await oncePanelDialog(page, (dialog) => dialog.accept('Keys Flow renamed'));
     await pressOn(page, '#recording-title');
     await expect(page.locator('#recording-title')).toHaveText('Keys Flow renamed');
 
     // Rename the project, then export it.
     await pressOn(page, '#bc-project');
     await page.waitForSelector('#view-project:not(.hidden)', { timeout: 5000 });
-    page.once('dialog', (dialog) => dialog.accept('Keys Project renamed'));
+    await oncePanelDialog(page, (dialog) => dialog.accept('Keys Project renamed'));
     await pressOn(page, '#project-title', 'Space');
     await expect(page.locator('#project-title')).toHaveText('Keys Project renamed');
     await tabTo(page, '#btn-export-project');

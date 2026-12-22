@@ -37,6 +37,7 @@
  */
 // Governance declared in scripts/area-map.json (see its declared-governance entry): the conflict resolver appends step-history records (re-record copies and tombstones) directly, so it is bound by the format's append-only step-history rules; the per-platform schemas are authoritative for field semantics.
 
+import { oneLine } from './views/dialogs.js';
 import { escapeHtml } from './views/render.js';
 import { resolveActiveSteps } from './lib/session.js';
 import { uuidv7 } from './lib/uuid-v7.js';
@@ -856,9 +857,7 @@ function leftOutLine(item) {
         'discards them, and leave it.'
       : 'was open: leave it in every window that shows it.';
   // A name is typed or imported text: kept on the line that names it.
-  const [recording, project] = [item.recordingName, item.projectName].map((name) =>
-    String(name).replace(/\s+/g, ' '),
-  );
+  const [recording, project] = [item.recordingName, item.projectName].map((name) => oneLine(name));
   return `• "${recording}" in "${project}"${deleted} ${why}`;
 }
 
@@ -915,7 +914,7 @@ export function syncSummaryText(result) {
   // or pin the version that wrote it.
   if (mismatched.length > 0) {
     paragraphs.push(
-      `Skipped (incompatible format):\n${mismatched.map((m) => `• ${m.message}`).join('\n')}`,
+      `Skipped (incompatible format):\n${mismatched.map((m) => `• ${oneLine(m.message)}`).join('\n')}`,
     );
   }
   return paragraphs.join('\n\n');
@@ -930,7 +929,7 @@ export function syncSummaryText(result) {
  * @returns {string}
  */
 export function syncRemovedNotice(kind, name) {
-  return `${kind === 'project' ? 'Project' : 'Recording'} "${name}" was removed by the sync.`;
+  return `${kind === 'project' ? 'Project' : 'Recording'} "${oneLine(name)}" was removed by the sync.`;
 }
 
 /**
@@ -948,7 +947,7 @@ export function syncSettledNotice(unitRef, projects) {
   const unit = recording_id
     ? (project?.recordings ?? []).find((r) => r && r.recording_id === recording_id)
     : project;
-  const what = unit?.name ? `"${unit.name}"` : 'the item you had open';
+  const what = unit?.name ? `"${oneLine(unit.name)}"` : 'the item you had open';
   return `The sync left nothing to resolve for ${what}.`;
 }
 
