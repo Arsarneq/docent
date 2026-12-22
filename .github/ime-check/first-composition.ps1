@@ -44,12 +44,16 @@ function Until($want) {
   $script:ok = $script:last -eq $want
 }
 Drive 'click' (Keys 'c 500')
-$rest = @(Helper 'caret.ps1' @('-ProcessId', $np.Id))[-1]; Say "caret before $rest"
-Drive 'n' (Keys 'n')
-$sw = [Diagnostics.Stopwatch]::StartNew()
-do { $c = @(Helper 'caret.ps1' @('-ProcessId', $np.Id))[-1]; Say "caret $c" } while ($c -eq $rest -and $sw.ElapsedMilliseconds -lt 9000)
-Drive 'rest' (Keys 'i 700 s 300 e'); Until $ni
-Say "ROUND caret moved=$($c -ne $rest) committed=$script:ok $script:last"
+Say 'WINDOWS before'; & "$here\windows.ps1"
+Drive 'n' (Keys 'n 2500')
+Say 'WINDOWS n'; & "$here\windows.ps1"
+& powershell -NoProfile -ExecutionPolicy Bypass -File "$e2e\helpers\screen.ps1" -Png "$Out\n.png"
+Drive 'i' (Keys 'i 1000')
+Say 'WINDOWS ni'; & "$here\windows.ps1"
+Drive 'rest' (Keys 's 1000')
+Say 'WINDOWS space'; & "$here\windows.ps1"
+Drive 'e' (Keys 'e'); Until $ni
+Say "ROUND look committed=$script:ok $script:last"
 taskkill /PID $np.Id /T /F | Out-Null; Stop-Process -Id $tr.Id -Force -ErrorAction SilentlyContinue
 Copy-Item $trace "$Out\trace-r.txt"
 exit 0
