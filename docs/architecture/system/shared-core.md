@@ -133,14 +133,14 @@ The assembled `index.html` files are committed build output (see [freshness](#th
 
 ### The panel's own dialog and notice
 
-A question or a message a panel puts to the person goes through one shared part, so that no setting of the browser or the webview can stop it from showing. The shared layer owns it whole: the markup (a modal `<dialog>` and a notice) is in `views/views.html`, its styles in `views/panel.css`, and its behavior in `views/dialogs.js`.
+A panel that uses this part puts its questions and messages to the person in markup of its own, so that no setting of the browser or the webview can stop them from showing. The shared layer owns it whole: the markup (a modal `<dialog>` and a notice) is in `views/views.html`, its styles in `views/panel.css`, and its behavior in `views/dialogs.js`.
 
 - A panel makes it once over its own document (`createDocumentDialogs`) and awaits the answer: `confirm`, `prompt` or `alert`. Questions queue, one up at a time in the order asked.
-- A message nothing waits for goes to the notice, which takes no focus.
-- The caller owns what the question is about. The panel runs on while a dialog is open, so after an answer the caller checks that what it asked about is still there and unchanged before it acts.
+- A message about something the person did not ask for, such as what an automatic sync did, goes to the notice, which takes no focus.
+- The caller owns what the question is about. The panel runs on while a dialog is open, so the caller checks after an answer as far as it needs to. The extension panel compares: the name of a project or recording to be deleted, the version of a step to be deleted, and which recording is shown before it clears. A rename is sent to the item it was asked about, and the worker refuses one that is gone.
 - `isAsking` says a question is waiting; a panel uses it to hold off what must not happen under a question, such as a local control command ([control channel LC-8](../../api/control-channel.md#the-command-set)).
 
-The extension panel asks and tells through this part. The desktop panel asks and tells in the platform's native boxes. File open and save stay the system's own on both ([interaction model](../../design/ui_ux/shared-interaction-model.md#the-deliberate-platform-differences)).
+The extension panel asks and tells through this part. The desktop panel asks and tells in the platform's native boxes. File open and save stay the system's own on both.
 
 ---
 
