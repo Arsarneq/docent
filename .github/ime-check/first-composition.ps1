@@ -42,6 +42,8 @@ function Round($label) {
   Say "ROUND $label committed=$ok text=$t after=$($sw.ElapsedMilliseconds) ms"
   if (-not $ok) {
     & powershell -NoProfile -ExecutionPolicy Bypass -File "$e2e\helpers\screen.ps1" -Png "$Out\fail-$label.png"
+    Start-Process rundll32.exe -Wait -ArgumentList "C:\Windows\System32\comsvcs.dll, MiniDump $($np.Id) $Out\fail-$label.dmp full"
+    Get-Process | Where-Object { $_.Name -match 'ctfmon|IME|TextInput|dllhost|notepad' } | ForEach-Object { Say "$($_.Name)/$($_.Id) started $($_.StartTime.ToUniversalTime().ToString('HH:mm:ss.fff'))" }
     Helper 'ime.ps1' @('-ProcessId', $np.Id, '-Action', 'state') | Select-Object -SkipLast 1
     Drive "$label-enter" "[$guard,{""key"":""enter"",""scan"":true},{""wait"":800}]"
     Helper 'text.ps1' @('-ProcessId', $np.Id) | Select-Object -SkipLast 1
@@ -54,12 +56,4 @@ function Round($label) {
 }
 Say "cpus $env:NUMBER_OF_PROCESSORS; ime processes: $((Get-Process | Where-Object { $_.Name -match 'ctfmon|IME|TextInput|TabTip' }).Name -join ' ')"
 Round 'r000'
-$all = [Diagnostics.Stopwatch]::StartNew()
-for ($n = 1; $all.Elapsed.TotalSeconds -lt [int]$env:SECONDS_TO_RUN; $n++) {
-  Get-Process | Where-Object { $_.Name -match '^(ImeBroker|IMJP|ctfmon|TextInputHost)' } | Stop-Process -Force -ErrorAction SilentlyContinue
-  Start-Sleep -Milliseconds 300
-  $purged = (& "$bin\purge.exe") -join ' '
-  if ($n -eq 1) { Say $purged }
-  Round ('r{0:000}' -f $n)
-}
 exit 0
