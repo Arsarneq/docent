@@ -68,6 +68,14 @@ From [`views.html`](../../../packages/shared/views/views.html) and
   confirm dialog: the browser's in the extension, the dialog plugin's in the
   desktop app ([sync-conflict-ui.js](../../../packages/shared/sync-conflict-ui.js),
   [sync resolution design](../../design/ui_ux/sync-resolution-ui.md#the-conflict-view)).
+- The fragment's own dialog for questions and messages
+  ([`dialogs.js`](../../../packages/shared/views/dialogs.js)) is a native
+  `<dialog>` opened as a modal: `alertdialog` for a question or a message,
+  `dialog` when it asks for text, named by its message. Focus starts in the
+  field, on Cancel for a destructive question, and otherwise on OK; Escape
+  answers as Cancel does, and an Enter or Space still held from before it
+  opened answers nothing. The notice beside it carries `role="status"` and
+  takes no focus. The panels' own questions are still the platform's boxes.
 - Focus indication: text, textarea, and password inputs replace the default
   outline with an accent border plus a shadow ring; every other control
   keeps the browser's default focus outline (the stylesheet leaves it

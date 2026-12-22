@@ -824,6 +824,62 @@ textarea:focus {
   padding: 14px 14px 0;
 }
 
+/* ── The panel's own dialog and notice ───────────────────────────────────── */
+
+.panel-dialog {
+  /* The reset removes the margin that centers a modal dialog. */
+  margin: auto;
+  width: min(320px, calc(100% - 24px));
+  padding: 16px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.panel-dialog::backdrop {
+  background: rgb(0 0 0 / 50%);
+}
+
+.panel-dialog-message,
+.panel-notice-text {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+/* A long message scrolls by itself, so it opens at its top with the buttons in view. */
+.panel-dialog-message {
+  max-height: 55vh;
+  overflow-y: auto;
+}
+
+.panel-dialog input {
+  margin-top: 8px;
+}
+
+.panel-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+/* It stays in sight on a view longer than the panel. */
+.storage-quota-banner.panel-notice {
+  position: sticky;
+  bottom: 8px;
+  margin: 12px 14px 0;
+
+  /* The banner tint alone lets the view behind it show through. */
+  background: linear-gradient(var(--color-accent-soft), var(--color-accent-soft)), var(--color-bg);
+}
+
+.panel-notice-text {
+  max-height: 40vh;
+  overflow-y: auto;
+}
+
 /* ── Dispatch settings ────────────────────────────────────────────────────── */
 
 .settings-field-error {
