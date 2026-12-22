@@ -12,14 +12,16 @@ jobs:
       fail-fast: false
       max-parallel: 12
       matrix:
-        copy: [1]
-        mode: ['caret']
+        copy: [1, 2, 3, 4]
+        mode: ['new']
     runs-on: windows-2022
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - run: npm ci --no-audit --no-fund
+        working-directory: packages/desktop/tests/e2e
       - shell: powershell
         env:
           MODE: ${{ matrix.mode }}

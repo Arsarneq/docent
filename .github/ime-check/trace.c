@@ -55,13 +55,14 @@ __declspec(dllexport) LRESULT CALLBACK Sent(int code, WPARAM w, LPARAM l) {
 static DWORD want, thread;
 static BOOL CALLBACK Each(HWND h, LPARAM l) {
   DWORD p, t = GetWindowThreadProcessId(h, &p);
-  if (p == want && IsWindowVisible(h)) { thread = t; return FALSE; }
+  char c[64] = ""; GetClassNameA(h, c, 64);
+  if ((want ? p == want : !strcmp(c, "Notepad")) && IsWindowVisible(h)) { thread = t; return FALSE; }
   return TRUE;
 }
 int main(int n, char **a) {
   HMODULE d = LoadLibraryA("trace.dll"); MSG m; int i;
   want = atoi(a[1]);
-  for (i = 0; i < 100 && !thread; i++) { EnumWindows(Each, 0); if (!thread) Sleep(50); }
+  for (i = 0; i < 1200 && !thread; i++) { EnumWindows(Each, 0); if (!thread) Sleep(50); }
   HHOOK x = SetWindowsHookExA(WH_GETMESSAGE, (HOOKPROC)(void *)GetProcAddress(d, "Posted"), d, thread);
   HHOOK y = SetWindowsHookExA(WH_CALLWNDPROC, (HOOKPROC)(void *)GetProcAddress(d, "Sent"), d, thread);
   printf("trace: thread %lu hooks %p %p error %lu\n", thread, x, y, GetLastError()); fflush(stdout);
