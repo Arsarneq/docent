@@ -72,6 +72,7 @@ function fakePanel(initial = {}, worker = fakeWorker()) {
     stepCount: 0,
     rerecording: false,
     busy: false,
+    asking: false,
     storageQuota: null,
     ...initial,
   };
@@ -594,6 +595,25 @@ describe('createControlExecutor — bounds', () => {
       });
       assert.deepEqual(panel.calls, [], name);
     }
+  });
+
+  it('refuses every changing command while a question is open', async () => {
+    for (const [name, args] of [
+      ['project.create', { name: 'N' }],
+      ['recording.create', { name: 'R' }],
+      ['recording.pause', {}],
+      ['recording.resume', {}],
+      ['step.commit', { narration: 'n' }],
+      ['project.export', {}],
+    ]) {
+      const panel = fakePanel({ ...OPEN, capturing: true, pendingCount: 1, asking: true });
+      assert.deepEqual(await run(panel, name, args, GRANTED), {
+        ok: false,
+        error: 'A question is open in the panel',
+      });
+      assert.deepEqual(panel.calls, [], name);
+    }
+    assert.equal((await run(fakePanel({ ...OPEN, asking: true }), 'status')).ok, true);
   });
 
   it('still answers status while re-recording', async () => {

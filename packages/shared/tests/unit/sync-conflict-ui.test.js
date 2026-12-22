@@ -307,6 +307,14 @@ describe('a conflict whose copies hold a step record with different content', ()
     );
   });
 
+  it('a step label with line breaks stands on one line in the question', () => {
+    const broken = {
+      ...item,
+      incoming: { ...item.incoming, steps: [{ ...item.incoming.steps[0], narration: 'A\n\nB' }] },
+    };
+    assert.match(discardQuestionText(broken, 'local'), /step 1 "A B"\. This cannot be undone/);
+  });
+
   it('the names identify each step: an earlier version, a deleted step, and the steps past five counted', () => {
     const later = (uuid, logical) => ({ ...step(uuid, 'Now'), logical_id: logical });
     const mine = [
@@ -826,5 +834,33 @@ describe('the text of a sync that ends', () => {
       syncSummaryText(result({ halted: true, haltReason: 'auth' })),
       syncHaltMessage('auth'),
     );
+  });
+});
+
+describe('a name with line breaks in a message', () => {
+  const name = 'A\n\nB';
+
+  it('stand on one line in the removed and settled notices', () => {
+    assert.equal(syncRemovedNotice('project', name), 'Project "A B" was removed by the sync.');
+    assert.equal(
+      syncSettledNotice('p', [{ project_id: 'p', name }]),
+      'The sync left nothing to resolve for "A B".',
+    );
+  });
+
+  it('stand on one line in the list of skipped projects', () => {
+    const text = syncSummaryText({
+      halted: false,
+      pushed: [],
+      pulled: [],
+      mismatched: [{ message: `Skipped "${name}": older format` }],
+      autoAppliedUpdates: [],
+      autoAppliedDeletions: [],
+      review: [],
+      conflicts: [],
+      errors: [],
+      leftOut: [],
+    });
+    assert.ok(text.endsWith('\n• Skipped "A B": older format'), text);
   });
 });

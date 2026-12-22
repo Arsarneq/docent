@@ -49,6 +49,7 @@ import { test as base, expect, chromium } from '../helpers/guarded-test.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { startReferenceServer } from '../helpers/reference-server.js';
+import { onPanelDialog } from '../../../../shared/tests/support/panel-dialog-events.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const extensionPath = path.resolve(__dirname, '../../..');
@@ -125,7 +126,7 @@ test.describe('Sync pulls the bundled seed samples end-to-end (extension)', () =
     // The sync summary surfaces via an alert dialog — capture its text so we can
     // assert the pulled/mismatched outcome, then accept it.
     let summaryText = '';
-    panelPage.on('dialog', (dialog) => {
+    await onPanelDialog(panelPage, (dialog) => {
       summaryText = dialog.message();
       dialog.accept();
     });

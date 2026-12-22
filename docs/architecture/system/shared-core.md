@@ -121,7 +121,7 @@ adapters above, the large pieces are:
 
 ## Shared views — one fragment, two shells
 
-[`scripts/inject-shared-views.js`](../../../scripts/inject-shared-views.js) assembles each platform's panel page from two committed sources: the platform's document shell (`index.shell.html`) and the single shared fragment `packages/shared/views/views.html`, which replaces the shell's `<!-- SHARED_VIEWS -->` marker. The desktop assembly applies one transform: the theme option label "Follow browser" becomes "Follow system". So both panels render the same view markup. The shared `views/panel.css` styles it, and the rendering functions in `views/render.js` populate it. The `views/render.js` functions are pure, with no DOM manipulation and no platform calls: each returns an HTML string, except `deleteProjectQuestionText`, which returns plain text for a native confirm dialog. So how a step or action is rendered, and what a shared dialog asks, is defined once.
+[`scripts/inject-shared-views.js`](../../../scripts/inject-shared-views.js) assembles each platform's panel page from two committed sources: the platform's document shell (`index.shell.html`) and the single shared fragment `packages/shared/views/views.html`, which replaces the shell's `<!-- SHARED_VIEWS -->` marker. The desktop assembly applies one transform: the theme option label "Follow browser" becomes "Follow system". So both panels render the same view markup. The shared `views/panel.css` styles it, and the rendering functions in `views/render.js` populate it. The `views/render.js` functions are pure, with no DOM manipulation and no platform calls: each returns an HTML string, except `deleteProjectQuestionText`, which returns plain text for a confirm question (the extension's own dialog, the desktop's native box). So how a step or action is rendered, and what a shared dialog asks, is defined once.
 
 The two shells differ in:
 
@@ -130,6 +130,17 @@ The two shells differ in:
 - the content-security policy each shell's head declares (the [application shell](../application/desktop/windows/application-shell.md#native-http-transport) states the desktop's).
 
 The assembled `index.html` files are committed build output (see [freshness](#the-outputs-and-their-freshness) below).
+
+### The panel's own dialog and notice
+
+A panel that uses this part puts its questions and messages to the person in markup of its own, so that no setting of the browser or the webview can stop them from showing. The shared layer owns it whole: the markup (a modal `<dialog>` and a notice) is in `views/views.html`, its styles in `views/panel.css`, and its behavior in `views/dialogs.js`.
+
+- A panel makes it once over its own document (`createDocumentDialogs`) and awaits the answer: `confirm`, `prompt` or `alert`. Questions queue, one up at a time in the order asked.
+- A message about something the person did not ask for, such as what an automatic sync did, goes to the notice, which takes no focus.
+- The caller owns what the question is about. The panel runs on while a dialog is open, so the caller checks after an answer as far as it needs to. The extension panel compares: the name of a project or recording to be deleted, the version of a step to be deleted, and which recording is shown before it clears. A rename is sent to the item it was asked about, and the worker refuses one that is gone.
+- `isAsking` says a question is waiting; a panel uses it to hold off what must not happen under a question, such as a local control command ([control channel LC-8](../../api/control-channel.md#the-command-set)).
+
+The extension panel asks and tells through this part. The desktop panel asks and tells in the platform's native boxes. File open and save stay the system's own on both.
 
 ---
 
