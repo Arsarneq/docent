@@ -16,6 +16,13 @@ Both panels derive and render this UI from the shared [`sync-conflict-ui.js`](..
   3. one rolled-up recording-review badge.
 - Activation: an own badge opens the resolution workflow for its unit. A rolled-up badge opens the project so the per-recording badges become visible (it stands for one or more recordings, not a single resolvable unit).
 
+## What the last sync left out
+
+- The panel says which recordings a cycle left out ([§SP-7](../../api/sync-protocol.md#sync-behavior)) in two places, with the same lines from the module's `leftOutText`: in the summary of a sync the person asked for, beside the count, and in a notice above the projects list (`role="status"`) after any sync, automatic ones included.
+- Each line names one recording and its project, why it was left out, and what the person can do. The guide's [Recordings a sync leaves out](../../user/extension.md#recordings-a-sync-leaves-out) has the walkthrough.
+- The notice is drawn from the durable sync state, which each reconciled cycle replaces, so it goes with the first cycle that leaves nothing out. It is hidden while no sync server is set.
+- It is not a badge: nothing in it waits for a decision.
+
 ## The review view
 
 - Titled "Review incoming change". It shows the incoming version only (a review item stores only that side), summarized as the unit's name plus its active-view step list (for a recording), or, for a change to the name and metadata of a project held here, the incoming name and a line saying that accepting changes the project's name and metadata and leaves the recordings, each with its own badge; a project no longer held here shows its name and recording count.

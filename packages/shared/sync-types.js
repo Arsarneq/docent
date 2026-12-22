@@ -194,7 +194,7 @@
  * `dismissedIncoming` by {@link UnitRef}. `reviews` and `conflicts` are
  * mutually exclusive for any given `unitRef`.
  *
- * `dismissedIncoming`, `settings` and `sentVersions` were added in later
+ * `dismissedIncoming`, `settings`, `sentVersions` and `leftOut` were added in later
  * revisions and are forward-compatible: a legacy persisted blob omits them, so
  * the shared `loadSyncState` wrapper normalizes each to its empty default on
  * load. `settings` is client-local and is never placed in a
@@ -209,6 +209,23 @@
  * @property {Object<UnitRef, string>} dismissedIncoming - per-`unitRef` digest of the last declined incoming version, so the same incoming version is not re-offered as a Review
  * @property {ReconciliationSettings} settings - client-local reconciliation-policy and Auto-Sync settings; never transmitted to the server
  * @property {Object<string, Object<string, string[]>>} sentVersions - per-`project_id`, per-unit digests of the versions this client keeps of each unit it sent at its version here other than its baseline entry, oldest first (sync-protocol SP-10)
+ * @property {LeftOutRecording[]} leftOut - what the last cycle that reconciled left out under a lock (sync-protocol SP-7); replaced by every such cycle
+ */
+
+/**
+ * A recording a cycle left out because it was locked, while a change waited for
+ * it, here or on the server (sync-protocol SP-7). The names are the ones the
+ * recording and its project had in that cycle.
+ *
+ * @typedef {Object} LeftOutRecording
+ * @property {string} project_id
+ * @property {string} recording_id
+ * @property {string} projectName
+ * @property {string} recordingName
+ * @property {('open'|'pending-actions')} reason - open in a recording view, or
+ *   holding captured actions no step has taken, open or not
+ * @property {boolean} wholeProject - true when the server deleted the project, so
+ *   the project is held whole
  */
 
 // ─── Classification (Conflict_Detector output) ───────────────────────────────

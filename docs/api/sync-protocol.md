@@ -551,7 +551,12 @@ stays as it is, and nothing is pushed.
   recording is held whole: the deletion is neither applied nor offered while
   the lock holds, once the lock is gone the project is classified like any
   other, and [SP-13](#push-phase) states what the push does with it. Every
-  other unit still syncs.
+  other unit still syncs. The client tells the user which recordings a cycle
+  left out: each locked recording that a change waits for, here or on the
+  server, by its name, with why it was left out and what the user can do so
+  that a later cycle takes it. It tells it where the user can find it after a
+  cycle they did not start, too, and never in the words of a cycle that had
+  nothing to send.
 
 So a cycle never removes or replaces a recording that is open when its
 reconcile step runs, nor one a client keeps locked for its pending actions,

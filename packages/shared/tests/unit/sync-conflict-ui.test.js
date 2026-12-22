@@ -48,6 +48,8 @@ import {
   syncHaltMessage,
   syncRemovedNotice,
   syncSettledNotice,
+  syncSummaryText,
+  leftOutText,
 } from '../../sync-conflict-ui.js';
 import { createEmptySyncState, upsertReview, upsertConflict } from '../../sync-store.js';
 import { shownConflictDigest } from '../../conflict-resolution.js';
@@ -724,5 +726,99 @@ describe('syncHaltMessage', () => {
     for (const reason of ['pending-actions-unprotected', 'something-new', undefined, null]) {
       assert.equal(syncHaltMessage(reason), 'Sync halted. Please try again.', String(reason));
     }
+  });
+});
+
+// Regression: https://github.com/Arsarneq/docent/issues/1168
+describe('the text of a sync that ends', () => {
+  const result = (over = {}) => ({
+    pushed: [],
+    pulled: [],
+    errors: [],
+    mismatched: [],
+    review: [],
+    conflicts: [],
+    autoAppliedUpdates: [],
+    autoAppliedDeletions: [],
+    leftOut: [],
+    halted: false,
+    haltReason: null,
+    ...over,
+  });
+  const flow = (over = {}) => ({
+    project_id: 'p1',
+    recording_id: 'r1',
+    projectName: 'Synced',
+    recordingName: 'Flow',
+    reason: 'open',
+    wholeProject: false,
+    ...over,
+  });
+  const OPEN_LINE = '• "Flow" in "Synced" is open: leave it in every window that shows it.';
+  const PENDING_LINE =
+    '• "Flow" in "Synced" has captured actions that are in no step: where it is open, commit or clear them and leave it; where it is not, open it, which discards them, and leave it.';
+
+  it('regression_1168_names_an_open_recording_the_sync_left_out', () => {
+    assert.equal(
+      syncSummaryText(result({ pulled: ['p1'], leftOut: [flow()] })),
+      `Pulled 1 project. Left out 1 recording.\n\nLeft out of the last sync, until you do this:\n${OPEN_LINE}`,
+    );
+  });
+
+  it('regression_1168_a_sync_that_only_left_something_out_is_not_up_to_date', () => {
+    const text = syncSummaryText(result({ leftOut: [flow({ reason: 'pending-actions' })] }));
+    assert.equal(
+      text,
+      `Left out 1 recording.\n\nLeft out of the last sync, until you do this:\n${PENDING_LINE}`,
+    );
+  });
+
+  it('says of a project deleted on the server that it waits for the recording', () => {
+    assert.equal(
+      leftOutText([flow({ wholeProject: true })]),
+      'Left out of the last sync, until you do this:\n' +
+        '• "Flow" in "Synced", a project deleted on the server, is open: leave it in every window that shows it.',
+    );
+  });
+
+  it('names every recording left out, and is empty when there is none', () => {
+    const text = leftOutText([flow(), flow({ recording_id: 'r2', recordingName: 'Second' })]);
+    assert.match(text, /"Flow"/);
+    assert.match(text, /"Second"/);
+    assert.equal(leftOutText([]), '');
+    assert.equal(leftOutText(undefined), '');
+  });
+
+  it('says everything is up to date only when nothing happened', () => {
+    assert.equal(syncSummaryText(result()), 'Everything up to date.');
+  });
+
+  it('counts what the sync did, and points at the marked rows', () => {
+    assert.equal(
+      syncSummaryText(
+        result({
+          pushed: ['a', 'b'],
+          pulled: ['a'],
+          mismatched: [{ message: 'Skipped "X": too new' }],
+          autoAppliedUpdates: ['a:1'],
+          autoAppliedDeletions: ['a:2', 'a:3'],
+          review: ['a:4'],
+          conflicts: ['a:5', 'a:6'],
+          errors: [{ message: 'no' }],
+        }),
+      ),
+      'Pushed 2 projects. Pulled 1 project. Skipped 1 incompatible project. Auto-applied 1 update. ' +
+        'Auto-applied 2 deletions. 1 change to review. 2 conflicts. 1 error.' +
+        '\n\nProjects and recordings needing your attention are marked in the list — ' +
+        'select a marker to review or resolve them.' +
+        '\n\nSkipped (incompatible format):\n• Skipped "X": too new',
+    );
+  });
+
+  it('gives the halt message for a sync that halted', () => {
+    assert.equal(
+      syncSummaryText(result({ halted: true, haltReason: 'auth' })),
+      syncHaltMessage('auth'),
+    );
   });
 });

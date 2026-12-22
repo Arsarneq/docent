@@ -219,6 +219,7 @@ for (const theme of THEMES)
            <p><button type="button" class="attention-badge attention-badge--conflict">Conflict</button></p>
            <div class="storage-quota-banner">Storage is almost full.</div>
            <div class="storage-quota-banner exceeded">Storage is full.</div>
+           <p class="sync-left-out" role="status">Left out of the last sync, until you do this:</p>
            <p class="sync-workflow-redirect" role="status">This item is a conflict; showing the conflict resolution view instead.</p>`,
         );
       });

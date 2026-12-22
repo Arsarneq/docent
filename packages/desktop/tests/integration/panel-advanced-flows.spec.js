@@ -1220,12 +1220,18 @@ test.describe('Desktop Panel — A recording left open is sent once it is left',
 
     // Each sync finds R open again at its reconcile step.
     for (let i = 0; i < 2; i++) {
-      await syncServer.syncWhile(() => openFromList(page, 'P', 'R'));
+      const said = await syncServer.syncWhile(() => openFromList(page, 'P', 'R'));
       expect(await serverNarrations()).toEqual(['a1']);
+      // Regression: https://github.com/Arsarneq/docent/issues/1168
+      expect(said).toHaveLength(1);
+      expect(said[0]).toContain('Left out 1 recording.');
+      expect(said[0]).toContain('"R" in "P" is open');
       await leave();
+      await expect(page.locator('#sync-left-out')).toContainText('"R" in "P" is open');
     }
-    await syncServer.sync();
+    expect((await syncServer.sync())[0]).not.toMatch(/left out/i);
     expect(await serverNarrations()).toEqual(['a1', 'a2']);
+    await expect(page.locator('#sync-left-out')).toBeHidden();
   });
 
   test('steps_committed_in_a_recording_open_across_automatic_cycles_reach_the_server_once_it_is_left', async ({
@@ -1273,10 +1279,13 @@ test.describe('Desktop Panel — A recording left open is sent once it is left',
       expect(await serverNarrations()).toEqual(['a1']);
     }
 
+    // Regression: https://github.com/Arsarneq/docent/issues/1168
+    await expect(page.locator('#sync-left-out')).toHaveText(/"R" in "P" is open/);
     await page.click('#bc-projects');
     await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 5000 });
     await page.clock.fastForward(61_000);
     await expect.poll(serverNarrations, { timeout: 10000 }).toEqual(['a1', 'a2']);
+    await expect(page.locator('#sync-left-out')).toBeHidden();
   });
 });
 

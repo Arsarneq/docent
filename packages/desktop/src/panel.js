@@ -67,7 +67,8 @@ import {
   routeWorkflow,
   syncRemovedNotice,
   syncSettledNotice,
-  syncHaltMessage,
+  syncSummaryText,
+  leftOutText,
   askToKeepSide,
   DISCARD_QUESTION_STALE,
 } from '../shared/sync-conflict-ui.js';
@@ -133,6 +134,7 @@ const recordingBadge = $('recording-badge');
 // Projects list
 const projectList = $('project-list');
 const projectsEmpty = $('projects-empty');
+const syncLeftOut = $('sync-left-out');
 const btnNewProject = $('btn-new-project');
 const btnImportProject = $('btn-import-project');
 const importFileInput = $('import-file-input');
@@ -1942,6 +1944,18 @@ function updateSyncButton() {
   const autoActive = autoSyncHost !== null;
   btnSync.classList.toggle('hidden', autoActive);
   btnSync.disabled = autoActive || !syncSettings.serverUrl || isSyncing;
+  showLeftOut();
+}
+
+/**
+ * Say above the projects what the last sync left out, after an automatic sync
+ * as after one the person asked for (sync protocol SP-7). Nothing without a
+ * sync server, as no later sync would take it.
+ */
+function showLeftOut() {
+  const text = syncSettings.serverUrl ? leftOutText(getSyncState()?.leftOut) : '';
+  syncLeftOut.textContent = text;
+  syncLeftOut.classList.toggle('hidden', !text);
 }
 
 // ─── Reconciliation-policy + Auto-Sync settings ──────────────────────
@@ -2156,7 +2170,7 @@ async function handleSync() {
     );
 
     // Show summary
-    showSyncSummary(result);
+    alert(syncSummaryText(result));
 
     // The person may have moved on while the sync ran.
     await refreshViewAfterSync();
@@ -2167,64 +2181,6 @@ async function handleSync() {
     btnSync.textContent = 'Sync';
     updateSyncButton();
   }
-}
-
-function showSyncSummary(result) {
-  if (result.halted) {
-    // Why the cycle halted, so the user can act. Auth is the only halt that
-    // maps to a settings fix; the capture and internal halts are transient and
-    // resolve by ending capture or by syncing again.
-    alert(syncHaltMessage(result.haltReason));
-    return;
-  }
-  const parts = [];
-  if (result.pushed.length > 0)
-    parts.push(`Pushed ${result.pushed.length} project${result.pushed.length !== 1 ? 's' : ''}`);
-  if (result.pulled.length > 0)
-    parts.push(`Pulled ${result.pulled.length} project${result.pulled.length !== 1 ? 's' : ''}`);
-  const mismatched = result.mismatched ?? [];
-  if (mismatched.length > 0)
-    parts.push(
-      `Skipped ${mismatched.length} incompatible project${mismatched.length !== 1 ? 's' : ''}`,
-    );
-  // New graded-reconciliation counts: items deferred for the user to act
-  // on — incoming changes to review-and-accept, and divergences in conflict.
-  const review = result.review ?? [];
-  const conflicts = result.conflicts ?? [];
-  // Auto-applied outcomes: fast-forward updates and server-side
-  // deletions applied automatically because the matching Auto-Accept policy is ON.
-  const autoAppliedUpdates = result.autoAppliedUpdates ?? [];
-  const autoAppliedDeletions = result.autoAppliedDeletions ?? [];
-  if (autoAppliedUpdates.length > 0)
-    parts.push(
-      `Auto-applied ${autoAppliedUpdates.length} update${autoAppliedUpdates.length !== 1 ? 's' : ''}`,
-    );
-  if (autoAppliedDeletions.length > 0)
-    parts.push(
-      `Auto-applied ${autoAppliedDeletions.length} deletion${autoAppliedDeletions.length !== 1 ? 's' : ''}`,
-    );
-  if (review.length > 0)
-    parts.push(`${review.length} change${review.length !== 1 ? 's' : ''} to review`);
-  if (conflicts.length > 0)
-    parts.push(`${conflicts.length} conflict${conflicts.length !== 1 ? 's' : ''}`);
-  if (result.errors.length > 0)
-    parts.push(`${result.errors.length} error${result.errors.length !== 1 ? 's' : ''}`);
-  if (parts.length === 0) parts.push('Everything up to date');
-
-  let message = parts.join('. ') + '.';
-  // Nudge the user toward the attention indicators when there is something to resolve.
-  if (review.length > 0 || conflicts.length > 0) {
-    message +=
-      '\n\nProjects and recordings needing your attention are marked in the list — ' +
-      'select a marker to review or resolve them.';
-  }
-  // Spell out why incompatible projects were skipped so the user can act
-  // (update Docent, or pin the producing version).
-  if (mismatched.length > 0) {
-    message +=
-      '\n\nSkipped (incompatible format):\n' + mismatched.map((m) => `• ${m.message}`).join('\n');
-  }
-  alert(message);
 }
 
 // ─── Conflict-resolution workflow (shared indicators + workflow) ────────────────
