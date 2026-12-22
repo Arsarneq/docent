@@ -148,6 +148,7 @@ describe('SERVICE WORKER: the switch ahead of a tab the recording has not introd
   async function commit(narration) {
     const result = await fromPanel({ type: 'STEP_COMMIT', ...active, narration });
     assert.equal(result.ok, true, result.error);
+    return result;
   }
 
   function recordingLints() {
@@ -174,6 +175,31 @@ describe('SERVICE WORKER: the switch ahead of a tab the recording has not introd
     assert.equal(introduced.source, TABS[TAB_B].url);
     assert.equal(introduced.title, 'B');
     await commit('b');
+    assert.deepEqual(recordingLints(), []);
+  });
+
+  it('a tab only waiting actions introduced takes its switch in a re-record, since a Clear can take them away', async () => {
+    await clickIn(TAB_A, 'a1');
+    const { step } = await commit('a');
+    await activate(TAB_B);
+    await clickIn(TAB_B, 'waits');
+    await fromPanel({ type: 'RECORDING_STOP', ...active });
+    await fromPanel({ type: 'RECORDING_SET_ASIDE', ...active });
+    await fromPanel({ type: 'RECORDING_START', ...active, rerecord: true });
+
+    await clickIn(TAB_B, 'b1');
+
+    assert.deepEqual(shape(storage.pendingActions), [
+      ['context_switch', TAB_B, null],
+      ['click', TAB_B, 'b1'],
+    ]);
+    await fromPanel({
+      type: 'STEP_COMMIT',
+      ...active,
+      narration: 'a again',
+      logical_id: step.logical_id,
+    });
+    await fromPanel({ type: 'RECORDING_CLEAR', ...active });
     assert.deepEqual(recordingLints(), []);
   });
 

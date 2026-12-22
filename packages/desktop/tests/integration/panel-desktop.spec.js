@@ -1085,6 +1085,17 @@ test.describe('Desktop Panel: what the capture is told at its start', () => {
     expect(new Set(told).size).toBe(1);
   });
 
+  // A later Clear can take the waiting actions away, and with them the switch
+  // that introduced their window.
+  test('a re-record starts a capture without the windows only waiting actions are in', async ({
+    page,
+  }) => {
+    await withPendingInAnotherWindow(page, 'Waiting');
+    await page.locator('.step-item').first().locator('[data-action="edit"]').click();
+    await expect(page.locator('#rerecord-banner')).toBeVisible();
+    expect((await captureCommands(page)).slice(-2)).toEqual(['windows:1', 'start_capture']);
+  });
+
   test('a re-record starts a capture with the windows the recording holds', async ({ page }) => {
     await openPanel(page, server);
     await seedRecordedStep(page, {

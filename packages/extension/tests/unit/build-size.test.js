@@ -89,7 +89,7 @@ const unpackedFiles = ['package.json', 'package-lock.json'];
 const TYPED = ['.js', '.css', '.html'];
 
 /** Measured sizes the computed budgets are set from (bytes). */
-const JS_MEASURED_BYTES = 1_100_791;
+const JS_MEASURED_BYTES = 1_138_077;
 const OTHER_MEASURED_BYTES = 63_575;
 
 const JS_BUDGET_KB = budgetKB(JS_MEASURED_BYTES);

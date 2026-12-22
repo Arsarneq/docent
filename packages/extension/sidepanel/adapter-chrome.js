@@ -214,27 +214,20 @@ const chromeAdapter = {
   },
 
   /**
-   * Read the live-work signals the service worker keeps in storage: the
-   * capture flag, the active recording id, and the pending-action count. The
-   * panel reads them after a sync ends, to tell whether capture goes to the
-   * recording it shows. A storage failure yields a safe, fully-idle snapshot.
+   * Read what the service worker keeps in storage about capture: whether it
+   * runs, and the id of the recording it goes to. A storage failure yields a safe, fully-idle snapshot.
    *
-   * @returns {Promise<{recording: boolean, activeRecordingId: string|null, pendingCount: number}>}
+   * @returns {Promise<{recording: boolean, activeRecordingId: string|null}>}
    */
   async loadLiveState() {
     try {
-      const result = await chrome.storage.local.get([
-        'recording',
-        'activeRecordingId',
-        'pendingCount',
-      ]);
+      const result = await chrome.storage.local.get(['recording', 'activeRecordingId']);
       return {
         recording: result.recording === true,
         activeRecordingId: result.activeRecordingId ?? null,
-        pendingCount: result.pendingCount ?? 0,
       };
     } catch {
-      return { recording: false, activeRecordingId: null, pendingCount: 0 };
+      return { recording: false, activeRecordingId: null };
     }
   },
 
@@ -460,47 +453,45 @@ const chromeAdapter = {
     };
   },
 
-  // ── Pending action count ──────────────────────────────────────────────────
+  // ── Captured actions in no step ───────────────────────────────────────────
 
-  onPendingCountChange(callback) {
+  /**
+   * Called each time the captured actions in no step may have changed, for any
+   * recording. The panel reads them again (loadCapturedActions); the notice
+   * carries nothing, so nothing shown comes from anywhere but storage.
+   */
+  onCapturedActionsChange(callback) {
+    const keys = ['pendingActions', 'waitingActions', 'activeRecordingId'];
     chrome.storage.onChanged.addListener((changes, area) => {
-      if (area === 'local' && changes.pendingCount) {
-        callback(changes.pendingCount.newValue ?? 0);
-      }
+      if (area === 'local' && keys.some((key) => key in changes)) callback();
     });
   },
 
   /**
-   * Subscribe to individual action events as they are captured.
-   * Fires the callback with each new action added to pendingActions.
+   * The captured actions in no step, as the worker stores them: `active`, the
+   * id of the recording capture goes to, or null, and `captured`, a map from
+   * recording id to `{ waiting, now }`. `waiting` were captured before capture
+   * went to another recording or a re-record began; `now` are the ones the
+   * active recording was given since, or the re-record's own.
    */
-  onActionEvent(callback) {
-    let _lastLength = 0;
-    chrome.storage.onChanged.addListener((changes, area) => {
-      if (area === 'local' && changes.pendingActions) {
-        const newActions = changes.pendingActions.newValue ?? [];
-        // Fire callback for each action added since last update
-        for (let i = _lastLength; i < newActions.length; i++) {
-          try {
-            callback(newActions[i]);
-          } catch {
-            /* ignore */
-          }
-        }
-        _lastLength = newActions.length;
-        // Reset when cleared
-        if (newActions.length === 0) _lastLength = 0;
-      }
-    });
-  },
-
-  async getPendingCount() {
-    try {
-      const { pendingCount } = await chrome.storage.local.get('pendingCount');
-      return pendingCount ?? 0;
-    } catch {
-      return 0;
+  async loadCapturedActions() {
+    const stored = await chrome.storage.local.get([
+      'pendingActions',
+      'waitingActions',
+      'activeRecordingId',
+    ]);
+    const captured = new Map(
+      Object.entries(stored.waitingActions ?? {}).map(([id, waiting]) => [
+        id,
+        { waiting, now: [] },
+      ]),
+    );
+    const active = stored.activeRecordingId ?? null;
+    if (active !== null && stored.pendingActions?.length > 0) {
+      const waiting = captured.get(active)?.waiting ?? [];
+      captured.set(active, { waiting, now: stored.pendingActions });
     }
+    return { active, captured };
   },
 
   // ── Storage quota pressure (#127) ─────────────────────────────────────────

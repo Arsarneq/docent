@@ -451,7 +451,7 @@ async function openUntrackedTab(serviceWorker, context, baseTabs, html) {
 }
 
 /**
- * A record-start's end state as the same-value start routes read it:
+ * A record-start's end state as the same-value start route reads it:
  * directly, because nothing is left in flight to wait on. Awaiting the
  * route's own injection is not what buys that — a readiness beacon is sent
  * fire-and-forget. Callers must drive a route that re-injects only into
@@ -628,13 +628,12 @@ test.describe('worker capture bookkeeping through the introspection handle', () 
     await plantSentinels(serviceWorker, seedCoveredIds);
 
     // Create a recording WITHOUT stopping first (creating one is not gated on
-    // capture being idle): the flag already holds the value this route writes,
-    // so the handler's leading clear is the sole clear on this route-state
-    // (mechanism stated at the worker's recording-flag watch). Nothing
-    // asynchronous is left behind either, for the reason the direct-read
-    // helper states. The guard holds the flag at the moment RECORDING_CREATE
-    // is sent, not merely at the case's start.
-    await expectFlagAlreadyHolds(serviceWorker, true);
+    // capture being idle). The route itself stops capture into the recording it
+    // leaves and starts it into the new one, so the flag moves twice and the
+    // watch repeats the clear and the seed, possibly after the answer: the end
+    // state is waited for, as on the other routes that move the flag. The guard
+    // holds that capture was on when RECORDING_CREATE was sent.
+    expect(await readRecordingFlag(serviceWorker)).toBe(true);
     expect(
       (
         await sendSWMessage(panelPage, {
@@ -644,7 +643,7 @@ test.describe('worker capture bookkeeping through the introspection handle', () 
         })
       ).ok,
     ).toBe(true);
-    await expectRescopedDirectly(serviceWorker, seedCoveredIds);
+    await expectRescopedToSeedCovered(serviceWorker, seedCoveredIds);
   });
 
   test('a record-stop on the panel-protocol route empties the registry', async ({

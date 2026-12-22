@@ -437,17 +437,18 @@ describe('a recording that holds pending actions (sync protocol SP-7)', () => {
     assert.equal(localName(ids), 'R', 'the recording holding them is kept as it is');
     assert.equal(reviewed(ids), false, 'and its change is not offered');
 
-    // Opening the recording discards them (extension guide, Pending actions);
-    // the person then leaves it.
+    // Opening the recording keeps them, and so does leaving it; clearing them
+    // lets the change through.
     await ask({ type: 'RECORDING_OPEN', ...ids }, 'panel-a');
     panel.show(null);
+    await ask({ type: 'SYNC_RUN' });
+    assert.equal(reviewed(ids), false, 'opened and left, it holds them still');
+    await ask({ type: 'RECORDING_CLEAR', ...ids }, 'panel-a');
     assert.equal((await ask({ type: 'SYNC_RUN' })).result.halted, false);
-    assert.ok(reviewed(ids), 'once discarded, the change is offered for review');
+    assert.ok(reviewed(ids), 'once cleared, the change is offered for review');
   });
-});
 
-describe('pending actions with no active recording', () => {
-  it('lock nothing: opening a project ends the active recording, and the change is offered', async () => {
+  it('is locked too while capture goes to no recording or another one, also after the worker starts again', async () => {
     const ids = await agreedRecording();
     storageData.activeProjectId = ids.project_id;
     storageData.activeRecordingId = ids.recording_id;
@@ -458,14 +459,30 @@ describe('pending actions with no active recording', () => {
     panel.show(null);
     renameOnServer(ids);
 
-    // Opening a project leaves no recording active and the buffer as it was.
-    await ask({ type: 'PROJECT_OPEN', project_id: ids.project_id }, 'panel-a');
-    assert.equal(storageData.pendingCount, 1, 'the actions are still pending');
-    const commit = await ask({ type: 'STEP_COMMIT', project_id: ids.project_id }, 'panel-a');
-    assert.equal(commit.ok, false, 'and no step can take them');
+    await ask({ type: 'PROJECT_CREATE', name: 'Another' }, 'panel-a');
+    assert.equal(storageData.activeRecordingId, null);
+    await ask({ type: 'SYNC_RUN' });
+    assert.equal(reviewed(ids), false, 'the recording holding them is locked');
+    panel.close();
+    await startWorker();
+    openPanel('panel-b').show(null);
+    assert.equal((await ask({ type: 'SYNC_RUN' })).result.halted, false, 'the cycle runs');
+    assert.equal(reviewed(ids), false, 'and still is once the worker has started again');
+  });
+
+  it('actions an earlier version left with no recording lock none', async () => {
+    const ids = await agreedRecording();
+    storageData.activeProjectId = ids.project_id;
+    storageData.activeRecordingId = null;
+    storageData.pendingActions = [{ type: 'click' }];
+    storageData.pendingCount = 1;
+    await startWorker();
+    renameOnServer(ids);
+    await ask({ type: 'PROJECT_CREATE', name: 'Another' });
+    assert.deepEqual(storageData.waitingActions, { '': [{ type: 'click' }] });
 
     assert.equal((await ask({ type: 'SYNC_RUN' })).result.halted, false);
-    assert.ok(reviewed(ids), 'the recording that held them is no longer locked');
+    assert.ok(reviewed(ids), 'the change is offered for review');
   });
 });
 
@@ -994,6 +1011,33 @@ describe('the backstop alarm across a start', () => {
     assert.deepEqual(alarmCreates, [AUTO_SYNC_ALARM], 'a missing alarm is set');
     assert.equal(alarms.get(AUTO_SYNC_ALARM).periodInMinutes, 1);
     assert.equal(typeof alarmListener, 'function');
+  });
+});
+
+describe('a decision that deletes a recording', () => {
+  it('deletes the captured actions waiting in it', async () => {
+    const ids = await agreedRecording();
+    // Changed here, deleted on the server: a conflict.
+    await ask({ type: 'RECORDING_RENAME', ...ids, name: 'Mine' });
+    server.get(ids.project_id).recordings = [];
+    await ask({ type: 'SYNC_RUN' });
+    const unitRef = `${ids.project_id}:${ids.recording_id}`;
+    const conflict = storageData[SYNC_STATE_KEY].conflicts?.[unitRef];
+    assert.ok(conflict, 'a conflict');
+    storageData.waitingActions = { [ids.recording_id]: [{ type: 'click' }] };
+    await startWorker();
+
+    const decided = await ask({
+      type: 'SYNC_DECIDE',
+      action: 'resolve',
+      unitRef,
+      side: 'incoming',
+      shown: shownConflictDigest(conflict),
+    });
+
+    assert.equal(decided.applied, true);
+    assert.equal(localName(ids), undefined, 'the recording is gone');
+    assert.deepEqual(storageData.waitingActions, {}, 'and its actions with it');
   });
 });
 
