@@ -580,3 +580,26 @@
     <p id="settings-auto-sync-status" class="settings-status hidden">Auto-sync active</p>
   </div>
 </section>
+
+<!-- A message nothing waits for (an automatic sync's): it takes no focus. -->
+<div id="panel-notice" class="storage-quota-banner panel-notice hidden" role="status">
+  <span id="panel-notice-text" class="panel-notice-text"></span>
+  <button type="button" id="panel-notice-dismiss" class="btn btn--ghost btn--sm">Dismiss</button>
+</div>
+
+<!-- The panel's questions and messages (dialogs.js), outside the views, so a
+     view redrawn behind it leaves it alone. -->
+<dialog id="panel-dialog" class="panel-dialog" aria-labelledby="panel-dialog-message">
+  <p id="panel-dialog-message" class="panel-dialog-message"></p>
+  <input
+    id="panel-dialog-input"
+    type="text"
+    class="hidden"
+    aria-labelledby="panel-dialog-message"
+    autocomplete="off"
+  />
+  <div class="panel-dialog-actions">
+    <button type="button" id="panel-dialog-cancel" class="btn btn--ghost">Cancel</button>
+    <button type="button" id="panel-dialog-ok" class="btn btn--primary">OK</button>
+  </div>
+</dialog>
