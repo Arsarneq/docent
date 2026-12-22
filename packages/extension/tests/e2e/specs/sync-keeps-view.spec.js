@@ -1778,3 +1778,71 @@ test.describe('regression_977: the review of a project held here', () => {
     await expect(panelPage.locator('#view-projects')).toBeVisible();
   });
 });
+
+// Regression: #1180 — a decision put back the version the last sync saw, and
+// what was done here since was lost.
+test.describe('regression_1180: a decision holds for the version here now', () => {
+  let server;
+  test.beforeEach(async () => {
+    server = await startReferenceServer();
+  });
+  test.afterEach(async () => {
+    await server?.stop();
+  });
+
+  /** From the projects list, commit a step in "Flow" and leave it again. */
+  async function commitInFlow(page, serviceWorker) {
+    await openSyncedFlowAndRecord(page);
+    await commitStep(page, serviceWorker, 'Later here');
+    await expect(page.locator('#step-count')).toHaveText('2');
+    await leaveForList(page, serviceWorker);
+  }
+
+  test('regression_1180_a_step_committed_while_a_review_waits_is_shown_and_kept', async ({
+    panelPage,
+    serviceWorker,
+  }) => {
+    const dialogs = await collectDialogs(panelPage);
+    await leaveReviewPending(panelPage, serviceWorker, server.baseUrl, dialogs);
+    await commitInFlow(panelPage, serviceWorker);
+
+    await openSynced(panelPage);
+    await expect(panelPage.locator('#view-project .attention-badge')).toHaveText('Conflict');
+    await panelPage.locator('#view-project .attention-badge').click();
+    const workflow = panelPage.locator('#view-sync-workflow');
+    await expect(workflow.locator('.sync-conflict-side--local')).toContainText('Later here');
+    await workflow.locator('button', { hasText: 'Keep your version' }).click();
+
+    await expect(workflow).toBeHidden();
+    expect(await storedNarrations(serviceWorker, 'Synced', 'Flow')).toEqual([
+      'Before the sync',
+      'Later here',
+    ]);
+  });
+
+  test('regression_1180_an_accept_on_a_review_another_panel_made_a_conflict_changes_nothing', async ({
+    panelPage,
+    serviceWorker,
+    context,
+  }) => {
+    const dialogs = await collectDialogs(panelPage);
+    await leaveReviewPending(panelPage, serviceWorker, server.baseUrl, dialogs);
+    const workflow = await openSyncedReview(panelPage);
+    await expect(workflow).toContainText('Review incoming change');
+
+    const second = await context.newPage();
+    await second.goto(panelPage.url());
+    await second.waitForSelector('#view-projects:not(.hidden)');
+    await commitInFlow(second, serviceWorker);
+    await second.close();
+    await workflow.locator('button', { hasText: 'Accept' }).click();
+
+    await expect(workflow).toContainText('Resolve conflict');
+    expect(dialogs.at(-1)).toMatch(/changed while you were deciding/);
+    await expect(workflow.locator('.sync-conflict-side--local')).toContainText('Later here');
+    expect(await storedNarrations(serviceWorker, 'Synced', 'Flow')).toEqual([
+      'Before the sync',
+      'Later here',
+    ]);
+  });
+});

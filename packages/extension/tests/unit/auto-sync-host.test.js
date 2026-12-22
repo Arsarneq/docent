@@ -31,6 +31,7 @@ import { readFileSync } from 'node:fs';
 
 import { BACKSTOP_INTERVAL_MS } from '../../shared/sync-scheduler.js';
 import { loadSyncState, getSettings } from '../../shared/sync-store.js';
+import { itemNow, shownItemDigest } from '../../shared/conflict-resolution.js';
 
 // ─── Constants mirrored from the service worker ───────────────────
 
@@ -806,6 +807,9 @@ describe('the recordings a sync locks', () => {
         type: 'SYNC_DECIDE',
         action: 'accept',
         unitRef: ids.project_id,
+        shown: shownItemDigest(
+          itemNow(storageData[SYNC_STATE_KEY], ids.project_id, storageData.projects).item,
+        ),
       });
       assert.equal(decided.applied, true);
       assertOnlyDoomedGone();

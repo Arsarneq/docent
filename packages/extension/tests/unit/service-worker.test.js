@@ -35,7 +35,8 @@ import { isTrustedActionSender } from '../../lib/frame-trust.js';
 import { keyEntersText, redactSensitive, repeatsMaskedEntry } from '../../lib/redaction-logic.js';
 import { END_TYPING_BOUND } from '../../lib/capture-timing.js';
 import { SENSITIVE_MASK } from '../../shared/lib/field-sensitivity.js';
-import { shownConflictDigest } from '../../shared/conflict-resolution.js';
+import { itemNow, shownItemDigest } from '../../shared/conflict-resolution.js';
+import { digestProject } from '../../shared/sync-digest.js';
 import { composePlatform, locatorStrategyDefs } from '../../../../scripts/build-schemas.js';
 import { valueDerivedStrategies } from '../../../../scripts/sufficiency-lint.js';
 
@@ -1688,6 +1689,10 @@ describe('SERVICE WORKER: messages from a panel that is not the last to open a p
     assert.equal(workerStorage.recording, false);
   });
 
+  /** The review of a unit as a panel shows it. */
+  const shownReview = (unitRef) =>
+    shownItemDigest(itemNow(workerStorage.docentSyncState, unitRef, workerStorage.projects).item);
+
   it('regression_661_a_decision_that_removes_the_capturing_recording_stops_capture', async () => {
     // A deletion on the server of the recording capture goes to, held for
     // review; another of the shown one.
@@ -1699,7 +1704,16 @@ describe('SERVICE WORKER: messages from a panel that is not the last to open a p
       local: storedRecording(ids.project_id, ids.recording_id),
       createdAt: 1,
     });
+    const agreed = (project) => ({
+      agreedState: structuredClone(project),
+      agreedAt: 1,
+      digest: digestProject(project),
+    });
     workerStorage.docentSyncState = {
+      baselines: {
+        [shown.project_id]: agreed(stored(shown.project_id)),
+        [other.project_id]: agreed(stored(other.project_id)),
+      },
       reviews: {
         [`${shown.project_id}:${shown.recording_id}`]: review(shown),
         [`${other.project_id}:${other.recording_id}`]: review(other),
@@ -1710,6 +1724,7 @@ describe('SERVICE WORKER: messages from a panel that is not the last to open a p
       type: 'SYNC_DECIDE',
       action: 'accept',
       unitRef: `${shown.project_id}:${shown.recording_id}`,
+      shown: shownReview(`${shown.project_id}:${shown.recording_id}`),
     });
     assert.equal(keeps.applied, true);
     assert.equal(workerStorage.recording, true);
@@ -1718,6 +1733,7 @@ describe('SERVICE WORKER: messages from a panel that is not the last to open a p
       type: 'SYNC_DECIDE',
       action: 'accept',
       unitRef: `${other.project_id}:${other.recording_id}`,
+      shown: shownReview(`${other.project_id}:${other.recording_id}`),
     });
     assert.equal(removes.applied, true);
     assert.equal(storedRecording(other.project_id, other.recording_id), null);
@@ -1727,6 +1743,13 @@ describe('SERVICE WORKER: messages from a panel that is not the last to open a p
   it('regression_977_accepting_a_review_of_a_project_name_renames_it_and_keeps_its_recordings', async () => {
     const project = stored(shown.project_id);
     workerStorage.docentSyncState = {
+      baselines: {
+        [shown.project_id]: {
+          agreedState: structuredClone(project),
+          agreedAt: 1,
+          digest: digestProject(project),
+        },
+      },
       reviews: {
         [shown.project_id]: {
           kind: 'review',
@@ -1749,6 +1772,7 @@ describe('SERVICE WORKER: messages from a panel that is not the last to open a p
       type: 'SYNC_DECIDE',
       action: 'accept',
       unitRef: shown.project_id,
+      shown: shownReview(shown.project_id),
     });
 
     assert.equal(response.applied, true);
@@ -1783,7 +1807,7 @@ describe('SERVICE WORKER: messages from a panel that is not the last to open a p
         },
       },
     };
-    const asShown = shownConflictDigest(workerStorage.docentSyncState.conflicts[unitRef]);
+    const asShown = shownItemDigest(workerStorage.docentSyncState.conflicts[unitRef]);
     const decide = (extra) =>
       send({ type: 'SYNC_DECIDE', action: 'resolve', unitRef, side: 'local', ...extra });
 

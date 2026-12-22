@@ -70,9 +70,15 @@ import {
   syncSummaryText,
   leftOutText,
   askToKeepSide,
-  DISCARD_QUESTION_STALE,
+  decisionNotice,
 } from '../shared/sync-conflict-ui.js';
-import { acceptReview, declineReview, resolveConflict } from '../shared/conflict-resolution.js';
+import {
+  acceptReview,
+  declineReview,
+  itemNow,
+  resolveConflict,
+  shownItemDigest,
+} from '../shared/conflict-resolution.js';
 import { buildExport } from '../shared/lib/export-project.js';
 import { buildImportedProject, parseImportText } from '../shared/lib/import-project.js';
 import adapter, { commitWithCompleteness, stopWithCompleteness } from './adapter-tauri.js';
@@ -817,7 +823,7 @@ function renderProjectsList() {
   projectsEmpty.classList.toggle('hidden', projects.length > 0);
 
   // Derive sync-state attention indicators once for the whole list.
-  const indicators = deriveIndicators(getSyncState());
+  const indicators = deriveIndicators(getSyncState(), sessionState.projects);
 
   const htmlItems = renderProjectListHtml(projects);
   projects.forEach((p, i) => {
@@ -967,7 +973,7 @@ function renderProjectDetail() {
   recordingsEmpty.classList.toggle('hidden', recordings.length > 0);
 
   // Derive recording-level attention indicators for this project.
-  const indicators = deriveIndicators(getSyncState());
+  const indicators = deriveIndicators(getSyncState(), sessionState.projects);
 
   const htmlItems = renderRecordingListHtml(recordings);
   recordings.forEach((r, i) => {
@@ -2341,7 +2347,12 @@ function openConflictWorkflow(unitRef, requestedKind = null) {
   workflowBody.innerHTML = html;
   openWorkflowUnitRef = unitRef;
   showView('syncWorkflow');
-  openWorkflowItem = routeWorkflow(getSyncState(), unitRef, requestedKind).item;
+  openWorkflowItem = routeWorkflow(
+    getSyncState(),
+    unitRef,
+    requestedKind,
+    sessionState.projects,
+  ).item;
 
   // Wire the shared action hooks to the shared resolution functions. Each
   // handler persists the mutated SyncState through the SyncStore and re-renders.
@@ -2349,8 +2360,8 @@ function openConflictWorkflow(unitRef, requestedKind = null) {
     const el = workflowBody.querySelector(`[data-action="${action}"]`);
     if (el && !el.disabled) el.addEventListener('click', handler);
   };
-  onClick(UI_ACTIONS.ACCEPT_REVIEW, () => handleAcceptReview(unitRef));
-  onClick(UI_ACTIONS.DECLINE_REVIEW, () => handleDeclineReview(unitRef));
+  onClick(UI_ACTIONS.ACCEPT_REVIEW, () => decideReview(unitRef, acceptReview));
+  onClick(UI_ACTIONS.DECLINE_REVIEW, () => decideReview(unitRef, declineReview));
   onClick(UI_ACTIONS.RESOLVE_KEEP_LOCAL, () => handleResolveConflict(unitRef, 'local'));
   onClick(UI_ACTIONS.RESOLVE_KEEP_INCOMING, () => handleResolveConflict(unitRef, 'incoming'));
 }
@@ -2378,20 +2389,27 @@ async function persistResolution(result) {
   }
 }
 
-async function handleAcceptReview(unitRef) {
-  const result = acceptReview(getSyncState(), sessionState.projects, unitRef);
-  if (!result.ok) {
-    // Not applied (the item is gone or needs the other interface): redraw it.
-    openConflictWorkflow(unitRef);
+/**
+ * Accept or decline a Review, bound to the version the view showed
+ * (sync-protocol SP-16). One that is not applied (the item is gone, has
+ * changed or is a conflict by now) leaves the item, which is drawn again.
+ *
+ * @param {string} unitRef
+ * @param {typeof acceptReview | typeof declineReview} decide
+ * @returns {Promise<void>}
+ */
+async function decideReview(unitRef, decide) {
+  const item = openWorkflowUnitRef === unitRef ? openWorkflowItem : null;
+  if (!item) {
+    leaveWorkflow();
     return;
   }
-  await persistResolution(result);
-  leaveWorkflow();
-}
-
-async function handleDeclineReview(unitRef) {
-  const result = declineReview(getSyncState(), sessionState.projects, unitRef);
+  const result = decide(getSyncState(), sessionState.projects, unitRef, {
+    shown: shownItemDigest(item),
+  });
   if (!result.ok) {
+    const notice = decisionNotice(result.reason);
+    if (notice) alert(notice);
     openConflictWorkflow(unitRef);
     return;
   }
@@ -2424,7 +2442,7 @@ async function handleResolveConflict(unitRef, side) {
   // the state, the item and the resolved state are read again after it, and
   // resolveConflict carries the choice out only on the conflict as shown.
   const state = getSyncState();
-  const item = state?.conflicts?.[unitRef];
+  const { item } = itemNow(state, unitRef, sessionState.projects);
   if (!item) {
     refreshOpenWorkflow();
     return;
@@ -2434,12 +2452,9 @@ async function handleResolveConflict(unitRef, side) {
   const resolvedState = buildResolvedState(item, side);
   const result = resolveConflict(state, sessionState.projects, unitRef, resolvedState, decision);
   if (!result.ok) {
-    if (result.reason === 'stale' || result.reason === 'needs-confirmation') {
-      alert(DISCARD_QUESTION_STALE);
-      refreshOpenWorkflow();
-      return;
-    }
-    openConflictWorkflow(unitRef);
+    const notice = decisionNotice(result.reason);
+    if (notice) alert(notice);
+    refreshOpenWorkflow();
     return;
   }
   await persistResolution(result);
