@@ -1,0 +1,148 @@
+# Temporary, on this branch only: measures the first Japanese composition on
+# fresh Windows runners for docent#1181. Removed before the pull request.
+name: ime-check
+on:
+  push:
+    branches: [claude/project-thread-14149h]
+permissions:
+  contents: read
+jobs:
+  first:
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix:
+        copy:
+          [
+            1,
+            2,
+            3,
+            4,
+            5,
+            6,
+            7,
+            8,
+            9,
+            10,
+            11,
+            12,
+            13,
+            14,
+            15,
+            16,
+            17,
+            18,
+            19,
+            20,
+            21,
+            22,
+            23,
+            24,
+            25,
+            26,
+            27,
+            28,
+            29,
+            30,
+            31,
+            32,
+            33,
+            34,
+            35,
+            36,
+            37,
+            38,
+            39,
+            40,
+            41,
+            42,
+            43,
+            44,
+            45,
+            46,
+            47,
+            48,
+            49,
+            50,
+            51,
+            52,
+            53,
+            54,
+            55,
+            56,
+            57,
+            58,
+            59,
+            60,
+            61,
+            62,
+            63,
+            64,
+            65,
+            66,
+            67,
+            68,
+            69,
+            70,
+            71,
+            72,
+            73,
+            74,
+            75,
+            76,
+            77,
+            78,
+            79,
+            80,
+            81,
+            82,
+            83,
+            84,
+            85,
+            86,
+            87,
+            88,
+            89,
+            90,
+            91,
+            92,
+            93,
+            94,
+            95,
+            96,
+            97,
+            98,
+            99,
+            100,
+          ]
+        mode: ['new']
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: npm ci --no-audit --no-fund --ignore-scripts
+      - run: npm ci --no-audit --no-fund
+        working-directory: packages/desktop/tests/e2e
+      - shell: powershell
+        env:
+          MODE: ${{ matrix.mode }}
+          SECONDS_TO_RUN: 50
+        run: |
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\out" | Out-Null
+          powershell -NoProfile -ExecutionPolicy Bypass -File .github/ime-check/first-composition.ps1 -Out "$env:RUNNER_TEMP\out"
+          if (Test-Path "$env:RUNNER_TEMP\out\fail-*") { Get-ChildItem "$env:RUNNER_TEMP\out\*.txt" | ForEach-Object { "=== $($_.Name)"; Get-Content -Encoding UTF8 $_.FullName } }
+      - shell: powershell
+        run: |
+          $h = 'packages/desktop/tests/e2e/helpers/suggestions.ps1'
+          $np = Start-Process notepad.exe -PassThru; Start-Sleep 2
+          powershell -NoProfile -ExecutionPolicy Bypass -File $h -ProcessId $np.Id -Until shown -TimeoutMs 700; "NEG shown rc $LASTEXITCODE"
+          powershell -NoProfile -ExecutionPolicy Bypass -File $h -ProcessId $np.Id -Until gone -TimeoutMs 700; "NEG gone rc $LASTEXITCODE"
+          exit 0
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: out-${{ matrix.copy }}-${{ matrix.mode }}
+          path: ${{ runner.temp }}/out
+          retention-days: 7
