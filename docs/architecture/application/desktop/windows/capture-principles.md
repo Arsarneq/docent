@@ -714,12 +714,13 @@ Exactly these seven cases stay open. In each, a keystroke can be recorded on an 
 - the `type` of the field being typed into (DCP-9);
 - the buffered keys (DCP-9).
 
-| What happens                                                                                  | What the file holds                                             |
-| --------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
-| The person commits a step, or stops                                                           | Every action held at that moment, in that step, once            |
-| A worker does not answer at a commit or a stop (wedged in an unresponsive accessibility call) | The same, and the commit's report counts the worker (DCP-2)     |
-| The commit's barrier cannot complete in order (DCP-2's fallback drain)                        | The same, in the order DCP-2 states for it                      |
-| A worker dies                                                                                 | The same: what it held is written, and a replacement takes over |
+| What happens                                                                                                                    | What the file holds                                                                                                                        |
+| ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| The person commits a step, or stops                                                                                             | Every action held at that moment, in that step, once                                                                                       |
+| A worker does not answer at a commit or a stop (wedged in an unresponsive accessibility call)                                   | The same, and the commit's report counts the worker (DCP-2)                                                                                |
+| A worker is still searching a clicked element's window, for the names to write, when a commit or a stop gives up waiting for it | The click, in that step, with the element as described at the press: no name but its window's title. The worker writes nothing more for it |
+| The commit's barrier cannot complete in order (DCP-2's fallback drain)                                                          | The same, in the order DCP-2 states for it                                                                                                 |
+| A worker dies                                                                                                                   | The same: what it held is written, and a replacement takes over                                                                            |
 
 What is lost is input that never became a held action, in exactly these four cases:
 

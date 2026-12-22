@@ -760,6 +760,14 @@ pub struct PendingBuffers {
     /// The modifier keys held at the last wheel event in `scroll_acc`: the
     /// scroll's `modifiers` (docent#1096).
     pub scroll_modifiers: Option<Modifiers>,
+    /// The click a worker is settling the names of, as it is written where
+    /// they do not come in time: with the element as described at the press,
+    /// which carries no name but its window's title. Put here before the
+    /// search of the click's window and taken back after it. A commit or a
+    /// stop that the worker does not answer drains it with the rest, so the
+    /// click is written in the step it was made in; the worker then finds it
+    /// gone and writes nothing more for the click.
+    pub click_in_hand: Option<ActionEvent>,
     /// The `type` of the field being typed into, held until the typing ends.
     pub pending_type: Option<PendingTypeEvent>,
     /// Typing keys waiting for the value change that makes them text.
@@ -1385,6 +1393,10 @@ impl PendingBuffers {
     fn drain_into(&mut self, action_sender: &mpsc::Sender<ActionEvent>) {
         self.drain_typing_into(action_sender);
         self.write_scroll(u64::MAX, current_timestamp_ms(), action_sender);
+        // Last: the click in hand was made after everything buffered here.
+        if let Some(click) = self.click_in_hand.take() {
+            let _ = action_sender.send(click);
+        }
     }
 
     /// Write the scroll in `scroll_acc` where it has settled by `now` (where
@@ -5301,6 +5313,7 @@ fn process_raw_event<B: AccessibilityBackend>(
                 window_rect.clone(),
                 &mut state.file_pick,
                 &state.named_presses,
+                pending,
             );
         }
         RawEventType::RightClick => {
@@ -5313,6 +5326,7 @@ fn process_raw_event<B: AccessibilityBackend>(
                 window_rect.clone(),
                 &mut state.file_pick,
                 &state.named_presses,
+                pending,
             );
         }
         RawEventType::ValueChange => {
@@ -5662,6 +5676,7 @@ fn handle_click<B: AccessibilityBackend>(
     window_rect: Option<WindowRect>,
     file_pick: &mut Option<FilePick>,
     presses: &NamedPresses,
+    pending: &SharedPendingBuffers,
 ) {
     // The pick belongs to the click just before this one (the pool routes a
     // double-click's second click to the first click's worker).
@@ -5674,13 +5689,55 @@ fn handle_click<B: AccessibilityBackend>(
     //    still holds the point
     // 3. Otherwise the coordinate-mode stand-in, named by the title read at
     //    the click
+    // Emitted verbatim in screen space (physical pixels) — the same values the
+    // hook observed, and the same values a coordinate-mode selector encodes.
+    // Window-relative coordinates land only under new named fields (issue #141).
+    let (screen_x, screen_y) = (raw.screen_x as f64, raw.screen_y as f64);
+    let modifiers = modifiers_of(raw, backend);
+    let held = held_at(raw, backend, presses);
+    let click_on = |capture_mode, element: ElementDescription| ActionEvent {
+        timestamp: raw.timestamp,
+        context_id,
+        capture_mode,
+        frame_src: None,
+        window_rect: window_rect.clone(),
+        preferred_languages: preferred_languages(),
+        sequence_id: Some(raw.sequence_id),
+        payload: if is_right_click {
+            ActionPayload::RightClick {
+                x: screen_x,
+                y: screen_y,
+                modifiers: modifiers.clone(),
+                held: held.clone(),
+                element,
+            }
+        } else {
+            ActionPayload::Click {
+                x: screen_x,
+                y: screen_y,
+                modifiers: modifiers.clone(),
+                held: held.clone(),
+                element,
+            }
+        },
+    };
+
+    let mut settling = false;
     let (capture_mode, element_desc) = if let Some(ref pre) = raw.pre_captured_element {
         if in_scope(raw, pre, backend) {
             // The pre-capture described the element pressed — use it, with
             // the names the search of its window allows (the pre-capture,
-            // which the hook waits on, runs none).
-            let mut el = backend.settle_names(pre.clone(), raw.screen_x, raw.screen_y);
+            // which the hook waits on, runs none). The search can outlast
+            // the click's step: the click as it stands without those names
+            // is left where a commit or a stop finds it meanwhile
+            // ([`PendingBuffers::click_in_hand`]).
+            let mut unnamed = pre.clone();
             // Described at the input, while the hook waited on it.
+            unnamed.described_after_ms = Some(0);
+            let (mode, unnamed) = in_its_mode(unnamed);
+            lock_buffers(pending).click_in_hand = Some(click_on(mode, unnamed));
+            settling = true;
+            let mut el = backend.settle_names(pre.clone(), raw.screen_x, raw.screen_y);
             el.described_after_ms = Some(0);
             in_its_mode(el)
         } else {
@@ -5704,39 +5761,12 @@ fn handle_click<B: AccessibilityBackend>(
         }
     };
 
-    // Emitted verbatim in screen space (physical pixels) — the same values the
-    // hook observed, and the same values a coordinate-mode selector encodes.
-    // Window-relative coordinates land only under new named fields (issue #141).
-    let (screen_x, screen_y) = (raw.screen_x as f64, raw.screen_y as f64);
-
-    let payload = if is_right_click {
-        ActionPayload::RightClick {
-            x: screen_x,
-            y: screen_y,
-            modifiers: modifiers_of(raw, backend),
-            held: held_at(raw, backend, presses),
-            element: element_desc.clone(),
-        }
-    } else {
-        ActionPayload::Click {
-            x: screen_x,
-            y: screen_y,
-            modifiers: modifiers_of(raw, backend),
-            held: held_at(raw, backend, presses),
-            element: element_desc.clone(),
-        }
-    };
-
-    let _ = action_sender.send(ActionEvent {
-        timestamp: raw.timestamp,
-        context_id,
-        capture_mode,
-        frame_src: None,
-        window_rect: window_rect.clone(),
-        preferred_languages: preferred_languages(),
-        sequence_id: Some(raw.sequence_id),
-        payload,
-    });
+    // A click whose step closed while its names were settled was written
+    // there, without them: nothing more is written for it.
+    if settling && lock_buffers(pending).click_in_hand.take().is_none() {
+        return;
+    }
+    let _ = action_sender.send(click_on(capture_mode, element_desc.clone()));
 
     // Only a left click confirms or selects in a file dialog: a right or
     // middle press reads no dialog.
@@ -10259,6 +10289,10 @@ mod tests {
         /// whether each focus read was made there.
         in_focus_bounded: std::sync::atomic::AtomicBool,
         focus_read_for_focus: Mutex<Vec<bool>>,
+        /// A program that does not answer the search of its window:
+        /// `settle_names` tells the first that it began and returns when the
+        /// second is sent to or dropped.
+        settle_held: Mutex<Option<(mpsc::Sender<()>, mpsc::Receiver<()>)>>,
     }
 
     impl NamesBackend {
@@ -10309,6 +10343,10 @@ mod tests {
         }
         fn settle_names(&self, element: ElementDescription, x: i32, y: i32) -> ElementDescription {
             self.settle_asked.lock().unwrap().push((x, y));
+            if let Some((began, release)) = self.settle_held.lock().unwrap().take() {
+                let _ = began.send(());
+                let _ = release.recv();
+            }
             self.settles_to.clone().unwrap_or(element)
         }
         fn window_title(&self, _window_handle: i64) -> String {
@@ -10391,6 +10429,7 @@ mod tests {
             None,
             &mut None,
             &NamedPresses::new(),
+            &Arc::new(Mutex::new(PendingBuffers::new())),
         );
         assert_eq!(*backend.settle_asked.lock().unwrap(), vec![(10, 20)]);
         let written = written_elements(&drain_events(&rx));
@@ -10420,6 +10459,115 @@ mod tests {
         assert_eq!(pick.map(|p| p.file_path).as_deref(), Some(r"C:\Docs\a.txt"));
     }
 
+    /// A click whose names are still being settled when its step is closed
+    /// is written in that step, without the names, by the drain a commit or
+    /// a stop makes for a worker that does not answer; the worker, when its
+    /// program answers at last, writes nothing more for it.
+    #[test]
+    fn a_click_still_settling_when_its_step_closes_is_written_there_without_its_names() {
+        let pressed = ElementDescription {
+            tag: "ListItem".into(),
+            selector: "Window > List > ListItem".into(),
+            ..Default::default()
+        };
+        let settled = ElementDescription {
+            name: Some("Notepad".into()),
+            selector: "Window:Start > List:All > ListItem:Notepad".into(),
+            ..pressed.clone()
+        };
+        let (began_tx, began_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let backend = NamesBackend {
+            settles_to: Some(settled),
+            settle_held: Mutex::new(Some((began_tx, release_rx))),
+            ..Default::default()
+        };
+        let (tx, rx) = mpsc::channel::<ActionEvent>();
+        let pending: SharedPendingBuffers = Arc::new(Mutex::new(PendingBuffers::new()));
+        let mut raw = click_raw_event(Some(pressed));
+        raw.sequence_id = 7;
+
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(|| {
+                let mut file_pick = None;
+                handle_click(
+                    &raw,
+                    &backend,
+                    &tx,
+                    Some(42),
+                    false,
+                    None,
+                    &mut file_pick,
+                    &NamedPresses::new(),
+                    &pending,
+                );
+            });
+            began_rx.recv().unwrap();
+            assert!(drain_events(&rx).is_empty(), "nothing is written yet");
+
+            // The step closes: what the worker holds is drained in place.
+            lock_buffers(&pending).drain_into(&tx);
+            let written = drain_events(&rx);
+            assert_eq!(written.len(), 1);
+            assert_eq!(written[0].sequence_id, Some(7));
+            assert_eq!(written[0].context_id, Some(42));
+            let ActionPayload::Click { element, .. } = &written[0].payload else {
+                panic!("a click: {:?}", written[0].payload);
+            };
+            assert_eq!(element.name, None);
+            assert_eq!(element.selector, "Window > List > ListItem");
+            assert_eq!(element.described_after_ms, Some(0));
+
+            // The program answers after the step is closed.
+            release_tx.send(()).unwrap();
+            worker.join().unwrap();
+        });
+        assert!(
+            drain_events(&rx).is_empty(),
+            "the click was written a second time, after its step"
+        );
+        assert!(lock_buffers(&pending).click_in_hand.is_none());
+    }
+
+    /// A click whose names settle before its step closes is written once,
+    /// with them, and nothing of it is left for a later drain.
+    #[test]
+    fn a_click_settled_before_its_step_closes_is_written_once_with_its_names() {
+        let pressed = ElementDescription {
+            tag: "ListItem".into(),
+            selector: "Window > List > ListItem".into(),
+            ..Default::default()
+        };
+        let backend = NamesBackend {
+            settles_to: Some(ElementDescription {
+                name: Some("Notepad".into()),
+                ..pressed.clone()
+            }),
+            ..Default::default()
+        };
+        let (tx, rx) = mpsc::channel::<ActionEvent>();
+        let pending: SharedPendingBuffers = Arc::new(Mutex::new(PendingBuffers::new()));
+        let mut file_pick = None;
+        handle_click(
+            &click_raw_event(Some(pressed)),
+            &backend,
+            &tx,
+            Some(42),
+            false,
+            None,
+            &mut file_pick,
+            &NamedPresses::new(),
+            &pending,
+        );
+        lock_buffers(&pending).drain_into(&tx);
+        let written = drain_events(&rx);
+        assert_eq!(written.len(), 1);
+        let ActionPayload::Click { element, .. } = &written[0].payload else {
+            panic!("a click: {:?}", written[0].payload);
+        };
+        assert_eq!(element.name.as_deref(), Some("Notepad"));
+    }
+
     #[test]
     fn a_confirming_button_is_told_by_the_providers_name() {
         // A dialog's Save button whose window could not be searched: its name
@@ -10446,6 +10594,7 @@ mod tests {
             None,
             &mut file_pick,
             &NamedPresses::new(),
+            &Arc::new(Mutex::new(PendingBuffers::new())),
         );
         let events = drain_events(&rx);
         assert!(
