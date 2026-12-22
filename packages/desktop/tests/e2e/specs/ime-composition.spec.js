@@ -23,8 +23,8 @@
  *
  * Before any recording, one composition is made and confirmed in a Notepad
  * of its own. The first composition after the input method is added holds
- * its program for a second or two (measured on GitHub's Windows runner: 0.9
- * to 1.9 s in 21 runs), so the click these tests time against the last key
+ * its program for a second or two (measured on GitHub's Windows runner: 0.8
+ * to 2.9 s in 150 runs), so the click these tests time against the last key
  * came before or after the commit by chance. With that first use spent, the
  * program commits as the focus leaves it, which is the course both tests
  * state. The course where the program is still held at the click is the
@@ -79,12 +79,14 @@ function japaneseAvailable() {
  * keys after the first wait until its suggestions show, which is when the
  * program is no longer held, and Enter waits until Space has closed the list.
  * Nothing outside the program tells the suggestions for に from those for the
- * `n`, so Space waits a set time for them. They came 754 ms after the `i` at
- * the latest, in 250 first compositions measured on GitHub's Windows runner;
- * the 3 s are about four times that.
+ * `n`, so Space waits a set time for them, 3 s. In 402 first compositions
+ * measured on GitHub's Windows runner they came at most 754 ms after the `i`,
+ * and at most 720 ms in the 152 of these where Space waited the 3 s.
  */
 function firstComposition(pid) {
-  expect(ps('ime.ps1', ['-ProcessId', String(pid), '-Action', 'on']).text).toMatch(/open=1 /);
+  expect(ps('ime.ps1', ['-ProcessId', String(pid), '-Action', 'on']).text).toMatch(
+    /open=1 conversion=9/,
+  );
   const started = Date.now();
   const notepad = { window: { process: 'notepad.exe', title: 'Notepad$' } };
   const suggestions = (until, message) =>
@@ -142,7 +144,9 @@ for (const { label, waitMs } of [
       expect(ps('ime.ps1', ['-ProcessId', String(a.pid), '-Action', 'japanese']).text).toMatch(
         /layout=0x[0-9a-f]{4}0411/,
       );
-      expect(ps('ime.ps1', ['-ProcessId', String(a.pid), '-Action', 'on']).text).toMatch(/open=1 /);
+      expect(ps('ime.ps1', ['-ProcessId', String(a.pid), '-Action', 'on']).text).toMatch(
+        /open=1 conversion=9/,
+      );
       if (/open=1 /.test(ps('ime.ps1', ['-ProcessId', String(b.pid), '-Action', 'state']).text))
         ps('ime.ps1', ['-ProcessId', String(b.pid), '-Action', 'off']);
 
@@ -228,7 +232,9 @@ test('a composition is written when its program commits it after the person has 
     expect(ps('ime.ps1', ['-ProcessId', String(a.pid), '-Action', 'japanese']).text).toMatch(
       /layout=0x[0-9a-f]{4}0411/,
     );
-    expect(ps('ime.ps1', ['-ProcessId', String(a.pid), '-Action', 'on']).text).toMatch(/open=1 /);
+    expect(ps('ime.ps1', ['-ProcessId', String(a.pid), '-Action', 'on']).text).toMatch(
+      /open=1 conversion=9/,
+    );
     if (/open=1 /.test(ps('ime.ps1', ['-ProcessId', String(b.pid), '-Action', 'state']).text))
       ps('ime.ps1', ['-ProcessId', String(b.pid), '-Action', 'off']);
 
