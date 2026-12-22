@@ -52,7 +52,26 @@ function Round($label) {
   if (Test-Path $trace) { Copy-Item $trace "$Out\trace-$label.txt" }
 }
 Say "cpus $env:NUMBER_OF_PROCESSORS; ime processes: $((Get-Process | Where-Object { $_.Name -match 'ctfmon|IME|TextInput|TabTip' }).Name -join ' ')"
-if ($env:LOAD) { 1..[int]$env:LOAD | ForEach-Object { Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile','-Command','while($true){}' } }
+function ImeState($label) {
+  Say "STATE $label processes: $((Get-Process | Where-Object { $_.Name -match 'ctfmon|IME|TextInput|dllhost' } | ForEach-Object { "$($_.Name)/$($_.Id)" }) -join ' ')"
+  foreach ($d in "$env:APPDATA\Microsoft\IME", "$env:LOCALAPPDATA\Microsoft\IME", "$env:APPDATA\Microsoft\InputMethod", "$env:LOCALAPPDATA\Microsoft\InputPersonalization") {
+    Get-ChildItem -Recurse -Force $d -ErrorAction SilentlyContinue | Where-Object { -not $_.PSIsContainer } | ForEach-Object { Say "STATE $label $($_.LastWriteTimeUtc.ToString('HH:mm:ss')) $($_.Length) $($_.FullName)" }
+  }
+  foreach ($k in 'HKCU:\Software\Microsoft\IME', 'HKCU:\Software\Microsoft\InputMethod') { if (Test-Path $k) { Say "STATE $label $k $(@(Get-ChildItem -Recurse $k).Count) keys" } }
+}
+# Puts the user's input method data back to what a user who never used one has.
+function Forget([string[]]$what) {
+  if ($what -contains 'processes') { Get-Process | Where-Object { $_.Name -match '^(ImeBroker|IMJP|TextInputHost|ctfmon)' } | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 500 }
+  if ($what -contains 'files') { Remove-Item -Recurse -Force "$env:APPDATA\Microsoft\IME", "$env:LOCALAPPDATA\Microsoft\IME" -ErrorAction SilentlyContinue }
+  if ($what -contains 'registry') { Remove-Item -Recurse -Force 'HKCU:\Software\Microsoft\IME' -ErrorAction SilentlyContinue }
+}
+ImeState 'before'
 Round 'first'
+ImeState 'after-first'
 Round 'second'
+Forget @('processes'); Round 'processes'
+Forget @('processes', 'files'); Round 'files'
+Forget @('processes', 'files', 'registry'); Round 'registry'
+Forget @('processes', 'files', 'registry'); Round 'registry2'
+ImeState 'end'
 exit 0
