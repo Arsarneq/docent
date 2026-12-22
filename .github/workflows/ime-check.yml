@@ -20,6 +20,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - run: npm ci --no-audit --no-fund --ignore-scripts
       - run: npm ci --no-audit --no-fund
         working-directory: packages/desktop/tests/e2e
       - shell: powershell
