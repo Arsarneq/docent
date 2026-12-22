@@ -16,6 +16,7 @@ import {
   seedRecordedStep,
   SUBMIT_CLICK,
 } from './tauri-mock-fixture.js';
+import { onPanelDialog } from '../../../shared/tests/support/panel-dialog-events.js';
 
 const server = installTauriMockServer();
 
@@ -724,7 +725,7 @@ test.describe('Desktop Panel — A session save that fails', () => {
     await openPanel(page, server);
     await failEverySave(page);
     const messages = [];
-    page.on('dialog', (dialog) => {
+    await onPanelDialog(page, (dialog) => {
       messages.push(dialog.message());
       dialog.accept();
     });
@@ -768,7 +769,7 @@ test.describe('Desktop Panel — A session save that fails', () => {
     await failEverySave(page);
 
     let messages = [];
-    page.on('dialog', (dialog) => {
+    await onPanelDialog(page, (dialog) => {
       messages.push(dialog.message());
       dialog.accept();
     });

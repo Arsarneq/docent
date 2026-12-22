@@ -13,6 +13,7 @@ import { test, expect } from './coverage-fixture.js';
 import { installTauriMockServer, openPanel } from './tauri-mock-fixture.js';
 import { composePlatform } from '../../../../scripts/build-schemas.js';
 import { stampFromSchema } from '../../../../packages/shared/lib/format-stamp.js';
+import { onPanelDialog } from '../../../shared/tests/support/panel-dialog-events.js';
 
 const server = installTauriMockServer();
 const DESKTOP_STAMP = stampFromSchema(composePlatform('desktop-windows'));
@@ -27,13 +28,16 @@ const PROJECT = {
 // the first message the panel shows, or null when it shows none.
 async function importText(page, text) {
   const shown = [];
-  page.on('dialog', async (dialog) => {
+  let listening = true;
+  await onPanelDialog(page, async (dialog) => {
+    if (!listening) return;
     shown.push(dialog.message());
     await dialog.accept();
   });
   await page.evaluate((t) => window.__TAURI__._setImportResult(t), text);
   await page.click('#btn-import-project');
   await page.waitForTimeout(500);
+  listening = false;
   return shown[0] ?? null;
 }
 
