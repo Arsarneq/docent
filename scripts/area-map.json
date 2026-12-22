@@ -186,6 +186,9 @@
         "schemas/desktop-windows.delta.json"
       ]
     },
+    "architecture/overview": {
+      "docs": ["docs/architecture/system/overview.md"]
+    },
     "requirements/business": {
       "docs": [
         "docs/requirements/business/positioning.md",
