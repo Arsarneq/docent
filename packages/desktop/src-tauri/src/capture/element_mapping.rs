@@ -1197,8 +1197,14 @@ impl FieldAncestors {
         if ids.is_empty() {
             return;
         }
+        // The window recorded last is kept longest: the one typed in is not
+        // the one a new window drops.
         let at = match self.windows.iter().position(|(kept, _, _)| *kept == window) {
-            Some(at) => at,
+            Some(at) => {
+                let entry = self.windows.remove(at);
+                self.windows.push(entry);
+                self.windows.len() - 1
+            }
             None => {
                 if self.windows.len() >= FIELD_ANCESTOR_WINDOWS_KEPT {
                     self.windows.remove(0);
@@ -5172,6 +5178,17 @@ mod tests {
         }
         assert!(full.holds(12, &[7]));
         assert!(!full.holds(13, &[7]));
+        // The window recorded last is kept: new windows drop the one
+        // recorded least recently.
+        let mut windows = FieldAncestors::default();
+        windows.record(1, vec![vec![1]]);
+        for window in 2..=FIELD_ANCESTOR_WINDOWS_KEPT as i64 {
+            windows.record(window, vec![vec![1]]);
+        }
+        windows.record(1, vec![vec![1]]);
+        windows.record(100, vec![vec![1]]);
+        assert!(windows.holds(1, &[1]));
+        assert!(!windows.holds(2, &[1]));
     }
 
     #[test]

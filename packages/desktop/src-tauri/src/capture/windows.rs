@@ -6049,6 +6049,9 @@ unsafe fn settle_pre_captured(
         another_window,
         || path_found_where_it_is(uia, &window_root, props),
     );
+    // The click's own path, where it shows an editable element, counts for
+    // later clicks in the window.
+    record_field_ancestors(window_handle, nodes_above_a_field(props));
     let held_regions = settled_regions_knowing(
         &props.chain,
         another_window,
