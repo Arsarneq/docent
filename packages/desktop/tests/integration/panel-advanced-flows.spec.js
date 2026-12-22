@@ -21,6 +21,10 @@ import {
   SUBMIT_CLICK,
 } from './tauri-mock-fixture.js';
 import { resolveActiveSteps } from '../../../shared/lib/session.js';
+import {
+  onPanelDialog,
+  oncePanelDialog,
+} from '../../../shared/tests/support/panel-dialog-events.js';
 
 const server = installTauriMockServer();
 
@@ -194,11 +198,19 @@ async function installSyncServer(page) {
   /** Click Sync and accept the dialogs it brings, resolving with their messages once it ends. */
   const run = async (whileHeld, at = 'first') => {
     const messages = [];
+    let listening = true;
     const onDialog = (dialog) => {
+      // A rename's box is answered by whoever opened it, and a test can hold a
+      // question back to answer it itself.
+      if (!listening || dialog.type() === 'prompt') return;
+      if (page.heldQuestion?.test(dialog.message())) return;
       messages.push(dialog.message());
-      dialog.accept();
+      // The notice stays: a person typing does not leave the field to dismiss it.
+      if (dialog.type() !== 'notice') dialog.accept();
     };
-    page.on('dialog', onDialog);
+    // An earlier sync's notice is gone, so this one's is told anew.
+    await page.evaluate(() => document.getElementById('panel-notice').classList.add('hidden'));
+    await onPanelDialog(page, onDialog);
     if (whileHeld) await page.evaluate((a) => window.__syncServer.hold(a), at);
     await page.click('#btn-sync');
     if (whileHeld) {
@@ -209,7 +221,11 @@ async function installSyncServer(page) {
     }
     await expect(page.locator('#btn-sync')).toHaveText('Sync');
     await expect.poll(() => messages.length).toBeGreaterThan(0);
-    page.off('dialog', onDialog);
+    // A second message waits behind the first and opens once the first has
+    // closed; all are answered before this ends.
+    await page.waitForTimeout(100);
+    await expect(page.locator('#panel-dialog')).toBeHidden();
+    listening = false;
     return messages;
   };
   return {
@@ -254,7 +270,7 @@ test.describe('Desktop Panel — Sync Flow', () => {
     await expect(page.locator('#btn-sync')).toBeEnabled();
 
     // Accept the alert that shows sync summary
-    page.on('dialog', (dialog) => dialog.accept());
+    await onPanelDialog(page, (dialog) => dialog.accept());
     await page.click('#btn-sync');
     await page.waitForTimeout(1000);
 
@@ -288,7 +304,9 @@ async function holdSync(page) {
     },
     /** Let the sync end, and accept its summary. */
     async release() {
-      const summary = page.waitForEvent('dialog');
+      let shown;
+      const summary = new Promise((resolve) => (shown = resolve));
+      await oncePanelDialog(page, shown);
       await page.evaluate(() => window.__releaseSync());
       await (await summary).accept();
       await expect(page.locator('#btn-sync')).toHaveText('Sync');
@@ -297,6 +315,31 @@ async function holdSync(page) {
 }
 
 /** Open project `project` and, when named, its recording `recording`. */
+/**
+ * Hold a sync at its first request, ask a delete question with `ask`, let the
+ * sync bring the server's `edit` while the question is up, then answer Delete
+ * and expect `refusal`.
+ */
+async function answerAfterSync(page, edit, ask, refusal) {
+  const syncServer = await syncedProject(page, ['deletions']);
+  await syncServer.edit(edit);
+  await page.evaluate(() => window.__syncServer.hold('first'));
+  await page.click('#btn-sync');
+  await page.waitForFunction(() => window.__syncServer.reached);
+  await ask();
+  await expect(page.locator('#panel-dialog')).toBeVisible();
+  await page.evaluate(() => window.__syncServer.release());
+  await expect(page.locator('#btn-sync')).toHaveText('Sync');
+  const told = [];
+  await onPanelDialog(page, (dialog) => {
+    if (dialog.type() !== 'alert') return;
+    told.push(dialog.message());
+    dialog.accept();
+  });
+  await page.click('#panel-dialog-ok');
+  await expect.poll(() => told).toContain(refusal);
+}
+
 async function openFromList(page, project, recording) {
   await page
     .locator('#project-list li', { hasText: project })
@@ -592,7 +635,7 @@ test.describe('Desktop Panel — A sync that ends looks up again what the view s
     });
 
     const notices = [];
-    page.on('dialog', (dialog) => {
+    await onPanelDialog(page, (dialog) => {
       notices.push(dialog.message());
       dialog.accept();
     });
@@ -811,7 +854,7 @@ test.describe('Desktop Panel — Work done while a sync runs is kept', () => {
   }) => {
     test.setTimeout(60000);
     const syncServer = await syncedProject(page, []);
-    page.on('dialog', (d) => d.accept());
+    await onPanelDialog(page, (d) => d.accept());
     // The backstop starts the cycle here; a clock the test can move makes its
     // minute pass at once.
     await page.clock.install();
@@ -992,34 +1035,38 @@ test.describe('Desktop Panel — A recording deleted while a sync runs', () => {
     expect(await recordingNames(page, 'P')).toEqual({ here: ['R'], server: ['R'] });
   });
 
-  // The app's confirmation does not stop the page, so the cycle can end while
+  // The panel's question does not stop the page, so the cycle can end while
   // it is up: answered after the end, the deletion is local work for the next.
   test('a_deletion_asked_while_the_push_runs_and_confirmed_after_it_ends_stays', async ({
     page,
   }) => {
     const syncServer = await syncedSpare(page);
-    await page.evaluate(() => {
-      const ask = window.confirm;
-      window.confirm = (message) => {
-        if (!/^Delete recording/.test(message)) return ask(message);
-        window.confirm = ask;
-        return new Promise((resolve) => (window.__answer = resolve));
-      };
+    page.heldQuestion = /^Delete recording/;
+    // The summary waits behind the question, so the sync is driven here.
+    await page.evaluate(() => window.__syncServer.hold('push'));
+    await page.click('#btn-sync');
+    await page.waitForFunction(() => window.__syncServer.reached);
+    await page
+      .locator('#project-list li')
+      .filter({ has: page.getByText('P', { exact: true }) })
+      .locator('[data-action="open"]')
+      .click();
+    await page.waitForSelector('#view-project:not(.hidden)', { timeout: 5000 });
+    await page
+      .locator('#recording-list li', { hasText: 'Spare' })
+      .locator('[data-action="delete"]')
+      .click();
+    await expect(page.locator('#panel-dialog')).toBeVisible();
+    await page.evaluate(() => window.__syncServer.release());
+    await expect(page.locator('#btn-sync')).toHaveText('Sync');
+    const told = [];
+    await onPanelDialog(page, (dialog) => {
+      if (dialog.type() !== 'alert') return;
+      told.push(dialog.message());
+      dialog.accept();
     });
-    await syncServer.syncWhile(async () => {
-      await page
-        .locator('#project-list li')
-        .filter({ has: page.getByText('P', { exact: true }) })
-        .locator('[data-action="open"]')
-        .click();
-      await page.waitForSelector('#view-project:not(.hidden)', { timeout: 5000 });
-      await page
-        .locator('#recording-list li', { hasText: 'Spare' })
-        .locator('[data-action="delete"]')
-        .click();
-      await page.waitForFunction(() => window.__answer);
-    }, 'push');
-    await page.evaluate(() => window.__answer(true));
+    await page.click('#panel-dialog-ok');
+    await expect.poll(() => told.length).toBe(1);
     await expect(page.locator('#recording-list li', { hasText: 'Spare' })).toHaveCount(0);
 
     await page.click('#bc-projects');
@@ -1028,6 +1075,41 @@ test.describe('Desktop Panel — A recording deleted while a sync runs', () => {
     expect(await recordingNames(page, 'P')).toEqual({ here: ['R'], server: ['R'] });
     await syncServer.sync();
     expect(await recordingNames(page, 'P')).toEqual({ here: ['R'], server: ['R'] });
+  });
+
+  // A sync can remove what a delete question names while it waits: the answer
+  // then deletes nothing and says so.
+  test('a_project_a_sync_removed_while_its_delete_question_is_up_is_told', async ({ page }) => {
+    await answerAfterSync(
+      page,
+      (stored) => stored.clear(),
+      async () => {
+        await page
+          .locator('#project-list li')
+          .filter({ has: page.getByText('P', { exact: true }) })
+          .locator('[data-action="delete"]')
+          .click();
+      },
+      'The project "P" changed while you were deciding, so nothing was deleted.',
+    );
+    expect(await projectNames(page)).toEqual([]);
+  });
+
+  test('a_recording_a_sync_removed_while_its_delete_question_is_up_is_told', async ({ page }) => {
+    await answerAfterSync(
+      page,
+      (stored) => {
+        for (const payload of stored.values()) payload.recordings = [];
+      },
+      async () => {
+        await openFromList(page, 'P');
+        await page
+          .locator('#recording-list li', { hasText: 'R' })
+          .locator('[data-action="delete"]')
+          .click();
+      },
+      'The recording "R" changed while you were deciding, so nothing was deleted.',
+    );
   });
 
   test('a_synced_recording_deleted_while_the_pull_is_held_stays_deleted', async ({ page }) => {
@@ -1072,7 +1154,7 @@ test.describe('Desktop Panel — A project deleted here comes back from the serv
   }) => {
     const syncServer = await syncedSpare(page);
     await syncServer.sync(); // sends Q
-    page.once('dialog', (dialog) => dialog.accept());
+    await oncePanelDialog(page, (dialog) => dialog.accept());
     await deleteProjectFromList(page, 'P');
 
     await syncServer.sync();
@@ -1329,7 +1411,7 @@ test.describe('Desktop Panel — A recording left open is sent once it is left',
 
     await openFromList(page, 'P', 'R');
     await expect(page.locator('#pending-actions-note')).toContainText('1 action captured earlier');
-    page.once('dialog', (d) => d.accept());
+    await oncePanelDialog(page, (d) => d.accept());
     await page.click('#btn-clear-step');
     await expect(page.locator('#pending-action-count')).toHaveText('0');
     await leave();
@@ -1396,7 +1478,7 @@ test.describe('Desktop Panel — A recording left open is sent once it is left',
         return serve(url, opts);
       };
     });
-    page.on('dialog', (d) => d.accept());
+    await onPanelDialog(page, (d) => d.accept());
     await page.clock.install();
     await page.clock.resume();
     await page.click('#btn-settings');
@@ -1438,7 +1520,7 @@ test.describe('Desktop Panel — A recording left open is sent once it is left',
 test.describe('Desktop Panel — Auto-Sync starts a cycle on a data change', () => {
   test('regression_342_a_project_made_here_starts_a_cycle_that_pushes_it', async ({ page }) => {
     await syncedProject(page, []);
-    page.on('dialog', (d) => d.accept());
+    await onPanelDialog(page, (d) => d.accept());
     // A clock the test moves, so the backstop's minute never passes on its own
     // and the cooldown since the last cycle can be ended at once.
     await page.clock.install();
@@ -1467,9 +1549,7 @@ test.describe('Desktop Panel — Auto-Sync starts a cycle on a data change', () 
 
 /** Answer the next prompt with `answer`, then click `selector` to rename. */
 async function renameBy(page, selector, answer) {
-  await page.evaluate((value) => {
-    window.prompt = () => value;
-  }, answer);
+  await oncePanelDialog(page, (dialog) => dialog.accept(answer));
   await page.click(selector);
   await expect(page.locator(selector)).toHaveText(answer);
 }
@@ -1608,7 +1688,7 @@ test.describe('Desktop Panel — Inline Rename', () => {
     await createProject(page, 'Original Name');
 
     // Handle the prompt dialog
-    page.on('dialog', async (dialog) => {
+    await onPanelDialog(page, async (dialog) => {
       if (dialog.type() === 'prompt') {
         await dialog.accept('Renamed Project');
       }
@@ -1630,7 +1710,7 @@ test.describe('Desktop Panel — Inline Rename', () => {
       narration: null,
     });
 
-    page.on('dialog', async (dialog) => {
+    await onPanelDialog(page, async (dialog) => {
       if (dialog.type() === 'prompt') {
         await dialog.accept('Renamed Recording');
       }
@@ -1854,7 +1934,7 @@ test.describe('Desktop Panel — Keeping your version of a conflicted recording'
   }) => {
     const syncServer = await syncedProject(page, []);
     await openFromList(page, 'P', 'R');
-    page.once('dialog', (dialog) => dialog.accept());
+    await oncePanelDialog(page, (dialog) => dialog.accept());
     await page.locator('.step-item [data-action="delete"]').first().click();
     await expect(page.locator('.step-item')).toHaveCount(0);
     await toProjects(page);

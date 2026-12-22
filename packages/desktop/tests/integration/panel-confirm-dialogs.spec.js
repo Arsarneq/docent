@@ -1,11 +1,9 @@
 /**
  * Desktop Panel — confirmation dialogs
  *
- * In the shipped app the dialog plugin replaces `window.confirm` with an async
- * function, so a confirmation answers with a Promise of the user's choice; the
- * suite's mock mirrors that shape (`tauri-mock-fixture.js`). These specs answer
- * each destructive confirmation with Cancel and hold that nothing was cleared or
- * deleted, and answer it with OK where no other spec does.
+ * The panel asks in its own dialog. These specs answer each destructive
+ * confirmation with Cancel and hold that nothing was cleared or deleted, and
+ * answer it with OK where no other spec does.
  */
 
 import { test, expect } from './coverage-fixture.js';
@@ -17,13 +15,14 @@ import {
   seedRecordedStep,
   SUBMIT_CLICK,
 } from './tauri-mock-fixture.js';
+import { oncePanelDialog } from '../../../shared/tests/support/panel-dialog-events.js';
 
 const server = installTauriMockServer();
 
 /** Answers the next dialog the page opens, and resolves with what it showed. */
 function answerNextDialog(page, accept) {
   return new Promise((resolve) => {
-    page.once('dialog', async (dialog) => {
+    oncePanelDialog(page, async (dialog) => {
       const shown = { type: dialog.type(), message: dialog.message() };
       if (accept) await dialog.accept();
       else await dialog.dismiss();
@@ -59,23 +58,6 @@ async function recordPendingClick(page) {
   ]);
   await expect(page.locator('#pending-action-count')).toHaveText('1');
 }
-
-test.describe('Desktop Panel — the mock confirm', () => {
-  test('answers with a Promise of the choice, as the dialog plugin does', async ({ page }) => {
-    await openPanel(page, server);
-
-    const shown = answerNextDialog(page, false);
-    const result = await page.evaluate(() => {
-      const answer = window.confirm('Probe?');
-      return answer instanceof Promise
-        ? answer.then((v) => ({ promise: true, v }))
-        : { promise: false, v: answer };
-    });
-
-    expect(await shown).toEqual({ type: 'confirm', message: 'Probe?' });
-    expect(result).toEqual({ promise: true, v: false });
-  });
-});
 
 test.describe('Desktop Panel — Cancel keeps what the confirmation guards', () => {
   test('Clear, answered Cancel, keeps the pending actions', async ({ page }) => {

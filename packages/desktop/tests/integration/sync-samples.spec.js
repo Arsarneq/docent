@@ -50,6 +50,7 @@ import path from 'path';
 import { spawn } from 'child_process';
 import { mkdtemp, rm } from 'fs/promises';
 import { fileURLToPath } from 'url';
+import { onPanelDialog } from '../../../shared/tests/support/panel-dialog-events.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // The suite's spawnable entry for reference-implementations/sync-server: it
@@ -244,7 +245,7 @@ test.describe('Sync pulls the bundled seed samples end-to-end (desktop)', () => 
     await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 5000 });
 
     let summaryText = '';
-    page.on('dialog', (dialog) => {
+    await onPanelDialog(page, (dialog) => {
       summaryText = dialog.message();
       dialog.accept();
     });

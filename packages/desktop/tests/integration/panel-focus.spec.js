@@ -13,6 +13,10 @@
 
 import { test, expect } from './coverage-fixture.js';
 import {
+  onPanelDialog,
+  oncePanelDialog,
+} from '../../../shared/tests/support/panel-dialog-events.js';
+import {
   fireCaptureActions,
   installTauriMockServer,
   openPanel,
@@ -316,7 +320,7 @@ for (const [way, press] of Object.entries(WAYS)) {
       page,
     }) => {
       await withSteps(page, ['one', 'two', 'three']);
-      page.on('dialog', (dialog) => dialog.accept());
+      await onPanelDialog(page, (dialog) => dialog.accept());
       await press(page, row('step-list', 2, 'delete'));
       await expect(page.locator('#step-list li')).toHaveCount(2);
       await expect(page.locator(narration(2))).toBeFocused(); // the third moved up
@@ -469,6 +473,27 @@ test.describe('Desktop Panel — keys held down, choices and other windows', () 
     }
   });
 
+  test('regression_1171_a_question_gives_focus_back_to_a_row_drawn_again_meanwhile', async ({
+    page,
+  }) => {
+    await openPanel(page, server);
+    await projectNamed(page, 'Alpha');
+    await page.click('#bc-projects');
+    await toView(page, 'view-projects');
+    const del = page.locator(row('project-list', 1, 'delete'));
+    await del.click();
+    await expect(page.locator('#panel-dialog-cancel')).toBeFocused();
+    // What a sync that ends does: the same rows, as new elements.
+    await page.evaluate(() => {
+      const list = document.getElementById('project-list');
+      list.replaceChildren(...[...list.children].map((each) => each.cloneNode(true)));
+    });
+    await expect(page.locator('#panel-dialog-cancel')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#panel-dialog')).toBeHidden();
+    await expect(del).toBeFocused();
+  });
+
   test('regression_1171_the_scroll_stays_over_a_redraw', async ({ page }) => {
     await openPanel(page, server);
     await projectNamed(page, 'Meta');
@@ -484,7 +509,7 @@ test.describe('Desktop Panel — keys held down, choices and other windows', () 
     // Two redraws in a row, by the rename that draws the project again.
     for (const name of ['Meta 2', 'Meta 3']) {
       const before = await open.elementHandle();
-      page.once('dialog', (dialog) => dialog.accept(name));
+      await oncePanelDialog(page, (dialog) => dialog.accept(name));
       await page.evaluate(() => document.getElementById('project-title').click());
       await expect.poll(() => before.evaluate((el) => el.isConnected)).toBe(false);
       await expect(open).toBeFocused();
