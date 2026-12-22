@@ -17,9 +17,7 @@
  * line with no rebuild is a red here, and so is a picture that is not the one
  * the build drew: one left out of the commit, or another file under its name.
  *
- * What this check cannot see: whether a picture can be read. That is the
- * author's and the reviewer's look at the picture
- * (docs/architecture/system/overview.md, "Keeping this document true"). The
+ * What this check cannot see: whether a person can make a picture out. The
  * manifest is a text file a hand can edit; the build is the only thing meant
  * to write it.
  *
