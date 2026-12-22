@@ -21,39 +21,45 @@ $trace = Join-Path $env:PUBLIC 'trace.log'
 function Helper($name, [string[]]$a) { $t = (& powershell -NoProfile -ExecutionPolicy Bypass -File "$e2e\helpers\$name" @a 2>&1 | Out-String).Trim(); Say "$name $a -> $t"; $t }
 function Drive($label, $steps) {
   $f = "$bin\steps.json"; [IO.File]::WriteAllText($f, $steps); $log = "$Out\drive-$label.txt"
-  & powershell -NoProfile -ExecutionPolicy Bypass -File "$e2e\driver\drive.ps1" -Steps $f -Log $log -GapMs 30 | Out-Null
+  & powershell -NoProfile -ExecutionPolicy Bypass -File "$e2e\driver\drive.ps1" -Steps $f -Log $log -GapMs $script:gap | Out-Null
   Say "drive $label rc $LASTEXITCODE"
 }
 $guard = '{"window":{"process":"notepad.exe","title":"Notepad$"}}'
 $compose = "[$guard,{""click"":{""id"":""15""}},{""wait"":500},{""key"":""n"",""scan"":true},{""key"":""i"",""scan"":true},{""wait"":700},{""key"":""space"",""scan"":true},{""wait"":300},{""key"":""enter"",""scan"":true}]"
 $ni = 'text: "' + [char]0x306b + '"'
-function Round($label) {
+
+$k = @{ n = '{"key":"n","scan":true}'; i = '{"key":"i","scan":true}'; s = '{"key":"space","scan":true}'; e = '{"key":"enter","scan":true}'; w = '{"wait":700}'; v = '{"wait":300}' }
+function Keys([string]$which) { "[$guard," + (($which.ToCharArray() | ForEach-Object { $k["$_"] }) -join ',') + ']' }
+# One Notepad per case. 'hold' cases: the keys after the bar reach a Notepad
+# that is held (all its threads stopped) and let go once they are all sent.
+function Case($label, [string]$keys, [int]$gap) {
   if (Test-Path $trace) { Remove-Item $trace -Force }
-  Helper 'ime.ps1' @('-Action', 'install') | Select-Object -SkipLast 1
   $np = Start-Process notepad.exe -PassThru
-  Push-Location $bin; $tr = Start-Process "$bin\trace.exe" -ArgumentList $np.Id -PassThru -WindowStyle Hidden -RedirectStandardOutput "$bin\host.txt"; Pop-Location
-  Helper 'answers.ps1' @('-Process', 'notepad') | Select-Object -SkipLast 1
-  Helper 'ime.ps1' @('-ProcessId', $np.Id, '-Action', 'japanese') | Select-Object -SkipLast 1
-  Helper 'ime.ps1' @('-ProcessId', $np.Id, '-Action', 'on') | Select-Object -SkipLast 1
-  Drive $label $compose
-  $sw = [Diagnostics.Stopwatch]::StartNew()
-  do { $r = @(Helper 'text.ps1' @('-ProcessId', $np.Id)); $t = $r[-1] } while ($t -ne $ni -and $sw.ElapsedMilliseconds -lt 9000)
-  $ok = $t -eq $ni
-  Say "ROUND $label committed=$ok text=$t after=$($sw.ElapsedMilliseconds) ms"
-  if (-not $ok) {
-    & powershell -NoProfile -ExecutionPolicy Bypass -File "$e2e\helpers\screen.ps1" -Png "$Out\fail-$label.png"
-    Start-Process rundll32.exe -Wait -ArgumentList "C:\Windows\System32\comsvcs.dll, MiniDump $($np.Id) $Out\fail-$label.dmp full"
-    Get-Process | Where-Object { $_.Name -match 'ctfmon|IME|TextInput|dllhost|notepad' } | ForEach-Object { Say "$($_.Name)/$($_.Id) started $($_.StartTime.ToUniversalTime().ToString('HH:mm:ss.fff'))" }
-    Helper 'ime.ps1' @('-ProcessId', $np.Id, '-Action', 'state') | Select-Object -SkipLast 1
-    Drive "$label-enter" "[$guard,{""key"":""enter"",""scan"":true},{""wait"":800}]"
-    Helper 'text.ps1' @('-ProcessId', $np.Id) | Select-Object -SkipLast 1
-    Drive "$label-again" ("[$guard,{""key"":""n"",""scan"":true},{""key"":""i"",""scan"":true},{""wait"":700},{""key"":""space"",""scan"":true},{""wait"":300},{""key"":""enter"",""scan"":true},{""wait"":1500}]")
-    Helper 'text.ps1' @('-ProcessId', $np.Id) | Select-Object -SkipLast 1
-    Get-Content "$bin\host.txt" -ErrorAction SilentlyContinue
+  Push-Location $bin; $tr = Start-Process "$bin\trace.exe" -ArgumentList $np.Id -PassThru -WindowStyle Hidden; Pop-Location
+  $null = Helper 'answers.ps1' @('-Process', 'notepad')
+  $null = Helper 'ime.ps1' @('-ProcessId', $np.Id, '-Action', 'japanese')
+  $null = Helper 'ime.ps1' @('-ProcessId', $np.Id, '-Action', 'on')
+  $script:gap = $gap
+  $before, $after = $keys.Split('|')
+  if ($before) { $null = Drive "$label-a" (Keys $before) }
+  if ($after) {
+    $null = Helper 'hold.ps1' @('-ProcessId', $np.Id, '-Action', 'hold')
+    $null = Drive "$label-b" (Keys $after)
+    $null = Helper 'hold.ps1' @('-ProcessId', $np.Id, '-Action', 'release')
   }
+  Start-Sleep -Milliseconds 1500
+  $t = @(Helper 'text.ps1' @('-ProcessId', $np.Id))[-1]
+  Say "CASE $($label.Split('.')[0]) $keys gap=$gap $t"
   taskkill /PID $np.Id /T /F | Out-Null; Stop-Process -Id $tr.Id -Force -ErrorAction SilentlyContinue
   if (Test-Path $trace) { Copy-Item $trace "$Out\trace-$label.txt" }
 }
-Say "cpus $env:NUMBER_OF_PROCESSORS; ime processes: $((Get-Process | Where-Object { $_.Name -match 'ctfmon|IME|TextInput|TabTip' }).Name -join ' ')"
-Round 'r000'
+Helper 'ime.ps1' @('-Action', 'install') | Select-Object -SkipLast 1
+Case 'cold.0' 'niwsve' 30
+$all = [Diagnostics.Stopwatch]::StartNew()
+for ($n = 1; $all.Elapsed.TotalSeconds -lt 75; $n++) {
+  Case "queued.$n" 'n|ise' 30
+  Case "queuedall.$n" '|nise' 30
+  Case "fast.$n" 'nise' 0
+  Case "noSpaceQueued.$n" 'n|ie' 30
+}
 exit 0
