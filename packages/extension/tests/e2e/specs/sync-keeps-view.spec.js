@@ -1527,32 +1527,49 @@ test.describe('regression_1174: metadata being typed when a sync ends', () => {
     await typing.goto(panelPage.url());
     await typing.waitForSelector('#view-projects:not(.hidden)');
     await openSynced(typing);
-    const rows = typing.locator('#project-metadata-list .metadata-row');
+    const addRow = async (page, row) => {
+      await page.click('#btn-add-project-metadata');
+      await page.locator('#project-metadata-list .metadata-key').nth(row).click();
+    };
+    const stored = () =>
+      serviceWorker.evaluate(
+        async () =>
+          (await chrome.storage.local.get('projects')).projects.find((p) => p.name === 'Synced')
+            .metadata,
+      );
     await typing.click('#project-metadata-section summary');
-    await typing.click('#btn-add-project-metadata');
-    await rows.locator('.metadata-key').click();
-    await typing.keyboard.type('env');
+    await addRow(typing, 0);
+    await typing.keyboard.type('en');
 
+    // The other panel gives the project metadata of its own, and syncs.
+    await openSynced(panelPage);
+    await panelPage.click('#project-metadata-section summary');
+    await addRow(panelPage, 0);
+    await panelPage.keyboard.type('team');
+    await panelPage.keyboard.press('Tab');
+    await expect.poll(stored).toEqual({ team: '' });
+    await panelPage.keyboard.type('a');
+    await panelPage.keyboard.press('Tab');
+    await expect.poll(stored).toEqual({ team: 'a' });
+    await panelPage.click('#bc-projects');
+    await typing.bringToFront();
     await syncInOtherPanel(panelPage, typing);
 
+    const rows = typing.locator('#project-metadata-list .metadata-row');
     await expect(rows).toHaveCount(1);
-    await expect(rows.locator('.metadata-key')).toHaveValue('env');
+    await expect(rows.locator('.metadata-key')).toHaveValue('en');
     await expect(rows.locator('.metadata-key')).toBeFocused();
 
-    // The typing goes on where it was, and is saved on leaving the field.
-    await typing.keyboard.type('ironment');
+    // The typing goes on where it was. Leaving the list saves it beside what
+    // the other panel saved, and the list then shows both.
+    await typing.keyboard.type('v');
     await typing.keyboard.press('Tab');
     await typing.keyboard.type('staging');
     await typing.keyboard.press('Tab');
-    await expect
-      .poll(() =>
-        serviceWorker.evaluate(
-          async () =>
-            (await chrome.storage.local.get('projects')).projects.find((p) => p.name === 'Synced')
-              .metadata,
-        ),
-      )
-      .toEqual({ environment: 'staging' });
+    await typing.keyboard.press('Tab');
+    await expect(typing.locator('#btn-add-project-metadata')).toBeFocused();
+    await expect.poll(stored).toEqual({ team: 'a', env: 'staging' });
+    await expect(rows).toHaveCount(2);
     await typing.close();
   });
 

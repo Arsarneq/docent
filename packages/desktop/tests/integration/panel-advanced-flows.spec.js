@@ -1210,18 +1210,30 @@ test.describe('Desktop Panel — metadata being typed when a sync ends', () => {
       await page.click('#btn-add-project-metadata');
       await rows.locator('.metadata-key').click();
       await page.keyboard.type('env');
+      await page.keyboard.press('Tab');
+      await page.keyboard.type('staging');
+      // A whole number, which the stored map holds ahead of every other key.
+      await page.click('#btn-add-project-metadata');
+      await rows.nth(1).locator('.metadata-key').click();
+      await page.keyboard.type('1174');
+      await page.keyboard.press('Tab');
+      await page.keyboard.type('half');
     });
 
-    await expect(rows).toHaveCount(1);
-    await expect(rows.locator('.metadata-key')).toHaveValue('env');
-    await expect(rows.locator('.metadata-key')).toBeFocused();
+    const typing = rows.nth(1).locator('.metadata-value');
+    await expect(rows).toHaveCount(2);
+    await expect(typing).toHaveValue('half');
+    await expect(typing).toBeFocused();
 
-    // The typing goes on where it was, and is saved on leaving the field.
-    await page.keyboard.type('ironment');
+    // The typing goes on where it was, and is saved on leaving the field; the
+    // list then follows the stored map.
+    await page.keyboard.type(' typed');
     await page.keyboard.press('Tab');
-    await page.keyboard.type('staging');
+    await expect.poll(savedMetadata).toEqual({ env: 'staging', 1174: 'half typed' });
     await page.keyboard.press('Tab');
-    await expect.poll(savedMetadata).toEqual({ environment: 'staging' });
+    await expect(page.locator('#btn-add-project-metadata')).toBeFocused();
+    await expect(rows.first().locator('.metadata-key')).toHaveValue('1174');
+    await expect(rows).toHaveCount(2);
   });
 
   for (const [selector, open] of [

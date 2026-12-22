@@ -19,8 +19,8 @@ import fc from 'fast-check';
 import {
   metadataRowsFor,
   collectMetadata,
-  redrawnRows,
-  savedRow,
+  mergeMetadata,
+  sameMetadata,
 } from '../../views/metadata-editor.js';
 
 /** A row typed into an added, empty row: no stored value behind it. */
@@ -101,78 +101,62 @@ describe('collectMetadata', () => {
   });
 });
 
-describe('redrawnRows', () => {
-  const read = (rows) => rows.map(({ key, text }) => [key, text]);
-
-  test('an unsaved added row stays when the list is redrawn', () => {
-    const shown = [...metadataRowsFor({ env: 'staging' }), typed('own', 'half ty')];
-    assert.deepEqual(read(redrawnRows(shown, { env: 'production', team: 'a' })), [
-      ['env', 'production'],
-      ['own', 'half ty'],
-      ['team', 'a'],
-    ]);
+describe('sameMetadata', () => {
+  test('an absent map and an empty one are not the same', () => {
+    assert.equal(sameMetadata(undefined, null), true);
+    assert.equal(sameMetadata(undefined, {}), false);
+    assert.equal(sameMetadata({}, undefined), false);
+    assert.equal(sameMetadata({}, {}), true);
   });
 
-  test('an empty added row stays, for the user to fill in', () => {
-    assert.deepEqual(redrawnRows([typed('', '')], undefined), [{ key: '', text: '', from: 0 }]);
-  });
-
-  test('an unsaved change stands in for its entry, over the value stored now', () => {
-    const [row] = metadataRowsFor({ env: 'staging' });
-    const [redrawn, ...rest] = redrawnRows([{ ...row, text: 'stag' }], { env: 'production' });
-    assert.deepEqual(redrawn, {
-      key: 'env',
-      text: 'stag',
-      stored: { key: 'env', value: 'production' },
-      from: 0,
-    });
-    assert.deepEqual(rest, []);
-  });
-
-  test('an unsaved change to an entry that is gone stays as an added row', () => {
-    const [row, below] = metadataRowsFor({ env: 'staging', team: 'a' });
-    assert.deepEqual(redrawnRows([{ ...row, text: 'stag' }, below], { team: 'a' }), [
-      { key: 'env', text: 'stag', from: 0 },
-      { ...below, from: 1 },
-    ]);
-  });
-
-  test('a row the user did not change goes with its entry', () => {
-    assert.deepEqual(redrawnRows(metadataRowsFor({ env: 'staging' }), undefined), []);
-  });
-
-  test('saved rows that share a key are drawn as the one entry they were saved as', () => {
-    const shown = [typed('tag', 'a'), typed('tag', 'b')];
-    const metadata = collectMetadata(shown, undefined);
-    assert.deepEqual(read(redrawnRows(shown.map(savedRow), metadata)), [['tag', 'a, b']]);
-  });
-
-  test('a list with nothing unsaved is drawn as the stored map (property)', () => {
-    const map = fc.dictionary(fc.string({ minLength: 1 }), fc.string(), {
-      maxKeys: 5,
-      noNullPrototype: true,
-    });
-    fc.assert(
-      fc.property(map, map, (before, now) => {
-        assert.deepEqual(
-          redrawnRows(metadataRowsFor(before), now).map(({ from: _from, ...row }) => row),
-          metadataRowsFor(now),
-        );
-      }),
-    );
+  test('keys and values decide, not their order', () => {
+    assert.equal(sameMetadata({ a: '1', b: ['x'] }, { b: ['x'], a: '1' }), true);
+    assert.equal(sameMetadata({ a: '1' }, { a: ['1'] }), false);
+    assert.equal(sameMetadata({ a: '1' }, { b: '1' }), false);
+    assert.equal(sameMetadata({ a: '1' }, { a: '1', b: '1' }), false);
   });
 });
 
-describe('savedRow', () => {
-  test('a typed row is stored as the save wrote it', () => {
-    assert.deepEqual(savedRow(typed(' env ', 'a, b')), {
-      key: 'env',
-      text: 'a, b',
-      stored: { key: 'env', value: ['a', 'b'] },
+describe('mergeMetadata', () => {
+  const drawn = { env: 'staging', team: 'a', tag: 'x' };
+
+  test('what the user changed is written over the map stored now', () => {
+    const held = { env: 'staging', team: 'b', own: 'mine' };
+    const stored = { env: 'production', team: 'a', tag: 'x', added: 'there' };
+    assert.deepEqual(mergeMetadata(drawn, held, stored), {
+      env: 'production',
+      team: 'b',
+      added: 'there',
+      own: 'mine',
     });
   });
 
-  test('a row without a key was not saved', () => {
-    assert.deepEqual(savedRow(typed(' ', 'x')), typed(' ', 'x'));
+  test('a key changed on both sides is written as the user changed it', () => {
+    assert.deepEqual(mergeMetadata({ env: 'a' }, { env: 'mine' }, { env: 'theirs' }), {
+      env: 'mine',
+    });
+    assert.deepEqual(mergeMetadata({ env: 'a' }, { env: 'mine' }, undefined), { env: 'mine' });
+    assert.equal(mergeMetadata({ env: 'a' }, undefined, { env: 'theirs' }), undefined);
+  });
+
+  test('a list the user changed nothing in writes the map stored now', () => {
+    assert.deepEqual(mergeMetadata(drawn, { ...drawn }, { env: 'b' }), { env: 'b' });
+    assert.equal(mergeMetadata(drawn, { ...drawn }, undefined), undefined);
+    assert.deepEqual(mergeMetadata(undefined, undefined, {}), {});
+  });
+
+  test('with the stored map as it was drawn, the save writes what the list holds (property)', () => {
+    const map = fc.option(
+      fc.dictionary(fc.string({ minLength: 1 }), fc.string(), {
+        maxKeys: 5,
+        noNullPrototype: true,
+      }),
+      { nil: undefined },
+    );
+    fc.assert(
+      fc.property(map, map, (before, held) => {
+        assert.deepEqual(mergeMetadata(before, held, before), held);
+      }),
+    );
   });
 });

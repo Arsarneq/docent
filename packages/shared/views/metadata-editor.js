@@ -7,9 +7,10 @@
  * absent map and an empty one are different units to a sync (sync protocol
  * SP-9). A row the user typed or edited follows the comma rule (a value with a
  * comma is a list of its non-empty, trimmed parts), and rows that share a key
- * are written as one list holding the values of all of them. Plain data in and
+ * are written as one list holding the values of all of them. A save writes what
+ * the user changed over the map as it stands then. Plain data in and
  * out, no DOM: metadata-list.js draws the rows and reads the inputs back into this
- * shape, and the unit suite imports the same functions.
+ * shape.
  *
  * This file is part of Docent.
  * Licensed under the GNU General Public License v3.0
@@ -87,62 +88,51 @@ export function collectMetadata(rows, stored) {
 }
 
 /**
- * True for a row whose inputs hold something no save has taken: a row the user
- * added, or one that no longer reads as the entry it was drawn from.
+ * True for two metadata maps a save would write alike: both absent, or the same
+ * keys with the same values, in any order.
  *
- * @param {MetadataRow} row
+ * @param {Record<string, MetadataValue> | null | undefined} one
+ * @param {Record<string, MetadataValue> | null | undefined} other
  * @returns {boolean}
  */
-function isUnsaved(row) {
+export function sameMetadata(one, other) {
+  if (!one || !other) return !one && !other;
+  const keys = Object.keys(one);
   return (
-    row.stored === undefined ||
-    row.key !== row.stored.key ||
-    row.text !== displayText(row.stored.value)
+    keys.length === Object.keys(other).length && keys.every((key) => sameEntry(one, other, key))
   );
 }
 
-/**
- * A row as it stands once a save has taken it: `stored` is the entry the save
- * wrote for it. A row without a key was not saved and comes back as it was.
- *
- * @param {MetadataRow} row
- * @returns {MetadataRow}
- */
-export function savedRow(row) {
-  const key = row.key.trim();
-  if (!key || !isUnsaved(row)) return row;
-  const value = parseText(row.text);
-  return { key, text: displayText(value), stored: { key, value } };
+/** True when both maps hold the same value under a key, or neither holds the key. */
+function sameEntry(one, other, key) {
+  const [a, b] = [one, other].map((map) =>
+    map && Object.hasOwn(map, key) ? JSON.stringify(map[key]) : undefined,
+  );
+  return a === b;
 }
 
 /**
- * The rows to show for a stored map while the list already shows `shown`: the
- * map as it stands now, with every row the user has not saved left as typed.
- * An unsaved row whose stored entry is still there stands in for that entry;
- * one whose entry is gone, or that has none, stays where it is. `from` is the
- * index of the shown row a row continues, absent on a new one.
+ * The map a save stores when the stored map may have changed since the list was
+ * drawn: every key the user changed as the list holds it, every other key as it
+ * is stored now.
  *
- * @param {MetadataRow[]} shown the list's rows, in order, as their inputs read
- * @param {Record<string, MetadataValue> | null | undefined} metadata
- * @returns {(MetadataRow & { from?: number })[]}
+ * @param {Record<string, MetadataValue> | null | undefined} drawn the map the
+ *   list was drawn from, or last saved as
+ * @param {Record<string, MetadataValue> | undefined} held the map the list
+ *   holds now (collectMetadata)
+ * @param {Record<string, MetadataValue> | null | undefined} stored the map as
+ *   it is stored now
+ * @returns {Record<string, MetadataValue> | undefined} the map to store, or
+ *   undefined to store none
  */
-export function redrawnRows(shown, metadata) {
-  const claimed = new Set();
-  const rows = metadataRowsFor(metadata).map((row) => {
-    const from = shown.findIndex((one, i) => !claimed.has(i) && one.stored?.key === row.stored.key);
-    if (from === -1) return row;
-    claimed.add(from);
-    return isUnsaved(shown[from])
-      ? { key: shown[from].key, text: shown[from].text, stored: row.stored, from }
-      : { ...row, from };
-  });
-  shown.forEach((row, from) => {
-    if (claimed.has(from) || !isUnsaved(row)) return;
-    // Behind the nearest row above it that is still shown.
-    let at = 0;
-    for (let i = from - 1; i >= 0 && at === 0; i--) at = rows.findIndex((r) => r.from === i) + 1;
-    // Its stored entry is gone, so what it holds is an added row's.
-    rows.splice(at, 0, { key: row.key, text: row.text, from });
-  });
-  return rows;
+export function mergeMetadata(drawn, held, stored) {
+  if (sameMetadata(drawn, stored)) return held;
+  if (sameMetadata(drawn, held)) return stored ?? undefined;
+  const merged = new Map(Object.entries(stored ?? {}));
+  for (const key of new Set([...Object.keys(drawn ?? {}), ...Object.keys(held ?? {})])) {
+    if (sameEntry(drawn, held, key)) continue;
+    if (held && Object.hasOwn(held, key)) merged.set(key, held[key]);
+    else merged.delete(key);
+  }
+  return merged.size > 0 ? Object.fromEntries(merged) : held;
 }
