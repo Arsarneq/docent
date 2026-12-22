@@ -592,7 +592,7 @@ export function discardQuestionText(item, side) {
       ? ['your version', 'the incoming version']
       : ['the incoming version', 'your version'];
   return (
-    `Keeping ${kept} discards ${other} of ${count}: ${listSteps(names)}. ` +
+    `Keeping ${kept} discards ${other} of ${count}: ${oneLine(listSteps(names))}. ` +
     `This cannot be undone. Keep ${kept}?`
   );
 }

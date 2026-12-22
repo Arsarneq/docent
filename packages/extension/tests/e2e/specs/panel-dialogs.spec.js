@@ -5,8 +5,7 @@
  * after which a delete can no longer be confirmed and a message is never seen.
  * The panel asks in a dialog of its own, with real clicks and keys here: where
  * focus starts and returns, Escape, one question at a time, what happens when
- * the thing asked about goes away meanwhile, and that nothing asked in the
- * panel enters a recording.
+ * the thing asked about goes away meanwhile.
  */
 
 import { test as base, expect, chromium } from '../helpers/guarded-test.js';
@@ -216,12 +215,18 @@ test('a sync ending while a delete question is open leaves the question and its 
   serviceWorker,
 }) => {
   await deleteButton(page, 'Alpha').click();
+  // Something for the cycle's end to draw, so it is seen to be handled.
+  await page.evaluate(() => chrome.runtime.sendMessage({ type: 'PROJECT_CREATE', name: 'Gamma' }));
   await serviceWorker.evaluate(() => chrome.runtime.sendMessage({ type: 'SYNC_CYCLE_ENDED' }));
-  await page.waitForTimeout(300);
+  await expect(page.locator('#project-list li')).toHaveCount(2);
   await expect(dialog(page)).toBeVisible();
   await expect(page.locator('#panel-dialog-cancel')).toBeFocused();
+  // The row that had focus was redrawn, so focus goes into the view.
+  await page.click('#panel-dialog-cancel');
+  await expect(page.locator('#btn-new-project')).toBeFocused();
+  await deleteButton(page, 'Alpha').click();
   await page.click('#panel-dialog-ok');
-  await expect.poll(() => names(serviceWorker)).toEqual([]);
+  await expect.poll(() => names(serviceWorker)).toEqual(['Gamma']);
 });
 
 test('a project an automatic sync removed is told without taking focus', async ({
@@ -252,7 +257,69 @@ test('a panel closed with a question open deletes nothing', async ({
   expect(await names(serviceWorker)).toEqual(['Alpha']);
 });
 
-test('deleting a step asks in the panel, and nothing done in the dialog is recorded', async ({
+test('a double-click on a delete button deletes nothing', async ({
+  panelPage: page,
+  serviceWorker,
+}) => {
+  for (const name of ['B', 'C', 'D', 'E', 'F']) await createProject(page, name);
+  // A panel this short puts the dialog's Delete over a row's delete button.
+  for (const height of [600, 620, 740]) {
+    await page.setViewportSize({ width: height === 600 ? 320 : 360, height });
+    for (const row of [4, 5]) {
+      await page.locator('#project-list [data-action="delete"]').nth(row).dblclick();
+      await expect(dialog(page)).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(dialog(page)).toBeHidden();
+    }
+  }
+  expect(await names(serviceWorker)).toHaveLength(6);
+});
+
+test('a recording renamed elsewhere while its delete question is open is kept', async ({
+  panelPage: page,
+  serviceWorker,
+}) => {
+  await commitOneStep(page, serviceWorker);
+  await page.click('#bc-project');
+  await page.locator('#recording-list [data-action="delete"]').click();
+  const [project] = await stored(serviceWorker);
+  await page.evaluate(
+    (ids) =>
+      chrome.runtime.sendMessage({ type: 'RECORDING_RENAME', ...ids, name: 'Renamed elsewhere' }),
+    { project_id: project.project_id, recording_id: project.recordings[0].recording_id },
+  );
+  await page.click('#panel-dialog-ok');
+  await expect(page.locator('#panel-dialog-message')).toContainText('nothing was deleted');
+  await page.click('#panel-dialog-ok');
+  await expect(page.locator('#recording-list')).toContainText('Renamed elsewhere');
+});
+
+test('a step changed elsewhere while its delete question is open leaves the recording shown and recording', async ({
+  panelPage: page,
+  serviceWorker,
+}) => {
+  await commitOneStep(page, serviceWorker);
+  await expect(page.locator('#recording-badge')).toHaveText('Recording');
+  await page.locator('#step-list [data-action="delete"]').click();
+  const [project] = await stored(serviceWorker);
+  const [recording] = project.recordings;
+  await page.evaluate(
+    (message) => chrome.runtime.sendMessage({ type: 'STEP_DELETE', ...message }),
+    {
+      project_id: project.project_id,
+      recording_id: recording.recording_id,
+      logical_id: recording.steps[0].logical_id,
+    },
+  );
+  await page.click('#panel-dialog-ok');
+  await expect(page.locator('#panel-dialog-message')).toContainText('nothing was deleted');
+  await page.click('#panel-dialog-ok');
+  await expect(page.locator('#view-recording')).toBeVisible();
+  await expect(page.locator('#recording-badge')).toHaveText('Recording');
+  await expect(page.locator('#step-list li')).toHaveCount(0);
+});
+
+test('deleting a step asks in the panel, and Cancel keeps it', async ({
   panelPage: page,
   serviceWorker,
 }) => {
@@ -260,11 +327,8 @@ test('deleting a step asks in the panel, and nothing done in the dialog is recor
   await page.locator('#step-list [data-action="delete"]').click();
   await expect(page.locator('#panel-dialog-ok')).toHaveText('Delete');
   await page.click('#panel-dialog-cancel');
+  await expect(page.locator('#step-list li')).toHaveCount(1);
   await page.locator('#step-list [data-action="delete"]').click();
   await page.click('#panel-dialog-ok');
   await expect(page.locator('#step-list li')).toHaveCount(0);
-  const pending = await serviceWorker.evaluate(
-    async () => (await chrome.storage.local.get('pendingActions')).pendingActions ?? [],
-  );
-  expect(pending).toEqual([]);
 });

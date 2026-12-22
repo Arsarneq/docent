@@ -233,6 +233,31 @@ describe('panel dialogs — the queue and the keys', () => {
     el.cancel.click();
   });
 
+  it('the second click of a double-click is not the answer', async () => {
+    const { el, dialogs } = panel();
+    const answer = dialogs.confirm('Delete it?', { danger: true });
+    await turn();
+    el.ok.dispatchEvent(Object.assign(new Event('click'), { detail: 2 }));
+    assert.equal(el.dialog.open, true);
+    el.ok.dispatchEvent(Object.assign(new Event('click'), { detail: 1 }));
+    assert.equal(await answer, true);
+  });
+
+  it('is asking while a question waits, not while only a message is up', async () => {
+    const { el, dialogs } = panel();
+    const told = dialogs.alert('Done.');
+    await turn();
+    assert.equal(dialogs.isAsking(), false);
+    const asked = dialogs.confirm('Delete it?');
+    assert.equal(dialogs.isAsking(), true);
+    el.ok.click();
+    await told;
+    await turn();
+    el.cancel.click();
+    await asked;
+    assert.equal(dialogs.isAsking(), false);
+  });
+
   it('an Enter that ends a composition is not the answer', async () => {
     const { el, dialogs } = panel();
     dialogs.prompt('Rename project:', 'old');

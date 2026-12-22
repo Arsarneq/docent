@@ -392,7 +392,7 @@ describe('movedStatusText', () => {
   });
 });
 
-describe('deleteProjectQuestionText with a name from outside', () => {
+describe('deleteProjectQuestionText with a name holding line breaks', () => {
   it('keeps the name on one line', () => {
     assert.match(deleteProjectQuestionText('A\r\n\nB'), /^Delete project "A B" from this device\?/);
   });

@@ -75,8 +75,7 @@ From [`views.html`](../../../packages/shared/views/views.html) and
   field, on Cancel for a destructive question, and otherwise on OK; Escape
   answers as Cancel does, and an Enter or Space still held from before it
   opened answers nothing. The notice beside it carries `role="status"` and
-  takes no focus. The extension panel asks its questions and gives its messages here; the
-  desktop panel's are the platform's boxes.
+  takes no focus.
 - Focus indication: text, textarea, and password inputs replace the default
   outline with an accent border plus a shadow ring; every other control
   keeps the browser's default focus outline (the stylesheet leaves it

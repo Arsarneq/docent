@@ -318,8 +318,8 @@ function leaveCapture() {
  * one wording for a failed action. Only a click calls it: a control-channel
  * command answers with a fixed text instead (control-channel LC-8).
  */
-function alertFailed(action, response) {
-  dialogs.alert(`${action} failed: ${response?.error ?? 'unknown error'}`);
+function alertFailed(action, response, tell = dialogs.alert) {
+  tell(`${action} failed: ${response?.error ?? 'unknown error'}`);
 }
 
 /**
@@ -522,10 +522,10 @@ bcProject.addEventListener('click', async () => {
 
 // ─── Projects list ────────────────────────────────────────────────────────────
 
-async function loadProjectsList() {
+async function loadProjectsList(tell = dialogs.alert) {
   const response = await send({ type: 'PROJECTS_LIST' });
   if (!response?.ok) {
-    alertFailed('Loading projects', response);
+    alertFailed('Loading projects', response, tell);
     return;
   }
   const { projects } = response;
@@ -1443,7 +1443,8 @@ async function confirmDeleteStep(logical_id) {
   const recording = held?.project?.recordings?.find((r) => r.recording_id === ids.recording_id);
   const now = recording && resolveActiveSteps(recording).find((s) => s.logical_id === logical_id);
   if (recording && now?.uuid !== shown) {
-    await refreshSyncViews();
+    // Redrawn in place: capture may be running into this recording.
+    await refreshViewAfterSync(dialogs.notice);
     dialogs.alert(changedMeanwhileText('step'));
     return;
   }
@@ -2196,7 +2197,7 @@ async function refreshViewAfterSync(tell = dialogs.alert) {
     workflowUnitRef = null;
     activeRecording = null;
     activeProject = null;
-    await loadProjectsList();
+    await loadProjectsList(tell);
     tell(gone);
     return;
   }
@@ -2219,7 +2220,7 @@ async function refreshViewAfterSync(tell = dialogs.alert) {
     renderStepList();
   }
   if (!views.projects.classList.contains('hidden')) {
-    await loadProjectsList();
+    await loadProjectsList(tell);
   } else if (activeProject && !views.project.classList.contains('hidden')) {
     renderProjectDetail();
   } else if (workflowUnitRef && !views.syncWorkflow.classList.contains('hidden')) {
@@ -2445,8 +2446,9 @@ const controlExecutor = createControlExecutor({
     pendingCount,
     stepCount: activeRecording ? activeSteps.length : 0,
     rerecording: rerecordLogicalId !== null,
-    // A question up is a person in the middle of something, as a commit is.
-    busy: commitInProgress || dialogs.isOpen(),
+    busy: commitInProgress,
+    // A message left up blocks nothing; a question awaits the person's answer.
+    asking: dialogs.isAsking(),
     storageQuota,
   }),
   createProject: holdingCommit(async (name) => {

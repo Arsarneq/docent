@@ -194,6 +194,29 @@ async function pair(panelPage, localProcess, options) {
 }
 
 test.describe('Local control channel', () => {
+  test('refuses a changing command while a question is open, and takes it after', async ({
+    panelPage,
+    localProcess,
+  }) => {
+    const { connection } = await pair(panelPage, localProcess);
+    await command(connection, 'a1', 'project.create', { name: 'Kept' });
+    await panelPage.click('#bc-projects');
+    await panelPage.click('#project-list [data-action="delete"]');
+    await expect(panelPage.locator('#panel-dialog')).toBeVisible();
+
+    expect(await command(connection, 'a2', 'project.create', { name: 'Other' })).toMatchObject({
+      ok: false,
+      error: 'A question is open in the panel',
+    });
+    expect(await command(connection, 'a3', 'status')).toMatchObject({ ok: true });
+    await expect(panelPage.locator('#panel-dialog')).toBeVisible();
+
+    await panelPage.click('#panel-dialog-cancel');
+    expect(await command(connection, 'a4', 'project.create', { name: 'Other' })).toMatchObject({
+      ok: true,
+    });
+  });
+
   test('is off until turned on: an open panel dials nothing', async ({
     panelPage,
     localProcess,

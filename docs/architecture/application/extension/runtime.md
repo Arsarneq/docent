@@ -290,7 +290,7 @@ Every sync cycle, manual or automatic, runs in the worker, which holds the model
 - every listed panel in a tab has a reporting port that names its document;
 - the listed side panels are no more than the reporting ports that name no document.
 
-The side panels are counted because the browser names no document in a side panel's sender. The step holds new panel messages until its persist has ended; `SYNC_RUN` is not held by it. The two waits share one budget of 5 seconds from the step's start: when they have not both ended by then, the cycle halts as an internal failure ([SP-19](../../../api/sync-protocol.md#cycle-atomicity-and-halt-outcomes)) and the held messages are handled. So does any panel document the browser lists that does not report in time: one whose script waits on a native dialog when the worker stops, which opens its port again only once the dialog closes, or any document the browser lists but keeps from running.
+The side panels are counted because the browser names no document in a side panel's sender. The step holds new panel messages until its persist has ended; `SYNC_RUN` is not held by it. The two waits share one budget of 5 seconds from the step's start: when they have not both ended by then, the cycle halts as an internal failure ([SP-19](../../../api/sync-protocol.md#cycle-atomicity-and-halt-outcomes)) and the held messages are handled. So does any panel document the browser lists that does not report in time: one whose script is held up when the worker stops, which opens its port again only once it runs, or any document the browser lists but keeps from running.
 
 The recordings a cycle locks ([SP-7](../../../api/sync-protocol.md#sync-behavior)) are:
 

@@ -13,6 +13,7 @@
  * @property {(text: string) => void} notice - a message nothing waits for;
  *   one that is still up is kept above the new one
  * @property {() => boolean} isOpen - a question or message is up or waiting
+ * @property {() => boolean} isAsking - a question, not only a message, is up or waiting
  */
 
 /**
@@ -31,6 +32,7 @@
 export function createPanelDialogs(el, { onClosed } = {}) {
   const { dialog, message, input, ok, cancel } = el;
   let pending = 0;
+  let asking = 0;
   let queue = Promise.resolve();
   let accepted = false;
 
@@ -38,7 +40,10 @@ export function createPanelDialogs(el, { onClosed } = {}) {
     accepted = true;
     dialog.close();
   };
-  ok.addEventListener('click', accept);
+  // The second click of a double-click that opened the dialog answers nothing.
+  ok.addEventListener('click', (event) => {
+    if (!(event.detail > 1)) accept();
+  });
   cancel.addEventListener('click', () => dialog.close());
   // A key still held from before the dialog opened answers nothing.
   dialog.addEventListener('keydown', (event) => {
@@ -86,8 +91,14 @@ export function createPanelDialogs(el, { onClosed } = {}) {
   }
 
   function ask(question) {
+    const isQuestion = question.kind !== 'alert';
     pending++;
+    if (isQuestion) asking++;
     const answer = queue.then(() => show(question));
+    const answered = () => {
+      if (isQuestion) asking--;
+    };
+    answer.then(answered, answered);
     // A question that could not be shown leaves the ones after it their turn.
     queue = answer.then(
       () => {},
@@ -116,6 +127,7 @@ export function createPanelDialogs(el, { onClosed } = {}) {
       el.notice.classList.remove('hidden');
     },
     isOpen: () => pending > 0,
+    isAsking: () => asking > 0,
   };
 }
 
