@@ -1,0 +1,16 @@
+{
+  "tool": "likec4@1.62.0",
+  "sources": "e28d7a82928eee815a29d5d9928d833eb2a08d9ff7a1b6d6571510e84dee2a55",
+  "views": [
+    "extensionContext",
+    "desktopContext",
+    "extension",
+    "desktop",
+    "extensionCapture",
+    "extensionCommit",
+    "desktopCapture",
+    "desktopCommit",
+    "desktopSave",
+    "syncCycle"
+  ]
+}
