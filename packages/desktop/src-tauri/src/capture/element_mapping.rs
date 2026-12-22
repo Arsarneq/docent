@@ -508,6 +508,33 @@ impl std::fmt::Debug for TextsBeside {
 /// against.
 pub const MAX_HOLDER_WALK: usize = 64;
 
+/// The longest description of an element measured where the program
+/// answered: the first one of a text editor just started, all its calls
+/// together (docent#826). No single call was measured on its own, so this is
+/// the most one of them can have taken.
+pub const LONGEST_DESCRIPTION_SEEN: Duration = Duration::from_millis(2893);
+
+/// The longest description measured that searched its window: a key in a
+/// file dialog, its search and every other call together.
+pub const LONGEST_SEARCHING_DESCRIPTION_SEEN: Duration = Duration::from_millis(2095);
+
+/// How long one UI Automation call of a client that searches may take before
+/// the system gives it up as failed: one call, not a search, which is many.
+/// Above [`LONGEST_DESCRIPTION_SEEN`], so no call seen to answer is cut off,
+/// and below the time a stop waits for a worker, so one call to a program
+/// that has stopped answering no longer keeps a worker past it. Without it
+/// the system's own limit of 20 seconds a call stands.
+pub const UIA_CALL_TIMEOUT: Duration = Duration::from_millis(3500);
+
+/// How long after it began a search of a window starts no further call: the
+/// call it is in is then its last, and it reads as one whose walks did not
+/// finish. A search is many calls, each within [`UIA_CALL_TIMEOUT`]; without
+/// its own end, slow calls that each answer in time would add up without
+/// limit. Above [`LONGEST_SEARCHING_DESCRIPTION_SEEN`], so no search seen to
+/// finish is cut off. A search therefore ends within this and one call's
+/// limit of its start.
+pub const SEARCH_END: Duration = Duration::from_millis(2500);
+
 /// How long a search of a window is taken again for a description of the same
 /// path: typing in one field describes the field at every key, and the search
 /// would otherwise run at each.
@@ -1032,6 +1059,29 @@ pub fn held_regions_found<N: Clone>(
     parent_of: impl Fn(&N) -> Option<N>,
     gone: impl Fn(&N, &N) -> bool,
 ) -> HeldRegions {
+    held_regions_found_until(
+        chain,
+        window_root_offset,
+        editable,
+        id_of,
+        parent_of,
+        gone,
+        || false,
+    )
+}
+
+/// [`held_regions_found`] with an end (`ended`, asked before every read of a
+/// node above): once it has come no further node is read, and the walks did
+/// not finish.
+pub fn held_regions_found_until<N: Clone>(
+    chain: &[ChainNode],
+    window_root_offset: Option<usize>,
+    editable: impl IntoIterator<Item = N>,
+    id_of: impl Fn(&N) -> Vec<i32>,
+    parent_of: impl Fn(&N) -> Option<N>,
+    gone: impl Fn(&N, &N) -> bool,
+    ended: impl Fn() -> bool,
+) -> HeldRegions {
     // The element itself is left out, and a node that is its own region: that
     // region is told by the element's own text.
     let own = own_region_ids(chain);
@@ -1073,6 +1123,9 @@ pub fn held_regions_found<N: Clone>(
                 break;
             }
             passed.push(id);
+            if ended() {
+                return HeldRegions::unfinished(chain);
+            }
             // A read that fails is asked once more: a provider can fail one
             // read while its tree changes.
             match parent_of(&current).or_else(|| parent_of(&current)) {
@@ -5721,6 +5774,46 @@ mod tests {
         );
         assert_eq!(found, holder(1));
         assert_eq!(*reads.borrow(), vec![10, 11, 12]);
+    }
+
+    #[test]
+    fn a_search_past_its_end_reads_no_further_node_and_is_unfinished() {
+        // A field (10) four nodes below the pane: the search's end comes
+        // after two reads of a node above, and no third is made.
+        let reads = std::cell::RefCell::new(Vec::new());
+        let tree = Tree(vec![(10, 11), (11, 12), (12, 13), (13, 2), (2, 1)]);
+        let chain = clicked_button_chain();
+        let found = held_regions_found_until(
+            &chain,
+            Some(0),
+            [10],
+            tree.id_of(),
+            |node| {
+                reads.borrow_mut().push(*node);
+                tree.parent_of()(node)
+            },
+            |_, _| false,
+            || reads.borrow().len() >= 2,
+        );
+        assert_eq!(found, HeldRegions::unfinished(&chain));
+        assert_eq!(*reads.borrow(), vec![10, 11]);
+    }
+
+    #[test]
+    fn a_search_whose_end_never_comes_reads_as_one_with_no_end() {
+        let tree = Tree(vec![(10, 11), (11, 12), (12, 13), (13, 2), (2, 1)]);
+        let chain = clicked_button_chain();
+        let found = held_regions_found_until(
+            &chain,
+            Some(0),
+            [10],
+            tree.id_of(),
+            tree.parent_of(),
+            |_, _| false,
+            || false,
+        );
+        assert_eq!(found, tree.search(&chain, Some(0), &[10]));
+        assert_eq!(found, holder(1));
     }
 
     #[test]

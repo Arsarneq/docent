@@ -32,7 +32,7 @@ use super::{
 /// exit before detaching any stragglers. Workers normally exit near-instantly
 /// once they receive the shutdown signal; this bound only matters when a worker
 /// is wedged in an unresponsive platform accessibility call.
-const WORKER_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
+pub(crate) const WORKER_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Poll interval used while waiting for worker threads to finish during
 /// shutdown. Small enough that normal (fast) exits aren't delayed noticeably.
@@ -10493,6 +10493,21 @@ mod tests {
         };
         assert_eq!(bounded_reads(7), vec![true]);
         assert_eq!(bounded_reads(0), vec![false]);
+    }
+
+    #[test]
+    fn a_call_and_a_search_each_end_before_a_stopping_worker_is_left_behind() {
+        use crate::capture::element_mapping::{
+            LONGEST_DESCRIPTION_SEEN, LONGEST_SEARCHING_DESCRIPTION_SEEN, SEARCH_END,
+            UIA_CALL_TIMEOUT,
+        };
+        // No call or search seen to answer is cut off.
+        assert!(UIA_CALL_TIMEOUT > LONGEST_DESCRIPTION_SEEN);
+        assert!(SEARCH_END > LONGEST_SEARCHING_DESCRIPTION_SEEN);
+        // One call to a program that does not answer, and a search of slow
+        // calls, each end while a stop still waits for the worker.
+        assert!(UIA_CALL_TIMEOUT < WORKER_SHUTDOWN_TIMEOUT);
+        assert!(SEARCH_END < WORKER_SHUTDOWN_TIMEOUT);
     }
 
     #[test]

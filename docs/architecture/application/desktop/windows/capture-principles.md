@@ -35,6 +35,8 @@ The hook waits for the answer for at most a budget set at start from the system'
 
 An application that does not answer costs the pre-capture of its own clicks only, until held describers reach the cap on describer threads alive in the process at a time.
 
+A thread that describes elements gives one accessibility call up after 3.5 s, where the system's own limit is 20 s, and the call then counts as failed. A search of a window for its editable elements starts no further call 2.5 s after it began, and then counts as one that did not finish (DCP-15). Both limits are above the longest description measured where the application answered.
+
 The keyboard hook asks the focused control's input-method window two questions at each key press, each with a short time limit (DCP-19).
 
 [The capture pipeline](capture-pipeline.md#pre-capture-at-a-click) states how the budget is computed, what it buys, and the cap on describers.

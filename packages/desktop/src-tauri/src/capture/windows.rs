@@ -52,12 +52,12 @@ use super::value_listener::{
 };
 use super::variant::Variant;
 use super::win32_bindings::{
-    CUIAutomation, CallNextHookEx, CloseHandle, CoCreateInstance, CoInitializeEx, CoUninitialize,
-    DispatchMessageW, EnumWindows, GetAncestor, GetAsyncKeyState, GetClassNameW,
+    CUIAutomation, CUIAutomation8, CallNextHookEx, CloseHandle, CoCreateInstance, CoInitializeEx,
+    CoUninitialize, DispatchMessageW, EnumWindows, GetAncestor, GetAsyncKeyState, GetClassNameW,
     GetCurrentThreadId, GetDoubleClickTime, GetForegroundWindow, GetGUIThreadInfo, GetKeyState,
     GetKeyboardLayout, GetKeyboardLayoutList, GetLastInputInfo, GetMessageW, GetParent,
     GetSystemDirectoryW, GetSystemMetrics, GetTickCount, GetUserPreferredUILanguages, GetWindow,
-    GetWindowLongW, GetWindowTextW, GetWindowThreadProcessId, IUIAutomation,
+    GetWindowLongW, GetWindowTextW, GetWindowThreadProcessId, IUIAutomation, IUIAutomation2,
     IUIAutomationCondition, IUIAutomationElement, IUIAutomationSelectionPattern,
     IUIAutomationTextPattern, IUIAutomationTreeWalker, ImmGetDefaultIMEWnd, InternalGetWindowText,
     IsWindow, IsWindowVisible, LCIDToLocaleName, MapVirtualKeyExW, PeekMessageW,
@@ -89,7 +89,7 @@ use super::win32_bindings::{RtlGetVersion, ToUnicodeEx, OSVERSIONINFOW};
 use windows_core::{implement, Error, IUnknown, Interface, BOOL, BSTR, PWSTR};
 
 use super::element_mapping::{
-    after_wait, count_candidates, editability, found_down_the_path, held_regions_found,
+    after_wait, count_candidates, editability, found_down_the_path, held_regions_found_until,
     holder_without_walks, live_with_path_found, map_element, map_element_unsettled,
     mark_own_region, may_skip_gone, name_is_written, no_longer_there, nodes_above_a_field,
     object_changes_window, own_region_ids, path_above_walked, point_shows_another_window,
@@ -97,7 +97,7 @@ use super::element_mapping::{
     AfterWait, ChainNode, Editability, FieldAncestors, HeldRegions, LabelFacts,
     LocatorMeasurements, NativeElementProperties, NodeBeside, RegionMemo, RegionText, SearchCosts,
     SearchHandOff, SearchTurn, Settlement, TextReadOnly, TextsBeside, TreePathNode, WindowChanges,
-    CANDIDATES,
+    CANDIDATES, SEARCH_END, UIA_CALL_TIMEOUT,
 };
 use super::hook_diagnostics;
 use super::hook_watch::{self, HookWatch};
@@ -2599,9 +2599,7 @@ fn spawn_click_pre_capture() -> std::io::Result<ClickPreCapture> {
                 .ok()
                 .ok()
                 .map(|()| ComApartment);
-            let uia = apartment.as_ref().and_then(|_| {
-                CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_ALL as u32).ok()
-            });
+            let uia = apartment.as_ref().and_then(|_| searching_client().ok());
             Built {
                 client_built: uia.is_some(),
                 state: PreCaptureClient {
@@ -5133,9 +5131,7 @@ fn spawn_search_helper() -> mpsc::Sender<HandedSearch> {
             else {
                 return;
             };
-            let Ok(uia) =
-                CoCreateInstance::<_, IUIAutomation>(&CUIAutomation, None, CLSCTX_ALL as u32)
-            else {
+            let Ok(uia) = searching_client() else {
                 return;
             };
             while let Ok(first) = receiver.recv() {
@@ -5755,6 +5751,19 @@ unsafe fn editable_nodes_in(
     Some(editable)
 }
 
+/// A UI Automation client for a thread that describes elements and searches
+/// windows, with [`UIA_CALL_TIMEOUT`] as the limit of each of its calls. The
+/// limit is the client's own, so every call made through it ends by then;
+/// where the system has no such setting its own limit stands.
+unsafe fn searching_client() -> windows_core::Result<IUIAutomation> {
+    let uia: IUIAutomation = CoCreateInstance(&CUIAutomation8, None, CLSCTX_ALL as u32)
+        .or_else(|_| CoCreateInstance(&CUIAutomation, None, CLSCTX_ALL as u32))?;
+    if let Ok(timed) = uia.cast::<IUIAutomation2>() {
+        let _ = timed.SetTransactionTimeout(UIA_CALL_TIMEOUT.as_millis() as u32);
+    }
+    Ok(uia)
+}
+
 /// Whether `element` holds an editable region: an editable node below it.
 /// `None` when the search did not complete.
 unsafe fn holds_editable_region(
@@ -5788,6 +5797,9 @@ unsafe fn search_held_regions(
     if window_root_offset.is_none() {
         return (HeldRegions::Unknown, TextsBeside::default());
     }
+    // The search's own end ([`SEARCH_END`]): past it no further call starts.
+    let began = Instant::now();
+    let ended = || began.elapsed() >= SEARCH_END;
     // The editable nodes are found in the Control view, and each is walked up
     // in the chain's view, so a node of the Raw view the Control view leaves
     // out is reached too. Both requests or neither: a node's facts are read
@@ -5854,10 +5866,10 @@ unsafe fn search_held_regions(
         .iter()
         .any(|node| !own.contains(&node_facts(node, find.is_some()).runtime_id));
     let element_holds = element
-        .filter(|_| beside && !password_found)
+        .filter(|_| beside && !password_found && !ended())
         .and_then(|element| holds_editable_region(uia, element));
     let beside_parent = match (element, element_holds) {
-        (Some(element), Some(false)) => {
+        (Some(element), Some(false)) if !ended() => {
             beside_in_parent(uia, &walker, element, chain, window_root_offset, &own)
         }
         _ => None,
@@ -5874,7 +5886,7 @@ unsafe fn search_held_regions(
     // Every node a walk passes is at or above an editable element: kept for
     // a click whose path loses one of them ([`FieldAncestors`]).
     let walked = std::cell::RefCell::new(Vec::new());
-    let regions = held_regions_found(
+    let regions = held_regions_found_until(
         chain,
         window_root_offset,
         editable,
@@ -5903,6 +5915,7 @@ unsafe fn search_held_regions(
                 said_password,
             )
         },
+        ended,
     );
     let regions = match (regions, element_holds) {
         // The element's subtree, already searched above.
@@ -5916,6 +5929,8 @@ unsafe fn search_held_regions(
             element_holds: Some(holds),
             renamed,
         },
+        // Past the search's end the element's subtree is not asked either.
+        (regions, _) if ended() => regions,
         (regions, _) => with_element_subtree_asked(uia, regions, element, password_found),
     };
     let mut walked = walked.into_inner();
@@ -7529,7 +7544,7 @@ impl AccessibilityBackend for WindowsAccessibilityBackend {
             CoInitializeEx(None, COINIT_MULTITHREADED as u32)
                 .ok()
                 .map_err(|e| CaptureError::ComInit(e.to_string()))?;
-            let uia: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_ALL as u32)
+            let uia = searching_client()
                 .map_err(|e| CaptureError::ComInit(format!("IUIAutomation: {e}")))?;
             self.uia = Some(uia);
         }
@@ -11146,6 +11161,22 @@ mod file_dialog_read_tests {
         let expected = format!("{}\\docent-692-new", opened.dir);
         assert_recorded(&backend, opened.child, ("save_as", &expected));
         backend.cleanup();
+    }
+
+    /// The client a searching thread is given holds the call limit: a call
+    /// to a program that does not answer ends by it, not by the system's own.
+    #[test]
+    fn a_searching_client_gives_up_a_call_at_the_call_limit() {
+        let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED as u32) }.is_ok();
+        let limit = unsafe {
+            searching_client()
+                .and_then(|uia| uia.cast::<IUIAutomation2>())
+                .and_then(|timed| timed.TransactionTimeout())
+        };
+        if com {
+            unsafe { CoUninitialize() };
+        }
+        assert_eq!(limit.ok(), Some(UIA_CALL_TIMEOUT.as_millis() as u32));
     }
 
     /// The lookup on a real folder, on a thread set up as a worker's (COM

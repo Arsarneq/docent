@@ -5,6 +5,7 @@ Windows.Win32.CLSCTX_ALL
 Windows.Win32.COINIT_APARTMENTTHREADED
 Windows.Win32.COINIT_MULTITHREADED
 Windows.Win32.CUIAutomation
+Windows.Win32.CUIAutomation8
 Windows.Win32.CallNextHookEx
 Windows.Win32.CloseHandle
 Windows.Win32.CoCreateInstance
@@ -91,6 +92,7 @@ Windows.Win32.IRawElementProviderHwndOverride
 Windows.Win32.IRawElementProviderSimple
 Windows.Win32.IShellItem
 Windows.Win32.IUIAutomation
+Windows.Win32.IUIAutomation2
 Windows.Win32.IUIAutomationCacheRequest
 Windows.Win32.IUIAutomationCondition
 Windows.Win32.IUIAutomationElement

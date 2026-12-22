@@ -804,6 +804,8 @@ pub const COINIT_MULTITHREADED: COINIT = 0;
 pub struct CONTROLTYPEID(pub i32);
 pub const CUIAutomation: windows_core::GUID =
     windows_core::GUID::from_u128(0xff48dba4_60ef_4201_aa87_54103eef594e);
+pub const CUIAutomation8: windows_core::GUID =
+    windows_core::GUID::from_u128(0xe22ad333_b25f_460c_83d0_0581107395c9);
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub union CY {
@@ -3313,6 +3315,94 @@ pub struct IUIAutomation_Vtbl {
         *mut core::ffi::c_void,
         *mut *mut core::ffi::c_void,
     ) -> windows_core::HRESULT,
+}
+windows_core::imp::define_interface!(
+    IUIAutomation2,
+    IUIAutomation2_Vtbl,
+    0x34723aff_0c9d_49d0_9896_7ab52df8cd8a
+);
+impl core::ops::Deref for IUIAutomation2 {
+    type Target = IUIAutomation;
+    fn deref(&self) -> &Self::Target {
+        unsafe { core::mem::transmute(self) }
+    }
+}
+windows_core::imp::interface_hierarchy!(IUIAutomation2, windows_core::IUnknown, IUIAutomation);
+impl IUIAutomation2 {
+    pub unsafe fn AutoSetFocus(&self) -> windows_core::Result<windows_core::BOOL> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).AutoSetFocus)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .map(|| result__)
+        }
+    }
+    pub unsafe fn SetAutoSetFocus(&self, autosetfocus: bool) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).SetAutoSetFocus)(
+                windows_core::Interface::as_raw(self),
+                autosetfocus.into(),
+            )
+        }
+    }
+    pub unsafe fn ConnectionTimeout(&self) -> windows_core::Result<u32> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).ConnectionTimeout)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .map(|| result__)
+        }
+    }
+    pub unsafe fn SetConnectionTimeout(&self, timeout: u32) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).SetConnectionTimeout)(
+                windows_core::Interface::as_raw(self),
+                timeout,
+            )
+        }
+    }
+    pub unsafe fn TransactionTimeout(&self) -> windows_core::Result<u32> {
+        unsafe {
+            let mut result__ = core::mem::zeroed();
+            (windows_core::Interface::vtable(self).TransactionTimeout)(
+                windows_core::Interface::as_raw(self),
+                &mut result__,
+            )
+            .map(|| result__)
+        }
+    }
+    pub unsafe fn SetTransactionTimeout(&self, timeout: u32) -> windows_core::HRESULT {
+        unsafe {
+            (windows_core::Interface::vtable(self).SetTransactionTimeout)(
+                windows_core::Interface::as_raw(self),
+                timeout,
+            )
+        }
+    }
+}
+#[repr(C)]
+pub struct IUIAutomation2_Vtbl {
+    pub base__: IUIAutomation_Vtbl,
+    pub AutoSetFocus: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        *mut windows_core::BOOL,
+    ) -> windows_core::HRESULT,
+    pub SetAutoSetFocus: unsafe extern "system" fn(
+        *mut core::ffi::c_void,
+        windows_core::BOOL,
+    ) -> windows_core::HRESULT,
+    pub ConnectionTimeout:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut u32) -> windows_core::HRESULT,
+    pub SetConnectionTimeout:
+        unsafe extern "system" fn(*mut core::ffi::c_void, u32) -> windows_core::HRESULT,
+    pub TransactionTimeout:
+        unsafe extern "system" fn(*mut core::ffi::c_void, *mut u32) -> windows_core::HRESULT,
+    pub SetTransactionTimeout:
+        unsafe extern "system" fn(*mut core::ffi::c_void, u32) -> windows_core::HRESULT,
 }
 windows_core::imp::define_interface!(
     IUIAutomationCacheRequest,
