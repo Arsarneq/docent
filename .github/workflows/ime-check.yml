@@ -12,8 +12,8 @@ jobs:
       fail-fast: false
       max-parallel: 12
       matrix:
-        copy: [1, 2, 3]
-        load: ['']
+        copy: [1, 2, 3, 4, 5]
+        mode: ['two', '1', '60', '120', '200']
     runs-on: windows-2022
     timeout-minutes: 15
     steps:
@@ -22,7 +22,7 @@ jobs:
           persist-credentials: false
       - shell: powershell
         env:
-          LOAD: ${{ matrix.load }}
+          MODE: ${{ matrix.mode }}
           SECONDS_TO_RUN: 50
         run: |
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\out" | Out-Null
@@ -31,6 +31,6 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: out-${{ matrix.copy }}-${{ matrix.load }}
+          name: out-${{ matrix.copy }}-${{ matrix.mode }}
           path: ${{ runner.temp }}/out
           retention-days: 7
