@@ -704,22 +704,22 @@ test.describe('Panel — keys held down, choices and other windows', () => {
     serviceWorker,
   }) => {
     await withSteps(page, serviceWorker, ['one', 'two']);
-    // The worker's answer to the clear a re-record begins with is held.
+    // The worker's answer to the first thing a re-record asks for is held.
     await page.evaluate(() => {
       const sendMessage = chrome.runtime.sendMessage.bind(chrome.runtime);
       chrome.runtime.sendMessage = async (message, ...rest) => {
         const answer = await sendMessage(message, ...rest);
-        if (message.type === 'RECORDING_CLEAR')
-          await new Promise((resolve) => (window.letClearEnd = resolve));
+        if (message.type === 'RECORDING_SET_ASIDE')
+          await new Promise((resolve) => (window.letSetAsideEnd = resolve));
         return answer;
       };
     });
     const before = await page.locator(row('step-list', 1, 'edit')).elementHandle();
     await pressOn(page, row('step-list', 1, 'edit'));
-    await page.waitForFunction(() => window.letClearEnd);
+    await page.waitForFunction(() => window.letSetAsideEnd);
     await syncEnded(serviceWorker);
     await expect.poll(() => before.evaluate((el) => el.isConnected)).toBe(false);
-    await page.evaluate(() => window.letClearEnd());
+    await page.evaluate(() => window.letSetAsideEnd());
     await expect(page.locator('#rerecord-banner')).toBeVisible();
     await expect(page.locator('#narration-input')).toBeFocused();
   });
