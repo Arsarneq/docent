@@ -43,6 +43,7 @@ export default {
       'packages/shared/tests/unit/project-review-decision.test.js',
       'packages/shared/tests/unit/reconcile-step-live-work.test.js',
       'packages/shared/tests/unit/regression.test.js',
+      'packages/shared/tests/unit/panel-dialogs.test.js',
       'packages/shared/tests/unit/render.test.js',
       'packages/shared/tests/unit/render-views.test.js',
       'packages/shared/tests/unit/resolve-conflict-fixtures.test.js',
