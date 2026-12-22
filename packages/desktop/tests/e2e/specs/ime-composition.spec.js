@@ -71,12 +71,16 @@ function japaneseAvailable() {
  * does not arrive, so a test never starts on a machine whose input method has
  * not answered once.
  *
- * Each key waits for what the one before it does, not for a time. The program
- * is held at the first key, and keys sent meanwhile are all taken at once
- * when it is let go: Space then meets the input method while it still looks
- * up its suggestions. Where they come during the conversion, Space and every
- * Enter after it only move in the list of suggestions, and nothing is ever
- * committed (docent#1181).
+ * The program is held at the first key, and keys sent meanwhile are all taken
+ * at once when it is let go: Space then comes right after the `i`, while the
+ * input method still looks up its suggestions for に. If those suggestions
+ * arrive while Space is converting, Space and every Enter after it only move
+ * in the list of suggestions, and the text stays empty (docent#1181). So the
+ * keys after the first wait until its suggestions show, which is when the
+ * program is no longer held, and Enter waits until Space has closed the list.
+ * Nothing outside the program tells the suggestions for に from those for the
+ * `n`, so Space waits a set time for them: they came within 350 ms of the `i`
+ * in every run measured.
  */
 function firstComposition(pid) {
   expect(ps('ime.ps1', ['-ProcessId', String(pid), '-Action', 'on']).text).toMatch(/open=1 /);
@@ -89,7 +93,7 @@ function firstComposition(pid) {
   sendInput([notepad, { key: 'i', scan: true }, { wait: 700 }, { key: 'space', scan: true }]);
   suggestions('gone', 'Space converts the composition, which closes the suggestions');
   sendInput([notepad, { key: 'enter', scan: true }]);
-  const deadline = started + 30_000;
+  const deadline = Date.now() + 30_000;
   let text;
   do {
     text = ps('text.ps1', ['-ProcessId', String(pid)]).text;

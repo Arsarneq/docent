@@ -2,7 +2,8 @@
 # suggestions in one process, or until the list is gone, for the suite's input
 # method cases. The list is a window of the process's own, and Windows says
 # whether it is shown without asking the process, so a held program is read
-# too. Sends no input.
+# too. A list that never showed is gone too, so wait for shown first. Sends
+# no input.
 #
 #   suggestions.ps1 -ProcessId <pid> -Until shown|gone [-TimeoutMs 30000]
 #
