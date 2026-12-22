@@ -79,9 +79,9 @@ function japaneseAvailable() {
  * keys after the first wait until its suggestions show, which is when the
  * program is no longer held, and Enter waits until Space has closed the list.
  * Nothing outside the program tells the suggestions for に from those for the
- * `n`, so Space waits a set time for them, 3 s. In 402 first compositions
+ * `n`, so Space waits a set time for them, 3 s. In 403 first compositions
  * measured on GitHub's Windows runner they came at most 754 ms after the `i`,
- * and at most 720 ms in the 152 of these where Space waited the 3 s.
+ * and at most 720 ms in the 153 of these where Space waited the 3 s.
  */
 function firstComposition(pid) {
   expect(ps('ime.ps1', ['-ProcessId', String(pid), '-Action', 'on']).text).toMatch(
