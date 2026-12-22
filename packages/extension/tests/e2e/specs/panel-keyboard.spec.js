@@ -6,8 +6,7 @@
  * button: each control is reached with Tab (a control Tab does not reach fails
  * the test) and worked with Enter, Space or Alt+Up and Alt+Down. The text the
  * person types goes in through the keyboard too. Only what the person does
- * outside the panel is placed by the test: the captured actions, and the answer
- * to the rename box. The simple-mode focus case of #973 sets simple mode with
+ * outside the panel is placed by the test: the captured actions. The simple-mode focus case of #973 sets simple mode with
  * a click, as the other suites do: the mode is its setup, not what it checks.
  *
  * Covers issues #950 and #973.
@@ -164,15 +163,22 @@ test.describe('Panel — main flow with the keyboard alone', () => {
     await expect.poll(() => narrations(page)).toEqual(['Second step', 'First step']);
 
     // Rename the recording.
-    page.once('dialog', (dialog) => dialog.accept('Keys Flow renamed'));
     await pressOn(page, '#recording-title');
+    await expect(page.locator('#panel-dialog-input')).toBeFocused();
+    await page.keyboard.type('Keys Flow renamed');
+    await page.keyboard.press('Enter');
     await expect(page.locator('#recording-title')).toHaveText('Keys Flow renamed');
 
     // Rename the project, then export it.
     await pressOn(page, '#bc-project');
     await page.waitForSelector('#view-project:not(.hidden)', { timeout: 5000 });
-    page.once('dialog', (dialog) => dialog.accept('Keys Project renamed'));
     await pressOn(page, '#project-title', 'Space');
+    await expect(page.locator('#panel-dialog-input')).toBeFocused();
+    await page.keyboard.type('Keys Project renamed');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    await expect(page.locator('#panel-dialog-ok')).toBeFocused();
+    await page.keyboard.press('Enter');
     await expect(page.locator('#project-title')).toHaveText('Keys Project renamed');
     await tabTo(page, '#btn-export-project');
     const [download] = await Promise.all([

@@ -318,3 +318,11 @@ describe('importFailureMessage — the import refusal both panels show', () => {
     );
   });
 });
+
+describe('importFailureMessage with a reason holding line breaks', () => {
+  it('keeps each reason on one line', () => {
+    assert.ok(
+      importFailureMessage(['/a\n\nb must be string', 'c']).endsWith('\n\n/a b must be string\nc'),
+    );
+  });
+});
