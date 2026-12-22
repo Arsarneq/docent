@@ -16,8 +16,10 @@ public static class DiskLoad{
    while(true){SetFilePointerEx(h,(long)(rnd.NextDouble()*(len-1))*1048576,IntPtr.Zero,0); if(!ReadFile(h,b,1048576,out r,IntPtr.Zero)) Thread.Sleep(50); else Interlocked.Add(ref Bytes,r);}
   });t.IsBackground=true;t.Start();}}}
 '@
-$files=@(Get-ChildItem 'C:\Program Files','C:\hostedtoolcache','C:\Android' -Recurse -File -EA 0 | Where-Object {$_.Length -gt 200MB -and $_.FullName -notmatch 'Google|Edge'} | Sort-Object Length -Descending | Select-Object -First 8 -ExpandProperty FullName)
-"load: $Threads threads over $($files.Count) files" | Tee-Object "$env:TEMP\load.txt"
+$dir="$env:TEMP\load"; New-Item -ItemType Directory -Force $dir | Out-Null
+$buf=[byte[]]::new(8MB); [Random]::new(1).NextBytes($buf)
+$files=1..4 | ForEach-Object { $f="$dir\$_.bin"; $s=[IO.File]::Create($f); for($k=0;$k -lt 96;$k++){$s.Write($buf,0,$buf.Length)}; $s.Flush($true); $s.Dispose(); $f }
+"load: $Threads threads over $($files.Count) files" | Set-Content "$env:TEMP\load.txt"
 [DiskLoad]::Run($files,$Threads)
 $last=0
 while($true){ Start-Sleep 5; $b=[DiskLoad]::Bytes; "load $([int](($b-$last)/5MB)) MB/s" | Add-Content "$env:TEMP\load.txt"; $last=$b }

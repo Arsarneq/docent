@@ -5,24 +5,6 @@ on:
 permissions:
   contents: read
 jobs:
-  calibrate:
-    runs-on: windows-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        variant: [as-is, read-first]
-        threads: [8, 16, 32]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - shell: pwsh
-        run: |
-          Start-Process pwsh -WindowStyle Hidden -ArgumentList '-File','probe/load.ps1','-Threads','${{ matrix.threads }}'
-          do { Start-Sleep 1 } until ((Test-Path "$env:TEMP\load.txt") -and (Get-Content "$env:TEMP\load.txt").Count -ge 2)
-          ./probe/first-start.ps1 -Variant ${{ matrix.variant }}-load${{ matrix.threads }}
-          Get-Content "$env:TEMP\load.txt" | Select-Object -First 20
   build:
     runs-on: windows-latest
     timeout-minutes: 30
@@ -54,3 +36,27 @@ jobs:
           name: tests
           path: out/
           retention-days: 1
+  proof:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      max-parallel: 14
+      matrix:
+        variant: [before, after]
+        threads: [8, 16, 32]
+        n: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: tests
+          path: tests
+      - shell: pwsh
+        env:
+          THREADS: ${{ matrix.threads }}
+          VARIANT: ${{ matrix.variant }}
+        run: ./probe/proof.ps1 -Variant $env:VARIANT -Threads $env:THREADS

@@ -1,43 +1,35 @@
 diff --git a/packages/desktop/src-tauri/tests/capture_integration.rs b/packages/desktop/src-tauri/tests/capture_integration.rs
-index f2b1b65..62bae4b 100644
+index f2b1b65..4b292ae 100644
 --- a/packages/desktop/src-tauri/tests/capture_integration.rs
 +++ b/packages/desktop/src-tauri/tests/capture_integration.rs
-@@ -3383,6 +3383,45 @@ mod scroll_in_a_web_page {
+@@ -3383,6 +3383,37 @@ mod scroll_in_a_web_page {
          }
      }
  
-+    /// Reads the browser's program files from disk once and prints how long
-+    /// that took, so that starting the browser does not wait for the disk
-+    /// (docent#1110). On a machine where the browser has not run yet its main
-+    /// library, hundreds of megabytes, is loaded from disk before the browser
-+    /// writes its log or shows a window, and on a busy disk that alone can
-+    /// take longer than [`wait_for_page_window`] waits. The files read are
-+    /// those beside the program and those directly in the version folders
-+    /// there, which is where Chrome and Edge keep that library and the data
-+    /// they start with.
++    /// Reads the browser's program files from disk once, and prints how much
++    /// that was and how long it took, so that [`wait_for_page_window`] waits
++    /// for the browser and not for the disk (docent#1110). The first start on
++    /// a machine loads the browser's main library from disk, hundreds of
++    /// megabytes, before there is a log or a window, and on a busy disk that
++    /// alone can outlast the wait. Read are the files beside the program and
++    /// those directly in the folders there: Chrome and Edge keep the library,
++    /// and the data they start with, in a folder named by version. A file
++    /// that cannot be read is left out: the browser's start tells.
 +    fn read_program_files(exe: &std::path::Path) {
-+        let start = Instant::now();
-+        let folder = exe.parent().expect("the browser program is in a folder");
-+        let entries = |folder: &std::path::Path| -> Vec<std::path::PathBuf> {
-+            std::fs::read_dir(folder)
-+                .unwrap_or_else(|error| panic!("list {}: {error}", folder.display()))
-+                .map(|entry| entry.expect("read a folder entry").path())
-+                .collect()
-+        };
-+        let beside = entries(folder);
-+        let in_versions = beside
-+            .iter()
-+            .filter(|path| path.is_dir())
-+            .flat_map(|folder| entries(folder));
-+        let mut bytes = 0;
-+        for path in beside.iter().cloned().chain(in_versions) {
-+            if path.is_file() {
-+                // A file that cannot be read is the browser's to fail on.
-+                if let Ok(mut file) = std::fs::File::open(&path) {
-+                    bytes += std::io::copy(&mut file, &mut std::io::sink()).unwrap_or(0);
-+                }
-+            }
++        fn paths_in(folder: &std::path::Path) -> Vec<std::path::PathBuf> {
++            let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
++            entries.map(|entry| entry.path()).collect()
 +        }
++        let start = Instant::now();
++        let mut paths = paths_in(exe.parent().expect("the browser's program folder"));
++        let folders: Vec<_> = paths.iter().filter(|p| p.is_dir()).cloned().collect();
++        paths.extend(folders.iter().flat_map(|folder| paths_in(folder)));
++        let bytes: u64 = paths
++            .iter()
++            .filter(|path| path.is_file())
++            .filter_map(|path| std::fs::File::open(path).ok())
++            .filter_map(|mut file| std::io::copy(&mut file, &mut std::io::sink()).ok())
++            .sum();
 +        eprintln!(
 +            "read the browser's program files, {} MB, in {:?}",
 +            bytes / 1_000_000,
@@ -48,7 +40,7 @@ index f2b1b65..62bae4b 100644
      fn start_browser() -> Browser {
          let dir = std::env::temp_dir().join(format!("docent-nested-scroll-{}", std::process::id()));
          let _ = std::fs::remove_dir_all(&dir);
-@@ -3393,6 +3432,7 @@ mod scroll_in_a_web_page {
+@@ -3393,6 +3424,7 @@ mod scroll_in_a_web_page {
          let profile = dir.join("profile");
          let exe = browser();
          eprintln!("browser: {}", exe.display());
