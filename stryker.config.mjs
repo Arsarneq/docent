@@ -31,6 +31,7 @@ export default {
       'packages/shared/tests/unit/http-transport.test.js',
       'packages/shared/tests/unit/import-acceptance.test.js',
       'packages/shared/tests/unit/import-project.test.js',
+      'packages/shared/tests/unit/left-out-recordings.test.js',
       'packages/shared/tests/unit/local-recording-deletion-push.test.js',
       'packages/shared/tests/unit/locked-project-deletion.test.js',
       'packages/shared/tests/unit/metadata-editor.test.js',

@@ -134,6 +134,7 @@ export function createEmptySyncState() {
     dismissedIncoming: {},
     settings: createDefaultSettings(),
     sentVersions: {},
+    leftOut: [],
   };
 }
 
@@ -142,9 +143,9 @@ export function createEmptySyncState() {
  * complete {@link SyncState}. Each keyed map is taken from the input when it is
  * a plain object and replaced with an empty map otherwise; the schema version is
  * preserved when it is a positive number and stamped with the current version
- * otherwise. `dismissedIncoming`, `settings` and `sentVersions` (added in later
- * revisions) are normalized the same way, so a legacy persisted blob that omits
- * them still loads cleanly with `dismissedIncoming` and `sentVersions` empty and
+ * otherwise. `dismissedIncoming`, `settings`, `sentVersions` and `leftOut` (added in
+ * later revisions) are normalized the same way, so a legacy persisted blob that omits
+ * them still loads cleanly with the maps and the `leftOut` list empty and
  * `settings` at the documented defaults. Only the recognized top-level keys are kept,
  * so an unexpected blob can never smuggle extra state into the store.
  *
@@ -168,6 +169,7 @@ function normalizeSyncState(raw) {
     dismissedIncoming: isPlainObject(raw.dismissedIncoming) ? raw.dismissedIncoming : {},
     settings: normalizeSettings(raw.settings),
     sentVersions: isPlainObject(raw.sentVersions) ? raw.sentVersions : {},
+    leftOut: Array.isArray(raw.leftOut) ? raw.leftOut.filter(isPlainObject) : [],
   };
 }
 

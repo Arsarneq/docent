@@ -841,6 +841,87 @@ export function syncHaltMessage(haltReason) {
 }
 
 /**
+ * One line on a recording a cycle left out: its name, why, and what the person
+ * can do so that a later sync takes it (sync-protocol SP-7).
+ *
+ * @param {import('./sync-types.js').LeftOutRecording} item
+ * @returns {string}
+ */
+function leftOutLine(item) {
+  const deleted = item.wholeProject ? ', a project deleted on the server,' : '';
+  const why =
+    item.reason === 'pending-actions'
+      ? 'had captured actions that were in no step: commit or clear them where it is open, and ' +
+        'leave it. If you have left it and the next sync still names it, open it, which ' +
+        'discards them, and leave it.'
+      : 'was open: leave it in every window that shows it.';
+  // A name is typed or imported text: kept on the line that names it.
+  const [recording, project] = [item.recordingName, item.projectName].map((name) =>
+    String(name).replace(/\s+/g, ' '),
+  );
+  return `• "${recording}" in "${project}"${deleted} ${why}`;
+}
+
+/**
+ * What a panel says of the recordings the last sync left out, in the summary of
+ * a sync and in the projects list after any sync. Empty when it left none out.
+ *
+ * @param {import('./sync-types.js').LeftOutRecording[] | null | undefined} leftOut
+ * @returns {string} plain text, one recording a line
+ */
+export function leftOutText(leftOut) {
+  if (!leftOut?.length) return '';
+  return [
+    'Left out of sync. The next sync takes each of these once you have done this:',
+    ...leftOut.map(leftOutLine),
+  ].join('\n');
+}
+
+/**
+ * The summary a panel shows when a sync the person asked for ends: what it did
+ * by count, then what the person can do about what it left. A halted sync gives
+ * its halt message.
+ *
+ * @param {import('./sync-client.js').SyncResult} result
+ * @returns {string} plain text
+ */
+export function syncSummaryText(result) {
+  if (result.halted) return syncHaltMessage(result.haltReason);
+  const { pushed, pulled, mismatched, autoAppliedUpdates, autoAppliedDeletions } = result;
+  const { review, conflicts, errors, leftOut } = result;
+  const counts = [
+    [pushed, (n) => `Pushed ${n} project`],
+    [pulled, (n) => `Pulled ${n} project`],
+    [mismatched, (n) => `Skipped ${n} incompatible project`],
+    [autoAppliedUpdates, (n) => `Auto-applied ${n} update`],
+    [autoAppliedDeletions, (n) => `Auto-applied ${n} deletion`],
+    [review, (n) => `${n} change`, ' to review'],
+    [conflicts, (n) => `${n} conflict`],
+    [leftOut, (n) => `Left out ${n} recording`],
+    [errors, (n) => `${n} error`],
+  ]
+    .filter(([list]) => list.length > 0)
+    .map(([{ length }, text, after = '']) => `${text(length)}${length === 1 ? '' : 's'}${after}`);
+
+  const paragraphs = [`${counts.length > 0 ? counts.join('. ') : 'Everything up to date'}.`];
+  if (leftOut.length > 0) paragraphs.push(leftOutText(leftOut));
+  if (review.length > 0 || conflicts.length > 0) {
+    paragraphs.push(
+      'Projects and recordings needing your attention are marked in the list — ' +
+        'select a marker to review or resolve them.',
+    );
+  }
+  // Why each incompatible project was skipped, so the person can update Docent
+  // or pin the version that wrote it.
+  if (mismatched.length > 0) {
+    paragraphs.push(
+      `Skipped (incompatible format):\n${mismatched.map((m) => `• ${m.message}`).join('\n')}`,
+    );
+  }
+  return paragraphs.join('\n\n');
+}
+
+/**
  * The notice a panel shows when a sync that ends removed the project or the
  * recording its view showed, which the panel has then left.
  *

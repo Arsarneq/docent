@@ -214,13 +214,27 @@ const arbSentVersions = fc.dictionary(
   { maxKeys: 3 },
 );
 
+// `leftOut` lists the recordings the last cycle left out under a lock
+// (sync-protocol SP-7).
+const arbLeftOut = fc.array(
+  fc.record({
+    project_id: arbId,
+    recording_id: arbId,
+    projectName: fc.string({ maxLength: 30 }),
+    recordingName: fc.string({ maxLength: 30 }),
+    reason: fc.constantFrom('open', 'pending-actions'),
+    wholeProject: fc.boolean(),
+  }),
+  { maxLength: 3 },
+);
+
 /**
  * An arbitrary, well-formed {@link SyncState}: a positive schema version plus all
- * seven keyed/recoverable parts populated: the four deferred-state maps
+ * eight parts populated: the four deferred-state maps
  * (baselines, snapshots, reviews, conflicts) plus the later additions
  * `dismissedIncoming` (declined incoming digests), `settings` (client-local
- * reconciliation-policy + Auto-Sync) and `sentVersions` (the versions kept of
- * each unit, SP-10). `schema` ranges over a few positive
+ * reconciliation-policy + Auto-Sync), `sentVersions` (the versions kept of
+ * each unit, SP-10) and `leftOut` (the recordings the last cycle left out, SP-7). `schema` ranges over a few positive
  * versions to exercise forward-migration values, which `loadSyncState` must
  * preserve verbatim.
  */
@@ -233,6 +247,7 @@ const arbSyncState = fc.record({
   dismissedIncoming: arbDismissedIncoming,
   settings: arbSettings,
   sentVersions: arbSentVersions,
+  leftOut: arbLeftOut,
 });
 
 describe('SyncState survives a save/load round-trip', () => {
@@ -249,7 +264,7 @@ describe('SyncState survives a save/load round-trip', () => {
 
         // Every part (baselines, snapshots, reviews, conflicts, the declined
         // dismissedIncoming digests, the client-local settings, the sent
-        // versions, and the schema version) comes back equal, so all deferred
+        // versions, the recordings left out, and the schema version) comes back equal, so all deferred
         // state and policy persists across a restart.
         assert.deepStrictEqual(loaded, original);
       }),
@@ -268,7 +283,7 @@ describe('SyncState survives a save/load round-trip', () => {
     assert.equal(loaded.schema, SYNC_STATE_SCHEMA_VERSION);
   });
 
-  it('a populated SyncState with one baseline, review, conflict, dismissal, settings, and sent version round-trips (regression example)', async () => {
+  it('a populated SyncState with one baseline, review, conflict, dismissal, settings, sent version, and recording left out round-trips (regression example)', async () => {
     const store = makeInMemoryStore();
     const recording = {
       recording_id: 'rec-1',
@@ -325,6 +340,16 @@ describe('SyncState survives a save/load round-trip', () => {
       sentVersions: {
         'proj-1': { 'rec-4': ['digest-sent-1'] },
       },
+      leftOut: [
+        {
+          project_id: 'proj-1',
+          recording_id: 'rec-1',
+          projectName: 'Checkout',
+          recordingName: 'Add to cart',
+          reason: 'open',
+          wholeProject: false,
+        },
+      ],
     };
 
     await saveSyncState(store, state);

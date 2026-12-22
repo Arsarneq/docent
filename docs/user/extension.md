@@ -167,7 +167,7 @@ With Auto-sync off, the **Sync** button in the Projects list header runs one syn
 
 ### What a sync does
 
-A sync pulls the server's projects, reconciles them with yours, and pushes your changes back. It ends with "Everything up to date" or a summary with counts of pushed and pulled projects, skipped incompatible projects (each with its reason), auto-applied updates and deletions, changes to review, conflicts, and errors. When anything needs your attention, the summary says so and the affected rows are marked in the list.
+A sync pulls the server's projects, reconciles them with yours, and pushes your changes back. It ends with "Everything up to date" or a summary with counts of pushed and pulled projects, skipped incompatible projects (each with its reason), auto-applied updates and deletions, changes to review, conflicts, recordings [left out](#recordings-a-sync-leaves-out), and errors. When anything needs your attention, the summary says so and the affected rows are marked in the list.
 
 Deleting a recording that was synced takes it out of your projects at once. Until a sync shows that the server no longer holds it, Docent keeps the versions of it this device knows in its sync records on this device, so that the deletion reaches the server and the recording does not come back here. Those records are not exported, and a sync does not send them.
 
@@ -176,9 +176,22 @@ Deleting a project removes it from this device only: a sync cannot delete a proj
 - To take a project's recordings off the server, delete the recordings and sync. If the sync shows a conflict on one of them, keep its deleted side and sync again. Then sync once more, and only then delete the project; each of these syncs must end without an error. A later sync brings the project back empty.
 - To remove a project from every device, remove it on the sync server itself, which Docent cannot do. How you do that depends on the server. After that, each device offers the deletion as a [review](#resolve-a-review), unless **Auto-accept deletions** is on; a device where the project was changed shows a [conflict](#resolve-a-conflict) instead.
 
-You can keep working while a sync runs, manual or automatic: what you record, create, change or delete meanwhile is kept. A change you make while the sync is sending your changes to the server reaches it with the next sync. When any sync ends, you stay where you are and the view is refreshed. A recording you have open when the sync reconciles is kept as it is, and the steps you commit in it reach the server with the first sync after you leave it. A sync never stops your recording: if you start recording before the sync reconciles, the sync stops and changes nothing. A sync you started with **Sync** then shows the recording message below; an automatic one ends without a message. If the sync removed the project you had open in its project view, you are taken to the projects list and told what was removed. A review or conflict you had open is shown again as the sync left it, or closed with a message when nothing is left to resolve.
+You can keep working while a sync runs, manual or automatic: what you record, create, change or delete meanwhile is kept. A change you make while the sync is sending your changes to the server reaches it with the next sync. When any sync ends, you stay where you are and the view is refreshed. What a sync does with a recording you have open is under [Recordings a sync leaves out](#recordings-a-sync-leaves-out). A sync never stops your recording: if you start recording before the sync reconciles, the sync stops and changes nothing. A sync you started with **Sync** then shows the recording message below; an automatic one ends without a message. If the sync removed the project you had open in its project view, you are taken to the projects list and told what was removed. A review or conflict you had open is shown again as the sync left it, or closed with a message when nothing is left to resolve.
 
-Actions you captured but did not commit keep the recording they wait for as it is: a sync, manual or automatic and with the side panel open or closed, neither changes that recording, nor sends the steps you committed in it, nor removes its project while they wait. They stop waiting for it when you commit or discard them, or when you open or create a project or delete that recording or its project ([Pending actions](#pending-actions)); the next sync then takes in what waited.
+### Recordings a sync leaves out
+
+A sync does not touch a recording the server already holds while a side panel has it open or while captured actions wait for it: it does not change the recording, send the steps you committed in it, or remove its project. Captured actions hold it with the side panel closed too, until you commit or discard them, open or create a project, or delete that recording or its project ([Pending actions](#pending-actions)). A recording that is new to the server is sent even while it is open.
+
+When something waits to be synced in such a recording, the summary counts it and names it. A notice above your projects names it too, after any sync, automatic ones included, until a sync reads its project and leaves nothing of it out:
+
+| The line says the recording               | What to do                                                                                                                                                                                                                      |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| was open                                  | Leave the recording in every window that shows it.                                                                                                                                                                              |
+| had captured actions that were in no step | Where the recording is open, commit the actions with **Done this step** or discard them with **Clear**, then leave it. If you have left it and the next sync still names it, open it, which discards the actions, and leave it. |
+
+The next sync then takes it. A recording in a project that was deleted on the server is named the same way, and holds the whole project until you have done the same.
+
+### When a sync halts
 
 A sync can instead halt:
 
