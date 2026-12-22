@@ -1237,8 +1237,8 @@ impl FieldAncestors {
 /// The identities of the nodes of a description's path that it shows to be
 /// at or above an editable element: every node where the element or a node
 /// of the path is editable (from the outermost editable node up), and the
-/// nodes up to the innermost holder its search found, every node above the
-/// element where that search did not finish.
+/// nodes up to the innermost holder its search found. A search whose walks
+/// did not finish adds none.
 pub fn nodes_above_a_field(props: &NativeElementProperties) -> Vec<Vec<i32>> {
     let chain = &props.chain;
     let count = chain.len();
@@ -1256,8 +1256,9 @@ pub fn nodes_above_a_field(props: &NativeElementProperties) -> Vec<Vec<i32>> {
         HeldRegions::Read {
             innermost_holder, ..
         } => upto = upto.max(*innermost_holder),
-        HeldRegions::Unfinished { .. } => upto = upto.max(count.checked_sub(2)),
-        HeldRegions::Unknown => {}
+        // Walks that did not finish show no node to be above a field; what
+        // they passed is kept by the search itself.
+        HeldRegions::Unfinished { .. } | HeldRegions::Unknown => {}
     }
     upto.map(|upto| {
         chain[..=upto]
@@ -5171,6 +5172,15 @@ mod tests {
             },
         );
         assert_eq!(nodes_above_a_field(&searched), vec![vec![1], vec![2]]);
+        // A search whose walks did not finish shows no node to be above a
+        // field: it records nothing of the path but what is editable.
+        let unfinished = chain_props(click_chain.clone(), HeldRegions::unfinished(&click_chain));
+        assert!(nodes_above_a_field(&unfinished).is_empty());
+        // Where it reached an editable element, the path above that element
+        // is recorded: here the described element itself.
+        let mut reached = unfinished.clone();
+        reached.is_text_field = true;
+        assert_eq!(nodes_above_a_field(&reached).len(), click_chain.len());
         // A record past its cap counts every node.
         let mut full = FieldAncestors::default();
         for id in 0..=FIELD_ANCESTORS_KEPT as i32 {
