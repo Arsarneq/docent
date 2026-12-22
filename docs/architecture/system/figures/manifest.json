@@ -1,16 +1,12 @@
 {
   "tool": "likec4@1.62.0",
-  "sources": "545c05a761e6c8260792d571a583173dfb9405fa0f274a061832ac06838f2f20",
+  "sources": "3f380551b9d4e3f362eba3d5321ea347aa32a1d4d499c48bcf0304143ed40417",
   "pictures": {
+    "context.png": "32f1d2a21298db8bde83f50807d0392a2c331a388d7e00f2671ae17f2aa63ef3",
     "desktop.png": "3ee621db82cb3b05e50527d6c8553280ef14ba89d5b31a71177fd3d3c36dbe3c",
-    "desktopCapture.png": "00c05158a5d9db0618a0a224d3f1f2078b32fee23ea9c82da6edbb6d20d926bd",
-    "desktopCommit.png": "0ce57b871f1fa9f6a593effe91e42d442522e4905fb0e344901e24ec8ee9570f",
-    "desktopContext.png": "97f4e4a9048cf900ced99834e10a68aff4bcdd308859368bc1bb58140946d19d",
-    "desktopSave.png": "9a55f24d48254ec553b4d002b8c9b929d8a4a73cf9652fd425b9ba33b61da8cd",
+    "desktopStep.png": "72cd12cef1c4c9c33dc6ca36fbbec54821e230296c24b86adec69db29f4cd440",
     "extension.png": "b6d65f33d30465693b8eb28879c7133c47ba796b07886ff9feb26b22e339e8ca",
-    "extensionCapture.png": "324f2954c5277c91c11ec5f06c5e4fd2f10277e9d83053abbd0f2037834173ad",
-    "extensionCommit.png": "9890d63c7a2d9e92bc6493b51cbcc781bfa5eacdd24467609d9c78a93f2a18de",
-    "extensionContext.png": "e7ad9dfc6b94683ddb61a70db8d14cd0f3effb2857458d1d3a315a6dac6ed306",
+    "extensionStep.png": "e6d0f42aac4c9d57382b16fa9f11c2536732f38c7a47c1b7a2fad5ee1d06f232",
     "syncCycle.png": "ab16a265ba42258ce969c8395aa9775d9f382f5e80fe058173eeefaccd62332a"
   }
 }

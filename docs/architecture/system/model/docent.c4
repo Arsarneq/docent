@@ -88,14 +88,9 @@ model {
 }
 
 views {
-  view extensionContext {
-    title 'The Chrome extension and what is around it'
-    include person, pages, ext, local, extfile, endpoint, server
-  }
-
-  view desktopContext {
-    title 'The desktop application and what is around it'
-    include person, apps, desk, deskfile, endpoint, server
+  view context {
+    title 'Docent and what is around it'
+    include person, pages, apps, ext, desk, local, extfile, deskfile, endpoint, server
   }
 
   view extension of ext {
@@ -108,18 +103,14 @@ views {
     include desk.*
   }
 
-  dynamic view extensionCapture {
-    title 'The extension captures an action'
-    ext.rec -> ext.rec 'Observes what the person does in the page'
+  dynamic view extensionStep {
+    title 'From a user action to a recorded step, in the extension'
+    person -> ext.rec 'Acts in the page'
     ext.rec -> ext.sw 'APPEND_ACTION, password values already masked'
     ext.sw -> ext.sw 'Check the sending frame, stamp the context, mask sensitive values'
     ext.sw -> ext.cs 'Append to the pending buffer in chrome.storage.local'
     ext.cs -> ext.sp 'Change signal, the live list shows the action'
-  }
-
-  dynamic view extensionCommit {
-    title 'The extension commits a step'
-    ext.sp -> ext.sp 'The person adds step context and commits the step'
+    person -> ext.sp 'Adds step context and commits the step'
     ext.sp -> ext.sw 'RECORDING_STOP'
     ext.sw -> ext.rec 'END_TYPING'
     ext.rec -> ext.sw 'APPEND_ACTION for typing not yet written'
@@ -128,25 +119,17 @@ views {
     ext.sw -> ext.sp 'The committed step'
   }
 
-  dynamic view desktopCapture {
-    title 'The desktop application captures an action'
-    desk.cap -> desk.cap 'Observes what the person does in the target application'
+  dynamic view desktopStep {
+    title 'From a user action to a recorded step, in the desktop application'
+    person -> desk.cap 'Acts in the target application'
     desk.cap -> desk.cap 'Give the event its place in the order, describe the element, build the action, mask password values'
     desk.cap -> desk.ad 'capture:action'
     desk.ad -> desk.ad 'Put the action in its place, mask sensitive values'
     desk.ad -> desk.dp 'The live list shows the action'
-  }
-
-  dynamic view desktopCommit {
-    title 'The desktop application commits a step'
-    desk.dp -> desk.dp 'The person adds step context and commits the step'
+    person -> desk.dp 'Adds step context and commits the step'
     desk.dp -> desk.cmd 'stop_capture'
     desk.cap -> desk.ad 'capture:action for actions still under way, then barrier_complete'
     desk.dp -> desk.dp 'Step added to the model, pending list emptied'
-  }
-
-  dynamic view desktopSave {
-    title 'The desktop application saves the session after a commit'
     desk.dp -> desk.cmd 'save_state'
     desk.cmd -> desk.sf 'Write a temporary file, then replace the session file'
   }

@@ -10,15 +10,7 @@ The words used throughout: a **project** holds **recordings**, a recording holds
 
 ## Docent and what is around it
 
-Docent is two applications. Each records one kind of program and talks to its own surroundings.
-
-### The Chrome extension and what is around it
-
-![The person demonstrates a workflow in web pages, the Chrome extension observes the user actions, and the extension talks to a local process over the opt-in control channel, to its .docent.json file by export and import, to the configured HTTP endpoint by dispatch and to the sync server](figures/extensionContext.png)
-
-### The desktop application and what is around it
-
-![The person demonstrates a workflow in Windows applications, the desktop application observes the user actions, and the application talks to its .docent.json file by export and import, to the configured HTTP endpoint by dispatch and to the sync server](figures/desktopContext.png)
+![The person demonstrates a workflow in web pages and in Windows applications. The Chrome extension observes the user actions in the pages and the desktop application those in the applications. The extension talks to a local process over the opt-in control channel. Each of the two exports to and imports from its own .docent.json file, dispatches to the HTTP endpoint the person configured and syncs with the sync server the person hosts](figures/context.png)
 
 The person also works in Docent's own panel on either platform: there they start and stop capture, add each step's context and commit the step.
 
@@ -128,33 +120,17 @@ Drawn from: [Persistence](persistence.md); [Extension runtime ERT-1, ERT-3 and P
 
 ## From a user action to a recorded step
 
-A captured action first waits in the pending list. It becomes part of the recording when the person commits the step it belongs to. The commit figures show a commit made while capture is on.
+A captured action first waits in the pending list. It becomes part of the recording when the person commits the step it belongs to. Both figures show a commit made while capture is on.
 
 ### In the extension
 
-**An action is captured.**
-
-![The recorder observes what the person does and sends APPEND_ACTION with password values masked, the service worker checks the sending frame, stamps the context, masks sensitive values and appends to the pending buffer in chrome.storage.local, and the change signal shows the action in the side panel](figures/extensionCapture.png)
-
-**The step is committed.**
-
-![The person commits in the side panel, the side panel sends RECORDING_STOP, the service worker sends END_TYPING and the recorder answers with typing not yet written, then STEP_COMMIT adds the step to the model and empties the pending buffer, in chrome.storage.local, and returns the committed step](figures/extensionCommit.png)
+![The person acts in the page, the recorder sends APPEND_ACTION with password values masked, the service worker checks the sending frame, stamps the context, masks sensitive values and appends to the pending buffer in chrome.storage.local, and the change signal shows the action in the side panel. The person then adds step context and commits in the side panel, the side panel sends RECORDING_STOP, the service worker sends END_TYPING and the recorder answers with typing not yet written, then STEP_COMMIT adds the step to the model and empties the pending buffer, in chrome.storage.local, and returns the committed step](figures/extensionStep.png)
 
 Drawn from: [Extension runtime](../application/extension/runtime.md#capture-path) (Capture path, Panel protocol, Storage keys and write ownership, Change signals); [Extension capture ECP-3, ECP-9 and ECP-15](../application/extension/capture-principles.md).
 
 ### In the desktop application
 
-**An action is captured.**
-
-![The capture layer observes what the person does, gives the event its place in the order, describes the element, builds the action and masks password values, sends capture:action to the platform adapter, which puts the action in its place and masks sensitive values, and the live list in the panel shows it](figures/desktopCapture.png)
-
-**The step is committed.**
-
-![The person commits in the panel, the panel invokes stop_capture, the capture layer sends the actions still under way and then barrier_complete, and the panel adds the step to the model and empties the pending list](figures/desktopCommit.png)
-
-**The session is saved.**
-
-![The panel invokes save_state, and the commands write a temporary file and then replace the session file](figures/desktopSave.png)
+![The person acts in the target application, the capture layer gives the event its place in the order, describes the element, builds the action and masks password values, and sends capture:action to the platform adapter, which puts the action in its place and masks sensitive values, and the live list in the panel shows it. The person then adds step context and commits in the panel, the panel invokes stop_capture, the capture layer sends the actions still under way and then barrier_complete, the panel adds the step to the model and empties the pending list and invokes save_state, and the commands write a temporary file and then replace the session file](figures/desktopStep.png)
 
 With capture off, the panel calls `commit_barrier` in place of `stop_capture`.
 
@@ -190,8 +166,8 @@ No check in CI holds this document to its owning documents, and the [area map](.
 - **Where it is recorded.** The pull request's change record says in one line what the change did to this document, or that it left it as it is.
 - **What would let a script ask.** With this document in the doc sets of the code areas it describes, the docs-disposition check would ask every change to those areas for a line about it.
 - **Names are spelled as the owning document spells them**, so the search finds them. A figure shows only parts, stores and messages an owning document names.
-- **A figure stays small.** One figure answers one question with about six boxes, seven at most. A figure that needs more is split.
-- **A figure is looked at before it lands.** The layout is automatic, so the author and the reviewer each look at the rendered figure, at the width GitHub's page gives it and at a phone's width: no line or label may cover another so that the meaning is lost, and the text reads without zooming. A flow drawn as lanes side by side is kept to four lanes, and its smallest text is small at the page's width: it reads in full once the picture is opened. At a phone's width a figure up to two boxes wide reads as it is, and a wider one reads once opened and turned. A figure that fails is split or laid out again.
+- **A figure has one point, and tells it whole.** Before drawing a figure, and before judging one, say what it must tell its reader. It is right when it tells that clearly and in one piece: a flow is shown from its first step to its last, with who acts. A figure is split only where the split helps the reader, never to make it narrower. A wide figure is opened in full size, and that is fine.
+- **A figure is looked at before it lands.** The layout is automatic, so the author and the reviewer each look at the rendered picture: no line or label may cross or cover another so that the meaning is lost. A figure that fails is laid out again, in the model or by its layout, until it reads.
 - **The figures are views of one model.** The model is text, in [`model/`](model/docent.c4), written for [LikeC4](https://likec4.dev/): a part, a store or an arrow between parts is stated once there, and a figure of parts is a view that picks from it. A flow is a view that writes its own steps, in order, between parts the model declares, so a message that changes is corrected in the model's arrow and in each flow that sends it. A change to a figure is a change to the model, reviewed as a diff like any other line. Each picture's alt text, which a screen reader reads in the picture's place, is written in this document and corrected with it.
 - **The pictures are built, never drawn by hand.** `npm run build:architecture-figures` draws every view into [`figures/`](figures/) and records beside them what they were drawn from. It runs the pinned version of the tool through `npx`, and the tool draws in a headless Chromium: where that browser is missing, the tool prints the command that installs it. `npm run lint:architecture-figures` fails, in CI too, when the model has changed since the pictures were built, when a picture is not the one the build drew, when a view and its picture do not pair, or when a picture and the documents that show it do not. That check shows that a picture is current, never that it can be read.
 - **Detail stays in the owning document.** A fact that needs more than a row or an arrow belongs there, with a link from here.
