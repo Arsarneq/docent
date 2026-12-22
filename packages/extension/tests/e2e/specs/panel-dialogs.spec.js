@@ -328,6 +328,7 @@ test('a step changed elsewhere while its delete question is open leaves the reco
   await expect(page.locator('#view-recording')).toBeVisible();
   await expect(page.locator('#recording-badge')).toHaveText('Recording');
   await expect(page.locator('#step-list li')).toHaveCount(0);
+  await expect(page.locator('#narration-input')).toBeFocused();
 });
 
 test('deleting a step asks in the panel, and Cancel keeps it', async ({
