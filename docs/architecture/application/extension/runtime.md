@@ -376,7 +376,7 @@ for an existing key, MUST extend these tables in the same change.
 | `docentSyncApiKey`        | Sync API key, stored as an encrypted envelope                                                                                                                                                                                                                                                            | Side panel                                                                      |
 | `docentTheme`             | Theme setting                                                                                                                                                                                                                                                                                            | Side panel                                                                      |
 | `docentRecordingMode`     | Default step-context mode (narration / simple)                                                                                                                                                                                                                                                           | Side panel                                                                      |
-| `docentSyncState`         | The durable sync reconcile state blob: baselines, snapshots, reviews, conflicts, the recordings the last cycle left out and sync settings among them — the sync-state store holds the set                                                                                                                | Service worker, through the shared sync-store helpers over the platform adapter |
+| `docentSyncState`         | The durable sync reconcile state blob: baselines, snapshots, reviews, conflicts, the recordings syncs have left out and sync settings among them — the sync-state store holds the set                                                                                                                    | Service worker, through the shared sync-store helpers over the platform adapter |
 
 `chrome.storage.session` (held in memory by the browser, cleared on browser
 restart):
@@ -397,12 +397,12 @@ together, so they read as a consistent pair.
 
 Five keys double as change signals, watched through `chrome.storage.onChanged`:
 
-| Watcher                | Key                  | Drives                                                                                   |
-| ---------------------- | -------------------- | ---------------------------------------------------------------------------------------- |
-| Panel                  | `pendingActions`     | The live captured-actions list                                                           |
-| Panel                  | `pendingCount`       | Commit-button state                                                                      |
-| Panel                  | `docentStorageQuota` | The pressure banner                                                                      |
-| Panel                  | `docentSyncState`    | Sync attention indicators, the notice of what the last sync left out, and settings state |
-| Worker                 | `recording`          | Injection, the frame-registry clear, and the capture mirror                              |
-| Worker                 | `docentSyncState`    | The Auto-Sync trigger                                                                    |
-| Each injected recorder | `recording`          | Activating and deactivating the recorder in place                                        |
+| Watcher                | Key                  | Drives                                                                               |
+| ---------------------- | -------------------- | ------------------------------------------------------------------------------------ |
+| Panel                  | `pendingActions`     | The live captured-actions list                                                       |
+| Panel                  | `pendingCount`       | Commit-button state                                                                  |
+| Panel                  | `docentStorageQuota` | The pressure banner                                                                  |
+| Panel                  | `docentSyncState`    | Sync attention indicators, the notice of the recordings left out, and settings state |
+| Worker                 | `recording`          | Injection, the frame-registry clear, and the capture mirror                          |
+| Worker                 | `docentSyncState`    | The Auto-Sync trigger                                                                |
+| Each injected recorder | `recording`          | Activating and deactivating the recorder in place                                    |

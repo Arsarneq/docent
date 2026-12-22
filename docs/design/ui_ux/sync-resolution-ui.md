@@ -18,9 +18,9 @@ Both panels derive and render this UI from the shared [`sync-conflict-ui.js`](..
 
 ## What the last sync left out
 
-- The panel says which recordings a cycle left out ([§SP-7](../../api/sync-protocol.md#sync-behavior)) in two places, with the same lines from the module's `leftOutText`: in the summary of a sync the person asked for, beside the count, and in a notice above the projects list (`role="status"`) after any sync, automatic ones included.
+- The panel says which recordings a cycle left out ([§SP-7](../../api/sync-protocol.md#sync-behavior)) in two places, in the words of the module's `leftOutText`: in the summary of a sync the person asked for, beside the count, and in a notice above the projects list (`role="status"`) after any sync, automatic ones included.
 - Each line names one recording and its project, why it was left out, and what the person can do. The guide's [Recordings a sync leaves out](../../user/extension.md#recordings-a-sync-leaves-out) has the walkthrough.
-- The notice is drawn from the durable sync state, where a cycle replaces the entries of each project it read, so an entry goes with the first cycle that reads its project and leaves nothing of it out. It is hidden while no sync server is set.
+- The notice is drawn from the durable sync state, where a cycle replaces the entries of each project it read, so an entry goes with the first cycle that reads its project and leaves nothing of it out, and after a cycle that could not read a project the notice names more than that cycle's summary. It is hidden while no sync server is set.
 - It is not a badge: nothing in it waits for a decision.
 
 ## The review view

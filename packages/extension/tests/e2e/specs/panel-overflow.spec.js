@@ -108,7 +108,7 @@ for (const width of WIDTHS) {
       // What the last sync left out, as the panel writes it above the projects.
       await panelPage.locator('#sync-left-out').evaluate(
         (el, [recording, project]) => {
-          el.textContent = `Left out of the last sync. The next sync takes each of these once you have done this:\n• "${recording}" in "${project}" was open: leave it in every window that shows it.`;
+          el.textContent = `Left out of sync. The next sync takes each of these once you have done this:\n• "${recording}" in "${project}" was open: leave it in every window that shows it.`;
           el.classList.remove('hidden');
         },
         [LONG_RECORDING, LONG_PROJECT],

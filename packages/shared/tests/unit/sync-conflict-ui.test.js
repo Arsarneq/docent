@@ -761,7 +761,7 @@ describe('the text of a sync that ends', () => {
   it('regression_1168_names_an_open_recording_the_sync_left_out', () => {
     assert.equal(
       syncSummaryText(result({ pulled: ['p1'], leftOut: [flow()] })),
-      `Pulled 1 project. Left out 1 recording.\n\nLeft out of the last sync. The next sync takes each of these once you have done this:\n${OPEN_LINE}`,
+      `Pulled 1 project. Left out 1 recording.\n\nLeft out of sync. The next sync takes each of these once you have done this:\n${OPEN_LINE}`,
     );
   });
 
@@ -769,14 +769,14 @@ describe('the text of a sync that ends', () => {
     const text = syncSummaryText(result({ leftOut: [flow({ reason: 'pending-actions' })] }));
     assert.equal(
       text,
-      `Left out 1 recording.\n\nLeft out of the last sync. The next sync takes each of these once you have done this:\n${PENDING_LINE}`,
+      `Left out 1 recording.\n\nLeft out of sync. The next sync takes each of these once you have done this:\n${PENDING_LINE}`,
     );
   });
 
   it('says of a project deleted on the server that it waits for the recording', () => {
     assert.equal(
       leftOutText([flow({ wholeProject: true })]),
-      'Left out of the last sync. The next sync takes each of these once you have done this:\n' +
+      'Left out of sync. The next sync takes each of these once you have done this:\n' +
         '• "Flow" in "Synced", a project deleted on the server, was open: leave it in every window that shows it.',
     );
   });

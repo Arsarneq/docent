@@ -872,7 +872,7 @@ function leftOutLine(item) {
 export function leftOutText(leftOut) {
   if (!leftOut?.length) return '';
   return [
-    'Left out of the last sync. The next sync takes each of these once you have done this:',
+    'Left out of sync. The next sync takes each of these once you have done this:',
     ...leftOut.map(leftOutLine),
   ].join('\n');
 }
