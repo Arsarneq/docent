@@ -5062,15 +5062,20 @@ fn describe_focus_change<B: AccessibilityBackend>(
         root => root,
     };
     let stands = || backend.focus_epoch() == epoch && backend.is_foreground_window(window);
-    let element = backend
-        .describe_focus_event(window, object, child)
-        .or_else(|| {
-            // The desktop itself names no control and takes no key.
-            if !stands() || backend.focused_is_desktop() {
-                return None;
-            }
-            backend.focused_element().filter(|_| stands())
-        })?;
+    // Made for the keys, which give it up after a short while
+    // ([`FocusLooks::WAIT`]): with the typing worker's short wait on the
+    // window's search.
+    let element = backend.bounded(|| {
+        backend
+            .describe_focus_event(window, object, child)
+            .or_else(|| {
+                // The desktop itself names no control and takes no key.
+                if !stands() || backend.focused_is_desktop() {
+                    return None;
+                }
+                backend.focused_element().filter(|_| stands())
+            })
+    })?;
     Some((root, element))
 }
 
@@ -10451,6 +10456,27 @@ mod tests {
         };
         assert_eq!(bounded_reads(7), vec![true]);
         assert_eq!(bounded_reads(0), vec![false]);
+    }
+
+    #[test]
+    fn the_element_a_focus_change_names_for_the_keys_is_described_with_the_short_wait() {
+        // The keys of a dialog just opened take the element described at its
+        // focus change, and give it up after a short while: a description
+        // that waited on the dialog's first search would come too late.
+        let backend = NamesBackend {
+            focused: Mutex::new(
+                [ElementDescription {
+                    tag: "Edit".into(),
+                    selector: "Window:Save As > Edit".into(),
+                    ..Default::default()
+                }]
+                .into(),
+            ),
+            ..Default::default()
+        };
+        let described = describe_focus_change(&backend, 1, 0, 0, 0);
+        assert!(described.is_some());
+        assert_eq!(*backend.focus_read_bounded.lock().unwrap(), vec![true]);
     }
 
     #[test]
