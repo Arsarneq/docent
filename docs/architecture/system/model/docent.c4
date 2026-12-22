@@ -1,0 +1,150 @@
+// The architecture model of Docent. Every figure in
+// docs/architecture/system/overview.md is a view of this one model.
+//
+// The parts, the stores and the arrows between them are stated once, in
+// `model`. A flow (`dynamic view`) writes its own steps, in order, between
+// parts the model declares. After any change here:
+//   npm run build:architecture-figures
+
+specification {
+  element person {
+    style { shape person; size sm }
+  }
+  // Something Docent talks to and does not own.
+  element outside {
+    style { size sm }
+  }
+  element file {
+    style { shape storage; size sm }
+  }
+  element application {
+    style { size sm }
+  }
+  element part {
+    style { size sm }
+  }
+  element store {
+    style { shape storage; size sm }
+  }
+}
+
+model {
+  person = person 'Person'
+
+  pages = outside 'Web pages in the browser'
+  apps = outside 'Windows applications'
+  local = outside 'Local process on the same machine'
+  endpoint = outside 'HTTP endpoint the person configured'
+  server = outside 'Sync server the person hosts'
+  extfile = file 'Extension .docent.json file'
+  deskfile = file 'Desktop .docent.json file'
+
+  ext = application 'Chrome extension' {
+    rec = part 'Recorder' 'Content script in each recorded frame'
+    sw = part 'Service worker' 'Owns the model, runs sync'
+    sp = part 'Side panel' 'The UI'
+    cs = store 'chrome.storage'
+
+    rec -> sw 'APPEND_ACTION'
+    sp -> sw 'panel protocol requests'
+    sw -> cs 'writes model, pending buffer, sync state'
+    sp -> cs 'writes settings'
+    cs -> sp 'watched keys'
+  }
+
+  desk = application 'Desktop application (Windows)' {
+    cap = part 'Capture layer' 'Rust: input hooks, UI Automation workers'
+    ad = part 'Platform adapter' 'Holds the pending list'
+    dp = part 'Panel in the webview' 'The UI, owns the model, runs sync'
+    cmd = part 'Commands' 'Rust: capture control, session, HTTP'
+    sf = store 'session.json'
+    cm = store 'Windows Credential Manager'
+
+    cap -> ad 'capture:action events'
+    ad -> dp 'pending actions'
+    dp -> cmd 'invoke'
+    cmd -> sf 'reads and writes'
+    cmd -> cm 'reads and writes'
+  }
+
+  // What both applications run, as the sync figure names it.
+  sync = application 'Sync, as both applications run it' {
+    host = part 'Host of the model' 'The service worker in the extension, the panel in the desktop application'
+    client = part 'Shared sync client'
+    state = store 'Sync state'
+  }
+
+  person -> pages 'demonstrates a workflow'
+  person -> apps 'demonstrates a workflow'
+  pages -> ext 'user actions observed'
+  apps -> desk 'user actions observed'
+  ext -> local 'control channel, opt-in, both ways'
+  ext -> extfile 'export and import'
+  desk -> deskfile 'export and import'
+  ext -> endpoint 'dispatch'
+  desk -> endpoint 'dispatch'
+  ext -> server 'sync, both ways'
+  desk -> server 'sync, both ways'
+}
+
+views {
+  view context {
+    title 'Docent and what is around it'
+    include person, pages, apps, ext, desk, local, extfile, deskfile, endpoint, server
+  }
+
+  view extension of ext {
+    title 'The parts of the extension'
+    include ext.*
+  }
+
+  view desktop of desk {
+    title 'The parts of the desktop application'
+    include desk.*
+  }
+
+  dynamic view extensionStep {
+    title 'From a user action to a recorded step, in the extension'
+    person -> ext.rec 'Acts in the page'
+    ext.rec -> ext.sw 'APPEND_ACTION, password values already masked'
+    ext.sw -> ext.sw 'Check the sending frame, stamp the context, mask sensitive values'
+    ext.sw -> ext.cs 'Append to the pending buffer in chrome.storage.local'
+    ext.cs -> ext.sp 'Change signal, the live list shows the action'
+    person -> ext.sp 'Adds step context and commits the step'
+    ext.sp -> ext.sw 'RECORDING_STOP'
+    ext.sw -> ext.rec 'END_TYPING'
+    ext.rec -> ext.sw 'APPEND_ACTION for typing not yet written'
+    ext.sp -> ext.sw 'STEP_COMMIT'
+    ext.sw -> ext.cs 'Step added to the model, pending buffer emptied, in chrome.storage.local'
+    ext.sw -> ext.sp 'The committed step'
+  }
+
+  dynamic view desktopStep {
+    title 'From a user action to a recorded step, in the desktop application'
+    person -> desk.cap 'Acts in the target application'
+    desk.cap -> desk.cap 'Give the event its place in the order, describe the element, build the action, mask password values'
+    desk.cap -> desk.ad 'capture:action'
+    desk.ad -> desk.ad 'Put the action in its place, mask sensitive values'
+    desk.ad -> desk.dp 'The live list shows the action'
+    person -> desk.dp 'Adds step context and commits the step'
+    desk.dp -> desk.cmd 'stop_capture'
+    desk.cap -> desk.ad 'capture:action for actions still under way, then barrier_complete'
+    desk.dp -> desk.dp 'Step added to the model, pending list emptied'
+    desk.dp -> desk.cmd 'save_state'
+    desk.cmd -> desk.sf 'Write a temporary file, then replace the session file'
+  }
+
+  dynamic view syncCycle {
+    title 'A sync cycle'
+    sync.host -> sync.client 'Run a cycle'
+    sync.client -> sync.host 'Is capture running? Which recordings are open or hold pending actions? A running capture stops the cycle'
+    sync.client -> server 'Pull: GET /projects, then GET /projects/:id for each project'
+    sync.client -> sync.state 'Reconcile step: read'
+    sync.client -> sync.host 'Reconcile step: read the local projects, ask the same questions again'
+    sync.client -> sync.client 'Reconcile step: reconcile each project and recording against the last agreed state'
+    sync.client -> sync.host 'Reconcile step: put the reconciled projects in place'
+    sync.client -> sync.state 'Reconcile step: save'
+    sync.client -> server 'Push: PUT /projects/:id for each project that must reach the server'
+    sync.client -> sync.host 'Result, with what is left for the person'
+  }
+}
