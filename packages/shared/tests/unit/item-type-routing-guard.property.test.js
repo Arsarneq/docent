@@ -13,9 +13,11 @@
  * version could be adopted without the user making the choice that interface is
  * meant to capture — silent data loss.
  *
- * `itemKind` is the single source of truth the two interfaces consult:
- *   - it reports `'review'` for a Review Unit, `'conflict'` for a Conflict Unit,
- *     and `null` for a Unit in the NONE state (no active item); and
+ * `itemNow` gives the kind the two interfaces go by, from the kind stored
+ * (`itemKind`) and the projects held here:
+ *   - it reports `'review'` for a Review Unit whose Unit still stands as the
+ *     cycle found it, `'conflict'` for a Conflict Unit, and `null` for a Unit in
+ *     the NONE state (no active item); and
  *   - `acceptReview` / `declineReview` act only when it returns `'review'`, while
  *     `resolveConflict` acts only when it returns `'conflict'`.
  * So opening an item with the wrong interface is rejected with

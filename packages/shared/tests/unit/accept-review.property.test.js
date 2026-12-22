@@ -140,7 +140,6 @@ const arbScenario = fc.record({
     maxLength: 2,
   }),
   projectPresentLocally: fc.boolean(),
-  seedStaleBaseline: fc.boolean(),
 });
 
 /**
@@ -203,41 +202,28 @@ function materializeRaw(scenario) {
       ),
     };
 
-    // The seeded stale baseline (when present) is the prior AGREED project: every
-    // sibling at a deliberately-distinct agreed version (name suffixed so its
-    // digest differs from the local sibling) plus a stale agreed version of the
-    // target recording. Proving these sibling entries are UNCHANGED after the
-    // accept is exactly the per-unit guarantee — the old whole-project rule
-    // would have overwritten them with the (changed) local siblings.
-    let seededBaseline = null;
-    let expectedBaselineAgreed;
-    if (scenario.seedStaleBaseline) {
-      const baselineSiblings = siblings.map((s) => ({ ...s, name: `${s.name}~baseline` }));
-      const baselineTarget = {
-        ...localTargetRecording,
-        name: `${localTargetRecording.name}~baseline`,
-      };
-      seededBaseline = buildProject(
-        project_id,
-        'baseline',
-        insertMid(baselineSiblings, baselineTarget),
-      );
-      // Per-unit advance: the current agreed project with ONLY the target
-      // recording's entry replaced by the resolved-against incoming version.
-      expectedBaselineAgreed = {
-        ...projectMetaSkeleton(seededBaseline),
-        recordings: seededBaseline.recordings.map((r) =>
-          r.recording_id === recording_id ? incoming : r,
-        ),
-      };
-    } else {
-      // No prior baseline: the per-unit advance records agreement on ONLY the
-      // target recording (the resolved-against incoming version) and none on the
-      // project's own fields, which carry only the project_id (sync-protocol
-      // SP-10). Siblings that were never agreed are NOT introduced into the
-      // baseline.
-      expectedBaselineAgreed = { project_id, recordings: [incoming] };
-    }
+    // The seeded baseline is the prior AGREED project: the target recording as
+    // it is here, since a review holds only while the unit is unchanged
+    // (sync-protocol SP-11), and every sibling at a deliberately distinct agreed
+    // version (name suffixed so its digest differs from the local sibling).
+    // Proving these sibling entries are UNCHANGED after the accept is exactly the
+    // per-unit guarantee.
+    const seededBaseline = buildProject(
+      project_id,
+      'baseline',
+      insertMid(
+        siblings.map((s) => ({ ...s, name: `${s.name}~baseline` })),
+        localTargetRecording,
+      ),
+    );
+    // Per-unit advance: the current agreed project with ONLY the target
+    // recording's entry replaced by the resolved-against incoming version.
+    const expectedBaselineAgreed = {
+      ...projectMetaSkeleton(seededBaseline),
+      recordings: seededBaseline.recordings.map((r) =>
+        r.recording_id === recording_id ? incoming : r,
+      ),
+    };
 
     return {
       level: 'recording',
@@ -277,15 +263,13 @@ function materializeRaw(scenario) {
     ? { ...localTargetProject, ...projectMetaSkeleton(incoming) }
     : incoming;
 
-  // The seeded baseline is the prior agreed project: its own fields stale, its
-  // recording at the local version (a review means the local side is unchanged).
-  const seededBaseline = scenario.seedStaleBaseline
-    ? buildProject(project_id, 'stale-baseline', localTargetProject.recordings)
-    : null;
+  // The seeded baseline is the prior agreed project, which the local one still
+  // equals (a review means the local side is unchanged).
+  const seededBaseline = localTargetProject;
   // Accepting into a local project advances the agreement on the own fields
   // alone, every recording entry as it was; a copy added whole is agreed whole.
   const expectedBaselineAgreed = scenario.projectPresentLocally
-    ? { ...projectMetaSkeleton(incoming), recordings: seededBaseline?.recordings ?? [] }
+    ? { ...projectMetaSkeleton(incoming), recordings: seededBaseline.recordings }
     : incoming;
 
   return {
@@ -318,12 +302,10 @@ describe('Accepting a Review item applies the incoming change, advances baseline
         const state = createEmptySyncState();
         upsertReview(state, m.unitRef, m.incoming, FIXED_NOW);
 
-        // Optionally seed a STALE baseline so we can prove accept advances the
-        // baseline PER-UNIT to the resolved-against incoming version, overwriting
-        // only the target entry and leaving sibling entries untouched.
-        if (m.seededBaseline) {
-          advanceBaseline(state, m.project_id, m.seededBaseline, FIXED_NOW);
-        }
+        // The baseline the unit still equals here: accept advances it PER-UNIT to
+        // the resolved-against incoming version, overwriting only the target entry
+        // and leaving sibling entries untouched.
+        advanceBaseline(state, m.project_id, m.seededBaseline, FIXED_NOW);
 
         // Snapshot the input projects to prove the array is not mutated in place.
         const inputSnapshot = structuredClone(m.localProjects);
@@ -400,19 +382,16 @@ describe('Accepting a Review item applies the incoming change, advances baseline
             'affected recording baseline entry must equal the incoming version',
           );
 
-          // sibling baseline entries are untouched. When a stale baseline
-          // was seeded, each sibling's baseline entry still equals its prior
+          // sibling baseline entries are untouched: each sibling's baseline entry still equals its prior
           // AGREED version (and NOT the changed local version), proving the
           // accept never advanced the whole-project baseline to the local state.
-          if (m.seededBaseline) {
-            for (const baselineSibling of m.seededBaseline.recordings) {
-              if (baselineSibling.recording_id === m.recording_id) continue;
-              assert.equal(
-                getRecordingBaselineDigest(baseline, baselineSibling.recording_id),
-                digestRecording(baselineSibling),
-                'sibling baseline entry must be left untouched',
-              );
-            }
+          for (const baselineSibling of m.seededBaseline.recordings) {
+            if (baselineSibling.recording_id === m.recording_id) continue;
+            assert.equal(
+              getRecordingBaselineDigest(baseline, baselineSibling.recording_id),
+              digestRecording(baselineSibling),
+              'sibling baseline entry must be left untouched',
+            );
           }
         } else {
           // Project-level: the agreement on the own fields is the incoming one.

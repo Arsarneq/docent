@@ -40,11 +40,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fc from 'fast-check';
 
-import {
-  resolveConflict,
-  DELETE_RESOLUTION,
-  shownConflictDigest,
-} from '../../conflict-resolution.js';
+import { resolveConflict, DELETE_RESOLUTION, shownItemDigest } from '../../conflict-resolution.js';
 import { buildResolvedState } from '../../sync-conflict-ui.js';
 import { createEmptySyncState, upsertConflict, getItem } from '../../sync-store.js';
 import { getBaseline } from '../../sync-baseline.js';
@@ -567,7 +563,7 @@ describe('a step record held with different content (sync protocol SP-16)', () =
   // when the decision arrived, so a sync that refreshed it while the question
   // was open turned a keep into a deletion, or adopted content nobody was shown.
   it('regression_noissue_a_keep_is_carried_out_only_on_the_conflict_as_shown', () => {
-    const shown = shownConflictDigest({ unitRef: 'p:r', local, incoming });
+    const shown = shownItemDigest({ unitRef: 'p:r', local, incoming });
     const refreshed = [
       ['the kept side became a deletion', null, DELETE_RESOLUTION],
       ['other content under the confirmed record', recording([step(U, 'a', 'other again')]), null],

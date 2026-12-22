@@ -46,10 +46,11 @@ import {
   syncSummaryText,
   leftOutText,
   askToKeepSide,
-  DISCARD_QUESTION_STALE,
+  decisionNotice,
   routeWorkflow,
 } from '../shared/sync-conflict-ui.js';
 import { resolveActiveSteps } from '../shared/lib/session.js';
+import { shownItemDigest } from '../shared/conflict-resolution.js';
 import adapter from './adapter-chrome.js';
 import { createControlChannelHost } from './control-channel-host.js';
 import { createControlExecutor, STORAGE_NOTICES, storageNotice } from './control-commands.js';
@@ -561,12 +562,14 @@ async function loadProjectsList(tell = dialogs.alert) {
     alertFailed('Loading projects', response, tell);
     return;
   }
+  const held = await heldProjects();
+  if (!held?.ok) alertFailed('Loading the badges', held, tell);
   const { projects } = response;
+  const indicators = held?.ok ? deriveIndicators(syncState, held.projects) : [];
   projectList.innerHTML = '';
   projectsEmpty.classList.toggle('hidden', projects.length > 0);
 
   const htmlItems = renderProjectListHtml(projects);
-  const indicators = deriveIndicators(syncState);
   projects.forEach((p, i) => {
     const wrapper = document.createElement('template');
     wrapper.innerHTML = htmlItems[i].trim();
@@ -714,7 +717,7 @@ function renderProjectDetail() {
   recordingsEmpty.classList.toggle('hidden', recordings.length > 0);
 
   const htmlItems = renderRecordingListHtml(recordings);
-  const indicators = deriveIndicators(syncState);
+  const indicators = deriveIndicators(syncState, [activeProject]);
   recordings.forEach((r, i) => {
     const wrapper = document.createElement('template');
     wrapper.innerHTML = htmlItems[i].trim();
@@ -2088,13 +2091,19 @@ function attachProjectRowBadges(li, badges) {
  *
  * @param {string} unitRef
  * @param {('review'|'conflict')} [requestedKind]
- * @returns {Promise<void>}
+ * @param {(text: string) => void} [tell] - says that the item could not be loaded
+ * @returns {Promise<boolean|void>} false when the item could not be loaded
  */
-async function openWorkflow(unitRef, requestedKind) {
+async function openWorkflow(unitRef, requestedKind, tell = dialogs.alert) {
   const opening = ++workflowOpenings;
-  const projects = await heldProjects();
+  const held = await heldProjects();
   // A later opening, or Back, started while this one waited: it decides the view.
   if (opening !== workflowOpenings) return;
+  if (!held?.ok) {
+    alertFailed('Loading the item', held, tell);
+    return false;
+  }
+  const { projects } = held;
   const { kind, html } = renderWorkflow(syncState, unitRef, requestedKind, projects);
   if (kind === null) {
     // Nothing to resolve (already resolved elsewhere) — just refresh the lists.
@@ -2103,27 +2112,26 @@ async function openWorkflow(unitRef, requestedKind) {
   }
   workflowUnitRef = unitRef;
   // The item this view shows: a choice taken here is bound to it (SP-16).
-  workflowItem = routeWorkflow(syncState, unitRef, requestedKind).item;
+  workflowItem = routeWorkflow(syncState, unitRef, requestedKind, projects).item;
   syncWorkflowBody.innerHTML = html;
   wireWorkflowActions();
   showView('syncWorkflow');
 }
 
 /**
- * The projects held here, which the review view of a project's own unit reads
- * to say what accepting it changes. They are asked of the worker each time,
- * not read from the rows this panel drew: another panel can delete a project
- * after the rows were drawn, and this panel's list is not redrawn for it.
- * Without them, as when the worker does not answer, the view summarizes the
- * incoming project as it does for a project not held here.
+ * The worker's answer with the projects held here, which the badges in the
+ * projects list and the resolution views read this device's side from (sync
+ * protocol SP-16). It is asked for each time, not read from the rows this panel
+ * drew: another panel can change or delete a project after the rows were drawn.
+ * Where it fails, nothing is drawn from what the last cycle recorded.
  *
- * @returns {Promise<object[]>}
+ * @returns {Promise<{ok: boolean, projects?: object[], error?: string}>}
  */
 async function heldProjects() {
   try {
-    return accepted(await send({ type: 'PROJECTS_GET_ALL' })).projects;
-  } catch {
-    return [];
+    return await send({ type: 'PROJECTS_GET_ALL' });
+  } catch (err) {
+    return { ok: false, error: err.message };
   }
 }
 
@@ -2134,8 +2142,8 @@ async function heldProjects() {
  */
 function wireWorkflowActions() {
   const handlers = {
-    [UI_ACTIONS.ACCEPT_REVIEW]: (ref) => runResolution({ action: 'accept', unitRef: ref }),
-    [UI_ACTIONS.DECLINE_REVIEW]: (ref) => runResolution({ action: 'decline', unitRef: ref }),
+    [UI_ACTIONS.ACCEPT_REVIEW]: (ref) => decideReview(ref, 'accept'),
+    [UI_ACTIONS.DECLINE_REVIEW]: (ref) => decideReview(ref, 'decline'),
     [UI_ACTIONS.RESOLVE_KEEP_LOCAL]: (ref) => resolveConflictSide(ref, 'local'),
     [UI_ACTIONS.RESOLVE_KEEP_INCOMING]: (ref) => resolveConflictSide(ref, 'incoming'),
   };
@@ -2144,6 +2152,22 @@ function wireWorkflowActions() {
       btn.addEventListener('click', () => handler(btn.dataset.unitRef ?? workflowUnitRef));
     });
   }
+}
+
+/**
+ * Accept or decline a Review, bound to the version this view showed (sync
+ * protocol SP-16).
+ *
+ * @param {string} unitRef
+ * @param {'accept'|'decline'} action
+ */
+async function decideReview(unitRef, action) {
+  const item = workflowItem?.unitRef === unitRef ? workflowItem : null;
+  if (!item) {
+    refreshSyncViews();
+    return;
+  }
+  await runResolution({ action, unitRef, shown: shownItemDigest(item) });
 }
 
 /**
@@ -2182,8 +2206,8 @@ async function resolveConflictSide(unitRef, side) {
  * resolution function to its projects and writes the sync state, as the one
  * writer of both. A decision it could not apply (the item is gone, needs the
  * other interface, changed after this view showed it, or would discard a step
- * version the person did not confirm) leaves the item, says so for the last
- * two, and the workflow is redrawn.
+ * version the person did not confirm) leaves the item, says so unless the item
+ * is gone, and the workflow is redrawn.
  *
  * @param {{ action: 'accept'|'decline'|'resolve', unitRef: string, side?: 'local'|'incoming', discard?: string[], shown?: string }} decision
  */
@@ -2192,9 +2216,8 @@ async function runResolution(decision) {
     const response = accepted(await send({ type: 'SYNC_DECIDE', ...decision }));
     syncState = await loadSyncState(adapterSyncStore);
     if (!response.applied) {
-      if (response.reason === 'stale' || response.reason === 'needs-confirmation') {
-        dialogs.alert(DISCARD_QUESTION_STALE);
-      }
+      const notice = decisionNotice(response.reason);
+      if (notice) dialogs.alert(notice);
       await openWorkflow(response.unitRef ?? workflowUnitRef, response.kind ?? undefined);
       return;
     }
@@ -2288,12 +2311,12 @@ async function refreshViewAfterSync(tell = dialogs.alert) {
 async function redrawOpenWorkflow(tell) {
   const unitRef = workflowUnitRef;
   if (renderWorkflow(syncState, unitRef).kind === null) {
-    const { projects } = accepted(await send({ type: 'PROJECTS_GET_ALL' }));
+    const held = await heldProjects();
     workflowUnitRef = null;
     await refreshSyncViews();
-    tell(syncSettledNotice(unitRef, projects));
+    tell(syncSettledNotice(unitRef, held?.projects));
   } else {
-    await openWorkflow(unitRef);
+    await openWorkflow(unitRef, undefined, tell);
   }
 }
 
@@ -2348,12 +2371,13 @@ async function returnToOpenWorkflow() {
     return;
   }
   if (renderWorkflow(syncState, unitRef).kind === null) {
-    const projects = await heldProjects();
+    const held = await heldProjects();
     await refreshSyncViews();
-    dialogs.alert(syncSettledNotice(unitRef, projects));
+    dialogs.alert(syncSettledNotice(unitRef, held?.projects));
     return;
   }
-  await openWorkflow(unitRef);
+  // Settings still shows after a failed load, so the next Back tries again.
+  if ((await openWorkflow(unitRef)) === false) workflowUnitRef = unitRef;
 }
 
 btnSettingsBack.addEventListener('click', returnFromSettings);

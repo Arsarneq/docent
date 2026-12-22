@@ -43,7 +43,12 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 
-import { resolveConflict, DELETE_RESOLUTION } from '../../conflict-resolution.js';
+import {
+  itemNow,
+  resolveConflict,
+  shownItemDigest,
+  DELETE_RESOLUTION,
+} from '../../conflict-resolution.js';
 import { buildResolvedState } from '../../sync-conflict-ui.js';
 import { createEmptySyncState, upsertConflict, getItem } from '../../sync-store.js';
 import { getBaseline, advanceBaseline } from '../../sync-baseline.js';
@@ -610,22 +615,45 @@ describe('buildResolvedState — what a kept version keeps', () => {
     return { result, live: m.live };
   };
 
-  it('keeping a version of a project that is no longer here, or with no name, applies nothing', () => {
+  it('a project deleted here while its conflict waits stays deleted or comes back whole, as the person chooses', () => {
     const mine = { ...buildProject('p1', []), name: 'Mine' };
     const theirs = { ...buildProject('p1', []), name: 'Theirs' };
-    for (const [projects, resolved] of [
-      [[], mine],
-      [[mine], { ...mine, name: undefined }],
+    for (const [side, held] of [
+      ['local', []],
+      ['incoming', ['Theirs']],
     ]) {
-      const m = jsonNormalize({ mine, theirs, projects, resolved });
+      const m = jsonNormalize({ mine, theirs });
       const state = createEmptySyncState();
       upsertConflict(state, 'p1', m.mine, m.theirs, FIXED_NOW);
-      const result = resolveConflict(state, m.projects, 'p1', m.resolved, { now: FIXED_NOW });
-      assert.equal(result.ok, false);
-      assert.equal(result.reason, 'apply-failed');
-      assert.equal(result.projects, m.projects, 'projects are returned unchanged');
-      assert.ok(getItem(state, 'p1'), 'the Conflict stays');
+      const { kind, item } = itemNow(state, 'p1', []);
+      assert.equal(kind, 'conflict');
+      assert.equal(item.local, null, 'this side is a deletion now');
+      const result = resolveConflict(state, [], 'p1', buildResolvedState(item, side), {
+        now: FIXED_NOW,
+        keep: side,
+        shown: shownItemDigest(item),
+      });
+      assert.equal(result.ok, true, String(result.reason));
+      assert.deepStrictEqual(
+        result.projects.map((p) => p.name),
+        held,
+      );
+      assert.equal(getItem(state, 'p1'), null, 'the Conflict is settled');
     }
+  });
+
+  it('keeping a version of a project with no name applies nothing', () => {
+    const mine = { ...buildProject('p1', []), name: 'Mine' };
+    const theirs = { ...buildProject('p1', []), name: 'Theirs' };
+    const m = jsonNormalize({ mine, theirs, resolved: { ...mine, name: undefined } });
+    const projects = [m.mine];
+    const state = createEmptySyncState();
+    upsertConflict(state, 'p1', m.mine, m.theirs, FIXED_NOW);
+    const result = resolveConflict(state, projects, 'p1', m.resolved, { now: FIXED_NOW });
+    assert.equal(result.ok, false);
+    assert.equal(result.reason, 'apply-failed');
+    assert.equal(result.projects, projects, 'projects are returned unchanged');
+    assert.ok(getItem(state, 'p1'), 'the Conflict stays');
   });
 
   it('regression_343_keeping_your_version_of_a_project_leaves_every_recording_as_this_device_holds_it', () => {

@@ -1949,4 +1949,62 @@ test.describe('Desktop Panel — Keeping your version of a conflicted recording'
 
     expect(await activeNarrations(page)).toEqual([]);
   });
+
+  // Regression: #1180 — the decision put back the version the last sync saw.
+  const openItem = async (page, kind) => {
+    await toProjects(page);
+    await openFromList(page, 'P');
+    const badge = page
+      .locator('#recording-list li', { hasText: 'R' })
+      .locator('[data-action="open-workflow"]');
+    await expect(badge).toHaveText(kind);
+    await badge.click();
+    await expect(page.locator('#view-sync-workflow')).toContainText('Resolve conflict');
+  };
+  const commitLater = async (page) => {
+    await openFromList(page, 'P', 'R');
+    await commitStep(page, 'later');
+    await page.click('#btn-toggle-recording');
+    await expect(page.locator('#recording-badge')).not.toContainText('Recording');
+  };
+  const renameThere = (syncServer) =>
+    syncServer.edit((stored) => {
+      for (const payload of stored.values()) payload.recordings[0].name = 'R theirs';
+    });
+
+  test('regression_1180_a_step_committed_while_the_conflict_waits_is_shown_and_kept', async ({
+    page,
+  }) => {
+    const syncServer = await syncedProject(page, []);
+    await openFromList(page, 'P', 'R');
+    await commitStep(page, 'a2');
+    await page.click('#btn-toggle-recording');
+    await expect(page.locator('#recording-badge')).not.toContainText('Recording');
+    await toProjects(page);
+    await renameThere(syncServer);
+    expect((await syncServer.sync()).some((m) => /1 conflict/.test(m))).toBe(true);
+
+    await commitLater(page);
+    await openItem(page, 'Conflict');
+    await expect(page.locator('.sync-conflict-side--local')).toContainText('later');
+    await page.locator('#view-sync-workflow button', { hasText: 'Keep your version' }).click();
+
+    await expect(page.locator('#view-sync-workflow')).toBeHidden();
+    expect(await activeNarrations(page)).toEqual(['a1', 'a2', 'later']);
+  });
+
+  test('regression_1180_a_step_committed_while_a_review_waits_makes_it_a_conflict_that_holds_it', async ({
+    page,
+  }) => {
+    const syncServer = await syncedProject(page, []);
+    await renameThere(syncServer);
+    expect((await syncServer.sync()).some((m) => /1 change to review/.test(m))).toBe(true);
+
+    await commitLater(page);
+    await openItem(page, 'Conflict');
+    await page.locator('#view-sync-workflow button', { hasText: 'Keep your version' }).click();
+
+    await expect(page.locator('#view-sync-workflow')).toBeHidden();
+    expect(await activeNarrations(page)).toEqual(['a1', 'later']);
+  });
 });
