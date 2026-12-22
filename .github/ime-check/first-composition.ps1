@@ -52,9 +52,7 @@ function Round($label) {
   if (Test-Path $trace) { Copy-Item $trace "$Out\trace-$label.txt" }
 }
 Say "cpus $env:NUMBER_OF_PROCESSORS; ime processes: $((Get-Process | Where-Object { $_.Name -match 'ctfmon|IME|TextInput|TabTip' }).Name -join ' ')"
+if ($env:LOAD) { 1..[int]$env:LOAD | ForEach-Object { Start-Process powershell -WindowStyle Hidden -ArgumentList '-NoProfile','-Command','while($true){}' } }
 Round 'first'
-Say "ime processes: $((Get-Process | Where-Object { $_.Name -match 'ctfmon|IME|TextInput|TabTip' }).Name -join ' ')"
 Round 'second'
-Stop-Process -Name ctfmon -Force -ErrorAction SilentlyContinue; Start-Sleep 1; Round 'ctfmon-ended'
-Get-Process | Where-Object { $_.Name -match '^(IME|imj)' } | Stop-Process -Force -ErrorAction SilentlyContinue; Round 'ime-processes-ended'
 exit 0
