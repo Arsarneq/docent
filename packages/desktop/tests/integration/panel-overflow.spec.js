@@ -127,6 +127,18 @@ for (const width of WIDTHS) {
       await page.waitForSelector('#view-project:not(.hidden)', { timeout: 5000 });
       await expectFits(page, 'project (with a recording)');
 
+      // The panel's own dialog and notice, holding long names.
+      await page.click('#recording-list [data-action="delete"]');
+      await expect(page.locator('#panel-dialog')).toBeVisible();
+      await expectFits(page, 'delete question');
+      await page.keyboard.press('Escape');
+      await page.evaluate(async (name) => {
+        const { createDocumentDialogs } = await import('./shared/views/dialogs.js');
+        createDocumentDialogs(document).notice(`Project "${name}" was removed by the sync.`);
+      }, LONG_PROJECT);
+      await expectFits(page, 'notice');
+      await page.click('#panel-notice-dismiss');
+
       await page.evaluate(() => {
         const original = window.fetch;
         window.fetch = async (url, opts) =>

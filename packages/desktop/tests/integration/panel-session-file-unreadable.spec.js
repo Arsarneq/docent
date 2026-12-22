@@ -16,6 +16,7 @@ import {
   createProject,
   invokesOf,
 } from './tauri-mock-fixture.js';
+import { onPanelDialog } from '../../../shared/tests/support/panel-dialog-events.js';
 
 const PATH = 'C:\\Users\\me\\AppData\\Roaming\\com.docent.desktop\\session.json';
 const KEPT_AS =
@@ -46,9 +47,9 @@ async function rejectFirstLoad(page, rejection) {
 }
 
 /** Record every dialog the page opens, answering each. */
-function recordDialogs(page) {
+async function recordDialogs(page) {
   const shown = [];
-  page.on('dialog', async (dialog) => {
+  await onPanelDialog(page, async (dialog) => {
     shown.push({ type: dialog.type(), message: dialog.message() });
     await dialog.accept();
   });
@@ -66,7 +67,7 @@ test.describe('Desktop Panel — a session file the backend could not use', () =
       reason: 'it is not valid JSON',
       state: '{}',
     });
-    const dialogs = recordDialogs(page);
+    const dialogs = await recordDialogs(page);
 
     await openPanel(page, server);
     await expect.poll(() => dialogs.length).toBe(1);
@@ -91,7 +92,7 @@ test.describe('Desktop Panel — a session file the backend could not use', () =
       path: PATH,
       reason: 'it could not be read, and it could not be moved aside',
     });
-    const dialogs = recordDialogs(page);
+    const dialogs = await recordDialogs(page);
 
     await openPanel(page, server);
     await expect.poll(() => dialogs.length).toBe(1);
@@ -103,7 +104,7 @@ test.describe('Desktop Panel — a session file the backend could not use', () =
   });
 
   test('a file that loads: no message, and saving goes on', async ({ page }) => {
-    const dialogs = recordDialogs(page);
+    const dialogs = await recordDialogs(page);
 
     await openPanel(page, server);
     await createProject(page, 'Ordinary');
