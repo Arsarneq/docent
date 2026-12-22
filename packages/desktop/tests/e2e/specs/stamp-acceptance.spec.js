@@ -27,7 +27,7 @@ import { fileURLToPath } from 'node:url';
 import {
   test,
   expect,
-  answerMessageBox,
+  answerMessage,
   importProject,
   savedProjectNames,
 } from '../helpers/desktop.js';
@@ -120,7 +120,7 @@ test.describe('stamp acceptance: import', () => {
     test(`a file of ${what} is refused with its reason and nothing is saved`, async ({ app }) => {
       await importData(app, data());
 
-      expect(answerMessageBox()).toBe(`${HEADLINE}${reason}`);
+      expect(await answerMessage(app)).toBe(`${HEADLINE}${reason}`);
       await expect(app.panel.locator('#view-projects li', { hasText: 'Refused' })).toHaveCount(0);
       expect(savedProjectNames(app)).toEqual([]);
     });
@@ -131,7 +131,7 @@ test.describe('stamp acceptance: import', () => {
   }) => {
     await importData(app, FROZEN_EXTENSION);
 
-    expect(answerMessageBox()).toBe(
+    expect(await answerMessage(app)).toBe(
       `${HEADLINE}It was made by the Docent Chrome extension, not the Docent desktop app for Windows; open it there.`,
     );
     expect(savedProjectNames(app)).toEqual([]);
@@ -183,7 +183,7 @@ test.describe('stamp acceptance: the sync pull', () => {
     await panel.waitForSelector('#view-projects:not(.hidden)');
 
     await panel.click('#btn-sync');
-    const summary = answerMessageBox({ timeoutMs: 30_000 });
+    const summary = await answerMessage(app, { timeout: 30_000 });
     await expect(panel.locator('#btn-sync')).toHaveText('Sync');
 
     await expect(panel.locator('#view-projects li', { hasText: 'Own' })).toHaveCount(1);
