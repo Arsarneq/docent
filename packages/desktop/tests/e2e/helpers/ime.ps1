@@ -13,6 +13,10 @@
 # japanese  asks for the Japanese layout where the window has another
 # on        asks the input method on, in hiragana
 # off       asks the input method off
+#
+# State, on and off ask again until the state line has an answer, and the one
+# asked for, for 15 seconds at most: a program held by its input method answers
+# late, and a request it has not taken within a second is dropped.
 # Every action ends with the state line. Exit 0, or 2 where the window or the
 # Japanese layout is missing.
 param(
@@ -69,7 +73,14 @@ for ($i = 0; $i -lt 50 -and $p.MainWindowHandle -eq [IntPtr]::Zero; $i++) { Star
 $w = $p.MainWindowHandle
 if ($w -eq [IntPtr]::Zero) { Write-Output 'ime: no window'; exit 2 }
 function State { 'ime: layout=0x{0:x8} open={1} conversion={2}' -f [Ime]::Layout($w), [Ime]::Control($w, 5, 0), [Ime]::Control($w, 1, 0) }
+function Ask([string]$until, [scriptblock]$request) {
+  $watch = [Diagnostics.Stopwatch]::StartNew()
+  do { & $request; Start-Sleep -Milliseconds 500; $state = State } until ($state -match $until -or $watch.ElapsedMilliseconds -ge 15000)
+  Write-Output $state
+  exit 0
+}
 switch ($Action) {
+  'state' { Ask 'open=[01] ' { } }
   'japanese' {
     if (([Ime]::Layout($w) -band 0xFFFF) -ne 0x0411) {
       $list = New-Object IntPtr[] 32
@@ -81,8 +92,8 @@ switch ($Action) {
       Start-Sleep -Milliseconds 1000
     } else { Write-Output 'ime: the window has the Japanese layout already' }
   }
-  'on' { [void][Ime]::Control($w, 6, 1); Start-Sleep -Milliseconds 300; [void][Ime]::Control($w, 2, 9); Start-Sleep -Milliseconds 500 }
-  'off' { [void][Ime]::Control($w, 6, 0); Start-Sleep -Milliseconds 500 }
+  'on' { Ask '0411 open=1 conversion=9$' { [void][Ime]::Control($w, 6, 1); Start-Sleep -Milliseconds 300; [void][Ime]::Control($w, 2, 9) } }
+  'off' { Ask 'open=0 ' { [void][Ime]::Control($w, 6, 0) } }
 }
 Write-Output (State)
 exit 0
