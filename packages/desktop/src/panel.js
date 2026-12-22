@@ -77,6 +77,13 @@ import { buildExport } from '../shared/lib/export-project.js';
 import { buildImportedProject, parseImportText } from '../shared/lib/import-project.js';
 import adapter, { commitWithCompleteness, stopWithCompleteness } from './adapter-tauri.js';
 import {
+  createDocumentDialogs,
+  changedMeanwhileText,
+  oneLine,
+  DELETE_ANSWER,
+  RENAME_ANSWER,
+} from '../shared/views/dialogs.js';
+import {
   deleteProjectQuestionText,
   escapeHtml,
   movedOrder,
@@ -288,6 +295,19 @@ let isSyncing = false;
 let removedWhileOpen = null;
 let recordingMode = 'narration'; // 'narration' or 'simple'
 
+// ─── Questions and messages ──────────────────────────────────────────────────
+
+// The panel asks in its own dialog, the one the extension panel uses. Focus goes
+// back where it was; where that has been redrawn, into the view.
+const dialogs = createDocumentDialogs(document, { onClosed: () => settleFocus(shownViewKey) });
+
+/** The project held under this id now, or undefined. */
+const heldProject = (project_id) => sessionState.projects.find((p) => p.project_id === project_id);
+
+/** The recording held under these ids now, or undefined. */
+const heldRecording = (project_id, recording_id) =>
+  heldProject(project_id)?.recordings?.find((r) => r.recording_id === recording_id);
+
 // ─── Persistence ──────────────────────────────────────────────────────────────
 
 // Set at startup when the session file could not be used (persistence.js,
@@ -324,7 +344,7 @@ async function saveState() {
     await persistState();
   } catch (err) {
     console.error('[Docent] Failed to save state:', err);
-    alert(`Save failed: ${err.message}`);
+    dialogs.alert(`Save failed: ${err.message}`);
   }
 }
 
@@ -535,7 +555,8 @@ function startAutoSyncHost() {
       // What a sync that ends does to the view, on a background cycle too; it
       // also re-renders so background-recorded Review/Conflict indicators
       // surface when the window is shown. Cheap and idempotent.
-      await refreshViewAfterSync();
+      // Nothing here was asked for: tell without taking focus.
+      await refreshViewAfterSync(dialogs.notice);
       updateSyncButton();
       updateAutoSyncControls();
     },
@@ -637,16 +658,16 @@ function syncAutoSyncHostState() {
  *
  * @returns {Promise<void>}
  */
-async function refreshViewAfterSync() {
+async function refreshViewAfterSync(tell = dialogs.alert) {
   const removed = removedWhileOpen;
   removedWhileOpen = null;
-  if (removed) alert(removed);
+  if (removed) tell(removed);
   if (activeProject && !views.project.classList.contains('hidden')) {
     renderProjectDetail();
   } else if (!views.projects.classList.contains('hidden')) {
     renderProjectsList();
   }
-  refreshOpenWorkflow();
+  refreshOpenWorkflow(tell);
 }
 
 // ─── Pending actions tracking ─────────────────────────────────────────────────
@@ -853,9 +874,13 @@ function openProject(project_id) {
 }
 
 async function deleteProject(project_id, name) {
-  // Every confirm() here is awaited: the dialog plugin replaces window.confirm
-  // with an async one, whose Promise is truthy whatever the user answered.
-  if (!(await confirm(deleteProjectQuestionText(name)))) return;
+  if (!(await dialogs.confirm(deleteProjectQuestionText(name), DELETE_ANSWER))) return;
+  // A sync can have replaced or removed it while the question was open.
+  if (heldProject(project_id)?.name !== name) {
+    renderProjectsList();
+    dialogs.alert(changedMeanwhileText('project', name));
+    return;
+  }
   sessionState.projects = sessionState.projects.filter((p) => p.project_id !== project_id);
   await saveState();
   notifyDataEvent(); // project delete is a meaningful local data event
@@ -908,7 +933,7 @@ btnImportProject.addEventListener('click', async () => {
     if (!json) return; // user cancelled
     exportData = parseImportText(json);
   } catch {
-    alert(READ_FAILED);
+    dialogs.alert(READ_FAILED);
     return;
   }
   await handleImportData(exportData);
@@ -923,7 +948,7 @@ if (importFileInput) {
     try {
       exportData = parseImportText(await file.text());
     } catch {
-      alert(READ_FAILED);
+      dialogs.alert(READ_FAILED);
       return;
     }
     await handleImportData(exportData);
@@ -937,7 +962,7 @@ async function handleImportData(exportData) {
   for (const warning of warnings) console.warn(`[Docent] Import check degraded: ${warning}`);
   if (!accepted) {
     console.warn('[Docent] Import rejected:', reasons);
-    alert(importFailureMessage(reasons));
+    dialogs.alert(importFailureMessage(reasons));
     return;
   }
 
@@ -945,7 +970,7 @@ async function handleImportData(exportData) {
   try {
     newProject = buildImportedProject(sessionState.projects, exportData);
   } catch (err) {
-    alert(`Import failed: ${err.message}`);
+    dialogs.alert(`Import failed: ${err.message}`);
     return;
   }
 
@@ -995,11 +1020,15 @@ function renderProjectDetail() {
 
 // Inline rename for project title
 async function renameProject() {
-  const current = activeProject.name;
-  const next = prompt('Rename project:', current);
+  const { project_id, name: current } = activeProject;
+  const next = await dialogs.prompt('Rename project:', current, RENAME_ANSWER);
   if (!next || next.trim() === current) return;
-  activeProject.name = next.trim();
+  const project = heldProject(project_id);
+  if (!project) return;
+  project.name = next.trim();
   await saveState();
+  // The person can have left the project while the question was open.
+  if (activeProject?.project_id !== project_id) return;
   renderProjectDetail();
   updateBreadcrumb('project');
 }
@@ -1059,7 +1088,14 @@ function openRecording(recording_id) {
 }
 
 async function deleteRecording(recording_id, name) {
-  if (!(await confirm(`Delete recording "${name}"? This cannot be undone.`))) return;
+  const { project_id } = activeProject;
+  const question = `Delete recording "${oneLine(name)}"? This cannot be undone.`;
+  if (!(await dialogs.confirm(question, DELETE_ANSWER))) return;
+  if (heldRecording(project_id, recording_id)?.name !== name) {
+    if (activeProject) renderProjectDetail();
+    dialogs.alert(changedMeanwhileText('recording', name));
+    return;
+  }
   if (isRecording) {
     await invoke('stop_capture');
     isRecording = false;
@@ -1087,7 +1123,7 @@ btnExportProject.addEventListener('click', async () => {
       const defaultName = `${activeProject.name.replace(/\s+/g, '_')}_${Date.now()}.docent.json`;
       await invoke('export_file', { data: JSON.stringify(exportData, null, 2), defaultName });
     } catch (err) {
-      alert(`Export failed: ${err.message || err}`);
+      dialogs.alert(`Export failed: ${err.message || err}`);
     }
   } else {
     const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' });
@@ -1240,11 +1276,15 @@ function updateRecordingUI() {
 
 // Inline rename for recording title
 async function renameRecording() {
-  const current = activeRecording.name;
-  const next = prompt('Rename recording:', current);
+  const { project_id } = activeProject;
+  const { recording_id, name: current } = activeRecording;
+  const next = await dialogs.prompt('Rename recording:', current, RENAME_ANSWER);
   if (!next || next.trim() === current) return;
-  activeRecording.name = next.trim();
+  const recording = heldRecording(project_id, recording_id);
+  if (!recording) return;
+  recording.name = next.trim();
   await saveState();
+  if (activeRecording?.recording_id !== recording_id) return;
   recordingTitle.textContent = next.trim();
   updateBreadcrumb('recording');
 }
@@ -1285,10 +1325,16 @@ btnCommitStep.addEventListener('click', () =>
   commitStep(narrationInput, 'typed', rerecordLogicalId),
 );
 
-btnClearStep.addEventListener('click', async () => {
-  if (!(await confirm('Clear all recorded actions for this step?'))) return;
+/** Ask, and clear only if the recording asked about is still the one shown. */
+async function askThenClearStep() {
+  const recording_id = activeRecording?.recording_id;
+  const question = 'Clear all recorded actions for this step?';
+  if (!(await dialogs.confirm(question, { okLabel: 'Clear', danger: true }))) return;
+  if (activeRecording?.recording_id !== recording_id) return;
   await clearStep();
-});
+}
+
+btnClearStep.addEventListener('click', askThenClearStep);
 
 /**
  * Discard the step's pending actions. A running capture is stopped first and
@@ -1331,10 +1377,7 @@ stepTypeRadios.forEach((radio) => {
 
 btnCommitStepSimple.addEventListener('click', () => commitStepSimple(rerecordLogicalId));
 
-btnClearStepSimple.addEventListener('click', async () => {
-  if (!(await confirm('Clear all recorded actions for this step?'))) return;
-  await clearStep();
-});
+btnClearStepSimple.addEventListener('click', askThenClearStep);
 
 async function commitStepSimple(logicalId) {
   if (commitInProgress) return;
@@ -1702,11 +1745,25 @@ btnStepDetailBack.addEventListener('click', () => showView('recording'));
 // ─── Delete step ──────────────────────────────────────────────────────────────
 
 async function confirmDeleteStep(logical_id) {
-  if (!(await confirm('Delete this step? History will be preserved.'))) return;
-  deleteStep(activeRecording, logical_id);
-  activeSteps = resolveActiveSteps(activeRecording);
+  const { project_id } = activeProject;
+  const { recording_id } = activeRecording;
+  const shown = activeSteps.find((s) => s.logical_id === logical_id)?.uuid;
+  if (!(await dialogs.confirm('Delete this step? History will be preserved.', DELETE_ANSWER)))
+    return;
+  // The step asked about: still in this recording, in the version shown.
+  const recording = heldRecording(project_id, recording_id);
+  const now = recording && resolveActiveSteps(recording).find((s) => s.logical_id === logical_id);
+  if (now && now.uuid === shown) deleteStep(recording, logical_id);
+  if (activeRecording?.recording_id === recording_id && recording) {
+    activeRecording = recording;
+    activeSteps = resolveActiveSteps(recording);
+    renderStepList();
+  }
+  if (!now || now.uuid !== shown) {
+    dialogs.alert(changedMeanwhileText('step'));
+    return;
+  }
   await saveState();
-  renderStepList();
 }
 
 // ─── Drag-and-drop reorder ────────────────────────────────────────────────────
@@ -2176,12 +2233,12 @@ async function handleSync() {
     );
 
     // Show summary
-    alert(syncSummaryText(result));
+    dialogs.alert(syncSummaryText(result));
 
     // The person may have moved on while the sync ran.
     await refreshViewAfterSync();
   } catch (err) {
-    alert(`Sync failed: ${err.message}`);
+    dialogs.alert(`Sync failed: ${err.message}`);
   } finally {
     isSyncing = false;
     btnSync.textContent = 'Sync';
@@ -2290,14 +2347,14 @@ $('btn-sync-workflow-back').addEventListener('click', leaveWorkflow);
  * state holds nothing to resolve for it any more, close it and say so. While
  * another view covers it, it is left for `returnFromSettings` to redraw.
  */
-function refreshOpenWorkflow() {
+function refreshOpenWorkflow(tell = dialogs.alert) {
   const unitRef = openWorkflowUnitRef;
   if (!unitRef) return;
   // Covered by Settings: redrawn when the person goes back to it.
   if (views.syncWorkflow.classList.contains('hidden')) return;
   if (renderWorkflow(getSyncState(), unitRef).kind === null) {
     leaveWorkflow();
-    alert(syncSettledNotice(unitRef, sessionState.projects));
+    tell(syncSettledNotice(unitRef, sessionState.projects));
     return;
   }
   openConflictWorkflow(unitRef);
@@ -2406,7 +2463,9 @@ async function handleResolveConflict(unitRef, side) {
     leaveWorkflow();
     return;
   }
-  const decision = await askToKeepSide(shown, side, (question) => confirm(question));
+  const decision = await askToKeepSide(shown, side, (question) =>
+    dialogs.confirm(question, { okLabel: 'Keep', danger: true }),
+  );
   if (!decision) return;
 
   // A sync can end while the question is open and replace the sync state, so
@@ -2424,7 +2483,7 @@ async function handleResolveConflict(unitRef, side) {
   const result = resolveConflict(state, sessionState.projects, unitRef, resolvedState, decision);
   if (!result.ok) {
     if (result.reason === 'stale' || result.reason === 'needs-confirmation') {
-      alert(DISCARD_QUESTION_STALE);
+      dialogs.alert(DISCARD_QUESTION_STALE);
       refreshOpenWorkflow();
       return;
     }
@@ -2597,4 +2656,4 @@ syncAutoSyncHostState();
 
 // Tell the user, once the panel is up, when their saved projects could not be
 // read: where the file was kept, or that nothing will be saved this run.
-if (loadProblem) alert(loadProblemMessage(loadProblem));
+if (loadProblem) dialogs.alert(loadProblemMessage(loadProblem));

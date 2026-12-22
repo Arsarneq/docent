@@ -17,6 +17,7 @@ import {
   invokedCommands,
   invokesOf,
 } from './tauri-mock-fixture.js';
+import { onPanelDialog } from '../../../shared/tests/support/panel-dialog-events.js';
 
 const server = installTauriMockServer();
 
@@ -283,7 +284,7 @@ test.describe('Desktop Panel: capture timings while a re-record is open', () => 
         return { ok: true, status: 200, json: async () => ({}) };
       };
     });
-    page.on('dialog', (dialog) => dialog.accept());
+    await onPanelDialog(page, (dialog) => dialog.accept());
     await seedRecordedStep(page, {
       project: 'P',
       recording: 'R',

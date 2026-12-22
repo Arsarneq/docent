@@ -64,6 +64,7 @@ export function createPanelDialogs(el, { onClosed } = {}) {
   function show({ text, kind, okLabel = 'OK', danger = false, value = '' }) {
     return new Promise((resolve) => {
       accepted = false;
+      const opener = dialog.ownerDocument?.activeElement;
       message.textContent = text;
       ok.textContent = okLabel;
       cancel.classList.toggle('hidden', kind === 'alert');
@@ -76,6 +77,12 @@ export function createPanelDialogs(el, { onClosed } = {}) {
         'close',
         () => {
           pending--;
+          // Focus comes back to a text field without its caret, and keys then
+          // enter nothing (Chromium), so the field takes focus anew.
+          if (opener?.selectionStart != null && dialog.ownerDocument.activeElement === opener) {
+            opener.blur();
+            opener.focus();
+          }
           resolve({ accepted, value: input.value });
           onClosed?.();
         },

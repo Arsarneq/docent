@@ -268,6 +268,34 @@ describe('panel dialogs — the queue and the keys', () => {
   });
 });
 
+describe('panel dialogs — a field being typed in', () => {
+  it('gets its caret back, so the typing goes on after a message', async () => {
+    const { el, dialogs } = panel();
+    const calls = [];
+    const field = {
+      selectionStart: 3,
+      blur: () => calls.push('blur'),
+      focus: () => calls.push('focus'),
+    };
+    el.dialog.ownerDocument = { activeElement: field };
+    const told = dialogs.alert('Done.');
+    await turn();
+    el.ok.click();
+    await told;
+    assert.deepEqual(calls, ['blur', 'focus']);
+  });
+
+  it('leaves a button alone', async () => {
+    const { el, dialogs } = panel();
+    const button = { blur: () => assert.fail('blurred'), focus: () => {} };
+    el.dialog.ownerDocument = { activeElement: button };
+    const told = dialogs.alert('Done.');
+    await turn();
+    el.ok.click();
+    await told;
+  });
+});
+
 describe('panel dialogs — on a document', () => {
   it('takes its elements from the markup by id', async () => {
     const ids = {
