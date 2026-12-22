@@ -28,6 +28,7 @@ import { startReferenceServer } from '../helpers/reference-server.js';
 import { extensionAtVersion, ownVersion } from '../helpers/extension-at-version.js';
 import { uuidv7 } from '../../../shared/lib/uuid-v7.js';
 import { writeRawDump } from '../../../../shared/tests/support/coverage-run.js';
+import { onPanelDialog } from '../../../../shared/tests/support/panel-dialog-events.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const extensionPath = path.resolve(__dirname, '../../..');
@@ -117,9 +118,9 @@ function restamped(frozen, name, stamp) {
  * The panel's alerts, collected and accepted. A prompt is answered with the
  * collection's `answer`.
  */
-function collectDialogs(page) {
+async function collectDialogs(page) {
   const dialogs = [];
-  page.on('dialog', (d) => {
+  await onPanelDialog(page, (d) => {
     if (d.type() === 'prompt') return d.accept(dialogs.answer);
     dialogs.push(d.message());
     return d.accept();
@@ -148,7 +149,7 @@ const storedProjectNames = (serviceWorker) =>
 
 test.describe('stamp acceptance: import', () => {
   test("a file at the extension's own version imports", async ({ panelPage, serviceWorker }) => {
-    const dialogs = collectDialogs(panelPage);
+    const dialogs = await collectDialogs(panelPage);
     await importFile(panelPage, OWN_FILE());
 
     await expect(
@@ -184,7 +185,7 @@ test.describe('stamp acceptance: import', () => {
       panelPage,
       serviceWorker,
     }) => {
-      const dialogs = collectDialogs(panelPage);
+      const dialogs = await collectDialogs(panelPage);
       await importFile(panelPage, restamped(FROZEN_EXTENSION, 'Refused', stamp));
 
       await expect.poll(() => dialogs.length).toBe(1);
@@ -198,7 +199,7 @@ test.describe('stamp acceptance: import', () => {
     panelPage,
     serviceWorker,
   }) => {
-    const dialogs = collectDialogs(panelPage);
+    const dialogs = await collectDialogs(panelPage);
     await importFile(panelPage, FROZEN_DESKTOP);
 
     await expect.poll(() => dialogs.length).toBe(1);
@@ -216,7 +217,7 @@ test.describe('stamp acceptance: import into a newer client', () => {
     panelPage,
     serviceWorker,
   }) => {
-    const dialogs = collectDialogs(panelPage);
+    const dialogs = await collectDialogs(panelPage);
     // The copy reads its own stamp off its schema.
     expect(
       await panelPage.evaluate(
@@ -266,7 +267,7 @@ test.describe('stamp acceptance: the sync pull of a newer client', () => {
     panelPage,
     serviceWorker,
   }) => {
-    const dialogs = collectDialogs(panelPage);
+    const dialogs = await collectDialogs(panelPage);
     const HIGHER = `${MAJOR}.${MINOR + 2}.0`;
     const seed = await fetch(`${server.baseUrl}/__debug/seed`, {
       method: 'POST',

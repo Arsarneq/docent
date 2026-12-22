@@ -17,7 +17,7 @@ Both platforms render the same panel markup. The single shared fragment ([`views
 - the sync resolution view;
 - Settings.
 
-Beside the views the fragment holds a dialog of the panel's own for questions and messages, and a notice for a message nothing waits for. The dialog is the panel's because a browser can let a person turn its own boxes off.
+Beside the views the fragment holds a dialog of the panel's own for questions and messages, and a notice for a message nothing waits for ([Shared Core](../../architecture/system/shared-core.md#the-panels-own-dialog-and-notice) owns how they work and which panel uses them).
 
 The desktop assembly applies one deliberate text transform: the theme option "Follow browser" becomes "Follow system" ([Shared Core](../../architecture/system/shared-core.md#shared-views--one-fragment-two-shells) owns it).
 
@@ -46,6 +46,7 @@ Each difference is owned by a document:
 
 - **Capture source and target selection.** The extension captures the browser. The desktop captures native Windows applications and adds one workflow step, selecting a target application ([desktop guide](../../user/desktop-windows.md#record-a-workflow)). The capture layers themselves are platform-native and governed by their own documents ([extension](../../architecture/application/extension/capture-principles.md), [desktop](../../architecture/application/desktop/windows/capture-principles.md)).
 - **File dialogs.** The desktop opens native save/open dialogs from the Rust shell ([application shell — command surface](../../architecture/application/desktop/windows/application-shell.md#the-command-surface)). The extension uses the browser's download and file-picker flows. The adapter's `hasNativeFileDialog` capability flag selects the flow ([the adapter seam](../../architecture/system/shared-core.md#the-adapter-seam)).
+- **Questions and messages.** The extension panel asks and tells in the dialog of its own; the desktop panel in the platform's native boxes ([Shared Core](../../architecture/system/shared-core.md#the-panels-own-dialog-and-notice)).
 - **Tray keep-alive.** With Auto-sync on, closing the desktop window hides it to the system tray so background cycles keep running ([application shell — keep-alive](../../architecture/application/desktop/windows/application-shell.md#background-auto-sync-keep-alive); [desktop guide — Sync](../../user/desktop-windows.md#sync)). The extension's background context is its service worker ([extension runtime](../../architecture/application/extension/runtime.md)).
 - **Pending-buffer persistence.** The extension persists the pending capture buffer. It survives a worker suspension; across a browser restart it is kept until a recording is opened or created, which discards it. The desktop holds it in memory, and quitting discards uncommitted actions. Owned by [Persistence](../../architecture/system/persistence.md#deliberately-ephemeral-state).
 - **Uncommitted actions and a sync.** On the extension, uncommitted actions keep the recording they wait for locked from a sync while they wait, even after you leave it. On the desktop they do not hold a recording you have left ([extension runtime: panel protocol](../../architecture/application/extension/runtime.md#panel-protocol); [Sync Protocol SP-7](../../api/sync-protocol.md#sync-behavior)).

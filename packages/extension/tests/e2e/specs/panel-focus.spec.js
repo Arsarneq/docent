@@ -14,6 +14,10 @@
 import { test as base, expect, chromium } from '../helpers/guarded-test.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import {
+  onPanelDialog,
+  oncePanelDialog,
+} from '../../../../shared/tests/support/panel-dialog-events.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const extensionPath = path.resolve(__dirname, '../../..');
@@ -381,7 +385,7 @@ for (const [way, press] of Object.entries(WAYS)) {
       serviceWorker,
     }) => {
       await withSteps(page, serviceWorker, ['one', 'two', 'three']);
-      page.on('dialog', (dialog) => dialog.accept());
+      await onPanelDialog(page, (dialog) => dialog.accept());
       await press(page, row('step-list', 2, 'delete'));
       await expect(page.locator('#step-list li')).toHaveCount(2);
       await expect(page.locator(narration(2))).toBeFocused(); // the third moved up
@@ -464,9 +468,10 @@ test.describe('Panel — focus over a sync', () => {
       (id) => chrome.runtime.sendMessage({ type: 'PROJECT_DELETE', project_id: id }),
       project_id,
     );
-    page.on('dialog', (dialog) => dialog.accept());
     await syncEnded(serviceWorker);
     await toView(page, 'view-projects');
+    // The notice that says so takes no focus.
+    await expect(page.locator('#panel-notice')).toBeVisible();
     await page.waitForTimeout(200);
     await expect(page.locator('#btn-settings')).toBeFocused();
   });
@@ -492,7 +497,7 @@ test.describe('Panel — focus over a sync', () => {
   test('regression_1171_a_control_that_waits_has_focus_again_when_it_is_done', async ({
     panelPage: page,
   }) => {
-    page.on('dialog', (dialog) => dialog.accept());
+    await onPanelDialog(page, (dialog) => dialog.accept());
     // Nothing listens on this port, so both end at once with a failure.
     await page.evaluate(() => chrome.storage.local.set({ docentSyncUrl: 'http://localhost:1' }));
     await page.reload();
@@ -733,7 +738,7 @@ test.describe('Panel — keys held down, choices and other windows', () => {
     // Two redraws in a row, by the rename that draws the project again.
     for (const name of ['Meta 2', 'Meta 3']) {
       const before = await open.elementHandle();
-      page.once('dialog', (dialog) => dialog.accept(name));
+      await oncePanelDialog(page, (dialog) => dialog.accept(name));
       await page.evaluate(() => document.getElementById('project-title').click());
       await expect.poll(() => before.evaluate((el) => el.isConnected)).toBe(false);
       await expect(open).toBeFocused();

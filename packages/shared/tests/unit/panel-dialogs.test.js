@@ -61,9 +61,7 @@ function panel() {
     noticeText: new FakeElement(),
     noticeDismiss: new FakeElement(),
   };
-  let closed = 0;
-  const dialogs = createPanelDialogs(el, { onClosed: () => closed++ });
-  return { el, dialogs, closedCount: () => closed };
+  return { el, dialogs: createPanelDialogs(el) };
 }
 
 const turn = () => new Promise((resolve) => setImmediate(resolve));
@@ -98,12 +96,11 @@ describe('panel dialogs — confirm', () => {
   });
 
   it('answers false when the dialog closes by itself (Escape)', async () => {
-    const { el, dialogs, closedCount } = panel();
+    const { el, dialogs } = panel();
     const answer = dialogs.confirm('Delete it?');
     await turn();
     el.dialog.close();
     assert.equal(await answer, false);
-    assert.equal(closedCount(), 1);
   });
 
   it('asks one question at a time, in the order asked', async () => {
@@ -192,20 +189,6 @@ describe('panel dialogs — the queue and the keys', () => {
     assert.equal(await second, true);
   });
 
-  it('has counted the question off when onClosed runs', async () => {
-    const seen = [];
-    const el = panel().el;
-    const dialogs = createPanelDialogs(el, { onClosed: () => seen.push(dialogs.isOpen()) });
-    dialogs.confirm('First?');
-    dialogs.confirm('Second?');
-    await turn();
-    el.ok.click();
-    await turn();
-    el.cancel.click();
-    await turn();
-    assert.deepEqual(seen, [true, false]);
-  });
-
   it('a held Enter answers nothing', async () => {
     const { el, dialogs } = panel();
     dialogs.prompt('Rename project:', 'old');
@@ -231,6 +214,31 @@ describe('panel dialogs — the queue and the keys', () => {
     el.dialog.dispatchEvent(typing);
     assert.equal(typing.defaultPrevented, false);
     el.cancel.click();
+  });
+
+  it('the second click of a double-click is not the answer', async () => {
+    const { el, dialogs } = panel();
+    const answer = dialogs.confirm('Delete it?', { danger: true });
+    await turn();
+    el.ok.dispatchEvent(Object.assign(new Event('click'), { detail: 2 }));
+    assert.equal(el.dialog.open, true);
+    el.ok.dispatchEvent(Object.assign(new Event('click'), { detail: 1 }));
+    assert.equal(await answer, true);
+  });
+
+  it('is asking while a question waits, not while only a message is up', async () => {
+    const { el, dialogs } = panel();
+    const told = dialogs.alert('Done.');
+    await turn();
+    assert.equal(dialogs.isAsking(), false);
+    const asked = dialogs.confirm('Delete it?');
+    assert.equal(dialogs.isAsking(), true);
+    el.ok.click();
+    await told;
+    await turn();
+    el.cancel.click();
+    await asked;
+    assert.equal(dialogs.isAsking(), false);
   });
 
   it('an Enter that ends a composition is not the answer', async () => {
@@ -269,5 +277,6 @@ describe('panel dialogs — on a document', () => {
       changedMeanwhileText('step'),
       'The step changed while you were deciding, so nothing was deleted.',
     );
+    assert.match(changedMeanwhileText('recording', 'A\nB'), /^The recording "A B" changed/);
   });
 });

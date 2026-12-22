@@ -324,6 +324,9 @@ export function createPanelFocus(views) {
   );
 
   window.addEventListener('focus', settle);
+  // The browser gives focus back to the control a dialog was opened from,
+  // unless a redraw took it meanwhile. `close` does not bubble.
+  document.addEventListener('close', settle, true);
   new MutationObserver(settle).observe(document.body, {
     subtree: true,
     childList: true,

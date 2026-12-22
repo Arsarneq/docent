@@ -190,6 +190,9 @@
         "schemas/desktop-windows.delta.json"
       ]
     },
+    "architecture/overview": {
+      "docs": ["docs/architecture/system/overview.md"]
+    },
     "requirements/business": {
       "docs": [
         "docs/requirements/business/positioning.md",
@@ -920,6 +923,11 @@
         "docs/test/e2e.md",
         "docs/test/integration/desktop.md"
       ]
+    },
+    {
+      "path": "packages/shared/tests/support/panel-dialog-events.js",
+      "reason": "The panel's own dialog and notice as events for the Playwright suites, which press its buttons with real clicks. The shared interaction model states the dialog, and the extension's suite document states the specs that run through it.",
+      "governed-by": ["docs/design/ui_ux/shared-interaction-model.md", "docs/test/e2e.md"]
     },
     {
       "path": "packages/shared/tests/support/child-env.js",

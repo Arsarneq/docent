@@ -25,8 +25,9 @@ import { NO_OPEN_PROJECT } from './project-export.js';
  * @typedef {object} ControlPanel
  * @property {() => {project: object|null, recording: object|null,
  *   capturing: boolean, pendingCount: number, stepCount: number,
- *   rerecording: boolean, busy: boolean, storageQuota: object|null}} getState -
+ *   rerecording: boolean, busy: boolean, asking: boolean, storageQuota: object|null}} getState -
  *   the panel's current view state; `busy` while a step commit is under way;
+ *   `asking` while a question of the panel's awaits the person's answer;
  *   `storageQuota` the storage-pressure state the panel last received
  * @property {(name: string) => Promise<{ok: boolean, project?: object}>}
  *   createProject - the New project action; resolves with the service
@@ -50,6 +51,7 @@ const NO_PROJECT = { ok: false, error: NO_OPEN_PROJECT };
 const NO_RECORDING = { ok: false, error: 'No open recording' };
 const RERECORDING = { ok: false, error: 'The panel is re-recording a step' };
 const COMMITTING = { ok: false, error: 'The panel is committing a step' };
+const ASKING = { ok: false, error: 'A question is open in the panel' };
 const NO_ACTIONS = { ok: false, error: 'No captured actions' };
 const NOT_COMMITTED = { ok: false, error: 'The step was not committed' };
 const EXPORT_NOT_ALLOWED = {
@@ -227,6 +229,7 @@ export function createControlExecutor(panel) {
       const state = panel.getState();
       if (state.rerecording) return RERECORDING;
       if (state.busy) return COMMITTING;
+      if (state.asking) return ASKING;
     }
     return handler(panel, command.args, channel);
   };
