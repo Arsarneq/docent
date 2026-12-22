@@ -65,6 +65,13 @@ describe('viewIds — the views a model declares', () => {
     assert.deepEqual(viewIds(text), ['a', 'b']);
   });
 
+  it('reads past a triple-quoted string with a quote mark inside it', () => {
+    assert.deepEqual(
+      viewIds("views { view one { title '''it's a view x''' } view two { include * } }"),
+      ['one', 'two'],
+    );
+  });
+
   it('refuses a model that declares the same view twice', () => {
     assert.throws(() => viewIds('views {\n view a {}\n view a {}\n}'), InputError);
   });
@@ -110,6 +117,10 @@ describe('figureRefs — the pictures a document shows', () => {
   it('reads an image with a title, with brackets in its alt text, and an img tag', () => {
     const md = '![a [b] c](figures/a.png "A title")\n\n<img alt="x" src="figures/b.png">\n';
     assert.deepEqual(figureRefs(md), ['figures/a.png', 'figures/b.png']);
+  });
+
+  it('reads no picture out of a link that follows bracketed text', () => {
+    assert.deepEqual(figureRefs('see ![x] and [y](figures/desktopSave.png)'), []);
   });
 
   it('reads none out of a code fence, inline code or an HTML comment', () => {

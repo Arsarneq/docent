@@ -3,7 +3,7 @@
  * model, built to pictures that the documents show. Three things must agree,
  * and this check fails when they do not:
  *
- *   1. the model: the `.c4` sources under docs/architecture/system/model/;
+ *   1. the model: the sources under docs/architecture/system/model/;
  *   2. the pictures: one PNG per view under docs/architecture/system/figures/,
  *      with the manifest the build leaves beside them;
  *   3. the documents: every picture is shown by a document under docs/, and
@@ -62,10 +62,12 @@ function bareSyntax(text) {
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (ch === "'" || ch === '"') {
-      let j = i + 1;
-      while (j < text.length && text[j] !== ch) j += text[j] === '\\' ? 2 : 1;
+      // A string opens with one quote mark or with three, and closes the same way.
+      const mark = text.startsWith(ch.repeat(3), i) ? ch.repeat(3) : ch;
+      let j = i + mark.length;
+      while (j < text.length && !text.startsWith(mark, j)) j += text[j] === '\\' ? 2 : 1;
       out += `${ch}${ch}`;
-      i = j;
+      i = j + mark.length - 1;
     } else if (ch === '/' && text[i + 1] === '/') {
       while (i < text.length && text[i] !== '\n') i++;
       out += '\n';
@@ -129,7 +131,7 @@ export function figureRefs(markdown) {
     .replace(/`[^`\n]*`/g, '');
   const targets = new Set();
   for (const [, target] of prose.matchAll(
-    /!\[(?:[^\]\\]|\\.|\](?!\())*\]\(\s*<?([^)\s>]+\.png)>?(?:\s+"[^"]*")?\s*\)/g,
+    /!\[(?:[^\][\\]|\\.|\[[^\][]*\])*\]\(\s*<?([^)\s>]+\.png)>?(?:\s+"[^"]*")?\s*\)/g,
   )) {
     targets.add(target);
   }
