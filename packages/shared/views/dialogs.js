@@ -42,7 +42,10 @@ export function createPanelDialogs(el, { onClosed } = {}) {
   cancel.addEventListener('click', () => dialog.close());
   // A key still held from before the dialog opened answers nothing.
   dialog.addEventListener('keydown', (event) => {
-    if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault();
+    const typing = event.key === ' ' && event.target === input;
+    if (event.repeat && (event.key === 'Enter' || event.key === ' ') && !typing) {
+      event.preventDefault();
+    }
   });
   input.addEventListener('keydown', (event) => {
     // An Enter that ends an input method's composition is not the answer.

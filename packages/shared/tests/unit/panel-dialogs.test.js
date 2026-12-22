@@ -222,6 +222,17 @@ describe('panel dialogs — the queue and the keys', () => {
     el.cancel.click();
   });
 
+  it('a held Space still types in the field', async () => {
+    const { el, dialogs } = panel();
+    dialogs.prompt('Rename project:', 'old');
+    await turn();
+    const typing = keydown({ key: ' ', repeat: true });
+    Object.defineProperty(typing, 'target', { value: el.input });
+    el.dialog.dispatchEvent(typing);
+    assert.equal(typing.defaultPrevented, false);
+    el.cancel.click();
+  });
+
   it('an Enter that ends a composition is not the answer', async () => {
     const { el, dialogs } = panel();
     dialogs.prompt('Rename project:', 'old');

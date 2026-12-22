@@ -866,12 +866,18 @@ textarea:focus {
 }
 
 /* It stays in sight on a view longer than the panel. */
-.panel-notice {
+.storage-quota-banner.panel-notice {
   position: sticky;
   bottom: 8px;
+  margin: 12px 14px 0;
+  /* The banner tint alone lets the view behind it show through. */
+  background:
+    linear-gradient(var(--color-accent-soft), var(--color-accent-soft)), var(--color-bg);
+}
+
+.panel-notice-text {
   max-height: 40vh;
   overflow-y: auto;
-  margin: 12px 14px 0;
 }
 
 /* ── Dispatch settings ────────────────────────────────────────────────────── */
