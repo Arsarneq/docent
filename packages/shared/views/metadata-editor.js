@@ -8,7 +8,7 @@
  * SP-9). A row the user typed or edited follows the comma rule (a value with a
  * comma is a list of its non-empty, trimmed parts), and rows that share a key
  * are written as one list holding the values of all of them. Plain data in and
- * out, no DOM: each panel draws the rows and reads its inputs back into this
+ * out, no DOM: metadata-list.js draws the rows and reads the inputs back into this
  * shape, and the unit suite imports the same functions.
  *
  * This file is part of Docent.
@@ -84,4 +84,65 @@ export function collectMetadata(rows, stored) {
   if (entries.size > 0) return Object.fromEntries(entries);
   const storedEmpty = !!stored && typeof stored === 'object' && Object.keys(stored).length === 0;
   return storedEmpty ? {} : undefined;
+}
+
+/**
+ * True for a row whose inputs hold something no save has taken: a row the user
+ * added, or one that no longer reads as the entry it was drawn from.
+ *
+ * @param {MetadataRow} row
+ * @returns {boolean}
+ */
+function isUnsaved(row) {
+  return (
+    row.stored === undefined ||
+    row.key !== row.stored.key ||
+    row.text !== displayText(row.stored.value)
+  );
+}
+
+/**
+ * A row as it stands once a save has taken it: `stored` is the entry the save
+ * wrote for it. A row without a key was not saved and comes back as it was.
+ *
+ * @param {MetadataRow} row
+ * @returns {MetadataRow}
+ */
+export function savedRow(row) {
+  const key = row.key.trim();
+  if (!key || !isUnsaved(row)) return row;
+  const value = parseText(row.text);
+  return { key, text: displayText(value), stored: { key, value } };
+}
+
+/**
+ * The rows to show for a stored map while the list already shows `shown`: the
+ * map as it stands now, with every row the user has not saved left as typed.
+ * An unsaved row whose stored entry is still there stands in for that entry;
+ * one whose entry is gone, or that has none, stays where it is. `from` is the
+ * index of the shown row a row continues, absent on a new one.
+ *
+ * @param {MetadataRow[]} shown the list's rows, in order, as their inputs read
+ * @param {Record<string, MetadataValue> | null | undefined} metadata
+ * @returns {(MetadataRow & { from?: number })[]}
+ */
+export function redrawnRows(shown, metadata) {
+  const claimed = new Set();
+  const rows = metadataRowsFor(metadata).map((row) => {
+    const from = shown.findIndex((one, i) => !claimed.has(i) && one.stored?.key === row.stored.key);
+    if (from === -1) return row;
+    claimed.add(from);
+    return isUnsaved(shown[from])
+      ? { key: shown[from].key, text: shown[from].text, stored: row.stored, from }
+      : { ...row, from };
+  });
+  shown.forEach((row, from) => {
+    if (claimed.has(from) || !isUnsaved(row)) return;
+    // Behind the nearest row above it that is still shown.
+    let at = 0;
+    for (let i = from - 1; i >= 0 && at === 0; i--) at = rows.findIndex((r) => r.from === i) + 1;
+    // Its stored entry is gone, so what it holds is an added row's.
+    rows.splice(at, 0, { key: row.key, text: row.text, from });
+  });
+  return rows;
 }
