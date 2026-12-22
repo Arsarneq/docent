@@ -44,8 +44,10 @@ foreach ($which in 'old', 'new') {
 # Compositions after the first use, each in a Notepad of its own, with the
 # keys and the waits of the recorded tests.
 Copy-Item $trace "$Out\trace-first.txt"
+Stop-Process -Id $tr.Id -Force -ErrorAction SilentlyContinue
 foreach ($n in 1..4) {
   $np = Start-Process notepad.exe -PassThru; Start-Sleep 2
+  Push-Location $bin; $tr = Start-Process "$bin\trace.exe" -ArgumentList "$($np.Id)" -PassThru -WindowStyle Hidden; Pop-Location
   [void](Ps1 "$h\ime.ps1" @('-ProcessId', "$($np.Id)", '-Action', 'japanese'))
   '[{"window":{"process":"notepad.exe","title":"Notepad$"}},{"click":{"id":"15"}},{"wait":500}]' | Set-Content -Encoding ASCII "$Out\click.json"
   [void](Ps1 "$e2e\driver\drive.ps1" @('-Steps', "$Out\click.json", '-Log', "$Out\click$n.log"))
@@ -54,6 +56,7 @@ foreach ($n in 1..4) {
   '[{"window":{"process":"notepad.exe","title":"Notepad$"}},{"click":{"id":"15"}},{"wait":500},{"key":"n","scan":true},{"key":"i","scan":true},{"wait":700},{"key":"space","scan":true},{"wait":500},{"key":"enter","scan":true},{"wait":500}]' | Set-Content -Encoding ASCII $steps
   $d = Ps1 "$e2e\driver\drive.ps1" @('-Steps', $steps, '-Log', "$Out\\drive$n.log", '-GapMs', '30')
   Say "LATER $n on=[$on] text=$(Ps1 "$h\text.ps1" @('-ProcessId', "$($np.Id)"))"
+  Stop-Process -Id $tr.Id -Force -ErrorAction SilentlyContinue
   Stop-Process -Id $np.Id -Force; Start-Sleep 1
 }
 Stop-Process -Id $tr.Id -Force -ErrorAction SilentlyContinue
