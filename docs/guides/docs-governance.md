@@ -150,14 +150,14 @@ Prose is one form among several, and rarely the best one for structured
 content. Before writing a passage, name what it holds and take the form that
 fits:
 
-| The passage holds                        | Write it as                           |
-| ---------------------------------------- | ------------------------------------- |
-| The same attributes across several items | A table                               |
-| Steps in order                           | A numbered list                       |
-| A flow, a lifecycle, or who calls whom   | A Mermaid diagram (GitHub renders it) |
-| A quantity, or a rule with a formula     | The formula                           |
-| A command, or the shape of a file        | A code block                          |
-| A reason, a trade-off, or a single item  | Prose                                 |
+| The passage holds                        | Write it as                                                                                                                                                                                  |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The same attributes across several items | A table                                                                                                                                                                                      |
+| Steps in order                           | A numbered list                                                                                                                                                                              |
+| A flow, a lifecycle, or who calls whom   | A figure: a view of the [architecture model](../architecture/system/overview.md#keeping-this-document-true) where the model holds the parts, otherwise a Mermaid diagram (GitHub renders it) |
+| A quantity, or a rule with a formula     | The formula                                                                                                                                                                                  |
+| A command, or the shape of a file        | A code block                                                                                                                                                                                 |
+| A reason, a trade-off, or a single item  | Prose                                                                                                                                                                                        |
 
 A sentence that carries three or more parallel facts is a table or a list
 waiting to be written. Clause text keeps its identifier and its RFC 2119

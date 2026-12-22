@@ -187,6 +187,11 @@
       ]
     },
     "architecture/overview": {
+      "code": [
+        "docs/architecture/system/model/**",
+        "docs/architecture/system/figures/**",
+        "scripts/build-architecture-figures.js"
+      ],
       "docs": ["docs/architecture/system/overview.md"]
     },
     "requirements/business": {
