@@ -12,8 +12,8 @@ jobs:
       fail-fast: false
       max-parallel: 12
       matrix:
-        copy: [1, 2, 3, 4, 5]
-        mode: ['two', '1', '60', '120', '200']
+        copy: [1, 2, 3, 4, 5, 6, 7, 8]
+        mode: ['caret']
     runs-on: windows-2022
     timeout-minutes: 15
     steps:

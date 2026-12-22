@@ -21,10 +21,10 @@
  * the recording starts. On a CI runner the test adds the Japanese input
  * method first; elsewhere it is skipped where the machine has none.
  *
- * Before any recording, one composition is made and confirmed in a Notepad
+ * Before any recording, two compositions are made and confirmed in a Notepad
  * of its own. The first composition after the input method is added holds
- * its program for a second or two (measured on GitHub's Windows runner: 0.9
- * to 1.9 s in 21 runs), so the click these tests time against the last key
+ * its program for a second or two (measured on GitHub's Windows runner: 0.8
+ * to 2.8 s in 144 runs), so the click these tests time against the last key
  * came before or after the commit by chance. With that first use spent, the
  * program commits as the focus leaves it, which is the course both tests
  * state. The course where the program is still held at the click is the
@@ -58,7 +58,7 @@ function japaneseAvailable() {
     waitUntilAnswering('notepad');
     if (ps('ime.ps1', ['-ProcessId', String(probe.pid), '-Action', 'japanese']).rc !== 0)
       return false;
-    firstComposition(probe.pid);
+    firstCompositions(probe.pid);
     return true;
   } finally {
     spawnSync('taskkill', ['/PID', String(probe.pid), '/T', '/F'], { stdio: 'ignore' });
@@ -66,35 +66,42 @@ function japaneseAvailable() {
 }
 
 /**
- * Makes the machine's first composition, in the Notepad `pid`, and waits
- * until its text is there: `n`, `i`, Space, Enter leaves に. Throws where it
- * does not arrive, so a test never starts on a machine whose input method has
- * not answered once.
+ * Makes the machine's first compositions, in the Notepad `pid`: `n`, `i`,
+ * Enter leaves に, and then `n`, `i`, Space, Enter leaves another. Throws
+ * where the text does not arrive, so a test never starts on a machine whose
+ * input method has not answered once.
+ *
+ * Space waits for the second one. The program is held at the first key, so a
+ * Space sent on a fixed wait is taken right after the `i`, before the input
+ * method has its suggestions for に. Where they come while it converts, Space
+ * and every Enter after it only move in the suggestions and nothing is
+ * committed (docent#1181, 3 of 144 fresh runners). Once the first に is in the
+ * text the program is no longer held, and Space comes well after the
+ * suggestions.
  */
-function firstComposition(pid) {
+function firstCompositions(pid) {
   expect(ps('ime.ps1', ['-ProcessId', String(pid), '-Action', 'on']).text).toMatch(/open=1 /);
+  const notepad = { window: { process: 'notepad.exe', title: 'Notepad$' } };
+  const ni = [
+    { key: 'n', scan: true },
+    { key: 'i', scan: true },
+  ];
+  const enter = { key: 'enter', scan: true };
+  sendInput([notepad, { click: { id: '15' } }, { wait: 500 }, ...ni, enter]);
+  waitForText(pid, 'に', 'the first composition of the machine is committed');
+  sendInput([notepad, ...ni, { wait: 700 }, { key: 'space', scan: true }, { wait: 300 }, enter]);
+  waitForText(pid, 'にに', 'the first conversion of the machine is committed');
+}
+
+/** Reads the text of the Notepad `pid` until it is `wanted`, for up to 30 s. */
+function waitForText(pid, wanted, message) {
   const started = Date.now();
-  sendInput(
-    [
-      { window: { process: 'notepad.exe', title: 'Notepad$' } },
-      { click: { id: '15' } },
-      { wait: 500 },
-      { key: 'n', scan: true },
-      { key: 'i', scan: true },
-      { wait: 700 },
-      { key: 'space', scan: true },
-      { wait: 300 },
-      { key: 'enter', scan: true },
-    ],
-    { gapMs: 30 },
-  );
-  const deadline = started + 30_000;
   let text;
   do {
     text = ps('text.ps1', ['-ProcessId', String(pid)]).text;
-  } while (text !== 'text: "に"' && Date.now() < deadline);
-  console.log(`[first composition] ${text} after ${Date.now() - started} ms`);
-  expect(text, 'the first composition of the machine is committed').toBe('text: "に"');
+  } while (text !== `text: "${wanted}"` && Date.now() - started < 30_000);
+  console.log(`[first compositions] ${text} after ${Date.now() - started} ms`);
+  expect(text, message).toBe(`text: "${wanted}"`);
 }
 
 async function startAllApplications(panel) {

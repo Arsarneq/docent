@@ -43,15 +43,13 @@ function Until($want) {
   do { $script:last = @(Helper 'text.ps1' @('-ProcessId', $np.Id))[-1] } while ($script:last -ne $want -and $sw.ElapsedMilliseconds -lt 9000)
   $script:ok = $script:last -eq $want
 }
-if ($env:MODE -eq 'two') {
-  Drive 'one' (Keys 'c 500 n i e'); Until $ni
-  Say "CASE two-first $script:ok $script:last"
-  Drive 'two' (Keys 'n i 700 s 300 e'); Until ($ni + $ni)
-  Say "ROUND two committed=$script:ok $script:last"
-} else {
-  Drive 'one' (Keys "c 500 n 3000 i $env:MODE s 600 e"); Until $ni
-  Say "ROUND space-after-$env:MODE committed=$script:ok $script:last"
-}
+Drive 'click' (Keys 'c 500')
+$rest = @(Helper 'caret.ps1' @('-ProcessId', $np.Id))[-1]; Say "caret before $rest"
+Drive 'n' (Keys 'n')
+$sw = [Diagnostics.Stopwatch]::StartNew()
+do { $c = @(Helper 'caret.ps1' @('-ProcessId', $np.Id))[-1]; Say "caret $c" } while ($c -eq $rest -and $sw.ElapsedMilliseconds -lt 9000)
+Drive 'rest' (Keys 'i 700 s 300 e'); Until $ni
+Say "ROUND caret moved=$($c -ne $rest) committed=$script:ok $script:last"
 taskkill /PID $np.Id /T /F | Out-Null; Stop-Process -Id $tr.Id -Force -ErrorAction SilentlyContinue
 Copy-Item $trace "$Out\trace-r.txt"
 exit 0
