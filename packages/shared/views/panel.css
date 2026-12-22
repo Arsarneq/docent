@@ -816,6 +816,14 @@ textarea:focus {
   color: var(--color-accent);
 }
 
+/*
+ * The extension's Local control block sits outside the views, so it takes their
+ * side padding itself.
+ */
+#control-channel-setup {
+  padding: 14px 14px 0;
+}
+
 /* ── Dispatch settings ────────────────────────────────────────────────────── */
 
 .settings-field-error {

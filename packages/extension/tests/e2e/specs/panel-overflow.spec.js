@@ -8,7 +8,8 @@
  * The desktop panel is checked the same way in
  * `packages/desktop/tests/integration/panel-overflow.spec.js`.
  *
- * Covers issue #951.
+ * Covers issue #951. The extension's Local control block, which sits outside
+ * the views, is also held to the views' margin (issue #1167).
  */
 
 import { test as base, expect, chromium } from '../helpers/guarded-test.js';
@@ -183,6 +184,43 @@ for (const width of WIDTHS) {
       await panelPage.click('#btn-confirm-send');
       await panelPage.waitForSelector('#view-dispatch-result:not(.hidden)', { timeout: 10000 });
       await expectFits(panelPage, 'send result');
+    });
+  });
+}
+
+// Regression: #1167 — the Local control setup block sat flush against both edges
+// of the panel. https://github.com/Arsarneq/docent/issues/1167
+for (const width of WIDTHS) {
+  test.describe(`Panel — Local control block at ${width} px`, () => {
+    test('regression_1167_local_control_keeps_the_side_margin', async ({ panelPage }) => {
+      await panelPage.setViewportSize({ width, height: 800 });
+      await panelPage.click('#btn-settings');
+      await panelPage.waitForSelector('#view-settings:not(.hidden)', { timeout: 5000 });
+      await panelPage.click('#btn-control-channel');
+      await panelPage.waitForSelector('#control-channel-setup:not(.hidden)', { timeout: 5000 });
+
+      await expectFits(panelPage, 'Local control');
+
+      const found = await panelPage.evaluate(() => {
+        const block = document.getElementById('control-channel-setup');
+        const header = document.querySelector('header').getBoundingClientRect();
+        const back = document.getElementById('btn-settings-back').getBoundingClientRect();
+        const edge = Math.max(document.documentElement.clientWidth, 280);
+        const boxes = [...block.children]
+          .map((el) => el.getBoundingClientRect())
+          .filter((box) => box.width > 0);
+        return {
+          // The views' own side margin, as the Back button shows it.
+          margin: back.left,
+          left: Math.min(...boxes.map((box) => box.left)),
+          right: edge - Math.max(...boxes.map((box) => box.right)),
+          top: Math.min(...boxes.map((box) => box.top)) - header.bottom,
+        };
+      });
+
+      expect(found.left, 'left side margin').toBeCloseTo(found.margin, 0);
+      expect(found.right, 'right side margin').toBeCloseTo(found.margin, 0);
+      expect(found.top, 'gap below the header').toBeGreaterThanOrEqual(found.margin);
     });
   });
 }
