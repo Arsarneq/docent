@@ -119,6 +119,13 @@ describe('figureRefs — the pictures a document shows', () => {
     assert.deepEqual(figureRefs(md), ['figures/a.png', 'figures/b.png']);
   });
 
+  it('reads none after an HTML comment that never closes, nor from one pieced together around another', () => {
+    assert.deepEqual(figureRefs('![a](figures/a.png)\n<!-- open\n![b](figures/b.png)\n'), [
+      'figures/a.png',
+    ]);
+    assert.deepEqual(figureRefs('<!<!-- x -->-- ![c](figures/c.png) -->\n'), []);
+  });
+
   it('reads no picture out of a link that follows bracketed text', () => {
     assert.deepEqual(figureRefs('see ![x] and [y](figures/desktopSave.png)'), []);
   });

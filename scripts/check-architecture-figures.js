@@ -118,6 +118,21 @@ export function sourceDigest(sources) {
 }
 
 /**
+ * The text with its HTML comments taken out. A comment that never closes hides
+ * the rest, as it does on the rendered page, and the text is read again until
+ * no comment opening is left, so none is pieced together from what remains.
+ */
+function withoutHtmlComments(text) {
+  let rest = text;
+  for (;;) {
+    const open = rest.indexOf('<!--');
+    if (open === -1) return rest;
+    const close = rest.indexOf('-->', open + 4);
+    rest = close === -1 ? rest.slice(0, open) : rest.slice(0, open) + rest.slice(close + 3);
+  }
+}
+
+/**
  * The PNG images a document shows, as it writes their targets, sorted, each
  * once. Code fences, inline code and HTML comments are skipped: an example of
  * an image line shows nothing.
@@ -125,9 +140,8 @@ export function sourceDigest(sources) {
  * @returns {string[]} image targets
  */
 export function figureRefs(markdown) {
-  const prose = markdown
+  const prose = withoutHtmlComments(markdown)
     .replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ {0,3}\1[`~]*[ \t]*$/gm, '')
-    .replace(/<!--[\s\S]*?-->/g, '')
     .replace(/`[^`\n]*`/g, '');
   const targets = new Set();
   for (const [, target] of prose.matchAll(
