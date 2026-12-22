@@ -8,7 +8,8 @@
  * The desktop panel is checked the same way in
  * `packages/desktop/tests/integration/panel-overflow.spec.js`.
  *
- * Covers issue #951.
+ * Covers issue #951. The extension's Local control block, which sits outside
+ * the views, is also held to the views' margin (issue #1167).
  */
 
 import { test as base, expect, chromium } from '../helpers/guarded-test.js';
@@ -189,8 +190,11 @@ for (const width of WIDTHS) {
       await panelPage.click('#btn-control-channel');
       await panelPage.waitForSelector('#control-channel-setup:not(.hidden)', { timeout: 5000 });
 
+      await expectFits(panelPage, 'Local control');
+
       const found = await panelPage.evaluate(() => {
         const block = document.getElementById('control-channel-setup');
+        const header = document.querySelector('header').getBoundingClientRect();
         const back = document.getElementById('btn-settings-back').getBoundingClientRect();
         const edge = Math.max(document.documentElement.clientWidth, 280);
         const boxes = [...block.children]
@@ -201,13 +205,13 @@ for (const width of WIDTHS) {
           margin: back.left,
           left: Math.min(...boxes.map((box) => box.left)),
           right: edge - Math.max(...boxes.map((box) => box.right)),
-          aboveView: back.top - Math.max(...boxes.map((box) => box.bottom)),
+          top: Math.min(...boxes.map((box) => box.top)) - header.bottom,
         };
       });
 
-      expect(found.left, 'left side margin').toBeGreaterThanOrEqual(found.margin);
-      expect(found.right, 'right side margin').toBeGreaterThanOrEqual(found.margin);
-      expect(found.aboveView, 'gap down to the view').toBeGreaterThan(0);
+      expect(found.left, 'left side margin').toBeCloseTo(found.margin, 0);
+      expect(found.right, 'right side margin').toBeCloseTo(found.margin, 0);
+      expect(found.top, 'gap below the header').toBeGreaterThanOrEqual(found.margin);
     });
   });
 }
