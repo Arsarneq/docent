@@ -20,7 +20,8 @@
 /**
  * @typedef {string | string[]} MetadataValue
  * @typedef {{ key: string, text: string, stored?: { key: string, value: MetadataValue } }} MetadataRow
- *   `key` and `text` are what the row's inputs hold; `stored` is the stored
+ *   `key` and `text` are what the row's inputs were drawn with, or what the user
+ *   has typed in them; `stored` is the stored
  *   entry the row was drawn from, absent on a row the user added.
  */
 
@@ -63,7 +64,7 @@ export function metadataRowsFor(metadata) {
 /**
  * The map a save writes for the rows the list holds now.
  *
- * @param {MetadataRow[]} rows the list's rows, in order, as their inputs read
+ * @param {MetadataRow[]} rows the list's rows, in order
  * @param {Record<string, MetadataValue> | null | undefined} stored the map the
  *   list was drawn from
  * @returns {Record<string, MetadataValue> | undefined} the map to store, or

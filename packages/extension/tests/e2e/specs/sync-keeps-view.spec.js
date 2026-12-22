@@ -1573,6 +1573,49 @@ test.describe('regression_1174: metadata being typed when a sync ends', () => {
     await typing.close();
   });
 
+  // The panel takes the project as it was before the save, and the save then
+  // reaches the worker: the next save builds on both.
+  test('a metadata save that a sync overtakes is kept by the next one', async ({
+    panelPage,
+    serviceWorker,
+  }) => {
+    collectDialogs(panelPage);
+    await prepare(panelPage, serviceWorker, server.baseUrl);
+    await converge(panelPage);
+    await openSynced(panelPage);
+    await panelPage.evaluate(() => {
+      const send = chrome.runtime.sendMessage.bind(chrome.runtime);
+      const released = new Promise((resolve) => (window.__releaseSave = resolve));
+      chrome.runtime.sendMessage = async (message) => {
+        if (message?.type === 'PROJECT_SET_METADATA') await released;
+        return send(message);
+      };
+    });
+    const keys = panelPage.locator('#project-metadata-list .metadata-key');
+    await panelPage.click('#project-metadata-section summary');
+    await panelPage.click('#btn-add-project-metadata');
+    await keys.first().click();
+    await panelPage.keyboard.type('env');
+    await panelPage.keyboard.press('Tab');
+    await panelPage.evaluate(() => document.activeElement.blur());
+    await syncInOtherPanel(panelPage, panelPage);
+    await panelPage.evaluate(() => window.__releaseSave());
+
+    await panelPage.click('#btn-add-project-metadata');
+    await keys.nth(1).click();
+    await panelPage.keyboard.type('team');
+    await panelPage.keyboard.press('Tab');
+    await expect
+      .poll(() =>
+        serviceWorker.evaluate(
+          async () =>
+            (await chrome.storage.local.get('projects')).projects.find((p) => p.name === 'Synced')
+              .metadata,
+        ),
+      )
+      .toEqual({ env: '', team: '' });
+  });
+
   for (const [selector, open] of [
     ['#new-project-name', (page) => page.click('#btn-new-project')],
     [

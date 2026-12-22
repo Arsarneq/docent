@@ -26,7 +26,7 @@ import {
  * @property {string} [id] the project or recording the list shows
  * @property {Metadata} drawn the map the list was drawn from, or last saved as
  * @property {{ metadata: Metadata }} [waiting] a newer map, not drawn yet
- * @property {boolean} pressed a key or a pointer is down
+ * @property {boolean} pressed the key or pointer the user may be leaving with is down
  */
 
 /** @type {WeakMap<HTMLElement, ListState>} */
@@ -53,10 +53,22 @@ function stateOf(list) {
 function watchTheUser(list, state) {
   const page = list.ownerDocument;
   for (const kind of ['pointerdown', 'keydown']) {
-    page.addEventListener(kind, () => (state.pressed = true), true);
-  }
-  for (const kind of ['pointerup', 'pointercancel', 'keyup']) {
     page.addEventListener(
+      kind,
+      () => {
+        if (list.contains(page.activeElement)) state.pressed = true;
+      },
+      true,
+    );
+  }
+  // A release outside the window reaches no page, so the window losing focus counts as one.
+  for (const [target, kind] of [
+    [page, 'pointerup'],
+    [page, 'pointercancel'],
+    [page, 'keyup'],
+    [page.defaultView, 'blur'],
+  ]) {
+    target.addEventListener(
       kind,
       () =>
         setTimeout(() => {
@@ -70,8 +82,8 @@ function watchTheUser(list, state) {
 }
 
 /**
- * The rows as their inputs read. A row whose inputs read as they did when it was
- * drawn is the row it was drawn from: an input can show a stored text otherwise
+ * The rows the list holds: a row the user changed as its inputs read, any other as
+ * the row it was drawn from. The inputs do not tell the two apart by themselves: one can show a stored text otherwise
  * than it is stored, a line break for one.
  */
 function readRows(list) {

@@ -45,6 +45,7 @@ let list;
 
 beforeEach(() => {
   page = new EventTarget();
+  page.defaultView = new EventTarget();
   page.createElement = (tag) => new FakeElement(page, tag);
   page.activeElement = null;
   list = page.createElement('div');
@@ -170,6 +171,20 @@ describe('the metadata list', () => {
     drawMetadataList(list, 'p1', { env: 'production' });
     page.activeElement = null;
     list.dispatchEvent(new Event('focusout'));
+    await settled();
+    assert.deepEqual(shown(), [['env', 'production']]);
+  });
+
+  test('a key pressed outside the list, or never seen let up, does not hold a map back', async () => {
+    drawMetadataList(list, 'p1', { env: 'staging' });
+    page.dispatchEvent(new Event('keydown'));
+    drawMetadataList(list, 'p1', { env: 'test' });
+    assert.deepEqual(shown(), [['env', 'test']]);
+
+    type(0, 1);
+    leave();
+    drawMetadataList(list, 'p1', { env: 'production' });
+    page.defaultView.dispatchEvent(new Event('blur'));
     await settled();
     assert.deepEqual(shown(), [['env', 'production']]);
   });
