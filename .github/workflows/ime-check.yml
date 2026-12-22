@@ -23,6 +23,7 @@ jobs:
       - shell: powershell
         env:
           LOAD: ${{ matrix.load }}
+          SECONDS_TO_RUN: 50
         run: |
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\out" | Out-Null
           powershell -NoProfile -ExecutionPolicy Bypass -File .github/ime-check/first-composition.ps1 -Out "$env:RUNNER_TEMP\out"

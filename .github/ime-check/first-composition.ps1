@@ -16,6 +16,7 @@ function Say($l) { Write-Output ("{0} ime-check: {1}" -f (Get-Date).ToUniversalT
 $bin = Join-Path $env:RUNNER_TEMP 'ime-check'; New-Item -ItemType Directory -Force $bin | Out-Null
 & gcc -O1 -w -shared -o "$bin\trace.dll" "$here\trace.c" -limm32; if ($LASTEXITCODE) { exit 2 }
 & gcc -O1 -w -DHOST -o "$bin\trace.exe" "$here\trace.c" -limm32; if ($LASTEXITCODE) { exit 2 }
+& gcc -O1 -w -o "$bin\purge.exe" "$here\purge.c"; if ($LASTEXITCODE) { exit 2 }
 $trace = Join-Path $env:PUBLIC 'trace.log'
 function Helper($name, [string[]]$a) { $t = (& powershell -NoProfile -ExecutionPolicy Bypass -File "$e2e\helpers\$name" @a 2>&1 | Out-String).Trim(); Say "$name $a -> $t"; $t }
 function Drive($label, $steps) {
@@ -52,26 +53,13 @@ function Round($label) {
   if (Test-Path $trace) { Copy-Item $trace "$Out\trace-$label.txt" }
 }
 Say "cpus $env:NUMBER_OF_PROCESSORS; ime processes: $((Get-Process | Where-Object { $_.Name -match 'ctfmon|IME|TextInput|TabTip' }).Name -join ' ')"
-function ImeState($label) {
-  Say "STATE $label processes: $((Get-Process | Where-Object { $_.Name -match 'ctfmon|IME|TextInput|dllhost' } | ForEach-Object { "$($_.Name)/$($_.Id)" }) -join ' ')"
-  foreach ($d in "$env:APPDATA\Microsoft\IME", "$env:LOCALAPPDATA\Microsoft\IME", "$env:APPDATA\Microsoft\InputMethod", "$env:LOCALAPPDATA\Microsoft\InputPersonalization") {
-    Get-ChildItem -Recurse -Force $d -ErrorAction SilentlyContinue | Where-Object { -not $_.PSIsContainer } | ForEach-Object { Say "STATE $label $($_.LastWriteTimeUtc.ToString('HH:mm:ss')) $($_.Length) $($_.FullName)" }
-  }
-  foreach ($k in 'HKCU:\Software\Microsoft\IME', 'HKCU:\Software\Microsoft\InputMethod') { if (Test-Path $k) { Say "STATE $label $k $(@(Get-ChildItem -Recurse $k).Count) keys" } }
+Round 'r000'
+$all = [Diagnostics.Stopwatch]::StartNew()
+for ($n = 1; $all.Elapsed.TotalSeconds -lt [int]$env:SECONDS_TO_RUN; $n++) {
+  Get-Process | Where-Object { $_.Name -match '^(ImeBroker|IMJP|ctfmon|TextInputHost)' } | Stop-Process -Force -ErrorAction SilentlyContinue
+  Start-Sleep -Milliseconds 300
+  $purged = (& "$bin\purge.exe") -join ' '
+  if ($n -eq 1) { Say $purged }
+  Round ('r{0:000}' -f $n)
 }
-# Puts the user's input method data back to what a user who never used one has.
-function Forget([string[]]$what) {
-  if ($what -contains 'processes') { Get-Process | Where-Object { $_.Name -match '^(ImeBroker|IMJP|TextInputHost|ctfmon)' } | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 500 }
-  if ($what -contains 'files') { Remove-Item -Recurse -Force "$env:APPDATA\Microsoft\IME", "$env:LOCALAPPDATA\Microsoft\IME" -ErrorAction SilentlyContinue }
-  if ($what -contains 'registry') { Remove-Item -Recurse -Force 'HKCU:\Software\Microsoft\IME' -ErrorAction SilentlyContinue }
-}
-ImeState 'before'
-Round 'first'
-ImeState 'after-first'
-Round 'second'
-Forget @('processes'); Round 'processes'
-Forget @('processes', 'files'); Round 'files'
-Forget @('processes', 'files', 'registry'); Round 'registry'
-Forget @('processes', 'files', 'registry'); Round 'registry2'
-ImeState 'end'
 exit 0
