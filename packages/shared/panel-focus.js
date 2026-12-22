@@ -198,9 +198,9 @@ export function createPanelFocus(views) {
   /** The person's move that came due under a dialog or behind another window. */
   let due = null;
 
-  function hold(el, lost = false) {
+  function hold(el) {
     begun = true;
-    held = { el, name: nameOf(el), lost };
+    held = { el, name: nameOf(el), lost: false };
   }
 
   /** Whether focus is on nothing, or on a control that is gone or cannot be used. */
@@ -251,14 +251,14 @@ export function createPanelFocus(views) {
     }
     // Usable and never lost: the person took focus off it.
     if (again === el && isUsable(el) && !held.lost) return;
-    const target = firstUsable(again, inPlaceOf(name)) ?? startOf(shownView);
-    if (!target) return;
     if (!document.hasFocus()) {
-      hold(target, true);
+      // Looked for again when the person is back.
+      held.lost = true;
       return;
     }
+    const target = firstUsable(again, inPlaceOf(name)) ?? startOf(shownView);
     // The person may have scrolled on since: what they look at stays in view.
-    target.focus({ preventScroll: true });
+    target?.focus({ preventScroll: true });
   }
 
   function show(view, item = null) {
@@ -289,12 +289,13 @@ export function createPanelFocus(views) {
 
   function goTo(control, from = null) {
     if (!isUsable(control)) return;
+    const pressed = from && nameOf(from);
     whenAble(() => {
       if (!isUsable(control)) return;
       // A redraw may just have taken the control the person is on: it counts
       // as theirs, drawn again.
       const on = focusIsLost() ? heldNow() : document.activeElement;
-      if (!on || on === from) control.focus();
+      if (!on || on === from || on === sameControl(pressed)) control.focus();
       else settle();
     });
   }

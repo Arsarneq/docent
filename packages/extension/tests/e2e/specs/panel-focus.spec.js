@@ -606,13 +606,36 @@ test.describe('Panel — keys held down, choices and other windows', () => {
     serviceWorker,
   }) => {
     await withSteps(page, serviceWorker, ['one']);
+    const rerecord = page.locator(row('step-list', 1, 'edit'));
+    const press = (locator) => locator.evaluate((el) => el.click());
     // Its button stays in sight, unlike one a view switch hides.
-    await page.locator(row('step-list', 1, 'edit')).focus();
+    await rerecord.focus();
     await behind(page);
-    await page.evaluate((s) => document.querySelector(s).click(), row('step-list', 1, 'edit'));
+    await press(rerecord);
     await expect(page.locator('#rerecord-banner')).toBeVisible();
     await page.waitForTimeout(200);
     await expect(page.locator('#narration-input')).not.toBeFocused();
+    await inFront(page);
+    await expect(page.locator('#narration-input')).toBeFocused();
+
+    // Cancel goes away with its banner, and leads back to the step's button.
+    await page.locator('#btn-rerecord-cancel').focus();
+    await behind(page);
+    await press(page.locator('#btn-rerecord-cancel'));
+    await expect(page.locator('#rerecord-banner')).toBeHidden();
+    await page.waitForTimeout(200);
+    await inFront(page);
+    await expect(rerecord).toBeFocused();
+
+    // The list is drawn again before the person is back: still the pressed button.
+    await behind(page);
+    await press(rerecord);
+    await expect(page.locator('#rerecord-banner')).toBeVisible();
+    await page.waitForTimeout(200);
+    await page.evaluate(() => {
+      const list = document.getElementById('step-list');
+      list.replaceChildren(...[...list.children].map((each) => each.cloneNode(true)));
+    });
     await inFront(page);
     await expect(page.locator('#narration-input')).toBeFocused();
   });
@@ -870,7 +893,8 @@ test.describe('Panel — keys held down, choices and other windows', () => {
     serviceWorker,
   }) => {
     await withSteps(page, serviceWorker, ['one']);
-    // The worker keeps the step and refuses to start capture again.
+    // The step is kept, and the request to start capture again is answered with
+    // the worker's refusal.
     await page.evaluate(() => {
       const real = chrome.runtime.sendMessage.bind(chrome.runtime);
       chrome.runtime.sendMessage = (message, ...rest) =>
