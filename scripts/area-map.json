@@ -146,7 +146,11 @@
       ]
     },
     "panel-ui": {
-      "code": ["packages/shared/views/**", "packages/shared/sync-conflict-ui.js"],
+      "code": [
+        "packages/shared/views/**",
+        "packages/shared/sync-conflict-ui.js",
+        "packages/shared/panel-focus.js"
+      ],
       "docs": [
         "docs/design/ui_ux/shared-interaction-model.md",
         "docs/design/ui_ux/sync-resolution-ui.md",
@@ -1297,6 +1301,11 @@
       "path": "packages/shared/tests/unit/metadata-editor.test.js",
       "reason": "Both panels' metadata editor, run against the shared module: the rows a stored map is drawn as and the map a save writes. The sync protocol holds an absent map and an empty one apart (SP-9), the extension guide states how the editor saves rows, and the unit-suite orientation lists the suite.",
       "governed-by": ["docs/api/sync-protocol.md", "docs/user/extension.md", "docs/test/unit.md"]
+    },
+    {
+      "path": "packages/shared/tests/unit/view-trail.test.js",
+      "reason": "The views a person came through in the panel, run against the shared module: whether a view shown is one gone on to or come back to, and from which control it was left. The accessibility requirement states where focus goes on a way back, and the unit-suite orientation lists the suite.",
+      "governed-by": ["docs/requirements/non-functional/accessibility.md", "docs/test/unit.md"]
     },
     {
       "path": "packages/extension/tests/unit/{frame-trust,service-worker-static-import}.test.js",

@@ -200,6 +200,7 @@ machinery under `scripts/`.
 | `test-isolation-guard.test.js` | The guard the runner preload loads: a test that leaves a global added, changed or removed, a timer running (a short one beside an immediate too) or an immediate that queues itself again (also where the test mocked `setImmediate`), the environment or the working directory changed fails with `TEST LEAK` naming it, a test whose one immediate runs before the next test starts passes, a test that puts back what it changed, in its body or in the file's `afterEach`, passes, what a `beforeEach` sets up is compared, and a timer released with `unref` is not seen. |
 | `uuid-v7.test.js` | UUID v7 generation: format, monotonic ordering, uniqueness, and the comparison helpers around it. |
 | `validate-import.test.js` | The shared ingestion validator wrapper and import check: its bounds checks, its delegation to an injected schema validator with the client's own version, and the import check's two degraded paths. |
+| `view-trail.test.js` | The views a person came through in the panel: whether a view shown is gone on to, come back to or a redraw, which control it was left from, and which project or recording was open, past views that show neither. |
 | `vector-meta-schema.test.js` | The conformance-vector meta-schema module, whose committed-vector walk (`committedVectorFiles`, each vector parsed) the suite reads the committed vectors through. |
 
 ## Desktop application

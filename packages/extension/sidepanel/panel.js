@@ -68,6 +68,7 @@ import {
   renderStepDetail as renderStepDetailHtml,
 } from '../shared/views/render.js';
 import { metadataRowsFor, collectMetadata } from '../shared/views/metadata-editor.js';
+import { createPanelFocus } from '../shared/panel-focus.js';
 
 // ─── Elements ─────────────────────────────────────────────────────────────────
 
@@ -414,44 +415,9 @@ adapter.loadStorageQuota().then(renderStorageQuota);
 
 // ─── View management ─────────────────────────────────────────────────────────
 
-// The control focus goes to when a view is shown and focus would otherwise be
-// left on nothing or on a control in a view no longer shown (docent#987).
-const VIEW_FOCUS = {
-  projects: ['#btn-new-project'],
-  newProject: ['#new-project-name'],
-  project: ['#btn-new-recording'],
-  newRecording: ['#new-recording-name'],
-  recording: ['#narration-input', 'input[name="step-type"]:checked'],
-  history: ['#btn-history-back'],
-  stepDetail: ['#btn-step-detail-back'],
-  settings: ['#btn-settings-back'],
-};
-const FOCUSABLE = 'button, input, select, textarea, [tabindex="0"]';
-let shownViewKey = 'projects';
-
-function isShown(el) {
-  return !el.disabled && !el.closest('.hidden') && el.getClientRects().length > 0;
-}
-
-/**
- * Leave focus on a control the person can see in the view `viewKey`: focus
- * already on one stays; otherwise the view's own control takes it, or its first
- * control. Only while the panel has the keyboard, so a switch the person did
- * not make while working elsewhere moves nothing.
- */
-function settleFocus(viewKey) {
-  const view = views[viewKey];
-  if (!view || !document.hasFocus()) return;
-  const active = document.activeElement;
-  if (active && active !== document.body && isShown(active)) return;
-  for (const selector of [...(VIEW_FOCUS[viewKey] ?? []), FOCUSABLE]) {
-    const target = [...view.querySelectorAll(selector)].find(isShown);
-    if (target) {
-      target.focus();
-      return;
-    }
-  }
-}
+// Where keyboard focus goes, on a view switch and over a redraw
+// (shared/panel-focus.js).
+const panelFocus = createPanelFocus(views);
 
 function showView(viewKey) {
   Object.values(views).forEach((v) => v && v.classList.add('hidden'));
@@ -463,10 +429,14 @@ function showView(viewKey) {
   // The recording this view shows, the one a sync locks (sync protocol SP-7).
   adapter.showPanelView(activeRecording?.recording_id ?? null);
   updateBreadcrumb(viewKey);
-  // A redraw of the view already shown is not a switch: focus is left alone.
-  const switched = viewKey !== shownViewKey;
-  shownViewKey = viewKey;
-  if (switched) settleFocus(viewKey);
+  panelFocus.show(viewKey, shownItem(viewKey));
+}
+
+/** The project or recording the view `viewKey` shows, by its id; null for a view of neither. */
+function shownItem(viewKey) {
+  if (viewKey === 'project') return activeProject?.project_id ?? null;
+  if (viewKey === 'recording') return activeRecording?.recording_id ?? null;
+  return null;
 }
 
 function updateBreadcrumb(viewKey) {
@@ -1079,7 +1049,7 @@ async function commitStepSimple(logicalId) {
     if (expect) payload.expect = expect;
     const response = await submitStepCommit(payload);
     tellCommitOutcome(response);
-    if (response?.ok) focusNextStepStart(btnCommitStepSimple);
+    if (response?.ok) panelFocus.goToStart('recording', btnCommitStepSimple);
   } finally {
     commitInProgress = false;
   }
@@ -1156,22 +1126,6 @@ function tellCommitOutcome(response) {
   else if (response.resumeRefused) alertFailed('Resume', response.resumeRefused);
 }
 
-/**
- * After a step commit from Done this step, put focus where the next step
- * starts: the description box, or the step type in simple mode (docent#973).
- * The commit disables the button that had focus, which left focus nowhere.
- * Focus the person moved elsewhere while the commit ran stays where it is.
- */
-function focusNextStepStart(commitButton) {
-  const active = document.activeElement;
-  if (active && active !== document.body && active !== commitButton) return;
-  if (recordingMode === 'simple') {
-    document.querySelector('input[name="step-type"]:checked')?.focus();
-  } else {
-    narrationInput.focus();
-  }
-}
-
 async function commitStep(inputEl, source, logicalId) {
   if (commitInProgress) return;
   commitInProgress = true;
@@ -1189,7 +1143,7 @@ async function commitStep(inputEl, source, logicalId) {
     if (response?.ok) {
       inputEl.value = '';
       if (inputEl === narrationInput) btnCommitStep.disabled = true;
-      focusNextStepStart(btnCommitStep);
+      panelFocus.goToStart('recording', btnCommitStep);
     }
   } finally {
     commitInProgress = false;
@@ -1237,6 +1191,13 @@ function renderStepList() {
 
 // ─── Re-record ────────────────────────────────────────────────────────────────
 
+/** The Re-record button on the row of the step `logicalId`, as the list is drawn now. */
+function rerecordButton(logicalId) {
+  return stepList.querySelector(
+    `.step-item[data-logical="${CSS.escape(logicalId)}"] [data-action="edit"]`,
+  );
+}
+
 async function openRerecord(step) {
   // A commit under way finishes first; it would clear the re-record it lands in.
   if (commitInProgress) return;
@@ -1268,6 +1229,7 @@ async function openRerecord(step) {
   }
   updateRecordingUI();
   updateCommitButton();
+  panelFocus.goToStart('recording', rerecordButton(step.logical_id));
 }
 
 /** End a re-record the worker did not let start, and tell the person. */
@@ -1317,11 +1279,12 @@ btnRerecordCancel.addEventListener('click', async () => {
   // re-record ends: while it is open, a program driving the panel is refused,
   // so none acts between the stop and the start.
   const resume = previousRecordingView && isRecording;
+  const step = rerecordLogicalId;
   const stopped = await stopCapture();
   await discardRerecordActions();
   const resumed = resume && stopped?.ok ? await startCapture() : null;
   endRerecord();
-  settleFocus('recording');
+  panelFocus.goTo(rerecordButton(step), btnRerecordCancel);
   updateRecordingUI();
   updateCommitButton();
   if (resumed && !resumed.ok) alertFailed('Resume', resumed);
@@ -1458,21 +1421,22 @@ function currentStepOrder() {
 }
 
 // Alt+Up and Alt+Down on a step's text move the step one place, as a drag does.
-// Focus stays on the moved step, and the status region says where it went.
+// Focus stays on the moved step, which is kept in view, and the status region
+// says where it went.
 async function moveStepByKey(logicalId, direction) {
   const ids = currentStepOrder();
   const next = movedOrder(ids, logicalId, direction);
   if (!next) return;
   if (!(await persistReorder(next))) return;
+  stepList
+    .querySelector(`.step-item[data-logical="${CSS.escape(logicalId)}"]`)
+    ?.scrollIntoView({ block: 'nearest' });
   const place = next.indexOf(logicalId) + 1;
   document.getElementById('step-reorder-status').textContent = movedStatusText(
     ids.indexOf(logicalId) + 1,
     place,
     next.length,
   );
-  stepList
-    .querySelector(`.step-item[data-logical="${CSS.escape(logicalId)}"] .step-narration`)
-    ?.focus();
 }
 
 // ─── Theme ────────────────────────────────────────────────────────────────────
@@ -1507,8 +1471,7 @@ async function loadAndPopulateDispatchSettings() {
   dispatchSettings = await adapter.loadSettings();
   settingsEndpointUrl.value = dispatchSettings.endpointUrl ?? '';
   settingsApiKey.value = dispatchSettings.apiKey ?? '';
-  settingsEndpointError.textContent = '';
-  settingsEndpointError.classList.add('hidden');
+  panelFocus.fieldError(settingsEndpointUrl, settingsEndpointError, null);
 }
 
 btnSettingsDispatchSave.addEventListener('click', async () => {
@@ -1516,12 +1479,10 @@ btnSettingsDispatchSave.addEventListener('click', async () => {
   const apiKey = settingsApiKey.value.trim();
   const error = validateEndpointUrl(url);
   if (error) {
-    settingsEndpointError.textContent = error;
-    settingsEndpointError.classList.remove('hidden');
+    panelFocus.fieldError(settingsEndpointUrl, settingsEndpointError, error);
     return;
   }
-  settingsEndpointError.textContent = '';
-  settingsEndpointError.classList.add('hidden');
+  panelFocus.fieldError(settingsEndpointUrl, settingsEndpointError, null);
   try {
     await adapter.saveSettings(url, apiKey);
     dispatchSettings = await adapter.loadSettings();
@@ -1575,8 +1536,7 @@ async function loadAndPopulateSyncSettings() {
   syncSettings = await adapter.loadSyncSettings();
   settingsSyncUrl.value = syncSettings.serverUrl ?? '';
   settingsSyncApiKey.value = syncSettings.apiKey ?? '';
-  settingsSyncError.textContent = '';
-  settingsSyncError.classList.add('hidden');
+  panelFocus.fieldError(settingsSyncUrl, settingsSyncError, null);
   // Refresh the durable state so the policy toggles, the Connection_Test status,
   // and the Auto-Sync enable state reflect the latest persisted settings —
   // including any background auto-disable the service worker performed after a
@@ -1593,14 +1553,12 @@ btnSettingsSyncSave.addEventListener('click', async () => {
   if (url) {
     const error = validateEndpointUrl(url);
     if (error) {
-      settingsSyncError.textContent = error;
-      settingsSyncError.classList.remove('hidden');
+      panelFocus.fieldError(settingsSyncUrl, settingsSyncError, error);
       return;
     }
   }
 
-  settingsSyncError.textContent = '';
-  settingsSyncError.classList.add('hidden');
+  panelFocus.fieldError(settingsSyncUrl, settingsSyncError, null);
 
   try {
     // Fingerprint the server settings BEFORE and AFTER the save so we can tell
@@ -2277,7 +2235,7 @@ function readMetadataList(container, stored) {
   return collectMetadata(rows, stored);
 }
 
-function addMetadataRow(container) {
+function addMetadataRow(container, pressed) {
   const row = document.createElement('div');
   row.className = 'metadata-row';
   row.innerHTML = `
@@ -2287,6 +2245,7 @@ function addMetadataRow(container) {
     <button class="btn btn--ghost btn--sm metadata-remove" title="Remove" aria-label="Remove">&times;</button>
   `;
   container.appendChild(row);
+  panelFocus.goTo(row.querySelector('.metadata-key'), pressed);
 }
 
 /**
@@ -2306,7 +2265,7 @@ async function saveMetadata(holder, metadata, sendMetadata) {
 
 // Project metadata
 btnAddProjectMetadata.addEventListener('click', () => {
-  addMetadataRow(projectMetadataList);
+  addMetadataRow(projectMetadataList, btnAddProjectMetadata);
 });
 
 projectMetadataList.addEventListener('click', async (e) => {
@@ -2332,7 +2291,7 @@ projectMetadataList.addEventListener('change', async () => {
 
 // Recording metadata
 btnAddRecordingMetadata.addEventListener('click', () => {
-  addMetadataRow(recordingMetadataList);
+  addMetadataRow(recordingMetadataList, btnAddRecordingMetadata);
 });
 
 recordingMetadataList.addEventListener('click', async (e) => {
@@ -2466,14 +2425,20 @@ function turnControlChannelOn() {
   const result = controlChannel.enable(controlChannelPort.value.trim(), {
     allowExport: controlChannelAllowExport.checked,
   });
-  controlChannelError.textContent = result.ok ? '' : result.error;
-  controlChannelError.classList.toggle('hidden', result.ok);
-  if (result.ok) showControlChannelSetup(false);
+  panelFocus.fieldError(controlChannelPort, controlChannelError, result.ok ? null : result.error);
+  if (!result.ok) return;
+  showControlChannelSetup(false);
+  // The setup closed over the pressed control: focus goes to what opens it.
+  panelFocus.goTo(btnControlChannel);
 }
 
 btnControlChannelOn.addEventListener('click', turnControlChannelOn);
 controlChannelPort.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') turnControlChannelOn();
+  if (e.key !== 'Enter') return;
+  // The Enter is this field's alone: focus moves on, and the same key must not
+  // press the control it moves to too.
+  e.preventDefault();
+  turnControlChannelOn();
 });
 
 btnControlChannelOff.addEventListener('click', () => controlChannel.disable());
