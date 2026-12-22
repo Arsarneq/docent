@@ -26,6 +26,7 @@ import assert from 'node:assert/strict';
 
 import {
   createEmptySyncState,
+  loadSyncState,
   upsertConflict,
   upsertReview,
   clearItem,
@@ -79,6 +80,20 @@ function clockReturning(...isoStrings) {
   let i = 0;
   return () => times[Math.min(i++, times.length - 1)];
 }
+
+describe('the recordings the last cycle left out', () => {
+  const loaded = async (raw) => (await loadSyncState({ load: async () => raw })).leftOut;
+
+  it('are none for a state stored before they were kept, or one that is no list', async () => {
+    assert.deepEqual(await loaded({ schema: 1 }), []);
+    assert.deepEqual(await loaded({ schema: 1, leftOut: { a: 1 } }), []);
+  });
+
+  it('keep the entries that are records', async () => {
+    const item = { recordingName: 'Flow', projectName: 'Synced', reason: 'open' };
+    assert.deepEqual(await loaded({ schema: 1, leftOut: [null, item, 'x'] }), [item]);
+  });
+});
 
 // ─── upsertConflict: idempotence ──────────────────────────────────────────────
 

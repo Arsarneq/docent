@@ -66,6 +66,15 @@ for (const width of WIDTHS) {
     test('every view fits', async ({ page }) => {
       await openPanel(page, server);
       await expectFits(page, 'projects list');
+      // What the last sync left out, as the panel writes it above the projects.
+      await page.locator('#sync-left-out').evaluate(
+        (el, [recording, project]) => {
+          el.textContent = `Left out of sync. The next sync takes each of these once you have done this:\n• "${recording}" in "${project}" was open: leave it in every window that shows it.`;
+          el.classList.remove('hidden');
+        },
+        [LONG_RECORDING, LONG_PROJECT],
+      );
+      await expectFits(page, 'projects list (a recording left out)');
 
       await page.click('#btn-settings');
       await page.waitForSelector('#view-settings:not(.hidden)', { timeout: 5000 });

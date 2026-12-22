@@ -105,6 +105,15 @@ for (const width of WIDTHS) {
     test('every view fits', async ({ panelPage, serviceWorker }) => {
       await panelPage.setViewportSize({ width, height: 800 });
       await expectFits(panelPage, 'projects list');
+      // What the last sync left out, as the panel writes it above the projects.
+      await panelPage.locator('#sync-left-out').evaluate(
+        (el, [recording, project]) => {
+          el.textContent = `Left out of sync. The next sync takes each of these once you have done this:\n• "${recording}" in "${project}" was open: leave it in every window that shows it.`;
+          el.classList.remove('hidden');
+        },
+        [LONG_RECORDING, LONG_PROJECT],
+      );
+      await expectFits(panelPage, 'projects list (a recording left out)');
 
       await panelPage.click('#btn-settings');
       await panelPage.waitForSelector('#view-settings:not(.hidden)', { timeout: 5000 });

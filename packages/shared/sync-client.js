@@ -29,7 +29,7 @@ import {
   getSettings,
   isDismissedIncoming,
 } from './sync-store.js';
-import { classifyProject } from './conflict-detector.js';
+import { classifyProject, classifyUnit } from './conflict-detector.js';
 import {
   getBaseline,
   advanceBaseline,
@@ -106,7 +106,9 @@ export class CycleStopError extends Error {
  *   incoming version is an append-only superset of the baseline
  * @property {import('./sync-types.js').UnitRef[]} autoAppliedDeletions - unitRefs
  *   auto-applied as server-side deletions because Auto-Accept-Deletions is ON
- *
+ * @property {import('./sync-types.js').LeftOutRecording[]} leftOut - the locked
+ *   recordings a change waits for, here or on the server, which the cycle left
+ *   out (sync-protocol SP-7)
  * @property {boolean} halted - true on auth failure, capture-active, a
  *   pending-actions safety halt, or an internal detection/abort failure
  * @property {HaltReason} haltReason - why the cycle halted, or null when it completed
@@ -434,6 +436,7 @@ function haltedCycle(haltReason, errors, mismatched, projects) {
       conflicts: [],
       autoAppliedUpdates: [],
       autoAppliedDeletions: [],
+      leftOut: [],
       halted: true,
       haltReason,
     },
@@ -464,15 +467,21 @@ function haltedCycle(haltReason, errors, mismatched, projects) {
  * never reached by the later phases.
  *
  * @param {import('./sync-types.js').LiveState} liveState - platform live-work signals
- * @returns {{ halted: boolean, haltReason: HaltReason, lockedRecordingIds: Set<string> }}
+ * @returns {{ halted: boolean, haltReason: HaltReason, lockedRecordingIds: Set<string>, pendingRecordingIds: Set<string> }}
  *   `halted`/`haltReason` describe a blocking gate (or `{ halted: false }` to
  *   proceed); `lockedRecordingIds` is the computed Locked_Recording set for the
- *   phases that follow.
+ *   phases that follow, and `pendingRecordingIds` the recordings that hold
+ *   Pending Actions, each of them locked where the gate does not halt.
  */
 function evaluatePreflightGate(liveState) {
   // Tier 1 — Capture-Active halt. No cycle starts at all.
   if (liveState.isCaptureActive()) {
-    return { halted: true, haltReason: 'capture-active', lockedRecordingIds: new Set() };
+    return {
+      halted: true,
+      haltReason: 'capture-active',
+      lockedRecordingIds: new Set(),
+      pendingRecordingIds: new Set(),
+    };
   }
 
   // Compute the Locked_Recording set once for the assertion and the later phases.
@@ -487,11 +496,12 @@ function evaluatePreflightGate(liveState) {
         halted: true,
         haltReason: 'pending-actions-unprotected',
         lockedRecordingIds,
+        pendingRecordingIds,
       };
     }
   }
 
-  return { halted: false, haltReason: null, lockedRecordingIds };
+  return { halted: false, haltReason: null, lockedRecordingIds, pendingRecordingIds };
 }
 
 /**
@@ -1363,6 +1373,27 @@ function kindFromSentVersions(state, classification) {
 }
 
 /**
+ * Whether a change waits for a locked Unit, so that the cycle leaves something
+ * out by leaving it alone: what it would be classified as without the lock is
+ * a difference the cycle would act on. Nothing waits for a Unit both sides
+ * agree on, nor for one left as it was here whose server version or deletion
+ * the person declined.
+ *
+ * @param {import('./sync-types.js').SyncState} state
+ * @param {import('./sync-types.js').UnitClassification} classification - of the locked Unit
+ * @returns {boolean}
+ */
+function changeWaits(state, classification) {
+  const { recording_id, unitRef, digestLocal, digestIncoming, digestBaseline } = classification;
+  const kind = classifyUnit(digestLocal, digestIncoming, digestBaseline);
+  if (kind === 'already-converged' || kind === 'deleted-both') return false;
+  // A decline settles only a change made on the server alone (SP-18).
+  if (kind !== 'changed-incoming' && kind !== 'deleted-remote-review') return true;
+  const incoming = digestIncoming ?? incomingDismissalDigest(null, recording_id);
+  return !isDismissedIncoming(state, unitRef, incoming);
+}
+
+/**
  * The kinds before which the agreements gathered so far for a project need not
  * be written. Every kind but one neither reads nor writes the project's
  * Sync_Baseline in a project that differs elsewhere, where an agreement on one
@@ -1496,6 +1527,7 @@ const LEAVES_BASELINE_ALONE = new Set([
  * @param {object[]} localProjects - the local projects (never mutated)
  * @param {object[]} pulledProjects - the accepted pulled projects (incoming side)
  * @param {Set<string>} lockedRecordingIds - Locked_Recording ids to exclude
+ * @param {Set<string>} pendingRecordingIds - ids of recordings holding Pending Actions
  * @param {{ manifestComplete: boolean, unread: string[] }} pullCoverage - what the
  *   pull could say: whether the manifest names every project the server
  *   holds, and the projects whose entry it read but did not accept. A project absent
@@ -1510,14 +1542,16 @@ const LEAVES_BASELINE_ALONE = new Set([
  * one the person declined (SP-18); the push assembly treats them as deferred.
  * `deletedHere` names the recordings this client deleted outside a conflict;
  * the push leaves them out, and that is a reason to write (SP-13).
+ * `leftOut` names the locked recordings a change waits for (SP-7).
  *
- * @returns {{ mergedProjects: object[], review: import('./sync-types.js').UnitRef[], conflicts: import('./sync-types.js').UnitRef[], autoAppliedUpdates: import('./sync-types.js').UnitRef[], autoAppliedDeletions: import('./sync-types.js').UnitRef[], heldBack: Set<string>, unread: Set<string>, declined: Set<string>, deletedHere: Set<string> }}
+ * @returns {{ mergedProjects: object[], leftOut: import('./sync-types.js').LeftOutRecording[], review: import('./sync-types.js').UnitRef[], conflicts: import('./sync-types.js').UnitRef[], autoAppliedUpdates: import('./sync-types.js').UnitRef[], autoAppliedDeletions: import('./sync-types.js').UnitRef[], heldBack: Set<string>, unread: Set<string>, declined: Set<string>, deletedHere: Set<string> }}
  */
 function applyAutomaticOutcomes(
   state,
   localProjects,
   pulledProjects,
   lockedRecordingIds,
+  pendingRecordingIds,
   pullCoverage,
 ) {
   // Deferral sets returned to the orchestrator so the SyncResult counts reflect
@@ -1527,6 +1561,8 @@ function applyAutomaticOutcomes(
   // Settings-gated auto-apply sets (updates and deletions).
   const autoAppliedUpdates = [];
   const autoAppliedDeletions = [];
+  // Locked recordings a change waits for, which this cycle leaves out.
+  const leftOut = [];
   // Projects deleted on the server that this cycle keeps here; not pushed this cycle.
   const heldBack = new Set();
   // Projects the pull did not read this cycle; left unclassified, never pushed.
@@ -1762,7 +1798,26 @@ function applyAutomaticOutcomes(
           // Excluded from the merge this cycle: a locked recording, or a whole
           // project that holds one and is absent on a side. No change is
           // applied or offered; the Unit becomes eligible next cycle once the
-          // lock is gone.
+          // lock is gone. Named in the result where a change waits for it (SP-7).
+          if (changeWaits(state, classification)) {
+            const held =
+              recording_id == null
+                ? (local?.recordings ?? []).filter((r) => r && locked.has(r.recording_id))
+                : [
+                    findRecordingById(local, recording_id) ??
+                      findRecordingById(incoming, recording_id),
+                  ];
+            for (const rec of held) {
+              leftOut.push({
+                project_id,
+                recording_id: rec.recording_id,
+                projectName: (local ?? incoming).name,
+                recordingName: rec.name,
+                reason: pendingRecordingIds.has(rec.recording_id) ? 'pending-actions' : 'open',
+                wholeProject: recording_id == null,
+              });
+            }
+          }
           break;
 
         case 'changed-local-outgoing': {
@@ -1946,6 +2001,7 @@ function applyAutomaticOutcomes(
   const mergedProjects = order.map((id) => mergedById.get(id));
   return {
     mergedProjects,
+    leftOut,
     review,
     conflicts,
     autoAppliedUpdates,
@@ -2056,12 +2112,14 @@ export async function sync(serverUrl, apiKey, localProjects, schema, validator, 
   // The computed Locked_Recording set is threaded into the detection phase so
   // locked recordings are excluded from the inbound merge.
   let lockedRecordingIds = new Set();
+  let pendingRecordingIds = new Set();
   if (liveState) {
     const gate = evaluatePreflightGate(liveState);
     if (gate.halted) {
       return haltedCycle(gate.haltReason, allErrors, allMismatched, localProjects);
     }
     lockedRecordingIds = gate.lockedRecordingIds;
+    pendingRecordingIds = gate.pendingRecordingIds;
   }
 
   // The stamp this client expects on any project it accepts. Derived from its
@@ -2119,6 +2177,7 @@ export async function sync(serverUrl, apiKey, localProjects, schema, validator, 
   let conflicts = [];
   let autoAppliedUpdates = [];
   let autoAppliedDeletions = [];
+  let leftOut = [];
   // The per-project conflict-aware push assembly and the list of
   // projects that actually have something to write. Built in the store
   // path below from the reconciled `state`, before it is persisted, so the
@@ -2161,6 +2220,7 @@ export async function sync(serverUrl, apiKey, localProjects, schema, validator, 
           return haltedCycle(stepGate.haltReason, allErrors, allMismatched, localProjects);
         }
         lockedRecordingIds = stepGate.lockedRecordingIds;
+        pendingRecordingIds = stepGate.pendingRecordingIds;
       }
       // 3a. Snapshot retention — keep every accepted incoming version
       // recoverable before any reconciliation touches the merged list.
@@ -2172,6 +2232,7 @@ export async function sync(serverUrl, apiKey, localProjects, schema, validator, 
         localProjects,
         pullResult.projects,
         lockedRecordingIds,
+        pendingRecordingIds,
         pullResult,
       );
       mergedProjects = outcome.mergedProjects;
@@ -2179,7 +2240,11 @@ export async function sync(serverUrl, apiKey, localProjects, schema, validator, 
       conflicts = outcome.conflicts;
       autoAppliedUpdates = outcome.autoAppliedUpdates;
       autoAppliedDeletions = outcome.autoAppliedDeletions;
+      leftOut = outcome.leftOut;
       const { heldBack, unread, declined, deletedHere } = outcome;
+      // What an earlier cycle left out of a project this one did not read
+      // still waits, so it stays named in the state (SP-7).
+      state.leftOut = [...leftOut, ...state.leftOut.filter((item) => unread.has(item.project_id))];
 
       // 3c. Per-unit conflict-aware push assembly. Built
       // here, from the reconciled `state`, so the push phase
@@ -2326,6 +2391,7 @@ export async function sync(serverUrl, apiKey, localProjects, schema, validator, 
         conflicts,
         autoAppliedUpdates,
         autoAppliedDeletions,
+        leftOut,
         halted: true,
         haltReason: 'auth',
       },
@@ -2343,6 +2409,7 @@ export async function sync(serverUrl, apiKey, localProjects, schema, validator, 
       conflicts,
       autoAppliedUpdates,
       autoAppliedDeletions,
+      leftOut,
       halted: false,
       haltReason: null,
     },
