@@ -34,6 +34,7 @@
  * See LICENSE in the project root for license information.
  */
 
+import { oneLine } from '../views/dialogs.js';
 import { stampFromSchema, checkStampCompatibility, isSchemaVersion } from './format-stamp.js';
 
 /** Max serialized size of a single ingested payload (10MB). */
@@ -225,5 +226,5 @@ const SHOWN_REASONS = 5;
  * @returns {string}
  */
 export function importFailureMessage(reasons) {
-  return `Import failed: file does not match the Docent format.\n\n${reasons.slice(0, SHOWN_REASONS).join('\n')}`;
+  return `Import failed: file does not match the Docent format.\n\n${reasons.slice(0, SHOWN_REASONS).map(oneLine).join('\n')}`;
 }

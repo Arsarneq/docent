@@ -15,6 +15,7 @@ import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { createHmac } from 'node:crypto';
 import { WebSocketServer } from 'ws';
+import { oncePanelDialog } from '../../../../shared/tests/support/panel-dialog-events.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const extensionPath = path.resolve(__dirname, '../../..');
@@ -193,6 +194,29 @@ async function pair(panelPage, localProcess, options) {
 }
 
 test.describe('Local control channel', () => {
+  test('refuses a changing command while a question is open, and takes it after', async ({
+    panelPage,
+    localProcess,
+  }) => {
+    const { connection } = await pair(panelPage, localProcess);
+    await command(connection, 'a1', 'project.create', { name: 'Kept' });
+    await panelPage.click('#bc-projects');
+    await panelPage.click('#project-list [data-action="delete"]');
+    await expect(panelPage.locator('#panel-dialog')).toBeVisible();
+
+    expect(await command(connection, 'a2', 'project.create', { name: 'Other' })).toMatchObject({
+      ok: false,
+      error: 'A question is open in the panel',
+    });
+    expect(await command(connection, 'a3', 'status')).toMatchObject({ ok: true });
+    await expect(panelPage.locator('#panel-dialog')).toBeVisible();
+
+    await panelPage.click('#panel-dialog-cancel');
+    expect(await command(connection, 'a4', 'project.create', { name: 'Other' })).toMatchObject({
+      ok: true,
+    });
+  });
+
   test('is off until turned on: an open panel dials nothing', async ({
     panelPage,
     localProcess,
@@ -854,7 +878,7 @@ test.describe('Local control channel', () => {
     const other = await context.newPage();
     await other.goto(`chrome-extension://${extensionId}/sidepanel/index.html`);
     await other.waitForSelector('#view-projects:not(.hidden)', { timeout: 10000 });
-    other.once('dialog', (d) => d.accept());
+    await oncePanelDialog(other, (d) => d.accept());
     await other
       .locator('#project-list li', { hasText: 'Alpha' })
       .locator('[data-action="delete"]')

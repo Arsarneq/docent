@@ -321,6 +321,28 @@ for (const theme of THEMES)
       expect(resultViolations, formatViolations(resultViolations)).toHaveLength(0);
     });
 
+    test('the panel dialog and notice have no violations', async ({ panelPage, serviceWorker }) => {
+      await createProjectAndRecording(panelPage, serviceWorker);
+      const scan = async () => {
+        await expect(panelPage.locator('#panel-dialog')).toBeVisible();
+        const violations = await runAxe(panelPage);
+        expect(violations, formatViolations(violations)).toHaveLength(0);
+        await panelPage.keyboard.press('Escape');
+      };
+      await panelPage.locator('#step-list [data-action="delete"]').click();
+      await scan();
+      await panelPage.click('#recording-title');
+      await scan();
+      await panelPage.evaluate(async () => {
+        const { createDocumentDialogs } = await import('../shared/views/dialogs.js');
+        const dialogs = createDocumentDialogs(document);
+        dialogs.notice('A message nothing waits for.');
+      });
+      await expect(panelPage.locator('#panel-notice')).toBeVisible();
+      const violations = await runAxe(panelPage);
+      expect(violations, formatViolations(violations)).toHaveLength(0);
+    });
+
     // Regression: #1080 — the re-record banner's text colors failed contrast
     // on the soft accent background; the desktop panel's scan holds them, so
     // this one does too.

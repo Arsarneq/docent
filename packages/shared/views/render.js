@@ -15,6 +15,7 @@
  */
 // Governance declared in scripts/area-map.json (see its declared-governance entry): resolves and renders the committed step-history model (active-view resolution over logical_id/uuid versions and tombstones), so it is bound by the format's step-resolution rules; the per-platform schemas are authoritative for field semantics.
 
+import { oneLine } from './dialogs.js';
 import { resolveActiveSteps } from '../lib/session.js';
 
 // ─── Utilities ────────────────────────────────────────────────────────────────
@@ -48,7 +49,7 @@ export function escapeHtml(str = '') {
  */
 export function deleteProjectQuestionText(name) {
   return (
-    `Delete project "${name}" from this device? If a sync server holds it, a later sync ` +
+    `Delete project "${oneLine(name)}" from this device? If a sync server holds it, a later sync ` +
     "adds back the server's copy, and changes here not yet synced are lost. Otherwise " +
     'this cannot be undone.'
   );
