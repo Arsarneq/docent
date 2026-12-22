@@ -73,7 +73,7 @@ Docent never deletes anything to make room, so only your own actions free space:
 
 With the keyboard: press Tab to a step's text and Enter to view its recorded actions, and Alt+Up or Alt+Down to move the step one place up or down. To rename a project or a recording, click its title, or press Tab to it and Enter; a box asks for the new name.
 
-A project and a recording each have a **Metadata** list of key and value rows. A value with a comma is saved as a list of its parts, and rows that share a key are saved as one list of all their values. A row you have not edited keeps the value it was saved with. A row is saved when you leave its field. While you work in the list, or a row in it has no key yet, the list stays as it is when a sync brings changes; saving a row then changes that row alone, and the list shows the changes once you have left it.
+A project and a recording each have a **Metadata** list of key and value rows. A value with a comma is saved as a list of its parts, and rows that share a key are saved as one list of all their values. A row you have not edited keeps the value it was saved with. A row is saved when you leave its field. While you work in the list, it stays as it is when a sync brings changes; saving a row then changes that row alone. The list shows the changes once you have left it and every row in it has a key.
 
 ## Export
 

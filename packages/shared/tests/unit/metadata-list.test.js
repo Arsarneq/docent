@@ -19,6 +19,13 @@ class FakeElement extends EventTarget {
     super();
     Object.assign(this, { ownerDocument: page, tag, children: [], className: '' });
   }
+  /** A single line text input drops the line breaks of what it is given. */
+  set value(text) {
+    this.text = text.replaceAll('\n', '');
+  }
+  get value() {
+    return this.text;
+  }
   append(...elements) {
     this.children.push(...elements);
   }
@@ -53,10 +60,11 @@ function type(row, column, text) {
   if (text !== undefined) input.value = text;
 }
 
-/** Leave the list with a key or a pointer that is still down. */
+/** Leave the list with a pointer that is still down. */
 function leave() {
+  page.dispatchEvent(new Event('pointerdown'));
   page.activeElement = null;
-  list.dispatchEvent(Object.assign(new Event('focusout'), { relatedTarget: null }));
+  list.dispatchEvent(new Event('focusout'));
 }
 
 /** Let the key or the pointer up, and its click be handled. */
@@ -141,7 +149,7 @@ describe('the metadata list', () => {
     drawMetadataList(list, 'p1', { env: 'production' });
     const [, value] = inputs(list.children[0]);
     page.activeElement = value;
-    list.dispatchEvent(Object.assign(new Event('focusout'), { relatedTarget: value }));
+    list.dispatchEvent(new Event('focusout'));
     await release('keyup');
     assert.deepEqual(shown(), [['env', 'staging']]);
   });
@@ -154,6 +162,29 @@ describe('the metadata list', () => {
     assert.deepEqual(shown(), [['env', 'staging']]);
     await release();
     assert.deepEqual(shown(), [['env', 'production']]);
+  });
+
+  test('a map that came while the user was in the list is drawn when focus leaves with nothing down', async () => {
+    drawMetadataList(list, 'p1', { env: 'staging' });
+    type(0, 1);
+    drawMetadataList(list, 'p1', { env: 'production' });
+    page.activeElement = null;
+    list.dispatchEvent(new Event('focusout'));
+    await settled();
+    assert.deepEqual(shown(), [['env', 'production']]);
+  });
+
+  test('a stored text its input shows otherwise is not a change', () => {
+    drawMetadataList(list, 'p1', { note: 'a\nb', env: '1' });
+    assert.deepEqual(shown()[0], ['note', 'ab']);
+    type(1, 1, '3');
+    drawMetadataList(list, 'p1', { note: 'new', env: '2' });
+    assert.deepEqual(save({ note: 'new', env: '2' }), { note: 'new', env: '3' });
+
+    drawMetadataList(list, 'p2', { note: 'a\nb' });
+    page.activeElement = null;
+    drawMetadataList(list, 'p2', { note: 'new' });
+    assert.deepEqual(shown(), [['note', 'new']]);
   });
 
   test('a row without a key keeps the list as it is, since no save takes it', () => {

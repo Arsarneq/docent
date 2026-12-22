@@ -2264,8 +2264,14 @@ async function saveMetadata(holder, { metadata, taken }, sendMetadata) {
     alertFailed('Saving metadata', response);
     return;
   }
-  if (metadata) holder.metadata = metadata;
-  else delete holder.metadata;
+  // A sync that ended meanwhile has the panel hold a newer copy of the same one.
+  const shown = holder.recording_id ? activeRecording : activeProject;
+  const same =
+    shown?.project_id === holder.project_id && shown?.recording_id === holder.recording_id;
+  for (const copy of same ? [holder, shown] : [holder]) {
+    if (metadata) copy.metadata = metadata;
+    else delete copy.metadata;
+  }
   taken();
 }
 

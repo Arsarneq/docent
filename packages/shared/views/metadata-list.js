@@ -26,59 +26,72 @@ import {
  * @property {string} [id] the project or recording the list shows
  * @property {Metadata} drawn the map the list was drawn from, or last saved as
  * @property {{ metadata: Metadata }} [waiting] a newer map, not drawn yet
- * @property {boolean} leaving the key or pointer that left the list is still down
+ * @property {boolean} pressed a key or a pointer is down
  */
 
 /** @type {WeakMap<HTMLElement, ListState>} */
 const states = new WeakMap();
 
-/** The stored entry each row was drawn from. */
-const storedOf = new WeakMap();
+/** What each row was drawn from, and what its inputs then read. */
+const drawnAs = new WeakMap();
 
 function stateOf(list) {
   let state = states.get(list);
   if (!state) {
-    state = { drawn: undefined, leaving: false };
+    state = { drawn: undefined, pressed: false };
     states.set(list, state);
-    list.addEventListener('focusout', (event) => {
-      if (!list.contains(event.relatedTarget)) onLeaving(list, state);
-    });
+    watchTheUser(list, state);
   }
   return state;
 }
 
 /**
- * The user leaves the list. A waiting map is drawn once the key or the pointer
- * is up and its click is handled: drawn earlier, it could move the control that
- * is being clicked from under the pointer.
+ * Draw a waiting map once the user has left the list and the key or the pointer
+ * is up with its click handled: drawn earlier, it could move the control that is
+ * being clicked from under the pointer.
  */
-function onLeaving(list, state) {
-  if (state.leaving) return;
-  state.leaving = true;
+function watchTheUser(list, state) {
   const page = list.ownerDocument;
-  const released = () => {
-    page.removeEventListener('pointerup', released);
-    page.removeEventListener('keyup', released);
-    setTimeout(() => {
-      state.leaving = false;
-      drawWaiting(list, state);
-    });
-  };
-  page.addEventListener('pointerup', released);
-  page.addEventListener('keyup', released);
+  for (const kind of ['pointerdown', 'keydown']) {
+    page.addEventListener(kind, () => (state.pressed = true), true);
+  }
+  for (const kind of ['pointerup', 'pointercancel', 'keyup']) {
+    page.addEventListener(
+      kind,
+      () =>
+        setTimeout(() => {
+          state.pressed = false;
+          drawWaiting(list, state);
+        }),
+      true,
+    );
+  }
+  list.addEventListener('focusout', () => setTimeout(() => drawWaiting(list, state)));
 }
 
+/**
+ * The rows as their inputs read. A row whose inputs read as they did when it was
+ * drawn is the row it was drawn from: an input can show a stored text otherwise
+ * than it is stored, a line break for one.
+ */
 function readRows(list) {
-  return [...list.children].map((row) => ({
-    key: row.querySelector('.metadata-key').value,
-    text: row.querySelector('.metadata-value').value,
-    stored: storedOf.get(row),
-  }));
+  return [...list.children].map((element) => {
+    const now = readInputs(element);
+    const { row, read } = drawnAs.get(element);
+    return now.key === read.key && now.text === read.text ? row : { ...now, stored: row.stored };
+  });
+}
+
+function readInputs(element) {
+  return {
+    key: element.querySelector('.metadata-key').value,
+    text: element.querySelector('.metadata-value').value,
+  };
 }
 
 /** True while drawing the list would take something from the user. */
-function inUse(list, { drawn, leaving }) {
-  if (leaving || list.contains(list.ownerDocument.activeElement)) return true;
+function inUse(list, { drawn, pressed }) {
+  if (pressed || list.contains(list.ownerDocument.activeElement)) return true;
   const rows = readRows(list);
   // A row without a key is in no save, so what it holds is only here.
   return rows.some((row) => !row.key.trim()) || !sameMetadata(drawn, collectMetadata(rows, drawn));
@@ -95,27 +108,27 @@ function drawRows(list, state, metadata) {
   list.replaceChildren(...metadataRowsFor(metadata).map((row) => rowElement(list, row)));
 }
 
-function rowElement(list, { key, text, stored }) {
+function rowElement(list, row) {
   const make = (tag, className, properties) =>
     Object.assign(list.ownerDocument.createElement(tag), { className, ...properties });
-  const row = make('div', 'metadata-row');
+  const element = make('div', 'metadata-row');
   const remove = make('button', 'btn btn--ghost btn--sm metadata-remove', {
     title: 'Remove',
     ariaLabel: 'Remove',
     textContent: '\u00d7',
   });
-  row.append(
-    make('input', 'metadata-key', { type: 'text', value: key, placeholder: 'key' }),
+  element.append(
+    make('input', 'metadata-key', { type: 'text', value: row.key, placeholder: 'key' }),
     make('span', 'metadata-eq', { textContent: '=' }),
     make('input', 'metadata-value', {
       type: 'text',
-      value: text,
+      value: row.text,
       placeholder: 'value (comma = list)',
     }),
     remove,
   );
-  if (stored) storedOf.set(row, stored);
-  return row;
+  drawnAs.set(element, { row, read: readInputs(element) });
+  return element;
 }
 
 /**
