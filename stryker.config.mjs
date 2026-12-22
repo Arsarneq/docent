@@ -64,6 +64,7 @@ export default {
       'packages/shared/tests/unit/sync-settings-state-machine.test.js',
       'packages/shared/tests/unit/uuid-v7.test.js',
       'packages/shared/tests/unit/validate-import.test.js',
+      'packages/shared/tests/unit/view-trail.test.js',
     ].join(' '),
   },
   reporters: ['clear-text', 'html'],

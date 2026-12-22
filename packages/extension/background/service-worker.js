@@ -87,7 +87,12 @@ import {
 import { createSyncTrigger, BACKSTOP_INTERVAL_MS } from '../shared/sync-scheduler.js';
 import { sync, CycleStopError } from '../shared/sync-client.js';
 import { loadSyncState, saveSyncState, getSettings, setSettings } from '../shared/sync-store.js';
-import { acceptReview, declineReview, resolveConflict } from '../shared/conflict-resolution.js';
+import {
+  acceptReview,
+  declineReview,
+  itemNow,
+  resolveConflict,
+} from '../shared/conflict-resolution.js';
 import { buildResolvedState } from '../shared/sync-conflict-ui.js';
 import { authDisablePatch } from '../shared/connection-test.js';
 // The generated platform validator, applied to each pulled payload. The
@@ -998,7 +1003,7 @@ chrome.webNavigation.onCommitted.addListener(async (details) => {
     // Only advance the dedup marker once the navigation is actually recorded.
     // If the capture was dropped by the storage pause, leaving the marker behind
     // would suppress a later genuine re-navigation to the same URL as a phantom
-    // duplicate (#127 review).
+    // duplicate (#127).
     if (!appended) return;
     await chrome.storage.local.set({ lastTabNavUrl: normalised });
     setTimeout(async () => {
@@ -1757,17 +1762,18 @@ function writeSyncState(fn) {
  */
 async function decide(msg) {
   const state = await loadSyncState(adapterSyncStore);
+  // `shown`: the item as the panel showed it. A decision is carried out only on
+  // that item as it is now, so one with no `shown` is stale (sync protocol SP-16).
+  const shown = typeof msg.shown === 'string' ? msg.shown : '';
   let result;
   if (msg.action === 'accept') {
-    result = acceptReview(state, projects, msg.unitRef);
+    result = acceptReview(state, projects, msg.unitRef, { shown });
   } else if (msg.action === 'decline') {
-    result = declineReview(state, projects, msg.unitRef);
+    result = declineReview(state, projects, msg.unitRef, { shown });
   } else if (msg.action === 'resolve' && (msg.side === 'local' || msg.side === 'incoming')) {
-    const item = state.conflicts?.[msg.unitRef];
+    const { item } = itemNow(state, msg.unitRef, projects);
     if (!item) return { ok: true, applied: false, unitRef: msg.unitRef, kind: null };
-    // `shown`: the conflict as the panel showed it; the keep is carried out
-    // only on that conflict, so one with no `shown` is stale. `discard`: the
-    // uuids of the step records whose other version the person confirmed
+    // `discard`: the uuids of the step records whose other version the person confirmed
     // discarding (sync protocol SP-16).
     const discard = Array.isArray(msg.discard)
       ? msg.discard.filter((uuid) => typeof uuid === 'string')
@@ -1775,7 +1781,7 @@ async function decide(msg) {
     result = resolveConflict(state, projects, msg.unitRef, buildResolvedState(item, msg.side), {
       keep: msg.side,
       discardOtherVersions: discard,
-      shown: typeof msg.shown === 'string' ? msg.shown : '',
+      shown,
     });
   } else {
     return { ok: false, error: 'Unknown decision' };

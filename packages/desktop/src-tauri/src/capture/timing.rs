@@ -298,7 +298,7 @@ mod tests {
         }
     }
 
-    // Regression: #741 review — the budget follows the system's hook timeout,
+    // Regression: #741 — the budget follows the system's hook timeout,
     // so the hook waits for a click's description as long as the system
     // lets it.
     // https://github.com/Arsarneq/docent/issues/741
@@ -312,7 +312,7 @@ mod tests {
         );
     }
 
-    // Regression: #741 review — whether Windows honours a text value here is
+    // Regression: #741 — whether Windows honours a text value here is
     // not verified, so a text value above the default could set a budget past
     // the timeout Windows actually uses, and the hook could be held past it.
     // https://github.com/Arsarneq/docent/issues/741
@@ -405,8 +405,7 @@ mod tests {
     }
 
     // Regression: a focus or selection event exactly CLICK_REDUNDANCY_MS after a
-    // click was dispatched — the gates compared strictly. No GitHub issue —
-    // found reconciling DCP-7's window against the code.
+    // click was dispatched — the gates compared strictly. No GitHub issue.
     #[test]
     fn regression_noissue_click_redundancy_boundary_is_inclusive() {
         assert!(is_click_redundant(10_000 + CLICK_REDUNDANCY_MS, 10_000));

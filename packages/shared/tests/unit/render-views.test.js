@@ -327,8 +327,7 @@ describe('renderStepDetail', () => {
 describe('views.html structure', () => {
   // Regression: a second `class` attribute on an element is silently dropped by
   // HTML parsers (only the first is honoured), so utility spacing classes placed
-  // in a duplicate `class` attribute never applied. No GitHub issue — this is a
-  // confirmed defect worked from the local backlog.
+  // in a duplicate `class` attribute never applied. No GitHub issue.
   it('regression_noissue_views_no_duplicate_class_attributes', () => {
     const html = readFileSync(new URL('../../views/views.html', import.meta.url), 'utf8');
     const tags = html.match(/<[a-zA-Z][^>]*>/g) ?? [];

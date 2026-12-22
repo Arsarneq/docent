@@ -61,9 +61,7 @@ function panel() {
     noticeText: new FakeElement(),
     noticeDismiss: new FakeElement(),
   };
-  let closed = 0;
-  const dialogs = createPanelDialogs(el, { onClosed: () => closed++ });
-  return { el, dialogs, closedCount: () => closed };
+  return { el, dialogs: createPanelDialogs(el) };
 }
 
 const turn = () => new Promise((resolve) => setImmediate(resolve));
@@ -98,12 +96,11 @@ describe('panel dialogs — confirm', () => {
   });
 
   it('answers false when the dialog closes by itself (Escape)', async () => {
-    const { el, dialogs, closedCount } = panel();
+    const { el, dialogs } = panel();
     const answer = dialogs.confirm('Delete it?');
     await turn();
     el.dialog.close();
     assert.equal(await answer, false);
-    assert.equal(closedCount(), 1);
   });
 
   it('asks one question at a time, in the order asked', async () => {
@@ -190,20 +187,6 @@ describe('panel dialogs — the queue and the keys', () => {
     await turn();
     el.ok.click();
     assert.equal(await second, true);
-  });
-
-  it('has counted the question off when onClosed runs', async () => {
-    const seen = [];
-    const el = panel().el;
-    const dialogs = createPanelDialogs(el, { onClosed: () => seen.push(dialogs.isOpen()) });
-    dialogs.confirm('First?');
-    dialogs.confirm('Second?');
-    await turn();
-    el.ok.click();
-    await turn();
-    el.cancel.click();
-    await turn();
-    assert.deepEqual(seen, [true, false]);
   });
 
   it('a held Enter answers nothing', async () => {

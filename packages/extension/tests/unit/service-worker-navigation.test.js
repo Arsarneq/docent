@@ -10,7 +10,7 @@
  * marker written from the normalised URL, its self-clear (extension runtime
  * ERT-3, the `lastTabNavUrl` row), the reload exemption keyed on the classified
  * nav type, the new-tab link path that appends with no duplicate check and
- * no marker, and a dropped append advancing no marker (#127 review). No
+ * no marker, and a dropped append advancing no marker (#127). No
  * end-to-end spec repeats a non-reload URL, so these cases are where the
  * duplicate check is exercised.
  *

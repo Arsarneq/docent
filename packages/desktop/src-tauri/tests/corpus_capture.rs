@@ -696,9 +696,8 @@ fn d_click() {
     });
 }
 
-/// Two rapid clicks — the format has no double_click type, so the truth is
-/// two click actions (the double-click identity gap is format-inexpressible
-/// and lives with the lint/backlog, not the corpus).
+/// Two rapid clicks: the format has no double_click type and cannot state
+/// that the two are one double-click, so the truth is two click actions.
 #[test]
 #[serial]
 fn d_double_click() {

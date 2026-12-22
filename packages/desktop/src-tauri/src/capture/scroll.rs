@@ -739,8 +739,8 @@ mod tests {
     }
 
     // Regression: a third-party binary whose name merely contains "docent" was
-    // excluded by the substring match. No GitHub issue — found reconciling
-    // DCP-5's "binary name" against the code.
+    // excluded by the substring match; DCP-5 names the binary name. No GitHub
+    // issue.
     #[test]
     fn regression_noissue_exe_name_only_containing_docent_is_kept() {
         assert!(!is_recognized_exe_name(
@@ -755,8 +755,7 @@ mod tests {
     }
 
     // Regression: a binary whose name merely contains "msedgewebview2" (an
-    // updater, say) was excluded by the substring match. No GitHub issue — the
-    // same reconcile.
+    // updater, say) was excluded by the substring match. No GitHub issue.
     #[test]
     fn regression_noissue_exe_name_only_containing_the_runtime_name_is_kept() {
         assert!(!is_recognized_exe_name("msedgewebview2_updater.exe", None));

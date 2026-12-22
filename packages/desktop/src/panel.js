@@ -70,9 +70,15 @@ import {
   syncSummaryText,
   leftOutText,
   askToKeepSide,
-  DISCARD_QUESTION_STALE,
+  decisionNotice,
 } from '../shared/sync-conflict-ui.js';
-import { acceptReview, declineReview, resolveConflict } from '../shared/conflict-resolution.js';
+import {
+  acceptReview,
+  declineReview,
+  itemNow,
+  resolveConflict,
+  shownItemDigest,
+} from '../shared/conflict-resolution.js';
 import { buildExport } from '../shared/lib/export-project.js';
 import { buildImportedProject, parseImportText } from '../shared/lib/import-project.js';
 import adapter, { commitWithCompleteness, stopWithCompleteness } from './adapter-tauri.js';
@@ -94,6 +100,7 @@ import {
   renderStepList as renderStepListHtml,
   renderStepDetail as renderStepDetailHtml,
 } from '../shared/views/render.js';
+import { createPanelFocus } from '../shared/panel-focus.js';
 import { drawCapturedActions, showCapturedCounts } from '../shared/views/captured-actions.js';
 import {
   addMetadataRow,
@@ -298,9 +305,8 @@ let recordingMode = 'narration'; // 'narration' or 'simple'
 
 // ─── Questions and messages ──────────────────────────────────────────────────
 
-// The panel asks in its own dialog, the one the extension panel uses. Focus goes
-// back where it was; where that has been redrawn, into the view.
-const dialogs = createDocumentDialogs(document, { onClosed: () => settleFocus(shownViewKey) });
+// The panel asks in its own dialog, the one the extension panel uses.
+const dialogs = createDocumentDialogs(document);
 
 /** The project held under this id now, or undefined. */
 const heldProject = (project_id) => sessionState.projects.find((p) => p.project_id === project_id);
@@ -718,44 +724,9 @@ function showCaptured({ earlier } = {}) {
 
 // ─── View management ─────────────────────────────────────────────────────────
 
-// The control focus goes to when a view is shown and focus would otherwise be
-// left on nothing or on a control in a view no longer shown (docent#987).
-const VIEW_FOCUS = {
-  projects: ['#btn-new-project'],
-  newProject: ['#new-project-name'],
-  project: ['#btn-new-recording'],
-  newRecording: ['#new-recording-name'],
-  recording: ['#narration-input', 'input[name="step-type"]:checked'],
-  history: ['#btn-history-back'],
-  stepDetail: ['#btn-step-detail-back'],
-  settings: ['#btn-settings-back'],
-};
-const FOCUSABLE = 'button, input, select, textarea, [tabindex="0"]';
-let shownViewKey = 'projects';
-
-function isShown(el) {
-  return !el.disabled && !el.closest('.hidden') && el.getClientRects().length > 0;
-}
-
-/**
- * Leave focus on a control the person can see in the view `viewKey`: focus
- * already on one stays; otherwise the view's own control takes it, or its first
- * control. Only while the panel has the keyboard, so a switch the person did
- * not make while working elsewhere moves nothing.
- */
-function settleFocus(viewKey) {
-  const view = views[viewKey];
-  if (!view || !document.hasFocus()) return;
-  const active = document.activeElement;
-  if (active && active !== document.body && isShown(active)) return;
-  for (const selector of [...(VIEW_FOCUS[viewKey] ?? []), FOCUSABLE]) {
-    const target = [...view.querySelectorAll(selector)].find(isShown);
-    if (target) {
-      target.focus();
-      return;
-    }
-  }
-}
+// Where keyboard focus goes, on a view switch and over a redraw
+// (shared/panel-focus.js).
+const panelFocus = createPanelFocus(views);
 
 function showView(viewKey) {
   Object.values(views).forEach((v) => v && v.classList.add('hidden'));
@@ -771,10 +742,14 @@ function showView(viewKey) {
     discardRerecord();
   }
   updateBreadcrumb(viewKey);
-  // A redraw of the view already shown is not a switch: focus is left alone.
-  const switched = viewKey !== shownViewKey;
-  shownViewKey = viewKey;
-  if (switched) settleFocus(viewKey);
+  panelFocus.show(viewKey, shownItem(viewKey));
+}
+
+/** The project or recording the view `viewKey` shows, by its id; null for a view of neither. */
+function shownItem(viewKey) {
+  if (viewKey === 'project') return activeProject?.project_id ?? null;
+  if (viewKey === 'recording') return activeRecording?.recording_id ?? null;
+  return null;
 }
 
 function updateBreadcrumb(viewKey) {
@@ -838,7 +813,7 @@ function renderProjectsList() {
   projectsEmpty.classList.toggle('hidden', projects.length > 0);
 
   // Derive sync-state attention indicators once for the whole list.
-  const indicators = deriveIndicators(getSyncState());
+  const indicators = deriveIndicators(getSyncState(), sessionState.projects);
 
   const htmlItems = renderProjectListHtml(projects);
   projects.forEach((p, i) => {
@@ -992,7 +967,7 @@ function renderProjectDetail() {
   recordingsEmpty.classList.toggle('hidden', recordings.length > 0);
 
   // Derive recording-level attention indicators for this project.
-  const indicators = deriveIndicators(getSyncState());
+  const indicators = deriveIndicators(getSyncState(), sessionState.projects);
 
   const htmlItems = renderRecordingListHtml(recordings);
   recordings.forEach((r, i) => {
@@ -1422,7 +1397,7 @@ async function commitStepSimple(logicalId) {
 
     // The commit replaced the re-recorded step: the re-record is over.
     endRerecord();
-    focusNextStepStart(btnCommitStepSimple);
+    panelFocus.goToStart('recording', btnCommitStepSimple);
 
     if (wasRecording) {
       await startPlainCapture();
@@ -1459,22 +1434,6 @@ recordingModeRadios.forEach((radio) => {
     await saveState();
   });
 });
-
-/**
- * After a step commit from Done this step, put focus where the next step
- * starts: the description box, or the step type in simple mode (docent#973).
- * The commit disables the button that had focus, which left focus nowhere.
- * Focus the person moved elsewhere while the commit ran stays where it is.
- */
-function focusNextStepStart(commitButton) {
-  const active = document.activeElement;
-  if (active && active !== document.body && active !== commitButton) return;
-  if (recordingMode === 'simple') {
-    document.querySelector('input[name="step-type"]:checked')?.focus();
-  } else {
-    narrationInput.focus();
-  }
-}
 
 async function commitStep(inputEl, source, logicalId) {
   if (commitInProgress || rerecordOpening) return;
@@ -1521,7 +1480,7 @@ async function commitStep(inputEl, source, logicalId) {
 
     // The commit replaced the re-recorded step: the re-record is over.
     endRerecord();
-    focusNextStepStart(btnCommitStep);
+    panelFocus.goToStart('recording', btnCommitStep);
 
     if (wasRecording) {
       await startPlainCapture();
@@ -1573,6 +1532,13 @@ function renderStepList() {
 
 // ─── Re-record ────────────────────────────────────────────────────────────────
 
+/** The Re-record button on the row of the step `logicalId`, as the list is drawn now. */
+function rerecordButton(logicalId) {
+  return stepListEl.querySelector(
+    `.step-item[data-logical="${CSS.escape(logicalId)}"] [data-action="edit"]`,
+  );
+}
+
 // A re-record is being opened: a second press, or a commit, waits for the next one.
 let rerecordOpening = false;
 
@@ -1614,6 +1580,7 @@ async function openRerecord(step) {
     isRecording = true;
     updateRecordingUI();
     updateCommitButton();
+    panelFocus.goToStart('recording', rerecordButton(step.logical_id));
   } finally {
     rerecordOpening = false;
   }
@@ -1681,6 +1648,7 @@ function discardRerecord() {
 btnRerecordCancel.addEventListener('click', async () => {
   const wasRecordingBefore = previousRecordingView;
   const resume = wasRecordingBefore && isRecording;
+  const step = rerecordLogicalId;
   // The capture is stopped first and waited for (DCP-2: what its stop drains
   // arrives apart from the stop's result), so the discard below also discards
   // what the stop drains: typing still open in its field belongs to the
@@ -1690,7 +1658,7 @@ btnRerecordCancel.addEventListener('click', async () => {
   else if (!wasRecordingBefore) await invoke('stop_capture');
   isRecording = false;
   discardRerecord();
-  settleFocus('recording');
+  panelFocus.goTo(rerecordButton(step), btnRerecordCancel);
 
   try {
     if (resume) {
@@ -1825,21 +1793,22 @@ function currentStepOrder() {
 }
 
 // Alt+Up and Alt+Down on a step's text move the step one place, as a drag does.
-// Focus stays on the moved step, and the status region says where it went.
+// Focus stays on the moved step, which is kept in view, and the status region
+// says where it went.
 async function moveStepByKey(logicalId, direction) {
   const ids = currentStepOrder();
   const next = movedOrder(ids, logicalId, direction);
   if (!next) return;
   if (!(await persistReorder(next))) return;
+  stepListEl
+    .querySelector(`.step-item[data-logical="${CSS.escape(logicalId)}"]`)
+    ?.scrollIntoView({ block: 'nearest' });
   const place = next.indexOf(logicalId) + 1;
   document.getElementById('step-reorder-status').textContent = movedStatusText(
     ids.indexOf(logicalId) + 1,
     place,
     next.length,
   );
-  stepListEl
-    .querySelector(`.step-item[data-logical="${CSS.escape(logicalId)}"] .step-narration`)
-    ?.focus();
 }
 
 // ─── Theme ────────────────────────────────────────────────────────────────────
@@ -1872,8 +1841,7 @@ let settingsReturnView = 'projects';
 async function loadAndPopulateDispatchSettings() {
   settingsEndpointUrl.value = dispatchSettings.endpointUrl ?? '';
   settingsApiKey.value = dispatchSettings.apiKey ?? '';
-  settingsEndpointError.textContent = '';
-  settingsEndpointError.classList.add('hidden');
+  panelFocus.fieldError(settingsEndpointUrl, settingsEndpointError, null);
 }
 
 btnSettingsDispatchSave.addEventListener('click', async () => {
@@ -1881,12 +1849,10 @@ btnSettingsDispatchSave.addEventListener('click', async () => {
   const apiKey = settingsApiKey.value.trim();
   const error = validateEndpointUrl(url);
   if (error) {
-    settingsEndpointError.textContent = error;
-    settingsEndpointError.classList.remove('hidden');
+    panelFocus.fieldError(settingsEndpointUrl, settingsEndpointError, error);
     return;
   }
-  settingsEndpointError.textContent = '';
-  settingsEndpointError.classList.add('hidden');
+  panelFocus.fieldError(settingsEndpointUrl, settingsEndpointError, null);
 
   const held = {
     endpointUrl: sessionState.settings.endpointUrl,
@@ -1954,8 +1920,7 @@ function scheduleCooldownRefresh() {
 async function loadAndPopulateSyncSettings() {
   settingsSyncUrl.value = syncSettings.serverUrl ?? '';
   settingsSyncApiKey.value = syncSettings.apiKey ?? '';
-  settingsSyncError.textContent = '';
-  settingsSyncError.classList.add('hidden');
+  panelFocus.fieldError(settingsSyncUrl, settingsSyncError, null);
 }
 
 btnSettingsSyncSave.addEventListener('click', async () => {
@@ -1966,14 +1931,12 @@ btnSettingsSyncSave.addEventListener('click', async () => {
   if (url) {
     const error = validateEndpointUrl(url);
     if (error) {
-      settingsSyncError.textContent = error;
-      settingsSyncError.classList.remove('hidden');
+      panelFocus.fieldError(settingsSyncUrl, settingsSyncError, error);
       return;
     }
   }
 
-  settingsSyncError.textContent = '';
-  settingsSyncError.classList.add('hidden');
+  panelFocus.fieldError(settingsSyncUrl, settingsSyncError, null);
 
   try {
     // The values this save stores: an empty sync server URL clears the key with
@@ -2398,7 +2361,12 @@ function openConflictWorkflow(unitRef, requestedKind = null) {
   workflowBody.innerHTML = html;
   openWorkflowUnitRef = unitRef;
   showView('syncWorkflow');
-  openWorkflowItem = routeWorkflow(getSyncState(), unitRef, requestedKind).item;
+  openWorkflowItem = routeWorkflow(
+    getSyncState(),
+    unitRef,
+    requestedKind,
+    sessionState.projects,
+  ).item;
 
   // Wire the shared action hooks to the shared resolution functions. Each
   // handler persists the mutated SyncState through the SyncStore and re-renders.
@@ -2406,8 +2374,8 @@ function openConflictWorkflow(unitRef, requestedKind = null) {
     const el = workflowBody.querySelector(`[data-action="${action}"]`);
     if (el && !el.disabled) el.addEventListener('click', handler);
   };
-  onClick(UI_ACTIONS.ACCEPT_REVIEW, () => handleAcceptReview(unitRef));
-  onClick(UI_ACTIONS.DECLINE_REVIEW, () => handleDeclineReview(unitRef));
+  onClick(UI_ACTIONS.ACCEPT_REVIEW, () => decideReview(unitRef, acceptReview));
+  onClick(UI_ACTIONS.DECLINE_REVIEW, () => decideReview(unitRef, declineReview));
   onClick(UI_ACTIONS.RESOLVE_KEEP_LOCAL, () => handleResolveConflict(unitRef, 'local'));
   onClick(UI_ACTIONS.RESOLVE_KEEP_INCOMING, () => handleResolveConflict(unitRef, 'incoming'));
 }
@@ -2435,20 +2403,27 @@ async function persistResolution(result) {
   }
 }
 
-async function handleAcceptReview(unitRef) {
-  const result = acceptReview(getSyncState(), sessionState.projects, unitRef);
-  if (!result.ok) {
-    // Not applied (the item is gone or needs the other interface): redraw it.
-    openConflictWorkflow(unitRef);
+/**
+ * Accept or decline a Review, bound to the version the view showed
+ * (sync-protocol SP-16). One that is not applied (the item is gone, has
+ * changed or is a conflict by now) leaves the item, which is drawn again.
+ *
+ * @param {string} unitRef
+ * @param {typeof acceptReview | typeof declineReview} decide
+ * @returns {Promise<void>}
+ */
+async function decideReview(unitRef, decide) {
+  const item = openWorkflowUnitRef === unitRef ? openWorkflowItem : null;
+  if (!item) {
+    leaveWorkflow();
     return;
   }
-  await persistResolution(result);
-  leaveWorkflow();
-}
-
-async function handleDeclineReview(unitRef) {
-  const result = declineReview(getSyncState(), sessionState.projects, unitRef);
+  const result = decide(getSyncState(), sessionState.projects, unitRef, {
+    shown: shownItemDigest(item),
+  });
   if (!result.ok) {
+    const notice = decisionNotice(result.reason);
+    if (notice) dialogs.alert(notice);
     openConflictWorkflow(unitRef);
     return;
   }
@@ -2483,7 +2458,7 @@ async function handleResolveConflict(unitRef, side) {
   // the state, the item and the resolved state are read again after it, and
   // resolveConflict carries the choice out only on the conflict as shown.
   const state = getSyncState();
-  const item = state?.conflicts?.[unitRef];
+  const { item } = itemNow(state, unitRef, sessionState.projects);
   if (!item) {
     refreshOpenWorkflow();
     return;
@@ -2493,12 +2468,9 @@ async function handleResolveConflict(unitRef, side) {
   const resolvedState = buildResolvedState(item, side);
   const result = resolveConflict(state, sessionState.projects, unitRef, resolvedState, decision);
   if (!result.ok) {
-    if (result.reason === 'stale' || result.reason === 'needs-confirmation') {
-      dialogs.alert(DISCARD_QUESTION_STALE);
-      refreshOpenWorkflow();
-      return;
-    }
-    openConflictWorkflow(unitRef);
+    const notice = decisionNotice(result.reason);
+    if (notice) dialogs.alert(notice);
+    refreshOpenWorkflow();
     return;
   }
   await persistResolution(result);
@@ -2599,7 +2571,7 @@ async function saveMetadata(holder, list) {
 
 // Project metadata
 btnAddProjectMetadata.addEventListener('click', () => {
-  addMetadataRow(projectMetadataList);
+  panelFocus.goTo(addMetadataRow(projectMetadataList), btnAddProjectMetadata);
 });
 
 projectMetadataList.addEventListener('click', async (e) => {
@@ -2615,7 +2587,7 @@ projectMetadataList.addEventListener('change', () =>
 
 // Recording metadata
 btnAddRecordingMetadata.addEventListener('click', () => {
-  addMetadataRow(recordingMetadataList);
+  panelFocus.goTo(addMetadataRow(recordingMetadataList), btnAddRecordingMetadata);
 });
 
 recordingMetadataList.addEventListener('click', async (e) => {

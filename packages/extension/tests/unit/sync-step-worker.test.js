@@ -33,7 +33,9 @@
 import { describe, it, beforeEach, afterEach, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { shownConflictDigest } from '../../shared/conflict-resolution.js';
+import { shownItemDigest } from '../../shared/conflict-resolution.js';
+import { routeWorkflow } from '../../shared/sync-conflict-ui.js';
+import { resolveActiveSteps } from '../../shared/lib/session.js';
 
 const SYNC_STATE_KEY = 'docentSyncState';
 const SYNC_URL_KEY = 'docentSyncUrl';
@@ -1032,7 +1034,7 @@ describe('a decision that deletes a recording', () => {
       action: 'resolve',
       unitRef,
       side: 'incoming',
-      shown: shownConflictDigest(conflict),
+      shown: shownItemDigest(conflict),
     });
 
     assert.equal(decided.applied, true);
@@ -1054,7 +1056,7 @@ describe('a decision while a cycle is held (sync protocol SP-19)', () => {
     const { release, arrived } = holdServer();
     const run = ask({ type: 'SYNC_RUN' });
     await arrived;
-    const shown = shownConflictDigest(storageData[SYNC_STATE_KEY].conflicts[unitRef]);
+    const shown = shownItemDigest(storageData[SYNC_STATE_KEY].conflicts[unitRef]);
     const decided = await ask({
       type: 'SYNC_DECIDE',
       action: 'resolve',
@@ -1068,5 +1070,303 @@ describe('a decision while a cycle is held (sync protocol SP-19)', () => {
 
     assert.equal(storageData[SYNC_STATE_KEY].conflicts?.[unitRef], undefined, 'stays resolved');
     assert.equal(localName(ids), undefined, 'the deletion kept here stands');
+  });
+});
+
+// Regression: #1180. A review or a conflict waits while the person works on.
+// A decision holds for the version here now, never for the one the sync found
+// (sync protocol SP-16), and one taken on a view drawn before a later change
+// here is not carried out.
+describe('a decision after a later change here (sync protocol SP-16)', () => {
+  const action = {
+    type: 'navigate',
+    timestamp: 1,
+    capture_mode: 'dom',
+    context_id: 1,
+    url: 'https://example.com',
+    nav_type: 'typed',
+  };
+  const recordingHere = ({ project_id }) =>
+    storageData.projects.find((p) => p.project_id === project_id).recordings[0];
+  /** As storage and messages carry it: no member whose value is undefined. */
+  const asSent = (value) => JSON.parse(JSON.stringify(value));
+  const syncState = () => storageData[SYNC_STATE_KEY];
+  /** What a panel shows for the unit now, and the decision bound to it. */
+  const shownNow = (unitRef) => {
+    const { kind, item } = routeWorkflow(syncState(), unitRef, null, storageData.projects);
+    return { kind, item, shown: item && shownItemDigest(item) };
+  };
+
+  async function commit(ids, narration, logical_id) {
+    await ask({ type: 'RECORDING_OPEN', ...ids });
+    storageData.pendingActions = [action];
+    storageData.pendingCount = 1;
+    const answer = await ask({ type: 'STEP_COMMIT', ...ids, narration, logical_id });
+    assert.equal(answer.ok, true, answer.error);
+    await ask({ type: 'PROJECT_OPEN', project_id: ids.project_id });
+    openPanel('panel-a').show(null);
+    return answer.step.logical_id;
+  }
+
+  const LATER = {
+    'a step committed': (ids) => commit(ids, 'later'),
+    'a step re-recorded': (ids, [s1]) => commit(ids, 's1 again', s1),
+    'a step deleted': (ids, [s1]) => ask({ type: 'STEP_DELETE', ...ids, logical_id: s1 }),
+    'the steps reordered': (ids, [s1, s2]) =>
+      ask({ type: 'STEPS_REORDER', ...ids, orderedLogicalIds: [s2, s1] }),
+    'a rename': (ids) => ask({ type: 'RECORDING_RENAME', ...ids, name: 'Mine later' }),
+    'metadata saved': (ids) =>
+      ask({ type: 'RECORDING_SET_METADATA', ...ids, metadata: { k: 'later' } }),
+  };
+
+  /** Two agreed steps, then a rename elsewhere, and one here for a conflict. */
+  async function waiting(kind) {
+    const ids = await agreedRecording();
+    const steps = [await commit(ids, 's1'), await commit(ids, 's2')];
+    await ask({ type: 'SYNC_RUN' });
+    await ask({ type: 'SYNC_RUN' });
+    if (kind === 'conflict') await ask({ type: 'RECORDING_RENAME', ...ids, name: 'Mine' });
+    renameOnServer(ids, 'Theirs');
+    await ask({ type: 'SYNC_RUN' });
+    const unitRef = `${ids.project_id}:${ids.recording_id}`;
+    assert.equal(shownNow(unitRef).kind, kind, `a ${kind} waits`);
+    return { ids, steps, unitRef };
+  }
+
+  const active = (recording) =>
+    resolveActiveSteps(recording).map(({ narration, logical_id }) => [narration, logical_id]);
+  const plain = (recording) => ({
+    name: recording.name,
+    metadata: recording.metadata,
+    steps: active(recording),
+  });
+
+  for (const [change, act] of Object.entries(LATER)) {
+    for (const side of ['local', 'incoming']) {
+      it(`${change} after the conflict was drawn: keeping the ${side} version changes nothing, and the conflict drawn again holds it`, async () => {
+        const { ids, steps, unitRef } = await waiting('conflict');
+        const { shown } = shownNow(unitRef);
+        await act(ids, steps);
+        const before = structuredClone(recordingHere(ids));
+
+        const answer = await ask({ type: 'SYNC_DECIDE', action: 'resolve', unitRef, side, shown });
+
+        assert.equal(answer.applied, false);
+        assert.equal(answer.reason, 'stale');
+        assert.deepEqual(recordingHere(ids), before, 'the recording is as it was');
+        const again = shownNow(unitRef);
+        assert.deepEqual(again.item.local, asSent(before), 'the view shows the version here now');
+
+        const kept = await ask({
+          type: 'SYNC_DECIDE',
+          action: 'resolve',
+          unitRef,
+          side: 'local',
+          shown: again.shown,
+        });
+        assert.equal(kept.applied, true);
+        assert.deepEqual(plain(recordingHere(ids)), plain(before), 'keeping it keeps it whole');
+      });
+    }
+
+    it(`${change} while a review waits: it is a conflict, and accepting it changes nothing`, async () => {
+      const { ids, steps, unitRef } = await waiting('review');
+      const { shown } = shownNow(unitRef);
+      await act(ids, steps);
+      const before = structuredClone(recordingHere(ids));
+
+      const answer = await ask({ type: 'SYNC_DECIDE', action: 'accept', unitRef, shown });
+
+      assert.equal(answer.applied, false);
+      assert.equal(answer.kind, 'conflict');
+      assert.deepEqual(recordingHere(ids), before, 'the recording is as it was');
+      const again = shownNow(unitRef);
+      assert.equal(again.kind, 'conflict');
+      assert.deepEqual(again.item.local, asSent(before));
+      const kept = await ask({
+        type: 'SYNC_DECIDE',
+        action: 'resolve',
+        unitRef,
+        side: 'local',
+        shown: again.shown,
+      });
+      assert.equal(kept.applied, true);
+      assert.deepEqual(plain(recordingHere(ids)), plain(before), 'keeping it keeps it whole');
+    });
+  }
+
+  it('a review is not accepted when a sync brought another version than the one shown', async () => {
+    const { ids, unitRef } = await waiting('review');
+    const { shown } = shownNow(unitRef);
+    renameOnServer(ids, 'Theirs again');
+    await ask({ type: 'SYNC_RUN' });
+
+    const answer = await ask({ type: 'SYNC_DECIDE', action: 'accept', unitRef, shown });
+
+    assert.equal(answer.applied, false);
+    assert.equal(answer.reason, 'stale');
+    assert.equal(recordingHere(ids).name, 'R');
+    assert.equal(shownNow(unitRef).item.incoming.name, 'Theirs again');
+  });
+
+  it('a recording deleted while its review waits comes back only by a choice in the conflict it now is', async () => {
+    const { ids, unitRef } = await waiting('review');
+    const { shown } = shownNow(unitRef);
+    await ask({ type: 'RECORDING_DELETE', ...ids });
+
+    const answer = await ask({ type: 'SYNC_DECIDE', action: 'accept', unitRef, shown });
+
+    assert.equal(answer.applied, false);
+    assert.equal(recordingHere(ids), undefined, 'the recording stays deleted');
+    assert.equal(shownNow(unitRef).kind, 'conflict');
+    assert.equal(shownNow(unitRef).item.local, null);
+  });
+
+  it('project metadata saved after the conflict was drawn is what keeping this version keeps', async () => {
+    const ids = await agreedRecording();
+    const set = (metadata) =>
+      ask({ type: 'PROJECT_SET_METADATA', project_id: ids.project_id, metadata });
+    await set({ k: 'mine' });
+    server.get(ids.project_id).project.metadata = { k: 'theirs' };
+    await ask({ type: 'SYNC_RUN' });
+    const unitRef = ids.project_id;
+    const { shown } = shownNow(unitRef);
+    await set({ k: 'mine later' });
+    const here = () => storageData.projects.find((p) => p.project_id === ids.project_id).metadata;
+    const decide = (digest) =>
+      ask({ type: 'SYNC_DECIDE', action: 'resolve', unitRef, side: 'local', shown: digest });
+
+    assert.equal((await decide(shown)).reason, 'stale');
+    assert.deepEqual(here(), { k: 'mine later' });
+    assert.equal((await decide(shownNow(unitRef).shown)).applied, true);
+    assert.deepEqual(here(), { k: 'mine later' });
+  });
+
+  it('a review declined, then a change here: the next sync makes it a conflict that holds the change', async () => {
+    const { ids, steps, unitRef } = await waiting('review');
+    const { shown } = shownNow(unitRef);
+    const declined = await ask({ type: 'SYNC_DECIDE', action: 'decline', unitRef, shown });
+    assert.equal(declined.applied, true);
+    await ask({ type: 'SYNC_RUN' });
+    assert.equal(shownNow(unitRef).kind, null, 'the declined version is not offered again');
+
+    await LATER['a step committed'](ids, steps);
+    await ask({ type: 'SYNC_RUN' });
+
+    const { kind, item } = shownNow(unitRef);
+    assert.equal(kind, 'conflict');
+    assert.deepEqual(item.local, asSent(recordingHere(ids)));
+  });
+
+  it('a recording open in another panel and holding captured actions can be decided, and keeps them', async () => {
+    const { ids, unitRef } = await waiting('conflict');
+    await ask({ type: 'RECORDING_OPEN', ...ids }, 'panel-a');
+    openPanel('panel-a').show(ids.recording_id);
+    storageData.pendingActions = [action];
+    storageData.pendingCount = 1;
+
+    const answer = await ask(
+      {
+        type: 'SYNC_DECIDE',
+        action: 'resolve',
+        unitRef,
+        side: 'incoming',
+        shown: shownNow(unitRef).shown,
+      },
+      'panel-b',
+    );
+
+    assert.equal(answer.applied, true);
+    assert.equal(recordingHere(ids).name, 'Theirs');
+    assert.equal(storageData.pendingActions.length, 1, 'the captured action waits for its step');
+  });
+
+  it('a project deleted after its review was drawn stays deleted when that review is accepted, and the review then offers it whole', async () => {
+    const ids = await agreedRecording();
+    server.get(ids.project_id).project.name = 'Theirs';
+    await ask({ type: 'SYNC_RUN' });
+    const unitRef = ids.project_id;
+    const accept = () =>
+      ask({ type: 'SYNC_DECIDE', action: 'accept', unitRef, shown: shownNow(unitRef).shown });
+    const { shown } = shownNow(unitRef);
+    await ask({ type: 'PROJECT_DELETE', project_id: ids.project_id });
+
+    const answer = await ask({ type: 'SYNC_DECIDE', action: 'accept', unitRef, shown });
+
+    assert.equal(answer.applied, false);
+    assert.equal(answer.reason, 'stale');
+    assert.deepEqual(storageData.projects, [], 'the project stays deleted');
+    assert.equal(shownNow(unitRef).kind, 'review');
+    assert.equal((await accept()).applied, true, 'offered whole, it is added whole');
+    assert.equal(storageData.projects[0].name, 'Theirs');
+  });
+
+  for (const kind of ['review', 'conflict']) {
+    for (const side of ['local', 'incoming']) {
+      it(`a step committed while a ${kind} waits, then the ${side} version kept: the next syncs leave both sides alike and nothing waiting`, async () => {
+        const { ids, steps, unitRef } = await waiting(kind);
+        await LATER['a step committed'](ids, steps);
+        // A decision a person takes is never in the millisecond of the commit.
+        await new Promise((resolve) => setTimeout(resolve, 3));
+        const { shown } = shownNow(unitRef);
+        const kept = await ask({ type: 'SYNC_DECIDE', action: 'resolve', unitRef, side, shown });
+        assert.equal(kept.applied, true);
+        const after = plain(recordingHere(ids));
+        assert.equal(
+          after.steps.some(([narration]) => narration === 'later'),
+          side === 'local',
+        );
+
+        await ask({ type: 'SYNC_RUN' });
+        await ask({ type: 'SYNC_RUN' });
+
+        assert.deepEqual(plain(recordingHere(ids)), after);
+        assert.deepEqual(plain(server.get(ids.project_id).recordings[0]), after);
+        assert.equal(shownNow(unitRef).kind, null, 'nothing waits');
+      });
+    }
+  }
+
+  for (const side of ['local', 'incoming']) {
+    it(`a step committed while the server's deletion of the project waits is a conflict, and keeping the ${side} side holds on both`, async () => {
+      const ids = await agreedRecording();
+      server.delete(ids.project_id);
+      await ask({ type: 'SYNC_RUN' });
+      const unitRef = ids.project_id;
+      assert.equal(shownNow(unitRef).kind, 'review');
+      await commit(ids, 'later');
+      const { kind, item, shown } = shownNow(unitRef);
+      assert.equal(kind, 'conflict');
+      assert.equal(item.incoming, null);
+
+      const kept = await ask({ type: 'SYNC_DECIDE', action: 'resolve', unitRef, side, shown });
+      assert.equal(kept.applied, true);
+      await ask({ type: 'SYNC_RUN' });
+      await ask({ type: 'SYNC_RUN' });
+
+      const held = side === 'local' ? 1 : 0;
+      assert.equal(storageData.projects.length, held);
+      assert.equal(server.size, held);
+      assert.equal(shownNow(unitRef).kind, null, 'nothing waits');
+      if (held) assert.deepEqual(active(recordingHere(ids)).at(-1)[0], 'later');
+    });
+  }
+
+  it('a version of a recording whose project was deleted here meanwhile is not kept, and the panel is told why', async () => {
+    const { ids, unitRef } = await waiting('conflict');
+    await ask({ type: 'PROJECT_DELETE', project_id: ids.project_id });
+    const { shown } = shownNow(unitRef);
+
+    const answer = await ask({
+      type: 'SYNC_DECIDE',
+      action: 'resolve',
+      unitRef,
+      side: 'incoming',
+      shown,
+    });
+
+    assert.equal(answer.applied, false);
+    assert.equal(answer.reason, 'apply-failed');
+    assert.deepEqual(storageData.projects, [], 'the project stays deleted');
   });
 });

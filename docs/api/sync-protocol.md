@@ -663,9 +663,11 @@ Key rules (the headline guarantees; the clauses below state further ones):
   push is not proof of agreement (a concurrent client may overwrite it first), so
   the baseline advances only when a later pull confirms incoming equals local, or
   when the user adopts a change. When a pull finds a unit equal on both sides (or gone
-  from both), its stored review is cleared. Its stored conflict is cleared only when the conflict's
-  version from this device, a deletion counting as one, is what both sides now
-  hold; otherwise the conflict stays. A unit whose item is cleared has its entry
+  from both), its stored review is cleared. Its stored conflict is cleared only when the
+  version this device held when a cycle last recorded the conflict, a deletion
+  counting as one, is what both sides now hold; otherwise the conflict stays.
+  That recorded version is read for this rule alone: SP-16 decides on the unit
+  as it is here. A unit whose item is cleared has its entry
   advance; a unit whose item stays keeps its entry, also when the whole
   project is equal. A dismissal stays. The project's own unit is settled this way
   only when the whole project is equal; until then its item stays. On adoption the baseline advances to the **resolved-against
@@ -791,10 +793,14 @@ a conflicted unit's data changes only through resolution, resolution never
 runs as part of a sync cycle, and an absent choice resolves nothing — in
 particular, a conflict MUST NOT resolve to a deletion on its own. A conflict
 that SP-10 clears on a pull is not a resolution: nothing is adopted and no data
-changes. A choice is carried out only on the conflict as the person was shown
-it: where a sync has changed either side since, or cleared the conflict, it
-resolves nothing, and a conflict that stays is shown again. The chosen outcome
-is one of two:
+changes. The **local version** that is shown and decided is the unit as it is
+here at that moment, never the version a cycle recorded. A choice is carried
+out only on the conflict as the person was shown it: where either side has
+changed since, by a sync or by an edit here, or a sync cleared the conflict, it
+resolves nothing, and a conflict that stays is shown again as it now is. SP-7's
+locks hold a sync back, not the person: a unit that is open or holds pending
+actions can be decided, and its pending actions stay with it unless the
+decision removes it. The chosen outcome is one of two:
 
 - **Keep a version (local or incoming).** The chosen side's name and
   metadata become the active ones; the other side's are not kept in the
@@ -852,6 +858,15 @@ one recording), the **local side still equals the baseline** while the
    the server deleted it, and your local copy is unchanged from the baseline. The
    deletion is held for review (accept the deletion, or keep your copy) rather
    than applied silently.
+
+A review holds only while the unit here still equals its baseline. Once the unit
+is changed or deleted here so that it meets SP-11, it is a conflict, shown and
+decided as one without waiting for the next sync. It stays a review where both
+sides now hold the same, and for a project deleted here, whose review of a
+change to its name and metadata offers the incoming copy whole (SP-10). Accept
+and decline are carried out only on the review the person was shown (SP-16),
+and what accepting changes, the name and metadata alone or the project whole,
+is part of what was shown.
 
 Worked examples (all verified against the classifier):
 
@@ -911,7 +926,10 @@ of the declined incoming version (for a declined server deletion, a stable
 deletion marker), keyed per unit, and later cycles honor it — the same
 incoming version is neither re-offered for review nor auto-applied, while an
 incoming version with any different content matches no recorded dismissal and
-is classified afresh, so a newer server change is offered normally. A
+is classified afresh, so a newer server change is offered normally. A unit
+changed here after its review was declined differs from its baseline on both
+sides, so the next cycle records a conflict (SP-11) for the version declined
+too. A
 dismissal on a project's own unit covers its name and metadata alone, so a
 later change to a recording alone does not offer it again; one stored for a
 whole-project version holds only while the server holds that same version. The

@@ -3338,7 +3338,7 @@ fn regression_260_injected_surrogate_pair_is_superseded_by_the_type() {
 // commit or stop (DCP-12). These pin the two dead-worker paths that used to
 // drop them: the dispatch-time respawn (fresh buffers installed over the dead
 // worker's) and shutdown's join-of-an-already-finished worker (joined without
-// the detach branch's rescue drain). Origin: the flush-barrier dual review on
+// the detach branch's rescue drain). Origin:
 // https://github.com/Arsarneq/docent/pull/400.
 
 /// A completed-but-held key ActionEvent for seeding a worker's buffers.
@@ -16170,7 +16170,7 @@ mod selection_control {
         )
     }
 
-    // Review finding: letters typed into a combo box's edit field whose list
+    // Regression: letters typed into a combo box's edit field whose list
     // moves to the item they start were written as keys, or lost, where the
     // rule for an arrow key's select was applied to them. Typing stays a
     // `type`.

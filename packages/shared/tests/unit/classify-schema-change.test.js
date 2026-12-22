@@ -303,9 +303,8 @@ describe('bumpVersion', () => {
 // Regression: introducing a constraint KEYWORD (enum / oneOf / anyOf / allOf)
 // on an existing node previously fell through the empty-set diff and read as
 // value/branch "additions" (minor) — a tightening shipped as a minor bump,
-// violating the never-under-report charter. Found in the review that aligned
-// the version-bump rules between this classifier and
-// docs/technical/session-format.md (no tracked issue; surfaced in that PR).
+// violating the never-under-report charter. The version-bump rules are those
+// of docs/technical/session-format.md. No GitHub issue.
 describe('classifyChange: constraint-keyword introduction escalates to major', () => {
   it('regression_noissue_enum_introduced_on_unconstrained_field_is_major', () => {
     const a = baseSchema();
@@ -339,8 +338,7 @@ describe('classifyChange: constraint-keyword introduction escalates to major', (
 
   // Regression: a `properties` map introduced on an existing open object starts
   // constraining per-key values that were previously open; reading it as an
-  // addition would ship that tightening as a minor bump. Surfaced in the same
-  // review as the constraint keywords above (no tracked issue).
+  // addition would ship that tightening as a minor bump. No GitHub issue.
   it('regression_noissue_properties_introduced_on_existing_open_object_is_major', () => {
     const a = baseSchema();
     const b = baseSchema();

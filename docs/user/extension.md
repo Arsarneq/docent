@@ -212,7 +212,9 @@ After a sync, rows that need a decision carry a badge:
 
 A recording row in the project view shows its own badge, and so does a project row. A project row also shows one rolled-up badge per kind when any of its recordings needs attention. Selecting a rolled-up badge opens the project to show the marked recordings. Selecting any other badge opens the resolution view, where **Back** leaves the item unresolved and keeps the badge.
 
-A badge also goes away at a sync that finds this device and the server holding the same version: a Review badge, and a Conflict badge when your version in it is that version. A recording open during that sync, and a project's own badge while one of its recordings differs, keep theirs.
+A **Review** badge turns into a **Conflict** badge when you change the item here while it waits, since both sides have then changed. It stays a **Review** if you make the same change.
+
+A badge also goes away at a sync that finds this device and the server holding the same version: a Review badge, and a Conflict badge when your version, as the last sync that marked it found it, is that version. A recording open during that sync, and a project's own badge while one of its recordings differs, keep theirs.
 
 ### Resolve a review
 
@@ -220,13 +222,13 @@ The review view shows the incoming version. **Accept** applies it to your data a
 
 ### Resolve a conflict
 
-The conflict view shows **Your version** and **Incoming version** side by side. In a delete-vs-change conflict, the absent side reads "Deleted (no version on this side)". Choose **Keep your version** or **Keep incoming version**. The kept version becomes the active one:
+The conflict view shows **Your version**, which is the version on this device now, with everything you did after the sync, and **Incoming version** side by side. In a delete-vs-change conflict, the absent side reads "Deleted (no version on this side)". Choose **Keep your version** or **Keep incoming version**. The kept version becomes the active one:
 
 - When both sides carry a version, the recording's step history keeps the committed steps of both. A replaced step's earlier versions stay reachable through its History view. The exception: Docent never changes a saved step version, but a copy changed elsewhere can hold the same step version with different content. The conflict view then names those steps. A keep that would discard content the other side holds there asks you to confirm first and names the steps it discards; **Cancel** changes nothing.
 - When both sides carry a version of a project, keeping one changes only the project's name and metadata. Each recording stays as it is on this device and keeps its own badge.
 - Keeping a deleted side removes the recording or project. A project you deleted on this device then comes back on a later sync, as [What a sync does](#what-a-sync-does) says; a project deleted on the server stays removed.
 
-Accepting a deletion is always an explicit choice: a conflict never resolves to one on its own. If a sync changes the conflict after the view showed it, your choice resolves nothing: Docent says so and shows the conflict again.
+Accepting a deletion is always an explicit choice: a conflict never resolves to one on its own. If a review or conflict changes after the view showed it, by a sync or by a change you make in another window, your choice does nothing: Docent says so and shows the item again as it now is.
 
 ## Local control
 

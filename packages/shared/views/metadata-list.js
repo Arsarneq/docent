@@ -161,9 +161,16 @@ export function drawMetadataList(list, id, metadata) {
   drawRows(list, state, metadata);
 }
 
-/** Add an empty row for the user to fill in. */
+/**
+ * Add an empty row for the user to fill in.
+ *
+ * @param {HTMLElement} list
+ * @returns {HTMLElement} the row's key input, where the user goes on
+ */
 export function addMetadataRow(list) {
-  list.append(rowElement(list, { key: '', text: '' }));
+  const row = rowElement(list, { key: '', text: '' });
+  list.append(row);
+  return row.querySelector('.metadata-key');
 }
 
 /**
