@@ -1289,6 +1289,11 @@
       "governed-by": ["docs/api/dispatch.md", "docs/test/unit.md"]
     },
     {
+      "path": "packages/shared/tests/unit/panel-dialogs.test.js",
+      "reason": "The panels' own question and message dialog, run against stand-in elements. The shared interaction model states the panel both platforms render, and the unit-suite orientation lists the suite.",
+      "governed-by": ["docs/design/ui_ux/shared-interaction-model.md", "docs/test/unit.md"]
+    },
+    {
       "path": "packages/shared/tests/unit/metadata-editor.test.js",
       "reason": "Both panels' metadata editor, run against the shared module: the rows a stored map is drawn as and the map a save writes. The sync protocol holds an absent map and an empty one apart (SP-9), the extension guide states how the editor saves rows, and the unit-suite orientation lists the suite.",
       "governed-by": ["docs/api/sync-protocol.md", "docs/user/extension.md", "docs/test/unit.md"]

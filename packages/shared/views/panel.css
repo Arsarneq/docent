@@ -824,6 +824,45 @@ textarea:focus {
   padding: 14px 14px 0;
 }
 
+/* ── The panel's own dialog and notice ───────────────────────────────────── */
+
+.panel-dialog {
+  /* The reset removes the margin that centers a modal dialog. */
+  margin: auto;
+  width: min(320px, calc(100% - 24px));
+  padding: 16px;
+  background: var(--color-surface);
+  color: var(--color-text);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+}
+
+.panel-dialog::backdrop {
+  background: rgb(0 0 0 / 50%);
+}
+
+.panel-dialog-message,
+.panel-notice-text {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.panel-dialog input {
+  margin-top: 8px;
+}
+
+.panel-dialog-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.panel-notice {
+  margin: 12px 14px 0;
+}
+
 /* ── Dispatch settings ────────────────────────────────────────────────────── */
 
 .settings-field-error {
