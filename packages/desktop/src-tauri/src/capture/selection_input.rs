@@ -164,9 +164,9 @@ mod tests {
         );
     }
 
-    // Review finding: an arrow key pressed shortly after a click was taken
-    // for the click, by time, and its combo box's edit field then wrote a
-    // `type`. The last input decides.
+    // Regression: an arrow key pressed shortly after a click was taken for
+    // the click, by time, and its combo box's edit field then wrote a `type`.
+    // The last input decides.
     #[test]
     fn a_key_pressed_shortly_after_a_click_is_the_selections_input() {
         assert_eq!(
@@ -205,7 +205,7 @@ mod tests {
         assert!(held.release(1_300).is_empty(), "a release takes them once");
     }
 
-    // Review finding: the selections of a press whose release was left out
+    // Regression: the selections of a press whose release was left out
     // waited and were written with the next, unrelated click.
     #[test]
     fn a_press_whose_release_is_left_out_leaves_no_selection_for_the_next_click() {

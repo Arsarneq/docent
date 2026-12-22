@@ -697,8 +697,8 @@ for (const platform of ['extension', 'desktop-windows']) {
 // Regression: a sidecar entry that could never apply — unknown kind, or a
 // pointer matching no truth action — was silently ignored (the per-step
 // pointer gate preceded all validation), so a typo'd sidecar read as a
-// passing diff. Found in the review of the corpus doctrine round (the
-// doctrine promises machinery breakage can never read as a pass).
+// passing diff. The corpus doctrine promises machinery breakage can never
+// read as a pass. No GitHub issue.
 describe('sidecar validation: entries that cannot apply are machinery errors', () => {
   const truth = {
     docent_format: { platform: 'extension', schema_version: '1.0.0' },

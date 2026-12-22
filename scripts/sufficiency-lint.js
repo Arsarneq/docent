@@ -384,8 +384,8 @@ export const RECORDING_PREDICATES = [
     class: 'gap',
     title: "the initial context's first action states where reproduction begins",
     // The format cannot state a starting point for the recording's initial
-    // context today (no recording-level start URL / app identity — the
-    // capture backlog's recording-context work). A context counts as covered
+    // context today (no recording-level start URL / app identity). A context
+    // counts as covered
     // only when its FIRST action already states the start (a navigate, or an
     // introducing lifecycle action carrying `source`): a source appearing
     // after other actions in the context states where the recording WENT,
@@ -422,8 +422,8 @@ export const RECORDING_PREDICATES = [
     class: 'gap',
     title: 'point coordinates carry a viewport context',
     // Browser-family point coordinates are viewport-relative, and the format
-    // records no viewport size — the capture backlog's recording-context
-    // work. One finding per recording containing point actions.
+    // records no viewport size. One finding per recording containing point
+    // actions.
     check: (recording, platform) => {
       if (isDesktopFamily(platform)) return [];
       for (const { action } of iterateActions(recording)) {

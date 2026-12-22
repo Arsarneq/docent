@@ -288,8 +288,7 @@ describe('loadSessionState()', () => {
     // Regression: persistence.js dropped syncUrl / syncApiKey / recordingMode and
     // syncState on load, diverging from the shipped panel.js boot path which
     // preserves all of them. Wiring persistence.js as the single source requires
-    // it to preserve the full shipped shape. No GitHub issue — a confirmed defect
-    // worked from the local backlog.
+    // it to preserve the full shipped shape. No GitHub issue.
     const full = {
       projects: [],
       syncState: { baselines: { p1: { digest: 'd' } } },

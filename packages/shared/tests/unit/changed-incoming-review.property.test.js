@@ -769,8 +769,7 @@ describe('Changed-incoming creates a Review item and never auto-applies (toggle 
   // the change was not yet a fast-forward) must be cleared when the same Unit's
   // incoming later becomes a fast-forward and is auto-applied — otherwise the
   // adopted Unit keeps a PENDING Review whose attention badge never clears
-  // (deriveIndicators reads state.reviews unconditionally). No GitHub issue — a
-  // confirmed defect worked from the local backlog.
+  // (deriveIndicators reads state.reviews unconditionally). No GitHub issue.
   it('regression_noissue_autoapply_clears_lingering_review', async () => {
     const ID = '018f0000-0000-7000-8000-0000000000c1';
     const REC = '018f0000-0000-7000-8000-0000000000d1';

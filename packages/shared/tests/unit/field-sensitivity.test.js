@@ -464,9 +464,9 @@ describe('isSensitiveField — a one-time code with its qualifiers, and acronyms
   });
 });
 
-// Every name the review rounds of these rules listed, with the answer they
-// were ruled to give: a later change that undoes one of them fails here.
-const REVIEWED_NAMES_MASKED = [
+// Names whose answer is pinned one by one: a later change to the rules that
+// flips one of them fails here.
+const PINNED_NAMES_MASKED = [
   'billingExpiry',
   'paymentExpDate',
   'ccExpiry',
@@ -563,7 +563,7 @@ const REVIEWED_NAMES_MASKED = [
   'exp1MM',
   'cvn2CODE',
 ];
-const REVIEWED_NAMES_NOT_MASKED = [
+const PINNED_NAMES_NOT_MASKED = [
   'years_exp',
   'min_exp',
   'work-exp',
@@ -612,16 +612,16 @@ const REVIEWED_NAMES_NOT_MASKED = [
   'Verify code',
 ];
 
-describe('isSensitiveField — every name the reviews listed keeps its ruled answer', () => {
-  it('regression_noissue_the_reviewed_names_that_are_masked_stay_masked', () => {
-    for (const v of REVIEWED_NAMES_MASKED) {
+describe('isSensitiveField — every pinned name keeps its answer', () => {
+  it('regression_noissue_the_pinned_names_that_are_masked_stay_masked', () => {
+    for (const v of PINNED_NAMES_MASKED) {
       assert.equal(isSensitiveField({ name: v }), true, `name=${v}`);
       assert.equal(isSensitiveField({ id: v }), true, `id=${v}`);
     }
   });
 
-  it('regression_noissue_the_reviewed_names_that_are_not_masked_stay_unmasked', () => {
-    for (const v of REVIEWED_NAMES_NOT_MASKED) {
+  it('regression_noissue_the_pinned_names_that_are_not_masked_stay_unmasked', () => {
+    for (const v of PINNED_NAMES_NOT_MASKED) {
       assert.equal(isSensitiveField({ name: v, id: v }), false, v);
     }
   });

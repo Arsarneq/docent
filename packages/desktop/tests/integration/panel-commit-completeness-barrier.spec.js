@@ -6,9 +6,8 @@
  * running the flush barrier, so `commit_barrier` reported no active capture
  * (`barrier_id: 0`), the delivery sentinel never engaged, and step completeness
  * rested on `stop()`'s drain racing the unordered `capture:action` channel — the
- * exact race the sentinel design closes. This defect lived in the project's
- * working backlog, not a GitHub issue, so the regression uses the no-issue name
- * form (`regression_noissue_*`).
+ * exact race the sentinel design closes. The defect has no GitHub issue, so the
+ * regression uses the no-issue name form (`regression_noissue_*`).
  *
  * The fix fuses the in-order flush barrier INTO `stop_capture` (drain-then-
  * deactivate, atomic in the Windows capture layer): `stop_capture` returns a

@@ -489,7 +489,7 @@ mod tests {
         assert_eq!(just_under.report(), None);
     }
 
-    // Regression: #741 review — a click that waited out the whole pre-capture
+    // Regression: #741 — a click that waited out the whole pre-capture
     // budget is the designed late path, not a hook that may have cost input.
     // https://github.com/Arsarneq/docent/issues/741
     #[test]
@@ -516,7 +516,7 @@ mod tests {
         );
     }
 
-    // Regression: #741 review — every click the pre-capture gave no element
+    // Regression: #741 — every click the pre-capture gave no element
     // is a late-path click, an answer that described nothing and a click with
     // no pre-capture running among them.
     // https://github.com/Arsarneq/docent/issues/741

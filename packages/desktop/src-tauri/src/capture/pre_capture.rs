@@ -638,7 +638,7 @@ mod tests {
         waited_the_budget("the ask", started);
     }
 
-    // Regression: #741 review — a click in the application that holds a
+    // Regression: #741 — a click in the application that holds a
     // describer is answered when that application answers within the click's
     // own budget; it takes no fresh describer meanwhile.
     // https://github.com/Arsarneq/docent/issues/741
@@ -659,7 +659,7 @@ mod tests {
         assert_eq!(pre.live_describers(), live);
     }
 
-    // Regression: #741 review — a click in the application still holding a
+    // Regression: #741 — a click in the application still holding a
     // describer left behind (another application's click took the spare)
     // waits out its budget and makes no request: it never hands the held
     // application a second describer.
@@ -683,7 +683,7 @@ mod tests {
         release_later(release, Duration::ZERO, 2);
     }
 
-    // Regression: #741 review — one application that does not answer must
+    // Regression: #741 — one application that does not answer must
     // cost only its own clicks: a click in another application is still
     // described within the budget.
     // https://github.com/Arsarneq/docent/issues/741
@@ -718,7 +718,7 @@ mod tests {
         release_later(release, Duration::ZERO, MAX_DESCRIBERS);
     }
 
-    // Regression: #741 review — the cap holds across the process: describers
+    // Regression: #741 — the cap holds across the process: describers
     // a stopped session left held still count against the next session's.
     // https://github.com/Arsarneq/docent/issues/741
     #[test]
@@ -788,7 +788,7 @@ mod tests {
         assert_eq!(pre.ask(APP_A, 4), Some(40));
     }
 
-    // Regression: #741 review — start is told whether the describer's client
+    // Regression: #741 — start is told whether the describer's client
     // was built, not only that it tried.
     // https://github.com/Arsarneq/docent/issues/741
     #[test]
