@@ -7,7 +7,7 @@
  * and `change` is held by the panel suites.
  */
 
-import { beforeEach, describe, test } from 'node:test';
+import { afterEach, beforeEach, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 
 import { addMetadataRow, drawMetadataList, readMetadataList } from '../../views/metadata-list.js';
@@ -50,6 +50,9 @@ beforeEach(() => {
   page.activeElement = null;
   list = page.createElement('div');
 });
+
+// A save draws what waited after its own turn: each test ends once that is done.
+afterEach(() => settled());
 
 const inputs = (row) => [row.querySelector('.metadata-key'), row.querySelector('.metadata-value')];
 const shown = () => list.children.map((row) => inputs(row).map((input) => input.value));
