@@ -9,7 +9,8 @@
  * @typedef {object} Dialogs
  * @property {(text: string, options?: { okLabel?: string, danger?: boolean }) => Promise<boolean>} confirm
  * @property {(text: string, value?: string, options?: { okLabel?: string }) => Promise<string|null>} prompt
- * @property {(text: string) => Promise<void>} alert
+ * @property {(text: string) => Promise<void>} alert - while the person types in a
+ *   field the message goes to the notice instead, and nothing waits
  * @property {(text: string) => void} notice - a message nothing waits for;
  *   one that is still up is kept above the new one
  * @property {() => boolean} isOpen - a question or message is up or waiting
@@ -64,7 +65,6 @@ export function createPanelDialogs(el, { onClosed } = {}) {
   function show({ text, kind, okLabel = 'OK', danger = false, value = '' }) {
     return new Promise((resolve) => {
       accepted = false;
-      const opener = dialog.ownerDocument?.activeElement;
       message.textContent = text;
       ok.textContent = okLabel;
       cancel.classList.toggle('hidden', kind === 'alert');
@@ -77,12 +77,6 @@ export function createPanelDialogs(el, { onClosed } = {}) {
         'close',
         () => {
           pending--;
-          // Focus comes back to a text field without its caret, and keys then
-          // enter nothing (Chromium), so the field takes focus anew.
-          if (opener?.selectionStart != null && dialog.ownerDocument.activeElement === opener) {
-            opener.blur();
-            opener.focus();
-          }
           resolve({ accepted, value: input.value });
           onClosed?.();
         },
@@ -116,6 +110,17 @@ export function createPanelDialogs(el, { onClosed } = {}) {
     return answer;
   }
 
+  function notice(text) {
+    const unread = el.notice.classList.contains('hidden') ? '' : el.noticeText.textContent;
+    if (unread !== text && !unread.endsWith(`\n\n${text}`)) {
+      el.noticeText.textContent = unread ? `${unread}\n\n${text}` : text;
+    }
+    el.notice.classList.remove('hidden');
+  }
+
+  // A text field with the caret in it: taking its focus would end the typing.
+  const typing = () => dialog.ownerDocument?.activeElement?.selectionStart != null;
+
   return {
     confirm: async (text, options = {}) =>
       (await ask({ ...options, text, kind: 'confirm' })).accepted,
@@ -124,15 +129,10 @@ export function createPanelDialogs(el, { onClosed } = {}) {
       return answer.accepted ? answer.value : null;
     },
     alert: async (text) => {
-      await ask({ text, kind: 'alert' });
+      if (typing()) notice(text);
+      else await ask({ text, kind: 'alert' });
     },
-    notice: (text) => {
-      const unread = el.notice.classList.contains('hidden') ? '' : el.noticeText.textContent;
-      if (unread !== text && !unread.endsWith(`\n\n${text}`)) {
-        el.noticeText.textContent = unread ? `${unread}\n\n${text}` : text;
-      }
-      el.notice.classList.remove('hidden');
-    },
+    notice,
     isOpen: () => pending > 0,
     isAsking: () => asking > 0,
   };

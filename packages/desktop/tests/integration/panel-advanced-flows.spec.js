@@ -205,8 +205,11 @@ async function installSyncServer(page) {
       if (!listening || dialog.type() === 'prompt') return;
       if (page.heldQuestion?.test(dialog.message())) return;
       messages.push(dialog.message());
-      dialog.accept();
+      // The notice stays: a person typing does not leave the field to dismiss it.
+      if (dialog.type() !== 'notice') dialog.accept();
     };
+    // An earlier sync's notice is gone, so this one's is told anew.
+    await page.evaluate(() => document.getElementById('panel-notice').classList.add('hidden'));
     await onPanelDialog(page, onDialog);
     if (whileHeld) await page.evaluate((a) => window.__syncServer.hold(a), at);
     await page.click('#btn-sync');
@@ -218,7 +221,9 @@ async function installSyncServer(page) {
     }
     await expect(page.locator('#btn-sync')).toHaveText('Sync');
     await expect.poll(() => messages.length).toBeGreaterThan(0);
-    // A second message waits behind the first; all are answered before this ends.
+    // A second message waits behind the first and opens once the first has
+    // closed; all are answered before this ends.
+    await page.waitForTimeout(100);
     await expect(page.locator('#panel-dialog')).toBeHidden();
     listening = false;
     return messages;

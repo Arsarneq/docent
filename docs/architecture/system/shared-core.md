@@ -136,7 +136,7 @@ The assembled `index.html` files are committed build output (see [freshness](#th
 Both panels put their questions and messages to the person in this part, so that no setting of the browser or the webview can stop them from showing. The shared layer owns it whole: the markup (a modal `<dialog>` and a notice) is in `views/views.html`, its styles in `views/panel.css`, and its behavior in `views/dialogs.js`.
 
 - A panel makes it once over its own document (`createDocumentDialogs`) and awaits the answer: `confirm`, `prompt` or `alert`. Questions queue, one up at a time in the order asked.
-- A message about something the person did not ask for, such as what an automatic sync did, goes to the notice, which takes no focus.
+- A message about something the person did not ask for, such as what an automatic sync did, goes to the notice, which takes no focus. So does any message that arrives while the person types in a text field: a dialog would end the typing.
 - The caller owns what the question is about. The panel runs on while a dialog is open, so the caller checks after an answer as far as it needs to. Both panels compare: the name of a project or recording to be deleted, the version of a step to be deleted, and which recording is shown before it clears. A rename goes to the item it was asked about, and one that is gone by then is not renamed: the extension's worker refuses it, and the desktop panel looks the item up again.
 - `isAsking` says a question is waiting; a panel uses it to hold off what must not happen under a question, such as a local control command ([control channel LC-8](../../api/control-channel.md#the-command-set)).
 

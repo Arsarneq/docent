@@ -269,30 +269,23 @@ describe('panel dialogs — the queue and the keys', () => {
 });
 
 describe('panel dialogs — a field being typed in', () => {
-  it('gets its caret back, so the typing goes on after a message', async () => {
+  it('a message goes to the notice and leaves the focus there', async () => {
     const { el, dialogs } = panel();
-    const calls = [];
-    const field = {
-      selectionStart: 3,
-      blur: () => calls.push('blur'),
-      focus: () => calls.push('focus'),
-    };
-    el.dialog.ownerDocument = { activeElement: field };
-    const told = dialogs.alert('Done.');
-    await turn();
-    el.ok.click();
-    await told;
-    assert.deepEqual(calls, ['blur', 'focus']);
+    el.dialog.ownerDocument = { activeElement: { selectionStart: 3 } };
+    await dialogs.alert('Pulled 1 project.');
+    assert.equal(el.dialog.open, false);
+    assert.equal(el.noticeText.textContent, 'Pulled 1 project.');
+    assert.equal(el.notice.classes.has('hidden'), false);
   });
 
-  it('leaves a button alone', async () => {
+  it('a question is still asked', async () => {
     const { el, dialogs } = panel();
-    const button = { blur: () => assert.fail('blurred'), focus: () => {} };
-    el.dialog.ownerDocument = { activeElement: button };
-    const told = dialogs.alert('Done.');
+    el.dialog.ownerDocument = { activeElement: { selectionStart: 0 } };
+    const asked = dialogs.confirm('Delete it?');
     await turn();
-    el.ok.click();
-    await told;
+    assert.equal(el.dialog.open, true);
+    el.cancel.click();
+    await asked;
   });
 });
 
