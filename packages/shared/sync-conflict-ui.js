@@ -14,7 +14,7 @@
  * Two concerns live here:
  *
  *   1. **Attention-indicator derivation** ({@link deriveIndicators} +
- *      lookups) — from a `SyncState`, work out which Units need attention and
+ *      lookups) — from a `SyncState` and the projects held here, work out which Units need attention and
  *      whether each is a *Review* or a *Conflict*. A recording needing
  *      attention always yields a recording-level indicator; the
  *      project-level indicator is yielded only when the project Unit itself needs
@@ -44,7 +44,8 @@ import { uuidv7 } from './lib/uuid-v7.js';
 import {
   stepRecordsHeldDifferently,
   unionStepRecords,
-  shownConflictDigest,
+  itemNow,
+  shownItemDigest,
 } from './conflict-resolution.js';
 
 // ─── Stable interaction hooks (referenced by both panels) ─────────────────────
@@ -138,15 +139,13 @@ function indicatorFromItem(item) {
  * Pure derivation: returns plain data, never touches the DOM.
  *
  * @param {import('./sync-types.js').SyncState | null | undefined} state
+ * @param {object[]|null} projects - the projects held here, or null to ask only
+ *   whether there is an item ({@link itemNow})
  * @returns {AttentionIndicator[]}
  */
-export function deriveIndicators(state) {
-  const indicators = [];
-  const reviews = state && state.reviews ? Object.values(state.reviews) : [];
-  const conflicts = state && state.conflicts ? Object.values(state.conflicts) : [];
-  for (const item of conflicts) indicators.push(indicatorFromItem(item));
-  for (const item of reviews) indicators.push(indicatorFromItem(item));
-  return indicators;
+export function deriveIndicators(state, projects) {
+  const refs = Object.keys({ ...state?.conflicts, ...state?.reviews });
+  return refs.map((unitRef) => indicatorFromItem(itemNow(state, unitRef, projects).item));
 }
 
 /**
@@ -331,25 +330,6 @@ export function renderProjectRowBadge(badge) {
  */
 
 /**
- * Look up the active deferred item for a `unitRef`, preferring a Conflict when
- * (defensively) both are present — though sync-store keeps them mutually
- * exclusive.
- *
- * @param {import('./sync-types.js').SyncState | null | undefined} state
- * @param {import('./sync-types.js').UnitRef} unitRef
- * @returns {{kind: ItemKind, item: (import('./sync-types.js').ReviewItem|import('./sync-types.js').ConflictItem|null)}}
- */
-function lookupItem(state, unitRef) {
-  if (state && state.conflicts && state.conflicts[unitRef]) {
-    return { kind: 'conflict', item: state.conflicts[unitRef] };
-  }
-  if (state && state.reviews && state.reviews[unitRef]) {
-    return { kind: 'review', item: state.reviews[unitRef] };
-  }
-  return { kind: null, item: null };
-}
-
-/**
  * Route a Unit to the correct resolution interface, enforcing the wrong-interface
  * guard. When `requestedKind` is supplied and disagrees with the Unit's
  * actual kind, the route reports `redirected: true` and resolves to the actual
@@ -359,11 +339,13 @@ function lookupItem(state, unitRef) {
  *
  * @param {import('./sync-types.js').SyncState | null | undefined} state
  * @param {import('./sync-types.js').UnitRef} unitRef
- * @param {ItemKind} [requestedKind] - the interface the user tried to open
+ * @param {ItemKind} requestedKind - the interface the user tried to open, or null
+ * @param {object[]|null} projects - the projects held here, or null to ask only
+ *   whether there is an item ({@link itemNow})
  * @returns {WorkflowRoute}
  */
-export function routeWorkflow(state, unitRef, requestedKind = null) {
-  const { kind, item } = lookupItem(state, unitRef);
+export function routeWorkflow(state, unitRef, requestedKind, projects) {
+  const { kind, item } = itemNow(state, unitRef, projects);
   if (kind === null) {
     return { kind: null, redirected: false, item: null };
   }
@@ -598,15 +580,15 @@ export function discardQuestionText(item, side) {
 }
 
 /**
- * What a panel says when a choice taken on the conflict view was not carried
- * out because the Conflict changed after it was shown; the view is drawn again.
+ * What a panel says when a choice taken on a review or conflict view was not
+ * carried out because the item changed after it was shown; the view is drawn
+ * again.
  */
-export const DISCARD_QUESTION_STALE =
-  'This conflict changed while you were deciding. Look at it again, then choose.';
+const DECISION_STALE = 'This changed while you were deciding. Look at it again, then choose.';
 
 /**
  * The decision both panels take when the person keeps `side` of a Conflict:
- * bound to the Conflict as shown ({@link shownConflictDigest}), so that it is
+ * bound to the Conflict as shown ({@link shownItemDigest}), so that it is
  * carried out only on that Conflict, and, where the keep discards the other
  * version of step records, asked first ({@link discardQuestionText}) and
  * carrying every one of the records the person confirmed (sync-protocol SP-16).
@@ -618,11 +600,32 @@ export const DISCARD_QUESTION_STALE =
  *   the options for `resolveConflict`, or null when the person said no
  */
 export async function askToKeepSide(item, side, ask) {
-  const shown = shownConflictDigest(item);
+  const shown = shownItemDigest(item);
   const question = discardQuestionText(item, side);
   if (question == null) return { keep: side, discardOtherVersions: [], shown };
   if (!(await ask(question))) return null;
   return { keep: side, discardOtherVersions: stepsHeldDifferently(item, side).uuids, shown };
+}
+
+/**
+ * What a panel says when a decision could not be carried out though the item is
+ * the one it showed: a version of a recording has no project here to go into.
+ */
+const DECISION_NOT_APPLIED =
+  'This version could not be kept, so nothing was changed. Its project may have been deleted here.';
+
+/**
+ * What a panel says of a decision that was not applied: that the item had
+ * changed since it was shown (another version on either side, other step
+ * versions to discard, or a review that is a conflict by now), or that the
+ * version has nowhere to go. Null where the item is gone and nothing is said.
+ *
+ * @param {string|null} reason - why the decision was not applied
+ * @returns {string|null}
+ */
+export function decisionNotice(reason) {
+  if (['stale', 'needs-confirmation', 'wrong-interface'].includes(reason)) return DECISION_STALE;
+  return reason === 'apply-failed' ? DECISION_NOT_APPLIED : null;
 }
 
 /**
@@ -708,25 +711,21 @@ function renderNoItem() {
  * @param {import('./sync-types.js').UnitRef} unitRef
  * @param {ItemKind} [requestedKind] - the interface the user tried to open, or
  *   omit to open whichever interface the item requires
- * @param {Array<{project_id: string}|null>} [projects] - the projects held here;
- *   a review of a project's own unit says what accepting it changes only when
- *   its project is among them
+ * @param {object[]|null} [projects] - the projects held here, which decide what
+ *   is shown: the item's kind, this device's side, and what accepting changes.
+ *   A caller that shows the result passes them; without them the item is as the
+ *   last cycle recorded it, which only answers whether there is one
  * @returns {{kind: ItemKind, redirected: boolean, html: string}}
  */
-export function renderWorkflow(state, unitRef, requestedKind = null, projects = []) {
-  const route = routeWorkflow(state, unitRef, requestedKind);
+export function renderWorkflow(state, unitRef, requestedKind = null, projects = null) {
+  const route = routeWorkflow(state, unitRef, requestedKind, projects);
   if (route.kind === null) {
     return { kind: null, redirected: false, html: renderNoItem() };
   }
   const html =
     route.kind === 'conflict'
       ? renderConflictWorkflow(route.item, route.redirected)
-      : renderReviewWorkflow(
-          route.item,
-          route.redirected,
-          Array.isArray(projects) &&
-            projects.some((project) => project?.project_id === route.item.project_id),
-        );
+      : renderReviewWorkflow(route.item, route.redirected, route.item.held === true);
   return { kind: route.kind, redirected: route.redirected, html };
 }
 

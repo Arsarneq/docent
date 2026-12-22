@@ -51,6 +51,7 @@ import {
   itemKind,
 } from '../../conflict-resolution.js';
 import { createEmptySyncState, upsertReview, upsertConflict, getItem } from '../../sync-store.js';
+import { advanceBaseline } from '../../sync-baseline.js';
 
 const FIXED_CREATED_AT = '2024-01-01T00:00:00.000Z';
 // A fixed clock so any baseline `agreedAt` stamp written on a successful accept
@@ -206,6 +207,8 @@ function materialize(scenario) {
     caseType === 'resolve-wrong-interface';
   if (seedReview) {
     upsertReview(state, unitRef, incomingVer, FIXED_NOW);
+    // A review holds only while the unit equals its baseline (SP-11).
+    if (includeProject) advanceBaseline(state, project_id, projects[0], FIXED_NOW);
   } else {
     upsertConflict(state, unitRef, localVer, incomingVer, FIXED_NOW);
   }
@@ -374,12 +377,14 @@ describe('Completing resolution clears state; failing or abandoning retains it',
     };
 
     const accepted = createEmptySyncState();
+    advanceBaseline(accepted, 'proj-1', project, FIXED_NOW);
     upsertReview(accepted, 'proj-1:rec-1', incoming, FIXED_NOW);
     const acc = acceptReview(accepted, [project], 'proj-1:rec-1', { now: FIXED_NOW });
     assert.equal(acc.ok, true);
     assert.equal(getItem(accepted, 'proj-1:rec-1'), null);
 
     const declined = createEmptySyncState();
+    advanceBaseline(declined, 'proj-1', project, FIXED_NOW);
     upsertReview(declined, 'proj-1:rec-1', incoming, FIXED_NOW);
     const dec = declineReview(declined, [project], 'proj-1:rec-1');
     assert.equal(dec.ok, true);

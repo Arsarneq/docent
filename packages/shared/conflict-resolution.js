@@ -9,8 +9,9 @@
  *
  * Two concerns live here:
  *
- *   1. **Routing guard** ({@link itemKind}) — report whether a Unit's deferred
- *      item is a Review-and-Accept item or a Conflict, so a Review can only be
+ *   1. **Routing guard** ({@link itemNow}) — give a Unit's deferred item as it is
+ *      now, with this device's side read from the projects held here, and whether
+ *      it is a Review-and-Accept item or a Conflict, so a Review can only be
  *      opened with the accept/decline interface and a Conflict only with the
  *      local-vs-incoming chooser. Opening an item with the wrong interface is
  *      rejected. `acceptReview` / `declineReview` use this guard, so they
@@ -72,7 +73,8 @@
  */
 // Governance declared in scripts/area-map.json (see its declared-governance entry): the adoption chokepoint appends step-history records and enforces the append-only superset rule, so it is bound by the format's step-history rules; the per-platform schemas are authoritative for field semantics.
 
-import { advanceBaseline } from './sync-baseline.js';
+import { advanceBaseline, getBaseline, getRecordingBaselineDigests } from './sync-baseline.js';
+import { classifyUnit } from './conflict-detector.js';
 import {
   clearItem,
   forgetKeptVersions,
@@ -112,9 +114,9 @@ import { resolveActiveSteps } from './lib/session.js';
  *                          confirmed discarding exactly those records by their
  *                          uuids (`discardOtherVersions`, with `keep`). The
  *                          result's `discards` names those uuids (SP-16).
- *   - `'stale'`            the decision was taken on the Conflict as shown
- *                          (`shown`, {@link shownConflictDigest}) and the
- *                          stored Conflict has changed since; nothing changes
+ *   - `'stale'`            the decision was taken on the item as shown
+ *                          (`shown`, {@link shownItemDigest}) and it has changed
+ *                          since, by a sync or by an edit here; nothing changes
  *                          and the panel shows it again (SP-16).
  *   - `'apply-failed'`     a version could not be retained/applied (e.g. a missing
  *                          local project, a malformed resolved state, or an
@@ -169,16 +171,15 @@ function deepCopy(value) {
 }
 
 /**
- * Report the kind of the active deferred item for a Unit — the routing guard.
+ * Report the kind of the deferred item a cycle stored for a Unit.
  * Conflicts are checked before reviews; the two maps are mutually
  * exclusive per `unitRef` (guaranteed by sync-store.js), so a Unit resolves to at
  * most one kind. Returns `null` for a Unit in the NONE state (no active item),
  * which lets a caller open neither interface.
  *
- * This is the single source of truth the resolution interfaces consult: the
- * accept/decline path acts only when this returns `'review'`, and the
- * local-vs-incoming path acts only when it returns `'conflict'`, so an item can
- * never be opened with the other type's interface.
+ * What the item is now, which the resolution interfaces go by, is
+ * {@link itemNow}'s to say: a stored Review whose Unit has changed here since is
+ * a Conflict.
  *
  * @param {import('./sync-types.js').SyncState | null | undefined} state - the loaded SyncState
  * @param {import('./sync-types.js').UnitRef} unitRef - the Unit's idempotency key
@@ -189,6 +190,82 @@ export function itemKind(state, unitRef) {
   if (state.conflicts && state.conflicts[unitRef]) return 'conflict';
   if (state.reviews && state.reviews[unitRef]) return 'review';
   return null;
+}
+
+/**
+ * Whether the unit of a review has moved from its baseline here, so that it
+ * meets the conflict rule (sync-protocol SP-11), by the detector's own table.
+ * A project deleted here, with a review of a change to its name and metadata,
+ * has not: that review still offers the incoming copy (SP-10).
+ *
+ * @param {import('./sync-types.js').SyncState} state
+ * @param {import('./sync-types.js').ReviewItem} item
+ * @param {object|null} here - the unit as it is here, or null when it is gone
+ * @returns {boolean}
+ */
+function reviewIsConflict(state, item, here) {
+  const baseline = getBaseline(state, item.project_id);
+  let digestOf;
+  let agreed;
+  if (item.recording_id != null) {
+    digestOf = digestRecording;
+    agreed = getRecordingBaselineDigests(baseline).get(item.recording_id) ?? null;
+  } else if (item.incoming == null) {
+    digestOf = digestProject;
+    agreed = baseline?.digest ?? null;
+  } else {
+    if (here == null) return false;
+    digestOf = digestProjectMetadata;
+    agreed = baseline == null ? null : digestProjectMetadata(baseline.agreedState);
+  }
+  const digest = (unit) => (unit == null ? null : digestOf(unit));
+  const kind = classifyUnit(digest(here), digest(item.incoming), agreed);
+  return kind === 'diverged' || kind === 'conflict-delete-vs-change';
+}
+
+/**
+ * The review or conflict of a unit as it is now: what every view shows and
+ * every decision is taken on. The side of this device is read from the
+ * projects held here, never from the version a cycle recorded, and a review
+ * whose unit has changed here since so that it meets SP-11 is a conflict
+ * (sync-protocol SP-16). A review says whether its unit is `held` here, which decides whether
+ * accepting it changes a project's own fields or adds the project whole
+ * (SP-10). The item is a copy, so a later edit here never changes one shown.
+ * Nothing is stored: the next cycle records what it finds.
+ *
+ * @param {import('./sync-types.js').SyncState | null | undefined} state
+ * @param {import('./sync-types.js').UnitRef} unitRef
+ * @param {object[]|null} projects - the projects held here, or null to ask only
+ *   whether the unit has an item: it is then given as the cycle recorded it, and
+ *   is not one to show or decide on
+ * @returns {{ kind: 'review'|'conflict'|null, item: import('./sync-types.js').ReviewItem | import('./sync-types.js').ConflictItem | null }}
+ */
+export function itemNow(state, unitRef, projects) {
+  const kind = itemKind(state, unitRef);
+  if (kind === null) return { kind, item: null };
+  const item = kind === 'conflict' ? state.conflicts[unitRef] : state.reviews[unitRef];
+  if (!Array.isArray(projects)) return { kind, item };
+  const project = projects.find((p) => p?.project_id === item.project_id) ?? null;
+  const here =
+    item.recording_id == null
+      ? project
+      : (project?.recordings?.find((r) => r?.recording_id === item.recording_id) ?? null);
+  if (kind === 'review' && !reviewIsConflict(state, item, here)) {
+    return { kind, item: { ...item, held: here != null } };
+  }
+  const { project_id, recording_id, incoming, detectedAt } = item;
+  return {
+    kind: 'conflict',
+    item: {
+      kind: 'conflict',
+      unitRef,
+      project_id,
+      recording_id,
+      local: here == null ? null : deepCopy(here),
+      incoming,
+      detectedAt,
+    },
+  };
 }
 
 /**
@@ -511,8 +588,11 @@ function withProjectFields(localProject, incomingProject) {
  *   `baselines` and `reviews` maps are mutated in place on success
  * @param {object[]} projects - the local projects array (never mutated in place)
  * @param {import('./sync-types.js').UnitRef} unitRef - the Unit to accept
- * @param {{ now?: () => number }} [options] - clock source for the baseline stamp
- *   (injectable for tests); defaults to `Date.now`
+ * @param {{ now?: () => number, shown?: string }} [options] - `now`, the clock
+ *   source for the baseline stamp (injectable for tests; defaults to
+ *   `Date.now`); `shown`, the review as the person saw it
+ *   ({@link shownItemDigest}): when given, a decision on one that has changed
+ *   since is rejected as `stale`
  * @returns {ResolutionResult}
  */
 export function acceptReview(state, projects, unitRef, options = {}) {
@@ -520,18 +600,21 @@ export function acceptReview(state, projects, unitRef, options = {}) {
   const currentProjects = Array.isArray(projects) ? projects : [];
 
   // 1. Routing guard: act only on a Review item.
-  const kind = itemKind(state, unitRef);
+  const { kind, item } = itemNow(state, unitRef, currentProjects);
   if (kind !== 'review') {
     return {
       ok: false,
       kind,
       reason: kind === null ? 'not-found' : 'wrong-interface',
-      item: kind === 'conflict' ? state.conflicts[unitRef] : null,
+      item,
       projects: currentProjects,
     };
   }
+  // Carried out only on the version the person was shown (sync-protocol SP-16).
+  if (options.shown !== undefined && options.shown !== shownItemDigest(item)) {
+    return { ok: false, kind, reason: 'stale', item, projects: currentProjects };
+  }
 
-  const item = state.reviews[unitRef];
   const isRecordingLevel = item.recording_id != null;
   // A `deleted-remote-review` item carries no incoming version: the resolved-
   // against incoming side is a deletion. Accepting it adopts the deletion.
@@ -729,24 +812,27 @@ export function isDeclinedIncoming(state, unitRef, incoming, recording_id) {
  *   (snapshots are preserved)
  * @param {object[]} projects - the local projects array (returned unchanged)
  * @param {import('./sync-types.js').UnitRef} unitRef - the Unit to decline
+ * @param {{ shown?: string }} [options] - as for {@link acceptReview}
  * @returns {ResolutionResult}
  */
-export function declineReview(state, projects, unitRef) {
+export function declineReview(state, projects, unitRef, options = {}) {
   const currentProjects = Array.isArray(projects) ? projects : [];
 
   // Routing guard: act only on a Review item.
-  const kind = itemKind(state, unitRef);
+  const { kind, item } = itemNow(state, unitRef, currentProjects);
   if (kind !== 'review') {
     return {
       ok: false,
       kind,
       reason: kind === null ? 'not-found' : 'wrong-interface',
-      item: kind === 'conflict' ? state.conflicts[unitRef] : null,
+      item,
       projects: currentProjects,
     };
   }
-
-  const item = state.reviews[unitRef];
+  // Carried out only on the version the person was shown (sync-protocol SP-16).
+  if (options.shown !== undefined && options.shown !== shownItemDigest(item)) {
+    return { ok: false, kind, reason: 'stale', item, projects: currentProjects };
+  }
 
   // The declined incoming change must stay recoverable. The retained
   // project-level Sync_Snapshot is the durable recovery point; fall back to the
@@ -797,20 +883,21 @@ export function declineReview(state, projects, unitRef) {
 export const DELETE_RESOLUTION = Object.freeze({ deleted: true });
 
 /**
- * The conflict as shown: the canonical form of both sides of a Conflict and
- * its unit. A panel takes it when it shows the conflict view, and a decision
- * taken there is carried out only on a Conflict that still has it
- * (sync-protocol SP-16): a sync that changed either side while the person
- * decided makes the decision stale.
+ * The item as shown: the canonical form of a Conflict's both sides, or of a
+ * Review's incoming one and whether its unit is held here, and its unit. A panel takes it when it shows the item
+ * ({@link itemNow}), and a decision taken there is carried out only on an item
+ * that still has it (sync-protocol SP-16): a sync, or an edit here, that
+ * changed what was shown while the person decided makes the decision stale.
  *
- * @param {import('./sync-types.js').ConflictItem} item
+ * @param {import('./sync-types.js').ConflictItem | import('./sync-types.js').ReviewItem} item
  * @returns {string}
  */
-export function shownConflictDigest(item) {
+export function shownItemDigest(item) {
   return canonicalize({
     unitRef: item?.unitRef ?? null,
     local: item?.local ?? null,
     incoming: item?.incoming ?? null,
+    held: item?.held ?? null,
   });
 }
 
@@ -1112,7 +1199,7 @@ function removeRecordingFromProject(project, recording_id) {
  *   `discardOtherVersions`, the uuids of the step records whose other version
  *   the person confirmed discarding (sync-protocol SP-16): a keep whose
  *   discards are not exactly those is rejected as `needs-confirmation`; and
- *   `shown`, the Conflict as the person saw it ({@link shownConflictDigest}):
+ *   `shown`, the Conflict as the person saw it ({@link shownItemDigest}):
  *   when given, any decision, the deletion included, on a Conflict that has
  *   changed since is rejected as `stale`
  * @returns {ResolutionResult}
@@ -1122,25 +1209,24 @@ export function resolveConflict(state, projects, unitRef, resolvedState, options
   const currentProjects = Array.isArray(projects) ? projects : [];
 
   // 1. Routing guard: act only on a Conflict item.
-  const kind = itemKind(state, unitRef);
+  const { kind, item } = itemNow(state, unitRef, currentProjects);
   if (kind !== 'conflict') {
     return {
       ok: false,
       kind,
       reason: kind === null ? 'not-found' : 'wrong-interface',
-      item: kind === 'review' ? state.reviews[unitRef] : null,
+      item,
       projects: currentProjects,
     };
   }
 
-  const item = state.conflicts[unitRef];
   const isRecordingLevel = item.recording_id != null;
 
   // A decision taken on the conflict view is carried out only on the Conflict
-  // it showed ({@link shownConflictDigest}): a sync that changed either side
-  // while the person decided — a side become a deletion included — makes the
+  // it showed ({@link shownItemDigest}): a sync or an edit here that changed a
+  // side while the person decided, a side become a deletion included, makes the
   // decision stale, on the keep and the deletion path alike (SP-16).
-  if (options.shown !== undefined && options.shown !== shownConflictDigest(item)) {
+  if (options.shown !== undefined && options.shown !== shownItemDigest(item)) {
     return { ok: false, kind: 'conflict', reason: 'stale', item, projects: currentProjects };
   }
 
@@ -1237,7 +1323,7 @@ export function resolveConflict(state, projects, unitRef, resolvedState, options
     const index = currentProjects.findIndex(
       (project) => project && project.project_id === item.project_id,
     );
-    if (index < 0 || typeof resolvedCopy.name !== 'string') {
+    if (typeof resolvedCopy.name !== 'string') {
       return {
         ok: false,
         kind: 'conflict',

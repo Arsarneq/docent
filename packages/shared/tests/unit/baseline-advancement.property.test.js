@@ -706,7 +706,10 @@ describe('Baseline advances only on confirmed agreement or adoption, never on pu
         const deletion = adopt === 'resolve-delete';
         // A delete-vs-change conflict exists only against a prior baseline, so
         // the deletion resolution always seeds one, at either level.
-        const seedStaleBaseline = scenario.seedStaleBaseline || deletion;
+        // A review holds only while the unit equals its baseline (SP-11), so an
+        // acceptance seeds the unit as it is here.
+        const accept = adopt === 'accept';
+        const seedStaleBaseline = scenario.seedStaleBaseline || deletion || accept;
         const unitRef = projectLevel ? project_id : `${project_id}:${recording_id}`;
 
         // For a resolution, the adopted state's markers (`merged`, `-resolved`)
@@ -719,10 +722,11 @@ describe('Baseline advances only on confirmed agreement or adoption, never on pu
         const incomingProject = projOf(project_id, [localRecording, siblingRec], '-incoming');
 
         const state = createEmptySyncState();
-        const stale = [recOf(recording_id, 'stale', localSteps), siblingRec];
+        const stale = [recOf(recording_id, accept ? 'local' : 'stale', localSteps), siblingRec];
         if (projectLevel) stale.push(recOf(staleOnly_id, 'stale-only', []));
         if (seedStaleBaseline) {
-          advanceBaseline(state, project_id, projOf(project_id, stale, '-stale'), FIXED_NOW);
+          const agreed = accept ? projOf(project_id, stale) : projOf(project_id, stale, '-stale');
+          advanceBaseline(state, project_id, agreed, FIXED_NOW);
         }
 
         let fetchCalled = false;
@@ -735,7 +739,7 @@ describe('Baseline advances only on confirmed agreement or adoption, never on pu
         const local = projectLevel ? localProject : localRecording;
         let result;
         let adopted;
-        if (adopt === 'accept') {
+        if (accept) {
           upsertReview(state, unitRef, incoming, FIXED_NOW);
           result = acceptReview(state, [localProject], unitRef, { now: FIXED_NOW });
           // A review of the project's own name and metadata adopts those
@@ -851,13 +855,12 @@ describe('Baseline advances only on confirmed agreement or adoption, never on pu
     recording_id: arbId,
     localSteps: fc.array(arbAdoptStep, { maxLength: 3 }),
     incomingSteps: fc.array(arbAdoptStep, { maxLength: 3 }),
-    seedStaleBaseline: fc.boolean(),
   });
 
   it('declining a Review keeps local and advances NO baseline, with no transport', async () => {
     await fc.assert(
       fc.asyncProperty(arbDecline, async (scenario) => {
-        const { project_id, recording_id, seedStaleBaseline } = scenario;
+        const { project_id, recording_id } = scenario;
         // Normalize generated step arrays to plain prototype (see Part B).
         const localSteps = jsonNormalize(scenario.localSteps);
         const incomingSteps = jsonNormalize(scenario.incomingSteps);
@@ -867,11 +870,8 @@ describe('Baseline advances only on confirmed agreement or adoption, never on pu
         const incomingRecording = recOf(recording_id, 'incoming', incomingSteps);
 
         const state = createEmptySyncState();
-        let staleBaselineProject = null;
-        if (seedStaleBaseline) {
-          staleBaselineProject = projOf(project_id, [recOf(recording_id, 'stale', localSteps)]);
-          advanceBaseline(state, project_id, staleBaselineProject, FIXED_NOW);
-        }
+        // A review holds only while the unit equals its baseline (SP-11).
+        advanceBaseline(state, project_id, localProject, FIXED_NOW);
 
         // Declining must never reach the network — record any fetch call.
         let fetchCalled = false;
@@ -891,19 +891,14 @@ describe('Baseline advances only on confirmed agreement or adoption, never on pu
         const keptProject = findProject(result.projects, project_id);
         assert.deepStrictEqual(keptProject, localProject, 'declining keeps local unchanged');
 
-        // The baseline did NOT advance: absent stays absent; a prior
-        // baseline stays exactly where it was.
+        // The baseline did NOT advance: it stays exactly where it was.
         const baseline = getBaseline(state, project_id);
-        if (seedStaleBaseline) {
-          assert.ok(baseline, 'a previously-recorded baseline survives a decline');
-          assert.equal(
-            baseline.digest,
-            digestProject(staleBaselineProject),
-            'declining must not advance the recorded baseline',
-          );
-        } else {
-          assert.equal(baseline, null, 'declining must not create a baseline');
-        }
+        assert.ok(baseline, 'a previously-recorded baseline survives a decline');
+        assert.equal(
+          baseline.digest,
+          digestProject(localProject),
+          'declining must not advance the recorded baseline',
+        );
       }),
       { numRuns: 200 },
     );
@@ -1080,6 +1075,7 @@ describe('Baseline advances only on confirmed agreement or adoption, never on pu
     ]);
 
     const state = createEmptySyncState();
+    advanceBaseline(state, ID, local, FIXED_NOW);
     upsertReview(state, `${ID}:${RID}`, incoming, FIXED_NOW);
 
     const result = acceptReview(state, [local], `${ID}:${RID}`, { now: FIXED_NOW });
@@ -1136,13 +1132,17 @@ describe('Baseline advances only on confirmed agreement or adoption, never on pu
     ]);
 
     const state = createEmptySyncState();
+    advanceBaseline(state, ID, local, FIXED_NOW);
     upsertReview(state, `${ID}:${RID}`, incoming, FIXED_NOW);
 
     const result = declineReview(state, [local], `${ID}:${RID}`);
 
     assert.equal(result.ok, true);
-    // No baseline was created by declining.
-    assert.equal(getBaseline(state, ID), null, 'declining advances no baseline');
+    assert.equal(
+      getBaseline(state, ID).digest,
+      digestProject(local),
+      'declining advances no baseline',
+    );
     // Local is kept unchanged.
     assert.deepStrictEqual(findProject(result.projects, ID), local);
   });
