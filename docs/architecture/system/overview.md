@@ -63,42 +63,43 @@ Drawn from: the documents in the table's last column; [Session Format SF-13](../
 
 ## The parts
 
+Each platform has its own parts. Both run the shared core.
+
+### The extension's parts
+
 ```mermaid
 flowchart TB
-    subgraph ext[Chrome extension]
-        rec[Recorder<br/>content script in each recorded frame]
-        sw[Service worker<br/>owns the model, runs sync]
-        sp[Side panel<br/>the UI]
-        cs[(chrome.storage)]
-        rec -->|APPEND_ACTION| sw
-        sp -->|panel protocol requests| sw
-        sw -->|writes model, pending buffer, sync state| cs
-        sp -->|writes settings| cs
-        cs -.->|watched keys| sp
-    end
-
-    subgraph desk[Desktop application]
-        cap[Capture layer<br/>Rust: input hooks, UI Automation workers]
-        ad[Platform adapter<br/>holds the pending list]
-        dp[Panel in the webview<br/>the UI, owns the model, runs sync]
-        cmd[Commands<br/>Rust: capture control, session, HTTP]
-        sf[(session.json)]
-        cm[(Windows Credential Manager)]
-        cap -->|capture:action events| ad
-        ad -->|pending actions| dp
-        dp -->|invoke| cmd
-        cmd --> sf
-        cmd --> cm
-    end
-
-    subgraph shared[Shared core]
-        sh[Session model, export and import<br/>sensitive-field detection<br/>sync client, dispatch core<br/>panel views and rendering]
-    end
-
-    sw -.->|runs| sh
-    sp -.->|runs| sh
-    dp -.->|runs| sh
+    rec[Recorder<br/>content script in each recorded frame]
+    sw[Service worker<br/>owns the model, runs sync]
+    cs[(chrome.storage)]
+    sp[Side panel<br/>the UI]
+    rec -->|APPEND_ACTION| sw
+    sw -->|writes model, pending buffer, sync state| cs
+    cs -.->|watched keys| sp
+    sp -->|panel protocol requests| sw
+    sp -->|writes settings| cs
 ```
+
+### The desktop application's parts
+
+```mermaid
+flowchart TB
+    cap[Capture layer<br/>Rust: input hooks, UI Automation workers]
+    ad[Platform adapter<br/>holds the pending list]
+    dp[Panel in the webview<br/>the UI, owns the model, runs sync]
+    cmd[Commands<br/>Rust: capture control, session, HTTP]
+    sf[(session.json)]
+    cm[(Windows Credential Manager)]
+    cap -->|capture:action events| ad
+    ad -->|pending actions| dp
+    dp -->|invoke| cmd
+    cmd --> sf
+    cmd --> cm
+```
+
+### What both run
+
+The shared core holds the session model with export and import, the sensitive-field detection, the sync client, the dispatch core, and the panel's views and rendering. In the extension the service worker and the side panel run it; in the desktop application the panel does.
 
 The behavior that must be the same on both platforms is written once, in `packages/shared/`, and copied into each platform package at build time. The shared code reaches each platform's facilities through that platform's adapter ([Shared Core](shared-core.md)).
 
@@ -276,15 +277,16 @@ Drawn from: [Sync Protocol](../../api/sync-protocol.md#sync-behavior) (Overview;
 
 No check in CI holds this document to its owning documents, and the [area map](../../../scripts/area-map.json) places it in no code area's doc set, so a pull request that changes code is not shown this document by the docs-disposition check. It is kept true by hand:
 
-- **Who and when.** The author of a change that renames, moves or removes something an owning document names (a message type, a command, a storage area, a part, who writes a piece of state) searches this document for it in the same change:
+- **Who and when.** The author of a change that adds, renames, moves or removes something an owning document names (a part, a message type, a command, a storage area, a flow between parts, where a piece of state is held or who changes it) reads the section of this document that shows it, and searches this document for each name in the same change:
 
   ```sh
   git grep -n "<the name>" docs/architecture/system/overview.md
   ```
 
 - **What a hit means.** Each figure and table has a "Drawn from" line under it. A hit above a line that names the changed section is corrected in the same pull request.
-- **Where it is recorded.** The pull request's change record says in one line what the search found.
+- **Where it is recorded.** The pull request's change record says in one line what the change did to this document, or that it left it as it is.
 - **What would let a script ask.** With this document in the doc sets of the code areas it describes, the docs-disposition check would ask every change to those areas for a line about it.
 - **Names are spelled as the owning document spells them**, so the search finds them. A figure shows only parts, stores and messages an owning document names.
+- **A figure stays small.** One figure answers one question with about six boxes. A figure that needs more is split.
 - **The figures are text.** They are [Mermaid](https://mermaid.js.org/) blocks, which GitHub renders, so a change to a figure is reviewed as a diff like any other line.
 - **Detail stays in the owning document.** A fact that needs more than a row or an arrow belongs there, with a link from here.
