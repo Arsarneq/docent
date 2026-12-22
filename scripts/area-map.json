@@ -1294,8 +1294,8 @@
       "governed-by": ["docs/design/ui_ux/shared-interaction-model.md", "docs/test/unit.md"]
     },
     {
-      "path": "packages/shared/tests/unit/metadata-editor.test.js",
-      "reason": "Both panels' metadata editor, run against the shared module: the rows a stored map is drawn as and the map a save writes. The sync protocol holds an absent map and an empty one apart (SP-9), the extension guide states how the editor saves rows, and the unit-suite orientation lists the suite.",
+      "path": "packages/shared/tests/unit/metadata-{editor,list}.test.js",
+      "reason": "Both panels' metadata list, run against the shared modules: the rows a stored map is drawn as, the map a save writes and when the list is drawn again. The sync protocol holds an absent map and an empty one apart (SP-9), the extension guide states how the list saves rows, and the unit-suite orientation lists both suites.",
       "governed-by": ["docs/api/sync-protocol.md", "docs/user/extension.md", "docs/test/unit.md"]
     },
     {
