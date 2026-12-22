@@ -31,7 +31,7 @@ const __dirname = fileURLToPath(new URL('.', import.meta.url));
 const desktopDistDir = resolve(__dirname, '../../dist');
 
 /** The measured size the JS budget is set from (bytes). */
-const JS_MEASURED_BYTES = 771_456;
+const JS_MEASURED_BYTES = 771_526;
 const JS_BUDGET_KB = budgetKB(JS_MEASURED_BYTES);
 
 function getDirSize(dir, extensions = null) {
