@@ -1077,6 +1077,29 @@ test.describe('Desktop Panel — A recording deleted while a sync runs', () => {
     expect(await recordingNames(page, 'P')).toEqual({ here: ['R'], server: ['R'] });
   });
 
+  test('regression_1171_a_delete_question_a_sync_ends_under_gives_focus_back_to_its_button', async ({
+    page,
+  }) => {
+    await syncedProject(page, []);
+    const del = page.locator('#project-list li').first().locator('[data-action="delete"]');
+    const before = await del.elementHandle();
+    await page.evaluate(() => window.__syncServer.hold('first'));
+    await page.click('#btn-sync');
+    await page.waitForFunction(() => window.__syncServer.reached);
+    await del.click();
+    await expect(page.locator('#panel-dialog-cancel')).toBeFocused();
+    await page.evaluate(() => window.__syncServer.release());
+    // The sync draws the list again under the question.
+    await expect.poll(() => before.evaluate((el) => el.isConnected)).toBe(false);
+    await expect(page.locator('#panel-dialog-cancel')).toBeFocused();
+    await page.keyboard.press('Enter');
+    // What the sync did is told next.
+    await expect(page.locator('#panel-dialog-ok')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#panel-dialog')).toBeHidden();
+    await expect(del).toBeFocused();
+  });
+
   // A sync can remove what a delete question names while it waits: the answer
   // then deletes nothing and says so.
   test('a_project_a_sync_removed_while_its_delete_question_is_up_is_told', async ({ page }) => {
@@ -2006,5 +2029,77 @@ test.describe('Desktop Panel — Keeping your version of a conflicted recording'
 
     await expect(page.locator('#view-sync-workflow')).toBeHidden();
     expect(await activeNarrations(page)).toEqual(['a1', 'later']);
+  });
+});
+
+// Regression: #1171 — a sync that ends draws the views again, and the control
+// the person was on lost focus.
+test.describe('Desktop Panel — focus over a sync', () => {
+  const nothingHasFocus = (page) => page.evaluate(() => document.activeElement === document.body);
+
+  test('regression_1171_a_sync_leaves_focus_on_the_same_row_or_on_nothing', async ({ page }) => {
+    const syncServer = await syncedProject(page, []);
+    const del = page.locator('#project-list [data-action="delete"]');
+    const before = await del.elementHandle();
+    await syncServer.syncWhile(() => del.focus());
+    expect(await before.evaluate((el) => el.isConnected)).toBe(false);
+    await expect(del).toBeFocused();
+    await syncServer.syncWhile(async () => {
+      await page.mouse.click(5, (await page.viewportSize()).height - 5);
+      expect(await nothingHasFocus(page)).toBe(true);
+    });
+    expect(await nothingHasFocus(page)).toBe(true);
+  });
+
+  test('regression_1171_sync_has_focus_again_when_it_is_done_unless_focus_was_moved', async ({
+    page,
+  }) => {
+    const syncServer = await syncedProject(page, []);
+    await syncServer.syncWhile(async () => {
+      await expect(page.locator('#btn-sync')).toBeDisabled();
+    });
+    await expect(page.locator('#btn-sync')).toBeFocused();
+    await syncServer.syncWhile(async () => {
+      await page.keyboard.press('Tab');
+      await page.locator('#btn-settings').focus();
+    });
+    await expect(page.locator('#btn-settings')).toBeFocused();
+  });
+
+  test('regression_1171_a_review_takes_focus_keeps_it_over_a_sync_and_gives_it_back', async ({
+    page,
+  }) => {
+    const syncServer = await syncedProject(page, []);
+    const rename = (stored, name) => {
+      for (const p of stored.values()) p.recordings[0].name = name;
+    };
+    await syncServer.edit(rename, 'Renamed once');
+    await syncServer.sync();
+    await syncServer.edit(rename, 'Renamed twice');
+    const badge = page.locator('#recording-list [data-action="open-workflow"]');
+    const decline = page.locator('#view-sync-workflow [data-action="decline-review"]');
+    await syncServer.syncWhile(async () => {
+      await openFromList(page, 'P');
+      await badge.click();
+      await expect(page.locator('#btn-sync-workflow-back')).toBeFocused();
+      await decline.focus();
+    });
+    await expect(page.locator('#view-sync-workflow')).toContainText('Renamed twice');
+    await expect(decline).toBeFocused();
+    await page.click('#btn-sync-workflow-back');
+    await expect(badge).toBeFocused();
+  });
+
+  test('regression_1171_a_view_a_sync_closes_leaves_focus_where_the_person_has_it', async ({
+    page,
+  }) => {
+    const syncServer = await syncedProject(page, ['deletions']);
+    await syncServer.edit((stored) => stored.clear());
+    await syncServer.syncWhile(async () => {
+      await openFromList(page, 'P');
+      await page.locator('#btn-settings').focus();
+    });
+    await expect(page.locator('#view-projects')).toBeVisible();
+    await expect(page.locator('#btn-settings')).toBeFocused();
   });
 });

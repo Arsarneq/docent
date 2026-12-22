@@ -84,6 +84,23 @@ test.describe('Desktop Panel — a session file the backend could not use', () =
     ]);
   });
 
+  test('regression_1171_the_panel_starts_on_its_first_control_once_the_message_is_read', async ({
+    page,
+  }) => {
+    await rejectFirstLoad(page, {
+      kind: 'set_aside',
+      path: PATH,
+      kept_as: KEPT_AS,
+      reason: 'it is not valid JSON',
+      state: '{}',
+    });
+    await openPanel(page, server);
+    await expect(page.locator('#panel-dialog-ok')).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.locator('#panel-dialog')).toBeHidden();
+    await expect(page.locator('#btn-new-project')).toBeFocused();
+  });
+
   test('a file left in place: the user is told nothing will be saved, and the panel writes nothing', async ({
     page,
   }) => {

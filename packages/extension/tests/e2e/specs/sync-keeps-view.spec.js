@@ -1732,6 +1732,27 @@ test.describe('regression_977: the review of a project held here', () => {
     await expect(workflow).not.toContainText(/\d+ recordings?\b/);
   });
 
+  test('regression_1171_a_review_takes_focus_keeps_it_over_a_sync_and_gives_it_back', async ({
+    panelPage,
+    serviceWorker,
+  }) => {
+    const dialogs = await collectDialogs(panelPage);
+    await leaveReviewPending(panelPage, serviceWorker, server.baseUrl, dialogs);
+    const workflow = await openSyncedReview(panelPage);
+    await expect(panelPage.locator('#btn-sync-workflow-back')).toBeFocused();
+    const decline = workflow.locator('[data-action="decline-review"]');
+    await decline.focus();
+    const before = await decline.elementHandle();
+    // The notice the worker sends every panel when a cycle ends.
+    await serviceWorker.evaluate(() =>
+      chrome.runtime.sendMessage({ type: 'SYNC_CYCLE_ENDED', cycle: 'automatic' }).catch(() => {}),
+    );
+    await expect.poll(() => before.evaluate((el) => el.isConnected)).toBe(false);
+    await expect(decline).toBeFocused();
+    await panelPage.click('#btn-sync-workflow-back');
+    await expect(panelPage.locator('#view-project .attention-badge').first()).toBeFocused();
+  });
+
   /**
    * Hold, in the panel, the worker's answer to the first PROJECTS_GET_ALL the
    * panel asks while the review view shows: the one a redraw of the view waits

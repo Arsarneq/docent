@@ -25,12 +25,9 @@
  * @param {{ dialog: HTMLDialogElement, message: HTMLElement, input: HTMLInputElement,
  *   ok: HTMLElement, cancel: HTMLElement, notice: HTMLElement, noticeText: HTMLElement,
  *   noticeDismiss: HTMLElement }} el
- * @param {{ onClosed?: () => void }} [hooks] - `onClosed` runs as each dialog
- *   closes, before the asker has its answer; `isOpen` is then true only while
- *   another question waits
  * @returns {Dialogs}
  */
-export function createPanelDialogs(el, { onClosed } = {}) {
+export function createPanelDialogs(el) {
   const { dialog, message, input, ok, cancel } = el;
   let pending = 0;
   let asking = 0;
@@ -78,7 +75,6 @@ export function createPanelDialogs(el, { onClosed } = {}) {
         () => {
           pending--;
           resolve({ accepted, value: input.value });
-          onClosed?.();
         },
         { once: true },
       );
@@ -143,24 +139,20 @@ export function createPanelDialogs(el, { onClosed } = {}) {
  * {@link createPanelDialogs} on the elements views.html holds.
  *
  * @param {Document} doc
- * @param {{ onClosed?: () => void }} [hooks]
  * @returns {Dialogs}
  */
-export function createDocumentDialogs(doc, hooks) {
+export function createDocumentDialogs(doc) {
   const byId = (id) => doc.getElementById(id);
-  return createPanelDialogs(
-    {
-      dialog: byId('panel-dialog'),
-      message: byId('panel-dialog-message'),
-      input: byId('panel-dialog-input'),
-      ok: byId('panel-dialog-ok'),
-      cancel: byId('panel-dialog-cancel'),
-      notice: byId('panel-notice'),
-      noticeText: byId('panel-notice-text'),
-      noticeDismiss: byId('panel-notice-dismiss'),
-    },
-    hooks,
-  );
+  return createPanelDialogs({
+    dialog: byId('panel-dialog'),
+    message: byId('panel-dialog-message'),
+    input: byId('panel-dialog-input'),
+    ok: byId('panel-dialog-ok'),
+    cancel: byId('panel-dialog-cancel'),
+    notice: byId('panel-notice'),
+    noticeText: byId('panel-notice-text'),
+    noticeDismiss: byId('panel-notice-dismiss'),
+  });
 }
 
 /** A name shown in a message stands on one line, whatever it holds. */

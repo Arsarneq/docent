@@ -232,9 +232,9 @@ test('a sync ending while a delete question is open leaves the question and its 
   await expect(page.locator('#project-list li')).toHaveCount(2);
   await expect(dialog(page)).toBeVisible();
   await expect(page.locator('#panel-dialog-cancel')).toBeFocused();
-  // The row that had focus was redrawn, so focus goes into the view.
+  // The row that had focus was drawn again meanwhile.
   await page.click('#panel-dialog-cancel');
-  await expect(page.locator('#btn-new-project')).toBeFocused();
+  await expect(deleteButton(page, 'Alpha')).toBeFocused();
   await deleteButton(page, 'Alpha').click();
   await page.click('#panel-dialog-ok');
   await expect.poll(() => names(serviceWorker)).toEqual(['Gamma']);
@@ -254,8 +254,13 @@ test('a project an automatic sync removed is told without taking focus', async (
   await expect(page.locator('#panel-notice')).toContainText('Alpha');
   await expect(dialog(page)).toBeHidden();
   await expect(page.locator('#panel-notice-dismiss')).not.toBeFocused();
+  // Typing goes on where it was when the notice is dismissed.
+  await page.click('#btn-settings');
+  await page.fill('#settings-sync-url', 'https://sync.');
   await page.click('#panel-notice-dismiss');
   await expect(page.locator('#panel-notice')).toBeHidden();
+  await page.keyboard.type('test');
+  await expect(page.locator('#settings-sync-url')).toHaveValue('https://sync.test');
 });
 
 test('a panel closed with a question open deletes nothing', async ({
@@ -328,6 +333,7 @@ test('a step changed elsewhere while its delete question is open leaves the reco
   await expect(page.locator('#view-recording')).toBeVisible();
   await expect(page.locator('#recording-badge')).toHaveText('Recording');
   await expect(page.locator('#step-list li')).toHaveCount(0);
+  await expect(page.locator('#narration-input')).toBeFocused();
 });
 
 test('deleting a step asks in the panel, and Cancel keeps it', async ({
