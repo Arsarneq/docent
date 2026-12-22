@@ -10,36 +10,43 @@ The words used throughout: a **project** holds **recordings**, a recording holds
 
 ## Docent and what is around it
 
+Docent is two applications. Each records one kind of program and talks to its own surroundings.
+
+### The Chrome extension and what is around it
+
 ```mermaid
-flowchart LR
+flowchart TB
     person([Person])
-
-    subgraph observed[What is recorded]
-        pages[Web pages in the browser]
-        apps[Windows applications]
-    end
-
-    subgraph docent[Docent]
-        ext[Chrome extension]
-        desk["Desktop application (Windows)"]
-    end
-
+    pages[Web pages in the browser]
+    ext[Chrome extension]
     local[Local process on the same machine]
     extfile[("Extension .docent.json file")]
-    deskfile[("Desktop .docent.json file")]
     endpoint[HTTP endpoint the person configured]
     server[Sync server the person hosts]
 
     person -->|demonstrates a workflow| pages
-    person -->|demonstrates a workflow| apps
     pages -.->|user actions observed| ext
-    apps -.->|user actions observed| desk
     ext <-->|control channel, opt-in| local
     ext <-->|export and import| extfile
-    desk <-->|export and import| deskfile
     ext -->|dispatch| endpoint
-    desk -->|dispatch| endpoint
     ext <-->|sync| server
+```
+
+### The desktop application and what is around it
+
+```mermaid
+flowchart TB
+    person([Person])
+    apps[Windows applications]
+    desk["Desktop application (Windows)"]
+    deskfile[("Desktop .docent.json file")]
+    endpoint[HTTP endpoint the person configured]
+    server[Sync server the person hosts]
+
+    person -->|demonstrates a workflow| apps
+    apps -.->|user actions observed| desk
+    desk <-->|export and import| deskfile
+    desk -->|dispatch| endpoint
     desk <-->|sync| server
 ```
 
@@ -99,7 +106,7 @@ flowchart TB
 
 ### What both run
 
-The shared core holds the session model with export and import, the sensitive-field detection, the sync client, the dispatch core, and the panel's views and rendering. In the extension the service worker and the side panel run it; in the desktop application the panel does.
+The shared core holds the session model with export and import, the sensitive-field detection, the sync client, the dispatch core, and the panel's views and rendering. In the extension the service worker and the side panel run it; in the desktop application the panel and the platform adapter do.
 
 The behavior that must be the same on both platforms is written once, in `packages/shared/`, and copied into each platform package at build time. The shared code reaches each platform's facilities through that platform's adapter ([Shared Core](shared-core.md)).
 
@@ -287,7 +294,7 @@ No check in CI holds this document to its owning documents, and the [area map](.
 - **Where it is recorded.** The pull request's change record says in one line what the change did to this document, or that it left it as it is.
 - **What would let a script ask.** With this document in the doc sets of the code areas it describes, the docs-disposition check would ask every change to those areas for a line about it.
 - **Names are spelled as the owning document spells them**, so the search finds them. A figure shows only parts, stores and messages an owning document names.
-- **A figure stays small.** One figure answers one question with about six boxes. A figure that needs more is split.
-- **A figure is looked at before it lands.** The layout is automatic, so the author and the reviewer each look at the rendered figure, at the width GitHub's page gives it and at a phone's width: no line or label may cover another so that the meaning is lost, and the text reads without zooming. A flow with five or six lanes is the exception on a phone, where it reads once opened and turned. A figure that fails is split or laid out again.
+- **A figure stays small.** One figure answers one question with about six boxes, seven at most. A figure that needs more is split.
+- **A figure is looked at before it lands.** The layout is automatic, so the author and the reviewer each look at the rendered figure, at the width GitHub's page gives it and at a phone's width: no line or label may cover another so that the meaning is lost, and the text reads without zooming. At a phone's width a figure up to three boxes wide reads as it is; a wider one, and a flow drawn as lanes side by side, reads once opened and turned. A figure that fails is split or laid out again.
 - **The figures are text.** They are [Mermaid](https://mermaid.js.org/) blocks, which GitHub renders, so a change to a figure is reviewed as a diff like any other line.
 - **Detail stays in the owning document.** A fact that needs more than a row or an arrow belongs there, with a link from here.
