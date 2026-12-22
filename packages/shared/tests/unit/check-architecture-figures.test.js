@@ -5,7 +5,8 @@
  * beside it, and the documents that show them. Every reading is pinned here on
  * synthetic text: which views a model declares, comments aside; the digest of
  * the model sources, which a changed line moves and a changed line ending does
- * not; which pictures a document shows; and the verdict over the three, one
+ * not; which pictures a document shows and whether a target is one of them; the
+ * digest of a picture; and the verdict over the three, one
  * message per way they can disagree. The shipped tree's own verdict comes from
  * running the check for real, which `npm run lint` does.
  */
@@ -18,6 +19,8 @@ import {
   figureRefs,
   findProblems,
   parseManifest,
+  pictureDigest,
+  resolveFigure,
   sourceDigest,
   viewIds,
 } from '../../../../scripts/check-architecture-figures.js';
@@ -47,6 +50,19 @@ describe('viewIds — the views a model declares', () => {
   it('reads no view out of a line or block comment', () => {
     assert.ok(!viewIds(MODEL).includes('commentedOut'));
     assert.ok(!viewIds(MODEL).includes('blockedOut'));
+  });
+
+  it('reads views that share a line with other text', () => {
+    assert.deepEqual(viewIds('views { view a { include * } view b of x { include * } }'), [
+      'a',
+      'b',
+    ]);
+  });
+
+  it('is not misled by comment marks or the word view inside a string', () => {
+    const text =
+      'views {\n view a {\n title \'packages/** and /* more\'\n }\n view b {\n title "a view c { of it */"\n }\n}';
+    assert.deepEqual(viewIds(text), ['a', 'b']);
   });
 
   it('refuses a model that declares the same view twice', () => {
@@ -85,29 +101,77 @@ describe('sourceDigest — what the pictures were built from', () => {
 });
 
 describe('figureRefs — the pictures a document shows', () => {
-  it('reads each picture under the figures folder, once', () => {
+  it('reads each PNG image target, once, sorted', () => {
     const md =
       '![Parts](figures/extension.png)\n\ntext ![x](figures/desktop.png) and ![again](figures/extension.png)';
-    assert.deepEqual(figureRefs(md), ['desktop.png', 'extension.png']);
+    assert.deepEqual(figureRefs(md), ['figures/desktop.png', 'figures/extension.png']);
   });
 
-  it('reads no picture from elsewhere, and none out of a code fence', () => {
-    const md = '![a](other/x.png)\n\n```md\n![b](figures/fenced.png)\n```\n';
+  it('reads an image with a title, with brackets in its alt text, and an img tag', () => {
+    const md = '![a [b] c](figures/a.png "A title")\n\n<img alt="x" src="figures/b.png">\n';
+    assert.deepEqual(figureRefs(md), ['figures/a.png', 'figures/b.png']);
+  });
+
+  it('reads none out of a code fence, inline code or an HTML comment', () => {
+    const md =
+      '```md\n![b](figures/fenced.png)\n```\n\n````md\n```\n![c](figures/deep.png)\n```\n````\n\n' +
+      'like `![d](figures/inline.png)` and <!-- ![e](figures/hidden.png) -->\n';
     assert.deepEqual(figureRefs(md), []);
   });
 });
 
-describe('parseManifest — the record the build leaves beside the pictures', () => {
-  it('reads tool, digest and views', () => {
-    const m = parseManifest(JSON.stringify({ tool: TOOL, sources: 'abc', views: ['a'] }));
-    assert.deepEqual(m, { tool: TOOL, sources: 'abc', views: ['a'] });
+describe('resolveFigure — whether a target is one of the pictures', () => {
+  it('names a picture reached from a document beside the figures folder', () => {
+    assert.equal(
+      resolveFigure('docs/architecture/system/overview.md', 'figures/extension.png'),
+      'extension.png',
+    );
   });
 
-  it('refuses text that is not JSON, and a record with a field missing', () => {
+  it('names a picture reached from another folder', () => {
+    assert.equal(
+      resolveFigure('docs/api/sync-protocol.md', '../architecture/system/figures/syncCycle.png'),
+      'syncCycle.png',
+    );
+  });
+
+  it('names nothing for another figures folder, a subfolder, or a web address', () => {
+    assert.equal(resolveFigure('docs/api/x.md', 'figures/extension.png'), null);
+    assert.equal(
+      resolveFigure('docs/architecture/system/overview.md', 'figures/sub/extension.png'),
+      null,
+    );
+    assert.equal(
+      resolveFigure('docs/architecture/system/overview.md', 'https://example.org/figures/a.png'),
+      null,
+    );
+  });
+});
+
+describe('pictureDigest — what a picture is', () => {
+  it('is the same for the same bytes and moves with one byte', () => {
+    assert.equal(pictureDigest(Buffer.from([1, 2, 3])), pictureDigest(Buffer.from([1, 2, 3])));
+    assert.notEqual(pictureDigest(Buffer.from([1, 2, 3])), pictureDigest(Buffer.from([1, 2, 4])));
+  });
+});
+
+describe('parseManifest — the record the build leaves beside the pictures', () => {
+  const record = { tool: TOOL, sources: 'abc', pictures: { 'a.png': 'd' } };
+
+  it('reads tool, source digest and the digest of each picture', () => {
+    assert.deepEqual(parseManifest(JSON.stringify(record)), record);
+  });
+
+  it('refuses text that is not JSON, and a record with a field missing or of another shape', () => {
     assert.throws(() => parseManifest('{'), InputError);
     assert.throws(() => parseManifest(JSON.stringify({ tool: TOOL, sources: 'abc' })), InputError);
+    assert.throws(() => parseManifest(JSON.stringify({ ...record, sources: 1 })), InputError);
     assert.throws(
-      () => parseManifest(JSON.stringify({ tool: TOOL, sources: 1, views: [] })),
+      () => parseManifest(JSON.stringify({ ...record, pictures: { 'a.png': 1 } })),
+      InputError,
+    );
+    assert.throws(
+      () => parseManifest(JSON.stringify({ ...record, pictures: ['a.png'] })),
       InputError,
     );
   });
@@ -117,10 +181,15 @@ describe('findProblems — model, pictures and documents agree', () => {
   const good = {
     views: ['extension', 'desktop'],
     digest: 'd1',
-    manifest: { tool: TOOL, sources: 'd1', views: ['desktop', 'extension'] },
-    pictures: ['desktop.png', 'extension.png'],
+    manifest: {
+      tool: TOOL,
+      sources: 'd1',
+      pictures: { 'desktop.png': 'pd', 'extension.png': 'pe' },
+    },
+    pictures: { 'desktop.png': 'pd', 'extension.png': 'pe' },
     refs: ['desktop.png', 'extension.png'],
   };
+  const without = (obj, key) => Object.fromEntries(Object.entries(obj).filter(([k]) => k !== key));
 
   it('finds nothing when all three agree', () => {
     assert.deepEqual(findProblems(good), []);
@@ -139,13 +208,19 @@ describe('findProblems — model, pictures and documents agree', () => {
     assert.ok(p.includes(TOOL));
   });
 
+  it('names a picture that is not the one the build drew: another file under its name, or an old one', () => {
+    const ps = findProblems({ ...good, pictures: { ...good.pictures, 'desktop.png': 'pe' } });
+    assert.equal(ps.length, 1);
+    assert.match(ps[0], /desktop\.png is not the picture the build drew/);
+  });
+
   it('names a view with no picture', () => {
-    const ps = findProblems({ ...good, pictures: ['desktop.png'] });
+    const ps = findProblems({ ...good, pictures: without(good.pictures, 'extension.png') });
     assert.ok(ps.some((p) => /view "extension" has no picture/.test(p)));
   });
 
   it('names a picture no view draws', () => {
-    const ps = findProblems({ ...good, pictures: [...good.pictures, 'old.png'] });
+    const ps = findProblems({ ...good, pictures: { ...good.pictures, 'old.png': 'x' } });
     assert.ok(ps.some((p) => /old\.png is drawn by no view/.test(p)));
   });
 
@@ -161,8 +236,11 @@ describe('findProblems — model, pictures and documents agree', () => {
     assert.ok(ps.some((p) => /extension\.png is shown by no document/.test(p)));
   });
 
-  it('names a manifest whose view list is not the model’s', () => {
-    const ps = findProblems({ ...good, manifest: { ...good.manifest, views: ['desktop'] } });
-    assert.ok(ps.some((p) => /manifest lists other views than the model declares/.test(p)));
+  it('names a manifest that records other pictures than the model has views', () => {
+    const ps = findProblems({
+      ...good,
+      manifest: { ...good.manifest, pictures: without(good.pictures, 'extension.png') },
+    });
+    assert.ok(ps.some((p) => /manifest records other pictures than the model has views/.test(p)));
   });
 });

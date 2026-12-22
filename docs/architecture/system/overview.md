@@ -134,7 +134,7 @@ A captured action first waits in the pending list. It becomes part of the record
 
 **An action is captured.**
 
-![The recorder observes what the person does and sends APPEND_ACTION with password values masked, the service worker checks the sending frame, stamps the context, masks sensitive values and appends to the pending buffer, and the change signal shows the action in the side panel](figures/extensionCapture.png)
+![The recorder observes what the person does and sends APPEND_ACTION with password values masked, the service worker checks the sending frame, stamps the context, masks sensitive values and appends to the pending buffer in chrome.storage.local, and the change signal shows the action in the side panel](figures/extensionCapture.png)
 
 **The step is committed.**
 
@@ -166,7 +166,7 @@ Drawn from: [Desktop capture pipeline](../application/desktop/windows/capture-pi
 
 The same shared sync client runs on both platforms. Its host is the part that holds the model: the service worker in the extension, the panel in the desktop application. A cycle starts from the Sync button or from automatic sync.
 
-![The host of the model asks the shared sync client to run a cycle; the client asks whether capture is running and which recordings are open or hold pending actions, pulls the projects from the server, then in one reconcile step asks again, reads the local projects and the sync state, reconciles, puts the reconciled projects in place and saves the state, then pushes what must reach the server and returns the result](figures/syncCycle.png)
+![The host of the model asks the shared sync client to run a cycle; the client asks whether capture is running and which recordings are open or hold pending actions, pulls the projects from the server, then in one reconcile step reads the sync state and the local projects, asks again, reconciles, puts the reconciled projects in place and saves the state, then pushes what must reach the server and returns the result](figures/syncCycle.png)
 
 A running capture stops the cycle both where the client first asks and in the reconcile step. Nothing the person does comes in between the parts of the reconcile step.
 
@@ -178,7 +178,7 @@ Drawn from: [Sync Protocol](../../api/sync-protocol.md#sync-behavior) (Overview;
 
 ## Keeping this document true
 
-No check in CI holds this document to its owning documents, and the [area map](../../../scripts/area-map.json) places it in no code area's doc set, so a pull request that changes code is not shown this document by the docs-disposition check. It is kept true by hand:
+No check in CI holds this document to its owning documents, and the [area map](../../../scripts/area-map.json) places it in the doc set of no area of the application code (its own area holds only the model, the pictures and the script that builds them), so a pull request that changes application code is not shown this document by the docs-disposition check. It is kept true by hand:
 
 - **Who and when.** The author of a change that adds, renames, moves or removes something an owning document names (a part, a message type, a command, a storage area, a flow between parts, where a piece of state is held or who changes it) reads the section of this document that shows it, and searches this document and the model its figures are drawn from for each name in the same change:
 
@@ -192,6 +192,6 @@ No check in CI holds this document to its owning documents, and the [area map](.
 - **Names are spelled as the owning document spells them**, so the search finds them. A figure shows only parts, stores and messages an owning document names.
 - **A figure stays small.** One figure answers one question with about six boxes, seven at most. A figure that needs more is split.
 - **A figure is looked at before it lands.** The layout is automatic, so the author and the reviewer each look at the rendered figure, at the width GitHub's page gives it and at a phone's width: no line or label may cover another so that the meaning is lost, and the text reads without zooming. A flow drawn as lanes side by side is kept to four lanes, and its smallest text is small at the page's width: it reads in full once the picture is opened. At a phone's width a figure up to two boxes wide reads as it is, and a wider one reads once opened and turned. A figure that fails is split or laid out again.
-- **The figures are views of one model.** The model is text, in [`model/`](model/docent.c4), written for [LikeC4](https://likec4.dev/): a part, a store or an arrow is stated once there, and each figure is a view that picks from it. A change to a figure is a change to the model, reviewed as a diff like any other line.
-- **The pictures are built, never drawn by hand.** `npm run build:architecture-figures` draws every view into [`figures/`](figures/) and records beside them what they were drawn from. `npm run lint:architecture-figures` fails, in CI too, when the model has changed since the pictures were built, when a view and its picture do not pair, or when a picture and this document do not. That check shows that a picture is current, never that it can be read.
+- **The figures are views of one model.** The model is text, in [`model/`](model/docent.c4), written for [LikeC4](https://likec4.dev/): a part, a store or an arrow between parts is stated once there, and a figure of parts is a view that picks from it. A flow is a view that writes its own steps, in order, between parts the model declares, so a message that changes is corrected in the model's arrow and in each flow that sends it. A change to a figure is a change to the model, reviewed as a diff like any other line. The text under each picture, which a screen reader reads in the picture's place, is written in this document and corrected with it.
+- **The pictures are built, never drawn by hand.** `npm run build:architecture-figures` draws every view into [`figures/`](figures/) and records beside them what they were drawn from. It runs the pinned version of the tool through `npx`, and the tool draws in a headless Chromium: where that browser is missing, the tool prints the command that installs it. `npm run lint:architecture-figures` fails, in CI too, when the model has changed since the pictures were built, when a picture is not the one the build drew, when a view and its picture do not pair, or when a picture and the documents that show it do not. That check shows that a picture is current, never that it can be read.
 - **Detail stays in the owning document.** A fact that needs more than a row or an arrow belongs there, with a link from here.

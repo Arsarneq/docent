@@ -6,27 +6,27 @@
  *   1. the model: the `.c4` sources under docs/architecture/system/model/;
  *   2. the pictures: one PNG per view under docs/architecture/system/figures/,
  *      with the manifest the build leaves beside them;
- *   3. the documents: every picture is shown by a document under
- *      docs/architecture/, and every picture a document shows is there.
+ *   3. the documents: every picture is shown by a document under docs/, and
+ *      every picture a document shows is there.
  *
  * GitHub renders no model source, so the pictures are committed. A committed
  * picture can fall behind its source without anyone seeing it, which is what
- * the manifest is for: `npm run build:architecture-figures` writes into it a
- * digest of the model sources and the version of the tool that drew them, and
- * this check computes the digest again. A changed model line with no rebuild
- * is a red here.
+ * the manifest is for: `npm run build:architecture-figures` writes into it the
+ * version of the tool, a digest of the model sources and a digest of each
+ * picture it drew, and this check computes the digests again. A changed model
+ * line with no rebuild is a red here, and so is a picture that is not the one
+ * the build drew: one left out of the commit, or another file under its name.
  *
- * What this check cannot see: whether the pictures were really rebuilt (the
- * manifest is a text file a hand can edit), and whether a picture can be read.
- * The first is why the build is one command with no other way to write the
- * manifest; the second is the author's and the reviewer's look at the picture
- * (docs/architecture/system/overview.md, "Keeping this document true").
+ * What this check cannot see: whether a picture can be read. That is the
+ * author's and the reviewer's look at the picture
+ * (docs/architecture/system/overview.md, "Keeping this document true"). The
+ * manifest is a text file a hand can edit; the build is the only thing meant
+ * to write it.
  *
- * The pictures are not compared byte for byte with a fresh build: a browser
- * draws them, and its output differs between machines and versions.
+ * The pictures are not compared with a fresh build: a browser draws them, and
+ * its output differs between machines and versions.
  *
- * The check reads text and file names only, so it needs neither the tool nor a
- * browser, and runs wherever the rest of `npm run lint` runs.
+ * The check reads files only, so it needs neither the tool nor a browser, and runs wherever the rest of `npm run lint` runs.
  *
  * Usage:
  *   node scripts/check-architecture-figures.js   # or: npm run lint:architecture-figures
@@ -36,7 +36,7 @@
 
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, posix } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 /** The tool that draws the pictures, pinned: the build runs exactly this. */
@@ -45,27 +45,55 @@ export const TOOL = 'likec4@1.62.0';
 /** Where the three things live, repo-relative. */
 export const MODEL_DIR = 'docs/architecture/system/model';
 export const FIGURES_DIR = 'docs/architecture/system/figures';
-export const DOCS_DIR = 'docs/architecture';
+export const DOCS_DIR = 'docs';
+/** The file endings the tool reads as model sources. */
+export const MODEL_ENDINGS = ['.c4', '.likec4', '.like-c4'];
 export const MANIFEST = 'manifest.json';
 
 /** An input that answered with something other than what the check reads there. */
 export class InputError extends Error {}
 
-const stripComments = (text) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
+/**
+ * The model text with comments removed and every quoted string emptied, so a
+ * comment mark or a keyword inside a title is not read as one.
+ */
+function bareSyntax(text) {
+  let out = '';
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === "'" || ch === '"') {
+      let j = i + 1;
+      while (j < text.length && text[j] !== ch) j += text[j] === '\\' ? 2 : 1;
+      out += `${ch}${ch}`;
+      i = j;
+    } else if (ch === '/' && text[i + 1] === '/') {
+      while (i < text.length && text[i] !== '\n') i++;
+      out += '\n';
+    } else if (ch === '/' && text[i + 1] === '*') {
+      const end = text.indexOf('*/', i + 2);
+      i = end === -1 ? text.length : end + 1;
+      out += ' ';
+    } else {
+      out += ch;
+    }
+  }
+  return out;
+}
 
 /**
  * The views a model declares, in order. A view with no name is refused: the
  * tool would name its picture by position, and a picture whose name moves when
  * a view is added above it cannot be held to a document.
- * @param {string} text the text of one or more `.c4` sources
+ * @param {string} text the text of one or more model sources
  * @returns {string[]} view ids
  */
 export function viewIds(text) {
   const ids = [];
-  for (const [, id] of stripComments(text).matchAll(
-    /^\s*(?:dynamic\s+|deployment\s+)?view\b[ \t]*([A-Za-z_][\w-]*)?/gm,
+  for (const [, id] of bareSyntax(text).matchAll(
+    /(?<![\w.-])view(?![\w-])\s*([A-Za-z_][\w-]*)?/g,
   )) {
-    if (!id || id === 'of') throw new InputError('a view has no name; name every view');
+    if (!id || id === 'of' || id === 'extends')
+      throw new InputError('a view has no name; name every view');
     if (ids.includes(id)) throw new InputError(`the view "${id}" is declared twice`);
     ids.push(id);
   }
@@ -88,23 +116,55 @@ export function sourceDigest(sources) {
 }
 
 /**
- * The pictures a document shows from the figures folder, sorted, each once.
- * Code fences are skipped: an example of an image line shows nothing.
+ * The PNG images a document shows, as it writes their targets, sorted, each
+ * once. Code fences, inline code and HTML comments are skipped: an example of
+ * an image line shows nothing.
  * @param {string} markdown
- * @returns {string[]} file names
+ * @returns {string[]} image targets
  */
 export function figureRefs(markdown) {
-  const prose = markdown.replace(/^(```|~~~)[\s\S]*?^\1[^\n]*$/gm, '');
-  const names = new Set();
-  for (const [, name] of prose.matchAll(/!\[[^\]]*\]\((?:[^)\s]*\/)?figures\/([^)\s/]+\.png)\)/g))
-    names.add(name);
-  return [...names].sort();
+  const prose = markdown
+    .replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ {0,3}\1[`~]*[ \t]*$/gm, '')
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/`[^`\n]*`/g, '');
+  const targets = new Set();
+  for (const [, target] of prose.matchAll(
+    /!\[(?:[^\]\\]|\\.|\](?!\())*\]\(\s*<?([^)\s>]+\.png)>?(?:\s+"[^"]*")?\s*\)/g,
+  )) {
+    targets.add(target);
+  }
+  for (const [, target] of prose.matchAll(/<img\b[^>]*?\bsrc\s*=\s*["']([^"']+\.png)["']/gi))
+    targets.add(target);
+  return [...targets].sort();
+}
+
+/**
+ * The picture an image target names, where it is one directly in the figures
+ * folder; null for any other image.
+ * @param {string} docPath repo-relative path of the document
+ * @param {string} target the image target as the document writes it
+ * @returns {string | null} the picture's file name
+ */
+export function resolveFigure(docPath, target) {
+  if (/^[a-z][a-z0-9+.-]*:/i.test(target) || target.startsWith('/')) return null;
+  const resolved = posix.normalize(posix.join(posix.dirname(docPath), target));
+  const name = posix.basename(resolved);
+  return resolved === `${FIGURES_DIR}/${name}` ? name : null;
+}
+
+/**
+ * The digest of one picture's bytes.
+ * @param {Uint8Array} bytes
+ * @returns {string} hex sha256
+ */
+export function pictureDigest(bytes) {
+  return createHash('sha256').update(bytes).digest('hex');
 }
 
 /**
  * The record the build leaves beside the pictures.
  * @param {string} text
- * @returns {{tool: string, sources: string, views: string[]}}
+ * @returns {{tool: string, sources: string, pictures: Record<string, string>}}
  */
 export function parseManifest(text) {
   let m;
@@ -117,10 +177,12 @@ export function parseManifest(text) {
     m &&
     typeof m.tool === 'string' &&
     typeof m.sources === 'string' &&
-    Array.isArray(m.views) &&
-    m.views.every((v) => typeof v === 'string');
-  if (!ok) throw new InputError(`${FIGURES_DIR}/${MANIFEST} lacks tool, sources or views`);
-  return { tool: m.tool, sources: m.sources, views: m.views };
+    m.pictures &&
+    typeof m.pictures === 'object' &&
+    !Array.isArray(m.pictures) &&
+    Object.values(m.pictures).every((v) => typeof v === 'string');
+  if (!ok) throw new InputError(`${FIGURES_DIR}/${MANIFEST} lacks tool, sources or pictures`);
+  return { tool: m.tool, sources: m.sources, pictures: m.pictures };
 }
 
 const REBUILD =
@@ -128,12 +190,15 @@ const REBUILD =
 
 /**
  * Every way model, pictures and documents disagree, one message each.
- * @param {{views: string[], digest: string, manifest: {tool: string, sources: string, views: string[]},
- *   pictures: string[], refs: string[]}} state
+ * @param {{views: string[], digest: string,
+ *   manifest: {tool: string, sources: string, pictures: Record<string, string>},
+ *   pictures: Record<string, string>, refs: string[]}} state `pictures` maps each
+ *   PNG in the figures folder to its digest; `refs` are the pictures documents show
  * @returns {string[]} problems; empty when all agree
  */
 export function findProblems({ views, digest, manifest, pictures, refs }) {
   const problems = [];
+  const names = Object.keys(pictures).sort();
   if (manifest.sources !== digest) {
     problems.push(`The model has changed since the pictures were built. ${REBUILD}`);
   }
@@ -142,26 +207,38 @@ export function findProblems({ views, digest, manifest, pictures, refs }) {
       `The pictures were built by ${manifest.tool}; this repository draws them with ${TOOL}. ${REBUILD}`,
     );
   }
-  if ([...manifest.views].sort().join('\n') !== [...views].sort().join('\n')) {
-    problems.push(`The manifest lists other views than the model declares. ${REBUILD}`);
+  const recorded = Object.keys(manifest.pictures).sort().join('\n');
+  if (
+    recorded !==
+    views
+      .map((view) => `${view}.png`)
+      .sort()
+      .join('\n')
+  ) {
+    problems.push(`The manifest records other pictures than the model has views. ${REBUILD}`);
   }
   for (const view of views) {
-    if (!pictures.includes(`${view}.png`))
+    if (!names.includes(`${view}.png`))
       problems.push(`The view "${view}" has no picture. ${REBUILD}`);
   }
-  for (const picture of pictures) {
+  for (const picture of names) {
     if (!views.includes(picture.replace(/\.png$/, ''))) {
       problems.push(
         `${FIGURES_DIR}/${picture} is drawn by no view. Remove it, or restore its view.`,
       );
-    } else if (!refs.includes(picture)) {
+      continue;
+    }
+    if (picture in manifest.pictures && manifest.pictures[picture] !== pictures[picture]) {
+      problems.push(`${FIGURES_DIR}/${picture} is not the picture the build drew. ${REBUILD}`);
+    }
+    if (!refs.includes(picture)) {
       problems.push(
         `${FIGURES_DIR}/${picture} is shown by no document under ${DOCS_DIR}. Show it where it belongs, or remove its view.`,
       );
     }
   }
   for (const ref of refs) {
-    if (!pictures.includes(ref)) {
+    if (!names.includes(ref)) {
       problems.push(
         `${ref} is shown by a document and is not among the pictures in ${FIGURES_DIR}.`,
       );
@@ -172,46 +249,61 @@ export function findProblems({ views, digest, manifest, pictures, refs }) {
 
 /* c8 ignore start — the CLI wrapper reads the tree and prints; the readings and
  * the verdict it delegates to are unit-tested. */
-function listFiles(dir, extension) {
+function listFiles(dir, endings, recursive) {
   let entries;
   try {
-    entries = readdirSync(dir, { withFileTypes: true, recursive: true });
+    entries = readdirSync(dir, { withFileTypes: true, recursive });
   } catch {
     throw new InputError(`${dir} cannot be read`);
   }
   return entries
-    .filter((e) => e.isFile() && e.name.endsWith(extension))
+    .filter((e) => e.isFile() && endings.some((ending) => e.name.endsWith(ending)))
     .map((e) => join(e.parentPath, e.name).replaceAll('\\', '/'))
     .sort();
 }
 
 /** The model sources as the digest reads them. Shared with the build. */
-export function readSources(root = '.') {
-  return listFiles(join(root, MODEL_DIR), '.c4').map((file) => ({
-    path: file.slice(file.indexOf(MODEL_DIR)),
-    text: readFileSync(file, 'utf8'),
+export function readSources() {
+  return listFiles(MODEL_DIR, MODEL_ENDINGS, true).map((path) => ({
+    path,
+    text: readFileSync(path, 'utf8'),
   }));
+}
+
+/** Each PNG directly in the figures folder with its digest. Shared with the build. */
+export function readPictures() {
+  return Object.fromEntries(
+    listFiles(FIGURES_DIR, ['.png'], false).map((path) => [
+      path.slice(path.lastIndexOf('/') + 1),
+      pictureDigest(readFileSync(path)),
+    ]),
+  );
 }
 
 function run() {
   let state;
   try {
     const sources = readSources();
-    const figures = join(FIGURES_DIR, MANIFEST);
+    const manifestPath = join(FIGURES_DIR, MANIFEST);
     let manifestText;
     try {
-      manifestText = readFileSync(figures, 'utf8');
+      manifestText = readFileSync(manifestPath, 'utf8');
     } catch {
-      throw new InputError(`${figures} cannot be read`);
+      throw new InputError(`${manifestPath} cannot be read`);
+    }
+    const refs = new Set();
+    for (const doc of listFiles(DOCS_DIR, ['.md'], true)) {
+      for (const target of figureRefs(readFileSync(doc, 'utf8'))) {
+        const name = resolveFigure(doc, target);
+        if (name) refs.add(name);
+      }
     }
     state = {
       views: viewIds(sources.map((s) => s.text).join('\n')),
       digest: sourceDigest(sources),
       manifest: parseManifest(manifestText),
-      pictures: listFiles(FIGURES_DIR, '.png').map((f) => f.slice(f.lastIndexOf('/') + 1)),
-      refs: [
-        ...new Set(listFiles(DOCS_DIR, '.md').flatMap((f) => figureRefs(readFileSync(f, 'utf8')))),
-      ].sort(),
+      pictures: readPictures(),
+      refs: [...refs].sort(),
     };
     if (state.views.length === 0)
       throw new InputError(`the model under ${MODEL_DIR} declares no view`);
@@ -228,8 +320,8 @@ function run() {
     process.exit(1);
   }
   console.log(
-    `✓ architecture figures agree with their model: ${state.views.length} views, each with its picture ` +
-      `built by ${TOOL} from the model as it stands, each shown by a document.`,
+    `✓ architecture figures agree with their model: ${state.views.length} views, each with the picture ` +
+      `${TOOL} drew from the model as it stands, each shown by a document.`,
   );
 }
 
