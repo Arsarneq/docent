@@ -23,6 +23,7 @@ The index is the schema in the direction that matters: no doctrine can live off 
 
 ### Architecture — how the platforms are built
 
+- [Architecture Overview](architecture/system/overview.md): the map to start from, in figures: what is around Docent, the parts of each platform and what they share, where each piece of state lives, and the flows from a user action to a recorded step and through a sync cycle.
 - [Capture Principles](architecture/system/capture-principles.md): the cross-platform rules for what may enter a recording (action vs effect, proxy capture, sensitive-value masking).
 - [Shared Core](architecture/system/shared-core.md): the one-implementation architecture behind both platforms, covering the behavior-defining logic in the shared package, the platform-adapter seam it is consumed through, and the build-time sync that copies it into each platform package.
 - [Persistence](architecture/system/persistence.md): where each platform keeps its data, covering the extension's `chrome.storage` model and storage-pressure handling, the desktop's session-file and credential-store split, and the deliberately ephemeral state.
