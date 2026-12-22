@@ -9,7 +9,7 @@ $w=[Diagnostics.Stopwatch]::StartNew()
 $out=& "tests/$Variant.exe" scroll_in_a_web_page --nocapture --test-threads=1 2>&1 | ForEach-Object {"$_"}
 $ok=$LASTEXITCODE -eq 0
 $out | Select-Object -First 60
-$app=($out | Select-String 'appeared after|never appeared within').Line -join ' '
+$app=($out | Select-String 'appeared after|never appeared').Line -join ' '
 $read=($out | Select-String 'read the browser').Line
 "RESULT $Variant threads=$Threads ok=$ok took=$([int]$w.Elapsed.TotalSeconds)s | $app | $read"
 if($Threads -gt 0){ Get-Content $log | Select-Object -First 12; Stop-Process -Id $l.Id -Force }
