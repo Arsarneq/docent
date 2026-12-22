@@ -191,6 +191,11 @@
       ]
     },
     "architecture/overview": {
+      "code": [
+        "docs/architecture/system/model/**",
+        "docs/architecture/system/figures/**",
+        "scripts/build-architecture-figures.js"
+      ],
       "docs": ["docs/architecture/system/overview.md"]
     },
     "requirements/business": {
@@ -1314,6 +1319,11 @@
       "path": "packages/shared/tests/unit/view-trail.test.js",
       "reason": "The views a person came through in the panel, run against the shared module: whether a view shown is one gone on to or come back to, and from which control it was left. The accessibility requirement states where focus goes on a way back, and the unit-suite orientation lists the suite.",
       "governed-by": ["docs/requirements/non-functional/accessibility.md", "docs/test/unit.md"]
+    },
+    {
+      "path": "packages/shared/tests/unit/captured-actions.test.js",
+      "reason": "What both panels show of the captured actions in no step, run against the shared module: the live list, its note on the ones captured earlier, and the number on a recording's row. The extension guide states what the person sees, and the unit-suite orientation lists the suite.",
+      "governed-by": ["docs/user/extension.md", "docs/test/unit.md"]
     },
     {
       "path": "packages/extension/tests/unit/{frame-trust,service-worker-static-import}.test.js",

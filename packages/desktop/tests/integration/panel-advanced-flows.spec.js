@@ -1309,6 +1309,34 @@ test.describe('Desktop Panel — A recording left open is sent once it is left',
     await expect(page.locator('#sync-left-out')).toBeHidden();
   });
 
+  // Regression: https://github.com/Arsarneq/docent/issues/1176
+  test('regression_1176_a_recording_left_with_captured_actions_is_left_out_until_they_are_cleared', async ({
+    page,
+  }) => {
+    const syncServer = await syncedProject(page, []);
+    await openFromList(page, 'P', 'R');
+    await commitStep(page, 'a2');
+    await fireCaptureActions(page, [{ ...PULLABLE_CLICK, timestamp: Date.now() }]);
+    await expect(page.locator('#pending-action-count')).toHaveText('1');
+    const leave = async () => {
+      await page.click('#bc-projects');
+      await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 5000 });
+    };
+    await leave();
+
+    const named = '"R" in "P" had captured actions that were in no step';
+    expect((await syncServer.sync())[0]).toContain(named);
+
+    await openFromList(page, 'P', 'R');
+    await expect(page.locator('#pending-actions-note')).toContainText('1 action captured earlier');
+    page.once('dialog', (d) => d.accept());
+    await page.click('#btn-clear-step');
+    await expect(page.locator('#pending-action-count')).toHaveText('0');
+    await leave();
+    expect((await syncServer.sync())[0]).not.toMatch(/left out/i);
+    await expect(page.locator('#sync-left-out')).toBeHidden();
+  });
+
   // Regression: https://github.com/Arsarneq/docent/issues/1168
   test('regression_1168_a_recording_with_captured_actions_is_named_until_no_sync_server_is_set', async ({
     page,

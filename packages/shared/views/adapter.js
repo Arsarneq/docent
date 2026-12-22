@@ -127,23 +127,6 @@
  *   Chrome: chrome.runtime.getURL + import() (validate-extension.js)
  *   Tauri:  import() relative to the adapter module (validate-desktop-windows.js)
  *
- * @property {(callback: (count: number) => void) => void} onPendingCountChange
- *   Subscribe to changes in the pending action count.
- *   The callback fires whenever the count changes.
- *   Chrome: chrome.storage.onChanged listener for pendingCount
- *   Tauri:  in-memory tracking driven by capture:action events
- *
- * @property {() => Promise<number>} getPendingCount
- *   Read the current pending action count.
- *   Chrome: chrome.storage.local.get('pendingCount')
- *   Tauri:  in-memory counter
- *
- * @property {((callback: (event: Object) => void) => void)} onActionEvent
- *   Subscribe to captured action events as they arrive.
- *   The callback fires with each individual action object.
- *   Chrome: chrome.storage.onChanged listener for pendingActions array
- *   Tauri:  in-memory tracking driven by capture:action events
- *
  * @property {() => Promise<SyncSettings>} loadSyncSettings
  *   Load persisted sync settings (server URL and API key).
  *   Sync settings are stored separately from dispatch settings —

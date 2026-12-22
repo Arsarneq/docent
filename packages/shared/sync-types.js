@@ -351,9 +351,10 @@
  * advisory checks.
  *
  * Extension backing: the service worker's model and its in-memory mirrors
- * (`recording`, `pendingCount`); the locked set is the recordings the open
- * panels' recording views show and the recording holding pending actions.
- * Desktop backing: panel state (`isRecording`, `activeRecording`, `pendingCount`).
+ * of storage; the locked set is the recordings the open panels' recording views
+ * show and every recording holding captured actions in no step. Desktop backing:
+ * panel state (`isRecording`, `activeRecording`) and the adapter's captured
+ * actions.
  *
  * @typedef {Object} LiveState
  * @property {() => boolean} isCaptureActive

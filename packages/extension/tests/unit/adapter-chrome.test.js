@@ -4,7 +4,7 @@
  * Tests all methods of the chromeAdapter: loadSettings, saveSettings,
  * loadSyncSettings, saveSyncSettings, loadTheme, saveTheme,
  * loadRecordingMode, saveRecordingMode, loadReadingGuidance, loadSchema,
- * onPendingCountChange, onActionEvent, getPendingCount, and send.
+ * onCapturedActionsChange, loadCapturedActions, and send.
  *
  * Mocks chrome.storage.local, chrome.storage.onChanged, chrome.runtime.
  */
@@ -352,122 +352,45 @@ describe('adapter.loadSchema()', () => {
   });
 });
 
-describe('adapter.onPendingCountChange()', () => {
-  it('fires callback when pendingCount changes in storage', () => {
-    let received = null;
-    adapter.onPendingCountChange((count) => {
-      received = count;
-    });
-
-    // Simulate storage change
-    for (const listener of storageListeners) {
-      listener({ pendingCount: { newValue: 5 } }, 'local');
+describe('adapter.onCapturedActionsChange()', () => {
+  it('fires for a change of each key the captured actions are read from, and for no other', () => {
+    let calls = 0;
+    adapter.onCapturedActionsChange(() => (calls += 1));
+    const change = (changes, area) => {
+      for (const listener of storageListeners) listener(changes, area);
+    };
+    for (const key of ['pendingActions', 'waitingActions', 'activeRecordingId']) {
+      change({ [key]: { newValue: null } }, 'local');
     }
-
-    assert.equal(received, 5);
-  });
-
-  it('fires callback with 0 when pendingCount newValue is undefined', () => {
-    let received = null;
-    adapter.onPendingCountChange((count) => {
-      received = count;
-    });
-
-    for (const listener of storageListeners) {
-      listener({ pendingCount: { newValue: undefined } }, 'local');
-    }
-
-    assert.equal(received, 0);
-  });
-
-  it('does not fire for non-local area changes', () => {
-    let received = null;
-    adapter.onPendingCountChange((count) => {
-      received = count;
-    });
-
-    for (const listener of storageListeners) {
-      listener({ pendingCount: { newValue: 99 } }, 'sync');
-    }
-
-    // Should not have fired (area is 'sync', not 'local')
-    assert.equal(received, null);
+    assert.equal(calls, 3);
+    change({ projects: { newValue: [] } }, 'local');
+    change({ pendingActions: { newValue: [] } }, 'sync');
+    assert.equal(calls, 3);
   });
 });
 
-describe('adapter.onActionEvent()', () => {
-  it('fires callback for each new action added to pendingActions', () => {
-    const received = [];
-    adapter.onActionEvent((action) => {
-      received.push(action);
-    });
-
-    // Simulate first batch of actions
-    for (const listener of storageListeners) {
-      listener(
-        {
-          pendingActions: {
-            newValue: [
-              { type: 'click', timestamp: 1000, element: { text: 'A' } },
-              { type: 'type', timestamp: 2000, element: { text: 'B' }, value: 'hi' },
-            ],
-          },
-        },
-        'local',
-      );
-    }
-
-    assert.equal(received.length, 2);
-    assert.equal(received[0].type, 'click');
-    assert.equal(received[1].type, 'type');
-  });
-
-  it('fires only for newly added actions (not existing ones)', () => {
-    const received = [];
-    adapter.onActionEvent((action) => {
-      received.push(action);
-    });
-
-    // First update: 1 action
-    for (const listener of storageListeners) {
-      listener({ pendingActions: { newValue: [{ type: 'click', timestamp: 1000 }] } }, 'local');
-    }
-
-    const countAfterFirst = received.length;
-
-    // Second update: 2 actions (1 existing + 1 new)
-    for (const listener of storageListeners) {
-      listener(
-        {
-          pendingActions: {
-            newValue: [
-              { type: 'click', timestamp: 1000 },
-              { type: 'scroll', timestamp: 2000 },
-            ],
-          },
-        },
-        'local',
-      );
-    }
-
-    // Should only have fired for the new action
-    assert.equal(received.length - countAfterFirst, 1);
-    assert.equal(received[received.length - 1].type, 'scroll');
-  });
-});
-
-describe('adapter.getPendingCount()', () => {
+describe('adapter.loadCapturedActions()', () => {
   beforeEach(resetStorage);
 
-  it('returns pendingCount from storage', async () => {
-    storageData = { pendingCount: 7 };
-    const count = await adapter.getPendingCount();
-    assert.equal(count, 7);
+  it("gives each recording its own: the waiting ones, and the active recording's captured since", async () => {
+    storageData = {
+      activeRecordingId: 'a',
+      pendingActions: ['a2'],
+      waitingActions: { a: ['a1'], b: ['b1'] },
+    };
+    const { active, captured } = await adapter.loadCapturedActions();
+    assert.equal(active, 'a');
+    assert.deepEqual(Object.fromEntries(captured), {
+      a: { waiting: ['a1'], now: ['a2'] },
+      b: { waiting: ['b1'], now: [] },
+    });
   });
 
-  it('returns 0 when not set', async () => {
-    const count = await adapter.getPendingCount();
-    assert.equal(count, 0);
+  it('gives none where nothing is stored, and none for a list with no recording', async () => {
+    const none = { active: null, captured: new Map() };
+    assert.deepEqual(await adapter.loadCapturedActions(), none);
+    storageData = { activeRecordingId: null, pendingActions: ['x'] };
+    assert.deepEqual(await adapter.loadCapturedActions(), none);
   });
 });
 
