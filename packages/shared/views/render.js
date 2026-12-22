@@ -174,7 +174,7 @@ export function renderRecordingList(recordings) {
       <li class="card-item" data-recording-id="${escapeHtml(r.recording_id)}">
         <div class="card-item-main">
           <span class="card-item-name">${escapeHtml(r.name)}</span>
-          <span class="card-item-meta">${count} step${count !== 1 ? 's' : ''}</span>
+          <span class="card-item-meta">${count} step${count !== 1 ? 's' : ''}<span class="card-item-captured"></span></span>
         </div>
         <div class="card-item-actions">
           <button class="btn btn--ghost btn--sm" data-action="open">Open</button>

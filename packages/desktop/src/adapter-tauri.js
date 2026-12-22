@@ -22,25 +22,28 @@
  *
  * It starts and stops capture by `invoke` instead — directly through the
  * bridge, and through this file's `stopWithCompleteness` where a commit
- * flushes first or the panel leaves a re-record — under the direct-invoke closure the application shell states
+ * flushes first or the panel leaves the recording — under the direct-invoke closure the application shell states
  * (application-shell DSH-1); so the reorder-state reset in this file's `send`
  * arm runs for a caller that takes the seam route to capture start, and the
  * shipped panel loses nothing by taking the direct one, because both reorder
  * collections bound themselves (a resolver is deleted as its wait settles, and
  * a parked sentinel is evicted on the wait window below). It reaches the pending
  * list through the platform-specific members this file adds beside the declared
- * set: `getPendingActions` for the count and the actions a commit collects, and
- * `clearPendingActions` when a recording is created or opened, when the user
- * clears the step, once a step has been committed, and when a re-record opens
- * or is cancelled.
+ * set: `onPendingCountChange` and `onActionEvent` when the list changes as
+ * capture arrives, `getPendingActions` for the count and the actions a commit collects,
+ * `clearPendingActions` when the user clears the step, once a step has been
+ * committed, and when a re-record is cancelled, `openPendingActions` when a
+ * recording is created or opened, `setPendingActionsAside` and
+ * `takePendingActionsBack` around a re-record, `getPendingActionCounts` for the
+ * recordings that hold any, and `keepPendingActionsOf` when recordings are
+ * deleted.
  *
  * Which declared members the shipped panel reaches, and what for:
  * `loadSchema` for the composed schema behind an export's format stamp, a
  * dispatch payload, the sync cycle, and the import check's own stamp; `loadValidator` for the generated
  * import validator it checks an incoming file against, and each payload a sync
  * pull brings in; `loadReadingGuidance` for the prose a dispatch payload
- * carries; `onPendingCountChange` and `onActionEvent` for the pending count
- * and the live action list it renders as capture arrives; `hasNativeFileDialog`
+ * carries; `hasNativeFileDialog`
  * to choose the native export/import flow over the browser one; and
  * `saveSyncSettings` for the sync-settings save, whose values it mirrors back
  * per the typedef's caller model. Every other member the typedef declares is
@@ -129,6 +132,15 @@ setHttpTransport(tauriRequest);
 // The Rust backend streams capture:action events; we count them here.
 
 let _pendingActions = [];
+
+// Captured actions stay with the recording they were captured in until the
+// person commits or clears them. The list above is the open recording's; these
+// are the other recordings' (recording id → actions), and the open recording's
+// own while a step of it is re-recorded.
+let _pendingRecordingId = null;
+const _waitingActions = new Map();
+let _actionsAside = [];
+
 const _pendingCountCallbacks = [];
 
 function _notifyPendingCount() {
@@ -622,8 +634,9 @@ async function _completeBarrier(report) {
 // Stop capture AND run the in-order commit flush barrier atomically in the
 // backend (docent#298): `stop_capture` drains behind this step's events and
 // returns the barrier report this waits on, per DCP-2. This is the completeness
-// path for a commit while recording, and for leaving the recording view while a
-// step is being re-recorded (so what the stop drains is discarded with it).
+// path for a commit while recording, and for leaving the recording view, so
+// what the stop drains is in the recording it was captured in, or is discarded
+// with the re-record it belongs to.
 async function stopWithCompleteness() {
   await _completeBarrier(await invoke('stop_capture'));
 }
@@ -888,10 +901,6 @@ const tauriAdapter = {
     _pendingCountCallbacks.push(callback);
   },
 
-  async getPendingCount() {
-    return _pendingActions.length;
-  },
-
   // ── Action events ─────────────────────────────────────────────────────────
 
   onActionEvent(callback) {
@@ -916,6 +925,48 @@ const tauriAdapter = {
 
   clearPendingActions() {
     _pendingActions = [];
+    _notifyPendingCount();
+  },
+
+  /** The recording `recordingId` is opened or created: the pending actions are now its own. */
+  openPendingActions(recordingId) {
+    if (_pendingActions.length > 0) _waitingActions.set(_pendingRecordingId, _pendingActions);
+    _pendingRecordingId = recordingId;
+    _pendingActions = _waitingActions.get(recordingId) ?? [];
+    _waitingActions.delete(recordingId);
+    _notifyPendingCount();
+  },
+
+  /** A re-record begins: the pending actions wait, and the list is the re-record's own. */
+  setPendingActionsAside() {
+    _actionsAside = _pendingActions;
+    _pendingActions = [];
+    _notifyPendingCount();
+  },
+
+  /** The re-record has ended, its own actions committed or discarded: the others are back. */
+  takePendingActionsBack() {
+    _pendingActions = [..._actionsAside, ..._pendingActions];
+    _actionsAside = [];
+    _notifyPendingCount();
+  },
+
+  /** recording id → number of actions in no step, for each recording that holds any. */
+  getPendingActionCounts() {
+    const counts = new Map([..._waitingActions].map(([id, actions]) => [id, actions.length]));
+    const open = _pendingActions.length + _actionsAside.length;
+    if (open > 0) counts.set(_pendingRecordingId, open);
+    return counts;
+  },
+
+  /** Drop the actions of every recording not in `recordingIds`: it is deleted. */
+  keepPendingActionsOf(recordingIds) {
+    for (const id of _waitingActions.keys()) {
+      if (!recordingIds.has(id)) _waitingActions.delete(id);
+    }
+    if (recordingIds.has(_pendingRecordingId)) return;
+    _pendingActions = [];
+    _actionsAside = [];
     _notifyPendingCount();
   },
 

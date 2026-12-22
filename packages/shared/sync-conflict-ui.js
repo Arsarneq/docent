@@ -852,9 +852,7 @@ function leftOutLine(item) {
   const deleted = item.wholeProject ? ', a project deleted on the server,' : '';
   const why =
     item.reason === 'pending-actions'
-      ? 'had captured actions that were in no step: commit or clear them where it is open, and ' +
-        'leave it. If you have left it and the next sync still names it, open it, which ' +
-        'discards them, and leave it.'
+      ? 'had captured actions that were in no step: open it, commit or clear them, and leave it.'
       : 'was open: leave it in every window that shows it.';
   // A name is typed or imported text: kept on the line that names it.
   const [recording, project] = [item.recordingName, item.projectName].map((name) => oneLine(name));

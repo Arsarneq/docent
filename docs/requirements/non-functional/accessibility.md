@@ -65,8 +65,7 @@ From [`views.html`](../../../packages/shared/views/views.html) and
   ([sync resolution design](../../design/ui_ux/sync-resolution-ui.md)).
 - The conflict view marks its notice naming the steps a keep would discard
   with `role="note"`, and the question before such a keep is the panel's
-  confirm dialog: the fragment's own in the extension, the dialog plugin's in
-  the desktop app ([sync-conflict-ui.js](../../../packages/shared/sync-conflict-ui.js),
+  confirm dialog, the fragment's own ([sync-conflict-ui.js](../../../packages/shared/sync-conflict-ui.js),
   [sync resolution design](../../design/ui_ux/sync-resolution-ui.md#the-conflict-view)).
 - The fragment's own dialog for questions and messages
   ([`dialogs.js`](../../../packages/shared/views/dialogs.js)) is a native

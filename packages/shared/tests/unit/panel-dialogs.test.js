@@ -268,6 +268,27 @@ describe('panel dialogs — the queue and the keys', () => {
   });
 });
 
+describe('panel dialogs — a field being typed in', () => {
+  it('a message goes to the notice and leaves the focus there', async () => {
+    const { el, dialogs } = panel();
+    el.dialog.ownerDocument = { activeElement: { selectionStart: 3 } };
+    await dialogs.alert('Pulled 1 project.');
+    assert.equal(el.dialog.open, false);
+    assert.equal(el.noticeText.textContent, 'Pulled 1 project.');
+    assert.equal(el.notice.classes.has('hidden'), false);
+  });
+
+  it('a question is still asked', async () => {
+    const { el, dialogs } = panel();
+    el.dialog.ownerDocument = { activeElement: { selectionStart: 0 } };
+    const asked = dialogs.confirm('Delete it?');
+    await turn();
+    assert.equal(el.dialog.open, true);
+    el.cancel.click();
+    await asked;
+  });
+});
+
 describe('panel dialogs — on a document', () => {
   it('takes its elements from the markup by id', async () => {
     const ids = {

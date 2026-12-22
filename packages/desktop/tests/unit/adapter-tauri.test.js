@@ -524,13 +524,53 @@ describe('adapter.loadSchema()', () => {
   });
 });
 
-// ─── getPendingCount() / clearPendingActions() ────────────────────────────────
+// ─── The pending actions ─────────────────────────────────────────────────────
 
-describe('adapter.getPendingCount()', () => {
-  it('returns 0 initially', async () => {
+describe('the pending actions belong to a recording', () => {
+  const capture = (...names) =>
+    names.forEach((name) => _testOnly.insertOrdered({ type: 'click', name, element: {} }));
+  const pending = () => adapter.getPendingActions().map((a) => a.name);
+  const counts = () => Object.fromEntries(adapter.getPendingActionCounts());
+
+  beforeEach(() => {
+    adapter.keepPendingActionsOf(new Set());
+    adapter.openPendingActions('a');
+  });
+
+  it('opening another recording brings its own, and the first gets its back', () => {
+    capture('a1', 'a2');
+    adapter.openPendingActions('b');
+    assert.deepEqual(pending(), []);
+    capture('b1');
+    assert.deepEqual(counts(), { a: 2, b: 1 });
+    adapter.openPendingActions('a');
+    assert.deepEqual(pending(), ['a1', 'a2']);
+    adapter.openPendingActions('a');
+    assert.deepEqual(pending(), ['a1', 'a2'], 'opened again, it keeps them');
     adapter.clearPendingActions();
-    const count = await adapter.getPendingCount();
-    assert.equal(count, 0);
+    assert.deepEqual(counts(), { b: 1 });
+  });
+
+  it('the ones set aside for a re-record come back, and count for the recording meanwhile', () => {
+    capture('waits');
+    adapter.setPendingActionsAside();
+    capture('own');
+    assert.deepEqual(pending(), ['own']);
+    assert.deepEqual(counts(), { a: 2 });
+    adapter.clearPendingActions();
+    adapter.takePendingActionsBack();
+    assert.deepEqual(pending(), ['waits']);
+  });
+
+  it('those of a deleted recording go, the open one included', () => {
+    capture('a1');
+    adapter.openPendingActions('b');
+    capture('b1');
+    adapter.keepPendingActionsOf(new Set(['b', 'c']));
+    assert.deepEqual(counts(), { b: 1 });
+    adapter.keepPendingActionsOf(new Set(['c']));
+    assert.deepEqual(counts(), {});
+    assert.deepEqual(pending(), []);
   });
 });
 

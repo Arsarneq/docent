@@ -20,6 +20,7 @@ import {
   openPanel,
   SUBMIT_CLICK,
 } from './tauri-mock-fixture.js';
+import { oncePanelDialog } from '../../../shared/tests/support/panel-dialog-events.js';
 
 // `stop_capture` answers as the canonical mock does, except that a test can
 // hold the next stop open (`window.__holdNextStop`) and let it answer later
@@ -109,14 +110,14 @@ test.describe('Desktop Panel — main flow with the keyboard alone', () => {
     await expect.poll(() => narrations(page)).toEqual(['Second step', 'First step']);
 
     // Rename the recording.
-    page.once('dialog', (dialog) => dialog.accept('Keys Flow renamed'));
+    await oncePanelDialog(page, (dialog) => dialog.accept('Keys Flow renamed'));
     await pressOn(page, '#recording-title');
     await expect(page.locator('#recording-title')).toHaveText('Keys Flow renamed');
 
     // Rename the project, then export it.
     await pressOn(page, '#bc-project');
     await page.waitForSelector('#view-project:not(.hidden)', { timeout: 5000 });
-    page.once('dialog', (dialog) => dialog.accept('Keys Project renamed'));
+    await oncePanelDialog(page, (dialog) => dialog.accept('Keys Project renamed'));
     await pressOn(page, '#project-title', 'Space');
     await expect(page.locator('#project-title')).toHaveText('Keys Project renamed');
     await pressOn(page, '#btn-export-project');

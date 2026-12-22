@@ -27,6 +27,7 @@ import {
 } from './tauri-mock-fixture.js';
 import { composePlatform } from '../../../../scripts/build-schemas.js';
 import { stampFromSchema } from '../../../../packages/shared/lib/format-stamp.js';
+import { onPanelDialog } from '../../../shared/tests/support/panel-dialog-events.js';
 
 // Derive the docent_format stamp from the current composed schema rather than
 // hardcoding a version. Import/pull validate the stamp against the
@@ -298,7 +299,7 @@ test.describe('Desktop Panel — Sync Flows', () => {
     }, DESKTOP_STAMP);
 
     // Handle sync summary alert
-    page.on('dialog', (dialog) => dialog.accept());
+    await onPanelDialog(page, (dialog) => dialog.accept());
     await page.click('#btn-sync');
     await page.waitForTimeout(1500);
 
@@ -332,7 +333,7 @@ test.describe('Desktop Panel — Sync Flows', () => {
 
     // Capture alert message
     let alertMessage = '';
-    page.on('dialog', async (dialog) => {
+    await onPanelDialog(page, async (dialog) => {
       alertMessage = dialog.message();
       await dialog.accept();
     });

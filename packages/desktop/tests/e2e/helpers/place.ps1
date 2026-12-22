@@ -1,6 +1,7 @@
 # place.ps1: puts one process's main window in the top or bottom half of the
 # left half of the screen, above other windows, and brings it to the front,
-# for the suite's input method cases. Input: one unassigned key (0x88), as
+# for the suite's cases that need two windows apart. Input: one unassigned key
+# (0x88), as
 # front.ps1 sends, so call it before a recording starts.
 #
 #   place.ps1 -ProcessId <pid> -Where top|bottom
