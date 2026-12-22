@@ -81,12 +81,20 @@ fn ensure_session_dir() -> Result<(), String> {
 /// `CaptureLayer` without constructing a Tauri runtime.
 type CaptureMutex = Mutex<Box<dyn CaptureLayer>>;
 
+/// What a capture command answers while a stop or a commit is running: it is
+/// refused, and neither waits for the one running nor starts a second.
+pub const CAPTURE_BUSY: &str = "The capture is stopping or committing a step";
+
 fn lock_capture(
     capture: &CaptureMutex,
 ) -> Result<std::sync::MutexGuard<'_, Box<dyn CaptureLayer>>, String> {
-    capture
-        .lock()
-        .map_err(|e| format!("Failed to lock capture state: {e}"))
+    // Never waited for: the stop and the commit hold the capture while they
+    // wait on its workers, off the window's thread, and every other command
+    // is made on that thread.
+    capture.try_lock().map_err(|e| match e {
+        std::sync::TryLockError::WouldBlock => CAPTURE_BUSY.to_string(),
+        std::sync::TryLockError::Poisoned(e) => format!("Failed to lock capture state: {e}"),
+    })
 }
 
 /// Core logic for `start_capture` — testable without a Tauri runtime.
@@ -159,7 +167,10 @@ pub fn start_capture(state: State<'_, AppState>, pid: Option<u32>) -> Result<(),
 /// the frontend waits for the matching `barrier_complete` sentinel on the
 /// `capture:action` stream so a committed step captures every drained action.
 /// `barrier_id` is `0` when no capture was active.
-#[tauri::command]
+///
+/// Runs off the window's thread: a stop waits for its workers, and one of them
+/// can be held by a program that does not answer.
+#[tauri::command(async)]
 pub fn stop_capture(state: State<'_, AppState>) -> Result<BarrierReport, String> {
     stop_capture_impl(&state.capture)
 }
@@ -582,7 +593,9 @@ fn commit_barrier_impl(capture: &CaptureMutex) -> Result<BarrierReport, String> 
 /// `{ barrier_id, wedged_workers, completion }`.
 /// Bounded — a worker wedged in an unresponsive accessibility call cannot stall
 /// the commit; its buffered actions are rescued in place instead.
-#[tauri::command]
+///
+/// Runs off the window's thread, as `stop_capture` does.
+#[tauri::command(async)]
 pub fn commit_barrier(state: State<'_, AppState>) -> Result<BarrierReport, String> {
     commit_barrier_impl(&state.capture)
 }
@@ -768,6 +781,11 @@ mod tests {
         fail_stop: bool,
         fail_list: bool,
         barrier_wedged: usize,
+        /// A stop that waits on a worker that does not answer: it tells
+        /// `stop_entered` that it began and returns when `stop_release` is
+        /// sent to or dropped.
+        stop_entered: Option<mpsc::Sender<()>>,
+        stop_release: Option<mpsc::Receiver<()>>,
     }
 
     impl MockCapture {
@@ -780,6 +798,8 @@ mod tests {
                 fail_stop: false,
                 fail_list: false,
                 barrier_wedged: 0,
+                stop_entered: None,
+                stop_release: None,
             };
             (mock, rec)
         }
@@ -806,6 +826,12 @@ mod tests {
         fn stop(&mut self) -> Result<BarrierReport, CaptureError> {
             if self.fail_stop {
                 return Err(CaptureError::Platform("mock stop failure".into()));
+            }
+            if let Some(entered) = &self.stop_entered {
+                let _ = entered.send(());
+            }
+            if let Some(release) = &self.stop_release {
+                let _ = release.recv();
             }
             let mut rec = self.rec.lock().unwrap();
             rec.stopped = true;
@@ -860,6 +886,81 @@ mod tests {
 
     fn mutex(mock: MockCapture) -> CaptureMutex {
         Mutex::new(Box::new(mock))
+    }
+
+    // ── a stop or a commit that waits on a worker ───────────────────────────
+
+    /// A stop waits on a worker that does not answer, on a thread of its
+    /// own as the command runs it. Every capture command made meanwhile, a
+    /// second stop and a commit among them, is refused at once: none waits
+    /// behind the stop, so the window's thread, which makes them, stays free.
+    #[test]
+    fn a_command_made_while_a_stop_waits_on_a_worker_is_refused_at_once() {
+        let (mut mock, rec) = MockCapture::new();
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        mock.stop_entered = Some(entered_tx);
+        mock.stop_release = Some(release_rx);
+        let cap = Arc::new(mutex(mock));
+        let stopping = {
+            let cap = Arc::clone(&cap);
+            std::thread::spawn(move || stop_capture_impl(&cap))
+        };
+        entered_rx.recv().unwrap();
+
+        // Made from a thread of their own, so a command that waited would
+        // fail the test and not hang it.
+        let (answers_tx, answers_rx) = mpsc::channel();
+        {
+            let cap = Arc::clone(&cap);
+            std::thread::spawn(move || {
+                let (tx, _rx) = mpsc::channel();
+                let answers = vec![
+                    stop_capture_impl(&cap).map(|_| ()),
+                    commit_barrier_impl(&cap).map(|_| ()),
+                    start_capture_impl(&cap, tx, None),
+                    list_windows_impl(&cap).map(|_| ()),
+                    set_recording_contexts_impl(&cap, "r", &[1]),
+                    set_capture_timings_measuring_impl(&cap, true),
+                    set_self_capture_exclusion_impl(&cap, 1, true),
+                    set_target_pid_impl(&cap, Some(1)),
+                ];
+                let _ = answers_tx.send(answers);
+            });
+        }
+        let answers = answers_rx
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("a command waited behind the stop");
+        for answer in answers {
+            assert_eq!(answer, Err(CAPTURE_BUSY.to_string()));
+        }
+        {
+            let rec = rec.lock().unwrap();
+            assert!(!rec.started);
+            assert_eq!(rec.barrier_calls, 0);
+            assert_eq!(rec.recording_contexts, None);
+        }
+
+        // The worker answers: the stop reports, and commands are taken again.
+        release_tx.send(()).unwrap();
+        let report = stopping.join().unwrap().unwrap();
+        assert_eq!(report.barrier_id, 1);
+        assert_eq!(commit_barrier_impl(&cap).unwrap().barrier_id, 2);
+    }
+
+    /// The stop and the commit are the commands that can wait on a worker:
+    /// both are declared to run off the window's thread.
+    #[test]
+    fn the_stop_and_the_commit_run_off_the_windows_thread() {
+        let source = include_str!("commands.rs");
+        for command in ["pub fn stop_capture(", "pub fn commit_barrier("] {
+            let at = source.find(command).expect(command);
+            let before = source[..at].trim_end();
+            assert!(
+                before.ends_with("#[tauri::command(async)]"),
+                "{command} is not declared async"
+            );
+        }
     }
 
     // ── start_capture_impl ──────────────────────────────────────────────────

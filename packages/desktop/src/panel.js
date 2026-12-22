@@ -267,6 +267,14 @@ let activeSteps = [];
 let isRecording = false;
 let pendingCount = 0;
 let commitInProgress = false;
+// A stop of the capture waits for the capture's workers and can take seconds.
+// While one runs, on its own or inside a commit, no second stop, commit or
+// start is begun (closeInFlight), and the panel shows that it is working.
+let stopsInFlight = 0;
+// Whether the commit running began while recording, and whether Pause was
+// pressed during it: the commit then leaves the capture stopped.
+let commitWasRecording = false;
+let pauseAfterCommit = false;
 let rerecordLogicalId = null;
 let previousRecordingView = null;
 let dispatchSettings = { endpointUrl: null, apiKey: null };
@@ -772,17 +780,38 @@ function updateBreadcrumb(viewKey) {
  * arrive apart from the stop's result), so the discard that follows also
  * discards them.
  */
+function closeInFlight() {
+  return stopsInFlight > 0 || commitInProgress;
+}
+
+/**
+ * Stop the capture: every stop the panel makes. `complete` waits for what the
+ * stop drains (DCP-2), as a commit and a discard need.
+ */
+async function stopCapture(complete) {
+  stopsInFlight += 1;
+  updateRecordingUI();
+  try {
+    if (complete) await stopWithCompleteness();
+    else await invoke('stop_capture');
+  } finally {
+    stopsInFlight -= 1;
+    updateRecordingUI();
+  }
+}
+
 async function stopCaptureToLeave() {
   if (!isRecording) return;
   if (rerecordLogicalId !== null) {
-    await stopWithCompleteness();
+    await stopCapture(true);
   } else {
-    await invoke('stop_capture');
+    await stopCapture(false);
   }
   isRecording = false;
 }
 
 bcProjects.addEventListener('click', async () => {
+  if (closeInFlight()) return;
   const wasRecordingOpen = activeRecording !== null;
   await stopCaptureToLeave();
   activeProject = null;
@@ -793,6 +822,7 @@ bcProjects.addEventListener('click', async () => {
 });
 
 bcProject.addEventListener('click', async () => {
+  if (closeInFlight()) return;
   const wasRecordingOpen = activeRecording !== null;
   await stopCaptureToLeave();
   activeRecording = null;
@@ -1014,11 +1044,12 @@ btnNewRecording.addEventListener('click', () => {
 btnNewRecordingCancel.addEventListener('click', () => showView('project'));
 
 btnNewRecordingCreate.addEventListener('click', async () => {
+  if (closeInFlight()) return;
   const name = newRecordingName.value.trim() || 'Untitled Recording';
   // Waited for (DCP-2: what a stop drains arrives apart from its result), so
   // the discard below takes it too and none of it lands in the new recording.
   if (isRecording) {
-    await stopWithCompleteness();
+    await stopCapture(true);
     isRecording = false;
   }
   const recording = createRecording(activeProject, name);
@@ -1053,9 +1084,10 @@ function openRecording(recording_id) {
 }
 
 async function deleteRecording(recording_id, name) {
+  if (closeInFlight()) return;
   if (!(await confirm(`Delete recording "${name}"? This cannot be undone.`))) return;
   if (isRecording) {
-    await invoke('stop_capture');
+    await stopCapture(false);
     isRecording = false;
   }
   activeProject.recordings = activeProject.recordings.filter(
@@ -1216,9 +1248,24 @@ const SVG_PAUSE = `<svg viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org
 const SVG_RESUME = `<svg viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M6 4l10 6-10 6V4z" fill="currentColor"/></svg>`;
 const SVG_REC_DOT = `<svg viewBox="0 0 20 20" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><circle cx="10" cy="10" r="5" fill="currentColor"/></svg>`;
 
+function setBusy(button, busy) {
+  if (busy) button.setAttribute('aria-busy', 'true');
+  else button.removeAttribute('aria-busy');
+}
+
 function updateRecordingUI() {
+  // A stop running outside a commit, or a Pause pressed during a commit.
+  const pausing = pauseAfterCommit || (stopsInFlight > 0 && !commitInProgress);
+  btnToggleRecording.disabled = pausing;
+  setBusy(btnToggleRecording, pausing);
+  setBusy(btnCommitStep, commitInProgress);
+  setBusy(btnCommitStepSimple, commitInProgress);
+  updateCommitButton();
   if (!isRecording) captureWarning.classList.add('hidden');
-  if (isRecording) {
+  if (pausing) {
+    recordingBadge.textContent = 'Pausing…';
+    recordingBadge.className = 'badge badge--idle';
+  } else if (isRecording) {
     recordingBadge.innerHTML = `${SVG_REC_DOT} Recording`;
     recordingBadge.className = 'badge badge--recording';
     btnToggleRecording.innerHTML = `${SVG_PAUSE} <span class="btn-label">Pause</span>`;
@@ -1251,8 +1298,18 @@ recordingTitle.addEventListener('keydown', (e) => {
 });
 
 btnToggleRecording.addEventListener('click', async () => {
+  if (commitInProgress) {
+    // Pause pressed while a commit is stopping the capture: the capture is
+    // already stopping, and the commit leaves it stopped.
+    if (commitWasRecording && !pauseAfterCommit) {
+      pauseAfterCommit = true;
+      updateRecordingUI();
+    }
+    return;
+  }
+  if (closeInFlight()) return;
   if (isRecording) {
-    await invoke('stop_capture');
+    await stopCapture(false);
     isRecording = false;
   } else if (rerecordLogicalId !== null) {
     await startCapture();
@@ -1270,9 +1327,12 @@ narrationInput.addEventListener('input', () => updateCommitButton());
 
 function updateCommitButton() {
   // Narration mode: need text + pending actions
-  btnCommitStep.disabled = narrationInput.value.trim().length === 0 || pendingCount === 0;
+  // Neither while a stop runs outside a commit.
+  const stopping = stopsInFlight > 0 && !commitInProgress;
+  btnCommitStep.disabled =
+    stopping || narrationInput.value.trim().length === 0 || pendingCount === 0;
   // Simple mode: only need pending actions (no text required)
-  btnCommitStepSimple.disabled = pendingCount === 0;
+  btnCommitStepSimple.disabled = stopping || pendingCount === 0;
 }
 
 btnCommitStep.addEventListener('click', () =>
@@ -1293,9 +1353,10 @@ btnClearStep.addEventListener('click', async () => {
  * (DCP-20, docent#1125).
  */
 async function clearStep() {
+  if (closeInFlight()) return;
   const wasRecording = isRecording;
   if (wasRecording) {
-    await stopWithCompleteness();
+    await stopCapture(true);
     isRecording = false;
   }
   adapter.clearPendingActions();
@@ -1331,8 +1392,10 @@ btnClearStepSimple.addEventListener('click', async () => {
 });
 
 async function commitStepSimple(logicalId) {
-  if (commitInProgress) return;
+  if (closeInFlight()) return;
   commitInProgress = true;
+  commitWasRecording = isRecording;
+  updateRecordingUI();
   try {
     const stepType = document.querySelector('input[name="step-type"]:checked')?.value ?? 'action';
     const expect =
@@ -1346,7 +1409,7 @@ async function commitStepSimple(logicalId) {
       // Stop capture and run the fused in-order flush barrier in one call, so
       // every action drained on stop is inserted before we collect this step
       // (docent#298; desktop capture-principles DCP-2 owns the guarantee).
-      await stopWithCompleteness();
+      await stopCapture(true);
       isRecording = false;
     } else {
       // Not recording — nothing is in flight; just normalise the pending list.
@@ -1381,13 +1444,16 @@ async function commitStepSimple(logicalId) {
     endRerecord();
     focusNextStepStart(btnCommitStepSimple);
 
-    if (wasRecording) {
+    if (wasRecording && !pauseAfterCommit) {
       await startPlainCapture();
       isRecording = true;
     }
-    updateRecordingUI();
   } finally {
     commitInProgress = false;
+    commitWasRecording = false;
+    pauseAfterCommit = false;
+    updateRecordingUI();
+    updateCommitButton();
   }
 }
 
@@ -1434,8 +1500,10 @@ function focusNextStepStart(commitButton) {
 }
 
 async function commitStep(inputEl, source, logicalId) {
-  if (commitInProgress) return;
+  if (closeInFlight()) return;
   commitInProgress = true;
+  commitWasRecording = isRecording;
+  updateRecordingUI();
   try {
     const narration = inputEl.value.trim();
     if (!narration) return;
@@ -1446,7 +1514,7 @@ async function commitStep(inputEl, source, logicalId) {
       // Stop capture and run the fused in-order flush barrier in one call, so
       // every action drained on stop is inserted before we collect this step
       // (docent#298; desktop capture-principles DCP-2 owns the guarantee).
-      await stopWithCompleteness();
+      await stopCapture(true);
       isRecording = false;
     } else {
       // Not recording — nothing is in flight; just normalise the pending list.
@@ -1481,13 +1549,16 @@ async function commitStep(inputEl, source, logicalId) {
     endRerecord();
     focusNextStepStart(btnCommitStep);
 
-    if (wasRecording) {
+    if (wasRecording && !pauseAfterCommit) {
       await startPlainCapture();
       isRecording = true;
     }
-    updateRecordingUI();
   } finally {
     commitInProgress = false;
+    commitWasRecording = false;
+    pauseAfterCommit = false;
+    updateRecordingUI();
+    updateCommitButton();
   }
 }
 
@@ -1532,12 +1603,13 @@ function renderStepList() {
 // ─── Re-record ────────────────────────────────────────────────────────────────
 
 async function openRerecord(step) {
+  if (closeInFlight()) return;
   rerecordLogicalId = step.logical_id;
   previousRecordingView = isRecording;
   // Waited for, so the discard below takes what the stop drains too: it
   // belongs to the step left, not to the re-record's take (DCP-2).
   if (isRecording) {
-    await stopWithCompleteness();
+    await stopCapture(true);
     isRecording = false;
   }
   adapter.clearPendingActions();
@@ -1620,6 +1692,7 @@ function discardRerecord() {
 }
 
 btnRerecordCancel.addEventListener('click', async () => {
+  if (closeInFlight()) return;
   const wasRecordingBefore = previousRecordingView;
   const resume = wasRecordingBefore && isRecording;
   // The capture is stopped first and waited for (DCP-2: what its stop drains
@@ -1627,8 +1700,8 @@ btnRerecordCancel.addEventListener('click', async () => {
   // what the stop drains: typing still open in its field belongs to the
   // re-record (#980). A re-record paused after a recording that was running
   // has no capture to stop.
-  if (isRecording) await stopWithCompleteness();
-  else if (!wasRecordingBefore) await invoke('stop_capture');
+  if (isRecording) await stopCapture(true);
+  else if (!wasRecordingBefore) await stopCapture(false);
   isRecording = false;
   discardRerecord();
   settleFocus('recording');

@@ -63,6 +63,12 @@ A fallback drain preserves completeness and trades marker-exact ordering: delive
 
 A marker that arrives before the commit starts waiting still satisfies the wait, and a duplicate marker for an already-collected barrier is inert. A barrier run with no active capture reports that nothing was buffered and that no barrier ran, and the commit collects immediately.
 
+A stop of the capture, on Pause or inside a step commit, runs the barrier and then waits for the workers, off the window's thread, so the window answers while it waits. These rules hold for it:
+
+- Once the input thread has passed the stop's flush on, it sends no further event: what the person does after pressing Pause, or while a commit stops the capture, is not recorded, however long the stop waits.
+- While a stop or a commit runs, every other capture command is refused, not queued behind it. The panel begins no second stop, commit or start meanwhile, shows the commit button as busy, and shows "Pausing…" while a stop runs outside a commit.
+- A Pause pressed while a commit stops the capture is shown at once, and the commit leaves the capture stopped.
+
 [The capture pipeline](capture-pipeline.md#the-commit-flush-barrier) states why the commit waits for the marker on the action stream, and why the barrier does not wait on sequence numbers and its report holds no per-id account.
 
 ---

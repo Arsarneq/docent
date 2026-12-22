@@ -182,6 +182,9 @@ enum BridgeMessage {
 struct FlushRequest {
     barrier_id: u64,
     done: std::sync::mpsc::Sender<Vec<usize>>,
+    /// The flush of a stop: once the Input_Thread has passed it on, it sends
+    /// nothing more ([`INPUT_CLOSING`]).
+    closing: bool,
 }
 
 /// Shared queue of pending commit-barrier requests (command thread → Input_Thread).
@@ -568,6 +571,10 @@ thread_local! {
     /// Shared queue of pending commit-barrier requests (docent#298). The command
     /// thread pushes a [`FlushRequest`] and posts `WM_APP_FLUSH`; the message
     /// pump pops it here and forwards it onto `INPUT_RAW_SENDER`.
+    /// Set when the Input_Thread passes a stop's flush on: from then on it
+    /// sends no event, so nothing done after a stop began is recorded while
+    /// the stop waits for the workers. Cleared when a capture starts.
+    static INPUT_CLOSING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static INPUT_FLUSH_REQUESTS: std::cell::RefCell<Option<FlushQueue>> =
         const { std::cell::RefCell::new(None) };
 
@@ -931,9 +938,19 @@ impl WindowsCapture {
         self.run_flush_barrier_with(FLUSH_BARRIER_TIMEOUT + Duration::from_secs(1))
     }
 
+    /// The flush barrier of a stop: [`run_flush_barrier`](Self::run_flush_barrier),
+    /// and the Input_Thread sends nothing after it.
+    fn run_closing_barrier(&self) -> BarrierReport {
+        self.run_barrier(FLUSH_BARRIER_TIMEOUT + Duration::from_secs(1), true)
+    }
+
     /// [`run_flush_barrier`](Self::run_flush_barrier) with an explicit bound on
     /// the report wait (for testing the timeout/fallback arm deterministically).
     fn run_flush_barrier_with(&self, report_timeout: Duration) -> BarrierReport {
+        self.run_barrier(report_timeout, false)
+    }
+
+    fn run_barrier(&self, report_timeout: Duration, closing: bool) -> BarrierReport {
         let (Some(tid), Some(requests), Some(directory), Some(sender)) = (
             self.input_thread_id,
             self.flush_requests.as_ref(),
@@ -954,6 +971,7 @@ impl WindowsCapture {
             queue.push_back(FlushRequest {
                 barrier_id,
                 done: done_tx,
+                closing,
             });
         }
 
@@ -1478,7 +1496,7 @@ impl CaptureLayer for WindowsCapture {
         // and working with self-capture exclusion off. The subsequent shutdown
         // drain is idempotent over the same buffers (whoever drains first empties
         // them; a later drain finds nothing to re-emit).
-        let report = self.run_flush_barrier();
+        let report = self.run_closing_barrier();
 
         // Signal the Input_Thread to stop.
         self.active.store(false, Ordering::SeqCst);
@@ -1683,6 +1701,7 @@ fn input_thread_main(
     INPUT_EXCLUDED_PID.with(|p| *p.borrow_mut() = Some(excluded_pid));
     INPUT_INCLUDED_PID.with(|p| *p.borrow_mut() = Some(included_pid));
     INPUT_FLUSH_REQUESTS.with(|q| *q.borrow_mut() = Some(flush_requests));
+    INPUT_CLOSING.with(|c| c.set(false));
     INPUT_TIMINGS.with(|t| *t.borrow_mut() = Some(timings));
     INPUT_CONTEXTS.with(|c| *c.borrow_mut() = contexts);
 
@@ -2388,6 +2407,10 @@ fn input_parent_of(window_handle: i64) -> i64 {
 
 /// Assign a sequence ID and send a `RawEvent` to the bridge thread.
 fn input_send_raw_event(mut event: RawEvent) {
+    // A stop has begun: what happens from here on is not recorded.
+    if INPUT_CLOSING.with(|c| c.get()) {
+        return;
+    }
     event.focus_epoch = FOCUS_EPOCH.load(Ordering::SeqCst);
     // Assign monotonic sequence ID.
     let seq_id = INPUT_SEQUENCE_COUNTER.with(|c| {
@@ -2489,12 +2512,20 @@ fn input_send_unrecorded_key(
 fn input_forward_flush() {
     let request =
         INPUT_FLUSH_REQUESTS.with(|q| q.borrow().as_ref().and_then(|q| q.lock().ok()?.pop_front()));
-    if let Some(FlushRequest { barrier_id, done }) = request {
+    if let Some(FlushRequest {
+        barrier_id,
+        done,
+        closing,
+    }) = request
+    {
         INPUT_RAW_SENDER.with(|s| {
             if let Some(sender) = s.borrow().as_ref() {
                 let _ = sender.send(BridgeMessage::Flush { barrier_id, done });
             }
         });
+        if closing {
+            INPUT_CLOSING.with(|c| c.set(true));
+        }
     }
 }
 
@@ -11025,6 +11056,53 @@ mod file_dialog_read_tests {
             window_at_input: None,
             file_dialog_at_input: None,
         }
+    }
+
+    /// Once the Input_Thread has passed a stop's flush on, it sends nothing
+    /// more: what the person does after pressing Pause, or while a commit
+    /// stops the capture, is not recorded, however long the stop then waits
+    /// for a worker. A commit's flush with the capture left running stops
+    /// nothing.
+    #[test]
+    fn nothing_is_sent_once_a_stops_flush_has_passed() {
+        use std::collections::VecDeque;
+        let (tx, rx) = std::sync::mpsc::channel::<super::BridgeMessage>();
+        let queue: super::FlushQueue = Arc::new(Mutex::new(VecDeque::new()));
+        super::INPUT_RAW_SENDER.with(|s| *s.borrow_mut() = Some(tx));
+        super::INPUT_FLUSH_REQUESTS.with(|q| *q.borrow_mut() = Some(Arc::clone(&queue)));
+        super::INPUT_CLOSING.with(|c| c.set(false));
+        let request = |barrier_id, closing| super::FlushRequest {
+            barrier_id,
+            done: std::sync::mpsc::channel().0,
+            closing,
+        };
+
+        // A commit's flush: the event after it is sent.
+        queue.lock().unwrap().push_back(request(1, false));
+        super::input_forward_flush();
+        super::input_send_raw_event(selection_event(1));
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(super::BridgeMessage::Flush { barrier_id: 1, .. })
+        ));
+        assert!(matches!(rx.try_recv(), Ok(super::BridgeMessage::Event(_))));
+
+        // A stop's flush: nothing follows it.
+        queue.lock().unwrap().push_back(request(2, true));
+        super::input_forward_flush();
+        super::input_send_raw_event(selection_event(1));
+        assert!(matches!(
+            rx.try_recv(),
+            Ok(super::BridgeMessage::Flush { barrier_id: 2, .. })
+        ));
+        assert!(
+            rx.try_recv().is_err(),
+            "an event was sent after the stop began"
+        );
+
+        super::INPUT_CLOSING.with(|c| c.set(false));
+        super::INPUT_FLUSH_REQUESTS.with(|q| *q.borrow_mut() = None);
+        super::INPUT_RAW_SENDER.with(|s| *s.borrow_mut() = None);
     }
 
     // -- what provides a described element, and the scope filters ------------
