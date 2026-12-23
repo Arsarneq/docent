@@ -111,16 +111,13 @@ slower machine, and a slow success is not a failed replay.
 Known, documented places where the recording alone is not enough — learned
 here, not from a failed replay:
 
-- **Masked sensitive values** — parameter slots by design (see Scope
-  Boundaries).
-- **Text a paste or a drop brings in** — the paste or the drag is recorded,
-  and the text it brings into a field is the consumer's to supply where the
-  recording does not bring it in again (see Scope Boundaries).
+- **What [Scope Boundaries](#scope-boundaries) leaves to the consumer** —
+  masked values, the text a paste or a drop brings in, and the language the
+  application shows among them.
 - **Coordinate-mode actions** — when no accessibility description was
   available, an action carries a screen point and window geometry instead of
   element identity; reproduction depends on reproducing that geometry, and no
   element-level claims are made (core CP-18).
-- **The language the application shows** — the recording does not measure it. An element's `language` is the application's declaration, which can be missing or differ from the text shown, and `preferred_languages` states what the application was offered, not what it chose.
 - **Interactions outside the capture surface** — each platform enumerates the
   surface its capture layer observes and treats it as closed: an interaction
   that reaches none of it is not captured, with no per-case listing to go
