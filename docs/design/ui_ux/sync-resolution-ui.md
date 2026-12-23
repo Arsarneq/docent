@@ -12,7 +12,7 @@ Both panels derive and render this UI from the shared [`sync-conflict-ui.js`](..
 - The extension panel asks its worker for the projects held here to draw an item or the projects list. Where the worker does not give them, an item is not opened, one already shown that still needs resolving stays as it was drawn, and the projects list shows no badges; the panel says what it could not load. The desktop panel holds the projects itself.
 - Two kinds, labeled **Review** and **Conflict**, distinguished by the same label and style modifier wherever they appear. Each badge's tooltip states the action it asks for.
 - A recording that needs attention always shows its own badge on its row.
-- A project row can carry up to three badges at once, deduplicated by kind, in this order (conflicts, the forced choice, read ahead of reviews):
+- A project row can carry up to three badges at once, one of each of these, in this order (among the rolled-up two, the conflict, the forced choice, reads ahead of the review):
   1. the project unit's own badge, when the project's name-and-metadata unit itself needs attention;
   2. one rolled-up recording-conflict badge, when any child recording is in conflict;
   3. one rolled-up recording-review badge.

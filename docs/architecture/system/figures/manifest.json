@@ -1,11 +1,11 @@
 {
   "tool": "likec4@1.62.0",
-  "sources": "3f380551b9d4e3f362eba3d5321ea347aa32a1d4d499c48bcf0304143ed40417",
+  "sources": "864c61e5e2feee4f08934d9dd5ef31a6c1b284fd9d2c947e20a1a515d5b0ee9f",
   "pictures": {
     "context.png": "32f1d2a21298db8bde83f50807d0392a2c331a388d7e00f2671ae17f2aa63ef3",
-    "desktop.png": "3ee621db82cb3b05e50527d6c8553280ef14ba89d5b31a71177fd3d3c36dbe3c",
+    "desktop.png": "1be9dffd9a1855e3587b37d1ed9823f32af8d5f9272b108648265afbf93faa7e",
     "desktopStep.png": "72cd12cef1c4c9c33dc6ca36fbbec54821e230296c24b86adec69db29f4cd440",
-    "extension.png": "b6d65f33d30465693b8eb28879c7133c47ba796b07886ff9feb26b22e339e8ca",
+    "extension.png": "4d8aa3b55b6cac3c218197cebc991b83e95a6b196adc7f724d0f144f7a1c5427",
     "extensionStep.png": "e6d0f42aac4c9d57382b16fa9f11c2536732f38c7a47c1b7a2fad5ee1d06f232",
     "syncCycle.png": "ab16a265ba42258ce969c8395aa9775d9f382f5e80fe058173eeefaccd62332a"
   }

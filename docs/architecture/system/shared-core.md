@@ -141,7 +141,12 @@ The same click gives the same result on both platforms, with one difference: the
 
 ## Shared views — one fragment, two shells
 
-[`scripts/inject-shared-views.js`](../../../scripts/inject-shared-views.js) assembles each platform's panel page from two committed sources: the platform's document shell (`index.shell.html`) and the single shared fragment `packages/shared/views/views.html`, which replaces the shell's `<!-- SHARED_VIEWS -->` marker. The desktop assembly applies one transform: the theme option label "Follow browser" becomes "Follow system". So both panels render the same view markup. The shared `views/panel.css` styles it, and the rendering functions in `views/render.js` populate it. The `views/render.js` functions are pure, with no DOM manipulation and no platform calls: each returns an HTML string, except `deleteProjectQuestionText`, which returns plain text for a confirm question (the [panel's own dialog](#the-panels-own-dialog-and-notice)). So how a step or action is rendered, and what a shared dialog asks, is defined once.
+[`scripts/inject-shared-views.js`](../../../scripts/inject-shared-views.js) assembles each platform's panel page from two committed sources: the platform's document shell (`index.shell.html`) and the single shared fragment `packages/shared/views/views.html`, which replaces the shell's `<!-- SHARED_VIEWS -->` marker. The desktop assembly applies one transform: the theme option label "Follow browser" becomes "Follow system". So both panels render the same view markup. The shared `views/panel.css` styles it, and the rendering functions in `views/render.js` populate it. The `views/render.js` functions are pure, with no DOM manipulation and no platform calls, so how a step or action is rendered, and what a shared dialog asks, is defined once. Each function that renders returns HTML: the lists (projects, recordings, steps, a step's actions) as one string per row, the rest as one string. The others return no HTML:
+
+- `deleteProjectQuestionText`: the plain text of a confirm question (the [panel's own dialog](#the-panels-own-dialog-and-notice));
+- `stepKeyAction`: what a key on a step does;
+- `movedOrder`: the order after a step is moved by keyboard;
+- `movedStatusText`: the text that says where the step went.
 
 The two shells differ in:
 

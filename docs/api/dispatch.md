@@ -265,7 +265,7 @@ body is read, whether or not the bound transport listens to the seam's
 `signal`; a caller's `signal` still aborts it sooner. A request past the bound
 rejects with a message that says it timed out.
 
-- **Extension** — leaves the seam unbound: requests go through the webview's
+- **Extension** — leaves the seam unbound: requests go through the browser's
   `fetch`, and the extension's `<all_urls>` host permissions bypass the
   browser's CORS at the network layer.
 - **Desktop** — binds a native transport: each request crosses into Rust via

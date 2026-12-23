@@ -47,16 +47,17 @@ The side panel also hosts the opt-in [local control channel](../../../api/contro
 
 ## Lifecycle and the persisted-state model
 
-An MV3 service worker is event-driven: the browser starts it to deliver an event and suspends it again after an idle period. The extension makes a suspension invisible to the user: capture, the pending buffer and background sync all survive it.
+An MV3 service worker is event-driven: the browser starts it to deliver an event and suspends it again after an idle period. Capture, the pending buffer and background sync all survive a suspension. One thing does not, the keys held in the frames of a tab (ERT-1, below).
 
 **ERT-1.** Every fact the user's work depends on across a worker suspension
 MUST be held in `chrome.storage`, never only in worker memory. The worker's
-in-memory state is limited to five classes, each safe to lose with the
-worker:
+in-memory state is limited to six classes. The first five are safe to lose
+with the worker; what losing the sixth costs, its bullet states:
 
 - **Mirrors of persisted keys** — the model working copy (`projects`,
   `activeProjectId`, `activeRecordingId`), the live `recording` flag and
-  pending-action count (`liveRecording`, `livePendingCount`), the
+  pending-action count (`liveRecording`, `livePendingCount`), the actions that
+  wait in no step (`waitingActions`), the
   storage-pressure gate
   ([ECP-11](capture-principles.md#storage-pressure)), and the Auto-Sync
   trigger wiring; each is restored or re-derived from storage at every
@@ -83,7 +84,11 @@ worker:
   panel messages (`messagesInFlight`, `idleWaiters`, `stepHeld`,
   `stepAdoptions`); the tab-created handling still running per tab
   (`tabCreations`), which a navigation in that tab waits for so the tab's
-  `context_open` is written ahead of it; and the timer that keeps the worker
+  `context_open` is written ahead of it; the holds that keep a
+  frame's append behind the other frames' typing or answers on held keys
+  (`pressHolds`); the count of capture
+  stops, by which a start under way learns that one came meanwhile
+  (`captureStops`); and the timer that keeps the worker
   busy while a cycle runs. Each holds no data of its own, only the order of work on
   persisted keys; a stop ends a cycle under way, which leaves the sync state
   as its last persist wrote it
@@ -93,6 +98,12 @@ worker:
   has not reported since. Safe to lose: a step after a start either learns
   every open panel's view again or halts with nothing written (the
   [port](#message-protocol) and the [step's wait](#panel-protocol) state how).
+- **The keys held in the frames of a tab**, as its recorders report them
+  (`heldKeysRelay`). Not safe to lose: a key held in another frame when
+  the browser suspended the worker is missing from an action's `held_keys`, a
+  departure
+  [ECP-12](capture-principles.md#exceptions-within-the-surface) states
+  ([docent#782](https://github.com/Arsarneq/docent/issues/782)).
 
 A change that introduces worker in-memory state MUST place it in one of
 these classes or extend this enumeration in the same change.
@@ -199,7 +210,7 @@ The panel↔worker surface has exactly four channels:
 | The `docent-panel` port   | panel to worker            | `PANEL_VIEW`, with the `recording_id` the panel's view shows or none and the `panel_id` the panel gave itself, posted each time the view changes. The worker drops a panel's view when its port disconnects.                                                          |
 | `SYNC_CYCLE_ENDED`        | worker to every open panel | One notice once a sync cycle has ended, manual or automatic, with the `cycle` id of a manual sync's `SYNC_RUN` or none. Each panel then looks again at what it shows, except the panel whose `SYNC_RUN` gave that id, which looks again when its request is answered. |
 
-Each open panel holds its port for as long as it is open. When the browser stops the worker the port disconnects, and the panel opens it again with its view, which starts the worker again at once. A port that disconnects within a second of opening is opened again at most three times in a row; after that the panel opens it again at its next view change or message. A panel with no port open, one just loaded among them, reports its view on a new port before it sends a message, so its first report never waits on a message the reconcile step holds. So while a panel is open the worker restarts about once per idle period (some 30 seconds). A start runs only the [restore block](#startup), which reads storage and keeps the backstop alarm the browser holds, so these restarts cost a storage read each and lose nothing ([ERT-1](#lifecycle-and-the-persisted-state-model)).
+Each open panel holds its port for as long as it is open. When the browser stops the worker the port disconnects, and the panel opens it again with its view, which starts the worker again at once. A port that disconnects within a second of opening is opened again at most three times in a row; after that the panel opens it again at its next view change or message. A panel with no port open, one just loaded among them, reports its view on a new port before it sends a message, so its first report never waits on a message the reconcile step holds. So while a panel is open the worker restarts about once per idle period (some 30 seconds). A start runs only the [restore block](#startup), which reads storage and keeps the backstop alarm the browser holds, so these restarts cost a storage read each and lose nothing but the keys held in the frames of a tab ([ERT-1](#lifecycle-and-the-persisted-state-model)).
 
 **ERT-4.** The dispatcher's serviced surface is exactly the two enumerations
 this section states — the capture-path table's message types, serviced by the

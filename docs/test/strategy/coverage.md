@@ -36,7 +36,7 @@ defines.
 
 ## Closed-world tracked-file lists (e2e and desktop integration)
 
-**COV-3.** The two browser-driven Playwright suites cannot instrument source
+**COV-3.** The two browser-driven Playwright suites that report coverage cannot instrument source
 files the way the unit runners do — they collect raw V8 coverage from live pages
 and convert it to lcov afterwards. Each conversion filters the raw entries
 against a **hard-coded, closed list** of source files and drops everything else:
