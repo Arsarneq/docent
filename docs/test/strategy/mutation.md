@@ -148,7 +148,7 @@ configuration to them
 ## Thresholds
 
 - **MUT-5.** **Stryker breaks just below the measured score.** Each config's `thresholds.break`
-  is set a point or two under the last measured mutation score, so a score
+  is set two to three points under the last measured mutation score, so a score
   _regression_ reddens the weekly run instead of drifting silently, while normal
   variance does not. As the score improves, ratchet the break threshold upward — it
   is a floor that follows the real number, not a fixed target.

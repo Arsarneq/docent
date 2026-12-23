@@ -82,14 +82,14 @@ Why the architecture folders nest as they do:
 ### Guides — the project's CI and its docs governance
 
 - [CI gates](guides/ci.md): what CI enforces on a pull request, on `main`, and on a schedule, covering each workflow's gate, the action SHA-pinning policy, and the workflow-security posture.
-- [Running CI locally](guides/local-ci.md): reproduce the CI gates on your own machine, covering per-gate direct commands, whole jobs in containers with [`act`](https://github.com/nektos/act), and the Windows boundary two desktop jobs cannot cross.
+- [Running CI locally](guides/local-ci.md): reproduce the CI gates on your own machine, covering per-gate direct commands, whole jobs in containers with [`act`](https://github.com/nektos/act), and the Windows boundary some desktop jobs cannot cross.
 - [Extending the docs governance](guides/docs-governance.md): the goals a change to the area map, the clause registry or the governance lints preserves; what adding a doc, adding a code file or minting a clause keeps green; and how to pick a passage's form when writing docs.
 
 ## Reference implementations
 
 Runnable, protocol-accurate example artifacts live outside this folder. They are repository and testing artifacts, never shipped in a release:
 
-- [Reference implementations](../reference-implementations/README.md): the index, including the reference server for the [Sync Protocol](api/sync-protocol.md).
+- [Reference implementations](../reference-implementations/README.md): the index, including the reference server for the [Sync Protocol](api/sync-protocol.md), and the control client and the MCP server for the [Local Control Channel](api/control-channel.md).
 
 ## Reserved areas
 

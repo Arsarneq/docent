@@ -34,6 +34,10 @@ backend implements observation, not delivery:
 - **Shared classification logic.** Free of platform API calls, so it compiles on every target:
   - scroll debounce/coalescing, the process-filter base rule and the executable-name comparison (`src/capture/scroll.rs`);
   - timing constants and predicates (`src/capture/timing.rs`);
+  - which keys are down (`src/capture/held_keys.rs`), what a key press means on the keyboard layout (`src/capture/key_value.rs`, `src/capture/layout_file.rs`, `src/capture/waiting_accents.rs`) and the name of the physical key (`src/capture/physical_key.rs`);
+  - which input a selection event follows (`src/capture/selection_input.rs`);
+  - the click's pre-capture within its budget (`src/capture/pre_capture.rs`);
+  - whether the hooks went silent (`src/capture/hook_watch.rs`), and the measurements for diagnosis (`src/capture/hook_diagnostics.rs`, `src/capture/timing_lines.rs`);
   - action/element mapping and the coordinate fallback (`src/capture/action_mapping.rs`, `src/capture/element_mapping.rs`, `src/capture/coordinate.rs`);
   - the value listener's thread, its one watch and what a value-change event leaves, with the platform's side of a watch injected (`src/capture/value_listener.rs`).
 - **The language readers** (`src/capture/language.rs`). The rules that read a platform's answers (a list of language names, a language tag, which locale identifiers name a language) are pure and compile on every target. The module also holds the one read the pipeline makes outside the `AccessibilityBackend` trait: the user's language preference, stamped on every action where it is built, buffered flushes included, which hold no backend. The module picks the platform's reader per target, and a platform with no reader reports none, which a recording states as null.

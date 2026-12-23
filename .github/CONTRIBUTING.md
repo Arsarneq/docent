@@ -10,8 +10,9 @@ Thank you for wanting to contribute. Docent is open source: its code under GPL-3
 2. **Sign the CLA.** All contributors must sign the Contributor License Agreement.
    When you open a pull request, the CLA Assistant bot will prompt you
    automatically, and its check stays red until you post the exact signing
-   comment it requests. You sign once: the recorded signature covers all your
-   future PRs. Where the record lives and which bot accounts skip the prompt
+   comment it requests. You sign once per version of the agreement: the
+   recorded signature covers all your future PRs until a new version asks you
+   to sign again. Where the record lives and which bot accounts skip the prompt
    are described in the
    [CI gates guide](../docs/guides/ci.md#cla-assistant).
 

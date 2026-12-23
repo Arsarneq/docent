@@ -227,8 +227,9 @@ the client sends the project's recordings with their full step history, and the
 server stores it as received (apart from what SP-5 permits a server to add at
 storage time), replacing any prior stored copy.
 The client assembles the body per recording (see [Push phase](#push-phase)), but
-that assembly is invisible to the server, which neither reconstructs nor
-interprets it.
+that assembly is invisible to the server, which does not reconstruct it and
+interprets nothing in it beyond the `project_id`, which it checks (below), and
+the `name` its [manifest](#get-projects) lists.
 
 The `Content-Type` header is always `application/json`. The `Authorization`
 header is present only when an API key is configured.

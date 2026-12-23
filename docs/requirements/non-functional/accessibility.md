@@ -107,6 +107,9 @@ From [`views.html`](../../../packages/shared/views/views.html) and
   opened answers nothing. When it closes, focus is where the rule
   above puts it.
   The notice beside it carries `role="status"` and takes no focus.
+- Two more regions with `role="status"` say what the person may have missed:
+  what a sync left out, above the projects list, and what the recording view
+  notes about captured actions in no step.
 - Focus indication: text, textarea, and password inputs replace the default
   outline with an accent border plus a shadow ring; every other control
   keeps the browser's default focus outline (the stylesheet leaves it
@@ -128,13 +131,18 @@ From [`views.html`](../../../packages/shared/views/views.html) and
 
 Outside the fragment each shell adds markup of its own, which the enumeration
 above leaves to the shell. Both shells carry a header with the recording badge,
-a Settings button named by `aria-label`, and the breadcrumb navigation. The
-extension's adds the storage-pressure banner — a `role="status"` region with
-`aria-live="polite"`, so its appearance is announced
-([`index.shell.html`](../../../packages/extension/sidepanel/index.shell.html));
-the desktop's adds its header logo, the target-application selector with a
-refresh button named by `aria-label`, and the self-capture toggle
-([`index.shell.html`](../../../packages/desktop/src/index.shell.html)).
+a Settings button named by `aria-label`, and the breadcrumb navigation. Beyond
+those:
+
+| Shell                                                               | What it adds                                                                    | How it is announced or named                                              |
+| ------------------------------------------------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| [Extension](../../../packages/extension/sidepanel/index.shell.html) | The storage-pressure banner                                                     | `role="status"` with `aria-live="polite"`, so its appearance is announced |
+| Extension                                                           | The Local control button in the header                                          | `aria-label`; `aria-expanded` says whether its group is open              |
+| Extension                                                           | The Local control group                                                         | `aria-label`; the notice in it has `role="status"`                        |
+| Extension                                                           | The indicator shown on every view while the local control channel is on         | `role="status"` with `aria-live="polite"`                                 |
+| [Desktop](../../../packages/desktop/src/index.shell.html)           | The header logo                                                                 | `aria-hidden="true"`, beside the name                                     |
+| Desktop                                                             | The target-application selector, its refresh button and the self-capture toggle | The refresh button by `aria-label`                                        |
+| Desktop                                                             | The warning that the capture hooks went silent                                  | `role="alert"`                                                            |
 
 ## Distinct: accessibility APIs as a capture data source
 

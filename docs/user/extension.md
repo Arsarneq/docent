@@ -152,7 +152,7 @@ A sync follows the main recording events, with bursts of events folded together:
 - closing a recording (leaving its view; closing the side panel is not leaving it, and the backstop sync below carries what follows);
 - creating or deleting a project or recording.
 
-A backstop sync runs about once a minute. It also carries every other kind of edit and brings in other machines' changes. While you are recording, automatic syncs stay quiet. An authentication failure during any sync turns Auto-sync off. Test the connection again to re-enable it.
+A backstop sync runs about once a minute. It also carries every other kind of edit and brings in other machines' changes. While you are recording, automatic syncs stay quiet. An authentication failure during an automatic sync turns Auto-sync off. Test the connection again to re-enable it.
 
 ### Reconciliation toggles
 

@@ -11,7 +11,7 @@ The suite lives in `packages/desktop/tests/integration/`.
 - A `window.__TAURI__` **mock script** is injected at the end of `<head>`, ahead of `panel.js` and past the page's Content-Security-Policy element, so the policy governs it. The page keeps that policy exactly as shipped. The mock is a same-origin external file, because `script-src 'self'` admits one and would refuse an inline script there. So the suite drives the panel, and the mock, under the same policy the application ships.
 - The mock implements the Tauri v2 surface the frontend calls. `core.invoke` handles the backend commands:
   - `load_state`/`save_state` persist to a blob in the page's own tab storage, so it outlives the document. Opening the panel again in the same tab reads back what was last saved (the restart a persistence assertion needs). A fresh test page starts from the empty state.
-  - `start_capture`, `set_target_pid`, `set_self_capture_exclusion` and `set_auto_sync_keepalive` accept and return.
+  - `start_capture`, `set_capture_timings_measuring`, `set_recording_contexts`, `set_target_pid`, `set_self_capture_exclusion` and `set_auto_sync_keepalive` accept and return.
   - `stop_capture` and `commit_barrier` answer the zero barrier report the backend returns when no capture was active, so no barrier engages.
   - `list_windows` returns the windows a spec supplies, and an empty list where it supplies none.
   - `import_file` returns a spec-controlled payload.
