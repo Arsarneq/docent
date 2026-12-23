@@ -17,9 +17,7 @@ Both platforms render the same panel markup. The single shared fragment ([`views
 - the sync resolution view;
 - Settings.
 
-Beside the views the fragment holds a dialog of the panel's own for questions and messages, and a notice for a message nothing waits for ([Shared Core](../../architecture/system/shared-core.md#the-panels-own-dialog-and-notice) owns how they work and which panel uses them).
-
-The desktop assembly applies one deliberate text transform: the theme option "Follow browser" becomes "Follow system" ([Shared Core](../../architecture/system/shared-core.md#shared-views--one-fragment-two-shells) owns it).
+Beside the views the fragment holds the panel's own dialog and notice ([Shared Core](../../architecture/system/shared-core.md#the-panels-own-dialog-and-notice)). The theme option reads "Follow browser" on the extension and "Follow system" on the desktop ([Shared Core](../../architecture/system/shared-core.md#shared-views--one-fragment-two-shells)).
 
 ## The same workflow verbs
 
