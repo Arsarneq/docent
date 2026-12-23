@@ -1317,8 +1317,8 @@
     },
     {
       "path": "packages/shared/tests/unit/view-trail.test.js",
-      "reason": "The views a person came through in the panel, run against the shared module: whether a view shown is one gone on to or come back to, and from which control it was left. The accessibility requirement states where focus goes on a way back, and the unit-suite orientation lists the suite.",
-      "governed-by": ["docs/requirements/non-functional/accessibility.md", "docs/test/unit.md"]
+      "reason": "The views a person came through in the panel, run against the shared module: whether a view shown is one gone on to or come back to, and from which control it was left. The shared interaction model states where focus goes on a way back, and the unit-suite orientation lists the suite.",
+      "governed-by": ["docs/design/ui_ux/shared-interaction-model.md", "docs/test/unit.md"]
     },
     {
       "path": "packages/shared/tests/unit/captured-actions.test.js",

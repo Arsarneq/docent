@@ -36,9 +36,60 @@ The authoring workflow is one design. The user guides document it once, and the 
 
 The behavior behind every verb is the shared layer's: the session model, import acceptance, dispatch delivery, the sync cycle, and the step/action rendering ([what the shared layer contains](../../architecture/system/shared-core.md#what-the-shared-layer-contains)).
 
-## Where focus is
+## Keyboard and focus
 
-Keyboard focus follows one rule on both platforms: a view you open starts where you carry on, going back returns to the control you left, and a redraw leaves you where you were. [Accessibility](../../requirements/non-functional/accessibility.md) owns the rule, with the control each view starts on; the shared layer runs it ([Shared Core](../../architecture/system/shared-core.md#what-the-shared-layer-contains)).
+Three things that are done by clicking or dragging also have a
+keyboard path. The project title and the recording title take focus and
+rename on Enter or Space, as a click does. The step's text, which opens the
+step's recorded actions, takes focus and opens them on Enter or Space. A
+focused step's text moves the step up or down one place on Alt+Up and
+Alt+Down, as a drag does; focus stays on the moved step, which stays in
+view, and a status region says its new place ("Step 2 moved to place 1 of
+3").
+
+Focus is where the person carries on, by one rule in both panels
+([`panel-focus.js`](../../../packages/shared/panel-focus.js)):
+
+- **A view the person opens** has focus on its first field, or on the control
+  it starts from, never one that deletes or discards:
+
+  | View                                                                                    | Focus starts on                                                     |
+  | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+  | Projects list                                                                           | + New                                                               |
+  | New project, New recording                                                              | The name, so it can be typed at once                                |
+  | Project                                                                                 | + New recording                                                     |
+  | Recording                                                                               | "What are you about to do?", or the chosen step type in simple mode |
+  | Choice of recordings to dispatch                                                        | Send all, which opens the confirmation                              |
+  | Dispatch confirmation                                                                   | Send                                                                |
+  | A step's actions, its history, Settings, a dispatch's result, a sync review or conflict | Back                                                                |
+
+- **Going back** returns focus to the control the person left from: the row
+  of the project or recording just open, a step's text, its History, its
+  Re-record, a review or conflict badge, or the Settings button. Where that
+  row is gone, the row in its place has it.
+- **A press that takes its own control away, or leads on**, passes focus on:
+
+  | What the person did                                       | Focus is on                                                                                                                          |
+  | --------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+  | Pressed a control that waits while it works, as Sync does | That control again, when it is done                                                                                                  |
+  | Deleted a row                                             | The row that takes its place, or the one before where it was the last: on Open, the step's text or the metadata key, never on Delete |
+  | Deleted the last row left                                 | The control the view starts on, or + Add for metadata                                                                                |
+  | Pressed Done this step or Re-record                       | The control a recording starts on                                                                                                    |
+  | Pressed + Add under Metadata                              | The new key                                                                                                                          |
+  | Read a message or dismissed the notice                    | Where the press the message is about leads, and otherwise the control the person came from                                           |
+  | Read a message at startup                                 | The control the first view starts on                                                                                                 |
+
+- **An address or a port that is refused** has focus in its field, which is
+  marked invalid and names the error's text as its description.
+- **A redraw the person did not ask for**, after a sync for example, keeps
+  focus on the same control, the cursor at its place in the text and the
+  panel scrolled where it was.
+- **Focus moves only as an answer to the person's own action or to keep the
+  control they were on**, and only while the panel has the keyboard, so it is
+  never taken from another window; a move due meanwhile is made when the
+  person returns to the panel. Focus the person moved stays, and where nothing
+  had focus a redraw gives it to nothing. A key press works only the control
+  it went down on, not the one focus moves to, however long it is held.
 
 ## The deliberate platform differences
 
