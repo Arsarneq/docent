@@ -12,11 +12,8 @@
  * navigation and context proxies below (extension capture-principles ECP-7)
  * — through the same queue and chokepoint; this worker owns every
  * pendingActions write (extension runtime ERT-3). The pending buffer and the
- * model are persisted, so they survive SW suspension; worker memory holds
- * only state safe to lose with the worker — mirrors of persisted keys
- * restored at each start, the active-frame registry lazily reseeded on
- * append, and correlation markers whose loss the proxy detections already
- * tolerate (extension runtime ERT-1).
+ * model are persisted, so they survive SW suspension; what worker memory may
+ * hold, and what is lost with it, is in extension runtime ERT-1.
  *
  * Core model and capture keys (chrome.storage.local — the complete key
  * inventory and write ownership is the ERT-3 table in the runtime doc):

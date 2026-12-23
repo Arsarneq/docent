@@ -8,8 +8,7 @@
  * extension's background service worker reuses the Chrome adapter for
  * a subset of them (which members, and why loadValidator is excluded,
  * is noted in the worker's own file, background/service-worker.js).
- * The shared rendering functions in render.js are pure HTML-string
- * functions — they never call the adapter.
+ * The shared functions in render.js are pure — they never call the adapter.
  *
  * Each platform provides its own concrete adapter:
  *   - Chrome extension: adapter-chrome.js (chrome.runtime, chrome.storage)
