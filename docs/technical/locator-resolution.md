@@ -60,22 +60,23 @@ All cross-candidate comparison in this procedure uses this definition.
 
 ## Applicability
 
-**LR-5.** The procedure applies when both preconditions hold; outside them it
-is **inapplicable** — a stated boundary, not an outcome:
+**LR-5.** The procedure applies when **the live scope is uniquely bound**;
+outside that it is **inapplicable** — a stated boundary, not an outcome. The
+scope is the platform's stated measurement scope
+([Session Format — Measurement semantics](../technical/session-format.md#measurement-semantics)):
+the capturing frame's document root, or the acted-on element's top-level
+window. Frame identity is currently carried only by `frame_src` (null for
+the top frame); when it does not identify exactly one live frame,
+multi-frame disambiguation is not yet expressible by the format. Scopes are
+never unioned, and recorded match counts are comparable only under a bound
+scope.
 
-1. **The live scope is uniquely bound.** The scope is the platform's stated
-   measurement scope
-   ([Session Format — Measurement semantics](../technical/session-format.md#measurement-semantics)):
-   the capturing frame's document root, or the acted-on element's top-level
-   window. Frame identity is currently carried only by `frame_src` (null for
-   the top frame); when it does not identify exactly one live frame,
-   multi-frame disambiguation is not yet expressible by the format. Scopes are
-   never unioned, and recorded match counts are comparable only under a bound
-   scope.
-2. **The element carries at least one eligible candidate.** An element with no
-   locator entries has the outcome `no-candidates` — its resolvability is
-   governed by the static sufficiency lint (`element-locators`), not by this
-   procedure. The legacy `selector` string is not a resolution candidate.
+Which locator entries the element carries never makes the procedure
+inapplicable. In a bound scope, an element with no locator entries has the outcome
+`no-candidates`, and one whose entries are all ineligible (LR-8) has the
+outcome `not-resolved`. Whether missing entries are a fault of the recording is
+judged by the static sufficiency lint (`element-locators`), not by this
+procedure. The legacy `selector` string is not a resolution candidate.
 
 **LR-6.** Entries in `locators[]` are independent candidates. Strategy
 uniqueness is not assumed — the schema permits multiple entries with the same
@@ -198,7 +199,7 @@ NOT reduce the distinct count below what the recorded facts disambiguate.
 
 ## Outcomes
 
-**LR-18.** Exactly three:
+**LR-18.** In a uniquely bound scope (LR-5), exactly three:
 
 | Outcome         | Condition                                                                    |
 | --------------- | ---------------------------------------------------------------------------- |
@@ -260,12 +261,13 @@ corroboration-disqualified. Outcome: **not-resolved** (diagnostics: one
 disqualified candidate — wrong-referent evidence; the recorded id was a
 per-load volatile identifier).
 
-**4. No candidates.** The frozen corpus's extension v3.0.0 fixture: elements
+**4. No candidates.** The frozen corpus's extension v3.0.0 fixture, its scope
+taken as bound: elements
 carry the legacy `selector` only, no `locators[]`. Outcome: **no-candidates**
-— governed by the static lint, not this procedure.
+— whether the missing entries are a fault is the static lint's to judge (LR-5).
 
 **5. Ordinal-only element.** Desktop click on the third of five identical
-rows; every candidate is measured with `match_count: 5` and
+rows; every candidate it carries (no `tree_path` among them) is measured with `match_count: 5` and
 `match_index: 2`. Every candidate is non-selecting (multi-match). Outcome:
 **not-resolved** (diagnostics: consistent multi-match with recorded
 ordinals). A consumer MAY apply the recorded ordinal when the live count

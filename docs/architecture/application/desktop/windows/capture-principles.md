@@ -19,15 +19,16 @@ numeric sequence.
 
 ## Architecture
 
-**DCP-1.** Capture runs on five thread roles:
+**DCP-1.** Capture runs on six thread roles:
 
-| Role                   | What it does                                                                                                                                                     |
-| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Input Thread           | Runs the low-level hooks (WH_MOUSE_LL, WH_KEYBOARD_LL). It makes no accessibility call itself.                                                                   |
-| Pre-capture Describers | Read for the mouse hook what a press or its release needs read before it takes effect, one ask at a time, each with its own accessibility client.                |
-| Worker Pool            | 3 threads. They make every other accessibility query and produce ActionEvents.                                                                                   |
-| Bridge Thread          | Dispatches raw events from the input thread to the workers.                                                                                                      |
-| Value Listener         | Watches the value of the field being typed into, one field at a time, and receives the value each change carries (DCP-18). It makes no other accessibility call. |
+| Role                   | What it does                                                                                                                                                      |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Input Thread           | Runs the low-level hooks (WH_MOUSE_LL, WH_KEYBOARD_LL). It makes no accessibility call itself.                                                                    |
+| Pre-capture Describers | Read for the mouse hook what a press or its release needs read before it takes effect, one ask at a time, each with its own accessibility client.                 |
+| Worker Pool            | 3 threads. They make every other accessibility query and produce ActionEvents.                                                                                    |
+| Bridge Thread          | Dispatches raw events from the input thread to the workers.                                                                                                       |
+| Value Listener         | Watches the value of the field being typed into, one field at a time, and receives the value each change carries (DCP-18). It makes no other accessibility call.  |
+| Hook Watcher           | Compares when Windows last saw input by the person with when either hook was last handed one, and sends the notice DCP-22 states. It makes no accessibility call. |
 
 At left, right and middle button-down, the mouse hook asks a pre-capture describer for the element pressed. The element is described while the target window is still alive, before the press takes effect. Its locator match statistics are not measured there (DCP-15). A left click is written on the element its press was made on, so a control that changes what is under the pointer at its press is the one the click names.
 
@@ -86,7 +87,9 @@ The mode is chosen this way for a click, a right-click and a `drop`. A point who
 closed positive-enumeration principle: the two low-level input hooks
 (`WH_MOUSE_LL`, `WH_KEYBOARD_LL`), the correlated WinEvent classes in the
 [Input Correlation](#input-correlation) table, and the window switches and
-OS/shell proxies in the table below. Interactions that would appear covered but
+OS/shell proxies in the table below. The value of the field being typed into can
+also come from the accessibility interface's own value-change event (DCP-18),
+which writes no action of its own. Interactions that would appear covered but
 are not are kept as
 [exceptions within the surface](#exceptions-within-the-surface) (core
 [CP-15](../../../../architecture/system/capture-principles.md#capture-surface)).
@@ -158,7 +161,12 @@ WinEvents are additionally **foreground-gated**: the Input_Thread tracks the
 foreground process — seeded from the foreground window when capture starts,
 updated by foreground-change events and by clicks landing in a different
 top-level window, each only when it passes the scope filters — and a WinEvent other than a
-foreground change MUST NOT be dispatched from any other process, save the destroy of a window whose `context_open` was written (DCP-7): Windows puts another window in front before it reports that destroy. Low-level
+foreground change MUST NOT be dispatched from any other process, save two:
+
+- the destroy of a window whose `context_open` was written (DCP-7): Windows puts another window in front before it reports that destroy;
+- the value change that commits an input method composition pending on its control (DCP-7, DCP-9): the input method can commit once the person has clicked into another program.
+
+Low-level
 input is deliberately not foreground-gated: keyboard input is attributed to
 the foreground window by construction (or to no window, above), and a click into a background window
 is itself the user action that makes that window foreground.
@@ -186,7 +194,7 @@ CP-7):
 | ----------------------------------------------------------------------------------- | ---------------------------------------------------- |
 | Click a different window                                                            | `context_switch` beside the `click` or `right_click` |
 | Alt+Tab                                                                             | `context_switch` beside the `key`                    |
-| Click title bar close (X)                                                           | `context_close`                                      |
+| Click title bar close (X)                                                           | `context_close` beside the `click`                   |
 | File dialog confirmed by its Save or Open button                                    | `file_dialog` beside the `click`                     |
 | File dialog confirmed by a double-click on a file in its item view (DCP-10, DCP-13) | `file_dialog` beside the second `click`              |
 
@@ -205,8 +213,8 @@ dispatched only when correlated with a preceding low-level input event.
 | `EVENT_OBJECT_CREATE`      | Any low-level input | A real top-level window with no parent (no `WS_CHILD` style; `GetParent` returns nothing, which for a popup window is its owner); within `WINDOW_LIFECYCLE_CORRELATION_MS` of an input that is no key the system takes (DCP-14: the task switcher an Alt+Tab shows is not a window the person opened); its open is written by the next row |
 | `EVENT_OBJECT_SHOW`        | Any low-level input | The first showing of a window whose creation passed the row above; within `WINDOW_LIFECYCLE_CORRELATION_MS`. It writes that window's `context_open`, behind the click or drag of a press it comes under; a window destroyed before that press's release writes neither open nor close                                                      |
 | `EVENT_OBJECT_DESTROY`     | Any low-level input | A titled, unowned top-level window whose open was dispatched and whose root is not the foreground window; within `WINDOW_LIFECYCLE_CORRELATION_MS`. Where the window is gone by its destroy, its title, owner and process are those it had at its open                                                                                     |
-| `EVENT_OBJECT_VALUECHANGE` | Keyboard input only | Same root window as keyboard; the commit of an input method composition pending on its control needs neither, also from a program no longer in front (DCP-9)                                                                                                                                                                               |
-| `EVENT_OBJECT_SELECTION`   | Any low-level input | Same root window as the input; one a press made, by a click or a drag, is written after that press's action, and only in a list or combo box the focus is in (session format, `select`); one after a click elsewhere writes nothing (below)                                                                                                |
+| `EVENT_OBJECT_VALUECHANGE` | Keyboard input only | Same root window as keyboard; within `VALUE_CHANGE_CORRELATION_MS`; the commit of an input method composition pending on its control needs none of these, also from a program no longer in front (DCP-9)                                                                                                                                   |
+| `EVENT_OBJECT_SELECTION`   | Any low-level input | Same root window as the input; within `SELECTION_CORRELATION_MS`; one a press made, by a click or a drag, is written after that press's action, and only in a list or combo box the focus is in (session format, `select`); one after a click elsewhere writes nothing (below)                                                             |
 
 An `EVENT_OBJECT_VALUECHANGE` with no keyboard input to correlate with writes
 nothing, unless it commits an input method composition pending on its control

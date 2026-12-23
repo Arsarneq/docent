@@ -6,7 +6,7 @@ The corpus lives under `packages/shared/tests/fixtures/`. Its validating harness
 
 ## Why this exists
 
-When a platform schema is edited, these fixtures answer one question: **would a file exported by an older (or current) version of Docent still import cleanly today?** If a schema change adds a required field, renames a property, or tightens a type, the matching fixtures stop validating and the test fails with a clear diff. A silent backward-compatibility break becomes a loud one.
+When a platform schema is edited, these fixtures answer one question: **does a file exported by an older (or current) version of Docent still have a shape the current schema accepts?** Whether an app imports such a file is decided by its version stamp as well ([SF-13](../technical/session-format.md#import-acceptance)). If a schema change adds a required field, renames a property, or tightens a type, the matching fixtures stop validating and the test fails with a clear diff. A silent backward-compatibility break becomes a loud one.
 
 ## Layout — convention over configuration
 

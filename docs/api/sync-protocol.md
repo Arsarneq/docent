@@ -644,6 +644,10 @@ into the other before comparing reads a round-tripped unit as changed.
 | Diverged               | Both local and incoming differ from baseline (or no baseline), and SP-10 does not attribute the change to this side | Record a **conflict**; defer to the user.                                                                                                                                   |
 | Deletion case          | A unit present in baseline, or a recording deleted here with a version SP-10 keeps, is absent on one side           | Propagate an agreed deletion (of a recording; a project deleted here stays on the server, SP-13), hold a server deletion for review, or record a delete-vs-change conflict. |
 
+Two that are here and not in the pull have nothing to be compared with and take
+no row: a recording with no baseline entry, and a project of which the baseline
+holds nothing. SP-13 states what the push does with them.
+
 Key rules (the headline guarantees; the clauses below state further ones):
 
 - **Safe outcomes are automatic** — adding brand-new units, advancing the
@@ -726,7 +730,7 @@ and a recording with no baseline entry deleted here meanwhile is read as new on
 the server and added back here.
 
 A locked recording is skipped in this phase entirely: its incoming changes are
-neither applied nor offered until a reconcile step finds it no longer open. SP-7 states how a project that
+neither applied nor offered until a reconcile step finds it no longer locked. SP-7 states how a project that
 holds one is held when the server deletes it.
 
 #### What causes a conflict that must be resolved
@@ -777,7 +781,7 @@ so these illustrate the rest:
   fast-forward review is applied automatically; it never auto-resolves a
   divergence.)
 - **Both sides made the identical change.** Already-converged (SP-9, SP-10).
-- **Brand-new unit** on either side — auto-added.
+- **Brand-new unit** — one new on the server is auto-added here; one new here is auto-pushed (SP-9, SP-13).
 - **Agreed deletion** — a unit deleted on one side and unchanged since its baseline on the other, or a recording deleted here whose server version SP-10 attributes to this side, is propagated, except a project deleted here, which stays on the server (SP-13); a server-side deletion of an unchanged unit is a **review**, not a conflict, unless "Auto-accept deletions" is on.
 - **Same-metadata / same-rename on both sides** — identical content is convergence,
   not divergence.
@@ -958,7 +962,7 @@ payload holds.
 
 | Recording                                                                                                                                                                           | Here | In the pull | The payload holds  |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- | ----------- | ------------------ |
-| Neither deferred nor locked: clean brand-new-local, changed-local-outgoing, already-converged, or an auto-applied incoming version                                                  | yes  | either      | its local version  |
+| Neither deferred nor locked: new here with no baseline entry, changed-local-outgoing, already-converged, or an auto-applied incoming version                                        | yes  | either      | its local version  |
 | Deferred (a stored review or conflict, or a pulled version the user declined with the local copy unchanged, SP-18) or locked                                                        | yes  | yes         | its pulled version |
 | Deferred, or locked with a baseline entry: the server deleted it and this client keeps it                                                                                           | yes  | no          | left out           |
 | Locked, with no baseline entry and not deferred                                                                                                                                     | yes  | no          | its local version  |
