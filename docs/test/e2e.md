@@ -55,6 +55,10 @@ Readiness flows recorder → service worker → test, never through the page.
 
 Every wait for capture readiness goes through these helpers, after **every** navigation. The old document's recorder dies with it, and the new document has no recorder until the service worker re-injects on its `webNavigation.onCompleted`. Acting before the beacon races the injection.
 
+### Worker-state handle
+
+What the worker keeps about frames and page-opened tabs does not always show in the captured stream. A spec reads it, plants entries in it, and simulates a suspension's loss of the frame registry through the introspection handle the worker carries ([extension runtime ERT-5](../architecture/application/extension/runtime.md#lifecycle-and-the-persisted-state-model)), by Playwright's `serviceWorker.evaluate`. `registry-departures.spec.js` states what it does each for.
+
 ### Serialization
 
 `workers: 1` — the specs run strictly one at a time. Captured state funnels through `chrome.storage.local`, and the shared fixture keeps a module-level service-worker handle for `setTestContent`. Both assume no second test runs concurrently. Isolation between tests comes from each test's fresh persistent context, not from parallelism.
