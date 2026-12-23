@@ -30,17 +30,15 @@ numeric sequence.
 | Value Listener         | Watches the value of the field being typed into, one field at a time, and receives the value each change carries (DCP-18). It makes no other accessibility call.  |
 | Hook Watcher           | Compares when Windows last saw input by the person with when either hook was last handed one, and sends the notice DCP-22 states. It makes no accessibility call. |
 
-At left, right and middle button-down, the mouse hook asks a pre-capture describer for the element pressed. The element is described while the target window is still alive, before the press takes effect. Its locator match statistics are not measured there (DCP-15). A left click is written on the element its press was made on, so a control that changes what is under the pointer at its press is the one the click names.
+At left, right and middle button-down, the mouse hook asks a pre-capture describer for the element pressed, before the press takes effect. Its locator match statistics are not measured there (DCP-15). A left click is written on the element its press was made on, so a control that changes what is under the pointer at its press is the one the click names.
 
-The hook waits for the answer for at most a budget set at start from the system's low-level hook timeout, so the hook is never held past that timeout, whatever the clicked application does. The hook dispatches every click, in order, whether or not an element came. A click that got none is described by its worker (DCP-13 lists every way a click gets none, and what that costs). The hook's waits dispatch no message, so no other hook call runs inside them.
+The hook is never held past the system's low-level hook timeout, whatever the clicked application does. It dispatches every click, in order, whether or not an element came. A click that got none is described by its worker (DCP-13 lists every way a click gets none, and what that costs).
 
-An application that does not answer costs the pre-capture of its own clicks only, until held describers reach the cap on describer threads alive in the process at a time.
+An application that does not answer costs the pre-capture of its own clicks only, until held describers reach their cap. [The capture pipeline](capture-pipeline.md#pre-capture-at-a-click) states the cap, how long the hook waits, and what that buys.
 
 The keyboard hook asks the focused control's input-method window two questions at each key press, each with a short time limit (DCP-19).
 
-[The capture pipeline](capture-pipeline.md#pre-capture-at-a-click) states how the budget is computed, what it buys, and the cap on describers.
-
-**DCP-22.** A recording does not lose input without saying so. Windows removes a low-level hook that times out and gives the application no sign, and a hook is never handed an input to an application it cannot see. Where Windows saw input by the person more than 2 s after either low-level hook was last handed one, the person gets a warning on the recording view, and the action stream carries a `hook_silent` notice for it. The warning stays until the recording stops or is restarted. It makes no call into another program (core [CP-20](../../../../architecture/system/capture-principles.md#observing-from-outside)). The notice is no action: it is never in the pending list or the file. It says that Windows had input the hooks were not handed, not why, and what the person did in that time is not recorded. [The capture pipeline](capture-pipeline.md#silent-hooks) states the caveats.
+**DCP-22.** A recording does not lose input without saying so. Windows removes a low-level hook that times out and gives the application no sign, and a hook is never handed an input to an application it cannot see (one of a higher integrity level, or the secure desktop, for example). Where Windows saw input by the person more than 2 s after either low-level hook was last handed one, the person gets a warning on the recording view, and the action stream carries a `hook_silent` notice for it. The warning stays until the recording stops or is restarted. While the recording runs, the notice is sent again only after the hooks were handed an input and then fell silent again. It makes no call into another program (core [CP-20](../../../../architecture/system/capture-principles.md#observing-from-outside)). The notice is no action: it is never in the pending list or the file. It says that Windows had input the hooks were not handed, not why, and what the person did in that time is not recorded.
 
 **DCP-2.** Events may arrive out-of-order from workers, and ordering is restored without delaying the user. These three rules hold:
 
@@ -48,21 +46,21 @@ The keyboard hook asks the focused control's input-method window two questions a
 - A scroll carries the id of the last wheel event it holds, so it stands ahead of every action made after it. An event that carries no id is appended at its arrival point.
 - Neither internal ever reaches a stored or exported recording: the sequence id is stripped before the action is stored or exported, and the barrier completion marker below never enters the pending list.
 
-Committing a step applies a **flush barrier**. The backend drains every worker's held buffers (DCP-12) into the action stream and emits a completion marker (the barrier _sentinel_ in the code and its tests) onto that same stream after them. The commit collects the step only once it has received that marker, so a commit never races a still-in-flight or still-buffered action. The commit waits for the marker, not for the drain command to return, and the barrier does not wait on sequence numbers.
+Committing a step applies a **flush barrier**. The backend drains every worker's held buffers (DCP-12) into the action stream and emits a completion marker (the barrier _sentinel_ in the code and its tests) onto that same stream after them. The commit collects the step only once it has received that marker, so a commit never races a still-in-flight or still-buffered action.
 
 The barrier is **bounded** at every tier, and an expired bound MUST be distinguishable from success. It has exactly these three bounds:
 
 | Bound that expires                                                                                    | What happens                                                                                                          | How it is told from success                                                                    |
 | ----------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| A worker does not acknowledge in time (wedged in an unresponsive accessibility call)                  | That worker's buffered actions are drained in place, so its completed actions are never lost, and the commit proceeds | The report counts the workers rescued this way, never a per-id account                         |
+| A worker does not acknowledge in time (wedged in an unresponsive accessibility call)                  | That worker's buffered actions are drained in place, so its completed actions are never lost, and the commit proceeds | The report counts the workers rescued this way                                                 |
 | The marker-ordered flush cannot report within its bound (a dead input thread, a stalled message pump) | The backend drains every worker's held buffers directly and emits the completion marker after them                    | The report states the barrier completed by **fallback drain** rather than marker-ordered       |
 | The frontend's wait for the marker (5000 ms), so a marker lost in transit cannot hang a commit        | The commit proceeds with the actions delivered by then                                                                | The expired wait is surfaced through the shell's logging affordance before the commit proceeds |
 
 A fallback drain preserves completeness and trades marker-exact ordering: delivered sequence ids still order the recovered actions where present.
 
-A marker that arrives before the commit starts waiting still satisfies the wait, and a duplicate marker for an already-collected barrier is inert. A barrier run with no active capture reports that nothing was buffered and that no barrier ran, and the commit collects immediately.
+A barrier run with no active capture reports that nothing was buffered and that no barrier ran, and the commit collects immediately.
 
-[The capture pipeline](capture-pipeline.md#the-commit-flush-barrier) states why the commit waits for the marker on the action stream, and why the barrier does not wait on sequence numbers and its report holds no per-id account.
+[The capture pipeline](capture-pipeline.md#the-commit-flush-barrier) states why the commit waits for the marker and not for the drain command to return, and why the barrier waits on no sequence number.
 
 ---
 
@@ -115,7 +113,7 @@ event attributed to no window is judged by the target filter alone:
   - processes recognized by executable name — the webview runtime's, or Docent's own binary name — which are excluded regardless of tree membership;
   - processes judged to have their window owned by an excluded process's window (the system dialogs Docent itself opens).
 
-  The verdict those grounds reach is **per-process**: it is evaluated on the first event a process sends through them and cached for the capture session, so every window of that process shares whichever verdict came first — including the owned-window ground, which is therefore decided from the first event's window alone. An event the target filter has already dropped never reaches them, so it is judged by no ground and caches nothing.
+  The first event a process sends through these grounds decides for the whole process, all its windows included, until the capture stops. An event the target filter has already dropped never reaches them and decides nothing.
 
   The setting is a persisted toggle, default on, applied when the app starts and the moment it changes; the exclusion takes priority over the target filter, so selecting Docent itself as the target still excludes it while the exclusion is on.
 
@@ -166,10 +164,7 @@ foreground change MUST NOT be dispatched from any other process, save two:
 - the destroy of a window whose `context_open` was written (DCP-7): Windows puts another window in front before it reports that destroy;
 - the value change that commits an input method composition pending on its control (DCP-7, DCP-9): the input method can commit once the person has clicked into another program.
 
-Low-level
-input is deliberately not foreground-gated: keyboard input is attributed to
-the foreground window by construction (or to no window, above), and a click into a background window
-is itself the user action that makes that window foreground.
+Low-level input is not foreground-gated: a key goes to the foreground window (or to no window, above), and a click into a background window is what brings that window in front.
 
 The filters judge an event's attributed process, and with it an element that process provides. The element written for an action can be another process's: the focus moved on or the window at the point changed before the element was read, or the event's window holds a window of another process. Such an element is written only where the target filter and the self-capture exclusion (DCP-5) keep the process that provides it. An element whose provider names no process is not written. Where the element is not written:
 
@@ -206,15 +201,15 @@ CP-7):
 programmatic ones using **input correlation**: WinEvent callbacks MUST be
 dispatched only when correlated with a preceding low-level input event.
 
-| WinEvent                   | Correlation source  | Additional filter                                                                                                                                                                                                                                                                                                                          |
-| -------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `EVENT_SYSTEM_FOREGROUND`  | Any low-level input | Skipped when its root window is not on screen (below), and skipped when its root window is the one the last switch into the window in front named (a left, right or middle press into a different window dispatches its switch at button-down, before the press; the switches that introduce a window count as DCP-20 states)              |
-| `EVENT_OBJECT_FOCUS`       | Not dispatched      | Writes nothing (DCP-13)                                                                                                                                                                                                                                                                                                                    |
-| `EVENT_OBJECT_CREATE`      | Any low-level input | A real top-level window with no parent (no `WS_CHILD` style; `GetParent` returns nothing, which for a popup window is its owner); within `WINDOW_LIFECYCLE_CORRELATION_MS` of an input that is no key the system takes (DCP-14: the task switcher an Alt+Tab shows is not a window the person opened); its open is written by the next row |
-| `EVENT_OBJECT_SHOW`        | Any low-level input | The first showing of a window whose creation passed the row above; within `WINDOW_LIFECYCLE_CORRELATION_MS`. It writes that window's `context_open`, behind the click or drag of a press it comes under; a window destroyed before that press's release writes neither open nor close                                                      |
-| `EVENT_OBJECT_DESTROY`     | Any low-level input | A titled, unowned top-level window whose open was dispatched and whose root is not the foreground window; within `WINDOW_LIFECYCLE_CORRELATION_MS`. Where the window is gone by its destroy, its title, owner and process are those it had at its open                                                                                     |
-| `EVENT_OBJECT_VALUECHANGE` | Keyboard input only | Same root window as keyboard; within `VALUE_CHANGE_CORRELATION_MS`; the commit of an input method composition pending on its control needs none of these, also from a program no longer in front (DCP-9)                                                                                                                                   |
-| `EVENT_OBJECT_SELECTION`   | Any low-level input | Same root window as the input; within `SELECTION_CORRELATION_MS`; one a press made, by a click or a drag, is written after that press's action, and only in a list or combo box the focus is in (session format, `select`); one after a click elsewhere writes nothing (below)                                                             |
+| WinEvent                   | Correlation source  | Additional filter                                                                                                                                                                                                                                                                                                                                                                    |
+| -------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `EVENT_SYSTEM_FOREGROUND`  | Any low-level input | Writes a `context_switch`; within `FOREGROUND_CORRELATION_MS`; skipped when its root window is not on screen (below), and when its root window is the one the last switch into the window in front named (a left, right or middle press into a different window dispatches its switch at button-down, before the press; the switches that introduce a window count as DCP-20 states) |
+| `EVENT_OBJECT_FOCUS`       | Not dispatched      | Writes nothing (DCP-13)                                                                                                                                                                                                                                                                                                                                                              |
+| `EVENT_OBJECT_CREATE`      | Any low-level input | A top-level window with no parent and, for a popup window, no owner; within `WINDOW_LIFECYCLE_CORRELATION_MS` of an input that is no key the system takes (DCP-14: the task switcher an Alt+Tab shows is not a window the person opened); its open is written by the next row                                                                                                        |
+| `EVENT_OBJECT_SHOW`        | Any low-level input | The first showing of a window whose creation passed the row above; within `WINDOW_LIFECYCLE_CORRELATION_MS`. It writes that window's `context_open`, behind the click or drag of a press it comes under; a window destroyed before that press's release writes neither open nor close                                                                                                |
+| `EVENT_OBJECT_DESTROY`     | Any low-level input | A titled, unowned top-level window whose open was dispatched and whose root is not the foreground window; within `WINDOW_LIFECYCLE_CORRELATION_MS`. Where the window is gone by its destroy, its title, owner and process are those it had at its open                                                                                                                               |
+| `EVENT_OBJECT_VALUECHANGE` | Keyboard input only | Same root window as keyboard; within `VALUE_CHANGE_CORRELATION_MS`; the commit of an input method composition pending on its control needs none of these, also from a program no longer in front (DCP-9)                                                                                                                                                                             |
+| `EVENT_OBJECT_SELECTION`   | Any low-level input | Same root window as the input; within `SELECTION_CORRELATION_MS`; one a press made, by a click or a drag, is written after that press's action, and only in a list or combo box the focus is in (session format, `select`); one after a click elsewhere writes nothing (below)                                                                                                       |
 
 An `EVENT_OBJECT_VALUECHANGE` with no keyboard input to correlate with writes
 nothing, unless it commits an input method composition pending on its control
@@ -224,7 +219,7 @@ marks nothing.
 
 An `EVENT_OBJECT_SELECTION` after a left click, with no input since, outside the control clicked and the controls that hold it below its top-level window, is the application's response to what the click started and writes nothing, however soon after the click it comes: a folder list that highlights the folder you came from after a click in the address bar opened its parent, for example. Where a program draws all its controls in one window, every selection in it counts as inside the control clicked, so such a selection there is written.
 
-By the foreground row, a foreground change is recorded as a `context_switch` whenever it passes the scope filters (DCP-5), follows a low-level input within `FOREGROUND_CORRELATION_MS` and names a root window on screen other than the last switch's. A window is on screen when it is visible and has an area. One that is not is no context the person can see or act in: its activation writes nothing, and the next activation is held against the window that was in front before that one. Measured on Windows 10: between Enter in Start search and the program it starts, Windows puts the shell's own hidden window in front for a moment. The two activations core [CP-17](../../../../architecture/system/capture-principles.md#context-establishment) calls cascades write nothing:
+A window is on screen when it is visible and has an area. One that is not is no context the person can see or act in: its activation writes nothing, and the next activation is held against the window that was in front before that one. Measured on Windows 10: between Enter in Start search and the program it starts, Windows puts the shell's own hidden window in front for a moment. The two activations core [CP-17](../../../../architecture/system/capture-principles.md#context-establishment) calls cascades write nothing:
 
 | The activation                                                                                                                                                                  | Why it is a cascade                                                                                                              | For example                                                                                                |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
@@ -728,18 +723,10 @@ What is lost is input that never became a held action, in exactly these four cas
 - the one event whose processing panics on a healthy worker. It is dropped by design and never retried, and the worker lives on;
 - an event no worker can take after every worker was replaced, which is reported on stderr.
 
-One role is held by one worker at a time: the typing worker takes every keyboard, value-change and wheel event, in the order dispatched, and so holds the scroll still settling that a press ends (core CP-16).
+One worker at a time, the typing worker, takes every keyboard, value-change and wheel event, in the order dispatched, and so holds the scroll still settling that a press ends (core CP-16). Another worker takes over in two cases only:
 
-Who holds the role, a closed list of three rules:
-
-- A dead worker's replacement takes its role. It starts with none of the state its predecessor compared with, so what a clause compares with the last thing written starts anew (the repeated value in DCP-13).
-- A worker gives its role up only when it does not answer a commit's flush barrier in time.
-- Where nobody holds the role it goes, at the next event or look at the focus that needs it, to a worker that answered the most recent flush barrier (a replacement counts as one that did), or to any worker where none answered.
-
-After a typing worker gives its role up at a commit, two things hold for delivery:
-
-- typing after that commit does not wait behind a wedged accessibility call;
-- what was dispatched to that worker before stays with it. It is lost if the worker never returns (the second case above) and processed there if it does, where a keystroke whose value change was dispatched after the hand-over is written as a `key` beside the `type`.
+- The typing worker died. Its replacement starts with none of the state its predecessor compared with, so what a clause compares with the last thing written starts anew (the repeated value in DCP-13).
+- The typing worker did not answer a commit's flush barrier in time. Where another worker did answer, typing after that commit does not wait behind the wedged accessibility call. What was dispatched to the first worker before stays with it: lost if it never returns (the second of the four losses above), and processed there if it does, where a keystroke whose value change was dispatched after the hand-over is written as a `key` beside the `type`.
 
 ---
 
