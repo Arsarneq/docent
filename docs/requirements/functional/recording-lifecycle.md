@@ -71,7 +71,7 @@ same contract is held by
   be undone from the app. Whether a sync server's copy survives it is the
   [Sync Protocol's](../../api/sync-protocol.md): a recording deleted outside
   a conflict has its removal pushed, and a deleted project stays on the server and a later sync adds
-  it back ([extension guide — what a sync does](../../user/extension.md#what-a-sync-does)).
+  it back ([extension guide — delete a synced recording or project](../../user/extension.md#delete-a-synced-recording-or-project)).
 
 ## Export and import
 
