@@ -270,7 +270,7 @@ describe('shouldCaptureTabCreated — basic decisions', () => {
   });
 });
 
-describe('shouldCaptureTabCreated — session restore (Ctrl+Shift+T, manual test 8)', () => {
+describe('shouldCaptureTabCreated — session restore (Ctrl+Shift+T)', () => {
   it('captures session restore (Ctrl+Shift+T) as context_open', () => {
     // Session restore creates a tab with the restored URL and no recent user action.
     // Chrome sets openerTabId to undefined for restored tabs.

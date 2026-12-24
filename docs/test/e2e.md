@@ -162,6 +162,18 @@ The `specs/` suite is exactly the test files below: every spec or test file Play
 | `stamp-acceptance.spec.js` | Which files the panel imports and which projects a sync pulls, by their format stamp ([SF-13](../technical/session-format.md#import-acceptance), [SP-8](../api/sync-protocol.md#pull-phase), [SF-7](../technical/session-format.md#format-stamp)). Import: a file at the extension's own version is taken, and by a copy one minor version newer a file of a lower version of the same major; higher versions, a lower major and the desktop app's file are refused. Sync, by that copy against a real spawned reference sync server: a lower version is pulled and a higher one skipped, and a local edit of the pulled project is pushed. |
 | `sidepanel-coverage.spec.js` | Exercises the basic panel flows (projects, settings, theme, recording creation) while collecting panel and SW coverage; the flows deliberately overlap the panel specs; this file exists for the coverage plumbing. |
 
+## What no test does
+
+Known gaps, not a complete list: a person can do these things in the browser's own interface while recording, and no test here does them there with real input.
+
+- type an address, reload, or go back or forward: `smoke.spec.js` and `navigation.spec.js` cause the navigation through Playwright's own calls;
+- open a tab or a window with Ctrl+T or Ctrl+N, close a tab with Ctrl+W, or click a tab: `browser-chrome.spec.js` and `navigation.spec.js` cause the change through the browser's or Playwright's own calls;
+- choose "Open link in new tab" from a link's context menu: the right-click alone is driven;
+- click a bookmark, or reopen a closed tab with Ctrl+Shift+T: `navigation-logic.test.js` holds what the worker decides, and that Chrome raises the event it decides on is not tried;
+- press Escape in the address bar after Ctrl+L (Tab from there is driven).
+
+Nor does a test cut text with Ctrl+X; an emptied field is driven with Delete.
+
 ## Running the suite
 
 ```bash
@@ -207,4 +219,4 @@ npm run test:e2e
 
 It follows the same harness contract: one worker, retries, and the `FRAME_READY` discipline (the `Since` variant, because corpus URLs are stable across loads).
 
-How the e2e layer sits within the wider suite is in [the test pyramid](strategy/test-pyramid.md). The retired manual scenarios and the automated tests that replaced them are in [manual tests — extension](manual/extension.md).
+How the e2e layer sits within the wider suite is in [the test pyramid](strategy/test-pyramid.md).

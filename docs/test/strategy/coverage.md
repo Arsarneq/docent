@@ -56,14 +56,4 @@ rule — **a Docent source file a suite loads reports no e2e/integration coverag
 until it is added to the matching `TRACKED_FILES` list** in the same change; an
 omitted file still executes, and nothing on the coverage side reds.
 
-`scripts/check-test-inventory.js` (the `lint` job) holds the rule in both
-directions: a loaded first-party script that no list names fails, and so does a
-listed script nothing loads. It derives what a suite loads from the roots the
-list's registration states (the page's script tags, the extension manifest's
-script-bearing keys, and the scripts any reached file injects) and their literal
-relative imports. A loaded script stays out of a list only through a reasoned
-exclusion in that registration (`TRACKED_LISTS` in the same script); the check
-holds each one, its reasons included, and the registration's synced `shared/`
-copies and computed `import()` calls the same way. It refuses a load form it does
-not read rather than passing it; only a computed `import()` can be stated in the
-registration, and the script it chooses stays unseen.
+`scripts/check-test-inventory.js` (the `lint` job) holds the rule in both directions: a loaded first-party script that no list names fails, and so does a listed script nothing loads. A loaded script stays out of a list only through an exclusion with its reason, stated beside the list's registration (`TRACKED_LISTS` in that script). The check refuses a load form it does not read; a computed `import()` is stated in the registration, and the script it chooses stays unseen.

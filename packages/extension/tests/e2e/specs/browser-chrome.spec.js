@@ -1,8 +1,7 @@
 /**
- * Browser Chrome Tests — Automated equivalents of manual tests
- *
- * Retires manual tests 2, 3, 4, 5, 6, 7, 9, 10 from
- * docs/test/manual/extension.md
+ * Browser Chrome Tests — tabs, windows and keys of the browser itself. A
+ * number in a title is that of a step in tests/manual/browser-chrome.html.
+ * What no test does is in docs/test/e2e.md, What no test does.
  *
  * Uses chrome.tabs/chrome.windows API via service worker evaluate
  * and Playwright keyboard shortcuts for browser chrome interactions.
