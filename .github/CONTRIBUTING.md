@@ -10,8 +10,9 @@ Thank you for wanting to contribute. Docent is open source: its code under GPL-3
 2. **Sign the CLA.** All contributors must sign the Contributor License Agreement.
    When you open a pull request, the CLA Assistant bot will prompt you
    automatically, and its check stays red until you post the exact signing
-   comment it requests. You sign once: the recorded signature covers all your
-   future PRs. Where the record lives and which bot accounts skip the prompt
+   comment it requests. You sign once per version of the agreement: the
+   recorded signature covers all your future PRs until a new version asks you
+   to sign again. Where the record lives and which bot accounts skip the prompt
    are described in the
    [CI gates guide](../docs/guides/ci.md#cla-assistant).
 
@@ -43,7 +44,11 @@ the section that states it in full.
    npm run test:unit     # the shared, desktop and extension unit suites
    ```
 
-   The checks in `npm run lint` that look for files (the area map and the test inventory among them) see only the files git tracks, so `git add` a new file before you run them. Also run the suite for the layer you touched. [Running Tests](#running-tests) lists the suites and the one-time install two of them need. CI picks further suites from the paths a diff touches. A schema change, for example, also runs the end-to-end, desktop integration, desktop Rust and reference-server jobs ([Path-filtered test jobs](../docs/guides/ci.md#path-filtered-test-jobs)). The pre-push hook is a narrower local mirror of CI's leading lint gates, so a push that goes through is not yet a green CI run ([Local hooks](../docs/guides/ci.md#local-hooks-lefthook)).
+   - **New file:** `git add` it before you run `npm run lint`. The checks that look for files (the area map and the test inventory among them) see only the files git tracks.
+   - **Rust code:** also run the rustfmt and Clippy commands of [the lint table](../docs/guides/ci.md#the-lint-and-freshness-gates).
+   - **The layer you touched:** also run its suite. [Running Tests](#running-tests) lists the suites and the one-time install two of them need.
+
+   CI picks further suites from the paths a diff touches. A schema change, for example, also runs the end-to-end, desktop integration, desktop Rust and reference-server jobs ([Path-filtered test jobs](../docs/guides/ci.md#path-filtered-test-jobs)). The pre-push hook is a narrower local mirror of CI's leading lint gates, so a push that goes through is not yet a green CI run ([Local hooks](../docs/guides/ci.md#local-hooks-lefthook)).
 
 4. **Check whether your change brings follow-on work.** These are the cases a
    first contribution most often meets:
@@ -54,7 +59,7 @@ the section that states it in full.
    | add a `.docent.json` field                                            | follow [Adding a field](../docs/technical/session-format.md#adding-a-field)                                                                                                                                                                                                                                                                                                                                                                                                                        |
    | add, rename or remove a test file                                     | update its row in the suite's document under [`docs/test/`](../docs/test/README.md), which `npm run lint:test-inventory` holds to the tree. A new unit test file that reaches, through its imports, a module a Stryker configuration mutates also joins that configuration's `command` list, unless it is a property suite (`*.property.test.js`); `npm run lint:test-inventory` names the configuration ([MUT-7](../docs/test/strategy/mutation.md#what-is-mutated-and-what-is-deliberately-not)) |
    | rename or remove a test case                                          | update any `test-cases` entry in [`docs/clause-registry.json`](../docs/clause-registry.json) that names it, which `npm run lint:clause-registry` holds to the test files                                                                                                                                                                                                                                                                                                                           |
-   | add the test or check a clause's registry row says does not exist yet | update that row in [`docs/clause-registry.json`](../docs/clause-registry.json): its `check-ref`, and its tag where the row was `checkable`. Each path a row cites must be governed by the clause's own doc in the area map, which `npm run lint:clause-governance` holds ([governed paths](../docs/guides/docs-governance.md#what-each-kind-of-change-keeps-green))                                                                                                                                |
+   | add the test or check a clause's registry row says does not exist yet | update that row in [`docs/clause-registry.json`](../docs/clause-registry.json): its `check-ref`, and its tag where the row was `checkable`. Each path a row cites must be governed by the clause's own doc in the area map, which `npm run lint:clause-governance` holds ([governed paths](../docs/guides/docs-governance.md#minting-or-changing-a-clause))                                                                                                                                        |
    | add a code file or a doc                                              | give it a home in the area map ([what each kind of change keeps green](../docs/guides/docs-governance.md#what-each-kind-of-change-keeps-green))                                                                                                                                                                                                                                                                                                                                                    |
 
 5. **Open the pull request.** Write the title in GitHub's title field, as a Conventional Commit. The body is the template GitHub loads ([Pull Request Guidelines](#pull-request-guidelines)). CI checks the template's last two sections ([Docs Disposition and Change Record](#docs-disposition-and-change-record)). Run that check on your draft body first with [the local recipe](../docs/guides/local-ci.md#docs-disposition-format): the check's red output lists the lines it expects. The title has [a local check](../docs/guides/local-ci.md#pr-title) too.
@@ -140,11 +145,14 @@ packages/
   shared/           Shared code — session model, UUID v7, dispatch logic, view rendering
     lib/            Session model, UUID v7 generation
     views/          Shared HTML structure, CSS, rendering functions
+    assets/         Icon source, and the reading guidance an export can carry
     tests/unit/     Shared module unit tests
   extension/        Chrome Extension (Manifest V3)
     background/     Service worker — message routing, navigation and context lifecycle capture
     content/        Content script — DOM event capture
     sidepanel/      Side panel UI — narration, step list, export, dispatch
+    lib/            Extension logic kept free of browser calls
+    icons/          Toolbar and store icons
     tests/unit/     Extension unit tests (node --test)
     tests/e2e/      Extension E2E tests (Playwright + real Chrome)
   desktop/          Tauri v2 Desktop Application (Windows)
@@ -153,14 +161,19 @@ packages/
     tests/unit/     Desktop JavaScript unit tests (node --test)
     tests/integration/  Desktop Playwright tests (mocked Tauri backend)
     tests/e2e/      Desktop E2E tests (Playwright + the built app, Windows)
+schemas/            Schema source layers, and the composed schemas in dist/
+corpus/             Scripted sessions and their expected recordings
+reference-implementations/  Example sync server, control client and MCP server
+docs/               Documentation, mapped in docs/README.md
 scripts/            Build, sync, and automation scripts
+LICENSES/           The licence texts REUSE.toml names
 ```
 
 Shared code lives in `packages/shared/`, and `npm run sync-shared` copies it into each platform package. After you edit shared code, re-run the sync before you load the extension or build the desktop app. A sync does more than copy: it also regenerates the per-platform import validators and reassembles both platforms' panel pages ([what a sync does](../docs/architecture/system/shared-core.md#what-a-sync-does)).
 
-Each panel page (`index.html`) is assembled from the platform's `index.shell.html` and the single shared views fragment ([one fragment, two shells](../docs/architecture/system/shared-core.md#shared-views--one-fragment-two-shells)). The two assembled files are committed build output, so never hand-edit them. Edit the shell or the shared views source, re-run `npm run sync-shared`, and commit the two regenerated `index.html` files ([Shared Core §SC-2](../docs/architecture/system/shared-core.md#the-outputs-and-their-freshness)). CI's sync-shared freshness gate re-runs the sync and fails on any diff against the committed copies ([CI gates](../docs/guides/ci.md#the-lint-and-freshness-gates) says where it runs). The sync's other outputs (the synced `packages/*/shared/` trees and the generated validators) are gitignored.
+Each panel page (`index.html`) is assembled from the platform's `index.shell.html` and the single shared views fragment ([one fragment, two shells](../docs/architecture/system/shared-core.md#shared-views--one-fragment-two-shells)). The two assembled files are committed build output, so never hand-edit them. Edit the shell or the shared views source, re-run `npm run sync-shared`, and commit the two regenerated `index.html` files ([Shared Core §SC-2](../docs/architecture/system/shared-core.md#the-outputs-and-their-freshness)). CI fails when the committed copies are stale. The sync's other outputs are gitignored.
 
-The import validators under `packages/shared/generated/` are generated, eval-free code. [`scripts/build-validators.js`](../scripts/build-validators.js) produces them from the same composed schemas the rest of the toolchain uses, and each platform validates imported files and pulled sync payloads with its own. Never hand-edit a generated validator: change the schema source layers and re-run `npm run sync-shared`. Regeneration is the sync's first step, so the validators move in lockstep with the schemas.
+The import validators under `packages/shared/generated/` are generated too. Never hand-edit a generated validator: change the schema source layers and re-run `npm run sync-shared`, whose first step regenerates them.
 
 Edit a source layer, never a file under `schemas/dist/` directly: those files are build output ([session-format](../docs/technical/session-format.md#json-schema-files) has the composition model). A CI guard blocks `schemas/dist/` edits and leaf-`version` bumps in feature PRs ([PUBLISHING](PUBLISHING.md#test-gating-and-the-version-pr)).
 
@@ -216,9 +229,9 @@ New code lands with tests. The Codecov status every PR requires is `codecov/patc
 
 Pure-logic extraction and mirrored copies bind JavaScript only, and each entry below names the surfaces it governs. Cite-the-owner binds every surface this repository tracks: code in any language, and prose.
 
-- **Pure-logic extraction.** Extract logic that needs unit testing without a live platform into a pure module (plain data in and out, no `chrome.*` or DOM calls) that the runtime file imports. The unit suite then exercises the real function, not a hand-copied replica. `packages/extension/lib/frame-trust.js` and `packages/extension/lib/redaction-logic.js` name this discipline in their headers and are the pattern to copy. The shared sync modules (for example `packages/shared/conflict-detector.js`) are platform-call-free by architecture, which also keeps them unit-testable as pure modules. Where shared code must reach platform behavior, it goes through its injected seams: the sync-state store, the live-state view and sync trigger each platform binds, and the rebindable HTTP transport ([Shared Core](../docs/architecture/system/shared-core.md#the-adapter-seam)).
-- **Mirrored copies.** A copy of shipped code that a test's verdict stands on carries a parity test. The parity test holds the copy identical to the shipped text, or identical under a stated mechanical transformation. It fails the unit suite when either side moves alone, so the cases pin what ships. Content scripts cannot import modules, so the extension's capture logic deliberately exists as two textual copies: the testable module `packages/extension/content/recorder-logic.js`, and an inline copy between the `BEGIN`/`END MIRRORED CAPTURE LOGIC` markers in `packages/extension/content/recorder.js`. Edit both together, inside the markers only. The transformation there is export-stripping and indentation. The service worker's unit suite holds its append chokepoint the same way, with indentation only, and its active-unit helpers with no transformation (`service-worker-mirror-parity.test.js`). A replica reshaped from the shipped code (simulated state around a re-typed handler, logic lifted out of a DOM callback) has no shipped text to be held to, so it pins only itself. The suite's document names it as such ([JavaScript unit tests](../docs/test/unit.md)); extracting the logic into a pure module is what brings it under test. A test oracle that the shipped code's output is compared against needs no parity test, even where its text matches the shipped code: a drift between them fails the comparison.
-- **Cite the owner of a fact you do not own.** A comment or documentation sentence that asserts something another artifact owns names that owner and stops there. The mechanics the file itself owns stay written out. Which component writes a storage key, what order a documented path guarantees, what a doctrine clause promises: each has a home, and a second statement of it cites that home. Use the parenthetical clause cite already in use across the tree, in every language it tracks: `(extension runtime ERT-3)` and `(sync-protocol SP-5)` in JavaScript, `(DCP-12)` in the desktop crate. A doctrine change then lands in one home, not in every echo of it. The headers of [`packages/extension/background/service-worker.js`](../packages/extension/background/service-worker.js) (write ownership) and [`scripts/corpus-compare.js`](../scripts/corpus-compare.js) (the truth files' derivation) are the pattern to copy. A reconcile pass sweeps the whole file it touches, not just the header block.
+- **Pure-logic extraction.** Extract logic that needs unit testing without a live platform into a pure module (plain data in and out, no `chrome.*` or DOM calls) that the runtime file imports. The unit suite then exercises the real function, not a hand-copied replica. `packages/extension/lib/frame-trust.js` and `packages/extension/lib/redaction-logic.js` name this discipline in their headers and are the pattern to copy. Where shared code must reach platform behavior, it goes through its injected seams ([Shared Core](../docs/architecture/system/shared-core.md#the-adapter-seam)).
+- **Mirrored copies.** A copy of shipped code that a test's verdict stands on carries a parity test. The parity test holds the copy identical to the shipped text, or identical under a stated mechanical transformation. It fails the unit suite when either side moves alone, so the cases pin what ships. Content scripts cannot import modules, so the extension's capture logic deliberately exists as two textual copies: the testable module `packages/extension/content/recorder-logic.js`, and an inline copy between the `BEGIN`/`END MIRRORED CAPTURE LOGIC` markers in `packages/extension/content/recorder.js`. Edit both together, inside the markers only. The service worker's unit suite holds its copies of the append chokepoint and the active-unit helpers the same way (`service-worker-mirror-parity.test.js`). A replica reshaped from the shipped code (simulated state around a re-typed handler, logic lifted out of a DOM callback) has no shipped text to be held to, so it pins only itself. The suite's document names it as such ([JavaScript unit tests](../docs/test/unit.md)); extracting the logic into a pure module is what brings it under test. A test oracle that the shipped code's output is compared against needs no parity test, even where its text matches the shipped code: a drift between them fails the comparison.
+- **Cite the owner of a fact you do not own.** A comment or documentation sentence that asserts something another artifact owns names that owner and stops there. The mechanics the file itself owns stay written out. Use the parenthetical clause cite already in use across the tree, in every language it tracks: `(extension runtime ERT-3)` and `(sync-protocol SP-5)` in JavaScript, `(DCP-12)` in the desktop crate. The headers of [`packages/extension/background/service-worker.js`](../packages/extension/background/service-worker.js) (write ownership) and [`scripts/corpus-compare.js`](../scripts/corpus-compare.js) (the truth files' derivation) are the pattern to copy. A reconcile pass sweeps the whole file it touches, not just the header block.
 
 ### Rust
 
@@ -249,17 +262,9 @@ Adding a third-party dependency? It must clear the default-deny license allowlis
 
 Every PR body carries two further sections; the template scaffolds them, and the
 `Docs disposition format` check verifies their form (form only — what you write in
-them is read by reviewers, never judged by CI). It reads each section the way
-CommonMark parses your body, so three habits keep every line you write a line
-the check reads:
-
-- Write each line flush left, below the template's notes.
-- Keep your lines out of code blocks and HTML comments: a line inside either
-  records nothing.
-- Close every code fence and every `<!--` you open: an unclosed comment, or an
-  unclosed fence at the body's top level, runs to the end of the body and hides
-  the sections below it from the check.
-
+them is read by reviewers, never judged by CI). Write each line flush left, below
+the template's notes and outside code blocks and HTML comments, and close every
+code fence and every `<!--` you open.
 [How the check reads a body](../docs/guides/ci.md#how-the-check-reads-a-body)
 states the exact rules.
 
@@ -274,7 +279,7 @@ states the exact rules.
 
 The check derives these docs from [`scripts/area-map.json`](../scripts/area-map.json)
 (which maps the repository's code to its governing docs), and its red output
-lists the exact lines it expects, so you never have to guess. To see that
+lists the exact lines it expects. To see that
 output before you open the PR, run the check on a draft body with
 [the local recipe](../docs/guides/local-ci.md#docs-disposition-format). Each
 line is one of:
@@ -300,10 +305,7 @@ repository — write `none` explicitly if nothing), what you verified and how, a
 a `mutation:` line carrying the standing sentence —
 `mutation: no per-change claim; mutation testing runs as a standing weekly job.`
 The cadence that sentence reports is stated authoritatively in
-[mutation testing §MUT-1](../docs/test/strategy/mutation.md#cadence). The copy
-of the sentence in this document, and the mutation workflow's schedule, are each
-held to the cadence that clause states by the shared unit suite
-(`npm run test:shared`).
+[mutation testing §MUT-1](../docs/test/strategy/mutation.md#cadence).
 
 Dependency-only PRs skip both sections, and so does the release pipeline's own
 regeneration PR. Each admitted class states its admission test and the inputs
@@ -345,10 +347,9 @@ per-doc lines, one line judging the edit against the goals in
 governance-data-only: <why the documented governance goals survive this edit>
 ```
 
-The reason is free text and the check verifies only that exactly one such line
-is there and that it says something. `## Change record` is required as usual,
-and the same line on any other PR is red — it is earned by that class of diff
-alone.
+The check verifies that exactly one such line is there and that it says
+something. `## Change record` is required as usual, and the same line on any
+other PR is red.
 
 The judgments are also audited in aggregate: a weekly job measures how often
 a doc judged unaffected was edited shortly after by overlapping work — a
@@ -360,7 +361,7 @@ review-calibration signal, never a per-PR verdict
 A change that touches the binding between code and docs, or that writes a doc, follows [Extending the docs governance](../docs/guides/docs-governance.md). That guide holds:
 
 - the [goals](../docs/guides/docs-governance.md#goals) every such change preserves, which are also what a governance-data line is judged against;
-- [what each kind of change keeps green](../docs/guides/docs-governance.md#what-each-kind-of-change-keeps-green): adding or moving a doc, adding a code file, minting a clause;
+- [what each kind of change keeps green](../docs/guides/docs-governance.md#what-each-kind-of-change-keeps-green): adding or moving a doc, adding a code file, [minting a clause](../docs/guides/docs-governance.md#minting-or-changing-a-clause);
 - [how to pick a passage's form](../docs/guides/docs-governance.md#writing-docs-pick-the-form-before-the-sentence) when writing docs.
 
 ## Regression Tests

@@ -123,8 +123,7 @@ reviewed. A change to the predicate catalogue or the corpus therefore lands
 with its regenerated baseline in the same change. Regenerate with:
 
 ```bash
-node scripts/sufficiency-lint.js packages/shared/tests/fixtures corpus/sessions \
-  --write-baseline packages/shared/tests/fixtures/sufficiency-baseline.json
+npm run sufficiency:check -- --write-baseline packages/shared/tests/fixtures/sufficiency-baseline.json
 ```
 
 The writer emits plain indented JSON, which Prettier then reflows (a
@@ -135,17 +134,14 @@ reds on the file the regeneration just produced.
 Baseline entries are `"<class>:<id> <pointer>"` per file, keyed by
 repo-relative forward-slash path. The lock
 ([`packages/shared/tests/unit/sufficiency-lint.test.js`](../../packages/shared/tests/unit/sufficiency-lint.test.js))
-imports its file discovery and baseline serialization from the lint itself,
-so nothing it imports — the walk, filters, sorting, and entry format among
-them — can diverge from what the
-CLI's `--write-baseline` produces (the two-root list is stated separately in
-the lock and in the `sufficiency:check` npm script; both of those execute, so
-a divergence between them reddens at whichever entry point runs rather than
-being prevented up front) — and the same pass asserts every corpus member is
-contract-valid. The regenerate block above names the same two roots but runs
-only when someone pastes it, so it holds no list true on its own; a document
-citing where the standing corpus's roots live therefore names
-`npm run sufficiency:check`, the executing home.
+takes its file discovery and baseline serialization from the lint itself, so
+neither can diverge from what `--write-baseline` produces, and it also asserts
+that every corpus member is contract-valid. The two roots stand separately in
+the lock and in the `sufficiency:check` npm script; both execute, so a
+divergence between them reddens at whichever runs. A baseline written without
+both roots lacks the other root's entries, and the lock reports them as new. A
+document citing where the standing corpus's roots live names
+`npm run sufficiency:check`.
 
 The baseline is the honesty ledger, not a pass: it currently holds open
 `fail` findings alongside the standing `gap` findings — the committed file
@@ -185,10 +181,10 @@ Where it runs (below): each row names the CI job that runs it, where one does. T
 - a cited job is missing from the test workflow;
 - no step of the `unit-tests` job runs the shared suite's registered glob in a command that lint admits.
 
-| Entry point                                                                                         | What it runs                                                                                       | Posture                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `npm run sufficiency:check`                                                                         | fixtures + `corpus/sessions` against the committed baseline                                        | the both-direction gate (SL-5) at the command line; a developer surface — no workflow step and no git hook runs it, and its frozen fixtures carry `fail`-class findings permanently                                                                                                                                                                                                                                                                                                                                   |
-| `npm run test:shared` (the [unit suite](../../packages/shared/tests/unit/sufficiency-lint.test.js)) | the same file set against the same baseline, plus per-predicate pins on minimal hand-built actions | how the gate reaches CI — the `unit-tests` job runs this suite on every push to `main` and on each pull request whose change filters fire (as `npm run test:coverage`, which includes those files); the pins catch a predicate that silently stops firing (or fires on legal absence)                                                                                                                                                                                                                                 |
-| `npm run corpus:check` / `corpus:check:desktop` (the comparator's `--lint`)                         | each produced corpus envelope, immediately after the truth diff                                    | the `extension-e2e-tests` job and the `desktop-corpus-diff` job run these as their truth-diff step; advisory — the comparator's `--lint-strict` exits 1 on `fail` findings over produced files and is wired per platform once that platform's known-diffs baseline is empty **and** its active committed truths carry no `fail`-class finding in the committed baseline (SL-5) — both parts machine-held by the verification-inventory lint ([scripted-truth-corpus §STC-3](scripted-truth-corpus.md#truth-doctrine)) |
+| Entry point                                                                                         | What it runs                                                                                       | Posture                                                                                                                                                                                                                                                                                                                |
+| --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run sufficiency:check`                                                                         | fixtures + `corpus/sessions` against the committed baseline                                        | the both-direction gate (SL-5) at the command line; a developer surface — no workflow step and no git hook runs it                                                                                                                                                                                                     |
+| `npm run test:shared` (the [unit suite](../../packages/shared/tests/unit/sufficiency-lint.test.js)) | the same file set against the same baseline, plus per-predicate pins on minimal hand-built actions | how the gate reaches CI — the `unit-tests` job runs this suite on every push to `main` and on each pull request whose change filters fire (as `npm run test:coverage`, which includes those files); the pins catch a predicate that silently stops firing (or fires on legal absence)                                  |
+| `npm run corpus:check` / `corpus:check:desktop` (the comparator's `--lint`)                         | each produced corpus envelope, immediately after the truth diff                                    | the `extension-e2e-tests` job and the `desktop-corpus-diff` job run these as their truth-diff step; advisory — the comparator's `--lint-strict` exits 1 on `fail` findings over produced files, and [scripted-truth-corpus §STC-3](scripted-truth-corpus.md#truth-doctrine) states when a platform's command passes it |
 
 The lint's own `--strict` (exit 1 on any `fail` finding) is this surface's counterpart to the comparator's `--lint-strict`. It stays a command-line option: today's standing enforcement is the both-direction baseline lock, which admits the ledgered findings while forbidding silent drift in either direction. The frozen fixtures half of the standing corpus keeps its `fail` findings permanently. Each fixture is a historical recording, preserved exactly as it was captured, so its findings are what the fixture is for and stay in the ledger for as long as it does.

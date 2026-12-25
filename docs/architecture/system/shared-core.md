@@ -59,13 +59,13 @@ The shared package also carries its own unit suites (`packages/shared/tests/`, r
 
 ## The adapter seam
 
-The `PlatformAdapter` typedef in [`packages/shared/views/adapter.js`](../../../packages/shared/views/adapter.js) declares the adapter's core surface and states every obligation below. Each platform implements the seam once: [`adapter-chrome.js`](../../../packages/extension/sidepanel/adapter-chrome.js) over Chrome extension APIs, and [`adapter-tauri.js`](../../../packages/desktop/src/adapter-tauri.js) over Tauri v2 `invoke`/`listen`.
+The `PlatformAdapter` typedef in [`packages/shared/views/adapter.js`](../../../packages/shared/views/adapter.js) declares the adapter's core surface. Each platform implements the seam once: [`adapter-chrome.js`](../../../packages/extension/sidepanel/adapter-chrome.js) over Chrome extension APIs, and [`adapter-tauri.js`](../../../packages/desktop/src/adapter-tauri.js) over Tauri v2 `invoke`/`listen`.
 
-The shared modules themselves are platform-call-free. Each platform's panel driver consumes the adapter to wire the shared views and modules to platform facilities. Where shared code itself must reach platform behavior, it does so through the injected seams below: the sync-state store it is handed, the live-state view and sync trigger each platform binds, and the rebindable HTTP transport. What the seam requires of an adapter:
+The shared modules themselves are platform-call-free. Each platform's panel driver consumes the adapter to wire the shared views and modules to platform facilities. Where shared code itself must reach platform behavior, it does so through the injected seams below: the sync-state store it is handed, the live-state view and sync trigger each platform binds, and the rebindable HTTP transport. What the seam requires of an adapter, each a member the typedef declares, save the capture feed, whose members stand in each adapter's own file:
 
-- **Backend messaging.** `send(message)` is the seam's backend-messaging member. It is the extension panel's route to its service worker. On the desktop it is the route for the message types the Tauri adapter maps onto backend commands, which that adapter file enumerates. The typedef's own `send` entry states what each platform answers. The desktop panel also reaches the backend by `invoke` directly, under the caller and direct-invoke closures the [application shell](../application/desktop/windows/application-shell.md#the-command-surface) states.
-- **Settings persistence.** Load/save for dispatch settings, sync settings, the theme, and the default step-context mode, each backed by the platform's own storage ([Persistence](persistence.md)).
-- **Bundled assets.** The reading-guidance prose, the platform's composed schema, and the platform's generated import validator, each loaded from the synced `shared/` tree (below).
+- **Backend messaging.** `send(message)`. The desktop panel also reaches the backend by `invoke` directly, under the caller and direct-invoke closures the [application shell](../application/desktop/windows/application-shell.md#the-command-surface) states.
+- **Settings persistence.** The dispatch settings, the sync settings, the theme and the default step-context mode, in the platform's own storage ([Persistence](persistence.md)).
+- **Bundled assets.** The reading guidance, the platform's composed schema and its generated import validator, from the synced `shared/` tree (below).
 - **The capture feed.** Each platform delivers its own: the desktop adapter hands the panel each captured action as it arrives and holds the pending actions; the extension's tells the panel that the captured actions changed, and the panel reads them from storage. Both draw them with `views/captured-actions.js`.
 - **Capability flags.** `hasNativeFileDialog` selects the export/import file flow.
 
@@ -75,13 +75,10 @@ implements MUST be declared in that typedef: the typedef is the contract's
 single home, and every concrete adapter answers to it in both directions. A
 member only some platforms' callers need is admitted by the rule the adapter
 file's own header states and documented in those platforms' own adapter files.
-Which files those concrete adapters are is settled by name: a concrete adapter
-is a tracked `adapter-<platform>.js` under `packages/`, outside the packages'
-test trees, with
-`packages/shared/views/adapter.js` — the file declaring the contract itself —
-excluded as that one named path. A new platform's adapter therefore owes these
-obligations by being named that way, with no second list to keep in step, and
-the section above sends a reader to exactly that set.
+A concrete adapter is a tracked `adapter-<platform>.js` under `packages/`,
+outside the packages' test trees, save `packages/shared/views/adapter.js`,
+which declares the contract itself. So a new platform's adapter owes these
+obligations by its name. This section links every concrete adapter.
 
 Further shared seams bind per platform alongside the adapter; [`sync-types.js`](../../../packages/shared/sync-types.js) declares the members of the store, the live state and the trigger:
 
@@ -104,15 +101,13 @@ adapters above, the large pieces are:
   desktop, the frontend holds the model and persists it through the session
   commands ([Persistence](persistence.md)).
 - **Capture delivery** — how captured actions reach the pending list: the
-  extension's service worker appends to the persisted pending buffer and
-  the panel watches its storage key
+  extension's service worker keeps them in storage
   ([runtime §ERT-3](../application/extension/runtime.md#storage-keys-and-write-ownership));
-  the desktop adapter receives `capture:action` events from the Rust
-  backend, splices each into the pending list by `sequence_id`, applies the
+  the desktop adapter receives them from the Rust backend, applies the
   desktop redaction chokepoint
-  ([desktop DCP-11](../application/desktop/windows/capture-principles.md#sensitive-value-redaction)),
-  and holds the list in memory, by the id of the
-  recording it was captured in ([Captured actions on the desktop](#captured-actions-on-the-desktop)).
+  ([desktop DCP-11](../application/desktop/windows/capture-principles.md#sensitive-value-redaction))
+  and holds them in memory
+  ([Captured actions on the desktop](#captured-actions-on-the-desktop)).
 - **The capture layers themselves** — platform-native by nature (content
   script + service worker; low-level hooks + UI Automation workers) and
   governed by their own documents:
@@ -121,19 +116,19 @@ adapters above, the large pieces are:
 
 ### Captured actions on the desktop
 
-Captured actions in no step belong to the recording they were captured in until the person commits or clears them, on both platforms. The extension's worker keeps them in storage, and [runtime §Panel protocol](../application/extension/runtime.md#panel-protocol) states what each message does to them. The desktop adapter keeps them in memory, and the panel asks it by these members:
+Captured actions in no step belong to the recording they were captured in until the person commits or clears them, on both platforms. The extension's worker keeps them in storage, and [runtime §Panel protocol](../application/extension/runtime.md#panel-protocol) states what each message does to them. The desktop adapter keeps them in memory:
 
-| The person                                                    | The adapter's member                                 | The open recording's actions                               | The other recordings' actions          |
-| ------------------------------------------------------------- | ---------------------------------------------------- | ---------------------------------------------------------- | -------------------------------------- |
-| Creates or opens another recording                            | `openPendingActions`                                 | Kept under the recording left; the one opened has its own  | Kept                                   |
-| Opens the same recording again, or creates or opens a project | `openPendingActions` once a recording is opened      | Kept                                                       | Kept                                   |
-| Starts a re-record                                            | `setPendingActionsAside`                             | Set aside; the list is the re-record's own                 | Kept                                   |
-| Commits a step                                                | `getPendingActions`, then `clearPendingActions`      | Into the step, all of them                                 | Kept                                   |
-| Commits a re-record                                           | The same, then `takePendingActionsBack`              | The re-record's into the step; the ones set aside are back | Kept                                   |
-| Presses Clear                                                 | `clearPendingActions`                                | Removed; in a re-record, the re-record's own only          | Kept                                   |
-| Cancels or leaves a re-record                                 | `clearPendingActions`, then `takePendingActionsBack` | The re-record's removed; the ones set aside are back       | Kept                                   |
-| Deletes a recording or a project, or accepts a deletion       | `keepPendingActionsOf`                               | Removed when it is the one deleted                         | Those of the recording deleted removed |
-| Quits the app                                                 | None                                                 | Gone                                                       | Gone                                   |
+| The person                                                    | The open recording's actions                               | The other recordings' actions          |
+| ------------------------------------------------------------- | ---------------------------------------------------------- | -------------------------------------- |
+| Creates or opens another recording                            | Kept under the recording left; the one opened has its own  | Kept                                   |
+| Opens the same recording again, or creates or opens a project | Kept                                                       | Kept                                   |
+| Starts a re-record                                            | Set aside; the list is the re-record's own                 | Kept                                   |
+| Commits a step                                                | Into the step, all of them                                 | Kept                                   |
+| Commits a re-record                                           | The re-record's into the step; the ones set aside are back | Kept                                   |
+| Presses Clear                                                 | Removed; in a re-record, the re-record's own only          | Kept                                   |
+| Cancels or leaves a re-record                                 | The re-record's removed; the ones set aside are back       | Kept                                   |
+| Deletes a recording or a project, or accepts a deletion       | Removed when it is the one deleted                         | Those of the recording deleted removed |
+| Quits the app                                                 | Gone                                                       | Gone                                   |
 
 The same click gives the same result on both platforms, with one difference: the desktop's are not persisted, so they are gone when the app quits, where the extension's outlast a browser restart ([Persistence](persistence.md#deliberately-ephemeral-state)).
 
@@ -141,7 +136,12 @@ The same click gives the same result on both platforms, with one difference: the
 
 ## Shared views — one fragment, two shells
 
-[`scripts/inject-shared-views.js`](../../../scripts/inject-shared-views.js) assembles each platform's panel page from two committed sources: the platform's document shell (`index.shell.html`) and the single shared fragment `packages/shared/views/views.html`, which replaces the shell's `<!-- SHARED_VIEWS -->` marker. The desktop assembly applies one transform: the theme option label "Follow browser" becomes "Follow system". So both panels render the same view markup. The shared `views/panel.css` styles it, and the rendering functions in `views/render.js` populate it. The `views/render.js` functions are pure, with no DOM manipulation and no platform calls: each returns an HTML string, except `deleteProjectQuestionText`, which returns plain text for a confirm question (the [panel's own dialog](#the-panels-own-dialog-and-notice)). So how a step or action is rendered, and what a shared dialog asks, is defined once.
+[`scripts/inject-shared-views.js`](../../../scripts/inject-shared-views.js) assembles each platform's panel page from two committed sources: the platform's document shell (`index.shell.html`) and the single shared fragment `packages/shared/views/views.html`, which replaces the shell's `<!-- SHARED_VIEWS -->` marker. The desktop assembly applies one transform: the theme option label "Follow browser" becomes "Follow system". So both panels render the same view markup. The shared `views/panel.css` styles it, and the rendering functions in `views/render.js` populate it. The `views/render.js` functions are pure, with no DOM manipulation and no platform calls, so how a step or action is rendered, and what a shared dialog asks, is defined once. Each function that renders returns HTML: the lists (projects, recordings, steps, a step's actions) as one string per row, the rest as one string. The others return no HTML:
+
+- `deleteProjectQuestionText`: the plain text of a confirm question (the [panel's own dialog](#the-panels-own-dialog-and-notice));
+- `stepKeyAction`: what a key on a step does;
+- `movedOrder`: the order after a step is moved by keyboard;
+- `movedStatusText`: the text that says where the step went.
 
 The two shells differ in:
 
@@ -155,10 +155,9 @@ The assembled `index.html` files are committed build output (see [freshness](#th
 
 Both panels put their questions and messages to the person in this part, so that no setting of the browser or the webview can stop them from showing. The shared layer owns it whole: the markup (a modal `<dialog>` and a notice) is in `views/views.html`, its styles in `views/panel.css`, and its behavior in `views/dialogs.js`.
 
-- A panel makes it once over its own document (`createDocumentDialogs`) and awaits the answer: `confirm`, `prompt` or `alert`. Questions queue, one up at a time in the order asked.
+- Questions come one at a time, in the order asked.
 - A message about something the person did not ask for, such as what an automatic sync did, goes to the notice, which takes no focus. So does any message that arrives while a text field has the focus: a dialog would end what is being typed there.
-- The caller owns what the question is about. The panel runs on while a dialog is open, so the caller checks after an answer as far as it needs to. Both panels compare: the name of a project or recording to be deleted, the version of a step to be deleted, and which recording is shown before it clears. A rename goes to the item it was asked about, and one that is gone by then is not renamed: the extension's worker refuses it, and the desktop panel looks the item up again.
-- `isAsking` says a question is waiting; a panel uses it to hold off what must not happen under a question, such as a local control command ([control channel LC-8](../../api/control-channel.md#the-command-set)).
+- The panel runs on while a dialog is open, so it checks the answer against what is there by then: the name of a project or recording to be deleted, the version of a step to be deleted, and which recording is shown before it clears. A rename goes to the item it was asked about, and one that is gone by then is not renamed.
 
 File open and save stay the system's own on both.
 
@@ -172,17 +171,13 @@ A Chrome extension, like other sandboxed runtimes, cannot import modules from ou
 
 ### What a sync does
 
-Each run does steps 2–4 per target (`extension`, `desktop`; both by default) and steps 1 and 5 once per invocation:
+For each platform package it is asked for (`extension`, `desktop`; both by default), a run:
 
-1. regenerates the per-platform import validators once up front
-   (`scripts/build-validators.js` → `packages/shared/generated/`);
-2. deletes and re-copies `packages/shared/` → `packages/<target>/shared/`,
-   excluding any path that contains `tests` or `generated` (today exactly the
-   `tests/` and `generated/` directories);
-3. writes `packages/<target>/shared/session.schema.json`, composed in memory from the schema source layers and never copied from `schemas/dist/`, which is release output and can lag the source layers within a PR ([session-format — JSON Schema files](../../technical/session-format.md#json-schema-files));
-4. copies only the target's own generated validator into
-   `shared/generated/`;
-5. runs the [shared-views injection](#shared-views--one-fragment-two-shells) after the target loop; it reassembles **both** platforms' `index.html` regardless of which targets were requested.
+- replaces `packages/<target>/shared/` with a copy of `packages/shared/`, without any path that contains `tests` or `generated`;
+- writes the platform's schema, `session.schema.json`, into it, composed from the schema source layers and never copied from `schemas/dist/`, which is release output and can lag the source layers within a PR ([session-format — JSON Schema files](../../technical/session-format.md#json-schema-files));
+- puts the platform's own import validator into it, generated anew from the same source layers ([`scripts/build-validators.js`](../../../scripts/build-validators.js)).
+
+Every run also assembles **both** platforms' `index.html` ([one fragment, two shells](#shared-views--one-fragment-two-shells)), whichever package it was asked for.
 
 ### The outputs and their freshness
 
@@ -191,21 +186,16 @@ Each run does steps 2–4 per target (`extension`, `desktop`; both by default) a
 are `sync-shared` output and MUST NOT be hand-edited — edits go to the
 shared source and the shells, and a re-run regenerates everything. The
 synced trees are gitignored; the assembled `index.html` files are
-deliberately committed (an ignore rule on an already-tracked file is inert
-and would only mask staleness), and the committed copies MUST match what
-`sync-shared` produces from the current tree — CI re-runs the sync and fails
-on any diff (the `Verify sync-shared output is fresh` step in
-[`test.yml`](../../../.github/workflows/test.yml), part of the paths-filtered
-unit-tests job: it runs on every push to `main` and on every PR that touches
-an input able to stale the outputs; a PR that sets none of the workflow's
-change flags skips it).
+deliberately committed, and the committed copies MUST match what
+`sync-shared` produces from the current tree: CI re-runs the sync and fails
+on any diff ([CI gates](../../guides/ci.md#the-lint-and-freshness-gates)).
 
 The freshness rule in practice: after editing anything under
 `packages/shared/` or a shell, re-run `npm run sync-shared` before anything
 that runs the synced copies — loading the extension, building the desktop app
-and running platform tests among them —
-([Contributing — Project Structure](../../../.github/CONTRIBUTING.md#project-structure)).
-The pipelines never trust a stale copy either: the CI test jobs re-run the
-sync before exercising platform code, and each release pipeline syncs before
-packaging, so a shipped artifact always embeds the shared source at its
-release commit ([Publishing](../../../.github/PUBLISHING.md)).
+and running platform tests among them — ([Contributing — Project
+Structure](../../../.github/CONTRIBUTING.md#project-structure)). The pipelines
+never trust a stale copy either: each CI job that runs the synced copies syncs
+first, and each release pipeline syncs before it packages, so a shipped
+artifact always embeds the shared source at its release commit
+([Publishing](../../../.github/PUBLISHING.md)).
