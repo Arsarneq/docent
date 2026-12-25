@@ -396,7 +396,7 @@ mod file_dialog_navigation {
                         .unwrap_or(true);
                     let centre = element.CurrentBoundingRectangle().ok().and_then(|rect| {
                         (rect.right > rect.left && rect.bottom > rect.top)
-                            .then(|| ((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2))
+                            .then_some(((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2))
                     });
                     out.push(Descendant {
                         name,
