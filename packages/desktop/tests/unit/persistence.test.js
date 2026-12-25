@@ -13,7 +13,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import {
   serializeState,
   deserializeState,
@@ -145,8 +145,8 @@ function normalize(obj) {
 // ─── Property tests ───────────────────────────────────────────────────────────
 
 describe('Session persistence round-trip', () => {
-  it('serializing and deserializing session state produces equivalent state', () => {
-    fc.assert(
+  it('serializing and deserializing session state produces equivalent state', async () => {
+    await fc.assert(
       fc.property(arbSessionState, (state) => {
         // Normalize the generated state to use standard prototypes
         const normalizedState = normalize(state);
@@ -164,8 +164,8 @@ describe('Session persistence round-trip', () => {
     );
   });
 
-  it('round-trip preserves all project, recording, and step data', () => {
-    fc.assert(
+  it('round-trip preserves all project, recording, and step data', async () => {
+    await fc.assert(
       fc.property(arbSessionState, (state) => {
         const normalizedState = normalize(state);
         const json = serializeState(normalizedState);
@@ -207,8 +207,8 @@ describe('Session persistence round-trip', () => {
     );
   });
 
-  it('corrupted JSON returns null from deserializeState', () => {
-    fc.assert(
+  it('corrupted JSON returns null from deserializeState', async () => {
+    await fc.assert(
       fc.property(
         fc.string({ minLength: 1, maxLength: 100 }).filter((s) => {
           try {
@@ -227,8 +227,8 @@ describe('Session persistence round-trip', () => {
     );
   });
 
-  it('metadata on projects round-trips through serialize/deserialize', () => {
-    fc.assert(
+  it('metadata on projects round-trips through serialize/deserialize', async () => {
+    await fc.assert(
       fc.property(arbSessionState, (state) => {
         const normalizedState = normalize(state);
         const json = serializeState(normalizedState);
@@ -248,8 +248,8 @@ describe('Session persistence round-trip', () => {
     );
   });
 
-  it('metadata on recordings round-trips through serialize/deserialize', () => {
-    fc.assert(
+  it('metadata on recordings round-trips through serialize/deserialize', async () => {
+    await fc.assert(
       fc.property(arbSessionState, (state) => {
         const normalizedState = normalize(state);
         const json = serializeState(normalizedState);

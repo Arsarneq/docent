@@ -117,6 +117,7 @@ machinery under `scripts/`.
 | `dispatch-payload.test.js` | Payload assembly with metadata, and the simple-mode step fields it carries. |
 | `divergence-conflict.property.test.js` | A diverged Unit records a Conflict retaining both versions and applies no version during the cycle. |
 | `docs-disposition-audit.test.js` | The weekly disposition audit's probable-miss labeller, and the shapes it deliberately stays quiet on. |
+| `eslint-config.test.js` | The lint rule that makes a failing property fail its own test: it refuses `fc.assert` without `await`; an awaited one in a helper, or in a callback inside the test; and an `import` statement that binds fast-check in any form other than `import * as fc`. |
 | `failed-add-isolation.property.test.js` | A failed brand-new add is isolated: that Unit is left unsynced and the rest of the cycle still completes. |
 | `failed-pull-not-a-deletion.test.js` | A project the pull did not accept, or one absent from a manifest that does not name every project, is neither read as deleted nor pushed, its sync state untouched. |
 | `fast-forward-superset.property.test.js` | An auto-applied fast-forward requires an append-only superset that holds every baseline step record unchanged and no other record under its identity; anything else is held for Review even with the toggle on. |

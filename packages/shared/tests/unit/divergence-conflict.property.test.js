@@ -45,7 +45,7 @@
  * `LiveState` (capture inactive, nothing locked, nothing pending) lets the cycle
  * run to completion.
  *
- * Uses the Node.js built-in test runner + fast-check v4
+ * Uses the Node.js built-in test runner + fast-check
  * (`fc.uuid({ version: 7 })` supplies project ids that pass the manifest's
  * UUIDv7 guard; `fc.uuid()` supplies recording ids).
  *
@@ -58,7 +58,7 @@
 
 import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 
 import { sync } from '../../sync-client.js';
 import { stampFromSchema } from '../../lib/format-stamp.js';
