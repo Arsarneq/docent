@@ -40,7 +40,7 @@
  * halt under test (never `capture-active` or `pending-actions-unprotected`).
  *
  * `fetch` is mocked exactly as in `sync-client.test.js` (`makeResponse`). Uses
- * the Node.js built-in test runner + fast-check (fast-check v4: `fc.uuid()` /
+ * the Node.js built-in test runner + fast-check (`fc.uuid()` /
  * `fc.uuid({ version: 7 })` supply the hyphenated-hex ids the convention wants).
  *
  * This file is part of Docent.
@@ -52,7 +52,7 @@
 
 import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 
 import { sync } from '../../sync-client.js';
 import { STUB_SCHEMA } from '../fixtures/stub-schema.js';

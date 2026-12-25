@@ -7,7 +7,7 @@
 
 import { describe, it, mock } from 'node:test';
 import assert from 'node:assert/strict';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { uuidv7, uuidv7ToDate, compareUuidv7, isValidUuidv7 } from '../../lib/uuid-v7.js';
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -95,8 +95,8 @@ describe('uuidv7 — uniqueness', () => {
     assert.equal(ids.size, 1000, `Expected 1000 unique UUIDs, got ${ids.size}`);
   });
 
-  it('property: N calls produce N unique values', () => {
-    fc.assert(
+  it('property: N calls produce N unique values', async () => {
+    await fc.assert(
       fc.property(fc.integer({ min: 2, max: 50 }), (n) => {
         const ids = new Set();
         for (let i = 0; i < n; i++) ids.add(uuidv7());

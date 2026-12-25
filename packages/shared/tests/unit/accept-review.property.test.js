@@ -38,7 +38,7 @@
  * local project, remain byte-identical, and the input `projects` array is never
  * mutated in place.
  *
- * Uses the Node.js built-in test runner + fast-check (fast-check v4: `fc.uuid()`
+ * Uses the Node.js built-in test runner + fast-check (`fc.uuid()`
  * for ids), mirroring the generator conventions in the sibling property tests.
  *
  */
@@ -47,7 +47,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 
 import { acceptReview } from '../../conflict-resolution.js';
 import { createEmptySyncState, upsertReview, getItem } from '../../sync-store.js';
@@ -293,8 +293,8 @@ function findProject(projects, project_id) {
 }
 
 describe('Accepting a Review item applies the incoming change, advances baseline to the incoming version, and marks APPLIED', () => {
-  it('a successful accept applies the incoming version, advances the baseline per-unit to the incoming version (siblings untouched), marks APPLIED, and clears the item', () => {
-    fc.assert(
+  it('a successful accept applies the incoming version, advances the baseline per-unit to the incoming version (siblings untouched), marks APPLIED, and clears the item', async () => {
+    await fc.assert(
       fc.property(arbScenario, (scenario) => {
         const m = materialize(scenario);
 
