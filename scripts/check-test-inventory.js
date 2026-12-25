@@ -1036,8 +1036,8 @@ export function extractHeadingSection(markdown, heading, boundary) {
 
 /**
  * Slice a doc's text to one clause's scope: from its bolded marker
- * (`**ID.**`) to the next clause marker or heading — the scope rule the
- * clause-bearing docs state. Code blocks are blanked first (via
+ * (`**ID.**`) to the next clause marker or heading — the scope rule
+ * docs/guides/docs-governance.md states ("Reading a clause"). Code blocks are blanked first (via
  * {@link stripFences}), so an example inside a code block can neither anchor
  * nor truncate the slice.
  * @param {string} markdown the doc's text
