@@ -282,14 +282,14 @@ The probe depends on an outside service (its availability and its limits), so it
 
 The scheduled run only lists the stale branches, each with its last commit. A manual run does the same, unless its `delete` input is ticked: then it deletes them. A deleted branch can be made again from its commit for as long as GitHub keeps it.
 
-When the run is red, its log says which branches were deleted before it ended:
+What a red run deleted depends on why it is red. Its log names each deletion it saw through:
 
-| What happened                                                                                        | What was deleted                                                          |
-| ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| A part of what it reads first could not be read                                                      | Nothing                                                                   |
-| The open pull requests could not be read again just before a deletion, or the run met its time bound | The branches taken before that; the run stops there                       |
-| GitHub gave no answer that says whether a deletion was made                                          | The branches taken before that, and perhaps that one; the run stops there |
-| GitHub refused a deletion, for example because the branch had just moved                             | Not that branch; the run goes on with the next one                        |
+| What happened                                                                              | What was deleted                                                          |
+| ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------- |
+| A part of what it reads first could not be read                                            | Nothing                                                                   |
+| The open pull requests could not be read again just before a deletion                      | The branches taken before that; the run stops there                       |
+| GitHub gave no answer that says whether a deletion was made, or the run met its time bound | The branches taken before that, and perhaps that one; the run stops there |
+| GitHub refused a deletion, for example because the branch had just moved                   | Not that branch; the run goes on with the next one                        |
 
 ### Scorecard
 
