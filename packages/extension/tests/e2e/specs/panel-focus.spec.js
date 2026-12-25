@@ -13,6 +13,7 @@
  */
 
 import { test as base, expect, chromium } from '../helpers/guarded-test.js';
+import { waitForPanelStart, waitForWorkerStart } from '../helpers/extension-started.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { onPanelDialog } from '../../../../shared/tests/support/panel-dialog-events.js';
@@ -54,13 +55,14 @@ const test = base.extend({
     } else {
       sw = await context.waitForEvent('serviceworker');
     }
+    await waitForWorkerStart(sw);
     await use(sw);
   },
 
   panelPage: async ({ context, extensionId }, use) => {
     const page = await context.newPage();
     await page.goto(`chrome-extension://${extensionId}/sidepanel/index.html`);
-    await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 10000 });
+    await waitForPanelStart(page);
     await use(page);
     await page.close();
   },
@@ -502,7 +504,7 @@ test.describe('Panel — focus over a sync', () => {
     // Nothing listens on this port, so both end at once with a failure.
     await page.evaluate(() => chrome.storage.local.set({ docentSyncUrl: 'http://localhost:1' }));
     await page.reload();
-    await toView(page, 'view-projects');
+    await waitForPanelStart(page);
     await pressOn(page, '#btn-sync');
     await expect(page.locator('#btn-sync')).toHaveText('Sync');
     await expect(page.locator('#btn-sync')).toBeFocused();

@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import Ajv from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { composePlatform } from '../../../../scripts/build-schemas.js';
 import { stampFromSchema } from '../../shared/lib/format-stamp.js';
 import { describeElement } from '../../content/recorder-logic.js';
@@ -668,8 +668,8 @@ describe('Schema validation: extension property-based (random valid payloads)', 
     }),
   );
 
-  it('100 random extension payloads all validate', () => {
-    fc.assert(
+  it('100 random extension payloads all validate', async () => {
+    await fc.assert(
       fc.property(fc.array(actionArb, { minLength: 1, maxLength: 5 }), (actions) => {
         const data = buildExtensionExport(actions);
         const valid = validateExtension(data);

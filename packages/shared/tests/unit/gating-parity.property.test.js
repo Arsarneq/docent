@@ -37,7 +37,7 @@
  * mirrors `sync-client.test.js` and serves fixed payloads, so both triggers see
  * identical server responses.
  *
- * Uses the Node.js built-in test runner + fast-check (v4: `fc.uuid({ version: 7 })`
+ * Uses the Node.js built-in test runner + fast-check (`fc.uuid({ version: 7 })`
  * supplies a project id passing the manifest's UUIDv7 guard; `fc.uuid()` supplies
  * recording ids).
  *
@@ -50,7 +50,7 @@
 
 import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 
 import { sync } from '../../sync-client.js';
 import { stampFromSchema } from '../../lib/format-stamp.js';

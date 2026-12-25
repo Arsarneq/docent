@@ -48,6 +48,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import { startReferenceServer } from '../helpers/reference-server.js';
 import { installReadyProbe, waitForFrameReady } from '../helpers/frame-ready.js';
+import { waitForPanelStart, waitForWorkerStart } from '../helpers/extension-started.js';
 import http from 'http';
 import { resolveActiveSteps } from '../../../shared/lib/session.js';
 import { uuidv7 } from '../../../shared/lib/uuid-v7.js';
@@ -76,7 +77,9 @@ const test = base.extend({
   },
 
   serviceWorker: async ({ context }, use) => {
-    await use(context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker')));
+    const sw = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
+    await waitForWorkerStart(sw);
+    await use(sw);
   },
 
   // The panel's scripts are profiled for the suite's e2e coverage (the
@@ -86,7 +89,7 @@ const test = base.extend({
     const page = await context.newPage();
     await page.coverage.startJSCoverage({ resetOnNavigation: false });
     await page.goto(`chrome-extension://${id}/sidepanel/index.html`);
-    await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 10000 });
+    await waitForPanelStart(page);
     await use(page);
     // A case that closes the panel, as a person closing it would, leaves no
     // coverage to take.
@@ -841,7 +844,7 @@ test.describe('regression_879: what the panel shows when a background sync ends'
     // A second panel on the projects list hears the cycle end.
     const observer = await context.newPage();
     await observer.goto(panelPage.url());
-    await observer.waitForSelector('#view-projects:not(.hidden)');
+    await waitForPanelStart(observer);
     const ended = await nextCycleEnd(observer);
     // The person closes the panel while it records; closing it leaves capture on.
     await panelPage.close();
@@ -984,7 +987,7 @@ test.describe('regression_879: a sync ending in one panel while another records'
     // A second panel, as in another window, opens "Elsewhere" and records.
     const other = await context.newPage();
     await other.goto(panelPage.url());
-    await other.waitForSelector('#view-projects:not(.hidden)');
+    await waitForPanelStart(other);
     await other
       .locator('#view-projects .card-item', { hasText: 'Other' })
       .locator('[data-action="open"]')
@@ -1213,7 +1216,7 @@ test.describe('regression_912: the sync lock is the recordings a recording view 
     const other = await context.newPage();
     const otherDialogs = await collectDialogs(other);
     await other.goto(panelPage.url());
-    await other.waitForSelector('#view-projects:not(.hidden)');
+    await waitForPanelStart(other);
     await openSynced(other);
     await other.locator('#view-project [data-action="open"]').click();
     await other.waitForSelector('#view-recording:not(.hidden)');
@@ -1260,7 +1263,7 @@ test.describe('regression_912: the sync lock is the recordings a recording view 
       const other = await context.newPage();
       await collectDialogs(other);
       await other.goto(panelPage.url());
-      await other.waitForSelector('#view-projects:not(.hidden)');
+      await waitForPanelStart(other);
       await openSyncedFlowAndRecord(other);
       await commitStep(other, serviceWorker, 'Committed there');
       await expect(other.locator('#step-count')).toHaveText('2');
@@ -1514,7 +1517,7 @@ test.describe('a recording that holds uncommitted actions is locked while it hol
     const page = await context.newPage();
     await collectDialogs(page);
     await page.goto(url);
-    await page.waitForSelector('#view-projects:not(.hidden)');
+    await waitForPanelStart(page);
     await expect(syncedBadge(page)).toHaveCount(0);
     await expect(page.locator('#sync-left-out')).toBeVisible();
     await expect(page.locator('#sync-left-out')).toContainText(
@@ -1560,7 +1563,7 @@ test.describe('regression_1174: metadata being typed when a sync ends', () => {
 
     const typing = await context.newPage();
     await typing.goto(panelPage.url());
-    await typing.waitForSelector('#view-projects:not(.hidden)');
+    await waitForPanelStart(typing);
     await openSynced(typing);
     const addRow = async (page, row) => {
       await page.click('#btn-add-project-metadata');
@@ -1680,7 +1683,7 @@ test.describe('regression_1174: metadata being typed when a sync ends', () => {
       await converge(panelPage);
       const typing = await context.newPage();
       await typing.goto(panelPage.url());
-      await typing.waitForSelector('#view-projects:not(.hidden)');
+      await waitForPanelStart(typing);
       await open(typing);
       await typing.click(selector);
       await typing.keyboard.type('half ty');
@@ -1882,7 +1885,7 @@ test.describe('regression_1180: a decision holds for the version here now', () =
 
     const second = await context.newPage();
     await second.goto(panelPage.url());
-    await second.waitForSelector('#view-projects:not(.hidden)');
+    await waitForPanelStart(second);
     await commitInFlow(second, serviceWorker);
     await second.close();
     await workflow.locator('button', { hasText: 'Accept' }).click();

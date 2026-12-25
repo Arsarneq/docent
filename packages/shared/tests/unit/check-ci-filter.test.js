@@ -713,11 +713,11 @@ describe('pathsFilterStep — the one locator both filter-map readers use', () =
 
 describe('evaluateContract — invariant 9 (the clause registry is a suiteHeld subset)', () => {
   it('fires when a document the registry names is absent from suiteHeld', () => {
-    // The preamble suite holds that carrier's registry link as raw text, so a
+    // The preamble suite holds that carrier's reading link as raw text, so a
     // carrier the flag omits reds unit-tests on `main` alone.
     const problems = evaluate({ registryDocs: [...HELD_FILES, 'docs/ghost.md'] });
     assert.deepEqual(problems, [
-      'the clause registry names `docs/ghost.md`, which the `suiteHeld` filter does not list; the preamble suite holds its registry link',
+      'the clause registry names `docs/ghost.md`, which the `suiteHeld` filter does not list; the preamble suite holds its reading link',
     ]);
   });
 
