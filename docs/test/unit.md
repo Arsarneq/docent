@@ -179,6 +179,7 @@ machinery under `scripts/`.
 | `security.test.js` | Escaping, secret isolation in exports and payloads, import validation, injection scope, and storage-key naming. |
 | `send-gate.test.js` | Both panels' send gate, run against the shared send-gate module: button state, recording selection and the confirmation summary; the cancel path is simulated. |
 | `server-recording-deletion-push.test.js` | A recording the server deleted that the client keeps is left out of every push until the person decides; what an edit or a keep then does; and recordings with no baseline entry. |
+| `session-format-example.test.js` | The session-format document's section "One recording, whole" held to the corpus truth file it links: the action it shows as JSON equals that action in the file, and its table's rows name the types of the step's actions in order. |
 | `session.test.js` | The session model: project, recording, and step creation, step versioning, active-view resolution, deletion, and reordering. |
 | `simple-mode.test.js` | Simple-mode step creation and rendering, from creation through deletion and reordering. |
 | `stamp-compatibility.test.js` | The stamp rule: each outcome row, the version form, and the reason each refusal gives. |

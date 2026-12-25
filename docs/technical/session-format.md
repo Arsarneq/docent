@@ -46,6 +46,98 @@ The format is platform-specific. The Chrome extension and the Windows desktop
 application each produce a slightly different schema (different action types,
 different fields). Both are documented here.
 
+### One recording, whole
+
+[`corpus/sessions/ext-type-blur/truth.docent.json`](../../corpus/sessions/ext-type-blur/truth.docent.json) is a whole file in the extension's format, short enough to read from top to bottom: one project, one recording, one step. It is the truth file of a [scripted session](../verification/scripted-truth-corpus.md#truth-doctrine). [Its script](../../corpus/sessions/ext-type-blur/script.js) runs on [a page with one field and one button](../../corpus/sessions/ext-type-blur/pages/form.html). The table gives what the script does there, in order, and the action the step holds for each:
+
+| The script                      | The action in the file                                              |
+| ------------------------------- | ------------------------------------------------------------------- |
+| Clicks the field labelled Email | `click`, with the field as its `element`                            |
+| Types `user@example.com`        | `type`, with the field as its `element` and the text as its `value` |
+| Clicks the button Elsewhere     | `click`, with the button as its `element`                           |
+
+The second action, as the file holds it:
+
+```json
+{
+  "capture_mode": "dom",
+  "context_id": 34779661,
+  "element": {
+    "autocomplete": null,
+    "id": "email",
+    "language": "en",
+    "locators": [
+      {
+        "match_count": 1,
+        "match_index": 0,
+        "strategy": "id",
+        "value": "email"
+      },
+      {
+        "attribute": "data-testid",
+        "match_count": 1,
+        "match_index": 0,
+        "strategy": "test_id",
+        "value": "email"
+      },
+      {
+        "match_count": 1,
+        "match_index": 0,
+        "strategy": "name",
+        "value": "email"
+      },
+      {
+        "match_count": 1,
+        "match_index": 0,
+        "strategy": "tag_name",
+        "value": "input"
+      },
+      {
+        "match_count": 1,
+        "match_index": 0,
+        "name": "Email",
+        "name_from": "label",
+        "role": "textbox",
+        "role_source": "implicit",
+        "strategy": "role_name"
+      },
+      {
+        "match_count": 1,
+        "match_index": 0,
+        "mechanism": "for",
+        "strategy": "label",
+        "value": "Email"
+      },
+      {
+        "match_count": 1,
+        "match_index": 0,
+        "strategy": "placeholder",
+        "value": "you@example.com"
+      },
+      {
+        "match_count": 1,
+        "match_index": 0,
+        "strategy": "css",
+        "value": "#email"
+      }
+    ],
+    "name": "email",
+    "role": null,
+    "selector": "#email",
+    "tag": "INPUT",
+    "text": null,
+    "type": "text"
+  },
+  "frame_src": null,
+  "preferred_languages": ["en-US"],
+  "timestamp": 1783348328630,
+  "type": "type",
+  "value": "user@example.com"
+}
+```
+
+The sections from [Actions](#actions) through [Locator candidates](#locator-candidates-locators) state what each of its fields holds.
+
 ---
 
 ## Versioning

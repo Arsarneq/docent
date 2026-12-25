@@ -270,7 +270,7 @@ const SUITE_HELD_HOLDINGS = {
     "the disposition suite's cadence cross-reference and heading, and the release-output suite's automation-branch tokens",
   'docs/technical/locator-resolution.md': "the preamble suite's reading link",
   'docs/technical/session-format.md':
-    "the preamble suite's reading link and the version-sync step's table",
+    "the preamble suite's reading link, the version-sync step's table, and the example suite's section \"One recording, whole\"",
   'docs/test/README.md': "the disposition suite's bullet literal",
   'docs/test/e2e.md': "the test-inventory suite's inventory tables",
   'docs/test/integration/desktop.md':
