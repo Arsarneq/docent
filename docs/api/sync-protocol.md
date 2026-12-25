@@ -2,8 +2,8 @@
 
 The Docent sync protocol is a simple REST API that enables bidirectional
 synchronization of projects and recordings between Docent clients and a remote
-server. This document is the formal specification — it contains everything a
-backend developer needs to implement a compatible sync server.
+server. This document is the formal specification: what a compatible sync server
+does, and how a Docent client runs a sync cycle against it.
 
 Where to look:
 
@@ -29,20 +29,16 @@ identifiers reflect minting order and can appear out of numeric sequence.
 
 **SP-1.** The server is **opaque**: it returns each stored
 `Full_Project_Payload` verbatim, stores it as received apart from what SP-5
-permits a server to add at storage time, and holds no conflict state of its
-own. All conflict detection and
-resolution is client-side. A server built against the
+permits a server to add at storage time, and holds no conflict state of its own.
+All conflict detection and resolution is client-side. A server built against the
 [Endpoints](#endpoints) and [Payload Shapes](#payload-shapes) sections below is
-complete and correct regardless of how the client reconciles — the
-[Sync Behavior](#sync-behavior) section documents the client cycle for context,
-not as a server obligation. What the other sections add —
-[Authentication](#authentication) binding a server that requires it (SP-2), the
-[optional conditional write](#optional-conditional-write) binding one that
-offers it (SP-14), and [Server scope and CORS](#server-scope-and-cors) binding
-the deployment choice to expose the server to a browser origin (SP-25), those
-sections among them — is bound to a choice a deployment makes. The same is true
-of a choice made inside [Endpoints](#endpoints) and
-[Payload Shapes](#payload-shapes) themselves — a server that adds an optional
+complete and correct regardless of how the client reconciles — the [Sync
+Behavior](#sync-behavior) section documents the client cycle for context, not as
+a server obligation. What the other sections add binds a server only through a
+choice its deployment makes, such as to require
+[authentication](#authentication) (SP-2), to offer the [conditional
+write](#optional-conditional-write) (SP-14) or to expose the server to a browser
+origin ([SP-25](#server-scope-and-cors)). A server that adds an optional
 top-level field takes on what SP-5 says about it.
 
 ---
@@ -62,7 +58,7 @@ runs three phases **in order**:
 3. **Push** — the client writes back each project whose local state needs to
    reach the server, assembling the payload **per recording**.
 
-Conflict resolution is **graded**, not server-wins. Pulling first lets the
+Conflict resolution is **graded**. Pulling first lets the
 client observe a concurrent server change _before_ its own push can overwrite
 it, so a divergence is detected and surfaced instead of silently lost. A unit
 that only changed locally is pushed automatically; an incoming change to a
@@ -77,14 +73,6 @@ derivation and resolution workflow are the
 [sync-resolution UI design record](../design/ui_ux/sync-resolution-ui.md)'s
 territory. This is client presentation, not part of the wire protocol.
 
-> **Replaces the legacy cycle.** Earlier versions pushed first and then pulled,
-> and the pull did a **server-wins** merge: a pulled project replaced the local
-> project entirely, so local work could be lost without warning. Pushing first
-> also made divergence undetectable — the client's own push set the server equal
-> to local before the pull could observe a concurrent change. The current cycle
-> pulls first, reconciles, and pushes per-unit, and never discards authored work
-> without the user's explicit choice.
-
 ---
 
 ## Server scope and CORS
@@ -94,19 +82,15 @@ API. Systems that consume recordings SHOULD read from the server's underlying
 **storage** through their own service, rather than calling these endpoints
 directly.
 
-**SP-25.** A compliant server therefore does **not** need to emit CORS headers: Docent's own
-clients do not rely on the browser's cross-origin rules — the Chrome extension
-uses its host permissions, and the desktop app issues requests natively rather
-than through the webview. A server built against the [Endpoints](#endpoints) and
-[Payload Shapes](#payload-shapes) sections already conforms here — it emits no
-CORS headers until a deployment adds them — so what this clause binds is that
-deployment choice. Adding permissive CORS (e.g.
-`Access-Control-Allow-Origin: *`) to a server — especially one bound to localhost
-or running without authentication — would let any website the user visits read
-and overwrite their data from the browser. If you intentionally expose your
-server to a trusted browser origin, you SHOULD scope CORS to that exact origin
-and MUST NOT use `*` on an unauthenticated server. This is the deployment choice
-SP-1 names.
+**SP-25.** A compliant server therefore does **not** need to emit CORS headers:
+Docent's own clients do not rely on the browser's cross-origin rules — the
+Chrome extension uses its host permissions, and the desktop app issues requests
+natively rather than through the webview. Adding permissive CORS (e.g.
+`Access-Control-Allow-Origin: *`) to a server — especially one bound to
+localhost or running without authentication — would let any website the user
+visits read and overwrite their data from the browser. If you intentionally
+expose your server to a trusted browser origin, you SHOULD scope CORS to that
+exact origin and MUST NOT use `*` on an unauthenticated server.
 
 ---
 
@@ -132,9 +116,8 @@ failure lands in (see
 
 ## Endpoints
 
-The protocol uses three endpoints. They are unchanged from the legacy protocol —
-the new reconciliation model is **entirely client-side** and adds no server-side
-state, no new endpoints, and no new fields the server must understand.
+The protocol uses three endpoints. Reconciliation is **entirely client-side**
+(SP-1).
 
 ### GET /projects
 
@@ -227,8 +210,9 @@ the client sends the project's recordings with their full step history, and the
 server stores it as received (apart from what SP-5 permits a server to add at
 storage time), replacing any prior stored copy.
 The client assembles the body per recording (see [Push phase](#push-phase)), but
-that assembly is invisible to the server, which neither reconstructs nor
-interprets it.
+that assembly is invisible to the server, which does not reconstruct it and
+interprets nothing in it beyond the `project_id`, which it checks (below), and
+the `name` its [manifest](#get-projects) lists.
 
 The `Content-Type` header is always `application/json`. The `Authorization`
 header is present only when an API key is configured.
@@ -397,53 +381,37 @@ authoritatively).
 
 #### How unrecognized top-level fields are handled
 
-> **SP-5.** **Forward compatibility.** A server MAY add optional top-level fields
-> to the payload it stores, whether it is storing a client's `PUT` or rewriting
-> its stored copy in a later write of its own. SP-1's verbatim return leaves it
-> no way to inject one on read, so a stored field is the only kind this clause
-> is about.
-> The client ignores any unrecognized top-level fields
-> the server returns, so a future protocol version can add fields without
-> breaking clients built against this specification. The tolerance belongs to
-> the client's transport layer: a pulled payload is validated and reconstructed
-> on its **known-field projection** — the top-level fields tabled above, which
-> are the top-level properties the client's platform schema declares, required
-> and optional alike — so a field this specification does not name is dropped
-> there. The projection also decides what a push carries: the client
-> builds every `PUT` body from these same named top-level fields, so **a push that
-> lands replaces the stored payload with one built without the added field**. A
-> top-level field therefore lasts no longer than the next landing push of its
-> project — a refused push replaces nothing, whatever refuses it; SP-4's `400`
-> and SP-14's `412` are where this specification states the store-unchanged
-> outcome — and whether a given cycle writes a given project at all is SP-13's. Adding one is
-> not itself a change a client can observe: the projection drops it before the
-> content comparison SP-13 makes, so the field never triggers the push that would
-> clear it. A server is free to write it again — in a later store write, or as
-> part of the very write that lands the client's push; either way that is a fresh
-> addition, not the earlier field surviving.
+> **SP-5.** **Forward compatibility.** A server MAY add optional top-level
+> fields to the payload it stores, whether it is storing a client's `PUT` or
+> rewriting its stored copy in a later write of its own. The client ignores
+> any unrecognized top-level fields the server returns, so a future protocol
+> version can add fields without breaking clients built against this
+> specification. A pulled payload is validated and reconstructed on its
+> **known-field projection** — the top-level fields tabled above, which are
+> the top-level properties the client's platform schema declares, required and
+> optional alike — so a field this specification does not name is dropped
+> there. The client builds every `PUT` body from these same named top-level
+> fields, so **a push that lands replaces the stored payload with one built
+> without the added field**. A top-level field therefore lasts no longer than
+> the next landing push of its project, unless the server writes it again.
+> Adding one triggers no push: the projection drops it before the content
+> comparison SP-13 makes.
 >
-> Only the top level behaves this way. The places the schemas leave open inside
-> the payload — the user-defined `metadata` maps, whose arbitrary keys take typed
-> values, and the action objects, both described in
-> [Session Format §SF-14](../technical/session-format.md#field-stability) — are
-> reconstructed into client state, so what a server writes there becomes the
-> client's own data: re-pushed on a later cycle, and inside the canonical digest
-> SP-9 classifies on, which surfaces it as a review or a conflict on a unit
-> nobody edited. Every other object is closed, so an unknown key there fails
+> Only the top level behaves this way. The places the schemas leave open
+> inside the payload — the user-defined `metadata` maps, whose arbitrary keys
+> take typed values, and the action objects, both described in [Session Format
+> §SF-14](../technical/session-format.md#field-stability) — are reconstructed
+> into client state, so what a server writes there becomes the client's own
+> data: re-pushed on a later cycle, and inside the canonical digest SP-9
+> classifies on, which surfaces it as a review or a conflict on a unit nobody
+> edited. Every other object is closed, so an unknown key there fails
 > validation on pull rather than travelling at all.
 >
-> Server-maintained response data lives beside
-> the payload instead — the manifest's `last_modified` and the
-> [conditional write](#optional-conditional-write)'s `ETag` are both produced by
-> the server rather than sent by the client. The `ETag` derives from the stored
-> content, and `last_modified` records when the server last wrote it, so neither
-> is a place to park any other fact of the server's own. The
-> `.docent.json` format keeps its own
-> [field-stability posture](../technical/session-format.md#field-stability),
-> which states per object where an unknown key is an extension and where it is a
-> validation error. (The optional
-> [conditional write](#optional-conditional-write) below adds no payload field —
-> it rides entirely on HTTP headers.)
+> Server-maintained response data lives beside the payload instead — the
+> manifest's `last_modified` and the [conditional
+> write](#optional-conditional-write)'s `ETag` are both produced by the server
+> rather than sent by the client. The `ETag` derives from the stored content,
+> and `last_modified` records when the server last wrote it.
 
 ---
 
@@ -451,21 +419,7 @@ authoritatively).
 
 The manifest is a JSON array returned by `GET /projects`. Each entry is a
 lightweight summary used by the client to determine which projects to fetch.
-
-```json
-[
-  {
-    "project_id": "019e11fd-78ba-7fdb-8362-6fe9f697f641",
-    "name": "Expense report submission",
-    "last_modified": "2026-05-10T18:30:00.000Z"
-  },
-  {
-    "project_id": "019e2b4a-1234-7abc-9def-abcdef012345",
-    "name": "Checkout flow",
-    "last_modified": "2026-05-11T09:15:00.000Z"
-  }
-]
-```
+[`GET /projects`](#get-projects) shows an example.
 
 | Field           | Type              | Required | Description                                                      |
 | --------------- | ----------------- | -------- | ---------------------------------------------------------------- |
@@ -489,17 +443,15 @@ The client interprets the following HTTP status codes:
 | 404  | Not found — project does not exist                                 | Error recorded for that project. Other projects continue.                                                                                    |
 | 500  | Internal server error                                              | Error recorded for that project. Other projects continue.                                                                                    |
 
-**Important:** A `401` or `403` response on any request (pull or push) causes the
-client to halt the entire sync operation (SP-2 leaves the split between the two
-to the server; the reference server's own split is in
-[its README](../../reference-implementations/sync-server/README.md#optional-bearer-authentication)). A halt on the pull returns before any
-reconcile or push runs, so all baselines, conflicts, and review items are
-preserved exactly as they were. All other error codes are non-fatal — the client
-skips the failing project and continues with the rest. What a skipped project,
-a `404` included, and a failed manifest read mean for the rest of the cycle is
-[SP-8](#pull-phase)'s. What each halt leaves
-behind, by phase, is specified in
-[Cycle atomicity and halt outcomes](#cycle-atomicity-and-halt-outcomes).
+**Important:** A `401` or `403` response on any request (pull or push) causes
+the client to halt the entire sync operation (SP-2 leaves the split between the
+two to the server; the reference server's own split is in [its
+README](../../reference-implementations/sync-server/README.md#optional-bearer-authentication)).
+All other error codes are non-fatal — the client skips the failing project and
+continues with the rest. What a skipped project, a `404` included, and a failed
+manifest read mean for the rest of the cycle is [SP-8](#pull-phase)'s. What each
+halt leaves behind, by phase, is specified in [Cycle atomicity and halt
+outcomes](#cycle-atomicity-and-halt-outcomes).
 
 ---
 
@@ -524,15 +476,14 @@ nothing they do:
   cycle's push. The next cycle reconciles it as local work
   ([SP-10](#reconcile-phase)).
 
-**SP-7.** Three local protections apply. They block or exclude, they do not
-merely warn. The client applies them before any transport, and again in the
-reconcile step (SP-6) to the live-work state as it stands then. A halt in the
-reconcile step ends the cycle as an internal failure does
-([SP-19](#cycle-atomicity-and-halt-outcomes)): nothing is written, local data
-stays as it is, and nothing is pushed.
+**SP-7.** Three local protections apply. The client applies them before any
+transport, and again in the reconcile step (SP-6) to the live-work state as it
+stands then. A halt in the reconcile step ends the cycle as an internal failure
+does ([SP-19](#cycle-atomicity-and-halt-outcomes)): nothing is written, local
+data stays as it is, and nothing is pushed.
 
 - **Capture-active halt** — while a capture is running, no cycle starts and no
-  reconcile step runs.
+  reconcile step runs, so a cycle never stops a running capture.
 - **Pending-actions safety halt** — a recording holding pending actions
   (actions captured but not yet committed into a step) is always protected:
   during capture, by the capture halt above; otherwise it MUST be locked
@@ -552,10 +503,6 @@ stays as it is, and nothing is pushed.
   the lock holds, once the lock is gone the project is classified like any
   other, and [SP-13](#push-phase) states what the push does with it. Every
   other unit still syncs.
-  So a cycle never removes or replaces a recording that is open when its
-  reconcile step runs, nor one a client keeps locked for its pending actions,
-  and never stops a running capture: a capture running at the reconcile step
-  halts the cycle instead.
 
 A cycle that leaves a locked recording out while a change waits for it reports
 that to the user:
@@ -606,17 +553,15 @@ that to the user:
    overwriting local data directly, so both the local version and the incoming
    version stay recoverable through reconciliation.
 
-**SP-15.** The client issues both pull reads — the manifest `GET /projects`
-and each `GET /projects/:id` — and the [connection test](#get-projects) with
-the HTTP cache bypassed (`cache: 'no-store'`): they MUST NOT be satisfied from
-a locally cached response. A cached payload would read as already-converged
-and silently suppress the review or conflict a concurrent server change should
+**SP-15.** The client issues both pull reads — the manifest `GET /projects` and
+each `GET /projects/:id` — and the [connection test](#get-projects) with the
+HTTP cache bypassed (`cache: 'no-store'`): they MUST NOT be satisfied from a
+locally cached response. A cached payload would read as already-converged and
+silently suppress the review or conflict a concurrent server change should
 raise, and a cached connection test would not reflect the live server. This is
 client-side transport behavior, not a server obligation: a server needs no
 cache-control support (it may legitimately send an `ETag` with no
-`Cache-Control` — exactly the combination a browser-backed transport would
-otherwise serve stale), and on a client whose transport has no shared HTTP
-cache the bypass is inert.
+`Cache-Control`).
 
 ### Reconcile phase
 
@@ -635,61 +580,66 @@ presence rather than defaulting it: an absent `metadata` and an empty one are
 distinct inputs and yield distinct digests, so a client that materializes one
 into the other before comparing reads a round-tripped unit as changed.
 
-| Classification         | Condition                                                                                                           | Outcome                                                                                                                                                                     |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Already-converged      | Incoming equals local                                                                                               | Advance/repair baseline, unit by unit; settle a stored review or conflict (SP-10).                                                                                          |
-| Brand-new              | No local counterpart, none in baseline, and, for a recording, no version SP-10 keeps of it                          | Auto-add the project/recording; record it in the baseline.                                                                                                                  |
-| Changed-local-outgoing | Local moved, and incoming equals baseline or SP-10 attributes the change to this side                               | Auto-push the local version (see [Push phase](#push-phase)).                                                                                                                |
-| Changed-incoming       | Local equals baseline, incoming moved                                                                               | Hold for **review-and-accept** (or auto-apply a fast-forward if the user opted in).                                                                                         |
-| Diverged               | Both local and incoming differ from baseline (or no baseline), and SP-10 does not attribute the change to this side | Record a **conflict**; defer to the user.                                                                                                                                   |
-| Deletion case          | A unit present in baseline, or a recording deleted here with a version SP-10 keeps, is absent on one side           | Propagate an agreed deletion (of a recording; a project deleted here stays on the server, SP-13), hold a server deletion for review, or record a delete-vs-change conflict. |
+| Classification         | Condition                                                                                                           | Outcome                                                                                                                                                                                                       |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Already-converged      | Incoming equals local                                                                                               | Advance/repair baseline, unit by unit; settle a stored review or conflict (SP-10).                                                                                                                            |
+| Brand-new              | No local counterpart, none in baseline, and, for a recording, no version SP-10 keeps of it                          | Auto-add the project/recording; record it in the baseline.                                                                                                                                                    |
+| Changed-local-outgoing | Local moved, and incoming equals baseline or SP-10 attributes the change to this side                               | Auto-push the local version (see [Push phase](#push-phase)).                                                                                                                                                  |
+| Changed-incoming       | Local equals baseline, incoming moved                                                                               | Hold for **review-and-accept** (or auto-apply a fast-forward if the user opted in).                                                                                                                           |
+| Diverged               | Both local and incoming differ from baseline (or no baseline), and SP-10 does not attribute the change to this side | Record a **conflict**; defer to the user.                                                                                                                                                                     |
+| Deletion case          | A unit present in baseline, or a recording deleted here with a version SP-10 keeps, is absent on one side           | Propagate a recording's deletion here, where SP-10 calls it still to propagate (a project deleted here stays on the server, SP-13), hold a server deletion for review, or record a delete-vs-change conflict. |
 
-Key rules (the headline guarantees; the clauses below state further ones):
+Two that are here and not in the pull have nothing to be compared with and take
+no row: a recording with no baseline entry, and a project of which the baseline
+holds nothing. SP-13 states what the push does with them.
 
-- **Safe outcomes are automatic** — adding brand-new units, advancing the
-  baseline on agreement, and pushing changed-local-outgoing units never require
-  user interaction, nor does propagating an agreed deletion; the table above
-  decides which outcomes are automatic.
-- **Adopting an incoming change into an existing recording is always user-gated**
-  — it happens only through review-and-accept (or the explicit conflict-resolution
-  workflow), never silently. (Two opt-in client-local settings can auto-apply a
-  fast-forward update or a server deletion of a unit the user has not changed, but
-  these never auto-resolve a divergence.)
+Key rules (the clauses below state further ones):
+
 - **No silent data loss** — a local or incoming version is discarded only as the
   explicit outcome of resolution. Deferred units leave local data untouched.
 - **Durable and idempotent** — conflict and review state persists across restarts
   and never multiplies across repeated syncs.
-- **SP-10.** **Baseline advances only on confirmed agreement or adoption, never on push.** A
-  push is not proof of agreement (a concurrent client may overwrite it first), so
-  the baseline advances only when a later pull confirms incoming equals local, or
-  when the user adopts a change. When a pull finds a unit equal on both sides (or gone
-  from both), its stored review is cleared. Its stored conflict is cleared only when the
-  version this device held when a cycle last recorded the conflict, a deletion
-  counting as one, is what both sides now hold; otherwise the conflict stays.
-  That recorded version is read for this rule alone: SP-16 decides on the unit
-  as it is here. A unit whose item is cleared has its entry
-  advance; a unit whose item stays keeps its entry, also when the whole
-  project is equal. A dismissal stays. The project's own unit is settled this way
-  only when the whole project is equal; until then its item stays. On adoption the baseline advances to the **resolved-against
-  incoming version** of the adopted unit — a recording's own baseline entry, its
-  siblings' entries untouched, or, for the project's own unit, the agreement on
-  its name and metadata alone when a review of a change to them is accepted for
-  a project held here, and otherwise the whole project baseline — so the adopted state is re-validated against the server
-  (and re-detected as a conflict if another client moved it) on the next cycle.
-  Accepting a review of a change to a project's name and metadata, for a project
-  held here, adopts those fields alone: every recording keeps its local version,
-  its entry and its own review, conflict or dismissal. Accepting such a review
-  for a project no longer held here adds the incoming copy whole. A review of the
-  project's deletion on the server is decided whole: accepting it removes the
-  project, its baseline and every unit's item.
-  A recording's agreement recorded in a project that has no baseline records no agreement on the project's own name and metadata: that unit keeps no baseline. Until a pull finds the whole project equal on both sides or the user adopts a side of the project's own unit, three things follow:
-  - SP-11's no-baseline case classifies the unit when the two sides differ;
-  - equal sides converge without recording agreement on that unit (only whole-project convergence does);
-  - a deletion of the project on one side is a delete-vs-change conflict (SP-11): the project counts as changed, and it is in the baseline through its recording's entry.
+
+**SP-10.** **Baseline advances only on confirmed agreement or adoption, never on
+push.** A push is not proof of agreement (a concurrent client may overwrite it
+first), so the baseline advances only when a later pull confirms incoming equals
+local, or when the user adopts a change.
+
+When a pull finds a **unit equal on both sides** (or gone from both), its stored
+review is cleared. Its stored conflict is cleared only when the version this
+device held when a cycle last recorded the conflict, a deletion counting as one,
+is what both sides now hold; otherwise the conflict stays. That recorded version
+is read for this rule alone: SP-16 decides on the unit as it is here. A unit
+whose item is cleared has its entry advance; a unit whose item stays keeps its
+entry, also when the whole project is equal. A dismissal stays. The project's
+own unit is settled this way only when the whole project is equal; until then
+its item stays.
+
+On **adoption** the baseline advances to the **resolved-against incoming
+version** of the adopted unit — a recording's own baseline entry, its siblings'
+entries untouched, or, for the project's own unit, the agreement on its name and
+metadata alone when a review of a change to them is accepted for a project held
+here, and otherwise the whole project baseline — so the adopted state is
+re-validated against the server (and re-detected as a conflict if another client
+moved it) on the next cycle. Accepting a review of a change to a project's name
+and metadata, for a project held here, adopts those fields alone: every
+recording keeps its local version, its entry and its own review, conflict or
+dismissal. Accepting such a review for a project no longer held here adds the
+incoming copy whole. A review of the project's deletion on the server is decided
+whole: accepting it removes the project, its baseline and every unit's item.
+
+A recording's **agreement recorded in a project that has no baseline** records
+no agreement on the project's own name and metadata: that unit keeps no
+baseline. Until a pull finds the whole project equal on both sides or the user
+adopts a side of the project's own unit, three things follow:
+
+- SP-11's no-baseline case classifies the unit when the two sides differ;
+- equal sides converge without recording agreement on that unit (only whole-project convergence does);
+- a deletion of the project on one side is a delete-vs-change conflict (SP-11): the project counts as changed, and it is in the baseline through its recording's entry.
 
 A unit with no baseline entry is a recording with none, or a project's own name
 and metadata while they hold no agreement. Of each unit, this client keeps the
-versions it sends at its version here that differ from the unit's baseline
+**versions it sends** at its version here that differ from the unit's baseline
 entry; of a unit with no baseline entry, every one. It keeps at most two: the
 oldest and the newest. Keeping a third drops the one between them. A pull that
 shows the server holding one of them drops those sent before that one, and a
@@ -699,35 +649,36 @@ conflict, or accepting or declining its review. Resolving a conflict on a
 project's own name and metadata, deciding a review of its deletion on the
 server, or accepting a review for a project no longer held here drops them for
 every unit of the project; accepting or declining any other review of the
-project's own unit drops theirs alone. A kept version is
-not agreement: it is read only as the next two paragraphs state.
+project's own unit drops theirs alone. A kept version is not agreement: it is
+read only as the next two paragraphs state.
 
 A unit here whose local version differs from its pulled version and from its
 baseline entry (or it has none), and whose pulled version is a kept version, is
 local work: the server holds a version this client sent, so the change is
-attributed to this side and the push sends its version here (SP-13). This holds
-also when another device put that version back. Kept versions are not read for a
-unit whose review or conflict is stored.
+**attributed to this side** and the push sends its version here (SP-13). This
+holds also when another device put that version back. Kept versions are not read
+for a unit whose review or conflict is stored.
 
-A recording deleted here, of which this client knows a version the server held,
-stays deleted while its project is here, until a pull shows that the server no
-longer holds it; SP-13 states what comes back with a project deleted here. The
-versions it knows are its baseline entry, which a deletion here does not clear,
-and its kept versions. Until then, each cycle compares the pulled recording with
-them. One equal to any of them is a deletion still to propagate, any change to
-it attributed to this side: it is not added back here, and the push leaves it
-out again (SP-13). One equal to none of them is a delete-vs-change conflict
-(SP-11), and so is one equal only to a kept version while its review or conflict
-is stored.
+A **recording deleted here**, of which this client knows a version the server
+held, stays deleted while its project is here, until a pull shows that the
+server no longer holds it; SP-13 states what comes back with a project deleted
+here. The versions it knows are its baseline entry, which a deletion here does
+not clear, and its kept versions. Until then, each cycle compares the pulled
+recording with them. One equal to any of them is a deletion still to propagate,
+any change to it attributed to this side: it is not added back here, and the
+push leaves it out again (SP-13). One equal to none of them is a
+delete-vs-change conflict (SP-11), and so is one equal only to a kept version
+while its review or conflict is stored.
 
-A version this client sent before it kept the versions it sends is not kept: an
-edit to its unit before a pull brings that version back is a conflict (SP-11),
-and a recording with no baseline entry deleted here meanwhile is read as new on
-the server and added back here.
+A **version this client sent before it kept the versions it sends** is not kept:
+an edit to its unit before a pull brings that version back is a conflict
+(SP-11), and a recording with no baseline entry deleted here meanwhile is read
+as new on the server and added back here.
 
-A locked recording is skipped in this phase entirely: its incoming changes are
-neither applied nor offered until a reconcile step finds it no longer open. SP-7 states how a project that
-holds one is held when the server deletes it.
+A **locked recording** is skipped in this phase entirely: its incoming changes
+are neither applied nor offered until a reconcile step finds it no longer
+locked. SP-7 states how a project that holds one is held when the server deletes
+it.
 
 #### What causes a conflict that must be resolved
 
@@ -765,26 +716,6 @@ classifier):
 | Change project metadata | Different project-metadata change | **Conflict** (project diverged)   |
 | Edit a recording        | Delete that recording             | **Conflict** (delete-vs-change)   |
 | Delete a recording      | Edit that recording               | **Conflict** (delete-vs-change)   |
-
-What is **NOT** a conflict — the two situations above close the conflict set,
-so these illustrate the rest:
-
-- **Only one side changed.** A change on only the local side is auto-pushed
-  (`changed-local-outgoing`), and so is one whose server version SP-10
-  attributes to this side; a change on only the incoming side is held as a
-  **review** (`changed-incoming`) — a non-blocking prompt to accept, not a
-  conflict. (With the opt-in "Auto-accept updates" setting, an append-only
-  fast-forward review is applied automatically; it never auto-resolves a
-  divergence.)
-- **Both sides made the identical change.** Already-converged (SP-9, SP-10).
-- **Brand-new unit** on either side — auto-added.
-- **Agreed deletion** — a unit deleted on one side and unchanged since its baseline on the other, or a recording deleted here whose server version SP-10 attributes to this side, is propagated, except a project deleted here, which stays on the server (SP-13); a server-side deletion of an unchanged unit is a **review**, not a conflict, unless "Auto-accept deletions" is on.
-- **Same-metadata / same-rename on both sides** — identical content is convergence,
-  not divergence.
-
-The throughline: a conflict requires **two competing changes to the same unit**
-(or a delete racing a change). One-sided changes, identical changes, and brand-new
-units never force a choice.
 
 #### How a conflict resolves
 
@@ -850,14 +781,7 @@ until you act.
 
 A review is recorded when, for a single unit (a project's own name+metadata, or
 one recording), the **local side still equals the baseline** while the
-**incoming side moved**:
-
-1. **Changed-incoming.** Local content equals the last-agreed baseline; the
-   server's version differs. The incoming change is held for accept/decline.
-2. **Server deletion of an unchanged unit.** The unit existed in the baseline,
-   the server deleted it, and your local copy is unchanged from the baseline. The
-   deletion is held for review (accept the deletion, or keep your copy) rather
-   than applied silently.
+**incoming side moved**: its content changed, or the server deleted the unit.
 
 A review holds only while the unit here still equals its baseline. Once the unit
 is changed or deleted here so that it meets SP-11, it is a conflict, shown and
@@ -909,14 +833,6 @@ and never resolves anything at the moment of toggling — including for a unit
 already held for review: a pending incoming version that satisfies the
 predicate is applied on the first cycle after the setting is turned on.
 
-What is **NOT** a review (illustrations; SP-9's classification decides every
-unit):
-
-- **You changed it too** — that is a conflict (diverged), not a review.
-- **You changed it, the server didn't** — auto-pushed (`changed-local-outgoing`),
-  no prompt.
-- **Brand-new or agreed/identical** — auto-added or converged, nothing to review.
-
 #### Declining a review
 
 **SP-18.** Declining a review is a **dismissal of exactly that incoming
@@ -958,7 +874,7 @@ payload holds.
 
 | Recording                                                                                                                                                                           | Here | In the pull | The payload holds  |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---- | ----------- | ------------------ |
-| Neither deferred nor locked: clean brand-new-local, changed-local-outgoing, already-converged, or an auto-applied incoming version                                                  | yes  | either      | its local version  |
+| Neither deferred nor locked: new here with no baseline entry, changed-local-outgoing, already-converged, or an auto-applied incoming version                                        | yes  | either      | its local version  |
 | Deferred (a stored review or conflict, or a pulled version the user declined with the local copy unchanged, SP-18) or locked                                                        | yes  | yes         | its pulled version |
 | Deferred, or locked with a baseline entry: the server deleted it and this client keeps it                                                                                           | yes  | no          | left out           |
 | Locked, with no baseline entry and not deferred                                                                                                                                     | yes  | no          | its local version  |
@@ -983,7 +899,6 @@ The reasons for the table:
   later cycle when a push fails, and it does not come back here meanwhile.
 - A recording with a stored conflict or review is kept, not new: the server
   has held it.
-- An auto-applied server deletion is absent on both sides and is not sent.
 
 A project the server deleted is not pushed in a cycle that classifies it as
 absent on the server and does not apply the deletion. A project the user kept
@@ -1011,19 +926,9 @@ unchanged payload: its payload holds exactly the pulled version's recordings,
 each content-identical (by canonical digest) to its pulled version, with the
 same project metadata, so the `PUT` would only re-send the server's own bytes.
 
-A project with no pulled version always has something to write. A recording
-left out because it was deleted here makes the payload differ, so that
-deletion is pushed even when it is the project's only change. Skipped projects
-include, for example:
-
-- a project auto-added from the server this cycle;
-- a fully converged project;
-- a project whose only change is a deferred unit, or a recording absent here
-  and sent at its pulled version;
-- a project whose only non-converged unit is a **locked** recording with a
-  pulled version: its live local edits are held back at that version this cycle
-  and reach the server only on a later cycle, after the recording is unlocked
-  and reconciled (no authored work is lost).
+A project with no pulled version always has something to write. A recording left
+out because it was deleted here makes the payload differ, so that deletion is
+pushed even when it is the project's only change.
 
 Push reads only committed `recording.steps`; uncommitted captured actions live
 in a separate store and never enter the payload. A pushed payload carries the
@@ -1106,15 +1011,13 @@ platforms, whose contract is exactly:
 
 - **At most one cycle per cooldown window** (5 s by default): a burst of
   triggers collapses into one running cycle plus at most a single pending
-  follow-up, no matter how many triggers arrive.
+  follow-up.
 - **Cycles MUST NOT overlap**: a trigger arriving while a cycle is in flight
   is coalesced into the single pending follow-up, which runs when the
   in-flight cycle settles (subject to the cooldown).
 - **Triggers are dropped, not queued, while capture is active**: no cycle
   starts during capture, and the dropped trigger is not replayed afterwards —
-  the next data event or backstop tick starts the next cycle. (The in-cycle
-  capture halt (SP-7) remains authoritative; the drop is an optimization in
-  front of it.)
+  the next data event or backstop tick starts the next cycle.
 - A failing cycle leaves scheduling enabled — the next trigger retries;
   disabling Auto-Sync stops the scheduler and clears any pending follow-up.
 
@@ -1156,13 +1059,10 @@ but not silent data loss.
 Eliminating the window entirely requires **server-side optimistic concurrency
 control** — a conditional write where the client sends the version it based its
 edit on and the server rejects the write if its stored version has moved. The
-protocol defines exactly that as the **optional
-[conditional write](#optional-conditional-write)** below
-([docent#152](https://github.com/Arsarneq/docent/issues/152) delivered its
-server half; the reference server implements it). The shipped clients do not
-yet send `If-Match`, so today the window **closes** only for a client that opts
-in against a server implementing the capability; for everyone else the
-pull-first ordering keeps narrowing it as described above.
+protocol defines exactly that as the **optional [conditional
+write](#optional-conditional-write)** below. The shipped clients do not yet send
+`If-Match`, so today the window **closes** only for a client that opts in
+against a server implementing the capability.
 
 ---
 
@@ -1199,31 +1099,15 @@ implements this capability; the shipped clients do not yet send `If-Match`.
 
 ## Implementation Notes
 
-- The server stays **opaque and unchanged** (SP-1). A compatible server needs only
-  the endpoints above; baseline tracking, classification, snapshot retention, and
-  conflict resolution all run in the client.
-- Each push is a whole-project write — there is no incremental/delta sync. Which
-  version of each unit that write carries, and which projects are written at all,
-  are SP-13's.
+- Each push is a whole-project write — there is no incremental/delta sync.
 - The `last_modified` field in the manifest is informational: the client does not
   use it for conditional fetching, and classification does not read it either.
-  What classification compares instead, and why it compares that, is SP-9's.
 - A `metadata` that is absent and one that is present but empty are both
-  well-formed, and they are distinct on the wire. Returning whichever arrived is
-  already SP-1's verbatim rule — collapsing one into the other is the same defect
-  as dropping any other field, and it changes what the client reads back. What
-  the distinction means for classification is SP-9's.
+  well-formed, and they are distinct on the wire: a server returns whichever
+  arrived (SP-1).
 - The `steps` array may be empty for recordings that have no captured steps yet.
 - IDs use UUIDv7 format (time-ordered), but the server does not need to validate
   or generate them — the client sends them with every write (SP-4).
-- The server does not need to understand the internal structure of steps or
-  actions; storing and returning them as received is SP-1's rule.
-- What the `docent_format` stamp is for, and why the server never reads it, is in
-  the [Full_Project_Payload](#full_project_payload) note above; the check the
-  pulling client runs on it is SP-8's.
-- Adding an optional top-level field is SP-5's: the permission, the tolerance a
-  client built against this specification gives it, and how long such a field
-  lasts.
 
 > **Working example.** For a small, runnable implementation of this contract, see
 > the [Reference Sync Server](../../reference-implementations/sync-server/README.md).

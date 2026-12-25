@@ -5,7 +5,7 @@
  * and must issue HTTP requests to a user-configured server. WHICH mechanism
  * actually performs the request is platform-specific:
  *
- *   - **Extension** — the webview's global `fetch`. Cross-origin requests to the
+ *   - **Extension** — the browser's global `fetch`. Cross-origin requests to the
  *     configured endpoint succeed because the extension declares
  *     `host_permissions: ["<all_urls>"]`, which bypasses the browser's CORS at
  *     the network layer.

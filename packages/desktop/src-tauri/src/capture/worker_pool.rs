@@ -5395,8 +5395,8 @@ fn process_raw_event<B: AccessibilityBackend>(
                     super::timing::SCROLL_DEBOUNCE_MS,
                 )
             });
-            // A change in the keys held ends the scroll too (#1096): each
-            // scroll states the keys held at all of its wheel events.
+            // A wheel event with other keys held ends the scroll too (#1096):
+            // each scroll states the keys held at all of its wheel events.
             let keys_changed = buffers.scroll_acc.last_timestamp().is_some()
                 && buffers
                     .scroll_modifiers

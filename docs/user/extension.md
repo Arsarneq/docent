@@ -17,7 +17,20 @@ How to record and send workflows with the Docent Chrome extension. It needs Chro
 
 Captured actions collect in the **Captured actions** list until you commit the step ([Pending actions](#pending-actions) gives the rules). For the full capture rules (what is recorded, and the actions the extension leaves out), see [Extension capture](../architecture/application/extension/capture-principles.md). If an action you took is missing from the recording, the [troubleshooting index](troubleshooting.md#capture) lists the usual causes.
 
-A paste is recorded as the key you pasted with (Ctrl+V, for example), or as a **paste into** line naming the field when you choose Paste in the browser's own menu; a drop is recorded as the drag. The text they put in the field is not recorded. Typing in a field that took a paste or a drop is then recorded key by key, one line per key, while the page stays open, and not as the field's text; in a password field it is still one masked entry. That holds also for a paste or a drop made while the recording is paused, which is itself not recorded. A paste made before the extension started recording in that page, or in a page you have since reloaded, is not seen, and typing in that field is recorded as its text, pasted part included. [Capture Principles CP-21](../architecture/system/capture-principles.md#distinguishing-action-from-effect) says why.
+### Paste and drop
+
+The text you paste or drop into a field is not recorded. [Capture Principles CP-21](../architecture/system/capture-principles.md#distinguishing-action-from-effect) says why. What you did is:
+
+- A paste is recorded as the key you pasted with (Ctrl+V, for example), or as a **paste into** line naming the field when you choose Paste in the browser's own menu.
+- A drop is recorded as the drag.
+
+While the page stays open, typing in that field is then recorded key by key, one line per key, and not as the field's text; in a password field it is still one masked entry. That holds also for a paste or a drop made while the recording is paused, which is itself not recorded.
+
+A paste made before the extension started recording in that page, or in a page you have since reloaded, is not seen. Typing in that field is recorded as its text, pasted part included.
+
+### Content that opens when you point at it
+
+Resting the pointer on something is not recorded. When a menu opens because you point at it, click the element that opens it, on a spot where the click does nothing else, and then go on: the click is in the recording. This does not work for an element where every spot does something, or for a menu that closes when you click. In those cases use narration mode (**Recording mode** in Settings), and say in the step's narration what you pointed at.
 
 ## Pending actions
 
@@ -34,11 +47,15 @@ While you record, each captured action joins the **Captured actions** list as on
 
 The commit button stays disabled while the list is empty. In narration mode it also needs narration text.
 
-A project's list of recordings says which of them have captured actions in no step, and how many. When you open such a recording, a note above the list says how many were captured earlier, so you see them before anything new joins them: the next step you commit takes them all, and **Clear** removes them.
+A project's list of recordings says which of them have captured actions in no step, and how many. When you open such a recording, a note above the list says how many were captured earlier. The next step you commit takes them all.
 
-Closing the side panel does not stop capture: actions keep collecting while it is closed. The reopened panel starts at the projects list. Opening the project and the recording again leaves capture running, with the actions in the list.
+Closing the side panel does not stop capture. When you have opened the project and the recording again in the reopened panel, capture is still running, with the actions in the list.
 
-Re-recording a step (the pencil icon) starts from an empty list, and the step keeps its place in the list. Actions already waiting for the next step are set aside and are back in the list once you commit or cancel the re-record. Canceling a re-record discards the actions captured during it, and so does **Clear** while you re-record. Leaving the recording through the breadcrumb ends a re-record the way Cancel does, and so does the pencil of another step, which starts that step's re-record. If you close the side panel in the middle of a re-record, the re-record ends, but nothing captured is thrown away: its actions join the ones waiting for the next step.
+Re-recording a step (the pencil icon) starts from an empty list, and the step keeps its place in the list. Actions already waiting for the next step are set aside and are back in the list once the re-record ends. Besides committing it:
+
+- Canceling it, leaving the recording through the breadcrumb, or clicking the pencil of another step (which starts that step's re-record) discards the actions captured during it.
+- **Clear** discards them too, and the re-record goes on.
+- Closing the side panel ends it, but nothing captured is thrown away: its actions join the ones waiting for the next step.
 
 ### Side panels in two windows
 
@@ -75,7 +92,7 @@ Docent never deletes anything to make room, so only your own actions free space:
 
 With the keyboard: press Tab to a step's text and Enter to view its recorded actions, and Alt+Up or Alt+Down to move the step one place up or down. To rename a project or a recording, click its title, or press Tab to it and Enter; a box asks for the new name.
 
-A project and a recording each have a **Metadata** list of key and value rows. A value with a comma is saved as a list of its parts, and rows that share a key are saved as one list of all their values. A row you have not edited keeps the value it was saved with. A row is saved when you leave its field. While you work in the list, it stays as it is when a sync brings changes; saving a row then changes that row alone. The list shows the changes once you have left it and every row in it has a key.
+A project and a recording each have a **Metadata** list of key and value rows. A value with a comma is saved as a list of its parts, and rows that share a key are saved as one list of all their values. A row is saved when you leave its field, and a row you have not edited keeps the value it was saved with. Changes a sync brings to the list show once you have left it and every row in it has a key; until then, saving a row changes that row alone.
 
 ## Export
 
@@ -83,14 +100,16 @@ Click **Export** on the project view to download a `.docent.json` file.
 
 ## Import
 
-Click **Import** on the projects list and choose a previously exported `.docent.json` file. Before anything is stored, the file must:
+Click **Import** on the projects list and choose a `.docent.json` file that the Chrome extension exported. The extension and the desktop app cannot read each other's projects: open a file in the app that made it.
 
-1. Parse as JSON. Otherwise the import stops with "Could not read file — make sure it is a valid .docent.json".
-2. Carry a `docent_format` stamp the extension reads ([Import acceptance](../technical/session-format.md#import-acceptance) states which).
-3. Stay within the ingestion bounds: at most 10 MiB of JSON, nested at most 64 levels deep.
-4. Validate against the extension's schema.
+Before anything is stored, Docent checks that the file:
 
-A file failing the bounds, the stamp or the schema check is rejected with "Import failed: file does not match the Docent format." and the reason under it: the stamp rule's, the size or depth bound the file exceeds, or the first few validation errors. Nothing is imported. If the packaged validator itself cannot load, the stamp check still runs, the import goes ahead without the bounds and schema checks, and the console logs it.
+1. Is readable as JSON. Otherwise the import stops with "Could not read file — make sure it is a valid .docent.json".
+2. Has a format version this Docent reads ([Import acceptance](../technical/session-format.md#import-acceptance) states which).
+3. Holds at most 10 MiB of JSON, nested at most 64 levels deep.
+4. Follows the extension's recording format.
+
+A file that fails one of the last three is rejected with "Import failed: file does not match the Docent format." and the reason under it. Nothing is imported.
 
 Importing a project that already exists creates a fresh copy. The copy gets a new project id and new recording ids, and its name gets the suffix " (copy)". The existing project is never overwritten or merged.
 
@@ -117,7 +136,7 @@ Local endpoints (for example `http://localhost:3000`) are supported.
 
 ## Sync
 
-Sync keeps projects in step with a sync server, so recordings made on one machine appear on the others. The extension works with any server that implements the [Sync Protocol](../api/sync-protocol.md).
+Sync keeps projects in step with a sync server, so recordings made on one machine appear on the others. It does so between Chrome extensions, or between desktop apps: the two cannot read each other's projects, and a sync skips those. The extension works with any server that implements the [Sync Protocol](../api/sync-protocol.md).
 
 ### Configure the sync server
 
@@ -126,7 +145,7 @@ Sync keeps projects in step with a sync server, so recordings made on one machin
 3. Optionally enter an **API key**, sent as `Authorization: Bearer <key>`.
 4. Click **Save**.
 
-Saving a changed URL or API key invalidates the previous connection test and turns Auto-sync off until a fresh test passes. Saving unchanged settings leaves the previous test valid. Saving with an empty URL removes the sync server and its API key.
+Saving a changed URL or API key invalidates the previous connection test and turns Auto-sync off; you can turn it on again once a fresh test has passed. Saving unchanged settings leaves the previous test valid. Saving with an empty URL removes the sync server and its API key.
 
 ### Test the connection
 
@@ -144,7 +163,7 @@ A result belongs to the settings it was taken against. If you change the URL or 
 
 Turn on the **Auto-sync** toggle to sync automatically. You can enable it only when a sync server is configured and the connection test has passed for the current settings. Until then the toggle is disabled, and a hint under it says what is missing. While Auto-sync is on, Settings shows "Auto-sync active" and the manual Sync button is hidden.
 
-Auto-sync runs in the background, with the side panel closed and across browser restarts. One caveat, in the extension: a browser restart clears the session-held key that decrypts the stored API key (see [Persistence](../architecture/system/persistence.md)). The stored key then reads as not configured. With a key-protected server, the first background cycle after a restart is sent without the key, and the server rejects it. Auto-sync then turns itself off until you re-enter the key and test the connection again.
+Auto-sync runs in the background, with the side panel closed and across browser restarts. In the extension, a browser restart makes the stored API key unreadable ([Persistence](../architecture/system/persistence.md) says why). When the server needs the key, Auto-sync then turns itself off at its first sync: enter the key again and click **Save**, test the connection, and turn **Auto-sync** on again.
 
 A sync follows the main recording events, with bursts of events folded together:
 
@@ -152,16 +171,16 @@ A sync follows the main recording events, with bursts of events folded together:
 - closing a recording (leaving its view; closing the side panel is not leaving it, and the backstop sync below carries what follows);
 - creating or deleting a project or recording.
 
-A backstop sync runs about once a minute. It also carries every other kind of edit and brings in other machines' changes. While you are recording, automatic syncs stay quiet. An authentication failure during any sync turns Auto-sync off. Test the connection again to re-enable it.
+A backstop sync runs about once a minute. It also carries every other kind of edit and brings in other machines' changes. While you are recording, automatic syncs stay quiet. An authentication failure during an automatic sync turns Auto-sync off. Once a new connection test has passed, you can turn it on again.
 
 ### Reconciliation toggles
 
 Two Settings toggles, both off by default, let a sync apply safe incoming changes without holding them for review:
 
 - **Auto-accept updates** applies an incoming change to a recording you have not changed, when the change only extends that recording (same name and metadata). That includes another device's edits and deletions of existing steps: Docent records each as a new version. An edited step's earlier versions stay in its History view; a deleted step leaves the list, and its versions stay in the recording's history, which an export or a send carries.
-- **Auto-accept deletions** applies a server-side deletion of a recording or project you have not changed. A project whose name and metadata this client and the server have not yet agreed on counts as changed.
+- **Auto-accept deletions** applies a server-side deletion of a recording or project you have not changed.
 
-Neither toggle ever resolves a conflict. A change to a recording you have open in a recording view of any side panel, or a deletion of the project that holds it, waits until you leave the recording; opening Settings, a step, its history or a review over the recording does not leave it. A recording that uncommitted actions wait for is kept the same way while they wait (see [What a sync does](#what-a-sync-does)). A toggle change takes effect from the next sync. It also covers items already waiting for your review: turn a toggle on and the next sync applies the matching undecided items. The exact rules are in the [Sync Protocol's reconcile phase](../api/sync-protocol.md#reconcile-phase).
+Neither toggle ever resolves a conflict, and neither touches a recording that a side panel has open or that captured actions wait for ([Recordings a sync leaves out](#recordings-a-sync-leaves-out)). A toggle change takes effect from the next sync. It also covers items already waiting for your review: turn a toggle on and the next sync applies the matching undecided items. The exact rules are in the [Sync Protocol's reconcile phase](../api/sync-protocol.md#reconcile-phase).
 
 ### Manual sync
 
@@ -171,18 +190,22 @@ With Auto-sync off, the **Sync** button in the Projects list header runs one syn
 
 A sync pulls the server's projects, reconciles them with yours, and pushes your changes back. It ends with "Everything up to date" or a summary with counts of pushed and pulled projects, skipped incompatible projects (each with its reason), auto-applied updates and deletions, changes to review, conflicts, recordings [left out](#recordings-a-sync-leaves-out), and errors. When anything needs your attention, the summary says so and the affected rows are marked in the list.
 
-Deleting a recording that was synced takes it out of your projects at once. Until a sync shows that the server no longer holds it, Docent keeps the versions of it this device knows in its sync records on this device, so that the deletion reaches the server and the recording does not come back here. Those records are not exported, and a sync does not send them.
+You can keep working while a sync runs, manual or automatic: what you record, create, change or delete meanwhile is kept. A change you make while the sync is sending your changes to the server reaches it with the next sync. A sync never stops your recording: if you start recording before the sync reconciles, the sync stops and changes nothing. A sync you started with **Sync** then shows the recording message [below](#when-a-sync-halts); an automatic one ends without a message.
 
-Deleting a project removes it from this device only: a sync cannot delete a project on the server, so the server keeps it. The first sync that starts after the deletion leaves it out here, and the sync after that adds it back with the recordings the server holds.
+When any sync ends, you stay where you are and the view is refreshed. If the sync removed the project you had open in its project view, you are taken to the projects list and told what was removed. A review or conflict you had open is shown again as the sync left it, or closed with a message when nothing is left to resolve.
+
+### Delete a synced recording or project
+
+Deleting a recording that was synced takes it out of your projects at once. Until a sync shows that the server no longer holds it, Docent keeps the versions of it this device knows, so that the deletion reaches the server and the recording does not come back here. An export does not hold them, and a sync does not send them.
+
+Deleting a project removes it from this device only: a sync cannot delete a project on the server, so the server keeps it, and a later sync adds it back here with the recordings the server holds.
 
 - To take a project's recordings off the server, delete the recordings and sync. If the sync shows a conflict on one of them, keep its deleted side and sync again. Then sync once more, and only then delete the project; each of these syncs must end without an error. A later sync brings the project back empty.
 - To remove a project from every device, remove it on the sync server itself, which Docent cannot do. How you do that depends on the server. After that, each device offers the deletion as a [review](#resolve-a-review), unless **Auto-accept deletions** is on; a device where the project was changed shows a [conflict](#resolve-a-conflict) instead.
 
-You can keep working while a sync runs, manual or automatic: what you record, create, change or delete meanwhile is kept. A change you make while the sync is sending your changes to the server reaches it with the next sync. When any sync ends, you stay where you are and the view is refreshed. What a sync does with a recording you have open is under [Recordings a sync leaves out](#recordings-a-sync-leaves-out). A sync never stops your recording: if you start recording before the sync reconciles, the sync stops and changes nothing. A sync you started with **Sync** then shows the recording message below; an automatic one ends without a message. If the sync removed the project you had open in its project view, you are taken to the projects list and told what was removed. A review or conflict you had open is shown again as the sync left it, or closed with a message when nothing is left to resolve.
-
 ### Recordings a sync leaves out
 
-A sync does not touch a recording the server already holds while a side panel has it open or while captured actions wait for it: it does not change the recording, send the steps you committed in it, or remove its project. Captured actions hold it with the side panel closed too, until you commit or clear them, or delete that recording or its project ([Pending actions](#pending-actions)). A recording that is new to the server is sent even while it is open.
+A sync does not touch a recording the server already holds while a side panel has it open or while captured actions wait for it: it does not change the recording, send the steps you committed in it, or remove its project. Opening Settings, a step, its history or a review over an open recording does not leave it. Captured actions hold their recording with the side panel closed too, until you commit or clear them, or delete that recording or its project. A recording that is new to the server is sent even while it is open.
 
 When something waits to be synced in such a recording, the summary counts it and names it. A notice above your projects names it too, after any sync, automatic ones included, until a sync reads its project and leaves nothing of it out:
 
@@ -197,18 +220,20 @@ The next sync then takes it. A recording in a project that was deleted on the se
 
 A sync can instead halt:
 
-| Message                                                                                               | What to do                                                                                                                                                                                                                                       |
-| ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Sync paused while you're recording. Stop capture, then sync again.                                    | Pause the recording, then sync.                                                                                                                                                                                                                  |
-| Sync stopped to protect your data and made no changes. Your work and any pending items are preserved. | Sync again. Your local data is unchanged.                                                                                                                                                                                                        |
-| Sync halted: authentication failed. Check your API key in Settings.                                   | Fix the API key and test the connection again. A push-phase failure lands after the pull, so pulled items were already reconciled: new ones added, automatic updates and deletions applied as your toggles allow, the rest held for your review. |
+| Message                                                                                               | What to do                                                                                                                                                                                                                                                                                             |
+| ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Sync paused while you're recording. Stop capture, then sync again.                                    | Pause the recording, then sync.                                                                                                                                                                                                                                                                        |
+| Sync stopped to protect your data and made no changes. Your work and any pending items are preserved. | Sync again. Your local data is unchanged.                                                                                                                                                                                                                                                              |
+| Sync halted: authentication failed. Check your API key in Settings.                                   | Fix the API key and test the connection again. If you had Auto-sync on before, turn it on again too. A push-phase failure lands after the pull, so pulled items were already reconciled: new ones added, automatic updates and deletions applied as your toggles allow, the rest held for your review. |
 
 ### Attention badges
 
 After a sync, rows that need a decision carry a badge:
 
 - **Review**: the server changed (or deleted) something you have not touched. You choose whether to apply it.
-- **Conflict**: the same recording or project changed on both sides. You choose which version to keep. A project whose name and metadata this client and the server have not yet agreed on counts as changed on the side that still holds it when the other side deletes it (sync protocol [SP-10](../api/sync-protocol.md#reconcile-phase)).
+- **Conflict**: the same recording or project changed on both sides. You choose which version to keep.
+
+A project can also count as changed without an edit, so that a deletion of it on the server shows as a conflict and not a review ([SP-10](../api/sync-protocol.md#reconcile-phase) has the rule).
 
 A recording row in the project view shows its own badge, and so does a project row. A project row also shows one rolled-up badge per kind when any of its recordings needs attention. Selecting a rolled-up badge opens the project to show the marked recordings. Selecting any other badge opens the resolution view, where **Back** leaves the item unresolved and keeps the badge.
 
@@ -226,7 +251,7 @@ The conflict view shows **Your version**, which is the version on this device no
 
 - When both sides carry a version, the recording's step history keeps the committed steps of both. A replaced step's earlier versions stay reachable through its History view. The exception: Docent never changes a saved step version, but a copy changed elsewhere can hold the same step version with different content. The conflict view then names those steps. A keep that would discard content the other side holds there asks you to confirm first and names the steps it discards; **Cancel** changes nothing.
 - When both sides carry a version of a project, keeping one changes only the project's name and metadata. Each recording stays as it is on this device and keeps its own badge.
-- Keeping a deleted side removes the recording or project. A project you deleted on this device then comes back on a later sync, as [What a sync does](#what-a-sync-does) says; a project deleted on the server stays removed.
+- Keeping a deleted side removes the recording or project. A project you deleted on this device then comes back on a later sync, as [Delete a synced recording or project](#delete-a-synced-recording-or-project) says; a project deleted on the server stays removed.
 
 Accepting a deletion is always an explicit choice: a conflict never resolves to one on its own. If a review or conflict changes after the view showed it, by a sync or by a change you make in another window, your choice does nothing: Docent says so and shows the item again as it now is.
 

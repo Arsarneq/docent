@@ -363,8 +363,9 @@ test.describe('Scrolls the page makes', () => {
     expect(scrolls[0].modifiers.shift, 'Shift went down after the scroll').toBe(false);
   });
 
-  // A change in the keys held ends the scroll, so each scroll states the keys
-  // held at all of its input: Shift let go between the notches makes two.
+  // Scroll input made with other keys held ends the scroll, so each scroll
+  // states the keys held at all of its input: Shift let go between the notches
+  // makes two.
   test('regression_1096_a_change_in_the_keys_held_ends_the_scroll', async ({
     testPage,
     serviceWorker,

@@ -100,8 +100,6 @@ export async function writeProject(storage, req, res, id) {
   // ── Step 2: the path `:id` must equal the body's `project.project_id`
   // (Full_Project_Payload shape). Any mismatch — including a body that is not an
   // object or is missing `project` — is rejected with 400, store unchanged.
-  // The server reads ONLY this field from the body; everything else is
-  // opaque.
   const bodyProjectId =
     payload && typeof payload === 'object' && payload.project
       ? payload.project.project_id

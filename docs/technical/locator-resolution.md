@@ -20,8 +20,7 @@ identifiers reflect minting order and can appear out of numeric sequence.
 
 **Status.** This is a specification, not shipped code.
 
-**LR-1.** Docent publishes this procedure and (with the scripted-truth corpus
-work) inert conformance vectors — never an implementation; a Docent artifact
+**LR-1.** Docent publishes this procedure and inert conformance vectors — never an implementation; a Docent artifact
 MUST NOT execute the procedure. Consumers remain free to resolve
 however they like; the sufficiency guarantee reads "the reference procedure
 would have succeeded."
@@ -60,22 +59,23 @@ All cross-candidate comparison in this procedure uses this definition.
 
 ## Applicability
 
-**LR-5.** The procedure applies when both preconditions hold; outside them it
-is **inapplicable** — a stated boundary, not an outcome:
+**LR-5.** The procedure applies when **the live scope is uniquely bound**;
+outside that it is **inapplicable** — a stated boundary, not an outcome. The
+scope is the platform's stated measurement scope
+([Session Format — Measurement semantics](../technical/session-format.md#measurement-semantics)):
+the capturing frame's document root, or the acted-on element's top-level
+window. Frame identity is currently carried only by `frame_src` (null for
+the top frame); when it does not identify exactly one live frame,
+multi-frame disambiguation is not yet expressible by the format. Scopes are
+never unioned, and recorded match counts are comparable only under a bound
+scope.
 
-1. **The live scope is uniquely bound.** The scope is the platform's stated
-   measurement scope
-   ([Session Format — Measurement semantics](../technical/session-format.md#measurement-semantics)):
-   the capturing frame's document root, or the acted-on element's top-level
-   window. Frame identity is currently carried only by `frame_src` (null for
-   the top frame); when it does not identify exactly one live frame,
-   multi-frame disambiguation is not yet expressible by the format. Scopes are
-   never unioned, and recorded match counts are comparable only under a bound
-   scope.
-2. **The element carries at least one eligible candidate.** An element with no
-   locator entries has the outcome `no-candidates` — its resolvability is
-   governed by the static sufficiency lint (`element-locators`), not by this
-   procedure. The legacy `selector` string is not a resolution candidate.
+Which locator entries the element carries never makes the procedure
+inapplicable. In a bound scope, an element with no locator entries has the outcome
+`no-candidates`, and one whose entries are all ineligible (LR-8) has the
+outcome `not-resolved`. Whether missing entries are a fault of the recording is
+judged by the static sufficiency lint (`element-locators`), not by this
+procedure. The legacy `selector` string is not a resolution candidate.
 
 **LR-6.** Entries in `locators[]` are independent candidates. Strategy
 uniqueness is not assumed — the schema permits multiple entries with the same
@@ -101,8 +101,7 @@ conforms only by accident.
   wrong-referent by construction.
 
 **LR-9.** Ineligible entries MUST take no part in selection or corroboration.
-(Future volatility metadata may further tighten eligibility; the capture
-backlog tracks per-load volatile identifiers.)
+(Future volatility metadata may further tighten eligibility.)
 
 ### 2. Application — the strategy table
 
@@ -140,8 +139,7 @@ in the Raw view over that same window, a view that leaves no element out
 | `labeled_by`    | elements whose label relation resolves to an element named `value`                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `tree_path`     | the element reached by walking `value`'s segments from the window root in that view. A `Type:Name` segment matches an element of that control type whose name equals `Name`; a segment that is a control type alone matches an element of that type whatever its name, the name being empty or withheld ([Session Format: Entered text](session-format.md#entered-text)). Where more than one child of the element reached so far matches a segment, the path reaches no element |
 
-**LR-11.** Reserved strategies have no application semantics until the capture
-work that emits them lands; conformance vectors cover emitted strategies only.
+**LR-11.** Conformance vectors cover emitted strategies only.
 
 **LR-25.** On the desktop, `role_name.role` binds to the non-localized control type — the
 same value as the recorded `element.tag` — never to the localized
@@ -198,7 +196,7 @@ NOT reduce the distinct count below what the recorded facts disambiguate.
 
 ## Outcomes
 
-**LR-18.** Exactly three:
+**LR-18.** In a uniquely bound scope (LR-5), exactly three:
 
 | Outcome         | Condition                                                                    |
 | --------------- | ---------------------------------------------------------------------------- |
@@ -260,12 +258,13 @@ corroboration-disqualified. Outcome: **not-resolved** (diagnostics: one
 disqualified candidate — wrong-referent evidence; the recorded id was a
 per-load volatile identifier).
 
-**4. No candidates.** The frozen corpus's extension v3.0.0 fixture: elements
+**4. No candidates.** The frozen corpus's extension v3.0.0 fixture, its scope
+taken as bound: elements
 carry the legacy `selector` only, no `locators[]`. Outcome: **no-candidates**
-— governed by the static lint, not this procedure.
+— whether the missing entries are a fault is the static lint's to judge (LR-5).
 
 **5. Ordinal-only element.** Desktop click on the third of five identical
-rows; every candidate is measured with `match_count: 5` and
+rows; every candidate it carries (no `tree_path` among them) is measured with `match_count: 5` and
 `match_index: 2`. Every candidate is non-selecting (multi-match). Outcome:
 **not-resolved** (diagnostics: consistent multi-match with recorded
 ordinals). A consumer MAY apply the recorded ordinal when the live count
@@ -291,9 +290,8 @@ section) defines in full.
 the element carries at least one eligible candidate recorded
 measured-unique-and-selecting (`match_count: 1`, `match_index: 0`). Element
 classes outside the criterion — masked-only-unique, fully unmeasured,
-ordinal-only and unbindable-scope elements among them — are out of vector scope;
-their sufficiency story is owned by the static lint and the capture backlog, not
-by resolution vectors. Per-strategy coverage is owned by the corpus's
+ordinal-only and unbindable-scope elements among them — are out of vector scope.
+Per-strategy coverage is owned by the corpus's
 coverage-ledger clause, [scripted-truth-corpus
 §STC-12](../verification/scripted-truth-corpus.md), with the extension's
 page-authoring rule (§STC-6) and the

@@ -254,7 +254,7 @@
         },
         "attribute": {
           "type": "string",
-          "description": "The attribute that carried the value: the first with a non-empty value among data-testid, data-test, data-test-id, data-qa and data-cy; the others are not written, although the format admits an entry per attribute."
+          "description": "The attribute that carried the value: one of data-testid, data-test, data-test-id, data-qa and data-cy. Each of them with a non-empty value has an entry of its own, in that order."
         },
         "value": {
           "type": "string",

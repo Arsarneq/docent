@@ -16696,9 +16696,9 @@ fn the_scrolls_keys(events: &[ActionEvent]) -> Vec<(Modifiers, f64)> {
         .collect()
 }
 
-/// #1096: a change in the keys held ends the scroll. Shift held for two
-/// notches and let go for two more, within the debounce, is two scrolls, each
-/// with the keys held at its own notches, so a consumer turns two notches
+/// #1096: a wheel event with other keys held ends the scroll. Shift held for
+/// two notches and let go for two more, within the debounce, is two scrolls,
+/// each with the keys held at its own notches, so a consumer turns two notches
 /// with Shift and two without.
 #[test]
 fn regression_1096_a_change_in_the_keys_held_ends_the_scroll() {
