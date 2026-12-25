@@ -10,7 +10,7 @@ The words used throughout: a **project** holds **recordings**, a recording holds
 
 ## Docent and what is around it
 
-![The person demonstrates a workflow in web pages and in Windows applications. The Chrome extension observes the user actions in the pages and the desktop application those in the applications. The extension talks to a local process over the opt-in control channel. Each of the two exports to and imports from its own .docent.json file, dispatches to the HTTP endpoint the person configured and syncs with the sync server the person hosts](figures/context.png)
+![The person demonstrates a workflow in web pages, on the browser's own controls and in Windows applications. The Chrome extension captures the user actions in the browser and the desktop application those in the applications. The extension talks to a local process over the opt-in control channel. Each of the two exports to and imports from its own .docent.json file, dispatches to the HTTP endpoint the person configured and syncs with the sync server the person hosts](figures/context.png)
 
 The person also works in Docent's own panel on either platform: there they start and stop capture, add each step's context and commit the step.
 
@@ -18,7 +18,7 @@ Each boundary is defined by data, and the document that defines it is its owner:
 
 | Boundary        | What crosses it                                                                                                                                                   | Defined by                                                                                                                  |
 | --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| Observation     | What the person did in a page or an application, as the capture rules admit it                                                                                    | [Capture Principles](capture-principles.md)                                                                                 |
+| Capture         | What the person did in the browser or in an application, as the capture rules admit it                                                                            | [Capture Principles](capture-principles.md)                                                                                 |
 | The file        | A project with its recordings, exported or imported as `.docent.json`. The format is per platform, and each platform imports only the files its own platform made | The per-platform [JSON Schemas](../../../schemas/), with [Session Format](../../technical/session-format.md) as orientation |
 | Dispatch        | One HTTP POST of chosen recordings to the configured endpoint                                                                                                     | [Dispatch Protocol](../../api/dispatch.md)                                                                                  |
 | Sync            | Whole projects, pulled from and pushed to a server that stores and returns them. A client skips a pulled project that another platform made                       | [Sync Protocol](../../api/sync-protocol.md)                                                                                 |
@@ -26,7 +26,7 @@ Each boundary is defined by data, and the document that defines it is its owner:
 
 The control channel exists on the extension only. Dispatch and sync follow one protocol on both platforms. Further deliberate differences between the platforms are listed in the [index of deliberate differences](../../design/ui_ux/shared-interaction-model.md#the-deliberate-platform-differences).
 
-Drawn from: the documents in the table's last column; [Session Format SF-13](../../technical/session-format.md#import-acceptance) (which files a platform imports); [Sync Protocol SP-1 and SP-8](../../api/sync-protocol.md#pull-phase) (the server's part, a pulled project of another platform); [Local Control Channel](../../api/control-channel.md#overview) (Overview).
+Drawn from: the documents in the table's last column; [Extension capture ECP-7](../application/extension/capture-principles.md#browser-chrome-proxies) (the browser's own controls); [Session Format SF-13](../../technical/session-format.md#import-acceptance) (which files a platform imports); [Sync Protocol SP-1 and SP-8](../../api/sync-protocol.md#pull-phase) (the server's part, a pulled project of another platform); [Local Control Channel](../../api/control-channel.md#overview) (Overview).
 
 ---
 
@@ -40,7 +40,7 @@ Each platform has its own parts. Both run the shared core.
 
 ### The desktop application's parts
 
-![The capture layer sends capture:action events to the platform adapter, and the adapter gives the pending actions to the panel in the webview. The panel calls the adapter: the adapter seam, the pending actions, and to stop capture and wait for barrier_complete. The adapter invokes the commands stop_capture, commit_barrier, load_state, save_state and sync_http_request, and the panel invokes every command but commit_barrier and sync_http_request. The commands start and stop the capture layer and read and write session.json and the Windows Credential Manager](figures/desktop.png)
+![The capture layer sends capture:action events to the platform adapter, and the adapter gives the pending actions to the panel in the webview. The panel calls the adapter: the adapter seam, the pending actions, and to stop capture and wait for barrier_complete. The adapter invokes the commands stop_capture, commit_barrier, load_state, save_state and sync_http_request, and the panel invokes every command but commit_barrier and sync_http_request. The commands call the capture layer through the capture seam, to start and stop it among other calls, and read and write session.json and the Windows Credential Manager](figures/desktop.png)
 
 ### What both run
 
@@ -65,14 +65,14 @@ The two platforms do the same jobs in different places:
 | Job                         | Extension                                                                                                  | Desktop                                                                                                      |
 | --------------------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | Holds and changes the model | Service worker                                                                                             | Panel                                                                                                        |
-| Captures user actions       | Recorder in each frame, and the worker for the browser's own controls                                      | Capture layer                                                                                                |
+| Captures user actions       | Recorder in each frame, and the worker for the browser's tab and navigation events                         | Capture layer                                                                                                |
 | Masks sensitive values      | Recorder for password fields and the entries it writes, then the service worker before an action is stored | Capture layer for password fields, then the platform adapter for every other element, as each action arrives |
 | Runs a sync cycle           | Service worker                                                                                             | Panel                                                                                                        |
 | Keeps automatic sync alive  | A browser alarm that wakes the worker                                                                      | The hidden window, with the tray icon as the way back                                                        |
 | Sends a dispatch            | Side panel                                                                                                 | Panel                                                                                                        |
 | Issues HTTP requests        | `fetch`, under the extension's host permissions                                                            | The native `sync_http_request` command                                                                       |
 
-Drawn from: [Shared Core](shared-core.md#the-adapter-seam) (What the shared layer contains, The adapter seam); [Extension runtime](../application/extension/runtime.md#components) (Components, Startup, Message protocol, Capture path, Panel protocol, Storage keys and write ownership, Change signals); [Extension capture ECP-9](../application/extension/capture-principles.md#sensitive-value-redaction); [Desktop application shell](../application/desktop/windows/application-shell.md#components) (Components, The Command Surface, Session Persistence, Background Auto-Sync Keep-Alive, Native HTTP Transport); [Desktop capture DCP-11](../application/desktop/windows/capture-principles.md#sensitive-value-redaction); [Persistence](persistence.md).
+Drawn from: [Shared Core](shared-core.md#the-adapter-seam) (What the shared layer contains, The adapter seam); [Extension runtime](../application/extension/runtime.md#components) (Components, Startup, Message protocol, Capture path, Panel protocol, Storage keys and write ownership, Change signals); [Extension capture ECP-7](../application/extension/capture-principles.md#browser-chrome-proxies); [Extension capture ECP-9](../application/extension/capture-principles.md#sensitive-value-redaction); [Desktop application shell](../application/desktop/windows/application-shell.md#components) (Components, The Command Surface, Session Persistence, Background Auto-Sync Keep-Alive, Native HTTP Transport); [Desktop capture seam](../application/desktop/capture-seam.md#the-seam-capturelayer) (The seam); [Desktop capture DCP-11](../application/desktop/windows/capture-principles.md#sensitive-value-redaction); [Persistence](persistence.md).
 
 ---
 

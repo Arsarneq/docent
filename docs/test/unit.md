@@ -39,7 +39,7 @@ A listener added to `process` is not seen either. What the guard does not see st
 
 ESLint reads every JavaScript file under each package's `tests` directory, through `npm run lint:js` and the pre-push hook alike, with each runtime's globals declared in `eslint.config.js`. The commands that run each suite live in the [contributing guide](../../.github/CONTRIBUTING.md#running-tests). How this layer sits beneath the others is in [the test pyramid](strategy/test-pyramid.md), and how its coverage reaches Codecov is in [coverage reporting](strategy/coverage.md).
 
-The tables below enumerate each tree. [`check-test-inventory.js`](../../scripts/check-test-inventory.js) holds them to the directories they describe on every pull request: a test file with no row, or a row naming something the tree's discovery does not select, fails the build. Each row is one line. A Covers cell has no length limit; a cell that grows is answered in review ([Writing docs](../guides/docs-governance.md#writing-docs-pick-the-form-before-the-sentence)). The tables are written unpadded under a `<!-- prettier-ignore -->` marker, so editing a row changes that line alone. The same check holds this shape.
+The tables below enumerate each tree. [`check-test-inventory.js`](../../scripts/check-test-inventory.js) holds them to the directories they describe on every pull request: a test file with no row, or a row naming something the tree's discovery does not select, fails the build. Each row is one line. [When a passage grows](../guides/docs-governance.md#when-a-passage-grows) says what to do with a Covers cell that grows. The tables are written unpadded under a `<!-- prettier-ignore -->` marker, so editing a row changes that line alone. The same check holds this shape.
 
 ## Shared modules
 
@@ -99,6 +99,7 @@ machinery under `scripts/`.
 | `check-verification-inventory.test.js` | The verification-inventory admission test: the documented inventories, the strict-flip watch, and the suite each named CI job is held to run. |
 | `check-version-sync.test.js` | The version-table check, and the platform roster that `update-version-table.js` and `bump-schema.js`, which have no suite of their own, read from `build-schemas.js`. |
 | `check-workflow-bounds.test.js` | The workflow-bounds and cache-claims admission test: each job's `timeout-minutes` bound, and the CI guide's cache-key and pinned-tool tables held to the workflows. |
+| `install-system-packages.test.js` | The composite action that installs Ubuntu packages in CI, over a stand-in command: the download attempts, the change of mirror, the install after them and what turns the step red; and that the suite workflow installs packages through it alone, in steps whose bounds have room for every attempt. |
 | `test-workflow-concurrency.test.js` | The suite workflow's concurrency setting: a new push to a PR cancels the run on its older head, and a run on `main` or a publish call is never cancelled. |
 | `classify-decision-table.property.test.js` | The graded classification decision table is total and correct against an independently re-derived oracle. |
 | `classify-deterministic.property.test.js` | Classification is deterministic, settings-independent, and free of user-input or I/O interaction. |

@@ -300,9 +300,9 @@ jobs:
       # the base branch and reds on an entry the base's list does not hold. It
       # also lists each paragraph, list item or table row of a clause that grew
       # since the base, in the log and in the job summary. That list does not
-      # fail the step: the pull request's reviewer answers it
-      # (docs/guides/docs-governance.md, Writing docs). A base branch the check
-      # cannot read does fail it.
+      # fail the step; docs/guides/docs-governance.md ("When a passage grows")
+      # says what to do with it. A base branch the check cannot read does fail
+      # the step.
       # scripts/check-clause-form.js holds the rules and their limits.
       - name: Validate one home per rule and list grown clause units
         run: |
@@ -335,9 +335,9 @@ jobs:
       # usually a docs-only one — skips every path-filtered test job. On a pull
       # request the check is given the base branch the clause-form step
       # fetched, and also lists each Covers cell that grew in place since it,
-      # in the log and in the job summary. That list does not fail the step:
-      # the pull request's reviewer answers it (docs/guides/docs-governance.md,
-      # Writing docs). A base branch the check cannot read does fail it.
+      # in the log and in the job summary. That list does not fail the step;
+      # docs/guides/docs-governance.md ("When a passage grows") says what to do
+      # with it. A base branch the check cannot read does fail the step.
       - name: Validate test-suite inventories, registration and kill sets
         run: |
           if [ -n "$GITHUB_BASE_REF" ]; then
@@ -787,14 +787,28 @@ jobs:
         working-directory: reference-implementations/mcp-server
         run: npm ci --omit=dev
 
+      # The packages the browser needs, and the X input tools: altgr.spec.js
+      # sends real key and pointer input through the X server and sets its
+      # keyboard layout (docs/test/e2e.md, Running the suite). The bound leaves
+      # room for all the action's download attempts and the install after them.
+      - name: Install system packages
+        uses: ./.github/actions/install-system-packages
+        timeout-minutes: 8
+        with:
+          working-directory: packages/extension/tests/e2e
+          command: |
+            npx playwright install-deps chromium
+            apt-get install -y --no-install-recommends xdotool x11-xkb-utils
+
       # The browser download can hang without a byte of progress, so the step
       # carries its own bound instead of eating the job's. The cache keys on
       # this suite's lockfile, which pins the browser build Playwright fetches;
-      # on a hit the install finds the browser in place and skips the download,
-      # while --with-deps still provides the OS packages each run. Saves happen
-      # only on the main branch — pull-request runs restore from main's entry
-      # and never write, so the repository's shared cache budget carries one
-      # entry per installing suite rather than one per ref.
+      # on a hit the install finds the browser in place and skips the download.
+      # On a miss the download took 6 to 7 seconds in the runs read for the
+      # bound (2026-12-12 to 2026-12-25).
+      # Saves happen only on the main branch — pull-request runs restore from
+      # main's entry and never write, so the repository's shared cache budget
+      # carries one entry per installing suite rather than one per ref.
       - name: Restore Playwright browser cache
         id: pw-browser-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -804,8 +818,8 @@ jobs:
 
       - name: Install Playwright browsers
         working-directory: packages/extension/tests/e2e
-        timeout-minutes: 10
-        run: npx playwright install chromium --with-deps
+        timeout-minutes: 5
+        run: npx playwright install chromium
 
       - name: Save Playwright browser cache
         if: github.ref == 'refs/heads/main' && steps.pw-browser-cache.outputs.cache-hit != 'true'
@@ -813,21 +827,6 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: ${{ runner.os }}-playwright-${{ hashFiles('packages/extension/tests/e2e/package-lock.json') }}
-
-      # altgr.spec.js sends real key and pointer input through the X server
-      # and sets its keyboard layout (docs/test/e2e.md, Running the suite).
-      # The index refresh retries as the Linux system dependencies step's
-      # does; the bound ends a mirror that stops answering here, inside what
-      # the job's bound leaves beside the browser install and the specs.
-      - name: Install X input tools
-        timeout-minutes: 4
-        run: |
-          for i in 1 2 3; do
-            sudo apt-get update && break
-            if [ "$i" = 3 ]; then echo "::error::apt-get update failed after 3 attempts"; exit 1; fi
-            echo "apt-get update failed (attempt $i) — retrying in 5s…"; sleep 5
-          done
-          sudo apt-get install -y --no-install-recommends xdotool x11-xkb-utils
 
       # This step spends most of the job's budget, so it carries a bound of its
       # own: inside the job bound alone, a browser that stops responding
@@ -1400,34 +1399,25 @@ jobs:
       # Tauri's Linux build links against WebKitGTK/GTK; these dev packages must
       # be present for `cargo check` to resolve the tauri build script.
       # (macOS uses the system WebKit — no install needed.)
-      #
-      # The index refresh is wrapped in the retry loop the actionlint image
-      # pull already uses: re-running it asks for the same state, so a repeat
-      # is honest, and a refresh still failing on the last attempt fails the
-      # step. The package install that follows runs once — retrying it would be
-      # defensible on the same grounds, and retrying the refresh alone is the
-      # narrower move taken here. The step bound covers both legs, sized
-      # against this step's observed maximum, so a mirror that stops answering
-      # ends the step here rather than consuming the job's whole cap.
+      # The bound leaves room for all the action's download attempts and the
+      # install after them.
       - name: Install Linux system dependencies
         if: matrix.os == 'ubuntu-latest'
-        timeout-minutes: 10
-        run: |
-          for i in 1 2 3; do
-            sudo apt-get update && break
-            if [ "$i" = 3 ]; then echo "::error::apt-get update failed after 3 attempts"; exit 1; fi
-            echo "apt-get update failed (attempt $i) — retrying in 5s…"; sleep 5
-          done
-          sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev \
-            build-essential \
-            curl \
-            wget \
-            file \
-            libxdo-dev \
-            libssl-dev \
-            libayatana-appindicator3-dev \
-            librsvg2-dev
+        uses: ./.github/actions/install-system-packages
+        timeout-minutes: 8
+        with:
+          command: |
+            apt-get update
+            apt-get install -y \
+              libwebkit2gtk-4.1-dev \
+              build-essential \
+              curl \
+              wget \
+              file \
+              libxdo-dev \
+              libssl-dev \
+              libayatana-appindicator3-dev \
+              librsvg2-dev
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
@@ -1495,12 +1485,12 @@ jobs:
           needs.changes.outputs.buildScripts == 'true')) ||
       ((github.event_name == 'release' || github.event_name == 'workflow_dispatch') &&
         (inputs.platform == '' || inputs.platform == 'desktop'))
-    # Bounded steps take 18 of these minutes (10 for the browser install, 8
-    # for the suite). Every other step in the job carries no bound of its own
+    # Bounded steps take 21 of these minutes (8 for the system packages, 5 for
+    # the browser install, 8 for the suite). Every other step in the job carries no bound of its own
     # — from the checkout through the cache save, and the artifact uploads
     # that run after the suite — and together they took 23–30 s across recent
-    # `main` runs (each run’s total less its two bounded steps). This bound
-    # sits above the two step bounds and that observed maximum many times
+    # `main` runs (each run’s total less its bounded steps). This bound
+    # sits above the step bounds and that observed maximum many times
     # over, so the job bound cannot fire before the suite step’s own does:
     # that is what leaves the step bound the thing that ends a suite which
     # stops responding.
@@ -1527,6 +1517,13 @@ jobs:
         working-directory: packages/desktop/tests/integration
         run: npm ci
 
+      - name: Install system packages
+        uses: ./.github/actions/install-system-packages
+        timeout-minutes: 8
+        with:
+          working-directory: packages/desktop/tests/integration
+          command: npx playwright install-deps chromium
+
       # Same bound and cache posture as the extension E2E job's browser
       # install: the download can hang without progress, this suite's lockfile
       # pins the browser build the cache keys on, and saves happen only on the
@@ -1540,8 +1537,8 @@ jobs:
 
       - name: Install Playwright browsers
         working-directory: packages/desktop/tests/integration
-        timeout-minutes: 10
-        run: npx playwright install chromium --with-deps
+        timeout-minutes: 5
+        run: npx playwright install chromium
 
       - name: Save Playwright browser cache
         if: github.ref == 'refs/heads/main' && steps.pw-browser-cache.outputs.cache-hit != 'true'
@@ -1553,10 +1550,9 @@ jobs:
       # This step is the job's work, so it carries a bound of its own: inside
       # the job bound alone, a browser that stops responding mid-suite is
       # indistinguishable from a suite that is merely slow, and the artifact
-      # steps below would go with it. Sized well above this step's own observed
-      # maximum on `main` — under two minutes, with a few seconds of
-      # run-to-run spread — and low enough that it and the browser install's
-      # bound above stay below this job's.
+      # steps below would go with it. Sized above this step's own observed
+      # maximum on `main` — a little over six minutes — and low enough that
+      # it and the two install bounds above stay below this job's.
       - name: Run desktop Playwright tests
         working-directory: packages/desktop/tests/integration
         timeout-minutes: 8
@@ -1955,7 +1951,7 @@ jobs:
           fail_ci_if_error: true
           verbose: ${{ runner.debug == '1' }}
 
-  # Static analysis of the workflows themselves (template injection, dangerous
+  # Static analysis of the workflows and the composite actions (template injection, dangerous
   # triggers, cache poisoning, token scope, etc.). Accepted findings are
   # documented in .github/zizmor.yml; anything new fails the gate. The tool
   # version is pinned so a zizmor release can't surprise-break CI.
@@ -1970,7 +1966,7 @@ jobs:
         with:
           version: 1.26.1
           advanced-security: false
-          inputs: .github/workflows/
+          inputs: .github/workflows/ .github/actions/
 
   # Lints the workflow files themselves (syntax, expression typos, and shellcheck
   # on run: scripts). Uses the pinned actionlint Docker image so CI matches the

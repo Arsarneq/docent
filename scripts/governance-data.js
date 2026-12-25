@@ -164,10 +164,10 @@ export function baseFileReader(git, baseRef) {
 
 /**
  * What a list of grown passages is headed with, on the log and in the job
- * summary: the list does not fail, who answers it, and where that rule stands.
+ * summary: the list does not fail, what to do with it, and where the rules stand.
  */
-export const GROWTH_ANSWER =
-  "This does not fail: the pull request's reviewer answers each (docs/guides/docs-governance.md, Writing docs).";
+export const GROWTH_HEADING =
+  'This does not fail. Hold each to the rules for writing docs (docs/guides/docs-governance.md, Writing docs).';
 
 /**
  * A value as the text of a markdown table cell in a job summary.
