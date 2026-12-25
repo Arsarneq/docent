@@ -14,14 +14,13 @@ This area is documentation _about_ the suites: what each covers and the doctrine
 - [End-to-end tests — desktop](e2e/desktop.md): the desktop app's suite on Windows: the built app, its panel driven over WebView2's DevTools port, other programs and dialogs given real keyboard and mouse input, and the file it exports.
 - [Desktop Rust tests](desktop-rust.md): the Tauri crate's cargo suite, covering the in-module unit tests, the test binaries (property tests included), the real-input integration suite, and how each test classifies itself for CI.
 - [Desktop integration tests](integration/desktop.md): the Playwright suite that drives the built desktop frontend against a mocked Tauri backend.
-- [Manual tests — extension](manual/extension.md): the retired manual capture scenarios, each mapped to the automated test that replaced it.
-- [Manual tests — Windows desktop](manual/windows.md): the retired manual desktop scenarios, mapped to their Rust integration/unit replacements.
 - [Backward-compatibility fixtures](backward-compat.md): the frozen-export corpus that proves an older `.docent.json` still validates by shape against the current schema.
+
+Known gaps, things a person can do that no test does, are listed on each platform's own page: [the extension](e2e.md#what-no-test-does) and [the desktop](desktop-rust.md#what-no-test-does).
 
 ## Reserved areas
 
-Named here so every future test doc has an obvious home. A folder is created only when its first real doc lands (no empty directories, the same anti-scaffolding rule as the [documentation map](../README.md)):
+A folder is created only when its first real doc lands, as in the [documentation map](../README.md).
 
-- `integration/<surface>.md`: a new surface's integration suite slots in beside [`integration/desktop.md`](integration/desktop.md).
-- `e2e/<surface>.md`: each surface's end-to-end suite has its page here. The desktop's is [`e2e/desktop.md`](e2e/desktop.md); the extension's flat `e2e.md` moves to `e2e/extension.md` in a change of its own.
-- `manual/<surface>.md`: a new capture surface's manual history slots in beside `extension.md` and `windows.md` (e.g. `manual/linux.md` if Arsarneq/docent#84 lands).
+- `integration/<surface>.md`: a new surface's integration suite, beside [`integration/desktop.md`](integration/desktop.md).
+- `e2e/<surface>.md`: each surface's end-to-end suite. The desktop's is [`e2e/desktop.md`](e2e/desktop.md); the extension's flat `e2e.md` moves to `e2e/extension.md` in a change of its own.

@@ -177,10 +177,10 @@
   // -- BEGIN MIRRORED CAPTURE LOGIC (two-copy: recorder.js <-> recorder-logic.js; parity-tested) --
 
   /**
-   * Test-hook attributes recognised for the `test_id` locator strategy, in
-   * precedence order — the first attribute present on the element wins and is
-   * recorded in the entry's `attribute` field. A fixed list by design; the
-   * emitted entry always says which attribute matched.
+   * Test-hook attributes recognised for the `test_id` locator strategy. Each
+   * one with a non-empty value gets its own entry, in this order, and the
+   * entry's `attribute` field names it. A selector path uses the first such
+   * attribute only. A fixed list by design.
    */
   const TEST_ID_ATTRS = ['data-testid', 'data-test', 'data-test-id', 'data-qa', 'data-cy'];
 
@@ -317,7 +317,7 @@
 
   /**
    * The per-level selector segment, most-semantic first: `#id`, else
-   * `tag[test-attr="value"]` for the first present test-hook attribute,
+   * `tag[test-attr="value"]` for the first test-hook attribute with a value,
    * else the plain type selector.
    *
    * @param {object} node — DOM-like element
@@ -3416,8 +3416,8 @@
    */
   function noteScrollInputModifiers(e) {
     const modifiers = typeof e.getModifierState === 'function' ? modifiersOf(e, keysKnown()) : null;
-    // A change in the keys held ends the scroll: each scroll states the keys
-    // held at all of its input. A key press ends it on its own, and its
+    // Input made with other keys held ends the scroll: each scroll states the
+    // keys held at all of its input. A key press ends it on its own, and its
     // repeat is no new press.
     if (e.type !== 'keydown' && scrollTarget !== null && !sameKeys(scrollModifiers, modifiers)) {
       writeSettledScroll();

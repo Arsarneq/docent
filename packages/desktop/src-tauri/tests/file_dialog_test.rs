@@ -12,8 +12,6 @@
 //! and the "Program Files" folder in the file list) does NOT produce spurious events
 //! (context_close from the list-view refresh, duplicate selects, a `focus`).
 //!
-//! This retires desktop manual test #5 (File Dialog Navigation).
-//!
 //! Navigation is deterministic: target elements (the "This PC" tree item, the
 //! list item whose name contains "(C:)" and the "Program Files" list item) are
 //! located by name via UI Automation and clicked at their real bounding-rect
@@ -398,7 +396,7 @@ mod file_dialog_navigation {
                         .unwrap_or(true);
                     let centre = element.CurrentBoundingRectangle().ok().and_then(|rect| {
                         (rect.right > rect.left && rect.bottom > rect.top)
-                            .then(|| ((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2))
+                            .then_some(((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2))
                     });
                     out.push(Descendant {
                         name,

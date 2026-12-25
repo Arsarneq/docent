@@ -741,7 +741,7 @@ export async function pullProjects(serverUrl, apiKey, validator, localStamp) {
     manifestResponse = await httpRequest(`${serverUrl}/projects`, {
       method: 'GET',
       headers,
-      // Bypass the HTTP cache. The extension transport is the webview's `fetch`,
+      // Bypass the HTTP cache. The extension transport is the browser's `fetch`,
       // which otherwise lets the browser serve a STALE manifest/project payload
       // (the reference server, and adopter servers, may send an ETag but no
       // Cache-Control) — making the client miss a concurrent server change and
@@ -817,7 +817,7 @@ export async function pullProjects(serverUrl, apiKey, validator, localStamp) {
       response = await httpRequest(url, {
         method: 'GET',
         headers,
-        // Bypass the HTTP cache so the webview `fetch` (extension) always reads
+        // Bypass the HTTP cache so the browser's `fetch` (extension) always reads
         // the server's current bytes — a stale cached project payload here reads
         // as already-converged and silently drops an incoming change. See the
         // manifest fetch above.
