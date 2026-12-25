@@ -22,7 +22,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { buildExport } from '../../shared/lib/export-project.js';
 import { composePlatform } from '../../../../scripts/build-schemas.js';
 import { stampFromSchema } from '../../shared/lib/format-stamp.js';
@@ -257,8 +257,8 @@ const arbProject = fc.record({
 // ─── Property tests ───────────────────────────────────────────────────────────
 
 describe('Export schema validation', () => {
-  it('exported JSON validates against the composed desktop schema contract', () => {
-    fc.assert(
+  it('exported JSON validates against the composed desktop schema contract', async () => {
+    await fc.assert(
       fc.property(arbProject, (project) => {
         const exportData = buildExportData(project);
         validateExport(exportData);
@@ -267,8 +267,8 @@ describe('Export schema validation', () => {
     );
   });
 
-  it('export includes all recordings from the project', () => {
-    fc.assert(
+  it('export includes all recordings from the project', async () => {
+    await fc.assert(
       fc.property(arbProject, (project) => {
         const source = structuredClone(project);
         const exportData = buildExportData(project);
@@ -282,8 +282,8 @@ describe('Export schema validation', () => {
     );
   });
 
-  it('export includes project metadata (project_id, name, created_at)', () => {
-    fc.assert(
+  it('export includes project metadata (project_id, name, created_at)', async () => {
+    await fc.assert(
       fc.property(arbProject, (project) => {
         const source = structuredClone(project);
         const exportData = buildExportData(project);
@@ -295,11 +295,11 @@ describe('Export schema validation', () => {
     );
   });
 
-  it('export preserves full step history including deleted and re-recorded versions', () => {
+  it('export preserves full step history including deleted and re-recorded versions', async () => {
     // The generated projects carry single-version, undeleted steps, so this
     // property pins length-and-field passthrough; the targeted witness below
     // is what proves a superseded version and a tombstone survive export.
-    fc.assert(
+    await fc.assert(
       fc.property(arbProject, (project) => {
         const source = structuredClone(project);
         const exportData = buildExportData(project);

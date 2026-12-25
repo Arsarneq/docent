@@ -26,6 +26,7 @@ import http from 'http';
 import { fileURLToPath } from 'url';
 import { freePort, startMcpServer } from '../helpers/mcp-stdio.js';
 import { installReadyProbe, waitForFrameReady } from '../helpers/frame-ready.js';
+import { waitForPanelStart, waitForWorkerStart } from '../helpers/extension-started.js';
 import { validatePayload } from '../../../../shared/lib/validate-import.js';
 import { lintFile } from '../../../../../scripts/sufficiency-lint.js';
 import validateExtension from '../../../../shared/generated/validate-extension.js';
@@ -69,7 +70,7 @@ async function exportByButton(panelPage) {
 async function openPanel(context, extensionId) {
   const page = await context.newPage();
   await page.goto(`chrome-extension://${extensionId}/sidepanel/index.html`);
-  await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 10000 });
+  await waitForPanelStart(page);
   return page;
 }
 
@@ -108,6 +109,7 @@ const test = base.extend({
 
   serviceWorker: async ({ context }, use) => {
     const sw = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
+    await waitForWorkerStart(sw);
     await use(sw);
   },
 

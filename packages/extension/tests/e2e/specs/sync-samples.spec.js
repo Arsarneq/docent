@@ -49,6 +49,7 @@ import { test as base, expect, chromium } from '../helpers/guarded-test.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { startReferenceServer } from '../helpers/reference-server.js';
+import { waitForPanelStart } from '../helpers/extension-started.js';
 import { onPanelDialog } from '../../../../shared/tests/support/panel-dialog-events.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -79,7 +80,7 @@ const test = base.extend({
   panelPage: async ({ context, extensionId }, use) => {
     const page = await context.newPage();
     await page.goto(`chrome-extension://${extensionId}/sidepanel/index.html`);
-    await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 10000 });
+    await waitForPanelStart(page);
     await use(page);
     await page.close();
   },

@@ -575,10 +575,11 @@ export const PANEL_SEND_CALLEE = sendCallee(['send']);
  * opening brace — the function declaration `function sendMessage({ type }) {}`
  * and the method shorthand `{ sendMessage({ type }) {} }` — state no site.
  *
- * A binding spelled `chrome` is read BY ITS SPELLING: the scan cannot tell a
- * local of that name from the platform global, so a send written through one is
- * credited to the capture path — a false-red direction, since the type it states
- * must then stand in the capture-path table.
+ * A binding spelled `chrome`, or like a global-object name, is read BY ITS
+ * SPELLING: the scan cannot tell a local of that name from the platform global,
+ * so a send written through one is credited to the capture path. That can red
+ * falsely, since the send is held to the capture-path table, and pass falsely,
+ * since it can stand in for a platform send that is missing.
  *
  * Forms outside the shape, as observed so far: a send written through an ALIAS of
  * the receiver (`const rt = chrome.runtime; rt.sendMessage({ … })`), one written
