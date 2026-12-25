@@ -402,7 +402,7 @@ describe('delete-stale-branches — the workflow that runs it', () => {
     assert.equal(manual.inputs.delete.type, 'boolean');
     assert.equal(manual.inputs.delete.default, false);
     assert.equal(step.env.DELETE, "${{ inputs.delete == true && '--delete' || '' }}");
-    assert.equal(step.run.trim(), 'node scripts/delete-stale-branches.js $DELETE');
+    assert.equal(step.run.trim(), 'node scripts/delete-stale-branches.js ${DELETE:+"$DELETE"}');
     assert.equal(source.split('--delete').length, 2, '--delete stands in one place');
   });
 });

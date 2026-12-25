@@ -53,4 +53,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           DELETE: ${{ inputs.delete == true && '--delete' || '' }}
-        run: node scripts/delete-stale-branches.js $DELETE
+        run: node scripts/delete-stale-branches.js ${DELETE:+"$DELETE"}
