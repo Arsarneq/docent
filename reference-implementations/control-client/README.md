@@ -2,14 +2,9 @@
 
 The Reference Control Client is a small implementation of the local process side of the [Local Control Channel](../../docs/api/control-channel.md). It is a Node.js module, with its own test suite, that a program on the same computer builds on to pair with the Chrome extension's side panel and send it the channel's commands. It has no entry point of its own to run. It exists as an easy-to-read example for anyone writing their own local process.
 
-This module is part of the repository's [reference implementations](../README.md).
+This module is one of the repository's [reference implementations](../README.md), which are in no release.
 
-> **This is a repository and testing artifact only.** The module lives under
-> `reference-implementations/` (separate from `packages/`, which holds the
-> shipped product) and is excluded from every release. It is never part of a
-> product release and is not published to end users.
-
-The [Local Control Channel](../../docs/api/control-channel.md) specification is the authoritative contract: it describes what _any_ local process must do. This document describes how _this_ module implements that contract, and links to the specification rather than restating it.
+The [Local Control Channel](../../docs/api/control-channel.md) specification is the authoritative contract: it describes what _any_ local process must do. This document describes how _this_ module does it.
 
 ---
 
