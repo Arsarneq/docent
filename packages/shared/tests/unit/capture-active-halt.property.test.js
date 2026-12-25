@@ -26,8 +26,8 @@
  * active. An in-memory `SyncStore` records whether `save()` was ever called, to
  * confirm the gate leaves durable state untouched.
  *
- * Uses Node.js built-in test runner + fast-check (fast-check v4: no
- * `fc.hexaString` — `fc.uuid()` supplies ids).
+ * Uses Node.js built-in test runner + fast-check (`fc.uuid()`
+ * supplies ids).
  *
  * This file is part of Docent.
  * Licensed under the GNU General Public License v3.0
@@ -38,7 +38,7 @@
 
 import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 
 import { sync } from '../../sync-client.js';
 import { STUB_SCHEMA } from '../fixtures/stub-schema.js';

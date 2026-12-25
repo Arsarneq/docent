@@ -28,7 +28,7 @@
  *                `LiveState` only exposes pending-holding recording *ids*, never
  *                their content.
  *
- * Uses Node.js built-in test runner + fast-check (fast-check v4: `fc.uuid()` for
+ * Uses Node.js built-in test runner + fast-check (`fc.uuid()` for
  * ids), with a fake `LiveState` and a fake `fetch`.
  *
  * This file is part of Docent.
@@ -40,7 +40,7 @@
 
 import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 
 import { sync } from '../../sync-client.js';
 import { STUB_SCHEMA } from '../fixtures/stub-schema.js';

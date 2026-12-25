@@ -39,7 +39,7 @@
 
 import { describe, it, beforeEach, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 
 import { createEmptySyncState, getSettings, setSettings } from '../../sync-store.js';
 import {
@@ -350,8 +350,8 @@ describe('Auto-Sync enable rule', () => {
     assert.equal(canEnableAutoSync(tested, state), true);
   });
 
-  it('enable rule holds across arbitrary endpoint/key combinations (property)', () => {
-    fc.assert(
+  it('enable rule holds across arbitrary endpoint/key combinations (property)', async () => {
+    await fc.assert(
       fc.property(
         fc.record({
           serverUrl: fc.webUrl(),

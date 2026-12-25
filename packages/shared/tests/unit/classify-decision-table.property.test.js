@@ -26,8 +26,8 @@
  * re-derivation from the classification rules — it is the oracle the implementation
  * is checked against, not a copy of the implementation.
  *
- * Uses Node.js built-in test runner + fast-check (fast-check v4: no
- * `fc.hexaString` — `fc.uuid()` is used for ids).
+ * Uses Node.js built-in test runner + fast-check (`fc.uuid()`
+ * is used for ids).
  *
  */
 
@@ -35,7 +35,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { classifyProject, classifyUnit } from '../../conflict-detector.js';
 import { digestProject } from '../../sync-digest.js';
 
@@ -212,8 +212,8 @@ function materialize(scenario) {
 }
 
 describe('Classification decision table is total and correct', () => {
-  it('classifyUnit assigns exactly one valid ClassKind matching the reference table for every digest/lock combination', () => {
-    fc.assert(
+  it('classifyUnit assigns exactly one valid ClassKind matching the reference table for every digest/lock combination', async () => {
+    await fc.assert(
       fc.property(arbDigest, arbDigest, arbDigest, fc.boolean(), (dl, di, db, locked) => {
         const kind = classifyUnit(dl, di, db, locked);
         // TOTAL: always a single valid classification.
@@ -247,8 +247,8 @@ describe('Classification decision table is total and correct', () => {
     }
   });
 
-  it('classifyProject assigns each Unit exactly one valid classification consistent with the decision table', () => {
-    fc.assert(
+  it('classifyProject assigns each Unit exactly one valid classification consistent with the decision table', async () => {
+    await fc.assert(
       fc.property(arbScenario, (scenario) => {
         const { local, incoming, baseline, lockedRecordingIds } = materialize(scenario);
         const results = classifyProject(local, incoming, baseline, lockedRecordingIds);
