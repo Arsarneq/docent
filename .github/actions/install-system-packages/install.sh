@@ -34,6 +34,9 @@ trap 'rm -f "$download_only"' EXIT
 echo 'APT::Get::Download-Only "true";' > "$download_only"
 
 for ((attempt = 1; ; attempt++)); do
+  # Temporary, taken out in the next commit: the first attempt ends in the
+  # middle of the download, to show the change of mirror on a real runner.
+  if [ -z "${ATTEMPT_SECONDS:-}" ]; then attempt_seconds=$((attempt == 1 ? 5 : 120)); fi
   echo "Downloading the packages (attempt $attempt of $attempts, at most $attempt_seconds s)"
   status=0
   # timeout signals the whole group it started, so apt ends with the command.
