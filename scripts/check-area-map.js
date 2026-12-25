@@ -9,8 +9,8 @@
  *       entry. A file nobody owns is a red, not a shrug.
  *   (b) staleness — every pattern the map states, in whichever list states it
  *       (an area's code patterns, an `unassigned` exception, a
- *       `declared-governance` declaration, a `governance-partitions` tree), must
- *       still describe the tree: each of its brace alternatives must match at
+ *       `declared-governance` declaration, a `governance-partitions` pattern),
+ *       must still describe the tree: each of its brace alternatives must match at
  *       least one tracked file. An alternative that matches nothing while its
  *       siblings still match reds on that alternative alone — braces expand to
  *       their groups' cross product, so what is held is what the pattern
@@ -34,12 +34,13 @@
  *       so what an entry spells — one path, a brace alternation, a wide pattern
  *       — never decides which files it is answered for.
  *   (e) declared governance — a `declared-governance` entry names files that keep
- *       their code-area coverage but declare their own COMPLETE governing doc set
- *       explicitly (a `governed-by` array; `[]` states the set is empty), in place
- *       of the docs their covering area supplies. Each element is a literal doc
- *       path or an `area:<name>` reference, which stands for that area's whole doc
- *       set and expands to it. Outside a partitioned tree, a declaration whose set
- *       already equals what the area supplies states nothing new (redundant) —
+ *       their code-area coverage, which a declaration never grants, but declare
+ *       their own COMPLETE governing doc set explicitly (a `governed-by` array;
+ *       `[]` states the set is empty), in place of the docs their covering area
+ *       supplies. Each element is a literal doc path or an `area:<name>`
+ *       reference, which stands for that area's whole doc set and expands to it.
+ *       Outside a partitioned tree, a declaration whose set already equals what the
+ *       area supplies states nothing new (redundant) —
  *       accounted per FILE, so an entry equal for every file it answers for is
  *       redundant as a whole, while one equal for some of them beside files it
  *       really does answer for is red on those files and splits; a file
@@ -50,9 +51,11 @@
  *       declaration matching no tracked file is stale (a red, as for
  *       `unassigned`), with a dead brace alternative of a still-matching
  *       declaration red on that alternative alone.
- *   (f) governance partitions — `governance-partitions` lists the trees whose
- *       files each declare their own governance, one `{ pattern, reason }` entry
- *       per tree. Every tracked file matching a partition pattern carries a
+ *   (f) governance partitions — `governance-partitions` lists the trees and
+ *       name classes (such as every `playwright*.config.js`, wherever it lies)
+ *       whose files each declare their own governance, one `{ pattern, reason }`
+ *       entry per tree or name class; what is said of a tree below holds for a
+ *       name class too. Every tracked file matching a partition pattern carries a
  *       `declared-governance` entry, so a new file there states its subject rather
  *       than inheriting the union its tree ride supplies — that red naming the
  *       tree which claims the file and the reason its files declare one by one;
@@ -87,10 +90,21 @@
  *       next run answers. An area the map cannot be read without (deleting it
  *       leaves no areas at all) supplies that readability.
  *
+ * How a file gets its areas and its docs: a file belongs to every area whose
+ * code patterns match it or whose doc set holds it, so a file or a doc may
+ * belong to several areas, and the docs of all of them govern it. A governing
+ * doc is the exception: edited, it answers for itself alone, which the
+ * disposition check applies. A `// see docs/<path>.md` comment in a file adds
+ * every area whose doc set holds that doc, with all of that area's docs. A file
+ * that owes one more doc, and not the other docs of that doc's areas, therefore
+ * declares its set (e) instead, naming its own areas as `area:<name>` and that
+ * doc beside them.
+ *
  * What this check deliberately cannot see: a file or doc filed under the WRONG
- * area still passes — the map's content is reviewed, not derived. Pointer
- * comments are consulted only for files that would otherwise resolve to no
- * area; repo-wide pointer hygiene is not this check's job.
+ * area still passes — the map's content is reviewed, not derived. A pointer
+ * comment whose target is untracked or in no doc set is a red only in a file
+ * that would otherwise resolve to no area; repo-wide pointer hygiene is not
+ * this check's job.
  *
  * `resolveFile` is the one implementation of "which areas own this file, and
  * which docs govern it" — this check and any other consumer of the map resolve
@@ -102,7 +116,9 @@
  *
  * Pattern language (closed world — anything else is a shape error): `*` within
  * a path segment, `**` as a whole segment (any depth, dotfiles included),
- * `{a,b}` alternation. Doc entries are literal paths, never patterns.
+ * `{a,b}` alternation. Doc entries are literal paths, never patterns. Every
+ * `unassigned`, `declared-governance` and `governance-partitions` entry carries
+ * a `reason`; one without it is a shape error too.
  *
  * Usage:
  *   node scripts/check-area-map.js                  # or: npm run lint:area-map
@@ -669,23 +685,16 @@ export function recordDeadEntry(site, result) {
 
 /**
  * Resolve one file: the areas that own it (for coverage) and the docs that
- * govern it (for disposition; a file that is itself a governing doc takes
- * only its own line when edited, which the disposition check applies on top
- * of this resolution). This is the single implementation of the
- * resolution rule — code patterns, doc-set membership, and (from `content`,
- * when given) `// see docs/<path>.md` pointers, which add every area whose doc
- * set contains the target.
+ * govern it (for disposition), by the rules the header states. `content`, when
+ * given, is scanned for `// see docs/<path>.md` pointers.
  *
- * A file may instead **declare** its complete governing set via a
- * `declared-governance` entry: then its `docs` are exactly that declared set as
- * compiled — `expandedGovernedBy`, with `area:<name>` references already
- * expanded to their area's doc set, area docs and pointers contributing nothing
- * more — while `areas` (hence coverage) are unchanged. The declaration is also
- * reported as the map states it: `declaredEntryPaths` names the matching
- * entr(ies) and `rawGovernedBy` their elements verbatim, so a caller can show
- * what the map says beside what it expands to. `areaSuppliedDocs` always
- * reports the bare code/doc-set-area docs — the file's pre-declaration governing
- * set — so the admission test can tell whether a declaration does real work.
+ * `docs` is the governing set. For a declared file it is `expandedGovernedBy`,
+ * the declared elements with `area:<name>` references expanded; the declaration
+ * is also reported as the map states it, so a caller can show the two side by
+ * side: `declaredEntryPaths` names the matching entr(ies) and `rawGovernedBy`
+ * their elements verbatim. `areaSuppliedDocs` always reports the docs of the
+ * areas that own the file by code pattern or doc set, pointers left out, so the
+ * admission test can tell whether a declaration does real work.
  * @param {string} file repo-relative path
  * @param {ReturnType<typeof compileMap>} compiled
  * @param {string | null} [content] file content for pointer scanning

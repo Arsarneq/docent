@@ -1,5 +1,5 @@
 {
-  "description": "Maps every area of the repository to the code it owns and the documentation that governs it, so 'which docs govern this change?' always has a machine-readable answer. This file is committed data guarded by an admission test: scripts/check-area-map.js fails CI when the map goes stale (a pattern matching no tracked file, an entry pointing at an untracked file), when a tracked file resolves to no area and is neither a repo-wide doc nor a justified exception, or when any tracked .md doc (anywhere in the repo, not only under docs/) is placed in no area's doc set, repo-wide list, or justified 'unassigned' exception — being matched only by a code pattern is not a doc home. An 'unassigned' exception earns its keep file by file: an entry no covered file needs is unnecessary as a whole, and a covered file that resolves anyway while other covered files still need the entry is reported on its own, so the entry is narrowed to the files that need it. An area owns code, a doc set, or both: a docs-only area (no code) is valid when it carries a non-empty doc set. An area earns its place by supplying something the rest of the map does not — docs some tracked file's governing set would otherwise lose, or coverage some tracked file would otherwise lack: an area whose deletion — with every 'area:<name>' reference to it first inlined to the docs it stands for, so what is asked is what the area supplies rather than whether a declaration names it — leaves every tracked file governed by exactly the same docs, and none of them unowned, makes no contribution the rest of the map does not already make. Each area is judged on its own against the rest of the map, never as a set: areas that supply the same docs each answer for the others, so each is named and each removal is a new question the next run answers. Patterns support '*', '**', and {a,b} alternation only, in every list of this map that states one: an area's 'code' patterns, the 'unassigned' exceptions, the 'declared-governance' declarations, and the 'governance-partitions' trees and name classes. In each of them a pattern must describe the tree through every alternative it expands to — braces expand to the cross product of their groups, so what is held is what a pattern expands to rather than what its entry visibly spells: every expansion must match at least one tracked file, an expansion matching nothing beside siblings that still match is stale on its own and the entry is rewritten until each expansion matches, and an entry with no live expansion left is stale as a whole. Doc entries are literal tracked paths, never patterns. Code files and docs are many-to-many: a file or doc may belong to several areas. A code file may also name a governing doc directly with a '// see docs/<path>.md' comment, which adds every area whose doc set contains that doc. A file may instead DECLARE its complete governing doc set with a 'declared-governance' entry (a required 'governed-by' array — [] states the governing set is empty): that declared set governs the file's disposition in place of the docs its covering code area would supply, and area membership and '// see' pointers add nothing more. A declared file keeps the code-area coverage its patterns give it (a declaration grants no coverage of its own), and its governance is declared once and from one source (a declared file is not also a repo-wide doc, nor does it carry a '// see' pointer into a doc set). Each element of a 'governed-by' array is either a literal tracked doc path or an 'area:<name>' reference standing for that area's whole doc set, which it expands to — the compositional way to say a file owes an area's doctrine as a unit, with any further doc named as a literal beside it. 'governance-partitions' lists the trees or name classes whose files each declare their own governance, one entry per tree or name class stating the 'pattern' that names it and the 'reason' its files declare one by one: every tracked file matching one of those patterns carries a declared-governance entry, so a file added there states its subject rather than inheriting the union its tree and name-class rides supply, and a partition pattern matching no tracked file is stale. Inside a partition, a declaration stating exactly what the covering areas supply is the honest answer and is kept as such; outside one, that same statement adds nothing and is redundant — read file by file, so an entry stating nothing new for every file it answers for is redundant as a whole, while one stating nothing new for some of those files is reported on them and splits. Each side therefore reads the same declaration differently, so a declared-governance entry belongs to one side of a boundary: an entry matching both partition-covered files and files outside every partition is refused, and splits at the boundary.",
+  "description": "Maps every area of the repository to the code it owns and the documentation that governs it, so 'which docs govern this change?' always has a machine-readable answer. The header of scripts/check-area-map.js states the map's rules: how a pattern matches, which docs govern a file, and what fails the check.",
   "repo-wide": {
     "description": "Docs that apply to every area of the repository — a change anywhere can be governed by them. They resolve in their own right and do not need to belong to an area's doc set (though some also do).",
     "docs": [
@@ -357,52 +357,52 @@
   "declared-governance": [
     {
       "path": "docs/clause-registry.json",
-      "reason": "Registered-clause verification data — records keyed to clause ids, consumed by the docs-disposition check and validated by scripts/check-clause-registry.js.",
+      "reason": "Registered-clause verification data, keyed to clause ids: the docs-disposition check reads it and scripts/check-clause-registry.js validates it.",
       "governed-by": []
     },
     {
       "path": "packages/shared/tests/unit/check-*.test.js",
-      "reason": "Unit tests for the CI-machinery check scripts — they exercise the check tooling itself; their contract is the behaviour of the scripts under test, and the unit-suite orientation lists them.",
+      "reason": "Unit tests for the CI-machinery check scripts; their contract is the behavior of the scripts under test.",
       "governed-by": ["docs/test/unit.md"]
     },
     {
       "path": "packages/shared/tests/unit/test-workflow-concurrency.test.js",
-      "reason": "Unit test of the suite workflow's concurrency setting — it reads .github/workflows/test.yml and holds the rule the CI guide states for superseded PR runs; the unit-suite orientation lists it.",
+      "reason": "Unit test of the suite workflow's concurrency setting: it holds .github/workflows/test.yml to the rule the CI guide states for superseded PR runs.",
       "governed-by": ["docs/guides/ci.md", "docs/test/unit.md"]
     },
     {
       "path": "packages/shared/tests/unit/report-clause-doc-words.test.js",
-      "reason": "Unit tests for the word report over the documents that hold clauses — they exercise the report script itself, and the unit-suite orientation lists them.",
+      "reason": "Unit tests for the word report over the documents that hold clauses.",
       "governed-by": ["docs/test/unit.md"]
     },
     {
       "path": "packages/desktop/src-tauri/.cargo/mutants.toml",
-      "reason": "cargo-mutants configuration — the desktop crate's Rust mutation-run settings; the CI guide states its scoping role, so an edit here primes that claim too.",
+      "reason": "cargo-mutants configuration: the desktop crate's Rust mutation-run settings, whose scoping role the CI guide states.",
       "governed-by": ["docs/test/strategy/mutation.md", "docs/guides/ci.md"]
     },
     {
       "path": "packages/desktop/src-tauri/deny.toml",
-      "reason": "cargo-deny configuration — the desktop crate's license/advisory policy; the CI guide states its configuring role in the audit gate, so an edit here primes that claim rather than the shell doctrine its directory would supply.",
+      "reason": "cargo-deny configuration: the desktop crate's license and advisory policy. The CI guide states its role in the audit gate, so that guide governs it and not the shell docs its directory would supply.",
       "governed-by": ["docs/guides/ci.md"]
     },
     {
       "path": "packages/desktop/src-tauri/tools/bindgen/**",
-      "reason": "The Win32 bindings generator — a crate of its own that writes src/capture/win32_bindings.rs from its filter list; the CI guide states its freshness gate, its audit and its formatting check, so an edit here primes those claims rather than the shell doctrine its directory would supply.",
+      "reason": "The Win32 bindings generator, a crate of its own that writes src/capture/win32_bindings.rs from its filter list. The CI guide states its freshness gate, its audit and its formatting check, so that guide governs it and not the shell docs its directory would supply.",
       "governed-by": ["docs/guides/ci.md"]
     },
     {
       "path": "packages/desktop/src-tauri/src/capture/win32_bindings.rs",
-      "reason": "Generated Win32 bindings — the output of the generator under tools/bindgen, never hand-edited; its one invariant (equal to a fresh run of the pinned generator) is the CI guide's Win32 bindings freshness row, not the capture doctrine its directory would supply.",
+      "reason": "Generated Win32 bindings, the output of the generator under tools/bindgen, never hand-edited. The one rule for it, that it equals a fresh run of the pinned generator, is the CI guide's freshness row, so that guide governs it and not the capture docs its directory would supply.",
       "governed-by": ["docs/guides/ci.md"]
     },
     {
       "path": ".github/codecov.yml",
-      "reason": "Codecov configuration — coverage-report and status settings; the CI guide states which of its statuses gate and which are informational, so an edit here primes those claims too.",
+      "reason": "Codecov configuration: coverage-report and status settings. The CI guide states which of its statuses gate and which are informational.",
       "governed-by": ["docs/test/strategy/coverage.md", "docs/guides/ci.md"]
     },
     {
       "path": "package.json",
-      "reason": "The root manifest — it owes the ci/release area's whole doc set as a unit; beyond that set, its scripts map is the subject of demands both verification documents make of it: the corpus doctrine states which flags each platform's corpus gate command carries and when (and the verification-inventory lint holds that command against the doctrine), and the sufficiency-lint doc names the sufficiency:check script as the executing home of the standing corpus's root list. So a scripts-map edit primes those two documents beside the CI set. Dependency-only diffs are recognised by the disposition check on their own and stay exempt, so the amplification lands on real script and engine edits.",
+      "reason": "The root manifest. Both verification documents state rules for its scripts map: the corpus doctrine which flags each platform's corpus gate command carries and when, which the verification-inventory check holds the command to, and the sufficiency-lint doc that the sufficiency:check script is the home of the standing corpus's root list. The disposition check exempts dependency-only diffs on its own.",
       "governed-by": [
         "area:ci/release",
         "docs/verification/scripted-truth-corpus.md",
@@ -411,27 +411,27 @@
     },
     {
       "path": "stryker.*.mjs",
-      "reason": "Stryker configuration — JavaScript mutation-testing settings; the CI guide states their thresholds.break role, so an edit here primes that claim too.",
+      "reason": "Stryker configuration: JavaScript mutation-testing settings, whose thresholds.break role the CI guide states.",
       "governed-by": ["docs/test/strategy/mutation.md", "docs/guides/ci.md"]
     },
     {
       "path": "scripts/sync-shared.js",
-      "reason": "The shared-code copy mechanism — its copy model, outputs, and freshness rule are owned by the shared-core architecture doc.",
+      "reason": "The shared-code copy mechanism: the shared-core document states its copy model, outputs and freshness rule.",
       "governed-by": ["docs/architecture/system/shared-core.md"]
     },
     {
       "path": "scripts/inject-shared-views.js",
-      "reason": "The shared-views injection — the one-fragment-two-shells assembly the shared-core architecture doc owns.",
+      "reason": "The shared-views injection: the shared-core document states how one fragment is assembled into two shells.",
       "governed-by": ["docs/architecture/system/shared-core.md"]
     },
     {
       "path": "packages/shared/tests/unit/{session,import-acceptance,import-project,validate-import,schema-split,classify-schema-change,field-sensitivity,generated-validators,uuid-v7,regression}.test.js",
-      "reason": "Format-subject unit suites — they exercise the shared format modules and schema tooling, and the regression suite pins the session model's own history behaviour; their contract is the format area's doctrine as a unit, not the sync protocol their tree-mates ride, and the unit-suite orientation lists them.",
+      "reason": "Format-subject unit suites: they exercise the shared format modules and schema tooling, and the regression suite pins the session model's own history behavior. The sync protocol, which other files of this tree owe, does not govern them.",
       "governed-by": ["area:format", "docs/test/unit.md"]
     },
     {
       "path": "packages/shared/tests/unit/backward-compat.test.js",
-      "reason": "The backward-compatibility harness — the compat doc owns its discovery and baseline rules, the format doc's stamp-relaxation clause cites it, and the unit-suite orientation lists it.",
+      "reason": "The backward-compatibility harness: the backward-compat doc states how it finds and validates the fixtures, and the registry row of the format doc's stamp clause cites it (SF-7).",
       "governed-by": [
         "docs/test/backward-compat.md",
         "docs/technical/session-format.md",
@@ -440,12 +440,12 @@
     },
     {
       "path": "packages/shared/tests/unit/sufficiency-lint.test.js",
-      "reason": "The sufficiency baseline lock — the lint doc owns the both-direction locking and regeneration rules it enforces, and the unit-suite orientation lists it.",
+      "reason": "The sufficiency baseline lock: the sufficiency-lint doc states the both-direction locking and the regeneration rules it enforces.",
       "governed-by": ["docs/verification/sufficiency-lint.md", "docs/test/unit.md"]
     },
     {
       "path": "packages/shared/tests/unit/conformance-vectors.test.js",
-      "reason": "The conformance-vector locks — they guard clauses of the locator procedure, the corpus doctrine, and the format doc's measurement clause, and the unit-suite orientation lists them.",
+      "reason": "The conformance-vector locks: they guard clauses of the locator procedure, the corpus doctrine and the format doc's measurement clause.",
       "governed-by": [
         "docs/technical/locator-resolution.md",
         "docs/verification/scripted-truth-corpus.md",
@@ -455,7 +455,7 @@
     },
     {
       "path": "packages/shared/tests/unit/vector-meta-schema.test.js",
-      "reason": "The vector meta-schema module's pins — the shipped outcome the corpus doctrine states held to the meta-schema's const, the validator, metaSchemaErrors, that the extension corpus run and the desktop assembler share, the vector emitters reproducing the committed vectors with the per-strategy facts the locator procedure defines, and the desktop assembler's produce-stage gate held over seeded dumps — and the unit-suite orientation lists it.",
+      "reason": "The vector meta-schema module's pins: the shipped outcome the corpus doctrine states, held to the meta-schema's const; the validator the extension corpus run and the desktop assembler share; the emitters, held to the committed vectors with the per-strategy facts the locator procedure defines; and the desktop assembler's produce-stage gate.",
       "governed-by": [
         "docs/verification/scripted-truth-corpus.md",
         "docs/technical/locator-resolution.md",
@@ -464,7 +464,7 @@
     },
     {
       "path": "packages/shared/tests/unit/no-resolution-execution.test.js",
-      "reason": "The no-shipped-resolver guard — it enforces the locator doc's never-an-implementation rule and the corpus doctrine's inert-vector posture, and the unit-suite orientation lists it.",
+      "reason": "The no-shipped-resolver guard: it enforces the locator doc's never-an-implementation rule and the corpus doctrine's inert-vector posture.",
       "governed-by": [
         "docs/technical/locator-resolution.md",
         "docs/verification/scripted-truth-corpus.md",
@@ -473,27 +473,27 @@
     },
     {
       "path": "packages/shared/tests/unit/vector-measurement*.js",
-      "reason": "The vector measurement modules — they implement the locator doc's per-strategy query semantics for the harnesses.",
+      "reason": "The vector measurement modules: they implement the locator doc's per-strategy query semantics for the harnesses.",
       "governed-by": ["docs/technical/locator-resolution.md"]
     },
     {
       "path": "packages/shared/tests/unit/corpus-compare.test.js",
-      "reason": "The comparator's unit suite — the corpus doctrine owns the comparison classes and refusal rules it pins, and the unit-suite orientation lists it.",
+      "reason": "The comparator's unit suite: the corpus doctrine states the comparison classes and refusal rules it pins.",
       "governed-by": ["docs/verification/scripted-truth-corpus.md", "docs/test/unit.md"]
     },
     {
       "path": "packages/shared/tests/unit/{docs-disposition-audit,next-release-version,build-size,lint-glob-quoting,eslint-config}.test.js",
-      "reason": "Unit tests for CI machinery (the docs-disposition audit, the next-release-version tool, the lint-script glob-quoting guard, the lint rule on properties) plus the schema-artifact size budget — the unit-suite orientation lists each of them and states what it covers, while the budget's thresholds and the tooling contracts stay the suites' own, so that orientation is the whole governing set.",
+      "reason": "Unit tests for CI machinery (the docs-disposition audit, the next-release-version tool, the lint-script glob-quoting guard, the lint rule on properties) and the schema-artifact size budget. The budget's thresholds and the tooling contracts are the suites' own, so the unit-suite document is the whole governing set.",
       "governed-by": ["docs/test/unit.md"]
     },
     {
       "path": "packages/shared/tests/unit/{render,render-views,simple-mode}.test.js",
-      "reason": "UI-subject unit suites — they exercise the shared panel fragment's rendering and simple-mode step creation and rendering; their contract is the panel-ui area's doctrine as a unit, not the sync/format union their tree ride supplies. They also build and render the format's step records (logical_id, step_number, step_type/expect) and pin the canonical active-view resolution the render module reuses, so the session-format doc governs them beside the panel-ui set, and the unit-suite orientation lists them.",
+      "reason": "UI-subject unit suites: they exercise the shared panel fragment's rendering and simple-mode step creation and rendering. They also build and render the format's step records (logical_id, step_number, step_type/expect) and pin the active-view resolution the render module reuses, so the session-format doc governs them too.",
       "governed-by": ["area:panel-ui", "docs/technical/session-format.md", "docs/test/unit.md"]
     },
     {
       "path": "packages/extension/sidepanel/index.shell.html",
-      "reason": "The extension shell page — the accessibility requirements document states the ARIA facts of this shell's own markup, so an edit here owes that document a line beside the sidepanel area's doctrine.",
+      "reason": "The extension shell page: the accessibility document states the ARIA facts of this shell's own markup.",
       "governed-by": [
         "area:extension/sidepanel",
         "docs/requirements/non-functional/accessibility.md"
@@ -501,7 +501,7 @@
     },
     {
       "path": "packages/desktop/src/index.shell.html",
-      "reason": "The desktop shell page — the accessibility requirements document states the ARIA facts of this shell's own markup, so an edit here owes that document a line beside the shell area's doctrine.",
+      "reason": "The desktop shell page: the accessibility document states the ARIA facts of this shell's own markup.",
       "governed-by": [
         "area:desktop-windows/shell",
         "docs/requirements/non-functional/accessibility.md"
@@ -509,7 +509,7 @@
     },
     {
       "path": "packages/shared/tests/unit/sync-conflict-ui.test.js",
-      "reason": "The conflict-view module's suite: a UI subject whose contract is the panel-ui area's doctrine, rendering the format's step records (so the session-format doc governs it too), and the question a keep asks before it discards one version of a step record the two sides hold differently, which the sync protocol states (SP-16, whose row names this suite); the unit-suite orientation lists it.",
+      "reason": "The conflict-view module's suite. It renders the format's step records, so the session-format doc governs it too, and it pins the question a keep asks before it discards one version of a step record the two sides hold differently, which the sync protocol states (SP-16, whose row names this suite).",
       "governed-by": [
         "area:panel-ui",
         "docs/technical/session-format.md",
@@ -519,27 +519,27 @@
     },
     {
       "path": "packages/shared/{conflict-resolution,sync-digest,sync-client}.js",
-      "reason": "Sync chokepoints implementing the format's step-history and field-shape rules — its committed format pointer would, after the schema-contract split, drag that area's locator and taxonomy docs onto a module that emits no locators; this declaration states its true governors: its areas' docs plus the format doc the pointer names.",
+      "reason": "Sync chokepoints that implement the format's step-history and field-shape rules, so they owe the session-format doc too.",
       "governed-by": ["area:sync", "docs/technical/session-format.md"]
     },
     {
       "path": "packages/shared/sync-conflict-ui.js",
-      "reason": "The conflict-view module — both a sync-state consumer and the panel fragment's resolution view — its committed format pointer would, after the schema-contract split, drag that area's locator and taxonomy docs onto a module that emits no locators; this declaration states its true governors: its areas' docs plus the format doc the pointer names.",
+      "reason": "The conflict-view module, both a sync-state consumer and the panel fragment's resolution view. It appends step-history records, so it owes the session-format doc too.",
       "governed-by": ["area:sync", "area:panel-ui", "docs/technical/session-format.md"]
     },
     {
       "path": "packages/shared/views/render.js",
-      "reason": "The shared rendering module — resolves and renders the committed step history for the panel fragment — its committed format pointer would, after the schema-contract split, drag that area's locator and taxonomy docs onto a module that emits no locators; this declaration states its true governors: its areas' docs plus the format doc the pointer names.",
+      "reason": "The shared rendering module: it resolves and renders the committed step history for the panel fragment, so it owes the session-format doc too.",
       "governed-by": ["area:panel-ui", "docs/technical/session-format.md"]
     },
     {
       "path": "packages/shared/tests/unit/stamp-compatibility.test.js",
-      "reason": "The stamp-gate suite — its subject is the format area's doctrine, whose whole doc set it owes as a unit, and it pins the sync protocol's skip-and-report mismatch handling over the format's version stamp, so the sync-protocol doc its citing clause (SP-8) names governs it too, and the unit-suite orientation lists it.",
+      "reason": "The stamp-gate suite: it also pins the sync protocol's skip-and-report handling of a format-stamp mismatch (SP-8).",
       "governed-by": ["area:format", "docs/api/sync-protocol.md", "docs/test/unit.md"]
     },
     {
       "path": "packages/shared/tests/unit/schema-composition.test.js",
-      "reason": "The composition suite — its subject is the format area's doctrine, whose whole doc set it owes as a unit; beyond it, it is the registry-cited guard for the locator (LR-24), extension-capture (ECP-10), and sufficiency (SL-4) clauses over the composed schemas, so each of those docs is named here beside the format set, and the unit-suite orientation lists it.",
+      "reason": "The composition suite: the registry cites it as the guard of the locator (LR-24), extension-capture (ECP-10) and sufficiency (SL-4) clauses over the composed schemas, so each of those docs governs it too.",
       "governed-by": [
         "area:format",
         "docs/technical/locator-resolution.md",
@@ -550,7 +550,7 @@
     },
     {
       "path": "packages/extension/sidepanel/panel.js",
-      "reason": "The extension panel — its committed format pointer would drag the schema-contract set onto a module that emits no locators; this declaration states its true governors: the sidepanel area's docs, the format doc its commit logic implements, the two design records its views implement (the shared interaction model and the sync-resolution design), and the local control channel it hosts and carries out commands for.",
+      "reason": "The extension panel: the format doc states what its commit logic implements, the shared interaction model and the sync-resolution design what its views implement, and the control-channel doc the local control channel it hosts and carries out commands for.",
       "governed-by": [
         "area:extension/sidepanel",
         "docs/technical/session-format.md",
@@ -561,7 +561,7 @@
     },
     {
       "path": "packages/shared/lib/send-gate.js",
-      "reason": "Both panels' send gate as one pure module — whether Send is enabled, which recordings the dispatch flow offers, and the confirmation values — imported by the extension's side panel, the desktop panel and the unit suite. The dispatch protocol defines send eligibility (DI-13); the session format defines the active-steps resolution it runs through the shared resolver (SF-8); the shared-core document decides where behaviour-defining logic lives (SC-1), so a change landing such logic here primes that question.",
+      "reason": "Both panels' send gate as one pure module: whether Send is enabled, which recordings the dispatch flow offers, and the confirmation values. The dispatch protocol defines send eligibility (DI-13), the session format the active-steps resolution it runs through the shared resolver (SF-8), and the shared-core document where behavior-defining logic lives (SC-1).",
       "governed-by": [
         "docs/api/dispatch.md",
         "docs/technical/session-format.md",
@@ -570,7 +570,7 @@
     },
     {
       "path": ".github/workflows/test.yml",
-      "reason": "The CI hub workflow — it owes the ci/release area's whole doc set as a unit; beyond that set it implements the shared-core freshness gate, the Rust test self-classification, the coverage staging topology, the release process's platform-scoped call and secret contracts, the corpus doctrine's producer/differ job topology and pinned-image rule, the job and posture claims the sufficiency-lint doc's entry-points table states, and the job ids that BOTH verification documents' job cites are pinned against by the verification-inventory admission test.",
+      "reason": "The CI hub workflow. It implements the shared-core freshness gate, the Rust test self-classification, the coverage staging topology, the corpus doctrine's producer and differ jobs and pinned-image rule, and the job and posture claims of the sufficiency-lint doc's entry-points table. The verification-inventory check holds the job cites of both verification documents to its job ids.",
       "governed-by": [
         "area:ci/release",
         "docs/architecture/system/shared-core.md",
@@ -582,7 +582,7 @@
     },
     {
       "path": ".github/workflows/mutation.yml",
-      "reason": "The mutation workflow — the mutation-strategy doc owns its cadence and threshold posture.",
+      "reason": "The mutation workflow: the mutation-strategy doc states its cadence and threshold posture.",
       "governed-by": [
         "docs/guides/ci.md",
         "docs/guides/local-ci.md",
@@ -592,37 +592,37 @@
     },
     {
       "path": ".github/workflows/{cla,pr-title}.yml",
-      "reason": "The contributor gates: the signature check and the conventional-commit title check. CONTRIBUTING states their rules; the release process doc states the signature workflow's token and the version suggestion the merged titles feed; the CI guide inventories the gates, and the local CI guide states the title check's local run and that the signature check has none.",
+      "reason": "The contributor gates: the signature check and the conventional-commit title check. CONTRIBUTING states their rules; the release process doc the signature workflow's token and the version suggestion the merged titles feed; the CI guide inventories them; and the local CI guide states the title check's local run and that the signature check has none.",
       "governed-by": ["area:ci/release"]
     },
     {
       "path": ".github/workflows/docs-disposition.yml",
-      "reason": "The docs-disposition gate: it holds the PR body's sections to the grammar CONTRIBUTING states and admits the release pipeline's own regeneration PR without them — the branch the release process doc names, with the enumeration that doc points to; the CI guide inventories it and the local CI guide states its local run.",
+      "reason": "The docs-disposition gate: CONTRIBUTING states the grammar it holds the PR body to, the release process doc names the branch of the release pipeline's own regeneration PR, which it admits without the sections, the CI guide inventories it, and the local CI guide states its local run.",
       "governed-by": ["area:ci/release"]
     },
     {
       "path": ".github/workflows/docs-disposition-audit.yml",
-      "reason": "The docs-disposition audit: the weekly, non-gating measurement of how often a doc judged unaffected in a merged PR's disposition was edited soon after by overlapping work — the review-calibration signal CONTRIBUTING states, which the CI guide describes among its scheduled runs and the local CI guide names among the workflows whose verdicts have no local run.",
+      "reason": "The docs-disposition audit: the weekly, non-gating measurement of how often a doc judged unaffected in a merged PR's disposition was edited soon after by overlapping work. CONTRIBUTING states that signal, the CI guide describes the run, and the local CI guide names it among the workflows whose verdicts have no local run.",
       "governed-by": ["docs/guides/ci.md", "docs/guides/local-ci.md", ".github/CONTRIBUTING.md"]
     },
     {
       "path": ".github/workflows/{publish,publish-desktop,next-release-version}.yml",
-      "reason": "The release pipelines: the publishing runs and the next-version computation the release process doc states step by step; the CI guide inventories them, and the local CI guide states their closest local rehearsal and the next-version suggestion's local equivalent.",
+      "reason": "The release pipelines: the release process doc states the publishing runs and the next-version computation step by step, the CI guide inventories them, and the local CI guide states their closest local rehearsal and the next-version suggestion's local equivalent.",
       "governed-by": ["docs/guides/ci.md", "docs/guides/local-ci.md", ".github/PUBLISHING.md"]
     },
     {
       "path": ".github/workflows/pin-history.yml",
-      "reason": "The weekly action-pin history probe, which the CI guide inventories and describes among its scheduled runs.",
+      "reason": "The weekly action-pin history probe, which the CI guide describes among its scheduled runs.",
       "governed-by": ["docs/guides/ci.md"]
     },
     {
       "path": ".github/workflows/scorecard.yml",
-      "reason": "The scorecard run: the supply-chain posture read the CI guide describes among its scheduled runs, which the local CI guide names among the workflows whose verdicts have no local run.",
+      "reason": "The scorecard run: the supply-chain posture read, which the CI guide describes among its scheduled runs and the local CI guide names among the workflows whose verdicts have no local run.",
       "governed-by": ["docs/guides/ci.md", "docs/guides/local-ci.md"]
     },
     {
       "path": "scripts/check-command-surface.js",
-      "reason": "The desktop command-surface admission test — it owes the ci/release area's whole doc set as a unit; beyond that set, the application-shell doc's command-table clause is verified by it, per its registry row, and its mock-surface leg implements the integration-suite doc's serviced-command contract. Its exported comment-stripped and string-blanked Rust views also serve the clause-registry check, which resolves a row's named test cases against the declarations a cited Rust file states, so an edit to them changes what that gate holds a registry row's test-case field to.",
+      "reason": "The desktop command-surface check: it verifies the application-shell doc's command-table clause, per its registry row, and holds the mock to the integration-suite doc's serviced-command contract. The clause-registry check reads the test names a Rust file declares through the views it exports.",
       "governed-by": [
         "area:ci/release",
         "docs/architecture/application/desktop/windows/application-shell.md",
@@ -631,7 +631,7 @@
     },
     {
       "path": "scripts/check-test-inventory.js",
-      "reason": "The test-inventory lint and the shared doc-scan primitives (fence model, clause-section slice, table parse, list/token readers) the surface checks verify their clauses through — it owes the ci/release area's whole doc set as a unit; beyond that set, an edit here changes what the gate holds the registered suite inventories, coverage lists, and mutation kill sets to (the suite docs, the coverage doc, and the mutation doc, whose mutate-scope table this gate holds to the cargo-mutants config), and what the surface checks' clauses are checked against (the clause docs; the desktop suite doc is doubly coupled — its mock serviced-command leg runs on this file's list reader, a coupling DSH-1's registry row records as held by the check itself). Those same token primitives also serve the clause-registry check, which resolves a row's named test cases against the declarators a cited JavaScript file states, so an edit to them changes what that gate holds a registry row's test-case field to. The same scanning rules render the offset-preserving blanked view the extension unit suite's absence guards read their sources through, so what this file leaves visible in that view is what those guards can still find. A clause citation into this file naming a doc this declaration already carries — the runtime and application-shell docs among them — rides the declaration; the rest are recorded, reasoned exceptions at the clause-governance check. The docs-governance guide states that declarator shape in its test-case table, so this file owes the guide beside the rest.",
+      "reason": "The test-inventory check and the shared readers of docs and sources that other checks use. It holds the registered suite inventories, the coverage lists and the mutation kill sets and mutate scope, so the suite, coverage and mutation docs govern it. The surface checks verify their clauses through its readers, so the clause docs do too; the desktop suite doc is coupled a second time, because the check of its serviced-command list runs on the list reader here (DSH-1). The docs-governance guide states what declares a test case, which the clause-registry check reads through it. A clause citation into this file that names a doc not listed here is a recorded exception at the clause-governance check.",
       "governed-by": [
         "area:ci/release",
         "area:ci/docs-governance",
@@ -649,7 +649,7 @@
     },
     {
       "path": "scripts/check-verification-inventory.js",
-      "reason": "The verification-inventory admission test — it owes the ci/release area's whole doc set as a unit; beyond that set, it holds clauses of the corpus doctrine and tables of the sufficiency-lint doc to the constants, manifest, and vector meta-schema they describe, per those clauses' registry rows, and holds the job cites of the verification documents it declares as its scanned set against .github/workflows/test.yml's job ids, so both verification docs govern it beside that set. Which legs it runs is stated in the script's own header; the script's exported INVENTORY_LEGS is the home of their names.",
+      "reason": "The verification-inventory check: it holds clauses of the corpus doctrine and tables of the sufficiency-lint doc to the constants, manifest and vector meta-schema they describe, per those clauses' registry rows, and both documents' job cites to the job ids of .github/workflows/test.yml. Its header states which legs it runs.",
       "governed-by": [
         "area:ci/release",
         "docs/verification/scripted-truth-corpus.md",
@@ -658,7 +658,7 @@
     },
     {
       "path": "scripts/check-extension-surface.js",
-      "reason": "The extension-surface admission test — it owes the ci/release area's whole doc set as a unit; beyond that set, the permissions doc's manifest clause and the runtime doc's dispatcher clause are verified by it, per their registry rows.",
+      "reason": "The extension-surface check: it verifies the permissions doc's manifest clause and the runtime doc's dispatcher clause, per their registry rows.",
       "governed-by": [
         "area:ci/release",
         "docs/architecture/application/extension/permissions.md",
@@ -667,7 +667,7 @@
     },
     {
       "path": "scripts/check-capture-surface.js",
-      "reason": "The capture-surface admission test — it owes the ci/release area's whole doc set as a unit; beyond that set, both platform capture docs' surface-enumeration clauses name it as the check that holds them, and the core capture doc's inclusion-filter clause names it as added coverage, per their registry rows, so all three capture documents govern it beside that set.",
+      "reason": "The capture-surface check: it holds both platform capture docs' surface-enumeration clauses, and the core capture doc's inclusion-filter clause names it as added coverage, per their registry rows.",
       "governed-by": [
         "area:ci/release",
         "docs/architecture/system/capture-principles.md",
@@ -677,12 +677,12 @@
     },
     {
       "path": "scripts/check-adapter-surface.js",
-      "reason": "The platform-adapter seam's admission test — it owes the ci/release area's whole doc set as a unit; beyond that set, the shared-core doc's adapter-seam clause is verified by it, per that clause's registry row, so the shared-core architecture doc governs it beside that set; the adapter files it reads are its subject, not its doctrine.",
+      "reason": "The platform-adapter seam's check: it verifies the shared-core doc's adapter-seam clause, per its registry row. The adapter files it reads are its subject, not its doctrine.",
       "governed-by": ["area:ci/release", "docs/architecture/system/shared-core.md"]
     },
     {
       "path": "scripts/check-schema-echo.js",
-      "reason": "The schema-echo admission test — it owes the ci/release area's whole doc set as a unit; beyond that set, the session-format doc's authority-ordering clause and its unknown-key posture clause (SF-1, SF-14) are verified by it, per their registry rows, so the format doc governs it beside that set; the sync protocol's forward-compatibility clause (SP-5) is verified by it for the payload tables its payload-table legs hold, per its registry row, so the sync protocol doc governs it too; the surfaces it reads are its subject, not its doctrine.",
+      "reason": "The schema-echo check: it verifies the session-format doc's authority-ordering and unknown-key clauses (SF-1, SF-14) and, for the payload tables it holds, the sync protocol's forward-compatibility clause (SP-5), per their registry rows. The surfaces it reads are its subject, not its doctrine.",
       "governed-by": [
         "area:ci/release",
         "docs/technical/session-format.md",
@@ -691,7 +691,7 @@
     },
     {
       "path": "scripts/check-clause-governance.js",
-      "reason": "The clause-citation governance lint — it owes the ci/release area's whole doc set as a unit and the docs-governance guide that states the governed-paths rule it holds, and it is the home of the shared citation shape the schema-echo check reads the SF-1 register/row closure through, so an edit here changes what that clause is checked against and the format doc governs it beside those.",
+      "reason": "The clause-citation governance check: the docs-governance guide states the governed-paths rule it holds. The schema-echo check reads the SF-1 register/row closure through the citation shape it exports, so the format doc governs it too.",
       "governed-by": [
         "area:ci/release",
         "area:ci/docs-governance",
@@ -700,7 +700,7 @@
     },
     {
       "path": "scripts/check-clause-registry.js",
-      "reason": "The clause-registry parity check — it owes the ci/release area's whole doc set as a unit and the docs-governance guide that states the registry-row rules it holds, and it is the home of the shared split-and-edge shape every reader of a row's citations applies, the schema-echo check included, so an edit here changes how the SF-1 register/row closure is read and the format doc governs it beside those.",
+      "reason": "The clause-registry parity check: the docs-governance guide states the registry-row rules it holds. The schema-echo check reads the SF-1 register/row closure through the split-and-edge shape it exports, so the format doc governs it too.",
       "governed-by": [
         "area:ci/release",
         "area:ci/docs-governance",
@@ -709,27 +709,27 @@
     },
     {
       "path": "scripts/check-no-release-outputs.js",
-      "reason": "The release-output guard — it owes the ci/release area's whole doc set as a unit; beyond that set, the feature-branch dist gate that the format doc's version-bump clause is verified by, per its registry row and the release process doc.",
+      "reason": "The release-output guard: the format doc's version-bump clause is verified by its feature-branch dist gate, per its registry row and the release process doc.",
       "governed-by": ["area:ci/release", "docs/technical/session-format.md"]
     },
     {
       "path": "scripts/{update-version-table,bump-schema,auto-version-schemas}.js",
-      "reason": "The release-output writers: they write the version bumps, the version tables and badges, and the app manifests the release pipeline regenerates. They owe the format area's whole doc set as a unit; beyond it, the release process doc states the lockstep rule binding these writers to the release-output enumeration — a release output added outside the enumerated paths extends the enumeration in the same change.",
+      "reason": "The release-output writers: they write the version bumps, the version tables and badges, and the app manifests the release pipeline regenerates. The release process doc states the lockstep rule that binds them to the release-output enumeration.",
       "governed-by": ["area:format", ".github/PUBLISHING.md"]
     },
     {
       "path": "packages/shared/tests/unit/schema-release-prune.test.js",
-      "reason": "The release writers' pruning of the schema exception list, run over a copy of the tree — it owes the ci/release area's whole doc set as a unit, and the release process doc that states what the release run does with the list.",
+      "reason": "The release writers' pruning of the schema exception list, run over a copy of the tree. The release process doc states what the release run does with the list.",
       "governed-by": ["area:ci/release", ".github/PUBLISHING.md"]
     },
     {
       "path": "schemas/dist/*.schema.json",
-      "reason": "Committed release-output copies — regenerated by the release pipeline, hard-blocked in feature PRs by the release-output guard, and carried by the automation PR whose generated body has no disposition sections.",
+      "reason": "Committed release-output copies: regenerated by the release pipeline, hard-blocked in feature PRs by the release-output guard, and carried by the automation PR, whose generated body has no disposition sections.",
       "governed-by": []
     },
     {
       "path": "eslint.config.js",
-      "reason": "The lint configuration — beyond the CI guides and the contributing conventions it carries the registered guard of the extension capture doctrine's static-import clause (the no-dynamic-import rule).",
+      "reason": "The lint configuration: it carries the registered guard of the extension capture doctrine's static-import clause (the no-dynamic-import rule).",
       "governed-by": [
         "docs/guides/ci.md",
         "docs/guides/local-ci.md",
@@ -739,12 +739,12 @@
     },
     {
       "path": "packages/extension/background/service-worker.js",
-      "reason": "the extension service worker records navigation and context-lifecycle actions into the .docent.json action stream, so it owes the session-format doc on top of its capture-area governance; declared single-source (its governing set stated here as its covering areas' whole doc sets plus that one doc) so the pointer to the format doc does not resolve at area granularity and drag the format-contract area's other docs onto it — the amplification the sync re-cut terminated on the shared chokepoints. The per-platform schemas remain authoritative for field semantics.",
+      "reason": "The extension service worker records navigation and context-lifecycle actions into the .docent.json action stream, so it owes the session-format doc too. The per-platform schemas remain authoritative for field semantics.",
       "governed-by": ["area:extension/capture", "docs/technical/session-format.md"]
     },
     {
       "path": "packages/extension/content/recorder-logic.js",
-      "reason": "the extension recorder logic derives the element descriptions and locator candidates that become .docent.json fields. Its governing set is stated here doc by doc and is narrower than its area's: the two capture doctrines and the locator procedure own what it derives and the scroll-capture decision it makes, the session-format doc owns the fields that carry it, and the shared-core doc owns the rule that behavior the shared layer defines is not reimplemented on one platform. It is a pure module with no messaging and no storage access, so the area's other docs state nothing it implements: the extension runtime, the persistence doc, the sync protocol, the manifest's permission surface and the two user guides. An edit to the block mirrored into recorder.js changes that file too, which owes its own set. A new duty adds the doc that states it. The per-platform schemas remain authoritative for field semantics.",
+      "reason": "The extension recorder logic derives the element descriptions and locator candidates that become .docent.json fields. Its set is narrower than its area's: the two capture doctrines and the locator procedure state what it derives and the scroll-capture decision it makes, the session-format doc the fields that carry it, and the shared-core doc that behavior the shared layer defines is not reimplemented on one platform. It is a pure module with no messaging and no storage access, so the area's other docs state nothing it implements. An edit to the block mirrored into recorder.js changes that file too, which owes its own set. A new duty adds the doc that states it. The per-platform schemas remain authoritative for field semantics.",
       "governed-by": [
         "docs/architecture/application/extension/capture-principles.md",
         "docs/architecture/system/capture-principles.md",
@@ -755,7 +755,7 @@
     },
     {
       "path": "packages/extension/content/recorder.js",
-      "reason": "the extension content recorder captures user actions into the .docent.json action stream. Its governing set is stated here doc by doc and is narrower than its area's: the two capture doctrines and the locator procedure own what it records, the session-format doc owns the fields that carry it, the extension runtime owns the message protocol and the storage keys the content script uses, the persistence doc owns the stored capture state those keys hold, the shared-core doc owns the rule that behavior the shared layer defines is not reimplemented on one platform, and the extension user guide states that capture goes on while the side panel is closed, which holds because this file takes its on-off state from storage and sends each action to the service worker. The area's other docs state nothing this file implements: the sync protocol, the manifest's permission surface (which the service worker's injection and the extension's storage use need) and the troubleshooting guide. A new duty adds the doc that states it. The per-platform schemas remain authoritative for field semantics.",
+      "reason": "The extension content recorder captures user actions into the .docent.json action stream. Its set is narrower than its area's: the two capture doctrines and the locator procedure state what it records, the session-format doc the fields that carry it, the runtime doc the message protocol and the storage keys it uses, the persistence doc the stored capture state those keys hold, the shared-core doc that behavior the shared layer defines is not reimplemented on one platform, and the extension user guide that capture goes on while the side panel is closed, which holds because this file takes its on-off state from storage and sends each action to the service worker. The area's other docs state nothing it implements. A new duty adds the doc that states it. The per-platform schemas remain authoritative for field semantics.",
       "governed-by": [
         "docs/architecture/application/extension/capture-principles.md",
         "docs/architecture/system/capture-principles.md",
@@ -769,22 +769,22 @@
     },
     {
       "path": "packages/extension/lib/capture-timing.js",
-      "reason": "the extension capture-timing gates decide whether context-lifecycle actions are emitted, bearing on the format's context-introduction rule, so it owes the session-format doc on top of its capture-area governance; declared single-source (its governing set stated here as its covering areas' whole doc sets plus that one doc) so the pointer to the format doc does not resolve at area granularity and drag the format-contract area's other docs onto it — the amplification the sync re-cut terminated on the shared chokepoints. The per-platform schemas remain authoritative for field semantics.",
+      "reason": "The extension capture-timing gates decide whether context-lifecycle actions are emitted, which bears on the format's context-introduction rule, so they owe the session-format doc too. The per-platform schemas remain authoritative for field semantics.",
       "governed-by": ["area:extension/capture", "docs/technical/session-format.md"]
     },
     {
       "path": "packages/extension/lib/navigation-logic.js",
-      "reason": "the extension navigation logic decides when a navigate or context_open action enters the stream, bearing on the format's context-introduction rule, so it owes the session-format doc on top of its capture-area governance; declared single-source (its governing set stated here as its covering areas' whole doc sets plus that one doc) so the pointer to the format doc does not resolve at area granularity and drag the format-contract area's other docs onto it — the amplification the sync re-cut terminated on the shared chokepoints. The per-platform schemas remain authoritative for field semantics.",
+      "reason": "The extension navigation logic decides when a navigate or context_open action enters the stream, which bears on the format's context-introduction rule, so it owes the session-format doc too. The per-platform schemas remain authoritative for field semantics.",
       "governed-by": ["area:extension/capture", "docs/technical/session-format.md"]
     },
     {
       "path": "packages/extension/lib/context-introductions.js",
-      "reason": "the extension's record of the tabs a capture session introduced decides when a context_switch enters the stream ahead of an action, bearing on the format's context-introduction rule, so it owes the session-format doc on top of its capture-area governance; declared single-source as the navigation logic beside it is, for the same reason. The per-platform schemas remain authoritative for field semantics.",
+      "reason": "The extension's record of the tabs a capture session introduced decides when a context_switch enters the stream ahead of an action, which bears on the format's context-introduction rule, so it owes the session-format doc too. The per-platform schemas remain authoritative for field semantics.",
       "governed-by": ["area:extension/capture", "docs/technical/session-format.md"]
     },
     {
       "path": "packages/desktop/src/adapter-tauri.js",
-      "reason": "the desktop adapter collects and redacts captured actions into .docent.json data, so it owes the session-format doc on top of its capture-area governance; declared single-source (its governing set stated here as its covering areas' whole doc sets plus that one doc) so the pointer to the format doc does not resolve at area granularity and drag the format-contract area's other docs onto it — the amplification the sync re-cut terminated on the shared chokepoints. The per-platform schemas remain authoritative for field semantics.",
+      "reason": "The desktop adapter collects and redacts captured actions into .docent.json data, so it owes the session-format doc too. The per-platform schemas remain authoritative for field semantics.",
       "governed-by": [
         "area:desktop-windows/capture",
         "area:desktop-windows/shell",
@@ -793,7 +793,7 @@
     },
     {
       "path": "packages/desktop/src/panel.js",
-      "reason": "the desktop panel assembles, exports, and dispatches .docent.json sessions, so it owes the session-format doc on top of its capture-area governance; declared single-source (its governing set stated here as its covering areas' whole doc sets plus that one doc and the two design records its views implement — the shared interaction model and the sync-resolution design) so the pointer to the format doc does not resolve at area granularity and drag the format-contract area's other docs onto it — the amplification the sync re-cut terminated on the shared chokepoints. The per-platform schemas remain authoritative for field semantics.",
+      "reason": "The desktop panel assembles, exports and dispatches .docent.json sessions, so it owes the session-format doc too, beside the two design records its views implement. The per-platform schemas remain authoritative for field semantics.",
       "governed-by": [
         "area:desktop-windows/capture",
         "area:desktop-windows/shell",
@@ -804,17 +804,17 @@
     },
     {
       "path": "packages/desktop/src-tauri/src/capture/action_mapping.rs",
-      "reason": "the desktop capture layer maps native events to .docent.json action fields, so it owes the session-format doc on top of its capture-area governance; declared single-source (its governing set stated here as its covering areas' whole doc sets plus that one doc) so the pointer to the format doc does not resolve at area granularity and drag the format-contract area's other docs onto it — the amplification the sync re-cut terminated on the shared chokepoints. The per-platform schemas remain authoritative for field semantics.",
+      "reason": "The desktop capture layer maps native events to .docent.json action fields here, so the file owes the session-format doc too. The per-platform schemas remain authoritative for field semantics.",
       "governed-by": ["area:desktop-windows/capture", "docs/technical/session-format.md"]
     },
     {
       "path": "packages/desktop/src-tauri/src/capture/element_mapping.rs",
-      "reason": "the desktop capture layer maps element descriptions and locator candidates to .docent.json fields, so it owes the session-format doc on top of its capture-area governance; declared single-source (its governing set stated here as its covering areas' whole doc sets plus that one doc) so the pointer to the format doc does not resolve at area granularity and drag the format-contract area's other docs onto it — the amplification the sync re-cut terminated on the shared chokepoints. The per-platform schemas remain authoritative for field semantics.",
+      "reason": "The desktop capture layer maps element descriptions and locator candidates to .docent.json fields here, so the file owes the session-format doc too. The per-platform schemas remain authoritative for field semantics.",
       "governed-by": ["area:desktop-windows/capture", "docs/technical/session-format.md"]
     },
     {
       "path": "packages/desktop/src-tauri/src/capture/windows.rs",
-      "reason": "the desktop Windows provider decides when context lifecycle actions are emitted, and turns the capture timings on at start and writes their block at stop, so it owes the session-format doc and the desktop end-to-end suite's doc, which states the timings, on top of its capture-area governance; declared single-source (its governing set stated here as its covering areas' whole doc sets plus those two docs) so the pointers to those docs do not resolve at area granularity and drag the format-contract and end-to-end areas' other docs onto it — the amplification the sync re-cut terminated on the shared chokepoints. The per-platform schemas remain authoritative for field semantics.",
+      "reason": "The desktop Windows provider decides when context-lifecycle actions are emitted, so it owes the session-format doc too. It also turns the capture timings on at start and writes their block at stop, and the desktop end-to-end suite's doc states the timings. The per-platform schemas remain authoritative for field semantics.",
       "governed-by": [
         "area:desktop-windows/capture",
         "docs/technical/session-format.md",
@@ -823,12 +823,12 @@
     },
     {
       "path": "packages/desktop/src-tauri/src/capture/timing_lines.rs",
-      "reason": "the capture timings switch, its block and the words the block holds are stated in the desktop end-to-end suite's doc, where a person running the suite turns them on, so the file owes that doc on top of its capture-area governance; declared single-source (its governing set stated here as its covering area's whole doc set plus that one doc) so the doc does not resolve at area granularity and drag the end-to-end areas' other docs onto it.",
+      "reason": "The capture timings switch, its block and the words the block holds: the desktop end-to-end suite's doc states the switch and the block, where a person running the suite turns them on.",
       "governed-by": ["area:desktop-windows/capture", "docs/test/e2e/desktop.md"]
     },
     {
       "path": "packages/desktop/src-tauri/src/capture/worker_pool.rs",
-      "reason": "the desktop worker pool assigns each captured action's ordering and fields as it enters the stream, and measures the steps the capture timings report, so it owes the session-format doc and the desktop end-to-end suite's doc, which states the timings, on top of its capture-area governance; declared single-source (its governing set stated here as its covering areas' whole doc sets plus those two docs) so the pointers to those docs do not resolve at area granularity and drag the format-contract and end-to-end areas' other docs onto it — the amplification the sync re-cut terminated on the shared chokepoints. The per-platform schemas remain authoritative for field semantics.",
+      "reason": "The desktop worker pool assigns each captured action's ordering and fields as it enters the stream, so it owes the session-format doc too. It also measures the steps the capture timings report, and the desktop end-to-end suite's doc states the timings. The per-platform schemas remain authoritative for field semantics.",
       "governed-by": [
         "area:desktop-windows/capture",
         "docs/technical/session-format.md",
@@ -837,7 +837,7 @@
     },
     {
       "path": "packages/desktop/src-tauri/src/commands.rs",
-      "reason": "the desktop Tauri commands relay captured events into .docent.json action data, so it owes the session-format doc on top of its capture-area governance; declared single-source (its governing set stated here as its covering areas' whole doc sets plus that one doc) so the pointer to the format doc does not resolve at area granularity and drag the format-contract area's other docs onto it — the amplification the sync re-cut terminated on the shared chokepoints. The per-platform schemas remain authoritative for field semantics.",
+      "reason": "The desktop Tauri commands relay captured events into .docent.json action data, so they owe the session-format doc too. The per-platform schemas remain authoritative for field semantics.",
       "governed-by": [
         "area:desktop-windows/capture",
         "area:desktop-windows/shell",
@@ -846,37 +846,37 @@
     },
     {
       "path": "packages/*/*/index.html",
-      "reason": "Committed panel build outputs — each is assembled from a platform shell plus the single shared views fragment by the shared-code sync and is never hand-edited (edit the shell or the shared views source and re-run the sync). Their only invariant is that they match the regenerated assembly, which the shared-core doc owns (the one-fragment-two-shells assembly and the outputs-freshness rule); the platform behaviour docs their code areas would otherwise supply govern the platforms' code, not this generated HTML. Coverage is unchanged — each still resolves to its package area for the code-ownership totality check.",
+      "reason": "Committed panel build outputs: the shared-code sync assembles each from a platform shell and the shared views fragment, and none is hand-edited (edit the shell or the shared views source and re-run the sync). The shared-core doc states the one rule for them, that they match the regenerated assembly. The docs their areas would supply govern the platforms' code, not this generated HTML.",
       "governed-by": ["docs/architecture/system/shared-core.md"]
     },
     {
       "path": "packages/shared/tests/unit/{agreed-unit-edit-push,connection-test,declined-review-push,dispatch-cooldown,dispatch-core,dispatch-payload,failed-pull-not-a-deletion,held-recording-absent-here-push,http-transport,left-out-recordings,local-recording-deletion-push,locked-project-deletion,new-project-edit-push,new-recording-edit-push,placement-contract,project-deletion-decision,project-review-decision,reconcile-step-live-work,resolve-conflict-fixtures,revision-r1-scenarios,server-recording-deletion-push,sync-baseline,sync-capture-toggle,sync-interruption,sync-large-payload,sync-scheduler,sync-settings-state-machine,sync-store}.test.js",
-      "reason": "Sync-subject example and contract suites — they drive the sync client and its transport, scheduler, store, baseline, and resolution fixtures against a stubbed server; their contract is the sync area's doctrine as a unit — the protocol and dispatch specifications and the user-facing sync guides — and the unit-suite orientation lists them.",
+      "reason": "Sync-subject example and contract suites: they drive the sync client and its transport, scheduler, store, baseline and resolution fixtures against a stubbed server.",
       "governed-by": ["area:sync", "docs/test/unit.md"]
     },
     {
       "path": "packages/shared/tests/unit/{abort-on-unretainable.property,accept-review.property,auth-failure-halt.property,baseline-advancement.property,brand-new-auto-add.property,capture-active-halt.property,changed-incoming-review.property,changed-local-outgoing-push.property,classify-decision-table.property,classify-deterministic.property,decline-review.property,delete-vs-change-conflict.property,deletion-propagation.property,digest-unrecognized-fields.property,divergence-conflict.property,failed-add-isolation.property,fast-forward-superset.property,gating-parity.property,idempotent-detection.property,interaction-free-automatic.property,internal-failure-blocking.property,item-type-routing-guard.property,lock-unlock-round-trip.property,locked-recording-exclusion.property,locked-recording-push-preservation.property,no-baseline-no-one-sided-change.property,no-discard-no-overwrite.property,no-permanent-loss.property,pending-action-protection.property,per-unit-push-assembly.property,policy-settings-scope.property,pull-precedes-push.property,reported-counts.property,resolution-append-only-tombstone.property,resolution-clear-vs-retain.property,resolution-propagates-next-cycle.property,resolution-recoverability.property,resolve-explicit-logical-id.property,safeguard-composition.property,sync-scheduler.property,sync-store-roundtrip.property}.test.js",
-      "reason": "Sync-subject property suites — they drive detection, classification, resolution, scheduling, and the push/pull cycle over randomized histories and pin the protocol invariants the registry cites them for; their contract is the sync area's doctrine as a unit, and the unit-suite orientation lists them.",
+      "reason": "Sync-subject property suites: they drive detection, classification, resolution, scheduling and the push/pull cycle over randomized histories, and pin protocol invariants, most of them cited in the registry.",
       "governed-by": ["area:sync", "docs/test/unit.md"]
     },
     {
       "path": "packages/shared/tests/unit/sync-client.test.js",
-      "reason": "The sync-client suite — its subject is the sync area's doctrine as a unit, and the format doc is named beside it because the registry's known-field pull-projection row (SF-13) cites this suite's regression cases as its guard, so a change here bears on that clause; the unit-suite orientation lists it.",
+      "reason": "The sync-client suite: the registry's known-field pull-projection row (SF-13) cites its regression cases as its guard, so the format doc governs it too.",
       "governed-by": ["area:sync", "docs/technical/session-format.md", "docs/test/unit.md"]
     },
     {
       "path": "packages/shared/tests/unit/attention-indicator-derivation.property.test.js",
-      "reason": "The attention-indicator derivation suite — it pins which Units the panels badge for attention, how each is labelled Review or Conflict, and which row it belongs on; that badge contract is the panel-ui area's doctrine, which it owes as a unit, and the unit-suite orientation lists it.",
+      "reason": "The attention-indicator derivation suite: it pins which Units the panels badge for attention, how each is labelled Review or Conflict, and which row it belongs on, a contract the panel-ui docs state.",
       "governed-by": ["area:panel-ui", "docs/test/unit.md"]
     },
     {
       "path": "packages/shared/tests/unit/contract.test.js",
-      "reason": "The payload contract suite — it validates dispatch payloads and export data against the composed platform schemas, so its subject is the format area's doctrine as a unit, and the dispatch doc its citing clause (DI-3) names governs the payload wrapper it builds; the unit-suite orientation lists it.",
+      "reason": "The payload contract suite: it validates dispatch payloads and export data against the composed platform schemas, and the dispatch doc states the payload wrapper it builds (DI-3).",
       "governed-by": ["area:format", "docs/api/dispatch.md", "docs/test/unit.md"]
     },
     {
       "path": "packages/shared/tests/unit/security.test.js",
-      "reason": "The shared security suite — each doc here is one of its subjects: escaping and the assembled panel pages' policy meta tags (the shared-core doc owns the fragment and the assembly), payload and export secrecy (the dispatch doc, whose DI-6 and DI-10 rows cite this suite), the export structure the format doc defines, the storage-key naming the persistence doc states, and the extension manifest's permissions and web-accessible resources the permissions doc enumerates, and the panel page's one WebSocket source the local control channel doc states (its LC-3 row cites this suite). The unit-suite orientation lists it.",
+      "reason": "The shared security suite, governed by the docs of what it tests: the shared views and the assembled panel pages (shared-core); payloads, endpoint responses and endpoint URLs (dispatch, whose DI-6 and DI-10 rows cite this suite); exports (session-format); stored keys (persistence); the extension manifest's permissions and web-accessible resources (permissions); and the panel page's one WebSocket source (control-channel, whose LC-3 row cites this suite).",
       "governed-by": [
         "docs/architecture/system/shared-core.md",
         "docs/api/dispatch.md",
@@ -889,37 +889,37 @@
     },
     {
       "path": "packages/shared/tests/unit/performance.test.js",
-      "reason": "The shared data layer's time budgets — the suite pins how long active-view resolution, payload assembly, rendering, and reordering may take on large sessions. The unit-suite orientation lists it and states what it guards, while the thresholds themselves stay the suite's own, so that orientation is the whole governing set, on the same footing as the schema-artifact size budget.",
+      "reason": "The shared data layer's time budgets: how long active-view resolution, payload assembly, rendering and reordering may take on large sessions. The thresholds are the suite's own, so the unit-suite document is the whole governing set.",
       "governed-by": ["docs/test/unit.md"]
     },
     {
       "path": "packages/shared/tests/fixtures/**/*.docent.json",
-      "reason": "The frozen per-platform recordings — the backward-compatibility harness validates them by shape and the sufficiency baseline is locked over them, so they owe the fixture area's whole doc set as a unit.",
+      "reason": "The frozen per-platform recordings: the backward-compatibility harness validates them by shape, and the sufficiency baseline is locked over them.",
       "governed-by": ["area:test-infra/fixtures"]
     },
     {
       "path": "packages/shared/tests/fixtures/sufficiency-baseline.json",
-      "reason": "The sufficiency baseline — the recorded result of the static predicates over the frozen fixtures and the corpus truth files. It owes the fixture area's whole doc set as a unit: the sufficiency-lint doc owns its both-direction locking and its regeneration rule, and the backward-compat doc names it among this directory's residents, states how its plain .json suffix keeps it out of both discovery sweeps, and carries the command that regenerates it.",
+      "reason": "The sufficiency baseline: the recorded result of the static predicates over the frozen fixtures and the corpus truth files. The sufficiency-lint doc states its both-direction locking and how it is regenerated, and the backward-compat doc how its plain .json suffix keeps it out of both discovery sweeps.",
       "governed-by": ["area:test-infra/fixtures"]
     },
     {
       "path": "packages/shared/tests/fixtures/platform-at-version.js",
-      "reason": "The version-setting schema helper — it sets a composed platform schema's version and the stamp const the format doc defines, compiling a validator as the validator build does, so stamp-rule tests can stand a client between lower and higher versions; the format doc that states the stamp rule governs it, and the backward-compat doc enumerates it among this directory's residents.",
+      "reason": "The version-setting schema helper: it sets a composed platform schema's version and the stamp const the format doc defines, so stamp-rule tests can stand a client between lower and higher versions. The backward-compat doc enumerates it among this directory's residents.",
       "governed-by": ["docs/technical/session-format.md", "docs/test/backward-compat.md"]
     },
     {
       "path": "packages/shared/tests/fixtures/stub-schema.js",
-      "reason": "The minimal schema stub — it carries the pinned docent_format consts the payload and export builders read, so the format doc that defines that stamp governs it; and the backward-compat doc enumerates it among this directory's residents as unrelated to the corpus, stating what it is for and how its .js suffix keeps it out of both discovery sweeps. Those consts feed stamp derivation in the shared unit suites only — the sufficiency lint composes real platform schemas per its own input contract and never reads this file — so the lint's doc is not among its governors.",
+      "reason": "The minimal schema stub: it carries the pinned docent_format consts the payload and export builders read, which the format doc defines. The backward-compat doc lists it among this directory's residents. The sufficiency lint composes real platform schemas and never reads this file, so its doc does not govern it.",
       "governed-by": ["docs/technical/session-format.md", "docs/test/backward-compat.md"]
     },
     {
       "path": "packages/shared/tests/support/coverage-run.js",
-      "reason": "The run-scoped naming contract for the two Playwright suites' raw coverage dumps — consumed by the extension e2e harness and the desktop integration harness alike, so its contract is what those two suite documents state about coverage collection.",
+      "reason": "The run-scoped naming contract for the raw coverage dumps of the extension end-to-end suite and the desktop integration suite, whose documents state how coverage is collected.",
       "governed-by": ["docs/test/e2e.md", "docs/test/integration/desktop.md"]
     },
     {
       "path": "packages/shared/tests/support/panel-parity-scenarios.js",
-      "reason": "The panel flows both panels run: the extension e2e suite and the desktop integration suite each drive them through their own panel. What the flows hold a panel to is the pending-actions rules of the user guides, and which flows it carries is what those two suite documents state.",
+      "reason": "The panel flows both panels run, in the extension end-to-end suite and the desktop integration suite. The user guides state the pending-actions rules the flows hold a panel to, and the two suite documents which flows the file carries.",
       "governed-by": [
         "docs/user/extension.md",
         "docs/user/desktop-windows.md",
@@ -929,17 +929,17 @@
     },
     {
       "path": "packages/shared/tests/support/panel-dialog-events.js",
-      "reason": "The panel's own dialog and notice as events for the Playwright suites, which press its buttons with real clicks. The shared interaction model states the dialog, and the extension's suite document states the specs that run through it.",
+      "reason": "The panel's own dialog and notice as events for the Playwright suites, which press its buttons with real clicks. The shared interaction model states the dialog, and the extension's suite document the specs that run through it.",
       "governed-by": ["docs/design/ui_ux/shared-interaction-model.md", "docs/test/e2e.md"]
     },
     {
       "path": "packages/shared/tests/support/child-env.js",
-      "reason": "The shared unit suites' one home for running their git-reading work clear of an inherited git environment — the child-process environment, the in-process route, and the pin-and-restore tool. Its contract is what the unit-suite document states about the suites that import it.",
+      "reason": "The shared unit suites' one home for running their git-reading work clear of an inherited git environment: the child-process environment, the in-process route, and the pin-and-restore tool. The unit-suite document states which suites its helpers serve.",
       "governed-by": ["docs/test/unit.md"]
     },
     {
       "path": "packages/shared/tests/support/seam-contract.js",
-      "reason": "The contract of the two seams the shared sync and dispatch code is given, the sync-state store and the HTTP transport, written once and run by each platform's unit suite against its own store and transport. Its subject is what the shared core states about those seams, sync-protocol SP-19 about the store, and dispatch DI-12 about the transport, beside what the unit-suite document states about the suites that run it.",
+      "reason": "The contract of the two seams the shared sync and dispatch code is given, the sync-state store and the HTTP transport, run by each platform's unit suite against its own store and transport. The shared-core document states the seams, the sync protocol the store (SP-19), and the dispatch protocol the transport (DI-12).",
       "governed-by": [
         "docs/architecture/system/shared-core.md",
         "docs/api/sync-protocol.md",
@@ -949,22 +949,22 @@
     },
     {
       "path": "packages/shared/tests/support/size-budget.js",
-      "reason": "The headroom rule both platforms' build-size tests set their budgets by, and the helpers they share to compute a budget and word a failure. Its contract is what the unit-suite document states about those two tests.",
+      "reason": "The headroom rule both platforms' build-size tests set their budgets by, and the helpers they share to compute a budget and word a failure. The unit-suite document states what those two tests hold.",
       "governed-by": ["docs/test/unit.md"]
     },
     {
       "path": "packages/shared/tests/support/git-env-preload.js",
-      "reason": "The runner-level preload a `node --test` line takes through `--import` — it drops git's environment before a test file loads, calling the child-environment home beside it, and loads the test isolation guard beside it. Which runner lines carry it, and its contract, are what the unit-suite document states about the runner and the locks that hold it.",
+      "reason": "The preload a `node --test` line takes through `--import`: it drops git's environment before a test file loads, and loads the test isolation guard. The unit-suite document states which runner lines carry it.",
       "governed-by": ["docs/test/unit.md"]
     },
     {
       "path": "packages/shared/tests/support/isolation-guard.js",
-      "reason": "The guard the runner-level preload loads beside the git-environment drop: it fails a test that leaves a global, a running timer, the environment or the working directory changed for the next test of its file. Its contract is what the unit-suite document states about the runner.",
+      "reason": "The guard the runner preload loads: it fails a test that leaves a global, a running timer, the environment or the working directory changed for the next test of its file. The unit-suite document states its contract.",
       "governed-by": ["docs/test/unit.md"]
     },
     {
       "path": "packages/extension/tests/e2e/helpers/guarded-test.js",
-      "reason": "The test every spec of the extension's end-to-end suite starts from: the runner's own with the isolation guard. The suite doc states the guard's contract and the rule that specs import from here.",
+      "reason": "The test every spec of the extension's end-to-end suite starts from: the runner's own with the isolation guard. The suite doc states the guard's contract and that every spec takes its test from here.",
       "governed-by": ["docs/test/e2e.md"]
     },
     {
@@ -974,22 +974,22 @@
     },
     {
       "path": "packages/desktop/tests/e2e/isolation-fixtures/playwright.config.js",
-      "reason": "The configuration of the runs the desktop end-to-end suite's isolation guard spec starts, one fixture file each. The suite doc's row for that spec states what those runs show.",
+      "reason": "The configuration of the runs the desktop end-to-end suite's isolation-guard spec starts, one fixture file each. The suite doc's row for that spec states what those runs show.",
       "governed-by": ["docs/test/e2e/desktop.md"]
     },
     {
       "path": "packages/shared/tests/support/guarded-suite.js",
-      "reason": "Reads a Playwright suite's scripts for the ones that take test from the runner's own package; the unit tests that hold each suite to its guarded test call it. The extension's end-to-end suite doc states the rule it serves.",
+      "reason": "Reads a Playwright suite's scripts for the ones that take test from the runner's own package. The extension's end-to-end suite doc states the rule it serves.",
       "governed-by": ["docs/test/e2e.md"]
     },
     {
       "path": "packages/shared/tests/support/guard-case-run.js",
-      "reason": "Runs one case of a suite's isolation-guard spec in a runner of its own; both end-to-end suites' guard specs call it. The extension's end-to-end suite doc states the guard's contract and how its cases run.",
+      "reason": "Runs one case of a suite's isolation-guard spec in a runner of its own, for both end-to-end suites. The extension's end-to-end suite doc states the guard's contract and how its cases run.",
       "governed-by": ["docs/test/e2e.md"]
     },
     {
       "path": "packages/shared/tests/unit/playwright-isolation.test.js",
-      "reason": "Holds which processes the Playwright isolation guard counts as a test's own. The extension's end-to-end suite doc states the guard's contract and the unit-suite doc lists this file.",
+      "reason": "Holds which processes the Playwright isolation guard counts as a test's own. The extension's end-to-end suite doc states the guard's contract.",
       "governed-by": ["docs/test/e2e.md", "docs/test/unit.md"]
     },
     {
@@ -999,12 +999,12 @@
     },
     {
       "path": "packages/shared/tests/unit/test-isolation-guard.test.js",
-      "reason": "Holds the test isolation guard: fixtures run under the runner preload fail for each kind of state left behind and pass when it is put back. Its contract is what the unit-suite document states about the runner.",
+      "reason": "Holds the test isolation guard, whose contract the unit-suite document states: fixtures run under the runner preload fail for each kind of state left behind, and pass when it is put back.",
       "governed-by": ["docs/test/unit.md"]
     },
     {
       "path": "packages/desktop/src-tauri/tests/{action_mapping_test,capture_mode_test,coordinate_dpi_test,coordinate_test,element_mapping_test,pid_filter_test,windows_capture_test}.rs",
-      "reason": "Deterministic binaries over the Windows capture layer's pure decisions — native event to action mapping, accessibility-versus-coordinate mode selection, the coordinate helpers with their multi-monitor and DPI math, native element mapping, the platform-agnostic PID base filter, and the scroll accumulator and recording-state transitions. Their contract is the Windows capture doctrine, which states those rules and whose scope-filter row names the PID and Windows-unit binaries as its guards (DCP-5), and the suite orientation whose table lists each binary by name.",
+      "reason": "Deterministic binaries over the Windows capture layer's pure decisions: native event to action mapping, accessibility-versus-coordinate mode selection, the coordinate helpers with their multi-monitor and DPI math, native element mapping, the PID base filter, and the scroll accumulator and batch scroll. The Windows capture doctrine governs that layer, and its scope-filter row names the PID and Windows-unit binaries as its guards (DCP-5).",
       "governed-by": [
         "docs/architecture/application/desktop/windows/capture-principles.md",
         "docs/test/desktop-rust.md"
@@ -1012,7 +1012,7 @@
     },
     {
       "path": "packages/desktop/src-tauri/tests/{capture_integration,file_dialog_test}.rs",
-      "reason": "The real-input binaries: the integration suite that drives OS input and asserts user actions captured, programmatic effects filtered, the deduplication suppressions, and the OS-chrome and taskbar proxies; and the file-dialog navigation exercise of those same suppressions. Their subject is the core rule separating a user action from an effect and the proxy rules for actions outside the capture layer's view, the Windows specifics beneath them, and the suite orientation that lists them.",
+      "reason": "The real-input binaries: the integration suite drives OS input and asserts user actions captured, programmatic effects filtered, the deduplication suppressions, and the OS-chrome and taskbar proxies; the file-dialog test exercises the same suppressions. The core capture doctrine states the rule separating a user action from an effect and the proxy rules, and the Windows doctrine the specifics beneath them.",
       "governed-by": [
         "docs/architecture/system/capture-principles.md",
         "docs/architecture/application/desktop/windows/capture-principles.md",
@@ -1026,7 +1026,7 @@
     },
     {
       "path": "packages/desktop/src-tauri/tests/capture_lifecycle_test.rs",
-      "reason": "The capture-layer lifecycle contract binary — idempotent start, no-op stop, the active-state transitions, bounded restart, the commit flush barrier's sentinel on the action stream, and the one block of capture timings a stop writes, none for a capture held from its start to its stop — driven entirely through the seam's trait obligations. The capture-seam document states those obligations, the Windows capture principles own the barrier and the stop drains it asserts (DCP-2, DCP-12), the desktop end-to-end suite's doc states the capture timings, and the suite orientation lists it.",
+      "reason": "The capture-layer lifecycle contract binary, driven through the seam's trait obligations, which the capture-seam document states. The Windows capture doctrine states the flush barrier and the stop drains it asserts (DCP-2, DCP-12), and the desktop end-to-end suite's doc the capture timings a stop writes.",
       "governed-by": [
         "docs/architecture/application/desktop/capture-seam.md",
         "docs/architecture/application/desktop/windows/capture-principles.md",
@@ -1037,12 +1037,12 @@
     },
     {
       "path": "packages/desktop/src-tauri/tests/timing_switch_test.rs",
-      "reason": "The capture timings switch read from the environment: on only where the variable is 1. The desktop end-to-end suite's doc states the switch, and the suite orientation lists the binary.",
+      "reason": "The capture timings switch read from the environment: on only where the variable is 1. The desktop end-to-end suite's doc states the switch.",
       "governed-by": ["docs/test/e2e/desktop.md", "docs/test/desktop-rust.md"]
     },
     {
       "path": "packages/desktop/src-tauri/tests/commands_test.rs",
-      "reason": "The persistence-command binary — the load and save state commands exercised over a redirected application-data directory. The application-shell document owns those commands and their credential-store chokepoint, the persistence document owns the session file they write, and the suite orientation lists it.",
+      "reason": "The persistence-command binary: the load and save state commands over a redirected application-data directory. The application-shell document states those commands and their credential-store chokepoint, and the persistence document the session file they write.",
       "governed-by": [
         "docs/architecture/application/desktop/windows/application-shell.md",
         "docs/architecture/system/persistence.md",
@@ -1051,7 +1051,7 @@
     },
     {
       "path": "packages/desktop/src-tauri/tests/corpus_capture.rs",
-      "reason": "The scripted-truth corpus producer for the desktop leg and the desktop conformance-vector fixture: each test drives real OS input through a controlled window and serializes what the capture layer produced. The corpus doctrine owns the session catalogue, the retirement rule, and the vector production; the locator procedure defines the per-strategy element facts the vector fixture emits; and the suite orientation lists it.",
+      "reason": "The desktop producer of the scripted-truth corpus and of the conformance-vector fixture: each test drives real OS input through a controlled window and serializes what the capture layer produced. The corpus doctrine states the session catalogue, the retirement rule and the vector production, and the locator procedure the per-strategy element facts the fixture emits.",
       "governed-by": [
         "docs/verification/scripted-truth-corpus.md",
         "docs/technical/locator-resolution.md",
@@ -1060,7 +1060,7 @@
     },
     {
       "path": "packages/desktop/src-tauri/tests/{password_test,scroll_test}.rs",
-      "reason": "The masking and scroll-settling property binaries: a password field's recorded value is always the mask glyph, and a scroll sequence becomes one action only once it settles and clears the displacement floor. Both state cross-platform capture rules — the mask-the-value rule, and the scroll coalescing rule whose row names the scroll binary as a guard (CP-16) — with the Windows specifics beside them, and the suite orientation lists both.",
+      "reason": "The masking and scroll-settling property binaries: a password field's recorded value is always the mask glyph, and a scroll sequence becomes one action only once it settles and clears the displacement floor. The core capture doctrine states both rules, the scroll rule in a clause whose row names the scroll binary as a guard (CP-16), and the Windows doctrine the specifics.",
       "governed-by": [
         "docs/architecture/system/capture-principles.md",
         "docs/architecture/application/desktop/windows/capture-principles.md",
@@ -1069,27 +1069,27 @@
     },
     {
       "path": "packages/desktop/src-tauri/tests/passive_observer_test.rs",
-      "reason": "The guard that the desktop observes a program from outside: it reads the application's own source and fails on a call into another process, a hook that runs in one, or a call that sends input or changes a window. The cross-platform capture doctrine states the rule and its row names this binary (CP-20), and the suite orientation lists it.",
+      "reason": "The guard that the desktop observes a program from outside: it reads the application's own source and fails on a call into another process, a hook that runs in one, or a call that sends input or changes a window. The core capture doctrine states the rule, whose row names this binary (CP-20).",
       "governed-by": ["docs/architecture/system/capture-principles.md", "docs/test/desktop-rust.md"]
     },
     {
       "path": "packages/desktop/src-tauri/tests/support/locator_pairs.rs",
-      "reason": "The helper that applies the pair rules of a locator candidate's measured statistics, which the sufficiency lint document states as locator-pair-invariants, to the recordings of the Windows capture tests. The Rust test guide states what the test binaries hold.",
+      "reason": "The helper that holds the recordings of the Windows capture tests to the pair rules of a locator candidate's measured statistics, which the sufficiency-lint document states as locator-pair-invariants.",
       "governed-by": ["docs/test/desktop-rust.md", "docs/verification/sufficiency-lint.md"]
     },
     {
       "path": "packages/desktop/src-tauri/tests/locator_pairs_test.rs",
-      "reason": "The test binary that holds the helper for the locator pair rules (locator-pair-invariants in the sufficiency lint document) without a window. The suite orientation lists the binary.",
+      "reason": "The test binary that holds the helper for the locator pair rules, without a window; the sufficiency-lint document states the rules as locator-pair-invariants.",
       "governed-by": ["docs/test/desktop-rust.md", "docs/verification/sufficiency-lint.md"]
     },
     {
       "path": "packages/desktop/src-tauri/tests/real_window_tests_test.rs",
-      "reason": "The guard that a unit test opening a real window or dialog runs one at a time, and that an integration test sharing the desktop holds the desktop guard: it reads the crate's source and its test files and fails where such a test lacks the serial mark or the guard. It states no capture rule; the suite orientation lists the binary.",
+      "reason": "The guard that a unit test opening a real window or dialog runs one at a time, and that an integration test sharing the desktop holds the desktop guard: it reads the crate's source and its test files and fails where such a test lacks the serial mark or the guard.",
       "governed-by": ["docs/test/desktop-rust.md"]
     },
     {
       "path": "packages/desktop/src-tauri/tests/focus_not_written_test.rs",
-      "reason": "The guard that the desktop writes no focus action: it reads the capture sources and fails where one outside the mapping of the format's type builds one. The Windows capture doctrine states the rule (DCP-13) and the suite orientation lists the binary.",
+      "reason": "The guard that the desktop writes no focus action: it reads the capture sources and fails where one outside the mapping of the format's type builds one. The Windows capture doctrine states the rule (DCP-13).",
       "governed-by": [
         "docs/architecture/application/desktop/windows/capture-principles.md",
         "docs/test/desktop-rust.md"
@@ -1097,7 +1097,7 @@
     },
     {
       "path": "packages/desktop/src-tauri/tests/control_look_test.rs",
-      "reason": "The Windows backend's look at a control by its window handle, against real windows of the test process: a field as a control of its own, a password field, a window that holds fields, the value read from the control, and a handle of no window. The Windows capture doctrine states the element of a keystroke and what a control of its own is (DCP-16), and the suite orientation lists the binary.",
+      "reason": "The Windows backend's look at a control by its window handle, against real windows of the test process. The Windows capture doctrine states the element of a keystroke and what a control of its own is (DCP-16).",
       "governed-by": [
         "docs/architecture/application/desktop/windows/capture-principles.md",
         "docs/test/desktop-rust.md"
@@ -1105,7 +1105,7 @@
     },
     {
       "path": "packages/desktop/src-tauri/tests/worker_pool_test.rs",
-      "reason": "The worker-pool property and truth-lock binary — sequence numbering, shortest-queue dispatch, sticky and drag-pair routing, the dead-worker drain rescues, and the capture timings, alongside end-to-end action truth-locks over the same pipeline. The Windows capture doctrine's ordering row names its flush-barrier tests among that row's existing guards (DCP-2) and the worker-delivery row names its respawn and shutdown drains among that row's (DCP-12), the redaction row names its cases for a keystroke that names no element (DCP-11), the description row names its preferred-languages case (DCP-15) and the keystroke-element row its cases for the element a keystroke and a value change are recorded on (DCP-16), while the drag-classification row's own unit stays intended and names this binary for the right-button path's downstream half alone (DCP-10); the pipeline document orients on the stages it drives, the desktop end-to-end suite's doc states the capture timings its timing cases hold, and the suite orientation lists it.",
+      "reason": "The worker-pool property and truth-lock binary. Rows of the Windows capture doctrine name its cases, among them the flush barrier (DCP-2), the respawn and shutdown drains (DCP-12), a keystroke that names no element (DCP-11), the preferred languages (DCP-15), the element a keystroke and a value change are recorded on (DCP-16), and the pairing of a double-click and the source a drop names (DCP-10). The pipeline document orients on the stages it drives, and the desktop end-to-end suite's doc states the capture timings its timing cases hold.",
       "governed-by": [
         "docs/architecture/application/desktop/windows/capture-principles.md",
         "docs/architecture/application/desktop/windows/capture-pipeline.md",
@@ -1115,22 +1115,22 @@
     },
     {
       "path": "packages/desktop/src-tauri/tests/worker_pool_test.proptest-regressions",
-      "reason": "The committed property regression seeds — inputs that once falsified a worker-pool property, replayed on every run. The suite orientation is the one document that names it, stating what the file is and that it stays in the repository.",
+      "reason": "The committed property regression seeds: inputs that once falsified a worker-pool property, replayed on every run. The Rust suite document states that the file stays in the repository.",
       "governed-by": ["docs/test/desktop-rust.md"]
     },
     {
       "path": "packages/extension/tests/e2e/specs/sync-keeps-view.spec.js",
-      "reason": "The extension end-to-end spec for what a panel shows when a sync ends and for work done while a sync runs: the extension test area's documents orient it, and the sync protocol states the behavior the registry names it for (SP-6, SP-7, SP-19).",
+      "reason": "The extension end-to-end spec for what a panel shows when a sync ends and for work done while a sync runs. The sync protocol states what a cycle keeps of that work and what it leaves out, and the registry names this spec for it (SP-6, SP-7, SP-19).",
       "governed-by": ["area:extension/tests", "docs/api/sync-protocol.md"]
     },
     {
       "path": "packages/extension/tests/e2e/corpus/corpus.spec.js",
-      "reason": "The extension leg of the scripted-truth corpus: one test per active catalogue session, driving committed input through a fresh persistent context and asserting the comparator's findings against the session's committed baseline. The corpus doctrine owns the sessions, the truth-diff gate, and the produce-stage vector oracle and the meta-schema validation of each produced vector that precedes it, and its rows name this runner (STC-10, STC-23, STC-24); the end-to-end suite document states the harness contract and the runs that share this tree.",
+      "reason": "The extension leg of the scripted-truth corpus: one test per active catalogue session. The corpus doctrine states the sessions, the truth-diff gate, and the produce-stage vector oracle with the meta-schema validation that precedes it, and its rows name this runner (STC-10, STC-23, STC-24).",
       "governed-by": ["docs/verification/scripted-truth-corpus.md", "docs/test/e2e.md"]
     },
     {
       "path": "packages/extension/tests/e2e/helpers/vector-snapshot.js",
-      "reason": "Live conformance-vector production for the corpus run: it snapshots the acted-on frame, marks ground truth by the resolved element's identity, and pairs each mark with the captured action's element facts and locators. The corpus doctrine owns vector production; the locator procedure defines the per-strategy match semantics each snapshot is measured under.",
+      "reason": "Live conformance-vector production for the corpus run. The corpus doctrine states vector production, and the locator procedure the per-strategy match semantics each snapshot is measured under.",
       "governed-by": [
         "docs/verification/scripted-truth-corpus.md",
         "docs/technical/locator-resolution.md"
@@ -1138,7 +1138,7 @@
     },
     {
       "path": "packages/extension/tests/e2e/helpers/extension-fixture.js",
-      "reason": "The extension fixture: it launches the extension context the specs drive and profiles the page's extension scripts for coverage, which the end-to-end suite doc states; the extension capture doctrine states the injection and readiness rules it leans on (ECP-2, ECP-3), and the coverage strategy the tracked-file rule its profiles feed (COV-3).",
+      "reason": "The extension fixture: it launches the extension context the specs drive and profiles the page's extension scripts for coverage. The extension capture doctrine states the injection and readiness rules it leans on (ECP-2, ECP-3), and the coverage strategy the tracked-file rule its profiles feed (COV-3).",
       "governed-by": [
         "docs/test/e2e.md",
         "docs/architecture/application/extension/capture-principles.md",
@@ -1147,17 +1147,17 @@
     },
     {
       "path": "packages/extension/tests/e2e/helpers/real-side-panel.js",
-      "reason": "The opener of the extension's real side panel: it opens the side panel through a user gesture and lists the panel documents Chrome holds, which the end-to-end suite doc states; the extension runtime document's panel protocol states the reconcile step's wait for every open panel's report that the specs using it assert.",
+      "reason": "The opener of the extension's real side panel, through a user gesture, which also lists the panel documents Chrome holds. The runtime document's panel protocol states the reconcile step's wait for every open panel's report, which the specs using it assert.",
       "governed-by": ["docs/test/e2e.md", "docs/architecture/application/extension/runtime.md"]
     },
     {
       "path": "packages/extension/tests/e2e/helpers/scroll-settle.js",
-      "reason": "The scroll-settle wait: it presses a key that scrolls the page and waits for the scroll to end, so a spec can act while the recorder's scroll is still settling, which the end-to-end suite doc states and core CP-16 governs.",
+      "reason": "The scroll-settle wait: it presses a key that scrolls the page and waits for the scroll to end, so a spec can act while the recorder's scroll is still settling, which core CP-16 governs.",
       "governed-by": ["docs/test/e2e.md", "docs/architecture/system/capture-principles.md"]
     },
     {
       "path": "packages/extension/tests/e2e/helpers/frame-ready.js",
-      "reason": "The frame-readiness wait: it reads the readiness beacon the recorder sends, which the end-to-end suite doc states and the extension capture doctrine states.",
+      "reason": "The frame-readiness wait: it reads the readiness beacon the recorder sends. The end-to-end suite doc states how a test waits by it, and the extension capture doctrine the readiness it reports.",
       "governed-by": [
         "docs/test/e2e.md",
         "docs/architecture/application/extension/capture-principles.md"
@@ -1165,17 +1165,17 @@
     },
     {
       "path": "packages/extension/tests/e2e/helpers/cdp-sw-coverage.js",
-      "reason": "The service-worker coverage collector: it profiles the worker over the devtools protocol for the coverage run the end-to-end suite doc states and the coverage strategy's tracked-file rule (COV-3) governs.",
+      "reason": "The service-worker coverage collector: it profiles the worker over the devtools protocol, under the coverage strategy's tracked-file rule (COV-3).",
       "governed-by": ["docs/test/e2e.md", "docs/test/strategy/coverage.md"]
     },
     {
       "path": "packages/extension/tests/e2e/helpers/{coverage-launch,deadline-poll,devtools-port,extension-at-version,mcp-stdio,reference-server,reference-server-launcher}.js",
-      "reason": "The harness mechanics: the debug-port browser launch, bounded polling, the devtools port discovery, the reference server launch and its starter, a copy of the extension at another schema version, and the stdio client for the Reference MCP Server, which the end-to-end suite doc states.",
+      "reason": "The harness mechanics: the debug-port browser launch, bounded polling, the devtools port discovery, the reference server launch and its starter, a copy of the extension at another schema version, and the stdio client for the Reference MCP Server.",
       "governed-by": ["docs/test/e2e.md"]
     },
     {
       "path": "packages/extension/tests/e2e/helpers/x11-input.js",
-      "reason": "Real key and pointer input through the X server, and the X keyboard layout: the end-to-end suite doc states the tools it needs and where it may run.",
+      "reason": "Real key and pointer input through the X server, and the X keyboard layout. The end-to-end suite doc states the tools it needs and where it may run.",
       "governed-by": ["docs/test/e2e.md"]
     },
     {
@@ -1185,7 +1185,7 @@
     },
     {
       "path": "packages/extension/tests/e2e/specs/stamp-acceptance.spec.js",
-      "reason": "Import and the sync pull by format stamp, end to end: it asserts the session format's stamp rule (SF-13) and the stamp a push carries (SF-7), and the sync protocol's pull-side stamp check (SP-8), and SF-13's registry row cites it.",
+      "reason": "Import and the sync pull by format stamp, end to end. The session format states the stamp rule (SF-13, whose registry row cites this spec) and the stamp a push carries (SF-7), and the sync protocol the pull-side stamp check (SP-8).",
       "governed-by": [
         "area:extension/tests",
         "docs/technical/session-format.md",
@@ -1194,32 +1194,32 @@
     },
     {
       "path": "packages/extension/tests/e2e/playwright.config.js",
-      "reason": "The end-to-end run's configuration — the single worker, the retry budget, the shared teardown, and the trace policy. The end-to-end suite document states that harness contract; the specs the run collects carry their own governing set — declared per spec where its inherited governance reaches past what the extension test area supplies, and that area's own doc set otherwise.",
+      "reason": "The end-to-end run's configuration: the single worker, the retry budget, the shared teardown and the trace policy. The specs the run collects have their own governing docs, by their own declaration or from the extension tests area.",
       "governed-by": ["docs/test/e2e.md"]
     },
     {
       "path": "packages/extension/tests/e2e/playwright.{corpus,vectors}.config.js",
-      "reason": "The corpus determinism regime and its vector-producing variant: the fixed viewport, the fixed-port page server, the produce-stage retries around the truth-diff gate, and the flag that turns on vector production with meta-schema validation of each produced vector and its produced-equals-committed oracle. The corpus doctrine names both configs as the production sites, and the end-to-end suite document states the harness contract they share with the rest of this tree.",
+      "reason": "The corpus determinism regime and its vector-producing variant: the fixed viewport, the fixed-port page server, the produce-stage retries around the truth-diff gate, and the flag that turns on vector production. The corpus doctrine names both configurations as the production sites.",
       "governed-by": ["docs/verification/scripted-truth-corpus.md", "docs/test/e2e.md"]
     },
     {
       "path": "packages/extension/tests/e2e/{package.json,package-lock.json,.gitignore}",
-      "reason": "The end-to-end harness root: the manifest and lockfile behind the run command the end-to-end suite doc states, and the ignore file keeping the run's outputs out of the tree.",
+      "reason": "The end-to-end harness root: the manifest and lockfile behind the run command, and the ignore file keeping the run's outputs out of the tree.",
       "governed-by": ["docs/test/e2e.md"]
     },
     {
       "path": "packages/extension/tests/e2e/global-setup.js",
-      "reason": "The end-to-end global setup: the coverage run id the suite doc states it mints.",
+      "reason": "The end-to-end global setup: it mints the coverage run id.",
       "governed-by": ["docs/test/e2e.md"]
     },
     {
       "path": "packages/extension/tests/e2e/global-teardown.js",
-      "reason": "The end-to-end global teardown: the coverage merge the suite doc states, over the hand-maintained tracked-file list the coverage strategy names (COV-3).",
+      "reason": "The end-to-end global teardown: the coverage merge, over the hand-maintained tracked-file list the coverage strategy names (COV-3).",
       "governed-by": ["docs/test/e2e.md", "docs/test/strategy/coverage.md"]
     },
     {
       "path": "packages/extension/tests/e2e/specs/injection-latency.spec.js",
-      "reason": "The readiness-bound spec: navigation-complete to recorder-ready measured on one machine's clock across the main frame, a srcdoc iframe, and a dynamic subframe, held under half the deliberate-action floor. The extension capture doctrine states that bound and its row names this spec as the guard (ECP-5); the end-to-end suite document lists it and states the harness contract.",
+      "reason": "The readiness-bound spec. The extension capture doctrine states the bound from navigation-complete to recorder-ready, and its row names this spec as the guard (ECP-5).",
       "governed-by": [
         "docs/architecture/application/extension/capture-principles.md",
         "docs/test/e2e.md"
@@ -1227,12 +1227,12 @@
     },
     {
       "path": "packages/extension/tests/e2e/specs/locators.spec.js",
-      "reason": "Locator emission on live pages: per-strategy match counts and indexes measured over duplicated elements, a duplicated id counted while the derived selector still resolves uniquely, the unique-id fast path, and in-place masking of the value-derived text entry. The locator procedure defines the strategies and the measurement facts it asserts; the end-to-end suite document lists it and states the harness contract.",
+      "reason": "Locator emission on live pages. The locator procedure defines the strategies whose emission it asserts.",
       "governed-by": ["docs/technical/locator-resolution.md", "docs/test/e2e.md"]
     },
     {
       "path": "packages/extension/tests/e2e/specs/registry-departures.spec.js",
-      "reason": "The registry departure-route spec: the departure routes and the arrival-side lazy reseed pinned through the worker-state introspection handle, with the registry's suspension loss simulated and labeled and the page-opened tab set held across a real worker stop. The extension capture doctrine owns the departure routes and its row names this spec (ECP-3); the extension runtime states the handle's surface, and its persisted-state judgment cites this spec's simulated-loss probe of the rebuildable-state class and its worker-stop case for the page-opened tab set (ERT-1); the extension capture doctrine's exceptions judgment names this spec in its justification (ECP-12); the end-to-end suite document lists it and states the harness contract.",
+      "reason": "The registry departure-route spec. The extension capture doctrine states the departure routes, and its row names this spec (ECP-3), as does its exceptions judgment (ECP-12). The runtime document states the worker-state introspection handle the spec reads through, and its persisted-state judgment cites the simulated-loss probe and the worker-stop case for the page-opened tab set (ERT-1).",
       "governed-by": [
         "docs/architecture/application/extension/capture-principles.md",
         "docs/architecture/application/extension/runtime.md",
@@ -1241,12 +1241,12 @@
     },
     {
       "path": "packages/extension/tests/e2e/specs/service-worker-{coverage,lifecycle}.spec.js",
-      "reason": "The service-worker end-to-end specs: the message protocol driven from an extension page across the handler surface, and suspension survival — state persisted to extension storage and re-read from it. The extension runtime document owns the dispatcher envelope, the lifecycle and persisted-state model, and the storage write-ownership contract: its persisted-state judgment names the lifecycle spec as the probe of the shipped state's survival (ERT-1), its dispatcher-envelope row names the coverage spec among the interim probes standing in for the unit it still intends (ERT-2), and its write-ownership row names both specs among that row's exercised paths (ERT-3). The end-to-end suite document lists them and states the harness contract.",
+      "reason": "The service-worker end-to-end specs: the message protocol across the handler surface, and suspension survival. Rows of the runtime document name them: the lifecycle spec as the probe of the shipped state's survival (ERT-1), the coverage spec among the interim probes standing in for the unit the dispatcher-envelope row still intends (ERT-2), and both among the exercised paths of storage write-ownership (ERT-3).",
       "governed-by": ["docs/architecture/application/extension/runtime.md", "docs/test/e2e.md"]
     },
     {
       "path": "packages/extension/tests/e2e/specs/storage-quota.spec.js",
-      "reason": "The storage-pressure spec: a failing write corrupts no stored project, export keeps working, clearing frees space, and the warn-and-pause machine runs through its bands, the user's override, and resume on freed space. The extension capture doctrine states that machine and its row names this spec (ECP-11); the persistence document owns the extension's storage model and its pressure handling; the end-to-end suite document lists it and states the harness contract.",
+      "reason": "The storage-pressure spec. The extension capture doctrine states the warn-and-pause machine it runs through, and its row names this spec (ECP-11); the persistence document states the extension's storage model and its pressure handling.",
       "governed-by": [
         "docs/architecture/application/extension/capture-principles.md",
         "docs/architecture/system/persistence.md",
@@ -1255,17 +1255,17 @@
     },
     {
       "path": "packages/extension/tests/e2e/specs/sync-real-side-panel.spec.js",
-      "reason": "The extension end-to-end spec for a sync with the real side panel open: the extension runtime document's panel protocol states the reconcile step's wait for every open panel to report its view that it asserts, and the end-to-end suite document lists it and states the harness contract.",
+      "reason": "The spec for a sync with the extension's real side panel open. The runtime document's panel protocol states the reconcile step's wait for every open panel to report its view, which it asserts.",
       "governed-by": ["docs/architecture/application/extension/runtime.md", "docs/test/e2e.md"]
     },
     {
       "path": "packages/extension/tests/e2e/specs/sync-samples.spec.js",
-      "reason": "The client-pull guard against a stale bundled seed sample: the real extension pulls a seeded project from a running reference server, reconciles its own platform's sample, and rejects the other platform's as a stamp mismatch. The sync protocol defines the pull, the stamp check, and the skip-and-report handling it asserts; the end-to-end suite document lists it and states the harness contract.",
+      "reason": "The client-pull guard against a stale bundled seed sample. The sync protocol defines the pull, the stamp check and the skip-and-report handling it asserts.",
       "governed-by": ["docs/api/sync-protocol.md", "docs/test/e2e.md"]
     },
     {
       "path": "packages/extension/tests/unit/adapter-chrome.test.js",
-      "reason": "The Chrome adapter's unit suite — settings, sync settings, theme, recording mode, reading guidance, schema loading, the pending-count and action-event subscriptions, and send. The shared-core document owns the platform-adapter seam it implements; the extension runtime document owns the storage write-ownership contract its reads and writes run under, and names this suite among that row's exercised paths (ERT-3); and the unit-suite orientation lists it.",
+      "reason": "The Chrome adapter's unit suite. The shared-core document states the platform-adapter seam it implements, and the runtime document the storage write-ownership its reads and writes run under, whose row names this suite among its exercised paths (ERT-3).",
       "governed-by": [
         "docs/architecture/application/extension/runtime.md",
         "docs/architecture/system/shared-core.md",
@@ -1274,7 +1274,7 @@
     },
     {
       "path": "packages/extension/tests/unit/sync-step-worker.test.js",
-      "reason": "What the extension's service worker knows of the person's live work at a sync cycle's reconcile step, across a start of the worker: the recordings it locks, the views it hears only from the extension's own pages, the bound on the step's wait, and the backstop alarm kept at a start. The sync protocol owns the protections and the cycle's halt; the extension runtime owns the worker's lifecycle, its in-memory state and the panel-worker surface; and the unit-suite orientation lists it.",
+      "reason": "What the extension's service worker knows of the person's live work at a sync cycle's reconcile step, across a start of the worker. The sync protocol states the protections and the cycle's halt, and the runtime document the worker's lifecycle, its in-memory state and the panel-worker surface.",
       "governed-by": [
         "docs/api/sync-protocol.md",
         "docs/architecture/application/extension/runtime.md",
@@ -1283,7 +1283,7 @@
     },
     {
       "path": "packages/extension/tests/unit/auto-sync-host.test.js",
-      "reason": "The extension background Auto-Sync host: the backstop alarm and data-event triggers wired in the service worker, one shared cycle through the shared store, and the resulting state persisted for the panel to read. The sync protocol owns the trigger set, the backstop interval, and the cycle policy, with a row naming the background host as its interim probe (SP-21); the extension runtime owns the service-worker lifecycle the host runs in; the shared-core document owns the one-implementation seam the cycle goes through; and the unit-suite orientation lists it.",
+      "reason": "The extension background Auto-Sync host. The sync protocol states the trigger set, the backstop interval and the cycle policy, with a row naming the host as its interim probe (SP-21), the runtime document the service-worker lifecycle it runs in, and the shared-core document the one-implementation seam the cycle goes through.",
       "governed-by": [
         "docs/api/sync-protocol.md",
         "docs/architecture/application/extension/runtime.md",
@@ -1293,37 +1293,37 @@
     },
     {
       "path": "packages/extension/tests/unit/dispatch.test.js",
-      "reason": "The dispatch payload suite: the wrapper's fields and their fidelity, the authorization header's presence and omission, and endpoint-URL validation. The dispatch protocol defines all of it, and its rows name the payload suite as a guard (DI-2, DI-3, DI-4, DI-10); the unit-suite orientation lists it.",
+      "reason": "The dispatch payload suite. The dispatch protocol defines the wrapper, the authorization header and the endpoint-URL validation it asserts, and its rows name the suite as a guard (DI-2, DI-3, DI-4, DI-10).",
       "governed-by": ["docs/api/dispatch.md", "docs/test/unit.md"]
     },
     {
       "path": "packages/shared/tests/unit/send-gate.test.js",
-      "reason": "Both panels' send gate, run against the shared module: button state, recording selection, the confirmation summary, and the cancel path. The dispatch protocol defines send eligibility and names this suite as its pin (DI-13); the unit-suite orientation lists it.",
+      "reason": "Both panels' send gate, run against the shared module. The dispatch protocol defines send eligibility, and its row names this suite as its pin (DI-13).",
       "governed-by": ["docs/api/dispatch.md", "docs/test/unit.md"]
     },
     {
       "path": "packages/shared/tests/unit/panel-dialogs.test.js",
-      "reason": "The panels' own question and message dialog, run against stand-in elements. The shared interaction model states the panel both platforms render, and the unit-suite orientation lists the suite.",
+      "reason": "The panels' own question and message dialog, run against stand-in elements. The shared interaction model states the panel both platforms render.",
       "governed-by": ["docs/design/ui_ux/shared-interaction-model.md", "docs/test/unit.md"]
     },
     {
       "path": "packages/shared/tests/unit/metadata-{editor,list}.test.js",
-      "reason": "Both panels' metadata list, run against the shared modules: the rows a stored map is drawn as, the map a save writes and when the list is drawn again. The sync protocol holds an absent map and an empty one apart (SP-9), the extension guide states how the list saves rows, and the unit-suite orientation lists both suites.",
+      "reason": "Both panels' metadata list, run against the shared modules. The sync protocol holds an absent map and an empty one apart (SP-9), and the extension guide states how the list saves rows.",
       "governed-by": ["docs/api/sync-protocol.md", "docs/user/extension.md", "docs/test/unit.md"]
     },
     {
       "path": "packages/shared/tests/unit/view-trail.test.js",
-      "reason": "The views a person came through in the panel, run against the shared module: whether a view shown is one gone on to or come back to, and from which control it was left. The shared interaction model states where focus goes on a way back, and the unit-suite orientation lists the suite.",
+      "reason": "The views a person came through in the panel, run against the shared module. The shared interaction model states where focus goes on a way back.",
       "governed-by": ["docs/design/ui_ux/shared-interaction-model.md", "docs/test/unit.md"]
     },
     {
       "path": "packages/shared/tests/unit/captured-actions.test.js",
-      "reason": "What both panels show of the captured actions in no step, run against the shared module: the live list, its note on the ones captured earlier, and the number on a recording's row. The extension guide states what the person sees, and the unit-suite orientation lists the suite.",
+      "reason": "What both panels show of the captured actions in no step, run against the shared module. The extension guide states what the person sees.",
       "governed-by": ["docs/user/extension.md", "docs/test/unit.md"]
     },
     {
       "path": "packages/extension/tests/unit/{frame-trust,service-worker-static-import}.test.js",
-      "reason": "Extension sender and capture guards: the per-frame trust predicate deciding whether an appended action may enter a recording, the extension-page predicate deciding whether a panel request is carried out, and the static-source guard keeping the background entry module free of dynamic import. The extension capture doctrine states the first and the last and its rows name both suites (ECP-1, ECP-3); the extension runtime states the extension-page rule and its row names the suite (ERT-7); the unit-suite orientation lists them.",
+      "reason": "Extension sender and capture guards: the per-frame trust predicate, the extension-page predicate, and the static-source guard keeping the background entry module free of dynamic import. The extension capture doctrine states the first and the last, and its rows name both suites (ECP-1, ECP-3); the runtime document states the extension-page rule, and its row names the suite (ERT-7).",
       "governed-by": [
         "docs/architecture/application/extension/capture-principles.md",
         "docs/architecture/application/extension/runtime.md",
@@ -1332,7 +1332,7 @@
     },
     {
       "path": "packages/extension/tests/unit/passive-observer.test.js",
-      "reason": "The guard that the recorder takes no part in the page: it reads the extension's own source and fails on a script placed in a page other than the recorder, and on a call in the recorder that cancels or stops a page's event or writes to the page, beyond the one defect the extension capture doctrine lists. The cross-platform capture doctrine states the rule and its row names this suite (CP-20), and the unit-suite orientation lists it.",
+      "reason": "The guard that the recorder takes no part in the page: it reads the extension's own source and fails on a script placed in a page other than the recorder, and on a call in the recorder that cancels or stops a page's event or writes to the page. The core capture doctrine states the rule, and its row names this suite (CP-20); a departure from it would stand on the extension capture doctrine's exception list.",
       "governed-by": [
         "docs/architecture/system/capture-principles.md",
         "docs/architecture/application/extension/capture-principles.md",
@@ -1341,7 +1341,7 @@
     },
     {
       "path": "packages/extension/tests/unit/recorder-logic.test.js",
-      "reason": "The extracted content-script logic: selector derivation, locator measurement over a fake document, element description, and the scroll-capture decision. The cross-platform capture doctrine states the scroll settle-and-floor rule whose row names this suite (CP-16), the extension capture doctrine owns the recorder's own rules, the locator procedure defines the strategies and measurement facts it derives, and the unit-suite orientation lists it.",
+      "reason": "The extracted content-script logic. The core capture doctrine states the scroll settle-and-floor rule, whose row names this suite (CP-16), the extension capture doctrine the recorder's own rules, and the locator procedure the strategies it derives.",
       "governed-by": [
         "docs/architecture/system/capture-principles.md",
         "docs/architecture/application/extension/capture-principles.md",
@@ -1351,12 +1351,12 @@
     },
     {
       "path": "packages/extension/tests/unit/secret-crypto.test.js",
-      "reason": "The at-rest settings-encryption suite: the envelope shape, the absence of plaintext, the round trip, the path taken once the ephemeral key is gone after a restart, and rejection of tampered ciphertext. The persistence document owns the extension's ephemeral session-storage key and the encrypted settings it protects, and the unit-suite orientation lists it.",
+      "reason": "The at-rest settings-encryption suite. The persistence document states the extension's ephemeral session-storage key and the encrypted settings it protects.",
       "governed-by": ["docs/architecture/system/persistence.md", "docs/test/unit.md"]
     },
     {
       "path": "packages/extension/tests/unit/service-worker.test.js",
-      "reason": "The service-worker handler suite: the panel message protocol over project, recording, and step operations, import through the shared builder and export, the trusted-sender gate on an appended action and the extension-page gate on a panel request, redaction of value-derived locator entries, storage-failure recovery, and a keep that discards a step record's other version carried out only once confirmed. The extension runtime owns the dispatcher envelope, the handler surface and the panel-request gate, with rows naming this suite (ERT-2, ERT-7); the sync protocol owns the confirmed discard, with a row naming this suite (SP-16); the extension capture doctrine owns the trust gate and the masking it asserts; the sufficiency-lint document owns the value-derived strategy set the redaction cases read (SL-4); and the unit-suite orientation lists it.",
+      "reason": "The service-worker handler suite. The runtime document states the dispatcher envelope, the handler surface and the panel-request gate, with rows naming this suite (ERT-2, ERT-7); the sync protocol the confirmed discard, with a row naming it (SP-16); the extension capture doctrine the trust gate and the masking it asserts; and the sufficiency-lint document the value-derived strategy set the redaction cases read (SL-4).",
       "governed-by": [
         "docs/architecture/application/extension/capture-principles.md",
         "docs/architecture/application/extension/runtime.md",
@@ -1367,7 +1367,7 @@
     },
     {
       "path": "packages/extension/tests/unit/service-worker-wake.test.js",
-      "reason": "The worker's first messages after a wake, behind a storage that answers late: a panel request waits for the stored state before it is handled, and one from a sender that is not an extension page is refused before it. The extension runtime states both, at its startup section and in ERT-7, whose row names this suite; the extension capture doctrine governs the extension's tests as their area's doc; the unit-suite orientation lists it.",
+      "reason": "The worker's first messages after a wake, behind a storage that answers late. The runtime document states, at its startup section and in ERT-7, whose row names this suite, that a panel request waits for the stored state and that one from a sender that is not an extension page is refused before it. The extension capture doctrine governs the extension's tests as their area's doc.",
       "governed-by": [
         "docs/architecture/application/extension/capture-principles.md",
         "docs/architecture/application/extension/runtime.md",
@@ -1376,7 +1376,7 @@
     },
     {
       "path": "packages/desktop/tests/integration/panel-dispatch-sync.spec.js",
-      "reason": "The desktop panel's dispatch and sync integration spec: the endpoint settings and the endpoint gate on the dispatch button, the confirmation surface and its step summary, the sync settings rejected when invalid and read back in the open panel and after a fresh-document re-open, the connection-test status and the Auto-Sync enable, and the sync button gate. The dispatch protocol defines the endpoint rules, the transport seam, and the confirmation surface, with rows naming this spec (DI-10, DI-12, DI-13); the sync protocol defines the cycle the sync button starts; the integration-suite document owns the mocked-backend harness and lists it.",
+      "reason": "The desktop panel's dispatch and sync integration spec. The dispatch protocol defines the endpoint rules, the transport seam and the confirmation surface, with rows naming this spec (DI-10, DI-12, DI-13), and the sync protocol the cycle the sync button starts.",
       "governed-by": [
         "docs/api/dispatch.md",
         "docs/api/sync-protocol.md",
@@ -1385,7 +1385,7 @@
     },
     {
       "path": "packages/desktop/tests/integration/panel-import-path.spec.js",
-      "reason": "The desktop panel's import path through the shared reader and builder: a file with a leading byte-order mark, a file that is not JSON, a file with no project, and a file with no recordings list or no project id while the validator is unavailable. The session format defines import acceptance and the byte-order mark, with a row naming this spec (SF-13); the user guide states the import texts; the integration-suite document owns the harness and lists it.",
+      "reason": "The desktop panel's import path through the shared reader and builder. The session format defines import acceptance and the byte-order mark, with a row naming this spec (SF-13), and the user guide states the import texts.",
       "governed-by": [
         "docs/technical/session-format.md",
         "docs/user/extension.md",
@@ -1394,17 +1394,17 @@
     },
     {
       "path": "packages/desktop/tests/integration/panel-advanced-flows.spec.js",
-      "reason": "The desktop panel's advanced-flow integration spec: dispatch send, inline rename, the dispatch selector, re-record cancel and the new-project and new-recording forms, which the desktop test area's documents orient, and the sync flows the sync protocol states and the registry names this spec for: what a sync that ends does to the view, the reconcile step's protections for what the view shows, work done while a sync runs, and a local data change starting an Auto-Sync cycle (SP-6, SP-7, SP-19, SP-21).",
+      "reason": "The desktop panel's advanced-flow integration spec. The registry names it for sync flows the sync protocol states, such as the reconcile step's protections for what the view shows, work done while a sync runs, and a local data change starting an Auto-Sync cycle (SP-6, SP-7, SP-19, SP-21).",
       "governed-by": ["area:desktop-windows/tests", "docs/api/sync-protocol.md"]
     },
     {
       "path": "packages/desktop/tests/integration/playwright.config.js",
-      "reason": "The desktop integration run's configuration — the single worker, the retry budget, headless mode, and the shared teardown that merges the run's coverage. The integration-suite document states that harness contract; the specs the run collects carry their own governing set — declared per spec where its inherited governance reaches past what the desktop test area supplies, and that area's own doc set otherwise.",
+      "reason": "The desktop integration run's configuration: the single worker, the retry budget, headless mode, and the shared teardown that merges the run's coverage. The specs the run collects have their own governing docs, by their own declaration or from the desktop tests area.",
       "governed-by": ["docs/test/integration/desktop.md"]
     },
     {
       "path": "packages/desktop/tests/e2e/specs/stamp-acceptance.spec.js",
-      "reason": "Import and the sync pull by format stamp in the desktop app, end to end: it asserts the session format's stamp rule (SF-13) and the sync protocol's pull-side stamp check (SP-8), and SF-13's registry row cites it.",
+      "reason": "Import and the sync pull by format stamp in the desktop app, end to end. The session format states the stamp rule (SF-13, whose registry row cites this spec), and the sync protocol the pull-side stamp check (SP-8).",
       "governed-by": [
         "area:desktop-windows/tests",
         "area:desktop-windows/e2e",
@@ -1413,22 +1413,22 @@
     },
     {
       "path": "packages/desktop/tests/e2e/playwright.config.js",
-      "reason": "The desktop end-to-end run's configuration: the single worker the shared keyboard and foreground window need, the one traced retry, and the flaky-test failure. The desktop end-to-end suite document states that harness contract; the specs the run collects carry the desktop end-to-end area's doc set.",
+      "reason": "The desktop end-to-end run's configuration: the single worker the shared keyboard and foreground window need, the one traced retry, and the flaky-test failure.",
       "governed-by": ["docs/test/e2e/desktop.md"]
     },
     {
       "path": "packages/desktop/tests/integration/{package,package-lock}.json",
-      "reason": "The desktop integration harness root: the manifest and lockfile with the run commands and harness dependencies of the mocked-backend Playwright run, which the integration suite doc states.",
+      "reason": "The desktop integration harness root: the manifest and lockfile with the run commands and harness dependencies of the mocked-backend Playwright run.",
       "governed-by": ["docs/test/integration/desktop.md"]
     },
     {
       "path": "packages/desktop/tests/integration/{coverage-fixture,coverage-lcov}.js",
-      "reason": "The desktop integration coverage fixture and the conversion it calls: the fixture collects each page's coverage and writes the run's lcov report, which the integration suite doc states, over the hand-maintained tracked-file list the coverage strategy names (COV-3); the conversion maps each tracked file's coverage against the served `dist/` text and names the record by its `src/` path.",
+      "reason": "The desktop integration coverage fixture and the conversion it calls, over the hand-maintained tracked-file list the coverage strategy names (COV-3).",
       "governed-by": ["docs/test/integration/desktop.md", "docs/test/strategy/coverage.md"]
     },
     {
       "path": "packages/desktop/tests/integration/tauri-mock-fixture.js",
-      "reason": "The desktop integration Tauri mock: the mocked backend and the dist server every spec drives, which the integration suite doc states; its command table services the command surface the application shell doc defines (DSH-1).",
+      "reason": "The desktop integration Tauri mock: the mocked backend and the dist server every spec drives. Its command table services the command surface the application-shell document defines (DSH-1).",
       "governed-by": [
         "docs/test/integration/desktop.md",
         "docs/architecture/application/desktop/windows/application-shell.md"
@@ -1436,12 +1436,12 @@
     },
     {
       "path": "packages/desktop/tests/integration/{global-setup,global-teardown,reference-server-launcher}.js",
-      "reason": "The desktop integration harness mechanics: the run-scoped coverage dump naming the global setup mints, the global teardown converting the run's dumps into one lcov report, and the reference sync server launch the sync-sample spec pulls from, which the integration suite doc states.",
+      "reason": "The desktop integration harness mechanics: the run-scoped naming of the coverage dumps, their conversion into one lcov report, and the reference sync server launch the sync-sample spec pulls from.",
       "governed-by": ["docs/test/integration/desktop.md"]
     },
     {
       "path": "packages/desktop/tests/unit/adapter-tauri.test.js",
-      "reason": "The Tauri adapter's unit suite — settings, sync settings, theme, recording mode, reading guidance, schema loading, send, the completeness-barrier wrappers around commit and stop, and the redaction pass that leaves locators and provider facts untouched. The application-shell document owns the command surface and the barrier report those wrappers read, the shared-core document owns the platform-adapter seam it implements, the sufficiency-lint document owns the value-derived strategy set the redaction case reads (SL-4), and the unit-suite orientation lists it.",
+      "reason": "The Tauri adapter's unit suite. The application-shell document states the command surface and the barrier report its commit and stop wrappers read, the shared-core document the platform-adapter seam it implements, and the sufficiency-lint document the value-derived strategy set the redaction case reads (SL-4).",
       "governed-by": [
         "docs/architecture/application/desktop/windows/application-shell.md",
         "docs/architecture/system/shared-core.md",
@@ -1451,7 +1451,7 @@
     },
     {
       "path": "packages/desktop/tests/unit/auto-sync-host.test.js",
-      "reason": "The desktop background Auto-Sync host: one shared cycle with the same adapters the manual path uses, the backstop and data-event triggers coalesced through the shared scheduler, triggers dropped while capture is active, and the auth-disable and transient-retry policy. The sync protocol owns the trigger set, the enable rule, and the failure policy, with rows naming the desktop background host (SP-21, SP-23); the shared-core document owns the one-implementation seam the cycle runs through; and the unit-suite orientation lists it.",
+      "reason": "The desktop background Auto-Sync host. The sync protocol states the trigger set, the enable rule and the failure policy, with rows naming the host (SP-21, SP-23), and the shared-core document the one-implementation seam the cycle runs through.",
       "governed-by": [
         "docs/api/sync-protocol.md",
         "docs/architecture/system/shared-core.md",
@@ -1460,7 +1460,7 @@
     },
     {
       "path": "packages/desktop/tests/unit/export.test.js",
-      "reason": "The desktop export suite: a built export validates against the composed platform schema contract and carries every recording, each recording's full step history, and the project metadata. The session-format document defines the export structure and the stamp it carries, the dispatch protocol's wrapper row names this suite for the export contrast it draws (DI-3), and the unit-suite orientation lists it.",
+      "reason": "The desktop export suite. The session-format document defines the export structure and the stamp it carries, and the dispatch protocol's wrapper row names this suite for the export contrast it draws (DI-3).",
       "governed-by": [
         "docs/technical/session-format.md",
         "docs/api/dispatch.md",
@@ -1469,7 +1469,7 @@
     },
     {
       "path": "packages/desktop/tests/unit/persistence-unit.test.js",
-      "reason": "The desktop persistence module's unit suite — the empty state, serialization and deserialization, and the load and save paths through the backend commands. The persistence document owns the session file and the credential-store split, the application-shell document owns the persistence commands it drives, and the unit-suite orientation lists it.",
+      "reason": "The desktop persistence module's unit suite. The persistence document states the session file and the credential-store split, and the application-shell document the persistence commands it drives.",
       "governed-by": [
         "docs/architecture/system/persistence.md",
         "docs/architecture/application/desktop/windows/application-shell.md",
@@ -1478,7 +1478,7 @@
     },
     {
       "path": "packages/desktop/tests/unit/persistence.test.js",
-      "reason": "The session-state round-trip property: serializing a state and reading it back yields an equivalent state; and the sync-state store over the session, which hands out a copy so a cycle that stops writes nothing. The persistence document owns the session file whose round trip it pins, the sync protocol the cycle atomicity the store's copy keeps (SP-19), and the unit-suite orientation lists it.",
+      "reason": "The session-state round trip, and the sync-state store over the session, which hands out a copy so a cycle that stops writes nothing. The persistence document states the session file, and the sync protocol the cycle atomicity the copy keeps (SP-19).",
       "governed-by": [
         "docs/architecture/system/persistence.md",
         "docs/api/sync-protocol.md",
@@ -1487,7 +1487,7 @@
     },
     {
       "path": "packages/desktop/tests/unit/reorder-buffer.test.js",
-      "reason": "The ordered-insertion suite over the desktop adapter: out-of-order events placed by sequence id, immediate delivery with no buffering, completeness, and the internal id stripped before store or export. The Windows capture doctrine states that ordering rule and its row names this suite (DCP-2); the pipeline document orients on the stages it sits at the end of; and the unit-suite orientation lists it.",
+      "reason": "The ordered-insertion suite over the desktop adapter. The Windows capture doctrine states the ordering rule, whose row names this suite (DCP-2), and the pipeline document orients on the stages it sits at the end of.",
       "governed-by": [
         "docs/architecture/application/desktop/windows/capture-principles.md",
         "docs/architecture/application/desktop/windows/capture-pipeline.md",

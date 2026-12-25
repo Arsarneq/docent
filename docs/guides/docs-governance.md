@@ -61,7 +61,8 @@ The detail for the first two:
   lists under `governance-partitions`, every file declares its governance with
   a `declared-governance` entry — including one whose declared set is exactly
   what its areas supply, which is the honest statement there and stays green.
-  The map's own `description` field states the complete resolution rules.
+  The header of [`scripts/check-area-map.js`](../../scripts/check-area-map.js)
+  states the complete resolution rules.
 
 ### Minting or changing a clause
 
