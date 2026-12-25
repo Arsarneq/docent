@@ -171,7 +171,7 @@ async function loadSamplePayloads() {
  * `{ samples: true }` is likewise a malformed seed request → 400.
  *
  * The storage id for each payload is derived from `payload.project.project_id`,
- * exactly as the write handler derives it; the server reads nothing else from a
+ * exactly as the write handler derives it; this path reads nothing else from a
  * seeded payload and never inspects its `docent_format` stamp. Responds
  * `{ ok: true, seeded: <n> }`.
  *

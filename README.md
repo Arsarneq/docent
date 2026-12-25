@@ -116,6 +116,8 @@ The `.docent.json` format is defined by per-platform JSON Schemas — the single
 - [Extension schema](schemas/dist/extension.schema.json): Chrome extension
 - [Desktop Windows schema](schemas/dist/desktop-windows.schema.json): Windows desktop
 
+Each schema is composed from source layers in [`schemas/`](schemas/), which is where a change is made. The copies linked here follow the latest release.
+
 See [docs/technical/session-format.md](docs/technical/session-format.md) for annotated orientation prose on both schemas.
 
 ---

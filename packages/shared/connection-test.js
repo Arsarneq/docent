@@ -86,7 +86,7 @@ export async function testConnection(serverUrl, apiKey) {
       method: 'GET',
       headers,
       // Bypass the HTTP cache so a connection test reflects the live server, not
-      // a cached response from the webview `fetch` (extension). See sync-client.
+      // a cached response from the browser's `fetch` (extension). See sync-client.
       cache: 'no-store',
     });
   } catch {

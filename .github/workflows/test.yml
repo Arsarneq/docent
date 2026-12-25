@@ -14,10 +14,10 @@ on:
       # Which platform a publish is releasing — scopes the suite to that
       # platform's exclusive jobs PLUS the shared/common ones, so a desktop
       # failure can't block an extension release (and vice-versa). Empty on
-      # push/PR, where the `changes` path filter decides what runs. An unset/empty
-      # value runs everything (fail-safe: a caller that forgets it skips nothing).
-      # One job runs for no publish call: desktop-e2e-tests, until it joins
-      # ci-gate (its comment says why).
+      # push/PR, where the `changes` path filter decides what runs. No publish
+      # call runs desktop-e2e-tests, until it joins ci-gate (its comment says
+      # why). An unset/empty value leaves no other job out (fail-safe for a
+      # caller that forgets it).
       platform:
         type: string
         required: false
