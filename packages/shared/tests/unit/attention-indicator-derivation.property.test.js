@@ -30,7 +30,7 @@
  * The expected indicator set is re-derived independently from the generated
  * scenario (not from the implementation) and used as the oracle.
  *
- * Uses Node.js built-in test runner + fast-check (fast-check v4: `fc.uuid()` for
+ * Uses Node.js built-in test runner + fast-check (`fc.uuid()` for
  * ids).
  *
  * This file is part of Docent.
@@ -42,7 +42,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 
 import {
   deriveIndicators,
@@ -226,8 +226,8 @@ function expectedRowBadges(proj) {
 }
 
 describe('Attention indicators are derived correctly and distinguish review from conflict', () => {
-  it('marks exactly the Units needing attention, each labelled and levelled correctly', () => {
-    fc.assert(
+  it('marks exactly the Units needing attention, each labelled and levelled correctly', async () => {
+    await fc.assert(
       fc.property(arbScenario, (scenario) => {
         const state = buildState(scenario);
         const actual = deriveIndicators(state);
@@ -244,8 +244,8 @@ describe('Attention indicators are derived correctly and distinguish review from
     );
   });
 
-  it('always shows a recording-level indicator for a recording needing attention', () => {
-    fc.assert(
+  it('always shows a recording-level indicator for a recording needing attention', async () => {
+    await fc.assert(
       fc.property(arbScenario, (scenario) => {
         const state = buildState(scenario);
         const indicators = deriveIndicators(state);
@@ -269,8 +269,8 @@ describe('Attention indicators are derived correctly and distinguish review from
     );
   });
 
-  it('shows a project-level indicator iff the project Unit itself needs attention', () => {
-    fc.assert(
+  it('shows a project-level indicator iff the project Unit itself needs attention', async () => {
+    await fc.assert(
       fc.property(arbScenario, (scenario) => {
         const state = buildState(scenario);
         const indicators = deriveIndicators(state);
@@ -357,8 +357,8 @@ describe('Attention indicators are derived correctly and distinguish review from
   // ─── Project-ROW roll-up badges ──────────────────────────────
 
   describe('getProjectRowIndicators rolls up project + child attention', () => {
-    it('returns exactly the deduplicated project-own + recording-rollup badge set, in order', () => {
-      fc.assert(
+    it('returns exactly the deduplicated project-own + recording-rollup badge set, in order', async () => {
+      await fc.assert(
         fc.property(arbScenario, (scenario) => {
           const state = buildState(scenario);
           const indicators = deriveIndicators(state);
@@ -405,8 +405,8 @@ describe('Attention indicators are derived correctly and distinguish review from
       );
     });
 
-    it('child-only attention still yields a project-row badge — the recording roll-up — even with no project-own badge', () => {
-      fc.assert(
+    it('child-only attention still yields a project-row badge — the recording roll-up — even with no project-own badge', async () => {
+      await fc.assert(
         fc.property(arbScenario, (scenario) => {
           const state = buildState(scenario);
           const indicators = deriveIndicators(state);

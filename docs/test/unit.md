@@ -72,7 +72,7 @@ machinery under `scripts/`.
 | `check-ci-filter.test.js` | The CI path-filter admission test: the test workflow's filter split, the held-flag holdings maps held to their filters both ways, and the script closure each heavy job gates on. |
 | `check-clause-governance.test.js` | The clause-governance check: a file a clause cites owes the clause's document under the area map, with recorded exceptions keyed by the citation. |
 | `check-clause-form.test.js` | The clause-form check: one home per rule and grown clause units, over an injected registry, documents and baseline. |
-| `check-clause-preamble.test.js` | The clause-preamble admission test: the canonical paragraph, its computed per-document variables, and the lowercase-keyword allowlist. |
+| `check-clause-preamble.test.js` | The clause-preamble admission test: the canonical line, its computed per-document variables, the section it links to, and the lowercase-keyword allowlist. |
 | `check-clause-registry.test.js` | The clause-registry parity check: clause markers and `docs/clause-registry.json` rows agree, and each row's grammar, citations and test cases resolve, and a row whose check-ref claims a pin names its cases. |
 | `check-cli-smoke.test.js` | End-to-end smoke tests that a check-script wrapper runs green over the committed tree, and the harness locks over the `child-env.js` helpers and the git-environment preload. |
 | `check-clippy-invocation.test.js` | The clippy-invocation admission test: the workflow's Clippy run line, the CI guide's gates row and the spans the guides state agree (CI-1). |
@@ -117,6 +117,7 @@ machinery under `scripts/`.
 | `dispatch-payload.test.js` | Payload assembly with metadata, and the simple-mode step fields it carries. |
 | `divergence-conflict.property.test.js` | A diverged Unit records a Conflict retaining both versions and applies no version during the cycle. |
 | `docs-disposition-audit.test.js` | The weekly disposition audit's probable-miss labeller, and the shapes it deliberately stays quiet on. |
+| `eslint-config.test.js` | The lint rule that makes a failing property fail its own test: it refuses `fc.assert` without `await`; an awaited one in a helper, or in a callback inside the test; and an `import` statement that binds fast-check in any form other than `import * as fc`. |
 | `failed-add-isolation.property.test.js` | A failed brand-new add is isolated: that Unit is left unsynced and the rest of the cycle still completes. |
 | `failed-pull-not-a-deletion.test.js` | A project the pull did not accept, or one absent from a manifest that does not name every project, is neither read as deleted nor pushed, its sync state untouched. |
 | `fast-forward-superset.property.test.js` | An auto-applied fast-forward requires an append-only superset that holds every baseline step record unchanged and no other record under its identity; anything else is held for Review even with the toggle on. |

@@ -25,7 +25,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { digestProject, digestProjectMetadata, digestRecording } from '../../sync-digest.js';
 
 // The explicit field allowlists the digest projects over. Any top-level field
@@ -104,8 +104,8 @@ function arbServerExtraFields(allowlist) {
 }
 
 describe('The digest projection admits no unlisted field, and invents no listed one', () => {
-  it('augmenting a recording with arbitrary unrecognized top-level fields does not change its digest', () => {
-    fc.assert(
+  it('augmenting a recording with arbitrary unrecognized top-level fields does not change its digest', async () => {
+    await fc.assert(
       fc.property(arbRecording, arbServerExtraFields(RECORDING_ALLOWLIST), (recording, extra) => {
         const augmented = { ...recording, ...extra };
         assert.equal(digestRecording(augmented), digestRecording(recording));
@@ -114,8 +114,8 @@ describe('The digest projection admits no unlisted field, and invents no listed 
     );
   });
 
-  it('augmenting a project (and its recordings) with unrecognized top-level fields does not change its digest', () => {
-    fc.assert(
+  it('augmenting a project (and its recordings) with unrecognized top-level fields does not change its digest', async () => {
+    await fc.assert(
       fc.property(
         arbProject,
         arbServerExtraFields(PROJECT_ALLOWLIST),

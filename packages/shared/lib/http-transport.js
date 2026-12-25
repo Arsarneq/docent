@@ -19,7 +19,7 @@
  *     WebKitGTK (Linux).
  *
  * Rather than thread a transport argument through every entry point and every
- * call site (panels, auto-sync hosts, and the 792 shared tests that mock
+ * call site (panels, auto-sync hosts, and the shared tests that mock
  * `globalThis.fetch`), the shared HTTP code calls {@link httpRequest}, and each
  * platform binds its transport ONCE at startup via {@link setHttpTransport}.
  *
@@ -86,8 +86,8 @@ export function resetHttpTransport() {
 
 /**
  * The time limit on one request, from sending it to reading its body: the
- * same bound on both platforms (dispatch DI-11). The desktop's native client
- * enforces the same 30 seconds on its side.
+ * same bound on both platforms (dispatch DI-12). The desktop's native client
+ * enforces the same 30 seconds on its side (DI-11).
  */
 export const REQUEST_TIMEOUT_MS = 30_000;
 
@@ -202,14 +202,14 @@ function withBodyBound(response, timer, signal) {
   };
 }
 
-// ─── The endpoint URL policy (dispatch DI-10, DI-11) ─────────────────────
+// ─── The endpoint URL policy (dispatch DI-10, DI-12) ─────────────────────
 
 /**
  * Validates an endpoint URL string.
  *
  * One policy for dispatch and sync on both platforms (dispatch DI-10): the
  * settings forms check a URL with it when it is saved, and {@link httpRequest}
- * holds every request to it (DI-11). Plaintext `http://` is accepted only for
+ * holds every request to it (DI-12). Plaintext `http://` is accepted only for
  * loopback, with or without an API key: the session payload, which may hold
  * personal data, and any `Authorization: Bearer` header must not travel
  * unencrypted past the local machine.
