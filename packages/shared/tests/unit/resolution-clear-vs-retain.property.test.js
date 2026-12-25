@@ -29,7 +29,7 @@
  * deferred items survive); not-ok ⇒ the target record is retained and the whole
  * SyncState (and the local projects array) is byte-for-byte unchanged.
  *
- * Uses the Node.js built-in test runner + fast-check (fast-check v4: `fc.uuid()`
+ * Uses the Node.js built-in test runner + fast-check (`fc.uuid()`
  * for ids), mirroring the generators in the sibling resolution property tests.
  *
  * This file is part of Docent.
@@ -41,7 +41,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 
 import {
   acceptReview,
@@ -280,8 +280,8 @@ const FAILURE_REASONS = new Set([
 ]);
 
 describe('Completing resolution clears state; failing or abandoning retains it', () => {
-  it('a completed resolution clears the target item; a failed or abandoned one retains it and changes nothing', () => {
-    fc.assert(
+  it('a completed resolution clears the target item; a failed or abandoned one retains it and changes nothing', async () => {
+    await fc.assert(
       fc.property(arbScenario, (scenario) => {
         const m = materialize(scenario);
 

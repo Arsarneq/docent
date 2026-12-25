@@ -17,6 +17,6 @@
     "docent-reference-control-client": "file:../control-client"
   },
   "devDependencies": {
-    "@modelcontextprotocol/sdk": "^1.32.2"
+    "@modelcontextprotocol/sdk": "^1.32.3"
   }
 }
