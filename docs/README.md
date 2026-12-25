@@ -64,7 +64,7 @@ The per-platform [JSON Schemas](../schemas/) are the authoritative source of tru
 
 ### Test — does the application behave as designed
 
-- [Test suites](test/README.md): the inside-out lens on the capture software, covering the test-strategy doctrine (pyramid layering, coverage reporting, mutation testing), the per-suite documents (JavaScript unit, extension end-to-end, desktop Rust, desktop integration), the retired manual-test histories (extension and Windows desktop), and the backward-compatibility fixture corpus.
+- [Test suites](test/README.md): the inside-out lens on the capture software, covering the test-strategy doctrine (pyramid layering, coverage reporting, mutation testing), the per-suite documents (JavaScript unit, extension end-to-end, desktop end-to-end, desktop Rust, desktop integration), and the backward-compatibility fixture corpus.
 
 `verification/` and `test/` are two lenses on quality, and neither implies the other:
 
