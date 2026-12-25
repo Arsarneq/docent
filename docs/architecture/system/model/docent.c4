@@ -125,6 +125,7 @@ views {
     ext.sp -> ext.sw 'STEP_COMMIT'
     ext.sw -> ext.cs 'Step added to the model, pending buffer emptied, in chrome.storage.local'
     ext.sw -> ext.sp 'The committed step'
+    ext.sp -> ext.sw 'RECORDING_START'
   }
 
   dynamic view desktopStep {
@@ -144,6 +145,8 @@ views {
     desk.dp -> desk.ad 'Empty the pending list'
     desk.dp -> desk.cmd 'save_state'
     desk.cmd -> desk.sf 'Write a temporary file, then replace the session file'
+    desk.dp -> desk.cmd 'set_capture_timings_measuring, set_recording_contexts, start_capture'
+    desk.cmd -> desk.cap 'Start'
   }
 
   dynamic view syncCycle {
