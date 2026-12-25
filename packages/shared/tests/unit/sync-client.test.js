@@ -25,6 +25,7 @@ import {
 } from '../../sync-client.js';
 import { createEmptySyncState } from '../../sync-store.js';
 import { advanceBaseline } from '../../sync-baseline.js';
+import { acceptReview } from '../../conflict-resolution.js';
 import { STUB_SCHEMA } from '../fixtures/stub-schema.js';
 import { composePlatform, PLATFORMS } from '../../../../scripts/build-schemas.js';
 import { stampFromSchema } from '../../lib/format-stamp.js';
@@ -82,6 +83,31 @@ function passValidator() {
   return true;
 }
 passValidator.errors = [];
+
+/** LiveState with nothing live: no capture, no locked recording, no pending actions. */
+const LIVE = {
+  isCaptureActive: () => false,
+  getLockedRecordingIds: () => new Set(),
+  recordingsWithPendingActions: () => new Set(),
+};
+
+/**
+ * A durable SyncStore in memory that starts at `state`; `get()` reads what the
+ * last cycle saved.
+ *
+ * @param {object} state - the SyncState the store starts from
+ * @returns {{load: Function, save: Function, get: Function}}
+ */
+const storeOf = (state) => {
+  let saved = structuredClone(state);
+  return {
+    load: async () => structuredClone(saved),
+    save: async (next) => {
+      saved = structuredClone(next);
+    },
+    get: () => saved,
+  };
+};
 
 // ─── Setup / Teardown ─────────────────────────────────────────────────────────
 
@@ -1499,26 +1525,13 @@ describe('sync — docent#429 the round trip the projection decides', () => {
    *
    * @param {string} projectId - the project the baseline is seeded for
    * @param {object} agreedProject - the project state to record as agreed
-   * @returns {{load: Function, save: Function}} an in-memory store adapter
+   * @returns {{load: Function, save: Function, get: Function}} an in-memory store adapter
    */
   function makeStoreAgreedOn(projectId, agreedProject) {
     const state = createEmptySyncState();
     advanceBaseline(state, projectId, agreedProject);
-    let saved = state;
-    return {
-      load: async () => saved,
-      save: async (s) => {
-        saved = s;
-      },
-    };
+    return storeOf(state);
   }
-
-  /** LiveState with nothing live — no capture, no locks, no pending actions. */
-  const idleLiveState = {
-    isCaptureActive: () => false,
-    getLockedRecordingIds: () => new Set(),
-    recordingsWithPendingActions: () => new Set(),
-  };
 
   it('regression_429_server_added_field_does_not_survive_pull_edit_push', async () => {
     // Regression: #429 — https://github.com/Arsarneq/docent/issues/429
@@ -1571,7 +1584,7 @@ describe('sync — docent#429 the round trip the projection decides', () => {
       schema,
       validate,
       makeStoreAgreedOn(projectId, agreed),
-      idleLiveState,
+      LIVE,
     );
 
     assert.ok(
@@ -1733,11 +1746,6 @@ describe('sync — a project read at a lower same-major version (sync-protocol S
     readFileSync(join(FIXTURES_DIR, 'extension/v3.0.0.docent.json'), 'utf8'),
   );
   const { schema, validate } = platformAtVersion('extension', '3.4.2');
-  const LIVE = {
-    isCaptureActive: () => false,
-    getLockedRecordingIds: () => new Set(),
-    recordingsWithPendingActions: () => new Set(),
-  };
   /** The frozen export as project `n` at `schema_version`, and its local copy. */
   const project = (n, schema_version) => {
     const p = structuredClone(frozen);
@@ -1745,16 +1753,6 @@ describe('sync — a project read at a lower same-major version (sync-protocol S
     p.docent_format = { platform: 'extension', schema_version };
     const local = { ...structuredClone(p.project), recordings: structuredClone(p.recordings) };
     return { payload: p, local };
-  };
-  const storeOf = (state) => {
-    let saved = structuredClone(state);
-    return {
-      load: async () => structuredClone(saved),
-      save: async (next) => {
-        saved = structuredClone(next);
-      },
-      get: () => saved,
-    };
   };
 
   it("pushes a local edit of a lower same-major project under the client's own stamp, and leaves an unchanged one on the server as it was", async () => {
@@ -1817,5 +1815,138 @@ describe('sync — a project read at a lower same-major version (sync-protocol S
     assert.deepEqual(result.conflicts, []);
     assert.deepEqual(projects, [higher.local], 'the local edit stays here');
     assert.deepEqual(store.get().baselines[stampCaseId(3)], baselineBefore);
+  });
+});
+
+// The rows are those of the table in docs/api/sync-protocol.md §Overview. A row
+// whose behaviour changes on purpose changes in that table too.
+describe('sync — one recording through successive cycles (sync-protocol §Overview)', () => {
+  it('follows one recording through the table in docs/api/sync-protocol.md §Overview', async () => {
+    const PROJECT = stampCaseId(4);
+    const RECORDING = '01900000-0000-7000-8000-00000000000a';
+    const UNIT = `${PROJECT}:${RECORDING}`;
+    const step = (n, narration) => ({
+      uuid: `01900000-0000-7000-8000-0000000001${String(n).padStart(2, '0')}`,
+      logical_id: `01900000-0000-7000-8000-0000000001${String(n).padStart(2, '0')}`,
+      step_number: n,
+      created_at: '2026-01-01T00:00:00.000Z',
+      narration,
+      actions: [],
+      deleted: false,
+    });
+    const OLD_NAME = 'Submit a new expense report';
+    const NEW_NAME = 'Submit an expense report';
+
+    // The client and the server start agreed on the recording with two steps.
+    const agreed = makeProject(PROJECT, 'Expense report submission', [
+      { ...makeRecording(RECORDING, [step(1, 'one'), step(2, 'two')]), name: OLD_NAME },
+    ]);
+    const server = new Map([
+      [
+        PROJECT,
+        {
+          docent_format: stampFromSchema(STUB_SCHEMA),
+          project: { project_id: PROJECT, name: agreed.name, created_at: agreed.created_at },
+          recordings: structuredClone(agreed.recordings),
+        },
+      ],
+    ]);
+    const { puts } = mockServerOf(server);
+    const state = createEmptySyncState();
+    advanceBaseline(state, PROJECT, structuredClone(agreed));
+    const store = storeOf(state);
+    let local = [structuredClone(agreed)];
+
+    /**
+     * The cycle of row `row` on this client; returns its result and the
+     * recordings it wrote to the server, or null when it wrote nothing.
+     */
+    const cycle = async (row) => {
+      puts.clear();
+      const { result, projects } = await sync(
+        'https://srv.test',
+        null,
+        local,
+        STUB_SCHEMA,
+        passValidator,
+        store,
+        LIVE,
+      );
+      local = projects;
+      assert.deepEqual(result.errors, [], `row ${row} ends without an error`);
+      return { result, sent: puts.has(PROJECT) ? puts.get(PROJECT).recordings : null };
+    };
+    const here = () => local[0].recordings[0];
+    const incoming = () => store.get().snapshots[PROJECT].payload.recordings[0];
+    const baseline = () => store.get().baselines[PROJECT].agreedState.recordings[0];
+    const shape = (recording) => [recording.name, recording.steps.length];
+    const narrations = (recording) => recording.steps.map((s) => s.narration);
+    const stored = (kind) => Object.keys(store.get()[kind]);
+
+    // Row 1 — a third step was committed here: Changed-local-outgoing.
+    here().steps.push(step(3, 'three'));
+    const row1 = await cycle(1);
+    assert.deepEqual(shape(incoming()), [OLD_NAME, 2], 'row 1 pulls two steps');
+    assert.deepEqual(row1.sent?.map(shape), [[OLD_NAME, 3]], 'row 1 sends the local version');
+    assert.deepEqual(shape(baseline()), [OLD_NAME, 2], 'row 1 leaves the baseline at two steps');
+    assert.deepEqual(row1.result.review, [], 'row 1 holds nothing for review');
+    assert.deepEqual(row1.result.conflicts, [], 'row 1 records no conflict');
+    assert.deepEqual(shape(here()), [OLD_NAME, 3], 'row 1 changes nothing here');
+
+    // Row 2 — nothing changed: Already-converged.
+    const row2 = await cycle(2);
+    assert.deepEqual(shape(incoming()), [OLD_NAME, 3], 'row 2 pulls three steps');
+    assert.equal(row2.sent, null, 'row 2 sends nothing');
+    assert.deepEqual(shape(baseline()), [OLD_NAME, 3], 'row 2 advances the baseline');
+    assert.deepEqual(row2.result.review, [], 'row 2 holds nothing for review');
+    assert.deepEqual(row2.result.conflicts, [], 'row 2 records no conflict');
+    assert.deepEqual(shape(here()), [OLD_NAME, 3], 'row 2 changes nothing here');
+
+    // Row 3 — another client renamed the recording: Changed-incoming.
+    server.get(PROJECT).recordings[0].name = NEW_NAME;
+    const row3 = await cycle(3);
+    assert.deepEqual(shape(incoming()), [NEW_NAME, 3], 'row 3 pulls the new name');
+    assert.deepEqual(row3.result.review, [UNIT], 'row 3 holds the incoming version for review');
+    assert.deepEqual(stored('reviews'), [UNIT], 'row 3 stores the review');
+    assert.deepEqual(row3.result.conflicts, [], 'row 3 records no conflict');
+    assert.deepEqual(shape(here()), [OLD_NAME, 3], 'row 3 changes nothing here');
+    assert.equal(row3.sent, null, 'row 3 sends nothing, so not the local version');
+    assert.deepEqual(shape(baseline()), [OLD_NAME, 3], 'row 3 leaves the baseline as it was');
+
+    // Row 4 — the user accepted the review; then a step was committed here, and
+    // another client committed a different one: Diverged.
+    const decided = store.get();
+    const accepted = acceptReview(decided, local, UNIT);
+    assert.equal(accepted.ok, true, 'before row 4, the review of row 3 is accepted');
+    await store.save(decided);
+    local = accepted.projects;
+    assert.deepEqual(
+      shape(here()),
+      [NEW_NAME, 3],
+      'before row 4, accepting adopts the incoming version here',
+    );
+    assert.deepEqual(
+      shape(baseline()),
+      [NEW_NAME, 3],
+      'before row 4, accepting advances the baseline to it',
+    );
+    here().steps.push(step(4, 'four, here'));
+    server.get(PROJECT).recordings[0].steps.push(step(5, 'four, there'));
+    const row4 = await cycle(4);
+    assert.deepEqual(
+      [incoming().name, narrations(incoming())],
+      [NEW_NAME, ['one', 'two', 'three', 'four, there']],
+      "row 4 pulls the other client's four steps",
+    );
+    assert.deepEqual(row4.result.conflicts, [UNIT], 'row 4 records a conflict');
+    assert.deepEqual(stored('conflicts'), [UNIT], 'row 4 stores the conflict');
+    assert.deepEqual(row4.result.review, [], 'row 4 holds nothing for review');
+    assert.deepEqual(
+      [here().name, narrations(here())],
+      [NEW_NAME, ['one', 'two', 'three', 'four, here']],
+      'row 4 changes nothing here',
+    );
+    assert.equal(row4.sent, null, 'row 4 sends nothing, so not the local version');
+    assert.deepEqual(shape(baseline()), [NEW_NAME, 3], 'row 4 leaves the baseline as it was');
   });
 });
