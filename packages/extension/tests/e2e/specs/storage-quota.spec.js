@@ -20,6 +20,7 @@
  */
 
 import { test as base, expect, chromium } from '../helpers/guarded-test.js';
+import { waitForPanelStart, waitForWorkerStart } from '../helpers/extension-started.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -48,42 +49,12 @@ const test = base.extend({
     } else {
       sw = await context.waitForEvent('serviceworker');
     }
+    await waitForWorkerStart(sw);
     await use(sw);
   },
 });
 
-/**
- * Wait until the SW's onInstalled init reset has settled, so a test that writes
- * storage isn't clobbered by the async reset. Mirrors the proven helper in
- * service-worker-lifecycle.spec.js.
- */
-async function waitForInitSettled(context, serviceWorker) {
-  const liveWorker = () => {
-    const workers = context.serviceWorkers();
-    return workers.length > 0 ? workers[workers.length - 1] : serviceWorker;
-  };
-  await expect
-    .poll(
-      async () =>
-        liveWorker().evaluate(async () => {
-          await chrome.storage.local.set({ __initSentinel: 'ready' });
-          await new Promise((r) => setTimeout(r, 50));
-          const { __initSentinel } = await chrome.storage.local.get('__initSentinel');
-          return __initSentinel;
-        }),
-      { timeout: 5000 },
-    )
-    .toBe('ready');
-  await liveWorker().evaluate(async () => {
-    await chrome.storage.local.remove('__initSentinel');
-  });
-}
-
 test.describe('Storage quota exhaustion (#90)', () => {
-  test.beforeEach(async ({ context, serviceWorker }) => {
-    await waitForInitSettled(context, serviceWorker);
-  });
-
   test('a quota-exceeded write does not corrupt already-stored projects', async ({
     serviceWorker,
   }) => {
@@ -243,14 +214,11 @@ test.describe('Storage quota exhaustion (#90)', () => {
 });
 
 test.describe('Storage-quota warning + pause (#127)', () => {
-  test.beforeEach(async ({ context, serviceWorker }) => {
-    await waitForInitSettled(context, serviceWorker);
-  });
-
   async function openPanel(context, serviceWorker) {
     const extensionId = serviceWorker.url().match(/chrome-extension:\/\/([^/]+)/)[1];
     const panel = await context.newPage();
     await panel.goto(`chrome-extension://${extensionId}/sidepanel/index.html`);
+    await waitForPanelStart(panel);
     return panel;
   }
 

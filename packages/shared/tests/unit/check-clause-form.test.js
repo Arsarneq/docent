@@ -1,7 +1,7 @@
 /**
  * check-clause-form.test.js — Unit tests for the clause-form check
  * (scripts/check-clause-form.js): a rule has one home, and a unit of a
- * clause that grew is listed for review. The suite drives the verdicts through
+ * clause that grew is listed. The suite drives the verdicts through
  * `main` over an injected registry, injected documents and an injected baseline
  * — an issue linked from two clauses and a run of words standing in two clauses
  * each red naming the clauses, a baseline entry admits exactly the case it
@@ -24,7 +24,7 @@ import {
   issueLinks,
   main,
 } from '../../../../scripts/check-clause-form.js';
-import { GROWTH_ANSWER, REGISTRY_PATH, summaryCell } from '../../../../scripts/governance-data.js';
+import { GROWTH_HEADING, REGISTRY_PATH, summaryCell } from '../../../../scripts/governance-data.js';
 
 const ROOT = resolve(import.meta.dirname, '..', '..', '..', '..');
 const DOC_A = 'docs/a.md';
@@ -293,7 +293,7 @@ describe('main — the units of a clause that grew since the base', () => {
   const UNIT = 'a unit (a paragraph, a list item or a table row)';
   const NONE = `note: no unit of a clause grew since ${BASE_REF}.`;
   const heading = (count) =>
-    `note: ${count} unit(s) of a clause grew since ${BASE_REF}. ${GROWTH_ANSWER}`;
+    `note: ${count} unit(s) of a clause grew since ${BASE_REF}. ${GROWTH_HEADING}`;
   const grew = (line, was, now, doc = DOC_A, clause = 'AA-1') =>
     `  ${doc}:${line}: ${clause}: ${UNIT} grew from ${was} to ${now} words`;
   const one = (now, base, doc = DOC_A) =>
@@ -479,7 +479,7 @@ describe('main — the units of a clause that grew since the base', () => {
       [
         `### Units of a clause that grew since ${BASE_REF}`,
         '',
-        GROWTH_ANSWER,
+        GROWTH_HEADING,
         '',
         '| Document | Line | Clause | Before | Now |',
         '| --- | --- | --- | --- | --- |',
@@ -491,10 +491,10 @@ describe('main — the units of a clause that grew since the base', () => {
 });
 
 describe('what the two growth lists share', () => {
-  it('the answer names who answers a list and where the rule stands', () => {
+  it('the heading says what to do with a list and where the rules stand', () => {
     assert.equal(
-      GROWTH_ANSWER,
-      "This does not fail: the pull request's reviewer answers each (docs/guides/docs-governance.md, Writing docs).",
+      GROWTH_HEADING,
+      'This does not fail. Hold each to the rules for writing docs (docs/guides/docs-governance.md, Writing docs).',
     );
   });
 

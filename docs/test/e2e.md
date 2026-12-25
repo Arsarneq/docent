@@ -34,7 +34,7 @@ Where to look:
 6. Wait for the captured stream to [settle](#settle-waits), then read `pendingActions` from `chrome.storage.local` **via the service worker** (only extension contexts can reach extension storage).
 7. Assert the captured actions: typically the exact action-type sequence plus the fields the scenario is about.
 
-Panel and service-worker specs skip the page server. They open `chrome-extension://<id>/sidepanel/index.html` directly and drive the real panel UI, or `evaluate` against the service worker to exercise its message protocol.
+Panel and service-worker specs skip the page server. They open `chrome-extension://<id>/sidepanel/index.html` directly and, once the panel has [started](#extension-start), drive the real panel UI, or `evaluate` against the service worker to exercise its message protocol.
 
 ## Harness contract
 
@@ -54,6 +54,22 @@ The convention is deliberate. A `window` readiness flag would fail twice over:
 Readiness flows recorder → service worker → test, never through the page.
 
 Every wait for capture readiness goes through these helpers, after **every** navigation. The old document's recorder dies with it, and the new document has no recorder until the service worker re-injects on its `webNavigation.onCompleted`. Acting before the beacon races the injection.
+
+### Extension start
+
+A fresh browser's extension may still be starting when Playwright hands the test its worker or its panel page.
+
+- The worker's start writes storage keys of its own: the keys its install handler seeds and the storage pressure state its restore publishes ([extension runtime](../architecture/application/extension/runtime.md#startup)). A value a test writes to one of them before the start has written it is overwritten.
+- The panel page shows the projects view from its static HTML. Its script ends its start by loading the project list and showing that view again, over whatever view a test has opened in between. So a visible projects view does not say the panel has started, and a fixed wait does not either.
+
+`helpers/extension-started.js` holds a wait for each; its comments say when one times out or can return early.
+
+| Helper                              | Returns when                                                 | A spec awaits it                                                                                                                 |
+| ----------------------------------- | ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| `waitForWorkerStart(serviceWorker)` | The start's writes are in storage                            | In its `serviceWorker` fixture, when a test of the spec writes one of those keys directly with a value the start would change    |
+| `waitForPanelStart(page)`           | The panel page has drawn a project list, an empty one or not | After it opens or reloads the panel page, before it uses the panel's controls, unless the spec makes the first list fail to load |
+
+`extension-start.spec.js` holds each wait to its state. No check holds a spec to the waits. A scan of the specs would, for a panel page opened without `waitForPanelStart` and a direct write of a start key without `waitForWorkerStart`, with a named exception for each place the table does not ask for one. Until then, a spec that acts too early shows as a test that fails on some attempts, with its written state gone or its view replaced by the projects list.
 
 ### Worker-state handle
 
@@ -128,6 +144,7 @@ The `specs/` suite is exactly the test files below: every spec or test file Play
 | `frame-trust.spec.js` | The drop side of [ECP-3](../architecture/application/extension/capture-principles.md#frame-trust-and-readiness): a forged `APPEND_ACTION` from a non-frame sender leaves the action stream empty, pinning that every append routes through the trust gate, while a genuine recorded-frame action is appended. The frame-trust unit tests pin the gate's individual rejection branches. |
 | `storage-quota.spec.js` | Quota exhaustion: failing writes corrupt no stored projects, export keeps working, clearing frees space. Also the warn/pause machine of [ECP-11](../architecture/application/extension/capture-principles.md#storage-pressure): per-band panel banners, auto-pause at the warn threshold, user override, resume on freed space. |
 | `storage-quota-live-capture.spec.js` | The paused gate under live capture: an action performed while paused is dropped; after the user's override the next action is captured. |
+| `extension-start.spec.js` | The two start waits of [Extension start](#extension-start): the worker's start wait does not return while the project list or the storage pressure state is missing from storage, and the panel's start wait does not return while the answer to the first project list request is held back. |
 | `isolation-guard.spec.js` | The [isolation guard](#isolation-guard): each kind of leak it names, what it stops, and what is no leak. Each case runs one file of `isolation-fixtures/` in a runner of its own. |
 
 ### Panel UI
@@ -205,7 +222,7 @@ npm run test:e2e
 - **After any further navigation**, wait for readiness again: a fresh URL plus `waitForFrameReady`, or `waitForFrameReadySince` when the URL repeats.
 - **An event the input causes** (a file chooser, a dialog, a new page): start the wait before the input. Playwright turns its file chooser interception on without waiting for it, so a round trip to the page goes between the two: a click's actionability checks are one, a bare `keyboard.press` has none, and a `focus` before it serves.
 - **Every spec** takes `test` from the suite's guarded test, and ends what it starts: the [isolation guard](#isolation-guard) states the rule and its check.
-- **Panel or service-worker behavior**: copy the `panelPage` fixture pattern (open `sidepanel/index.html` by extension id) or `evaluate` against the `serviceWorker` fixture directly.
+- **Panel or service-worker behavior**: copy the `panelPage` fixture pattern (open `sidepanel/index.html` by extension id, then `waitForPanelStart`) or `evaluate` against the `serviceWorker` fixture directly. [Extension start](#extension-start) states when each wait is needed.
 - A new spec or test file under `specs/` is discovered by the rule [What the suite covers](#what-the-suite-covers) states; update the suite tables under that heading. What a new file, and the clause rows that pin it, must also satisfy is in [Extending the docs governance](../guides/docs-governance.md#what-each-kind-of-change-keeps-green).
 - Write for four attempts: fresh context per attempt, no reliance on prior state, and waits keyed to observable signals (readiness, settle), not durations. A helper or spec that writes its own deadline-bounded poll builds it on the shared poll in `helpers/deadline-poll.js`. An assertion-shaped wait keeps Playwright's `expect.poll`.
 - A storage key a spec introduces for its own use takes the `__` prefix, which no extension storage key carries ([extension runtime ERT-3](../architecture/application/extension/runtime.md#storage-keys-and-write-ownership)).

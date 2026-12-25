@@ -182,6 +182,17 @@ Whether the platform or the application's code opened the context does not chang
 
 A context that materializes with no user action behind it (a notification window, or one a page's own interval opens, for example) is an effect under CP-6 until a user action is taken in it, and that action establishes it (SF-10); a timer a user action armed does not cut the chain (CP-8).
 
+Ahead of an action in a context the recording has not introduced, a `context_switch` into it is written, with the action's timestamp, so that the action follows its context's establishment (SF-10). Whether a `context_close` takes such a switch, each platform's clause states (DCP-20, ECP-19).
+
+A context counts as introduced once a `context_switch` or a `context_open` into it is written into the recording. The recording's first context needs neither; each platform's clause states which context that is (DCP-20, ECP-19).
+
+What a recording has introduced is kept for each recording apart. It outlives a capture's stop, for a span each platform's clause states. The two rows cover every capture start:
+
+| The capture starts                                                                                                                                   | A context counts as introduced                                                                                                                                                                                                                                                                                                                                                                                 |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Again in a recording captured in within that span (after a step commit, after a pause, for a re-record or on a return to the recording, for example) | Where a capture in that recording introduced it and the recording still has an entry in it, over every version of its steps (SF-10) and the step's pending actions; in a re-record the actions waiting for the next step do not count, since a later Clear can throw them away. A context only the discarded actions were in (the step's Clear, a cancelled re-record) takes a switch ahead of its next action |
+| In a recording not captured in within that span                                                                                                      | Nowhere yet: the first action in each context takes its switch, save the recording's first context in a recording that holds no entry                                                                                                                                                                                                                                                                          |
+
 ---
 
 ## Sensitive Values

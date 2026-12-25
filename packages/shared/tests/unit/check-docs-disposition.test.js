@@ -1049,6 +1049,7 @@ const MUTATION_DOC = 'docs/test/strategy/mutation.md';
 const SCORECARD_WORKFLOW = '.github/workflows/scorecard.yml';
 const AUDIT_WORKFLOW = '.github/workflows/docs-disposition-audit.yml';
 const PIN_HISTORY_WORKFLOW = '.github/workflows/pin-history.yml';
+const STALE_BRANCHES_WORKFLOW = '.github/workflows/stale-branches.yml';
 
 /** The workflow inventory's trigger column, read by name rather than position. */
 const RUNS_ON_HEADER = 'Runs on';
@@ -1058,12 +1059,28 @@ const Cadence = MUTATION_CADENCE[0].toUpperCase() + MUTATION_CADENCE.slice(1);
 
 /**
  * The cadence a cron shape denotes, capitalised as a guide cell opens with it:
- * one fixed day-of-week with day-of-month and month unrestricted runs once a
- * week. A shape this reader does not model has no word here — the field cases
- * beside it are what red on such a schedule, and this stays null.
+ * at one fixed time, with day-of-month and month unrestricted, one fixed
+ * day-of-week runs once a week and an unrestricted one runs once a day. A shape
+ * this reader does not model has no word here — the field cases beside it are
+ * what red on such a schedule, and this stays null.
  */
-const cadenceOf = ({ dom, month, dow }) =>
-  /^[0-6]$/.test(dow) && dom === '*' && month === '*' ? 'Weekly' : null;
+const cadenceOf = ({ minute, hour, dom, month, dow }) => {
+  if (!/^\d+$/.test(minute) || !/^\d+$/.test(hour) || dom !== '*' || month !== '*') return null;
+  if (dow === '*') return 'Daily';
+  return /^[0-6]$/.test(dow) ? 'Weekly' : null;
+};
+
+/**
+ * The words a schedule's days are named by in each place that states them: how
+ * the guide's table cell opens, how the section's trigger phrase opens, and
+ * what the cron comment names.
+ */
+const dayWords = (wf) => {
+  if (cadenceOf(cronFields(wf)) === 'Daily')
+    return { cell: 'Daily;', phrase: '(every day, ', comment: 'Every day' };
+  const day = scheduledDay(wf);
+  return { cell: `Weekly (${day}s)`, phrase: `(${day}s, `, comment: day };
+};
 
 /**
  * A `#`-headed section's body: the lines between its heading and the next
@@ -1168,6 +1185,11 @@ const SCHEDULED_WORKFLOWS = [
     file: PIN_HISTORY_WORKFLOW,
     headingStem: 'pin-history probe',
     triggerPhrase: '(Wednesdays, plus manual dispatch)',
+  },
+  {
+    file: STALE_BRANCHES_WORKFLOW,
+    headingStem: 'stale-branch cleanup',
+    triggerPhrase: '(every day, plus manual dispatch)',
   },
 ];
 
@@ -1506,19 +1528,15 @@ describe('the scheduled cadences — every guide cell welded to its own cron', (
       );
     });
 
-    it(`${file}'s cron names one day a week`, () => {
+    it(`${file}'s cron names one day a week, or every day`, () => {
       const { dow, dom, month } = cronFields(file);
-      assert.match(dow, /^[0-6]$/, `${file}: the day-of-week must name one day`);
-      assert.equal(
-        dom,
-        '*',
-        `${file}: a restricted day-of-month makes the run monthly, not weekly`,
-      );
-      assert.equal(month, '*', `${file}: a restricted month makes the run yearly, not weekly`);
+      assert.match(dow, /^([0-6]|\*)$/, `${file}: the day-of-week must name one day, or every day`);
+      assert.equal(dom, '*', `${file}: a restricted day-of-month makes the run monthly`);
+      assert.equal(month, '*', `${file}: a restricted month makes the run yearly`);
     });
 
     it(`the CI guide's table row for ${file} opens with the cadence and day its cron sets`, () => {
-      const opening = `${cadenceOf(cronFields(file))} (${scheduledDay(file)}s)`;
+      const opening = dayWords(file).cell;
       const when = triggerCell(file);
       assert.ok(
         when.startsWith(opening),
@@ -1530,10 +1548,10 @@ describe('the scheduled cadences — every guide cell welded to its own cron', (
       // The phrase is pinned verbatim, so a reworded trigger sentence reds here
       // rather than passing on the day alone; whitespace runs collapse on both
       // sides, since the guide may wrap a phrase across lines.
-      const day = scheduledDay(file);
+      const opening = dayWords(file).phrase;
       assert.ok(
-        triggerPhrase.startsWith(`(${day}s, `),
-        `the trigger phrase for ${file} must open with ${day}s, the day its cron sets (phrase: "${triggerPhrase}")`,
+        triggerPhrase.startsWith(opening),
+        `the trigger phrase for ${file} must open with "${opening}", the days its cron sets (phrase: "${triggerPhrase}")`,
       );
       const heading = guideHeadingOf({ file, guideHeading, headingStem });
       const section = headingSection(repoFile(CI_GUIDE), heading).replace(/\s+/g, ' ');
@@ -1606,11 +1624,11 @@ describe('the scheduled cadences — every guide cell welded to its own cron', (
       assert.ok(line.includes('#'), `${file}: the cron line must carry its comment`);
       const comment = line.slice(line.indexOf('#'));
       const { minute, hour } = cronFields(file);
-      const day = scheduledDay(file);
+      const days = dayWords(file).comment;
       const time = `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
       assert.ok(
-        comment.includes(day),
-        `${file}: the cron comment must name ${day}, the day its own day-of-week field sets (comment: "${comment.trim()}")`,
+        comment.includes(days),
+        `${file}: the cron comment must name "${days}", as its own day-of-week field sets (comment: "${comment.trim()}")`,
       );
       assert.ok(
         comment.includes(time),

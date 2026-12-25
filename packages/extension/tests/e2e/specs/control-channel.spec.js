@@ -10,6 +10,7 @@
  */
 
 import { test as base, expect, chromium } from '../helpers/guarded-test.js';
+import { waitForPanelStart, waitForWorkerStart } from '../helpers/extension-started.js';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
@@ -144,6 +145,7 @@ const test = base.extend({
 
   serviceWorker: async ({ context }, use) => {
     const sw = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
+    await waitForWorkerStart(sw);
     await use(sw);
   },
 
@@ -154,7 +156,7 @@ const test = base.extend({
   panelPage: async ({ context, extensionId }, use) => {
     const page = await context.newPage();
     await page.goto(`chrome-extension://${extensionId}/sidepanel/index.html`);
-    await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 10000 });
+    await waitForPanelStart(page);
     await use(page);
     if (!page.isClosed()) await page.close();
   },
@@ -231,7 +233,7 @@ test.describe('Local control channel', () => {
     await panelPage.click('#btn-control-channel');
     await panelPage.check('#control-channel-allow-export');
     await panelPage.reload();
-    await panelPage.waitForSelector('#view-projects:not(.hidden)', { timeout: 10000 });
+    await waitForPanelStart(panelPage);
     await panelPage.click('#btn-control-channel');
     await expect(panelPage.locator('#control-channel-allow-export')).not.toBeChecked();
     await expect(panelPage.locator('#control-channel-allow-export')).toHaveAttribute(
@@ -420,13 +422,6 @@ test.describe('Local control channel', () => {
     localProcess,
     serviceWorker,
   }) => {
-    const readQuota = () =>
-      serviceWorker.evaluate(
-        async () => (await chrome.storage.local.get('docentStorageQuota')).docentStorageQuota,
-      );
-    // The worker publishes its first reading on start; wait for it, so the
-    // states written below are not overwritten by it.
-    await expect.poll(async () => (await readQuota())?.band).toBe('ok');
     const { connection } = await pair(panelPage, localProcess);
     expect((await command(connection, 's0', 'status')).notices).toEqual([]);
 
@@ -657,7 +652,7 @@ test.describe('Local control channel', () => {
 
     const reopened = await context.newPage();
     await reopened.goto(`chrome-extension://${extensionId}/sidepanel/index.html`);
-    await reopened.waitForSelector('#view-projects:not(.hidden)', { timeout: 10000 });
+    await waitForPanelStart(reopened);
     await expect(reopened.locator('#control-channel-indicator')).toBeHidden();
     await reopened.waitForTimeout(500);
     expect(localProcess.connectionCount()).toBe(0);
@@ -752,7 +747,7 @@ test.describe('Local control channel', () => {
 
     const otherPage = await context.newPage();
     await otherPage.goto(`chrome-extension://${extensionId}/sidepanel/index.html`);
-    await otherPage.waitForSelector('#view-projects:not(.hidden)', { timeout: 10000 });
+    await waitForPanelStart(otherPage);
     const second = await pair(otherPage, localProcess, { allowExport: true });
     // The second project becomes the service worker's worker-wide active one.
     await command(second.connection, 'p', 'project.create', { name: 'Beta' });
@@ -776,7 +771,7 @@ test.describe('Local control channel', () => {
   async function pairSecondPanel(context, extensionId, localProcess) {
     const otherPage = await context.newPage();
     await otherPage.goto(`chrome-extension://${extensionId}/sidepanel/index.html`);
-    await otherPage.waitForSelector('#view-projects:not(.hidden)', { timeout: 10000 });
+    await waitForPanelStart(otherPage);
     const { connection } = await pair(otherPage, localProcess);
     return { otherPage, connection };
   }
@@ -877,7 +872,7 @@ test.describe('Local control channel', () => {
     // Another panel deletes the project this panel is capturing in.
     const other = await context.newPage();
     await other.goto(`chrome-extension://${extensionId}/sidepanel/index.html`);
-    await other.waitForSelector('#view-projects:not(.hidden)', { timeout: 10000 });
+    await waitForPanelStart(other);
     await oncePanelDialog(other, (d) => d.accept());
     await other
       .locator('#project-list li', { hasText: 'Alpha' })

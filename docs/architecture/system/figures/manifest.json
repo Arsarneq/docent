@@ -1,9 +1,9 @@
 {
   "tool": "likec4@1.62.0",
-  "sources": "6afbc4617b72df1b0ceec617b9919b7cc32423a118ffdd6f04bd3c70dc75d411",
+  "sources": "3ca7ca5fe74dbec4bc896615b5fec25f0bb01fe5490447288ea368b056eda07c",
   "pictures": {
-    "context.png": "32f1d2a21298db8bde83f50807d0392a2c331a388d7e00f2671ae17f2aa63ef3",
-    "desktop.png": "010ce1db958cbf7656fbf62eb5cd6677f25f6905c1bb0305d14942c0b46aeb74",
+    "context.png": "def013dfc3f3b2fa95851b7511f901cafa29e4046a6814c95f54f929f3c9d24d",
+    "desktop.png": "ff7e06ea6f21f762f2fec33520275d91d02487fb3d67279b88dc1ba23c571644",
     "desktopStep.png": "948384285dabbb740c406159a86d5bac31a6704d34b43578211d568972eeca53",
     "extension.png": "73880f39cb2216c70e95816db634be66e6c26553426992045304341daeb864b2",
     "extensionStep.png": "e6d0f42aac4c9d57382b16fa9f11c2536732f38c7a47c1b7a2fad5ee1d06f232",
