@@ -371,6 +371,11 @@
       "governed-by": ["docs/guides/ci.md", "docs/test/unit.md"]
     },
     {
+      "path": "packages/shared/tests/unit/install-system-packages.test.js",
+      "reason": "Unit test of the composite action that installs Ubuntu packages in CI: it holds the action's script to what the CI guide states about a slow mirror, and the suite workflow to the action.",
+      "governed-by": ["docs/guides/ci.md", "docs/test/unit.md"]
+    },
+    {
       "path": "packages/shared/tests/unit/report-clause-doc-words.test.js",
       "reason": "Unit tests for the word report over the documents that hold clauses.",
       "governed-by": ["docs/test/unit.md"]
