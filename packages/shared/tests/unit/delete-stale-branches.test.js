@@ -10,13 +10,14 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import yaml from 'js-yaml';
 import {
   MAX_AGE_DAYS,
   PREFIXES,
+  RefusedError,
   main,
   pushDeletion,
 } from '../../../../scripts/delete-stale-branches.js';
@@ -39,11 +40,14 @@ const sha = (n) => String(n).padStart(40, '0');
  * @param {object[]} [world.pulls] the open pull requests: head, base
  * @param {(path: string, nth: number) => object | Error | undefined} [world.answer] an answer
  *   given in place of the ordinary one to the nth request of that path
- * @param {(name: string) => boolean} [world.refuse] the deletions refused
+ * @param {(name: string) => Error | undefined} [world.fail] what a branch's deletion fails with
  * @param {string[]} [args] the command line
  * @returns {Promise<{ code: number, deleted: string[][], log: string, error: string, asked: string[] }>}
  */
-async function run({ branches, pulls = [], answer = () => undefined, refuse = () => false }, args) {
+async function run(
+  { branches, pulls = [], answer = () => undefined, fail = () => undefined },
+  args,
+) {
   const deleted = [];
   const lines = { log: [], error: [] };
   const asked = [];
@@ -86,7 +90,8 @@ async function run({ branches, pulls = [], answer = () => undefined, refuse = ()
     now: NOW,
     request,
     deleteRef: async (name, tip) => {
-      if (refuse(name)) throw new Error('stale info');
+      const failure = fail(name);
+      if (failure) throw failure;
       deleted.push([name, tip]);
     },
     log: (line) => lines.log.push(line),
@@ -256,14 +261,25 @@ describe('delete-stale-branches — an answer it cannot read', () => {
   });
 });
 
-describe('delete-stale-branches — a deletion that is refused', () => {
-  it('reports it, deletes the others, and is red', async () => {
-    const branches = [STALE, { ...STALE, name: 'claude/other', tip: sha(2) }];
-    const r = await run({ branches, refuse: (name) => name === 'claude/old' }, ['--delete']);
+describe('delete-stale-branches — a deletion that fails', () => {
+  const branches = [STALE, { ...STALE, name: 'claude/other', tip: sha(2) }];
+
+  it('reports a refused one, deletes the others, and is red', async () => {
+    const fail = (name) => (name === 'claude/old' ? new RefusedError('stale info') : undefined);
+    const r = await run({ branches, fail }, ['--delete']);
     assert.equal(r.code, 1);
     assert.deepEqual(r.deleted, [['claude/other', sha(2)]]);
     assert.match(r.error, /claude\/old was not deleted: stale info/);
     assert.doesNotMatch(r.log, /^deleted claude\/old/m);
+  });
+
+  it('stops at one whose outcome is not known, and says so', async () => {
+    const fail = () => new Error('the remote end hung up');
+    const r = await run({ branches, fail }, ['--delete']);
+    assert.equal(r.code, 2);
+    assert.match(r.error, /whether claude\/old was deleted is not known: the remote end hung up/);
+    assert.match(r.error, /No further branch is deleted/);
+    assert.doesNotMatch(r.error, /claude\/other/);
   });
 });
 
@@ -306,7 +322,9 @@ describe('delete-stale-branches — the push that deletes', () => {
         process.chdir(before);
       }
     };
-    return { url, other, tip, heads, move, pushFromCheckout };
+    const hook = (name, script) =>
+      writeFileSync(path.join(url, 'hooks', name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+    return { url, other, tip, heads, move, hook, pushFromCheckout };
   }
 
   it('deletes that branch and no other', (t) => {
@@ -319,8 +337,28 @@ describe('delete-stale-branches — the push that deletes', () => {
   it('is refused, with what git says, when the branch has moved', (t) => {
     const { url, tip, heads, move, pushFromCheckout } = repositories(t, ['claude/a', 'main']);
     move('claude/a');
-    assert.throws(() => pushFromCheckout({ name: 'claude/a', tip }), /stale info/);
+    assert.throws(() => pushFromCheckout({ name: 'claude/a', tip }), {
+      constructor: RefusedError,
+      message: /stale info/,
+    });
     assert.deepEqual(heads(url), ['claude/a', 'main']);
+  });
+
+  it('is refused when the repository declines it', (t) => {
+    const { url, tip, heads, hook, pushFromCheckout } = repositories(t, ['claude/a', 'main']);
+    hook('pre-receive', 'exit 1');
+    assert.throws(() => pushFromCheckout({ name: 'claude/a', tip }), RefusedError);
+    assert.deepEqual(heads(url), ['claude/a', 'main']);
+  });
+
+  it('is not called refused when the other side goes away before it answers', (t) => {
+    const { url, tip, heads, hook, pushFromCheckout } = repositories(t, ['claude/a', 'main']);
+    hook('reference-transaction', '[ "$1" = committed ] && kill -9 $PPID; exit 0');
+    assert.throws(
+      () => pushFromCheckout({ name: 'claude/a', tip }),
+      (e) => !(e instanceof RefusedError),
+    );
+    assert.deepEqual(heads(url), ['main'], 'the branch is gone, so a refusal would be untrue');
   });
 
   it('goes to the address it is given, not to the origin of the checkout it runs in', (t) => {
@@ -355,9 +393,8 @@ describe('delete-stale-branches — the workflow that runs it', () => {
   it('gives the token to the one step that needs it', () => {
     const checkout = job.steps.find((s) => s.uses?.startsWith('actions/checkout@'));
     assert.equal(checkout.with['persist-credentials'], false);
-    const holders = job.steps.filter((s) => JSON.stringify(s).includes('github.token'));
-    assert.deepEqual(holders, [step]);
-    assert.equal(workflow.env.GH_TOKEN ?? job.env?.GH_TOKEN, undefined);
+    assert.equal(step.env.GH_TOKEN, '${{ github.token }}');
+    assert.equal(source.match(/github\.token|secrets\b/g).length, 1, 'the token is named once');
   });
 
   it('deletes only on a manual run whose input is ticked', () => {

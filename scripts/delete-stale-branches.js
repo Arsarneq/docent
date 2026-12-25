@@ -12,13 +12,15 @@
  * Everything is read and judged before the first deletion. An answer that
  * cannot be read there means that nothing is deleted. Right before each
  * deletion GitHub is asked once more for an open pull request on that branch,
- * and an answer that cannot be read there ends the run. A deletion holds only while the branch is still
- * at the commit that was judged.
+ * and an answer that cannot be read there ends the run. A deletion holds only
+ * while the branch is still at the commit that was judged. A refused one leaves
+ * the branch, and the run goes on; one whose outcome is not known ends the run.
  *
  * Exit codes:
  *   0 — every stale branch was listed or, with `--delete`, deleted
  *   1 — a deletion was refused; the other stale branches were still deleted
- *   2 — an answer could not be read, or the command line was not understood
+ *   2 — an answer could not be read, a deletion's outcome is not known, or the
+ *       command line was not understood
  *
  * Usage:
  *   GH_TOKEN=... GITHUB_REPOSITORY=owner/repo node scripts/delete-stale-branches.js [--delete]
@@ -44,6 +46,9 @@ const MAX_PAGES = 50;
 
 /** An answer this run could not read. */
 class ReadError extends Error {}
+
+/** A deletion that was not made: git or GitHub named it as refused. */
+export class RefusedError extends Error {}
 
 /** A field of an answer, refused unless it is a string that says something. */
 function text(value, what) {
@@ -146,7 +151,8 @@ async function judge({ repo, now, request }) {
  * @param {(path: string) => Promise<{ status: number, body: any }>} seams.request
  *   GitHub's REST reader
  * @param {(name: string, tip: string) => Promise<void>} seams.deleteRef deletes the
- *   branch if it is still at that commit, and throws when it was not deleted
+ *   branch if it is still at that commit; throws a `RefusedError` when it was not
+ *   deleted, and any other error when that is not known
  * @param {(line: string) => void} seams.log
  * @param {(line: string) => void} seams.error
  * @returns {Promise<number>}
@@ -178,6 +184,8 @@ export async function main({ args, repo, now, request, deleteRef, log, error }) 
         await deleteRef(name, tip);
         log(`deleted ${name}, which was at ${tip}`);
       } catch (e) {
+        if (!(e instanceof RefusedError))
+          throw new ReadError(`whether ${name} was deleted is not known: ${e.message}`);
         refused++;
         error(`✗ ${name} was not deleted: ${e.message}`);
       }
@@ -198,17 +206,25 @@ export async function main({ args, repo, now, request, deleteRef, log, error }) 
  * @param {string} branch.name
  * @param {string} branch.tip the commit the branch must still be at
  * @param {NodeJS.ProcessEnv} [branch.env] the environment git runs in
- * @throws when git refuses the push, with what git said
+ * @throws {RefusedError} when git's report names the push as refused, with why;
+ *   any other failure is another error, since the branch may be gone
  */
 export function pushDeletion({ url, name, tip, env }) {
   const ref = `refs/heads/${name}`;
   try {
-    execFileSync('git', ['push', '--quiet', `--force-with-lease=${ref}:${tip}`, url, `:${ref}`], {
-      env,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    execFileSync(
+      'git',
+      ['push', '--porcelain', `--force-with-lease=${ref}:${tip}`, url, `:${ref}`],
+      {
+        env,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    );
   } catch (e) {
+    // The report has one line per branch: a `!`, the branch, and why it stands.
+    const refusal = /^!\t.*\t(\[(?:remote )?rejected\].*)$/m.exec(e.stdout ?? '');
+    if (refusal) throw new RefusedError(refusal[1], { cause: e });
     throw new Error(String(e.stderr || e.message).trim(), { cause: e });
   }
 }

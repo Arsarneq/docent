@@ -32,9 +32,8 @@ jobs:
       pull-requests: read # the open pull requests, whose branches stay
     # A ceiling, not a budget: one checkout, one Node setup, and a few requests
     # per branch. A listing of 13 branches took four seconds from a developer
-    # host, and the workflow has no runs on `main` to measure yet, so the bound
-    # sits far above that one run. The script's step carries its own bound below
-    # this one.
+    # host, and the bound sits far above that. The script's step carries its own
+    # bound below this one.
     timeout-minutes: 15
     runs-on: ubuntu-latest
     steps:

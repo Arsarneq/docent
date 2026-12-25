@@ -284,11 +284,12 @@ The scheduled run only lists the stale branches, each with its last commit. A ma
 
 When the run is red, its log says which branches were deleted before it ended:
 
-| What happened                                                                                        | What was deleted                                    |
-| ---------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| A part of what it reads first could not be read                                                      | Nothing                                             |
-| The open pull requests could not be read again just before a deletion, or the run met its time bound | The branches taken before that; the run stops there |
-| GitHub refused a deletion, for example because the branch had just moved                             | Not that branch; the run goes on with the next one  |
+| What happened                                                                                        | What was deleted                                                          |
+| ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| A part of what it reads first could not be read                                                      | Nothing                                                                   |
+| The open pull requests could not be read again just before a deletion, or the run met its time bound | The branches taken before that; the run stops there                       |
+| GitHub gave no answer that says whether a deletion was made                                          | The branches taken before that, and perhaps that one; the run stops there |
+| GitHub refused a deletion, for example because the branch had just moved                             | Not that branch; the run goes on with the next one                        |
 
 ### Scorecard
 
