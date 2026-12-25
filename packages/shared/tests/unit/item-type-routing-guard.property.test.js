@@ -31,7 +31,7 @@
  * interface is NOT rejected as wrong-interface, and the OTHER interface is
  * rejected as wrong-interface while leaving the store byte-for-byte unchanged.
  *
- * Uses the Node.js built-in test runner + fast-check (fast-check v4: `fc.uuid()`
+ * Uses the Node.js built-in test runner + fast-check (`fc.uuid()`
  * for ids), mirroring the generators in sync-store-roundtrip.property.test.js.
  *
  * This file is part of Docent.
@@ -43,7 +43,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 
 import { createEmptySyncState, upsertReview, upsertConflict } from '../../sync-store.js';
 import {
@@ -132,8 +132,8 @@ function seedState(entries) {
 }
 
 describe('Item-type routing guard rejects the wrong interface', () => {
-  it('routes each deferred item to its own interface and rejects the other (no state change)', () => {
-    fc.assert(
+  it('routes each deferred item to its own interface and rejects the other (no state change)', async () => {
+    await fc.assert(
       fc.property(arbEntries, (entries) => {
         // The pristine state every clone is compared against; it is never mutated
         // by the assertions below (the matching interface is exercised on a clone
@@ -212,8 +212,8 @@ describe('Item-type routing guard rejects the wrong interface', () => {
     );
   });
 
-  it('a Unit with no deferred item is routed to neither interface (NONE → not-found)', () => {
-    fc.assert(
+  it('a Unit with no deferred item is routed to neither interface (NONE → not-found)', async () => {
+    await fc.assert(
       fc.property(arbEntries, arbUnitSpec, (entries, noneSpec) => {
         const state = seedState(entries);
         const noneRef = unitRefOf(noneSpec);

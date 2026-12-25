@@ -82,8 +82,8 @@
  * C install a `fetch` that records whether it was called, to prove adoption and
  * decline never touch the network.
  *
- * Uses the Node.js built-in test runner + fast-check (fast-check v4:
- * `fc.uuid({ version: 7 })` supplies ids that pass the manifest's UUIDv7 guard).
+ * Uses the Node.js built-in test runner + fast-check
+ * (`fc.uuid({ version: 7 })` supplies ids that pass the manifest's UUIDv7 guard).
  *
  * This file is part of Docent.
  * Licensed under the GNU General Public License v3.0
@@ -94,7 +94,7 @@
 
 import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 
 import { sync } from '../../sync-client.js';
 import {

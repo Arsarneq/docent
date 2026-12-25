@@ -33,7 +33,7 @@
  * `null`) and the full `classifyProject` (baseline argument fixed to `null`) over
  * a wide input space and asserts no Unit is ever classified as a one-sided change.
  *
- * Uses the Node.js built-in test runner + fast-check (fast-check v4: `fc.uuid()`
+ * Uses the Node.js built-in test runner + fast-check (`fc.uuid()`
  * for ids), mirroring the generators in classify-decision-table.property.test.js.
  *
  */
@@ -42,7 +42,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { classifyProject, classifyUnit } from '../../conflict-detector.js';
 
 // The one-sided classifications that must NEVER arise without a baseline: each
@@ -141,8 +141,8 @@ function materialize(scenario) {
 }
 
 describe('Classification with no baseline never yields a one-sided change via a phantom baseline', () => {
-  it('classifyUnit with a null baseline never returns a one-sided change, for any local/incoming/lock', () => {
-    fc.assert(
+  it('classifyUnit with a null baseline never returns a one-sided change, for any local/incoming/lock', async () => {
+    await fc.assert(
       fc.property(arbDigest, arbDigest, fc.boolean(), (dl, di, locked) => {
         // Baseline digest is null: there is no last-agreed state.
         const kind = classifyUnit(dl, di, null, locked);
@@ -178,8 +178,8 @@ describe('Classification with no baseline never yields a one-sided change via a 
     }
   });
 
-  it('classifyProject with a null baseline never classifies any Unit as a one-sided change', () => {
-    fc.assert(
+  it('classifyProject with a null baseline never classifies any Unit as a one-sided change', async () => {
+    await fc.assert(
       fc.property(arbScenario, (scenario) => {
         const { local, incoming, lockedRecordingIds } = materialize(scenario);
         // No recorded Sync_Baseline for this project.
