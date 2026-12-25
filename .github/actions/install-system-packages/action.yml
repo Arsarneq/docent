@@ -1,0 +1,28 @@
+name: Install system packages
+description: >
+  Installs Ubuntu packages in a way that a slow package mirror does not end:
+  the packages are downloaded first, in attempts with a time limit, and after
+  the first attempt that fails the next mirror on the runner's list takes over.
+  install.sh beside this file holds the steps and the numbers. For Linux
+  runners. The step that uses it needs a bound with room for every attempt.
+
+inputs:
+  command:
+    description: >
+      The shell command that refreshes the package index and installs. It runs
+      as root, more than once, and must not ask anything.
+    required: true
+  working-directory:
+    description: Where the command runs, relative to the repository root.
+    default: .
+
+runs:
+  using: composite
+  steps:
+    # The job's PATH goes along, so that npx and node are the ones the job set
+    # up and not those on root's own path.
+    - shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        INSTALL_COMMAND: ${{ inputs.command }}
+      run: sudo env "PATH=$PATH" bash "$GITHUB_ACTION_PATH/install.sh" "$INSTALL_COMMAND"

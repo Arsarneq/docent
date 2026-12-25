@@ -285,6 +285,8 @@ The one shape that carries none is a job that calls a reusable workflow, as the 
 
 Some steps carry a bound of their own: a step where a job's time actually goes, or one that can stop making progress without failing (a browser download, a registry install, a suite run). A job's step bounds add up to less than its job bound, so that a step ends by its own bound and not by the job's cancellation. Steps with no bound of their own stay outside that sum. The Job bounds and caches gate ([above](#the-lint-and-freshness-gates)) recomputes the bound each job carries and that sum, and leaves each number to the workflow file.
 
+The steps of `test.yml` that install Ubuntu packages go through one composite action, [`install-system-packages`](../../.github/actions/install-system-packages/action.yml). It downloads the packages first, in several attempts, each with a time limit, because a mirror that only answers slowly gives no error. If the first attempt fails or runs out of time, the action takes the runner's first package mirror off its list, unless it is the only one, and the later attempts use the next one. What is already downloaded is kept. The step is red when every attempt fails, or when the install itself fails.
+
 ### What the caches key on
 
 The Job bounds and caches gate ([above](#the-lint-and-freshness-gates)) recomputes the two tables below from the workflow files, and the Doc mention column from the [`local-ci.md`](local-ci.md#the-mutation-runs) subsection named with it. A cell that stops describing the surface it names reds, and so does a cache step no row describes. The header of [`check-workflow-bounds.js`](../../scripts/check-workflow-bounds.js) states every rule a key is held to. The reasons stand in the note over the cargo cache of `desktop-rust-tests` in [`test.yml`](../../.github/workflows/test.yml), and for the `mutation` family in [`mutation.yml`](../../.github/workflows/mutation.yml).
@@ -343,10 +345,9 @@ The posture, as the workflow files state it:
 
 ### The workflow auditors: zizmor and actionlint
 
-Two blocking jobs in `test.yml` audit the workflow files themselves on
-every PR:
+Two blocking jobs in `test.yml` audit CI's own files on every PR:
 
-- **zizmor**: static analysis for template injection, dangerous triggers, cache poisoning, and token scope. Both the action and the tool version are pinned, so a zizmor release cannot surprise-break CI. Accepted findings live in [`zizmor.yml`](../../.github/zizmor.yml), each with its reason (the ref-version-mismatch style audit, the cache-poisoning false positive on the publish workflows, and the `cla.yml` trigger above). Anything new fails the gate.
+- **zizmor**: static analysis of the workflows and of the composite actions under `.github/actions/`, for template injection, dangerous triggers, cache poisoning, and token scope. Both the action and the tool version are pinned, so a zizmor release cannot surprise-break CI. Accepted findings live in [`zizmor.yml`](../../.github/zizmor.yml), each with its reason (the ref-version-mismatch style audit, the cache-poisoning false positive on the publish workflows, and the `cla.yml` trigger above). Anything new fails the gate.
 - **actionlint**: workflow syntax, expression typing, and shellcheck over `run:` scripts. It runs via a digest-pinned Docker image, so CI matches the local `docker run rhysd/actionlint` check. Intentional shellcheck exceptions are annotated inline with `# shellcheck disable=…`.
 
 ## Local hooks (lefthook)
