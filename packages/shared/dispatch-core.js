@@ -13,7 +13,7 @@
 import { stampFromSchema } from './lib/format-stamp.js';
 import { httpRequest, validateEndpointUrl } from './lib/http-transport.js';
 
-// The endpoint URL policy is the transport's (DI-10, DI-11): the settings
+// The endpoint URL policy is the transport's (DI-10, DI-12): the settings
 // forms validate with it, and every request is held to it.
 export { validateEndpointUrl } from './lib/http-transport.js';
 

@@ -11,11 +11,12 @@
 //!
 //! Scope note (see #95): the panic/worker-recovery criteria from the original
 //! issue are covered at the worker layer (`worker_pool_test.rs`, added in #118).
-//! "OS permission revoked mid-session" is not automatable on CI and is a manual
-//! test. "No thread leaks on rapid restart" is asserted here as a CONTRACT
-//! (is_active() returns false after stop, a fresh start succeeds, restart is
-//! bounded in time) rather than by counting OS threads — counting would be
-//! environment-dependent and flaky on shared runners.
+//! "OS permission revoked mid-session" has no test: on Windows, capture needs
+//! no permission that could be revoked. "No thread leaks on rapid restart" is
+//! asserted here as a CONTRACT (is_active() returns false after stop, a fresh
+//! start succeeds, restart is bounded in time) rather than by counting OS
+//! threads — counting would be environment-dependent and flaky on shared
+//! runners.
 //!
 //! `#[serial]`: every test installs process-global low-level input hooks
 //! (`SetWindowsHookEx`) and a worker pool, so they must never run concurrently.

@@ -107,8 +107,8 @@
  *     were registered. The format's echoes in other documents are outside the
  *     check. The payload-table legs hold field sets, never the prose sentences
  *     that restate one (the projection sentence under §SP-5 is review-held),
- *     and the manifest-shaped tables, which no schema def states, are
- *     review-held with their reasons.
+ *     and the manifest's table, which no schema def states, is review-held
+ *     with its reason.
  *
  * Usage:
  *   node scripts/check-schema-echo.js  # or: npm run lint:schema-echo
@@ -265,7 +265,6 @@ export const PAYLOAD_TABLE_LEGS = [
  * document, so a new table there must join one list or the other.
  */
 export const UNHELD_PAYLOAD_TABLES = [
-  ['Endpoints', 'GET /projects', ['Field', 'Type', 'Description'], 'the manifest entry a listing returns, which no schema def states'], // prettier-ignore
   ['Payload Shapes', 'Project_Manifest', PAYLOAD_TABLE_HEADER, 'the manifest entry a listing returns, which no schema def states'], // prettier-ignore
 ];
 

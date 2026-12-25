@@ -152,6 +152,13 @@ export function plan(steps) {
   // Keys a down step pressed and no up step has let go yet, oldest first,
   // with whether each went down by scan code.
   const held = [];
+  // The newest layout event: a key or down step that names altgr marks it, so
+  // the executor waits there until the right Alt is AltGr (README.md, section
+  // Steps file).
+  let layout = null;
+  const altgrFollows = (keys) => {
+    if (layout && keys.some((p) => sameKey(p, 'altgr'))) layout.altgr = true;
+  };
   steps.forEach((step, i) => {
     const at = `step ${i}`;
     const needGuard = () => {
@@ -237,8 +244,13 @@ export function plan(steps) {
         throw new Error(`${at}: layout takes a layout id of eight hex digits, such as "00000406"`);
       if (!guard) throw new Error(`${at}: no window guard before this input`);
       if (guard.any) throw new Error(`${at}: layout needs a guard that names a process or a title`);
+      // A waiting layout step presses the right Alt itself, and that press
+      // must meet no key the steps hold.
+      if (held.length)
+        throw new Error(`${at}: layout cannot run while ${held[0].key} is held down`);
       events.push({ ...guard });
-      events.push({ type: 'layout', id: id.toUpperCase() });
+      layout = { type: 'layout', id: id.toUpperCase() };
+      events.push(layout);
       return;
     }
     if ('scan' in step && typeof step.scan !== 'boolean')
@@ -260,6 +272,7 @@ export function plan(steps) {
           `${at}: ${p} went down ${held[i].scan ? 'with' : 'without'} scan, so it goes up ${held[i].scan ? 'with' : 'without'} scan`,
         );
       needGuard();
+      if (down) altgrFollows([p]);
       events.push(ev(p, !down));
       if (down) held.push({ key: p, scan });
       else held.splice(i, 1);
@@ -276,6 +289,7 @@ export function plan(steps) {
       if (!Number.isInteger(repeat) || repeat < 1 || repeat > 100)
         throw new Error(`${at}: repeat takes 1 to 100`);
       needGuard();
+      altgrFollows(keys);
       for (let r = 0; r < repeat; r++) {
         for (const p of keys) events.push(ev(p, false));
         for (const p of [...keys].reverse()) events.push(ev(p, true));

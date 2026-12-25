@@ -111,12 +111,12 @@ node scripts/check-pr-title.js "feat(extension): add export button"
 
 ### The workflow auditors: zizmor and actionlint
 
-Both are jobs in `test.yml` ([CI gates § The workflow auditors](ci.md#the-workflow-auditors-zizmor-and-actionlint)). Both audit the workflow files, so the natural time to run them locally is right after you edit one:
+Both are jobs in `test.yml` ([CI gates § The workflow auditors](ci.md#the-workflow-auditors-zizmor-and-actionlint)). actionlint audits the workflow files, and zizmor those and the composite actions, so the natural time to run them locally is right after you edit one:
 
-- **zizmor.** Install [zizmor](https://github.com/zizmorcore/zizmor), for example with `cargo install zizmor --locked` or `pipx install zizmor`. The `zizmor` job pins tool version 1.26.1; use the same version to get identical findings. Then run it over the workflows:
+- **zizmor.** Install [zizmor](https://github.com/zizmorcore/zizmor), for example with `cargo install zizmor --locked` or `pipx install zizmor`. The `zizmor` job pins tool version 1.26.1; use the same version to get identical findings. Then run it over the workflows and the composite actions:
 
   ```bash
-  zizmor .github/workflows/
+  zizmor .github/workflows/ .github/actions/
   ```
 
   It finds the accepted-findings config at [`.github/zizmor.yml`](../../.github/zizmor.yml) on its own.
