@@ -48,6 +48,7 @@ This table lists every tracked workflow file directly under [`.github/workflows/
 | [`mutation.yml`](../../.github/workflows/mutation.yml)                             | Weekly (Mondays); manual dispatch                                            | Mutation testing across the JavaScript packages and the desktop Rust crate ([below](#weekly-mutation-run)).                                        |
 | [`docs-disposition-audit.yml`](../../.github/workflows/docs-disposition-audit.yml) | Weekly (Tuesdays); manual dispatch                                           | Aggregate audit of merged-PR "unaffected" judgments. Non-gating ([below](#weekly-docs-disposition-audit)).                                         |
 | [`pin-history.yml`](../../.github/workflows/pin-history.yml)                       | Weekly (Wednesdays); manual dispatch                                         | Every SHA-pinned action sits on its upstream's default-branch history. Non-gating ([below](#weekly-pin-history-probe)).                            |
+| [`stale-branches.yml`](../../.github/workflows/stale-branches.yml)                 | Daily; manual dispatch                                                       | Lists the branches a coding agent or Dependabot left behind; deletes them on request. Non-gating ([below](#daily-stale-branch-cleanup)).           |
 | [`publish.yml`](../../.github/workflows/publish.yml)                               | Release published; manual dispatch (always a dry-run)                        | The extension release pipeline, governed by [PUBLISHING](../../.github/PUBLISHING.md).                                                             |
 | [`publish-desktop.yml`](../../.github/workflows/publish-desktop.yml)               | Release published; manual dispatch (always a dry-run)                        | The desktop release pipeline, governed by [PUBLISHING](../../.github/PUBLISHING.md).                                                               |
 | [`next-release-version.yml`](../../.github/workflows/next-release-version.yml)     | Manual dispatch                                                              | Advisory and read-only: suggests the next release tag per platform. Governed by [PUBLISHING](../../.github/PUBLISHING.md).                         |
@@ -282,6 +283,24 @@ Mutation is a standing repo-health gate on this schedule, never a per-PR check. 
 
 The probe depends on an outside service (its availability and its limits), so it runs on this schedule, and a per-PR run is not part of it. A pin bump is probed at the next weekly run. A rate-limited run is the machinery verdict and reads as such. A red run blocks no PR.
 
+### Daily stale-branch cleanup
+
+[`stale-branches.yml`](../../.github/workflows/stale-branches.yml) (every day, plus manual dispatch) runs [`delete-stale-branches.js`](../../scripts/delete-stale-branches.js). GitHub deletes a branch when its pull request merges; this run finds the ones that never got that far. A branch is stale when all of these hold:
+
+- its name begins with `claude/` or `dependabot/`, the branches a coding agent and Dependabot make; the script's list is closed, and no other branch is ever touched;
+- no open pull request has it as its head or its base;
+- nothing has been pushed to it for 14 days, and its tip is the commit GitHub's activity log names as the last one pushed.
+
+The scheduled run only lists the stale branches, each with its last commit. A manual run does the same, unless its `delete` input is ticked: then it deletes them. A deleted branch can be made again from its commit for as long as GitHub keeps it.
+
+The run is red in three cases:
+
+| What happened                                                            | What was deleted                                               |
+| ------------------------------------------------------------------------ | -------------------------------------------------------------- |
+| A part of what it reads first could not be read                          | Nothing                                                        |
+| The open pull requests could not be read again just before a deletion    | What the log says was deleted before that; the run stops there |
+| GitHub refused a deletion, for example because the branch had just moved | Every other stale branch                                       |
+
 ### Scorecard
 
 [`scorecard.yml`](../../.github/workflows/scorecard.yml) (Mondays, plus push to `main`, branch-protection changes, and manual dispatch) runs the OpenSSF Scorecard: a posture check over signals like action pinning, token permissions, dangerous workflow patterns, and branch protection. It is monitoring only: results upload as SARIF to the Security tab and never block a PR. Publishing results to the public scorecard site is off by design. Its publish verification rejects SHA-pinned actions as impostor commits, which conflicts with the pinning policy below.
@@ -344,7 +363,7 @@ A SHA pin is only as durable as the history it lives on. A commit taken from a b
 
 The posture, as the workflow files state it:
 
-- Every workflow declares a top-level read-only `GITHUB_TOKEN`: `permissions: contents: read`, plus `pull-requests: read` on the docs-disposition audit (it reads merged PRs), and `read-all` for Scorecard. Jobs that must write elevate only themselves, scope by scope: the CLA job (`actions`/`contents`/`pull-requests` write), the Scorecard SARIF upload (`security-events` write), and the publish jobs (`contents`/`pull-requests` write).
+- Every workflow declares a top-level read-only `GITHUB_TOKEN`: `permissions: contents: read`, plus `pull-requests: read` on the docs-disposition audit (it reads merged PRs), and `read-all` for Scorecard. Jobs that must write elevate only themselves, scope by scope: the CLA job (`actions`/`contents`/`pull-requests` write), the Scorecard SARIF upload (`security-events` write), the publish jobs (`contents`/`pull-requests` write), and the stale-branch cleanup (`contents` write, to delete a branch; `pull-requests` read).
 - Every checkout sets `persist-credentials: false`, so later steps never
   inherit the checkout token.
 - The reusable test suite declares exactly one secret (`CODECOV_TOKEN`). The publish workflows pass it explicitly instead of `secrets: inherit`, so the suite never receives the full repository secret set.
@@ -414,6 +433,7 @@ Informational today (these do not block):
 - Scorecard;
 - the weekly docs-disposition audit;
 - the weekly pin-history probe;
+- the daily stale-branch cleanup;
 - the `cargo-mutants` job's current measurement posture;
 - the next-release-version suggestion;
 - the numbers the words before and after report shows in `lint` (its row in [the lint table](#the-lint-and-freshness-gates) holds the one way it reds).

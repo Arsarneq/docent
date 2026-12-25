@@ -172,6 +172,7 @@ jobs:
               - '.github/workflows/mutation.yml'
               - '.github/workflows/pin-history.yml'
               - '.github/workflows/scorecard.yml'
+              - '.github/workflows/stale-branches.yml'
               - 'README.md'
               - 'docs/api/control-channel.md'
               - 'docs/api/dispatch.md'

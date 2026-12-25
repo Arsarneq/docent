@@ -245,6 +245,8 @@ const SUITE_HELD_HOLDINGS = {
     "the disposition suite's schedule welds — the cron field, its comment, and the guide's row and section",
   '.github/workflows/scorecard.yml':
     "the disposition suite's schedule welds — the cron field, its comment, and the guide's row and section",
+  '.github/workflows/stale-branches.yml':
+    "the disposition suite's schedule welds and the stale-branches suite's hold of its permissions and its one way to delete",
   'README.md': "the version-sync step's table",
   'docs/api/control-channel.md': "the preamble suite's registry link",
   'docs/api/dispatch.md': "the preamble suite's registry link and its clause-text anchors",

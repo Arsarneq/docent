@@ -1,0 +1,55 @@
+# Daily look for the branches GitHub leaves standing: it deletes a branch when
+# its pull request merges, and keeps one whose pull request closed without a
+# merge or that never had one. scripts/delete-stale-branches.js states which of
+# them are stale; the guide is docs/guides/ci.md, "Daily stale-branch cleanup".
+# The scheduled run lists them. A manual run deletes them when its input is
+# ticked.
+name: Stale branches
+
+on:
+  schedule:
+    - cron: '43 1 * * *' # Every day at 01:43 UTC
+  workflow_dispatch:
+    inputs:
+      delete:
+        description: 'Delete the stale branches (unticked: list them only)'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: '24'
+
+jobs:
+  stale-branches:
+    # A fork that turns this workflow on deletes nothing: its own list of pull
+    # requests does not show the ones opened from it to this repository.
+    if: github.repository == 'Arsarneq/docent'
+    permissions:
+      contents: write # deletes a branch
+      pull-requests: read # the open pull requests, whose branches stay
+    # A ceiling, not a budget: one checkout, one Node setup, and one request per
+    # branch, with one request and one push per deletion. The script's step
+    # carries its own bound below this one.
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      # The script imports node builtins and other files of scripts/ only, so it
+      # needs no install. This step alone holds the token, and reads it from its
+      # environment.
+      - name: List or delete the stale branches
+        timeout-minutes: 10
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DELETE: ${{ inputs.delete == true && '--delete' || '' }}
+        run: node scripts/delete-stale-branches.js $DELETE

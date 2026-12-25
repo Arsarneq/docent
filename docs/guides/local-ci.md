@@ -165,13 +165,14 @@ A gate reads the version above. The Job bounds and caches gate takes the first b
 
 ### Workflows that act on GitHub state
 
-Three workflows read or write state that exists only on GitHub, so their verdicts have no local run:
+Four workflows read or write state that exists only on GitHub, so their verdicts have no local run:
 
 | Workflow                     | State it needs                                         |
 | ---------------------------- | ------------------------------------------------------ |
 | `cla.yml`                    | Signatures, recorded through the CLA bot's PR comments |
 | `scorecard.yml`              | The repository's supply-chain posture                  |
 | `docs-disposition-audit.yml` | Merged-PR history, read through the GitHub API         |
+| `stale-branches.yml`         | The branches, their last pushes and the open PRs       |
 
 The suggestion `next-release-version.yml` makes has a direct equivalent, `npm run version:next` ([PUBLISHING § Choosing the release version](../../.github/PUBLISHING.md#choosing-the-release-version)). The closest local rehearsal of the publish workflows is the `act` dry-run [below](#simulating-a-release-publish-workflows).
 
