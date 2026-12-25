@@ -20,8 +20,7 @@ identifiers reflect minting order and can appear out of numeric sequence.
 
 **Status.** This is a specification, not shipped code.
 
-**LR-1.** Docent publishes this procedure and (with the scripted-truth corpus
-work) inert conformance vectors — never an implementation; a Docent artifact
+**LR-1.** Docent publishes this procedure and inert conformance vectors — never an implementation; a Docent artifact
 MUST NOT execute the procedure. Consumers remain free to resolve
 however they like; the sufficiency guarantee reads "the reference procedure
 would have succeeded."
@@ -102,8 +101,7 @@ conforms only by accident.
   wrong-referent by construction.
 
 **LR-9.** Ineligible entries MUST take no part in selection or corroboration.
-(Future volatility metadata may further tighten eligibility; the capture
-backlog tracks per-load volatile identifiers.)
+(Future volatility metadata may further tighten eligibility.)
 
 ### 2. Application — the strategy table
 
@@ -141,8 +139,7 @@ in the Raw view over that same window, a view that leaves no element out
 | `labeled_by`    | elements whose label relation resolves to an element named `value`                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `tree_path`     | the element reached by walking `value`'s segments from the window root in that view. A `Type:Name` segment matches an element of that control type whose name equals `Name`; a segment that is a control type alone matches an element of that type whatever its name, the name being empty or withheld ([Session Format: Entered text](session-format.md#entered-text)). Where more than one child of the element reached so far matches a segment, the path reaches no element |
 
-**LR-11.** Reserved strategies have no application semantics until the capture
-work that emits them lands; conformance vectors cover emitted strategies only.
+**LR-11.** Conformance vectors cover emitted strategies only.
 
 **LR-25.** On the desktop, `role_name.role` binds to the non-localized control type — the
 same value as the recorded `element.tag` — never to the localized
@@ -293,9 +290,8 @@ section) defines in full.
 the element carries at least one eligible candidate recorded
 measured-unique-and-selecting (`match_count: 1`, `match_index: 0`). Element
 classes outside the criterion — masked-only-unique, fully unmeasured,
-ordinal-only and unbindable-scope elements among them — are out of vector scope;
-their sufficiency story is owned by the static lint and the capture backlog, not
-by resolution vectors. Per-strategy coverage is owned by the corpus's
+ordinal-only and unbindable-scope elements among them — are out of vector scope.
+Per-strategy coverage is owned by the corpus's
 coverage-ledger clause, [scripted-truth-corpus
 §STC-12](../verification/scripted-truth-corpus.md), with the extension's
 page-authoring rule (§STC-6) and the

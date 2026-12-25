@@ -1,4 +1,4 @@
-# Backward-compatibility fixture corpus (#87)
+# Backward-compatibility fixture corpus
 
 Real, frozen `.docent.json` exports used as **regression anchors** for schema backward compatibility. `backward-compat.test.js` validates each fixture for **shape** compatibility against the _current_ platform schema. It deliberately ignores the version stamp (see [Validation is by shape](#validation-is-by-shape-not-by-version-stamp)).
 
@@ -28,8 +28,7 @@ Discovery is by the `.docent.json` suffix. `backward-compat.test.js` globs `<pla
 
 1. **The frozen-export corpus:** `<platform>/v<version>.docent.json`, real exports frozen at a known schema version (see [Adding a fixture](#adding-a-fixture)).
 2. **`sufficiency-baseline.json`:** the committed lint baseline (see [Sufficiency baseline](#sufficiency-baseline)). Its plain `.json` suffix keeps it out of both discovery sweeps.
-3. **`stub-schema.js`:** a resident unrelated to the corpus, a minimal schema stub carrying just the `docent_format` consts that `buildPayload`/`buildExport` require. The shared unit tests that exercise payload/export projection logic import it; they need `payload.schema` to stay tiny (size- and timing-sensitive assertions). It lives here because it is shared test-fixture data rather than a test. As a `.js` file, it is invisible to both discovery sweeps. Tests asserting real schema content use `composePlatform()` instead.
-4. **`platform-at-version.js`:** a helper that sets a platform's composed schema to a chosen version and compiles a validator from it, so a test of the [stamp rule](../technical/session-format.md#import-acceptance) can stand a client between lower and higher versions of its own major. As a `.js` file, it is invisible to both discovery sweeps.
+3. **`stub-schema.js` and `platform-at-version.js`:** helpers the shared unit tests import, each described in its own header. As `.js` files, they are invisible to both discovery sweeps.
 
 ## Adding a fixture
 
@@ -47,13 +46,7 @@ These are **frozen exports**: producer output of their day, not hand-authored gu
 
 ## Sufficiency baseline
 
-`packages/shared/tests/fixtures/sufficiency-baseline.json` is the committed output of the replay-sufficiency lint (`scripts/sufficiency-lint.js`, the static predicates of [Replay Sufficiency](../requirements/replay-sufficiency.md)) over **two roots**: this fixture corpus _and_ the [scripted-truth corpus](../verification/scripted-truth-corpus.md)'s committed truth recordings under `corpus/sessions/`. The `sufficiency:check` npm script names both, and `sufficiency-lint.test.js` locks the findings over the same two roots exactly. The frozen fixtures document historical truth. The baseline locks the _rules_ and each corpus's known findings, not a claim about current capture output. Recordings produced by current code enter it as scripted-truth sessions land under `corpus/sessions/`. A baseline diff in either direction is a signal: a NEW finding means a predicate or corpus file changed; a VANISHED finding means the baseline is stale. Regenerate deliberately with:
-
-```bash
-npm run sufficiency:check -- --write-baseline packages/shared/tests/fixtures/sufficiency-baseline.json
-```
-
-The npm script supplies both roots, so the roots need no arguments of your own. The writer emits plain indented JSON, so run `npm run format` over the regenerated baseline before committing it. Otherwise the formatting gate reds on the file the regeneration just produced (see [sufficiency lint § the standing corpus and its baseline](../verification/sufficiency-lint.md#the-standing-corpus-and-its-baseline)). (Invoking `scripts/sufficiency-lint.js` directly with only the fixtures directory writes a partial baseline the lock test rejects. Its failure lists the missing `corpus/sessions/` entries as NEW, because the lock recomputes over both roots and diffs against the committed baseline.) Never regenerate to silence a diff: the same doctrine as the fixtures above.
+`packages/shared/tests/fixtures/sufficiency-baseline.json` is the committed output of the replay-sufficiency lint (`scripts/sufficiency-lint.js`, the static predicates of [Replay Sufficiency](../requirements/replay-sufficiency.md)) over **two roots**: this fixture corpus _and_ the [scripted-truth corpus](../verification/scripted-truth-corpus.md)'s committed truth recordings under `corpus/sessions/`. The `sufficiency:check` npm script names both, and `sufficiency-lint.test.js` locks the findings over the same two roots exactly. The frozen fixtures document historical truth. The baseline locks the _rules_ and each corpus's known findings, not a claim about current capture output. What a new and a vanished finding mean, and how the baseline is regenerated: [sufficiency lint, SL-5](../verification/sufficiency-lint.md#the-standing-corpus-and-its-baseline). Never regenerate to silence a diff: the same doctrine as the fixtures above.
 
 ## Validation is by SHAPE, not by version stamp
 
@@ -61,5 +54,5 @@ A strict validation would fail an older-version fixture on its `schema_version` 
 
 Two consequences:
 
-- **A schema major bump needs ZERO fixture re-stamping.** Frozen fixtures keep validating across versions. Only a genuine _shape_ change makes one fail, which is exactly the signal this corpus exists to raise. (This closes the manual re-stamp sweep that bit the 3.0.0 / 2.0.0 release.)
+- **A schema major bump needs ZERO fixture re-stamping.** Frozen fixtures keep validating across versions. Only a genuine _shape_ change makes one fail, which is exactly the signal this corpus exists to raise.
 - **The relaxation is one shared in-memory helper with a fixed consumer set.** It is implemented once, as `relaxVersionStamp` in `scripts/build-schemas.js`. The repository's three verification harnesses consume it: this backward-compat test, the sufficiency lint (`scripts/sufficiency-lint.js`), and the scripted-truth corpus comparison (`scripts/corpus-compare.js`). So the harnesses can never drift apart on what "shape-valid" means. The published schemas (`schemas/dist/`), the source layers, and the generated import/sync validators keep the `const` intact: import and the sync pull judge the version by the [stamp rule](../technical/session-format.md#import-acceptance) (SF-13), never by relaxing the schema. Tests that exercise the real (const-bearing) validator derive their stamp from the current schema via `stampFromSchema(composePlatform(...))` rather than hardcoding a version, so they too need no edit on a bump.

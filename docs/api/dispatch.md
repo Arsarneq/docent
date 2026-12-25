@@ -36,7 +36,8 @@ Dispatch is a separate contract from the [Sync Protocol](sync-protocol.md). Sync
 
 A dispatch endpoint is an ingestion target for Docent clients. It receives complete payloads and stores or forwards them, and Docent assumes nothing about what happens after acceptance. A system that consumes recordings reads them from wherever the endpoint put them: the protocol defines delivery only.
 
-A compliant endpoint does **not** need to emit CORS headers. The Chrome extension sends through its `<all_urls>` host permissions and the desktop app sends natively below the webview, so neither request is subject to the browser's cross-origin rules.
+A compliant endpoint does **not** need to emit CORS headers, for the reason
+[SP-25](sync-protocol.md#server-scope-and-cors) gives.
 
 **DI-15.** The
 [Sync Protocol's server-scope reasoning](sync-protocol.md#server-scope-and-cors)
@@ -109,16 +110,13 @@ payload.
 
 **DI-4.** The `project` and `recordings` entries are built by allowlist
 projection: exactly the fields the platform schemas define for the project,
-recording, and step shapes enter the payload, with each step's `actions`
-carried verbatim as captured. Each selected recording is emitted with its
-**full step history** — every version record, tombstones included — exactly as
-an export would carry it (see
-[Steps](../technical/session-format.md#steps)); the projection and a verbatim
-export coincide because the step objects are schema-closed, so the allowlist
-matches the schema's own closed field set. Selection decides which recordings
-are sent, never which steps. Only committed step records enter a payload:
-actions captured but not yet committed into a step are stored outside
-`recording.steps` and never reach a dispatch.
+recording, and step shapes enter the payload, with each step's `actions` carried
+verbatim as captured. Each selected recording is emitted with its **full step
+history** — every version record, tombstones included — exactly as an export
+would carry it (see [Steps](../technical/session-format.md#steps)). Selection
+decides which recordings are sent, never which steps. Only committed step
+records enter a payload: actions captured but not yet committed into a step are
+stored outside `recording.steps` and never reach a dispatch.
 
 ---
 
@@ -141,13 +139,10 @@ not a delivery precondition.
 ## Response handling
 
 **DI-6.** The client treats any `2xx` status as acceptance and does not act on
-the response body (it is parsed as JSON when parseable and discarded
-otherwise) — a minimal or empty acknowledgment is sufficient. An endpoint
-SHOULD return `2xx` when it has accepted the payload. The failure
-classification is total: every non-`2xx` status is a failure; the transient
-set — a network error, the 30-second per-attempt timeout, `429`, or any `5xx`
-— is retried (DI-7), and every other surfaced status, including any non-`429`
-`4xx` and any surfaced `1xx`/`3xx`, fails fast.
+the response body (it is parsed as JSON when parseable and discarded otherwise)
+— a minimal or empty acknowledgment is sufficient. An endpoint SHOULD return
+`2xx` when it has accepted the payload. Any other status, and an attempt
+that gets no answer, is a failure, transient or permanent as the table says:
 
 | Status                    | Class     | Client behavior                                             |
 | ------------------------- | --------- | ----------------------------------------------------------- |
@@ -232,15 +227,13 @@ message.
 
 **DI-11.** On the desktop, a single native command
 ([`packages/desktop/src-tauri/src/sync_http.rs`](../../packages/desktop/src-tauri/src/sync_http.rs))
-is the only native, CORS-free outbound HTTP primitive exposed to the UI layer
-— no general HTTP plugin is exposed — while the webview's own `fetch` remains
-available under the CSP's `connect-src`, CORS-constrained; all shared dispatch
-and sync traffic routes through the native command via the
-[transport seam](#transport-seam) (DI-12). The command re-enforces a transport
-policy of its own per request — overlapping with, but enforced independently
-of, the webview CSP's `connect-src`: `https://` to any host, plaintext
-`http://` only to loopback, never a link-local address, with a 30-second
-request timeout of its own.
+is the only native, CORS-free outbound HTTP primitive exposed to the UI layer —
+no general HTTP plugin is exposed. All shared dispatch and sync traffic routes
+through it via the [transport seam](#transport-seam) (DI-12). The command
+enforces a transport policy of its own on each request, independently of the
+webview CSP's `connect-src`: `https://` to any host, plaintext `http://` only to
+loopback, never a link-local address, with a 30-second request timeout of its
+own.
 
 ---
 
@@ -268,11 +261,8 @@ rejects with a message that says it timed out.
 - **Extension** — leaves the seam unbound: requests go through the browser's
   `fetch`, and the extension's `<all_urls>` host permissions bypass the
   browser's CORS at the network layer.
-- **Desktop** — binds a native transport: each request crosses into Rust via
-  the single native command (DI-11), removing CORS from the path entirely.
-  The seam's `signal` is not forwarded to the native command; the seam's own
-  bound still ends the wait, and the native 30-second timeout ends the
-  request on that side.
+- **Desktop** — binds a native transport: each request crosses into Rust via the
+  single native command (DI-11), removing CORS from the path entirely.
 
 ---
 
