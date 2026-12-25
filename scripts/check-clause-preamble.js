@@ -1,24 +1,26 @@
 /**
  * check-clause-preamble.js — admission test for the clause-bearing documents'
- * shared preamble and for the requirement-keyword convention that preamble
- * states. Two legs over one register — the documents `docs/clause-registry.json`
- * names in its `prefixes` map, so a document joins both legs the moment it
- * mints a prefix:
+ * shared preamble, for the one section it links to, and for the
+ * requirement-keyword convention that section states. Two legs over one
+ * register — the documents `docs/clause-registry.json` names in its `prefixes`
+ * map, so a document joins both legs the moment it mints a prefix:
  *
  *   1. preamble parity — each registered document states the canonical
  *      preamble held here as one constant. The two per-document variables are
  *      COMPUTED, never authored: the prefix token the map already carries, and
- *      the relative link from the document to the registry. Comparison is
+ *      the relative link from the document to the section that says how a
+ *      clause is read ("Reading a clause", docs/guides/docs-governance.md).
+ *      That section is where a reader finds those rules, and this leg holds its
+ *      text the same way ({@link READING_TEXT}). Comparison is
  *      whitespace-collapsed, so rewrapping a paragraph never reds, and the
  *      paragraph is located STRUCTURALLY — the one paragraph making the
  *      identifier claim — so a preamble split across paragraphs, or truncated
- *      part-way, reds rather than passing on a substring. The session-format
- *      (SF) and scripted-truth-corpus (STC) documents open the preamble with a
- *      qualifier ("Each rule this document makes in its own right…") because
- *      they also restate rules other artifacts own;
- *      those are a registered per-document map with reasons ({@link
+ *      part-way, reds rather than passing on a substring. A document that also
+ *      restates rules other artifacts own opens the preamble with a qualifier
+ *      ("Each rule this document makes in its own right…"); those documents
+ *      are a registered per-document map with reasons ({@link
  *      QUALIFIED_OPENING_DOCS}), never a loosened comparison.
- *   2. keyword convention — the preamble states that keywords appear on a
+ *   2. keyword convention — the section states that keywords appear on a
  *      clause's operative requirement. This leg holds the clause-bearing
  *      documents to it: inside a clause's scope (its marker to the next
  *      marker or heading — the doctrine's own rule, via the shared {@link
@@ -52,8 +54,8 @@
  * registered clause whose marker this check cannot find is machinery breakage
  * (exit 2), never a silently empty pass. Drift is exit 1.
  *
- * Honest limits: this reads the preamble paragraph and the clause scopes, never
- * the rest of a document — prose outside a clause's scope carries no keyword
+ * Honest limits: this reads the preamble paragraph, the clause scopes and, in
+ * the guide, the one section, never the rest of a document — prose outside a clause's scope carries no keyword
  * rule and is unscanned. Whether an uppercase keyword is the RIGHT force for
  * its sentence, and whether an allowlisted sentence's recorded reason is
  * adequate, are review judgments this check does not make; it holds only that
@@ -87,6 +89,7 @@ import { posix } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   extractClauseSection,
+  extractHeadingSection,
   flattenWhitespace as flatten,
   stripFences,
 } from './check-test-inventory.js';
@@ -99,6 +102,35 @@ import { REGISTRY_PATH } from './governance-data.js';
  * file names.
  */
 export { REGISTRY_PATH };
+
+/** Repo-relative path of the guide that says how a clause is read. */
+export const READING_GUIDE = 'docs/guides/docs-governance.md';
+
+/** The heading of the guide's section every preamble links to. */
+export const READING_HEADING = 'Reading a clause';
+
+/**
+ * The text of that section, hand-wrapped here for reading and compared
+ * whitespace-collapsed. A preamble only links, so an edit to the section is an
+ * edit for every clause-bearing document at once: it is made here too, on
+ * purpose, or it reds.
+ */
+export const READING_TEXT = `For every document that states its rules as identified clauses:
+
+- Each rule stated as a clause carries a stable identifier (the document's
+  prefix and a number, such as **SP-1**) so other documents, reviews, and
+  checks can cite it precisely. Identifiers are never renumbered; a retired
+  identifier stays reserved and is never reused.
+- How each rule is verified — by an existing named check, by a check that could
+  be built, or by judgment — is recorded per rule in the [clause
+  registry](../clause-registry.json).
+- The key words MUST, MUST NOT, SHOULD, and MAY are to be interpreted as
+  described in [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Keywords
+  appear on a clause's operative requirement where it has one; definitional
+  clauses bind as stated without a keyword, and subsidiary absolutes inside a
+  clause inherit its force.
+- A clause's scope runs from its marker to the next marker or heading;
+  identifiers reflect minting order and can appear out of numeric sequence.`;
 
 /**
  * The structural anchor the preamble paragraph is located by: the identifier
@@ -130,20 +162,13 @@ export const QUALIFIED_OPENING_DOCS = {
 /**
  * The canonical preamble, hand-wrapped here for reading and compared
  * whitespace-collapsed. `{OPENING}` is chosen by the registration above;
- * `{PREFIX}` and `{REGISTRY_LINK}` are computed per document from the registry
- * itself, so neither can be authored wrong in a carrier without reding.
+ * `{PREFIX}` and `{READING_LINK}` are computed per document, so neither can be
+ * authored wrong in a carrier without reding.
  */
-export const CANONICAL_PREAMBLE = `{OPENING} (**{PREFIX}-n**) so other documents,
-reviews, and checks can cite it precisely. Identifiers are never renumbered; a
-retired identifier stays reserved and is never reused. How each rule is
-verified — by an existing named check, by a check that could be built, or by
-judgment — is recorded per rule in the [clause registry]({REGISTRY_LINK}). The
-key words MUST, MUST NOT, SHOULD, and MAY are to be interpreted as described in
-[RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Keywords appear on a
-clause's operative requirement where it has one; definitional clauses bind as
-stated without a keyword, and subsidiary absolutes inside a clause inherit its
-force. A clause's scope runs from its marker to the next marker or heading;
-identifiers reflect minting order and can appear out of numeric sequence.`;
+export const CANONICAL_PREAMBLE = `{OPENING} (**{PREFIX}-n**).
+[${READING_HEADING}]({READING_LINK}) says how a rule binds, with or without a key
+word such as MUST, how far its clause runs, what the identifier promises, and
+where to see how the rule is verified.`;
 
 /** The lowercase requirement spellings this check matches inside a clause. */
 export const KEYWORD_RE = /(?<![A-Za-z0-9_-])(must|should|may)(?![A-Za-z0-9_-])/g;
@@ -191,7 +216,7 @@ export const KEYWORD_ALLOWLIST = [
     clause: 'SF-10',
     fragment: 'a version that can be read later must be as well-formed as one read today',
     reason:
-      "The clause's rationale, stated after its requirement. The preamble's placement convention puts keywords on the operative requirement, and this sentence is the reason for that requirement rather than the requirement itself.",
+      "The clause's rationale, stated after its requirement. The placement convention puts keywords on the operative requirement, and this sentence is the reason for that requirement rather than the requirement itself.",
   },
   {
     doc: 'docs/technical/session-format.md',
@@ -303,14 +328,14 @@ export const KEYWORD_ALLOWLIST = [
     clause: 'SL-1',
     fragment: 'must name a leaf of the schema composition map',
     reason:
-      "A subsidiary absolute inside a clause that opens with its own uppercase requirement; by the preamble's own sentence such absolutes inherit the clause's force, so restating it in uppercase would add nothing and imply a second, separable requirement.",
+      "A subsidiary absolute inside a clause that opens with its own uppercase requirement; such absolutes inherit the clause's force (Reading a clause), so restating it in uppercase would add nothing and imply a second, separable requirement.",
   },
   {
     doc: 'docs/verification/sufficiency-lint.md',
     clause: 'SL-4',
     fragment: 'absence must mean nothing, never a silent false',
     reason:
-      "A subsidiary absolute inside the parenthetical that explains one of the malformed-contract cases the clause's own uppercase requirement refuses; it inherits that force per the preamble's definitional-clauses sentence.",
+      "A subsidiary absolute inside the parenthetical that explains one of the malformed-contract cases the clause's own uppercase requirement refuses; it inherits that force (Reading a clause).",
   },
 ];
 
@@ -336,13 +361,14 @@ export function maskCodeSpans(flat) {
 }
 
 /**
- * The link a document must use to reach the registry, computed from the two
- * paths rather than authored per document.
+ * The link a document must use to reach the reading section, computed from the
+ * two paths rather than authored per document.
  * @param {string} docPath repo-relative path of the carrier
  * @returns {string} the relative link target
  */
-export function registryLink(docPath) {
-  return posix.relative(posix.dirname(docPath), REGISTRY_PATH);
+export function readingLink(docPath) {
+  const anchor = READING_HEADING.toLowerCase().replaceAll(' ', '-');
+  return `${posix.relative(posix.dirname(docPath), READING_GUIDE)}#${anchor}`;
 }
 
 /**
@@ -357,7 +383,7 @@ export function expectedPreamble(docPath, prefix, qualified = QUALIFIED_OPENING_
   return flatten(CANONICAL_PREAMBLE)
     .replace('{OPENING}', opening)
     .replace('{PREFIX}', prefix)
-    .replace('{REGISTRY_LINK}', registryLink(docPath));
+    .replace('{READING_LINK}', readingLink(docPath));
 }
 
 /**
@@ -431,6 +457,27 @@ export function auditPreambles(readDoc, prefixes, qualified = QUALIFIED_OPENING_
     }
   }
   return problems;
+}
+
+/**
+ * Leg 1, the other end of the link: the guide's section states the text the
+ * preambles leave to it.
+ * @param {(path: string) => string} readDoc reader, refusing loudly
+ * @returns {string[]} problem lines
+ */
+export function auditReadingSection(readDoc) {
+  const section = extractHeadingSection(
+    readDoc(READING_GUIDE),
+    new RegExp(`^## ${READING_HEADING}$`),
+    /^#{1,2} /,
+  );
+  if (section === null) {
+    return [`${READING_GUIDE} carries no \`## ${READING_HEADING}\` section, which every clause-bearing document's preamble links to`]; // prettier-ignore
+  }
+  const found = flatten(section);
+  const expected = flatten(READING_TEXT);
+  if (found === expected) return [];
+  return [`${READING_GUIDE} §${READING_HEADING} is not the text READING_TEXT holds: ${describeDivergence(expected, found)}`]; // prettier-ignore
 }
 
 /**
@@ -570,7 +617,11 @@ export function readRegistry(readDoc) {
 export function auditTree(readDoc) {
   const { prefixes, clauses } = readRegistry(readDoc);
   return {
-    problems: [...auditPreambles(readDoc, prefixes), ...auditKeywords(readDoc, clauses)],
+    problems: [
+      ...auditPreambles(readDoc, prefixes),
+      ...auditReadingSection(readDoc),
+      ...auditKeywords(readDoc, clauses),
+    ],
     docCount: Object.keys(prefixes).length,
     clauseCount: clauses.length,
   };
@@ -601,8 +652,10 @@ function run() {
       `✗ the clause-bearing documents drifted from the preamble they share:\n` +
         problems.map((p) => `    ${p}`).join('\n') +
         `\n\n  The canonical preamble is one constant in this script (CANONICAL_PREAMBLE); each\n` +
-        `  carrier's prefix token and registry link are computed from ${REGISTRY_PATH},\n` +
-        `  so a carrier states the text and nothing else. A lowercase requirement keyword\n` +
+        `  carrier's prefix token comes from ${REGISTRY_PATH}, and its link is\n` +
+        `  computed, so a carrier states the text and nothing else. The text it links to\n` +
+        `  stands in ${READING_GUIDE}, "${READING_HEADING}", and in READING_TEXT\n` +
+        `  here; a change to it is made in both. A lowercase requirement keyword\n` +
         `  inside a clause is either the clause's own requirement — uppercase it — or it is\n` +
         `  not, and takes a KEYWORD_ALLOWLIST entry recording why.\n`,
     );

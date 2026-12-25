@@ -87,7 +87,7 @@ Docent never deletes anything to make room, so you make it yourself:
 
 With a sync server, delete recordings rather than projects: a later sync brings a synced project back, and it fills the room again. A synced recording you delete is deleted on the server too. Part of its room comes free at once, and most of it over the next two syncs. [Delete a synced recording or project](#delete-a-synced-recording-or-project) says more.
 
-If a commit fails because storage is full, make room with another recording or project first, and then commit. Leaving the recording throws away what a re-record has captured; [Pending actions](#pending-actions) says how to keep it. The [persistence document](../architecture/system/persistence.md#storage-pressure) has the limits.
+If a commit fails because storage is full, make room with another recording or project first, and then commit. Leaving the recording throws away what a re-record has captured; [Pending actions](#pending-actions) says how to keep it. The [capture rules](../architecture/application/extension/capture-principles.md#storage-pressure) have the limits.
 
 ## Edit steps
 

@@ -11,6 +11,7 @@
  */
 
 import { test as base, chromium, expect } from '../helpers/guarded-test.js';
+import { waitForPanelStart, waitForWorkerStart } from '../helpers/extension-started.js';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
@@ -63,6 +64,7 @@ const test = base.extend({
     } else {
       sw = await context.waitForEvent('serviceworker');
     }
+    await waitForWorkerStart(sw);
     await use(sw);
   },
 
@@ -70,7 +72,7 @@ const test = base.extend({
     const page = await context.newPage();
     await page.coverage.startJSCoverage({ resetOnNavigation: false });
     await page.goto(`chrome-extension://${extensionId}/sidepanel/index.html`);
-    await page.waitForTimeout(500);
+    await waitForPanelStart(page);
 
     await use(page);
 
@@ -908,7 +910,7 @@ test.describe('Side Panel — Two panels open', () => {
   async function openElsewhere(context, extensionId) {
     const second = await context.newPage();
     await second.goto(`chrome-extension://${extensionId}/sidepanel/index.html`);
-    await second.waitForSelector('#view-projects:not(.hidden)', { timeout: 10000 });
+    await waitForPanelStart(second);
     await createProject(second, 'Opened elsewhere');
     await createRecording(second, 'Flow B');
     return second;
@@ -1193,7 +1195,7 @@ test.describe('Side Panel — Two panels open', () => {
 
     const second = await context.newPage();
     await second.goto(`chrome-extension://${extensionId}/sidepanel/index.html`);
-    await second.waitForSelector('#view-projects:not(.hidden)', { timeout: 10000 });
+    await waitForPanelStart(second);
     await second.click('#project-list [data-action="open"]');
     await second.waitForSelector('#view-project:not(.hidden)', { timeout: 5000 });
     await oncePanelDialog(second, (d) => d.accept());
@@ -1238,7 +1240,7 @@ test.describe('Side Panel — Two panels open', () => {
 
     const second = await context.newPage();
     await second.goto(`chrome-extension://${extensionId}/sidepanel/index.html`);
-    await second.waitForSelector('#view-projects:not(.hidden)', { timeout: 10000 });
+    await waitForPanelStart(second);
     await createProject(second, 'Created elsewhere');
     // No recording is active, so no capture runs.
     await expect.poll(() => capturing(serviceWorker)).toBe(false);
@@ -1331,7 +1333,7 @@ test.describe('Side Panel — Two panels open', () => {
   async function openSameProject(context, extensionId, name) {
     const second = await context.newPage();
     await second.goto(`chrome-extension://${extensionId}/sidepanel/index.html`);
-    await second.waitForSelector('#view-projects:not(.hidden)', { timeout: 10000 });
+    await waitForPanelStart(second);
     await second
       .locator('#project-list li', { hasText: name })
       .locator('[data-action="open"]')
@@ -1483,7 +1485,7 @@ test.describe('Side Panel — Two panels open', () => {
     await createProject(panelPage, 'Shown here');
     const second = await context.newPage();
     await second.goto(`chrome-extension://${extensionId}/sidepanel/index.html`);
-    await second.waitForSelector('#view-projects:not(.hidden)', { timeout: 10000 });
+    await waitForPanelStart(second);
     await oncePanelDialog(second, (d) => d.accept());
     await second
       .locator('#project-list li', { hasText: 'Shown here' })

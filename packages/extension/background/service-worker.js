@@ -155,14 +155,6 @@ const NO_RECORDING = '';
 // typing.
 const activeFrames = new Map();
 
-/**
- * Add (tabId, frameId) to the active-frame registry. A write from a production
- * writer can land here after a record-stop's clear, harmlessly: it re-adds
- * entries no capture decision acts on while stopped, since an append is refused
- * whatever the registry holds and every start clears ahead of its seed. The
- * introspection handle's plant runs from no production event (extension runtime
- * ERT-5), so it lands at the moment a case plants it, outside that account.
- */
 // The keys held across the frames of each recorded tab, as the recorders
 // report them (HELD_KEY, POINTER_PRESSED): an action in one frame is given
 // the keys held in the tab's other frames (#779). In memory only: after a
@@ -171,6 +163,14 @@ const activeFrames = new Map();
 // tab that closes, every clear of the registry.
 const heldKeysRelay = createHeldKeysRelay();
 
+/**
+ * Add (tabId, frameId) to the active-frame registry. A write from a production
+ * writer can land here after a record-stop's clear, harmlessly: it re-adds
+ * entries no capture decision acts on while stopped, since an append is refused
+ * whatever the registry holds and every start clears ahead of its seed. The
+ * introspection handle's plant runs from no production event (extension runtime
+ * ERT-5), so it lands at the moment a case plants it, outside that account.
+ */
 function registerFrame(tabId, frameId) {
   if (tabId == null || frameId == null) return;
   let frames = activeFrames.get(tabId);

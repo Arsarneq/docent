@@ -13,7 +13,10 @@
 param(
   [Parameter(Mandatory = $true)][string]$Steps,
   [string]$Log = '',
-  [int]$GapMs = 20
+  [int]$GapMs = 20,
+  # How long a layout step waits for the right Alt to become AltGr (README.md,
+  # section Steps file); 0 looks once.
+  [int]$AltGrMs = 10000
 )
 
 $ErrorActionPreference = 'Stop'
@@ -198,8 +201,49 @@ public static class DriverInput {
   public static string Title(IntPtr h) { var s = new StringBuilder(512); GetWindowText(h, s, 512); return s.ToString(); }
   [DllImport("user32.dll")] static extern short GetAsyncKeyState(int vk);
   // Whether the left Ctrl is down now, whoever pressed it: Windows holds it
-  // beside a right Alt that the layout in front makes AltGr.
+  // for a right Alt that is AltGr (docs/technical/session-format.md, section
+  // Modifiers).
   public static bool LeftCtrlDown() { return (GetAsyncKeyState(0xA2) & 0x8000) != 0; }
+
+  // The look of a waiting layout step (README.md, section Steps file): one
+  // right Alt, down and up, behind a low-level keyboard hook of this thread's
+  // that keeps every right Alt and left Ctrl event to itself, so the press
+  // reaches no window and no hook installed before this one. Windows calls
+  // the hook inside SendInput, since the thread that sends is the one that
+  // installed it. Says what the hook was handed: "altgr" when Windows put a
+  // left Ctrl down for the right Alt, "plain" when it did not, and otherwise
+  // why the look does not count (no hook, or a press the hook did not get).
+  [StructLayout(LayoutKind.Sequential)] struct KBDLLHOOKSTRUCT { public uint vkCode; public uint scanCode; public uint flags; public uint time; public IntPtr dwExtraInfo; }
+  delegate IntPtr HookProc(int code, IntPtr w, IntPtr l);
+  [DllImport("user32.dll", SetLastError = true)] static extern IntPtr SetWindowsHookEx(int id, HookProc f, IntPtr mod, uint thread);
+  [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(IntPtr h);
+  [DllImport("user32.dll")] static extern IntPtr CallNextHookEx(IntPtr h, int code, IntPtr w, IntPtr l);
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr GetModuleHandle(string name);
+  static IntPtr lookHook;
+  static HookProc lookProc;
+  static bool lookAltDown, lookAltUp, lookCtrlDown;
+  static IntPtr LookProc(int code, IntPtr w, IntPtr l) {
+    if (code >= 0) {
+      KBDLLHOOKSTRUCT k = (KBDLLHOOKSTRUCT)Marshal.PtrToStructure(l, typeof(KBDLLHOOKSTRUCT));
+      bool up = (k.flags & 0x80) != 0;
+      if (k.vkCode == 0xA5) { if (up) lookAltUp = true; else lookAltDown = true; return new IntPtr(1); }
+      if (k.vkCode == 0xA2) { if (!up) lookCtrlDown = true; return new IntPtr(1); }
+    }
+    return CallNextHookEx(lookHook, code, w, l);
+  }
+  public static string LookAltGr() {
+    lookAltDown = lookAltUp = lookCtrlDown = false;
+    lookProc = new HookProc(LookProc);
+    lookHook = SetWindowsHookEx(13, lookProc, GetModuleHandle(null), 0);
+    if (lookHook == IntPtr.Zero) return "the keyboard hook could not be set (error " + Marshal.GetLastWin32Error() + "), so no right Alt was pressed";
+    try {
+      // The right Alt as an altgr step with scan sends it.
+      VkScan(0xA5, false, true);
+      VkScan(0xA5, true, true);
+    } finally { UnhookWindowsHookEx(lookHook); lookHook = IntPtr.Zero; }
+    if (!lookAltDown || !lookAltUp) return "the keyboard hook was not handed the right Alt it pressed (down: " + (lookAltDown ? "yes" : "no") + ", up: " + (lookAltUp ? "yes" : "no") + "), so that press may have reached the window";
+    return lookCtrlDown ? "altgr" : "plain";
+  }
 }
 
 // Keyboard layouts: loading one, asking a window's thread to take it, and
@@ -555,12 +599,12 @@ foreach ($e in $events) {
       }
       Write-Log "vk $($e.vk) $(if ($e.up) { 'up' } else { 'down' })$(if ($e.scan) { ' scan' + $(if ($e.ext) { ' ext' } else { '' }) } else { '' })$(if ($e.release) { ' release' } else { '' })"
       Start-Sleep -Milliseconds $GapMs
-      # Windows makes a right Alt AltGr by holding a left Ctrl beside it, by
-      # the layout of the window in front. After the right Alt goes down and
-      # after each key event (down and up) sent while it is held, the log says
-      # whether the left Ctrl is down, whether the steps hold a left Ctrl of
-      # their own (then the left Ctrl says nothing about AltGr), and which
-      # window and layout were in front (#1135).
+      # Windows makes a right Alt AltGr by holding a left Ctrl for it
+      # (docs/technical/session-format.md, section Modifiers). After the right
+      # Alt goes down and after each key event (down and up) sent while it is
+      # held, the log says whether the left Ctrl is down, whether the steps
+      # hold a left Ctrl of their own (then the left Ctrl says nothing about
+      # AltGr), and which window and layout were in front (#1135).
       if (@($script:held | Where-Object { $_.vk -eq 0xa5 }).Count -gt 0) {
         $h = [DriverInput]::GetForegroundWindow()
         $fg = Get-Window $h
@@ -606,7 +650,35 @@ foreach ($e in $events) {
         Write-Host "input-driver: the window did not take keyboard layout $($e.id)"
         Stop-Run 4
       }
+      # The wait's clock starts when the window has reported the layout.
+      $clock = [Diagnostics.Stopwatch]::StartNew()
       Write-Log "layout $($e.id) taken (0x$($hkl.ToInt64().ToString('x')), was 0x$($before.ToInt64().ToString('x')))"
+      # An altgr key follows this step (the planner's mark): Windows makes the
+      # right Alt AltGr only a moment after the window reports the layout, so
+      # the step looks until it does, and stops the run when the limit passes
+      # first (README.md, section Steps file). The guard is not checked again
+      # between looks: a look that counts reached no window.
+      if ($e.altgr) {
+        $looks = 0
+        while ($true) {
+          $looks++
+          $saw = [DriverInput]::LookAltGr()
+          $ms = $clock.ElapsedMilliseconds
+          if ($saw -eq 'altgr') { Write-Log "layout $($e.id) right Alt is AltGr after $ms ms, $looks look(s)"; break }
+          if ($saw -ne 'plain') {
+            Write-Log "layout $($e.id) could not look whether the right Alt is AltGr: $saw; stopped"
+            Write-Host "input-driver: could not look whether the right Alt is AltGr on keyboard layout $($e.id): $saw"
+            Stop-Run 4
+          }
+          if ($ms -ge $AltGrMs) {
+            $fg = Get-Foreground
+            Write-Log "layout $($e.id) right Alt not AltGr after $ms ms, $looks look(s), foreground $($fg.process) '$($fg.title)'; stopped"
+            Write-Host "input-driver: the right Alt did not become AltGr on keyboard layout $($e.id) within $AltGrMs ms of the window taking it"
+            Stop-Run 4
+          }
+          Start-Sleep -Milliseconds 20
+        }
+      }
       break
     }
     'move' { Move-Pointer $e | Out-Null; break }

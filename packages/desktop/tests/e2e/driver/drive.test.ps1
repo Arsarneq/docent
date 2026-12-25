@@ -9,7 +9,8 @@
 # the box on a left click and R on a right click, for the mouse case. Takes
 # over the keyboard and the mouse for about half a minute: run it only
 # on a machine nobody is using. Cases 1 and 4 add their AltGr and layout-key
-# parts on a Danish layout only; case 12 sets the Danish layout itself.
+# parts on a Danish layout only; case 12 sets the Danish layout itself, and
+# case 14 runs on the US layout only.
 # Exit 0 when every case passes, 1 otherwise.
 
 $ErrorActionPreference = 'Stop'
@@ -99,10 +100,28 @@ function Write-Steps($steps) {
   return $f
 }
 
-function Invoke-Drive($steps) {
+# Runs the driver on the steps and returns its exit code. What it said on the
+# console is kept in $script:lastSaid. -AltGrMs passes the driver that limit.
+function Invoke-Drive($steps, [int]$AltGrMs = -1) {
   $script:lastLog = Join-Path $work ("drive-" + [Guid]::NewGuid().ToString('N').Substring(0, 6) + '.log')
-  & $host_exe -NoProfile -ExecutionPolicy Bypass -File $drive -Steps (Write-Steps $steps) -Log $script:lastLog | Out-Host
-  return $LASTEXITCODE
+  $more = @()
+  if ($AltGrMs -ge 0) { $more = @('-AltGrMs', $AltGrMs) }
+  & $host_exe -NoProfile -ExecutionPolicy Bypass -File $drive -Steps (Write-Steps $steps) -Log $script:lastLog @more | Tee-Object -Variable said | Out-Host
+  $rc = $LASTEXITCODE
+  $script:lastSaid = ($said | Out-String -Width 4096)
+  return $rc
+}
+
+# Closes a test window a case left open, as when a check throws: the window
+# is asked to close, and its process is stopped only if it stays. A window
+# stopped by force while it is on a layout with AltGr can leave Windows making
+# the right Alt AltGr for the window opened next (README.md, section Limits).
+function Close-Target($p) {
+  if (-not $p -or $p.HasExited) { return }
+  try {
+    [void]$p.CloseMainWindow()
+    if (-not $p.WaitForExit(5000)) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+  } catch { }
 }
 
 $guard = @{ window = @{ process = $host_name; title = '^input-driver-test$' } }
@@ -287,6 +306,34 @@ $got = if (Test-Path $out) { [IO.File]::ReadAllText($out) } else { '<no output>'
 Say (($rc1 -eq 3) -and ($rc2 -eq 3) -and ($rc3 -eq 4) -and ($rc4 -eq 0) -and ($rc5 -eq 0)) 'runs end with exit 3, 3, 4, 0 and 0' "(rc=$rc1,$rc2,$rc3,$rc4,$rc5)"
 Say ($got -ceq 'ADFGbc') 'Caps Lock and a held Shift were put back however each run ended' "(got '$got', wanted 'ADFGbc')"
 
+# Case 14: a layout step that an altgr key follows stops the run when the
+# right Alt does not become AltGr within the limit (README.md, section Steps
+# file), and the press it looks with reaches no window. On the US layout the
+# right Alt is a plain Alt, so with a limit of 0 the step looks once and stops
+# (exit 4) before the altgr key is sent. A plain right Alt that reached the
+# window would put its menu bar in menu mode and the next keys would be lost,
+# so the second run's ok shows that neither the look nor the step's altgr key
+# got there. Checked on the US layout only. Windows has been seen to go on
+# making the right Alt AltGr after a window on a layout with AltGr was stopped
+# by force (README.md, section Limits); the one window this test puts on such
+# a layout, case 12's, is asked to close.
+if ($layout -eq 'US') {
+  $out = Join-Path $work 'case14.txt'
+  $p = Start-Target $out
+  try {
+    $rc = Invoke-Drive @($guard, @{ layout = '00000409' }, @{ key = 'altgr' }) -AltGrMs 0
+    $said14 = $script:lastSaid
+    $stop14 = @(Get-Content $script:lastLog | Where-Object { $_ -match " layout 00000409 right Alt not AltGr after \d+ ms, 1 look\(s\), foreground $([regex]::Escape($host_name)) 'input-driver-test'; stopped`$" })
+    Say ($rc -eq 4) 'a layout step whose right Alt does not become AltGr in time exits 4' "(rc=$rc; with rc=0 look first for a right Alt that Windows still makes AltGr after a window on a layout with AltGr was stopped by force)"
+    Say ($said14 -match 'the right Alt did not become AltGr on keyboard layout 00000409') 'the driver says that the right Alt did not become AltGr, and on which layout' "(said '$($said14.Trim())')"
+    Say ($stop14.Count -eq 1) 'the log says the step stopped after one look, with the test window in front' ''
+    $rc2 = Invoke-Drive @($guard, @{ chars = 'ok' }, $close)
+    $p.WaitForExit(10000) | Out-Null
+    $got = if (Test-Path $out) { [IO.File]::ReadAllText($out) } else { '<no output>' }
+    Say (($rc2 -eq 0) -and ($got -ceq 'ok')) 'no right Alt reached the window: the keys after the stopped run typed ok' "(rc=$rc2, got '$got', wanted 'ok')"
+  } finally { Close-Target $p }
+} else { Write-Host "SKIP: a right Alt that is no AltGr is checked on the US layout only (the keyboard layout is '$layout')" }
+
 # Case 12: a layout step makes the window take the Danish layout, whatever the
 # machine's own: on it oem_plus types '+', '@' is AltGr+2, the key oem_4 is
 # the dead acute that puts an accent on the next letter, and AltGr held with
@@ -297,33 +344,50 @@ Say ($got -ceq 'ADFGbc') 'Caps Lock and a held Shift were put back however each 
 # Danish layout on for the whole session.
 $out = Join-Path $work 'case12.txt'
 $p = Start-Target $out
-$rc = Invoke-Drive @($guard, @{ layout = '00000406' }, @{ key = 'oem_plus'; scan = $true }, @{ chars = 'a@b'; scan = $true },
-  @{ key = 'oem_4'; scan = $true }, @{ chars = 'e'; scan = $true },
-  @{ down = 'altgr'; scan = $true }, @{ key = 'e'; scan = $true }, @{ up = 'altgr'; scan = $true }, $close)
-$p.WaitForExit(10000) | Out-Null
-$got = if (Test-Path $out) { [IO.File]::ReadAllText($out) } else { '<no output>' }
-$want12 = '+a@b' + [char]0xE9 + [char]0x20AC
-Say ($rc -eq 0) 'a run with a layout step exits 0' "(rc=$rc)"
-Say ($got -ceq $want12) 'under the Danish layout the keys typed the Danish characters' "(got '$got', wanted '$want12')"
-Say (@(Get-Content $script:lastLog | Where-Object { $_ -match 'layout 00000406 taken' }).Count -eq 1) 'the log says the window took the layout' ''
-# Regression: #1135 (https://github.com/Arsarneq/docent/issues/1135), the
-# right Alt once typed nothing with e under it. Windows makes a right Alt AltGr
-# by holding a left Ctrl beside it, by the layout of the window in front. After
-# the right Alt goes down and after the e's down and up (three key events) the
-# driver logs whether the left Ctrl is down, which window is in front and its
-# layout, so a red run shows which of them was wrong. The layout must be the
-# one the layout step logged as taken.
-$taken12 = @(Get-Content $script:lastLog | Where-Object { $_ -match 'layout 00000406 taken \((0x[0-9a-f]+),' } | ForEach-Object { $Matches[1] }) | Select-Object -First 1
-$held12 = @(Get-Content $script:lastLog | Where-Object { $_ -match ' altgr held: ' })
-$good12 = @($held12 | Where-Object { $taken12 -and $_ -match " altgr held: left ctrl down, steps' own left ctrl none, foreground $([regex]::Escape($host_name)) 'input-driver-test' layout $([regex]::Escape($taken12))`$" })
-Say (($held12.Count -eq 3) -and ($good12.Count -eq 3)) 'regression_1135_altgr_held_logged: at the right Alt and the e under it Windows held the left Ctrl, with the test window and the layout it took in front' "(taken '$taken12', lines: $($held12 -join ' | '))"
+try {
+  $rc = Invoke-Drive @($guard, @{ layout = '00000406' }, @{ key = 'oem_plus'; scan = $true }, @{ chars = 'a@b'; scan = $true },
+    @{ key = 'oem_4'; scan = $true }, @{ chars = 'e'; scan = $true },
+    @{ down = 'altgr'; scan = $true }, @{ key = 'e'; scan = $true }, @{ up = 'altgr'; scan = $true }, $close)
+  $p.WaitForExit(10000) | Out-Null
+  $got = if (Test-Path $out) { [IO.File]::ReadAllText($out) } else { '<no output>' }
+  $want12 = '+a@b' + [char]0xE9 + [char]0x20AC
+  Say ($rc -eq 0) 'a run with a layout step exits 0' "(rc=$rc)"
+  Say ($got -ceq $want12) 'under the Danish layout the keys typed the Danish characters' "(got '$got', wanted '$want12')"
+  Say (@(Get-Content $script:lastLog | Where-Object { $_ -match 'layout 00000406 taken' }).Count -eq 1) 'the log says the window took the layout' ''
+  # Regression: #1135 (https://github.com/Arsarneq/docent/issues/1135), the
+  # right Alt once typed nothing with e under it. Windows makes a right Alt AltGr
+  # by holding a left Ctrl for it (docs/technical/session-format.md, section
+  # Modifiers). After the right Alt goes down and after the e's down and up
+  # (three key events) the driver logs whether the left Ctrl is down, which
+  # window is in front and its layout, so a red run shows which of them was
+  # wrong. The layout must be the one the layout step logged as taken.
+  $taken12 = @(Get-Content $script:lastLog | Where-Object { $_ -match 'layout 00000406 taken \((0x[0-9a-f]+),' } | ForEach-Object { $Matches[1] }) | Select-Object -First 1
+  $held12 = @(Get-Content $script:lastLog | Where-Object { $_ -match ' altgr held: ' })
+  $good12 = @($held12 | Where-Object { $taken12 -and $_ -match " altgr held: left ctrl down, steps' own left ctrl none, foreground $([regex]::Escape($host_name)) 'input-driver-test' layout $([regex]::Escape($taken12))`$" })
+  Say (($held12.Count -eq 3) -and ($good12.Count -eq 3)) 'regression_1135_altgr_held_logged: at the right Alt and the e under it Windows held the left Ctrl, with the test window and the layout it took in front' "(taken '$taken12', lines: $($held12 -join ' | '))"
+  # The cause of #1135: Windows starts holding that Ctrl only a moment after the
+  # window reports the layout, so the layout step waits until it does (README.md,
+  # section Steps file). The log has the wait's line once, after the layout was
+  # taken and before the first key.
+  $lines12 = @(Get-Content $script:lastLog)
+  $at12 = { param($pattern) @(0..($lines12.Count - 1) | Where-Object { $lines12[$_] -match $pattern }) }
+  $takenAt = @(& $at12 ' layout 00000406 taken ')
+  $altgrAt = @(& $at12 ' layout 00000406 right Alt is AltGr after \d+ ms, \d+ look\(s\)$')
+  $keyAt = @(& $at12 ' (vk 0x|char U\+|unicode U\+)')
+  Say (($takenAt.Count -eq 1) -and ($altgrAt.Count -eq 1) -and ($keyAt.Count -gt 0) -and ($altgrAt[0] -gt $takenAt[0]) -and ($altgrAt[0] -lt $keyAt[0])) 'regression_1135_layout_step_waits_for_altgr: the layout step went on only when the right Alt was AltGr, before the first key' "(taken at line $($takenAt -join ','), AltGr at $($altgrAt -join ','), first key at $($keyAt | Select-Object -First 1))"
+  # How long the wait took and how many times it looked, on a green run too:
+  # the limit is set against what Windows has been seen to take.
+  foreach ($i in $altgrAt) { Write-Host "  wait: $($lines12[$i])" }
+} finally { Close-Target $p }
 $out = Join-Path $work 'case12b.txt'
 $p = Start-Target $out
-$rc = Invoke-Drive @($guard, @{ key = 'oem_plus' }, $close)
-$p.WaitForExit(10000) | Out-Null
-$got = if (Test-Path $out) { [IO.File]::ReadAllText($out) } else { '<no output>' }
-if ($layout -eq 'US') { Say ($got -ceq '=') 'a window opened after the run types with the machine''s own layout' "(got '$got', wanted '=')" }
-else { Write-Host "SKIP: the layout put back is checked on the US layout only (the keyboard layout is '$layout')" }
+try {
+  $rc = Invoke-Drive @($guard, @{ key = 'oem_plus' }, $close)
+  $p.WaitForExit(10000) | Out-Null
+  $got = if (Test-Path $out) { [IO.File]::ReadAllText($out) } else { '<no output>' }
+  if ($layout -eq 'US') { Say ($got -ceq '=') 'a window opened after the run types with the machine''s own layout' "(got '$got', wanted '=')" }
+  else { Write-Host "SKIP: the layout put back is checked on the US layout only (the keyboard layout is '$layout')" }
+} finally { Close-Target $p }
 
 # Case 3: the planner's refusal stops the run with exit 2 and no input, and
 # the refusal is the missing guard, not a malformed steps file.

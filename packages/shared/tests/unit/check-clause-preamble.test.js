@@ -4,7 +4,8 @@
  * prose, so every red path has to fail loud: these prove the structural
  * paragraph location (missing, split, duplicated, fenced), the computed
  * per-document variables at every link depth and in both opening forms, the
- * whitespace-collapsed comparison, the keyword scan's masking of code spans and
+ * whitespace-collapsed comparison, the hold on the one section every preamble
+ * links to, the keyword scan's masking of code spans and
  * fences, the allowlist's own admission tests (stale, ambiguous, keyword-free,
  * unregistered), and the vacuity refusals. Locks over the shipped material
  * close it: the committed tree satisfies both legs, every shipped allowlist
@@ -20,6 +21,9 @@ import { dirname, join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
   REGISTRY_PATH,
+  READING_GUIDE,
+  READING_HEADING,
+  READING_TEXT,
   PREAMBLE_ANCHOR,
   PREAMBLE_OPENINGS,
   QUALIFIED_OPENING_DOCS,
@@ -29,11 +33,12 @@ import {
   InputError,
   flatten,
   maskCodeSpans,
-  registryLink,
+  readingLink,
   expectedPreamble,
   locatePreamble,
   describeDivergence,
   auditPreambles,
+  auditReadingSection,
   auditKeywords,
   readTreeFile,
   readRegistry,
@@ -57,29 +62,22 @@ function carrier(doc, prefix, body = '') {
 
 /* ── The computed per-document variables ─────────────────────────────────── */
 
-describe('registryLink — the link a carrier must use, computed not authored', () => {
+describe('readingLink — the link a carrier must use, computed not authored', () => {
+  it('computes a sibling link from a document in the same directory', () => {
+    assert.equal(readingLink('docs/guides/ci.md'), 'docs-governance.md#reading-a-clause');
+  });
+
   it('computes one hop up from a document one level under docs/', () => {
-    assert.equal(registryLink('docs/api/dispatch.md'), '../clause-registry.json');
-  });
-
-  it('computes two hops from docs/architecture/system/', () => {
     assert.equal(
-      registryLink('docs/architecture/system/capture-principles.md'),
-      '../../clause-registry.json',
-    );
-  });
-
-  it('computes three hops from the extension architecture directory', () => {
-    assert.equal(
-      registryLink('docs/architecture/application/extension/runtime.md'),
-      '../../../clause-registry.json',
+      readingLink('docs/api/dispatch.md'),
+      '../guides/docs-governance.md#reading-a-clause',
     );
   });
 
   it('computes four hops from the windows desktop directory', () => {
     assert.equal(
-      registryLink('docs/architecture/application/desktop/windows/application-shell.md'),
-      '../../../../clause-registry.json',
+      readingLink('docs/architecture/application/desktop/windows/application-shell.md'),
+      '../../../../guides/docs-governance.md#reading-a-clause',
     );
   });
 
@@ -88,8 +86,8 @@ describe('registryLink — the link a carrier must use, computed not authored', 
     for (const doc of Object.values(prefixes)) {
       const text = readTreeFile(join(ROOT, doc));
       assert.ok(
-        text.includes(`[clause registry](${registryLink(doc)})`),
-        `${doc} does not state the computed registry link`,
+        text.includes(`[${READING_HEADING}](${readingLink(doc)})`),
+        `${doc} does not state the computed reading link`,
       );
     }
   });
@@ -102,7 +100,7 @@ describe('expectedPreamble — the canonical text with its variables resolved', 
 
   it('leaves no placeholder unresolved', () => {
     const text = expectedPreamble('docs/api/dispatch.md', 'DI');
-    assert.doesNotMatch(text, /\{OPENING\}|\{PREFIX\}|\{REGISTRY_LINK\}/);
+    assert.doesNotMatch(text, /\{OPENING\}|\{PREFIX\}|\{READING_LINK\}/);
   });
 
   it('uses the standard opening for an unregistered document', () => {
@@ -196,19 +194,19 @@ describe('auditPreambles — every registered document states the one preamble',
   });
 
   it('reds on a one-word divergence', () => {
-    const drifted = carrier(DOC, 'DI').replace('never reused', 'never re-used');
+    const drifted = carrier(DOC, 'DI').replace('its clause runs', 'the clause runs');
     const problems = audit({ [DOC]: drifted });
     assert.equal(problems.length, 1);
     assert.match(problems[0], /not the canonical one/);
   });
 
   it('reds on a truncated preamble', () => {
-    const truncated = carrier(DOC, 'DI').replace(/ Keywords appear on a clause.*sequence\./s, '');
+    const truncated = carrier(DOC, 'DI').replace(/, how far its clause runs.*verified\./s, '.');
     assert.match(audit({ [DOC]: truncated })[0], /not the canonical one/);
   });
 
   it('reds on a preamble split across two paragraphs', () => {
-    const split = carrier(DOC, 'DI').replace(' Keywords appear on a', '\n\nKeywords appear on a');
+    const split = carrier(DOC, 'DI').replace(' [Reading a clause]', '\n\n[Reading a clause]');
     assert.match(audit({ [DOC]: split })[0], /not the canonical one/);
   });
 
@@ -221,9 +219,22 @@ describe('auditPreambles — every registered document states the one preamble',
     assert.match(audit({ [DOC]: wrong })[0], /not the canonical one/);
   });
 
-  it('reds on a carrier stating a registry link of the wrong depth', () => {
-    const wrong = carrier(DOC, 'DI').replace('](../clause-registry.json)', '](../../clause-registry.json)'); // prettier-ignore
+  it('reds on a carrier stating a reading link of the wrong depth', () => {
+    const wrong = carrier(DOC, 'DI').replace('](../guides/', '](../../guides/');
     assert.match(audit({ [DOC]: wrong })[0], /not the canonical one/);
+  });
+
+  it('reds on a carrier linking to another section of the guide', () => {
+    const wrong = carrier(DOC, 'DI').replace('#reading-a-clause', '#goals');
+    assert.match(audit({ [DOC]: wrong })[0], /not the canonical one/);
+  });
+
+  it('reds on a carrier restating the rules of the section beside its link', () => {
+    const restated = carrier(DOC, 'DI').replace(
+      'is verified.',
+      'is verified. Identifiers are never renumbered.',
+    );
+    assert.match(audit({ [DOC]: restated })[0], /not the canonical one/);
   });
 
   it('reds on a carrier taking the qualified opening without registering it', () => {
@@ -269,6 +280,50 @@ describe('auditPreambles — every registered document states the one preamble',
   it('refuses an unreadable registered document rather than reading it as empty', () => {
     assert.throws(
       () => audit({}),
+      (e) => e instanceof InputError,
+    );
+  });
+});
+
+/* ── The one section every preamble links to ─────────────────────────────── */
+
+describe('auditReadingSection — the text the preamble links to stands in one section', () => {
+  const guide = (body) => `# Guide\n\n## ${READING_HEADING}\n\n${body}\n\n## Next\n\nProse.\n`;
+  const audit = (text) => auditReadingSection(readerFor({ [READING_GUIDE]: text }));
+
+  it('passes a section stating the text, however it is wrapped', () => {
+    assert.deepEqual(audit(guide(READING_TEXT)), []);
+    assert.deepEqual(audit(guide(READING_TEXT.replaceAll('\n  ', ' '))), []);
+  });
+
+  it('reds on a rule dropped, narrowed or added, naming where the texts part', () => {
+    const edits = [
+      ['MUST, MUST NOT, SHOULD, and MAY', 'MUST and MUST NOT'],
+      [/; identifiers reflect minting order.*$/s, '.'],
+      ['marker or heading', 'marker or heading of level 2'],
+    ];
+    for (const [from, to] of edits) {
+      const body = flatten(READING_TEXT).replace(from, to);
+      assert.notEqual(body, flatten(READING_TEXT), `the mutation anchor moved: ${from}`);
+      const problems = audit(guide(body));
+      assert.equal(problems.length, 1, String(from));
+      assert.match(problems[0], /not the text READING_TEXT holds: after "/);
+    }
+  });
+
+  it('reds on the text hidden in an HTML comment', () => {
+    assert.equal(audit(guide(`<!--\n${READING_TEXT}\n-->`)).length, 1);
+  });
+
+  it('reds on a guide without the section', () => {
+    const problems = audit('# Guide\n\nProse.\n');
+    assert.equal(problems.length, 1);
+    assert.match(problems[0], /carries no `## Reading a clause` section/);
+  });
+
+  it('refuses an unreadable guide rather than reading it as empty', () => {
+    assert.throws(
+      () => auditReadingSection(readerFor({})),
       (e) => e instanceof InputError,
     );
   });
@@ -497,14 +552,14 @@ describe('the shipped allowlist entries carry a reason and an anchor', () => {
 // The exit-code contract is a process-boundary fact — 0 green, 1 a preamble or
 // keyword that drifted, 2 machinery breakage that must never read as drift —
 // and only a spawn observes it. Every file the CLI reads is cwd-relative (the
-// registry and the documents its prefixes map names), so a temporary tree
+// registry, the documents its prefixes map names and the guide they link to), so a temporary tree
 // holding copies of exactly those is a complete input surface. Env: the
 // script's import closure reads no process.env, so the inherited environment is
 // already the pinned one.
 describe('check-clause-preamble: CLI exit codes at the process boundary', () => {
   const SCRIPT = join(ROOT, 'scripts', 'check-clause-preamble.js');
   const { prefixes } = readRegistry((path) => readTreeFile(join(ROOT, path)));
-  const READS = [REGISTRY_PATH, ...Object.values(prefixes)];
+  const READS = [REGISTRY_PATH, READING_GUIDE, ...Object.values(prefixes)];
   let root = null;
 
   after(() => {
@@ -542,13 +597,20 @@ describe('check-clause-preamble: CLI exit codes at the process boundary', () => 
     const { status, stderr } = run(
       tree((files) => {
         const text = files.get(doc);
-        assert.ok(text.includes('never reused'), 'the mutation anchor moved');
-        files.set(doc, text.replace('never reused', 'never re-used'));
+        const link = readingLink(doc);
+        assert.ok(text.includes(link), 'the mutation anchor moved');
+        files.set(doc, text.replace(link, '#rules'));
       }),
     );
     assert.equal(status, 1);
     assert.match(stderr, /drifted from the preamble they share/);
     assert.match(stderr, /docs\/api\/dispatch\.md/);
+  });
+
+  it('exit 1 when the guide loses the section the preambles link to', () => {
+    const { status, stderr } = run(tree((files) => files.set(READING_GUIDE, '# Guide\n')));
+    assert.equal(status, 1);
+    assert.match(stderr, /carries no `## Reading a clause` section/);
   });
 
   it('exit 1 when a clause grows an unallowlisted lowercase keyword', () => {
