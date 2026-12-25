@@ -24,7 +24,7 @@ The map is reachability-complete, and CI enforces it in both directions (`npm ru
 - [Architecture Overview](architecture/system/overview.md): the map to start from, in figures: the parts of each platform, the state and the flows.
 - [Capture Principles](architecture/system/capture-principles.md): the cross-platform rules for what may enter a recording (action vs effect, proxy capture, sensitive-value masking).
 - [Shared Core](architecture/system/shared-core.md): the one implementation behind both platforms, the adapter seam it is consumed through, and the build-time sync that copies it into each platform package.
-- [Persistence](architecture/system/persistence.md): where each platform keeps its data, what happens under storage pressure, and what is deliberately ephemeral.
+- [Persistence](architecture/system/persistence.md): where each platform keeps its data, and what is deliberately ephemeral.
 - [Extension capture](architecture/application/extension/capture-principles.md): the Chrome-extension capture architecture.
 - [Extension runtime](architecture/application/extension/runtime.md): the service worker's lifecycle and state, the panel/recorder/worker message protocol, and who writes which storage key.
 - [Extension permissions](architecture/application/extension/permissions.md): every permission the extension declares, and why.

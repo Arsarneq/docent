@@ -1246,7 +1246,7 @@
     },
     {
       "path": "packages/extension/tests/e2e/specs/storage-quota.spec.js",
-      "reason": "The storage-pressure spec. The extension capture doctrine states the warn-and-pause machine it runs through, and its row names this spec (ECP-11); the persistence document states the extension's storage model and its pressure handling.",
+      "reason": "The storage-pressure spec. The extension capture doctrine states the warn-and-pause machine it runs through, and its row names this spec (ECP-11); the persistence document states the extension's storage model.",
       "governed-by": [
         "docs/architecture/application/extension/capture-principles.md",
         "docs/architecture/system/persistence.md",

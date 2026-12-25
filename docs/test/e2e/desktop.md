@@ -63,6 +63,8 @@ npm run test:e2e:desktop
 
 `DOCENT_DESKTOP_EXE` points the fixture at another build of the app.
 
+### Capture timings
+
 `DOCENT_CAPTURE_TIMINGS=1` in the app's environment turns on the capture timings, which say how long the typing worker took over its steps, and how long the keyboard hook took to read the input method at a key press:
 
 - Each time a capture stops, the app writes one block to stderr, except for a capture held from its start to its stop, as a re-record's capture is where it stops with the re-record: it writes none. A capture that measures at any time while it runs writes its block even where no event came, every step then `-`. The capture that records before a re-record opens stops as it opens, and its block holds what it measured. An app ended while it records writes none, and an event a worker is still handling when the stop's wait for the workers runs out is not in the block.
