@@ -21,7 +21,7 @@ The map is reachability-complete, and CI enforces it in both directions (`npm ru
 
 ### Architecture — how the platforms are built
 
-- [Architecture Overview](architecture/system/overview.md): the map to start from, in figures: the parts of each platform, the state and the flows.
+- [Architecture Overview](architecture/system/overview.md): the map to start from, in figures: the parts of each platform, the state and the flows. It also holds a [reading order](architecture/system/overview.md#reading-order) through the other documents and a [glossary](architecture/system/overview.md#glossary).
 - [Capture Principles](architecture/system/capture-principles.md): the cross-platform rules for what may enter a recording (action vs effect, proxy capture, sensitive-value masking).
 - [Shared Core](architecture/system/shared-core.md): the one implementation behind both platforms, the adapter seam it is consumed through, and the build-time sync that copies it into each platform package.
 - [Persistence](architecture/system/persistence.md): where each platform keeps its data, what happens under storage pressure, and what is deliberately ephemeral.
