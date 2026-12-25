@@ -42,8 +42,8 @@
  * one unit, and a unit left without a match, or sharing no word with any,
  * counts as added, from 0 words. So of a unit split in two, the part that
  * shares fewer words with it is listed as added. The list never fails the
- * check: the pull request's reviewer answers it
- * (docs/guides/docs-governance.md, "Writing docs"). In CI the list also goes
+ * check; docs/guides/docs-governance.md ("When a passage grows") says what to
+ * do with it. In CI the list also goes
  * to the job summary.
  *
  * Honest limits: a rule restated in other words shares no run and is not
@@ -70,7 +70,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { extractClauseSection, selfPath, stripFences } from './check-test-inventory.js';
 import {
-  GROWTH_ANSWER,
+  GROWTH_HEADING,
   REGISTRY_INPUT_ERROR_NAME,
   REGISTRY_PATH,
   baseFileReader,
@@ -314,7 +314,7 @@ function unitGrowth(clauses, readBaseFile) {
 
 /**
  * What the check prints for the grown units: a heading that says the list does
- * not fail and who answers it, then one indented line per unit. No notes, one
+ * not fail and what to do with it, then one indented line per unit. No notes, one
  * line that says so, so the log shows the clauses were compared.
  * @param {ReturnType<typeof unitGrowth>} notes the grown units
  * @param {string} baseRef the base they were compared with, as given
@@ -323,7 +323,7 @@ function unitGrowth(clauses, readBaseFile) {
 function formatGrowth(notes, baseRef) {
   if (notes.length === 0) return [`note: no unit of a clause grew since ${baseRef}.`];
   return [
-    `note: ${notes.length} unit(s) of a clause grew since ${baseRef}. ${GROWTH_ANSWER}`,
+    `note: ${notes.length} unit(s) of a clause grew since ${baseRef}. ${GROWTH_HEADING}`,
     ...notes.map(
       ({ clause, doc, line, was, now }) =>
         `  ${doc}:${line}: ${clause}: a unit (a paragraph, a list item or a table row) grew from ${was} to ${now} words`,
@@ -342,7 +342,7 @@ function growthSummary(notes, baseRef) {
   return [
     `### Units of a clause that grew since ${baseRef}`,
     '',
-    GROWTH_ANSWER,
+    GROWTH_HEADING,
     '',
     '| Document | Line | Clause | Before | Now |',
     '| --- | --- | --- | --- | --- |',

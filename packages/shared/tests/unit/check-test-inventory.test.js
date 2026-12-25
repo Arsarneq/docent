@@ -701,11 +701,11 @@ describe('formatGrowth — what the check prints for grown cells', () => {
     ]);
   });
 
-  it('heads the notes with the count, the base and who answers them', () => {
+  it('heads the notes with the count, the base and what to do with them', () => {
     const lines = formatGrowth([note], 'origin/main');
     assert.match(lines[0], /^note: 1 Covers cell\(s\) grew since origin\/main/);
     assert.match(lines[0], /does not fail/);
-    assert.match(lines[0], /reviewer answers each/);
+    assert.match(lines[0], /Hold each to the rules for writing docs/);
     assert.match(lines[0], /docs\/guides\/docs-governance\.md/);
   });
 
@@ -725,11 +725,11 @@ describe('growthSummary — the grown cells as the job summary shows them', () =
     assert.equal(growthSummary([], 'origin/main'), '');
   });
 
-  it('writes a heading, who answers the list, and one table row per cell', () => {
+  it('writes a heading, what to do with the list, and one table row per cell', () => {
     const text = growthSummary([note], 'origin/main');
     assert.match(text, /^### Covers cells that grew since origin\/main\n/);
     assert.match(text, /does not fail/);
-    assert.match(text, /reviewer answers each/);
+    assert.match(text, /Hold each to the rules for writing docs/);
     assert.match(text, /\n\| Guide \| Line \| Section \| Test file \| Before \| Now \|\n/);
     assert.match(text, /\n\| `docs\/unit\.md` \| 7 \| Unit \| `a\.test\.js` \| 1 \| 2 \|\n/);
     assert.ok(text.endsWith('\n'));
