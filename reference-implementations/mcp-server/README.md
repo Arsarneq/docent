@@ -2,14 +2,9 @@
 
 The Reference MCP Server is a small local process that offers the commands of the [Local Control Channel](../../docs/api/control-channel.md) as tools of the [Model Context Protocol](https://modelcontextprotocol.io/specification/2025-11-25) (MCP). An MCP client starts it and calls a tool; the server sends the matching command to the Chrome extension's side panel and hands back the panel's result. It is the local process of the channel specification, built on the [Reference Control Client](../control-client/README.md), with MCP on its other side. It exists as an easy-to-read example for anyone writing their own local process.
 
-This server is part of the repository's [reference implementations](../README.md).
+This server is one of the repository's [reference implementations](../README.md), which are in no release.
 
-> **This is a repository and testing artifact only.** The server lives under
-> `reference-implementations/` (separate from `packages/`, which holds the
-> shipped product) and is excluded from every release. It is never part of a
-> product release and is not published to end users.
-
-The [Local Control Channel](../../docs/api/control-channel.md) specification is the authoritative contract for the channel, and the Model Context Protocol specification for the tools side. This document describes how _this_ server joins the two, and links to both rather than restating them.
+The [Local Control Channel](../../docs/api/control-channel.md) specification is the authoritative contract for the channel, and the Model Context Protocol specification for the tools side. This document describes how _this_ server joins the two.
 
 ```mermaid
 flowchart LR
