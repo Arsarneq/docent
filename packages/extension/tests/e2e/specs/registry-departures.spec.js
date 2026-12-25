@@ -78,6 +78,7 @@ import {
   waitForActionsToSettle,
 } from '../helpers/extension-fixture.js';
 import { waitForState } from '../helpers/deadline-poll.js';
+import { waitForPanelStart } from '../helpers/extension-started.js';
 import {
   TAB_CREATED_USER_ACTION_WINDOW,
   TAB_CLOSED_USER_ACTION_WINDOW,
@@ -129,11 +130,10 @@ const test = baseTest.extend({
 
   // Extension page used to drive the panel protocol: chrome.runtime.sendMessage
   // reaches the SW only from extension contexts, never from the SW to itself.
-  // Readiness is the projects view rendering, not a clock bet.
   panelPage: async ({ context, extensionId }, use) => {
     const page = await context.newPage();
     await page.goto(`chrome-extension://${extensionId}/sidepanel/index.html`);
-    await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 10000 });
+    await waitForPanelStart(page);
     await use(page);
     await page.close();
   },
