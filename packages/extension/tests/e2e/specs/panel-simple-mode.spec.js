@@ -11,6 +11,7 @@
  */
 
 import { test as base, expect, chromium } from '../helpers/guarded-test.js';
+import { waitForPanelStart } from '../helpers/extension-started.js';
 import path from 'path';
 import { fileURLToPath } from 'url';
 
@@ -48,8 +49,7 @@ const test = base.extend({
   panelPage: async ({ context, extensionId }, use) => {
     const page = await context.newPage();
     await page.goto(`chrome-extension://${extensionId}/sidepanel/index.html`);
-    // Wait for the panel to fully initialize — the projects view becomes visible
-    await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 10000 });
+    await waitForPanelStart(page);
     await use(page);
     await page.close();
   },

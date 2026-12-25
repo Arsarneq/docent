@@ -72,7 +72,7 @@ machinery under `scripts/`.
 | `check-ci-filter.test.js` | The CI path-filter admission test: the test workflow's filter split, the held-flag holdings maps held to their filters both ways, and the script closure each heavy job gates on. |
 | `check-clause-governance.test.js` | The clause-governance check: a file a clause cites owes the clause's document under the area map, with recorded exceptions keyed by the citation. |
 | `check-clause-form.test.js` | The clause-form check: one home per rule and grown clause units, over an injected registry, documents and baseline. |
-| `check-clause-preamble.test.js` | The clause-preamble admission test: the canonical paragraph, its computed per-document variables, and the lowercase-keyword allowlist. |
+| `check-clause-preamble.test.js` | The clause-preamble admission test: the canonical line, its computed per-document variables, the section it links to, and the lowercase-keyword allowlist. |
 | `check-clause-registry.test.js` | The clause-registry parity check: clause markers and `docs/clause-registry.json` rows agree, and each row's grammar, citations and test cases resolve, and a row whose check-ref claims a pin names its cases. |
 | `check-cli-smoke.test.js` | End-to-end smoke tests that a check-script wrapper runs green over the committed tree, and the harness locks over the `child-env.js` helpers and the git-environment preload. |
 | `check-clippy-invocation.test.js` | The clippy-invocation admission test: the workflow's Clippy run line, the CI guide's gates row and the spans the guides state agree (CI-1). |
@@ -99,6 +99,7 @@ machinery under `scripts/`.
 | `check-verification-inventory.test.js` | The verification-inventory admission test: the documented inventories, the strict-flip watch, and the suite each named CI job is held to run. |
 | `check-version-sync.test.js` | The version-table check, and the platform roster that `update-version-table.js` and `bump-schema.js`, which have no suite of their own, read from `build-schemas.js`. |
 | `check-workflow-bounds.test.js` | The workflow-bounds and cache-claims admission test: each job's `timeout-minutes` bound, and the CI guide's cache-key and pinned-tool tables held to the workflows. |
+| `install-system-packages.test.js` | The composite action that installs Ubuntu packages in CI, over a stand-in command: the download attempts, the change of mirror, the install after them and what turns the step red; and that the suite workflow installs packages through it alone, in steps whose bounds have room for every attempt. |
 | `test-workflow-concurrency.test.js` | The suite workflow's concurrency setting: a new push to a PR cancels the run on its older head, and a run on `main` or a publish call is never cancelled. |
 | `classify-decision-table.property.test.js` | The graded classification decision table is total and correct against an independently re-derived oracle. |
 | `classify-deterministic.property.test.js` | Classification is deterministic, settings-independent, and free of user-input or I/O interaction. |
