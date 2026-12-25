@@ -154,7 +154,7 @@ jobs:
             # content in a way no always-on gate holds — so an edit reaches that
             # job at PR time instead of redding main on the push run. The
             # clause-carrying documents the clause registry names join as a
-            # class: the preamble suite holds each one's registry link as raw
+            # class: the preamble suite holds each one's reading link as raw
             # text, and scripts/check-ci-filter.js holds this list to the
             # registry; its SUITE_HELD_HOLDINGS map is the home of what holds
             # each entry, and the same check holds that map and this list to
@@ -277,12 +277,13 @@ jobs:
       - name: Validate clause-citation governance
         run: npm run lint:clause-governance
 
-      # Every clause-bearing doc states the same preamble — the identifier
-      # rules, the RFC 2119 reference, and the keyword-placement and
-      # clause-scope conventions. That text is one constant in the check, with
-      # each doc's prefix token and registry link computed from the registry,
-      # so a carrier can only state it or red. The same check holds the
-      # clause-bearing documents to the convention the preamble states: a
+      # Every clause-bearing doc states the same preamble: one line linking to
+      # "Reading a clause" in docs/guides/docs-governance.md, which states the
+      # identifier, RFC 2119, keyword-placement and clause-scope rules. The
+      # line and that section's text are constants in the check, with each
+      # doc's prefix token and link computed, so a carrier can only state the
+      # line or red, and the section its text. The same check holds the
+      # clause-bearing documents to the convention that section states: a
       # lowercase must/should/may inside a clause scope is red unless the
       # allowlist records why that sentence states no requirement. It runs here
       # for the reason the other doc gates do — the diff that breaks it is often

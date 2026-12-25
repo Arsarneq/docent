@@ -21,7 +21,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { buildImportedProject } from '../../shared/lib/import-project.js';
 
 // ─── Import validation stand-in + real mapping under test ─────────────────────
@@ -189,8 +189,8 @@ const arbLocalProject = fc.record({
 // ─── Duplicate import produces distinct copy ──────────────────────
 
 describe('Duplicate import produces distinct copy', () => {
-  it('importing a project with matching project_id produces a new project with different ID and "(copy)" suffix', () => {
-    fc.assert(
+  it('importing a project with matching project_id produces a new project with different ID and "(copy)" suffix', async () => {
+    await fc.assert(
       fc.property(arbExportData, arbLocalProject, (exportData, localProject) => {
         // Force the local project to have the same project_id as the import
         localProject.project_id = exportData.project.project_id;
@@ -231,8 +231,8 @@ describe('Duplicate import produces distinct copy', () => {
     );
   });
 
-  it('importing a project with non-matching project_id preserves the original ID', () => {
-    fc.assert(
+  it('importing a project with non-matching project_id preserves the original ID', async () => {
+    await fc.assert(
       fc.property(arbExportData, arbLocalProject, (exportData, localProject) => {
         // Ensure IDs are different
         if (localProject.project_id === exportData.project.project_id) return;
@@ -265,7 +265,7 @@ describe('Duplicate import produces distinct copy', () => {
 // ─── Invalid import rejection ─────────────────────────────────────
 
 describe('Invalid import rejection', () => {
-  it('malformed JSON structures are rejected with a descriptive error', () => {
+  it('malformed JSON structures are rejected with a descriptive error', async () => {
     // Generate various kinds of invalid import data
     const arbMalformed = fc.oneof(
       // Missing project entirely
@@ -331,7 +331,7 @@ describe('Invalid import rejection', () => {
       ),
     );
 
-    fc.assert(
+    await fc.assert(
       fc.property(
         arbMalformed,
         fc.array(arbLocalProject, { minLength: 0, maxLength: 3 }),
@@ -370,7 +370,7 @@ describe('Invalid import rejection', () => {
     );
   });
 
-  it('recordings with invalid recording_id are rejected', () => {
+  it('recordings with invalid recording_id are rejected', async () => {
     const arbInvalidRecording = fc.record({
       project: fc.record({
         project_id: arbUuid,
@@ -390,7 +390,7 @@ describe('Invalid import rejection', () => {
       ),
     });
 
-    fc.assert(
+    await fc.assert(
       fc.property(
         arbInvalidRecording,
         fc.array(arbLocalProject, { minLength: 0, maxLength: 2 }),

@@ -33,7 +33,7 @@
  * project snapshot and with and without a pre-existing baseline) and asserts all
  * four guarantees, plus that an unrelated deferred item is never disturbed.
  *
- * Uses the Node.js built-in test runner + fast-check (fast-check v4: `fc.uuid()`
+ * Uses the Node.js built-in test runner + fast-check (`fc.uuid()`
  * for ids), mirroring the generators in sync-store-roundtrip.property.test.js.
  *
  */
@@ -42,7 +42,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 
 import { declineReview, itemKind } from '../../conflict-resolution.js';
 import {
@@ -150,8 +150,8 @@ function unitRefOf(scenario) {
 const FIXED_NOW = 1700000000000;
 
 describe('Declining a Review item keeps local, dismisses the incoming version, and never pushes', () => {
-  it('after a decline the local projects are byte-identical and never pushed, the exact declined incoming version is dismissed (a different one is not), the snapshot stays recoverable, and the baseline is not advanced', () => {
-    fc.assert(
+  it('after a decline the local projects are byte-identical and never pushed, the exact declined incoming version is dismissed (a different one is not), the snapshot stays recoverable, and the baseline is not advanced', async () => {
+    await fc.assert(
       fc.property(arbScenario, (scenario) => {
         const {
           projects,

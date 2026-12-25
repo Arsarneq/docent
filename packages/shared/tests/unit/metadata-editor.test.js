@@ -15,7 +15,7 @@
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import {
   metadataRowsFor,
   collectMetadata,
@@ -86,14 +86,14 @@ describe('collectMetadata', () => {
     assert.deepEqual(collectMetadata(rows, stored), { tag: ['one, two', 'three'] });
   });
 
-  test('any stored map read back untouched is written as it was stored (property)', () => {
+  test('any stored map read back untouched is written as it was stored (property)', async () => {
     const value = fc.oneof(fc.string(), fc.array(fc.string(), { maxLength: 4 }));
     const map = fc.dictionary(
       fc.string({ minLength: 1 }).filter((k) => k.trim() !== ''),
       value,
       { maxKeys: 5, noNullPrototype: true },
     );
-    fc.assert(
+    await fc.assert(
       fc.property(fc.option(map, { nil: undefined }), (stored) => {
         assert.deepEqual(collectMetadata(metadataRowsFor(stored), stored), stored);
       }),
@@ -145,7 +145,7 @@ describe('mergeMetadata', () => {
     assert.deepEqual(mergeMetadata(undefined, undefined, {}), {});
   });
 
-  test('with the stored map as it was drawn, the save writes what the list holds (property)', () => {
+  test('with the stored map as it was drawn, the save writes what the list holds (property)', async () => {
     const map = fc.option(
       fc.dictionary(fc.string({ minLength: 1 }), fc.string(), {
         maxKeys: 5,
@@ -153,7 +153,7 @@ describe('mergeMetadata', () => {
       }),
       { nil: undefined },
     );
-    fc.assert(
+    await fc.assert(
       fc.property(map, map, (before, held) => {
         assert.deepEqual(mergeMetadata(before, held, before), held);
       }),

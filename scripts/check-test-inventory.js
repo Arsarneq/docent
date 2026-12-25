@@ -1036,8 +1036,8 @@ export function extractHeadingSection(markdown, heading, boundary) {
 
 /**
  * Slice a doc's text to one clause's scope: from its bolded marker
- * (`**ID.**`) to the next clause marker or heading — the scope rule the
- * clause-bearing docs state. Code blocks are blanked first (via
+ * (`**ID.**`) to the next clause marker or heading — the scope rule
+ * docs/guides/docs-governance.md states ("Reading a clause"). Code blocks are blanked first (via
  * {@link stripFences}), so an example inside a code block can neither anchor
  * nor truncate the slice.
  * @param {string} markdown the doc's text
@@ -4090,12 +4090,13 @@ export function classifyTestSurface(file, source, shape = JS_MEMBERSHIP) {
   const tokens = tokenizeJs(source);
   let binding = null;
   let importsRunner = false;
-  for (let i = 0; i + 3 < tokens.length; i++) {
-    if (tokens[i].type !== 'word' || tokens[i].value !== 'import') continue;
-    const specifier = tokens[i + 3];
-    if (specifier?.type !== 'string' || specifier.value !== shape.propertyRunner) continue;
+  for (let i = 0; i + 5 < tokens.length; i++) {
+    const [word, star, as, name, from, specifier] = tokens.slice(i, i + 6);
+    if (word.type !== 'word' || word.value !== 'import' || star.value !== '*') continue;
+    if (as.value !== 'as' || from.value !== 'from') continue;
+    if (specifier.type !== 'string' || specifier.value !== shape.propertyRunner) continue;
     importsRunner = true;
-    if (tokens[i + 1].type === 'word' && tokens[i + 2].value === 'from') binding = tokens[i + 1].value; // prettier-ignore
+    binding = name.value;
   }
   if (!importsRunner) {
     for (const specifier of importSpecifiers(source).literal) {
@@ -4103,7 +4104,7 @@ export function classifyTestSurface(file, source, shape = JS_MEMBERSHIP) {
     }
   }
   if (importsRunner && binding === null) {
-    return { error: `imports \`${shape.propertyRunner}\` in a form this reader cannot bind to a name — it reads the default import \`import <name> from '${shape.propertyRunner}'\`, and without the name it cannot tell a property case from a plain one` }; // prettier-ignore
+    return { error: `imports \`${shape.propertyRunner}\` in a form this reader cannot bind to a name — it reads the namespace import \`import * as <name> from '${shape.propertyRunner}'\`, and without the name it cannot tell a property case from a plain one` }; // prettier-ignore
   }
   let cases = 0;
   let property = 0;

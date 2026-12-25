@@ -45,7 +45,7 @@
  * and unrelated durable state) captures whether/what was saved; a permissive
  * `LiveState` lets the cycle reach detection.
  *
- * Uses the Node.js built-in test runner + fast-check v4 (`fc.uuid({ version: 7 })`
+ * Uses the Node.js built-in test runner + fast-check (`fc.uuid({ version: 7 })`
  * for project ids that pass the manifest's UUIDv7 guard; `fc.uuid()` for
  * recording ids).
  *
@@ -58,7 +58,7 @@
 
 import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 
 import { sync } from '../../sync-client.js';
 import { resolveConflict, itemKind } from '../../conflict-resolution.js';
@@ -569,8 +569,8 @@ function materializeResolveAbort(scenario) {
 }
 
 describe('(resolving): an unretainable or unapplicable resolution aborts, leaving the Conflict and all state unchanged', () => {
-  it('returns apply-failed, retains the Conflict, and leaves the SyncState and projects byte-for-byte unchanged', () => {
-    fc.assert(
+  it('returns apply-failed, retains the Conflict, and leaves the SyncState and projects byte-for-byte unchanged', async () => {
+    await fc.assert(
       fc.property(arbResolveAbort, (scenario) => {
         const m = materializeResolveAbort(scenario);
 

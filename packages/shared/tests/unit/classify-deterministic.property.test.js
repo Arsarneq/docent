@@ -36,7 +36,7 @@
  *     mode) nor changes the inputs; and (c) snapshotting the canonical content of
  *     the inputs before and after and asserting equality.
  *
- * Uses the Node.js built-in test runner + fast-check (fast-check v4: `fc.uuid()`
+ * Uses the Node.js built-in test runner + fast-check (`fc.uuid()`
  * for ids), mirroring the generators in classify-decision-table.property.test.js.
  *
  */
@@ -45,7 +45,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { classifyProject, classifyUnit } from '../../conflict-detector.js';
 import { digestProject } from '../../sync-digest.js';
 
@@ -197,8 +197,8 @@ function makeThrowingSettingsProbe(touched) {
 }
 
 describe('Classification is deterministic and free of user/IO interaction', () => {
-  it('classifyUnit is deterministic and settings-independent: repeated calls (and an ignored settings arg) yield identical results', () => {
-    fc.assert(
+  it('classifyUnit is deterministic and settings-independent: repeated calls (and an ignored settings arg) yield identical results', async () => {
+    await fc.assert(
       fc.property(
         arbDigest,
         arbDigest,
@@ -220,8 +220,8 @@ describe('Classification is deterministic and free of user/IO interaction', () =
     );
   });
 
-  it('classifyProject is deterministic: repeated calls on identical inputs yield deep-equal results', () => {
-    fc.assert(
+  it('classifyProject is deterministic: repeated calls on identical inputs yield deep-equal results', async () => {
+    await fc.assert(
       fc.property(arbScenario, (scenario) => {
         const { local, incoming, baseline, lockedRecordingIds } = materialize(scenario);
         const first = classifyProject(local, incoming, baseline, lockedRecordingIds);
@@ -235,13 +235,13 @@ describe('Classification is deterministic and free of user/IO interaction', () =
     );
   });
 
-  it('classifyProject is settings-independent: result is identical across every reconciliation-policy setting combination', () => {
+  it('classifyProject is settings-independent: result is identical across every reconciliation-policy setting combination', async () => {
     // The classifier returns the bare ClassKind; the orchestrator (not the
     // detector) applies the Auto-Accept-* policy. Threading any settings
     // combination in as an ignored trailing argument must not change the
     // classification, so the same inputs classify identically regardless of the
     // client-local policy.
-    fc.assert(
+    await fc.assert(
       fc.property(arbScenario, arbSettings, arbSettings, (scenario, settingsA, settingsB) => {
         const { local, incoming, baseline, lockedRecordingIds } = materialize(scenario);
         // Reference: the documented 4-arg contract, with no settings at all.
@@ -257,11 +257,11 @@ describe('Classification is deterministic and free of user/IO interaction', () =
     );
   });
 
-  it('classifyProject reads no reconciliation-policy setting even when one is supplied', () => {
+  it('classifyProject reads no reconciliation-policy setting even when one is supplied', async () => {
     // Hand the classifier a settings object whose every policy field throws on
     // read. If classification consults any setting, the getter throws and the
     // property fails; surviving proves the detector never reads settings.
-    fc.assert(
+    await fc.assert(
       fc.property(arbScenario, (scenario) => {
         const { local, incoming, baseline, lockedRecordingIds } = materialize(scenario);
         const touched = [];
@@ -276,8 +276,8 @@ describe('Classification is deterministic and free of user/IO interaction', () =
     );
   });
 
-  it('classifyProject does not mutate its arguments (pure: no in-place side effects)', () => {
-    fc.assert(
+  it('classifyProject does not mutate its arguments (pure: no in-place side effects)', async () => {
+    await fc.assert(
       fc.property(arbScenario, (scenario) => {
         const { local, incoming, baseline, lockedRecordingIds } = materialize(scenario);
 
@@ -298,11 +298,11 @@ describe('Classification is deterministic and free of user/IO interaction', () =
     );
   });
 
-  it('classifyProject runs over deeply-frozen inputs without throwing (no attempted mutation)', () => {
+  it('classifyProject runs over deeply-frozen inputs without throwing (no attempted mutation)', async () => {
     // In ES-module strict mode, any attempt to write a frozen property throws a
     // TypeError. Surviving a fully-frozen input graph proves the function never
     // tries to mutate its arguments — a stronger form of the purity guarantee.
-    fc.assert(
+    await fc.assert(
       fc.property(arbScenario, (scenario) => {
         const { local, incoming, baseline, lockedRecordingIds } = materialize(scenario);
         deepFreeze(local);
@@ -325,7 +325,7 @@ describe('Classification is deterministic and free of user/IO interaction', () =
     );
   });
 
-  it('classifyProject invokes no user-input prompt and performs no I/O', () => {
+  it('classifyProject invokes no user-input prompt and performs no I/O', async () => {
     // Install recording sentinels over the global I/O and user-input surfaces a
     // classifier might (but must not) reach for. Classification must complete
     // without touching any of them.
@@ -354,7 +354,7 @@ describe('Classification is deterministic and free of user/IO interaction', () =
     };
 
     try {
-      fc.assert(
+      await fc.assert(
         fc.property(arbScenario, (scenario) => {
           const { local, incoming, baseline, lockedRecordingIds } = materialize(scenario);
           classifyProject(local, incoming, baseline, lockedRecordingIds);
@@ -379,11 +379,11 @@ describe('Classification is deterministic and free of user/IO interaction', () =
     );
   });
 
-  it('classification is independent of ambient platform globals (cross-platform parity)', () => {
+  it('classification is independent of ambient platform globals (cross-platform parity)', async () => {
     // Result depends ONLY on the data inputs, never on the surrounding platform.
     // Simulate the extension vs desktop environments by toggling ambient globals
     // between calls and asserting the classification is unchanged.
-    fc.assert(
+    await fc.assert(
       fc.property(arbScenario, (scenario) => {
         const a = materialize(scenario);
         const extResult = classifyProject(a.local, a.incoming, a.baseline, a.lockedRecordingIds);
