@@ -282,13 +282,13 @@ The `schema_version` shown is an example value — the composed schema's
           "uuid": "019e12a4-633d-74d2-acd5-584085fb57f9",
           "logical_id": "019e12a4-633d-74d2-acd5-584085fb57f9",
           "step_number": 1,
-          "created_at": "2026-05-10T16:06:39.000Z",
+          "created_at": "2026-05-10T16:07:03.741Z",
           "narration": "Open the expense form and enter the report details",
           "narration_source": "typed",
           "actions": [
             {
               "type": "navigate",
-              "timestamp": 1715353599000,
+              "timestamp": 1778429203000,
               "context_id": 1,
               "capture_mode": "dom",
               "nav_type": "typed",
@@ -296,7 +296,7 @@ The `schema_version` shown is an example value — the composed schema's
             },
             {
               "type": "type",
-              "timestamp": 1715353601000,
+              "timestamp": 1778429215000,
               "context_id": 1,
               "capture_mode": "dom",
               "element": {
@@ -317,13 +317,13 @@ The `schema_version` shown is an example value — the composed schema's
           "uuid": "019e12a4-733d-74d2-acd5-584085fb5800",
           "logical_id": "019e12a4-733d-74d2-acd5-584085fb5800",
           "step_number": 2,
-          "created_at": "2026-05-10T16:06:40.000Z",
+          "created_at": "2026-05-10T16:07:07.837Z",
           "step_type": "validation",
           "expect": "present",
           "actions": [
             {
               "type": "click",
-              "timestamp": 1715353602000,
+              "timestamp": 1778429226000,
               "context_id": 1,
               "capture_mode": "dom",
               "x": 512,

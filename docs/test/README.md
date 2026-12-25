@@ -23,4 +23,4 @@ Known gaps, things a person can do that no test does, are listed on each platfor
 A folder is created only when its first real doc lands, as in the [documentation map](../README.md).
 
 - `integration/<surface>.md`: a new surface's integration suite, beside [`integration/desktop.md`](integration/desktop.md).
-- `e2e/<surface>.md`: each surface's end-to-end suite. The desktop's is [`e2e/desktop.md`](e2e/desktop.md); the extension's flat `e2e.md` moves to `e2e/extension.md` in a change of its own.
+- `e2e/<surface>.md`: each surface's end-to-end suite. The desktop's is [`e2e/desktop.md`](e2e/desktop.md); the extension's is [`e2e.md`](e2e.md).
