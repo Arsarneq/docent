@@ -1,7 +1,5 @@
 {
   "description": "The cases scripts/check-clause-form.js admits: the clauses of one document that link the same issue, and the pairs of clauses sharing a run of words. The list only shrinks: an entry the tree no longer needs reds until it is removed, and on a pull request an entry the base does not hold reds. Fix the clause; do not add an entry.",
-  "issue-homes": {
-    "710": ["DCP-13", "DCP-9"]
-  },
+  "issue-homes": {},
   "shared-text": ["DI-15|SP-25", "SP-1|SP-4", "SP-3|SP-4"]
 }
