@@ -42,9 +42,10 @@ runs three phases **in order**:
 
 1. **Pull** — the client fetches the project manifest, then retrieves each
    project's full data into a retained snapshot.
-2. **Reconcile** — the client classifies every project and recording against the
-   last state it mutually agreed on with the server (its _baseline_), applies the
-   safe outcomes automatically, and defers the rest to the user.
+2. **Reconcile** — the client classifies every project and recording (the
+   _units_) against the last state it mutually agreed on with the server (its
+   _baseline_), applies the safe outcomes automatically, and defers the rest to
+   the user.
 3. **Push** — the client writes back each project whose local state needs to
    reach the server, assembling the payload **per recording**.
 
@@ -55,6 +56,17 @@ that only changed locally is pushed automatically; an incoming change to a
 recording the user already has is held for review; a unit changed on both sides
 becomes a conflict the user resolves. The server is never involved in any of
 this — it only stores and returns payloads.
+
+One recording, followed through successive cycles of one client ("here" in the table), shows the three states the reconcile phase compares ([SP-9](#reconcile-phase)): the local version, the incoming version that the pull landed in the snapshot, and the baseline. The client and the server start agreed on the recording "Submit a new expense report" with two steps.
+
+| Since the cycle before                                                                                     | Local                 | Incoming                                | Baseline              | Classification (SP-9)  | What the cycle does                                                                             |
+| ---------------------------------------------------------------------------------------------------------- | --------------------- | --------------------------------------- | --------------------- | ---------------------- | ----------------------------------------------------------------------------------------------- |
+| A third step was committed here                                                                            | Three steps           | Two steps                               | Two steps             | Changed-local-outgoing | Sends the local version                                                                         |
+| Nothing changed                                                                                            | Three steps           | Three steps                             | Two steps             | Already-converged      | Advances the baseline to three steps and sends nothing                                          |
+| Another client renamed the recording                                                                       | Three steps, old name | Three steps, new name                   | Three steps, old name | Changed-incoming       | Holds the incoming version for review, changes nothing here and does not send the local version |
+| The user accepted the review. Then a step was committed here, and another client committed a different one | Four steps, new name  | The other client's four steps, new name | Three steps, new name | Diverged               | Records a conflict, changes nothing here and does not send the local version                    |
+
+When the baseline advances is [SP-10](#reconcile-phase)'s, and what a push holds for a recording that waits for the user is [SP-13](#push-phase)'s. What the user then decides is in [What results in a non-blocking review](#what-results-in-a-non-blocking-review) and [How a conflict resolves](#how-a-conflict-resolves).
 
 Docent's own clients surface the resulting reviews and conflicts as per-unit
 **attention indicators**, derived identically on both platforms by the shared
