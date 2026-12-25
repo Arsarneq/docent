@@ -1552,10 +1552,9 @@ jobs:
       # This step is the job's work, so it carries a bound of its own: inside
       # the job bound alone, a browser that stops responding mid-suite is
       # indistinguishable from a suite that is merely slow, and the artifact
-      # steps below would go with it. Sized well above this step's own observed
-      # maximum on `main` — under two minutes, with a few seconds of
-      # run-to-run spread — and low enough that it and the two install
-      # bounds above stay below this job's.
+      # steps below would go with it. Sized above this step's own observed
+      # maximum on `main` — a little over six minutes — and low enough that
+      # it and the two install bounds above stay below this job's.
       - name: Run desktop Playwright tests
         working-directory: packages/desktop/tests/integration
         timeout-minutes: 8
