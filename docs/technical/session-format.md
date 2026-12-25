@@ -157,11 +157,14 @@ builds** that commit no schema version bump: the candidate's artifact carries
 the schema version the release tooling computes for it (a preview of the next
 release's), while the committed version stays as it was — the publishing guide's
 [pre-release section](../../.github/PUBLISHING.md#pre-release-rc-builds) owns
-the rule. Do not pin to a pre-release tag.
+the rule. At the candidate's tag, `npm ci` and `npm run build:schemas` compose its
+schemas into `schemas/dist/`, with the committed version as `schema_version`: where
+the tooling computed a higher one, a file the candidate exports does not match them
+in that value. Do not pin to a pre-release tag.
 
-Every exported file carries the `docent_format` stamp, so a consumer can always
-detect which schema version produced a file and fail loudly on a mismatch rather
-than silently misinterpreting data.
+A file's [format stamp](#format-stamp) names the schema version that produced it,
+so a consumer can fail loudly on a mismatch rather than silently misinterpreting
+data.
 
 ---
 
@@ -182,7 +185,7 @@ or `schema` wrapper).
 Every `.docent.json` export and every dispatch payload carries a required
 `docent_format` object at its root — for example (the `schema_version` shown is
 an example value; the composed schema's `docent_format` const, not this page,
-states the current one):
+states the current one). [Older recordings](#older-recordings) says which have none.
 
 ```json
 {
@@ -302,7 +305,7 @@ A step is either **narration mode** or **simple mode**. At least one of
   "uuid": "019e12a4-633d-74d2-acd5-584085fb57f9",
   "logical_id": "019e12a4-633d-74d2-acd5-584085fb57f9",
   "step_number": 1,
-  "created_at": "2026-05-10T16:06:39.000Z",
+  "created_at": "2026-05-10T16:07:03.741Z",
   "narration": "Open the expense form and enter the report details",
   "narration_source": "typed",
   "actions": [ ... ],
@@ -317,7 +320,7 @@ A step is either **narration mode** or **simple mode**. At least one of
   "uuid": "019e12a4-733d-74d2-acd5-584085fb5800",
   "logical_id": "019e12a4-733d-74d2-acd5-584085fb5800",
   "step_number": 2,
-  "created_at": "2026-05-10T16:06:40.000Z",
+  "created_at": "2026-05-10T16:07:07.837Z",
   "step_type": "validation",
   "expect": "present",
   "actions": [ ... ],
@@ -867,6 +870,7 @@ A segment that is a control type alone therefore states that the name is empty o
 Some of what a recording made before a field or a rule of this document can hold or leave out. The list is not complete:
 
 - Any optional field: a recording made before the field was added carries none.
+- `docent_format`: what an extension release before 3.0.0 or a desktop release before 2.0.0 exported, dispatched or synced carries none, and the stamp rule refuses it ([Import acceptance](#import-acceptance)).
 - `modifiers`: in a recording made before `alt_graph` existed, `ctrl` and `alt` are not by the rule in [Modifiers](#modifiers): for AltGr the desktop wrote both `true`, the same as for Ctrl and Alt held together, and the extension in Chrome on Windows wrote what the browser reported: with AltGr, no Ctrl and no Alt at a key press, and `ctrl` `true` at a pointer action, whatever the person held.
 - `type`: a recording of extension schema 3.0.0 or earlier, or of desktop schema 2.0.0 or earlier, can hold a paste's or a drop's text in a `type`, and the typing in that field after it in the same `type`.
 - `drop`: an extension recording can hold a `drop` on an element that was no drop target, the extension having made every element one while a drag lasted.
