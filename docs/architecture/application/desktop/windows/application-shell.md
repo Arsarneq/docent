@@ -10,18 +10,7 @@ The Tauri shell the desktop application's capture and UI surfaces run on:
 
 Its companions are [Capture Principles — Desktop Application](capture-principles.md), which governs what may enter a recording, and [the capture pipeline](capture-pipeline.md), which orients on the stages behind the `capture:action` stream. This document governs the shell those surfaces are wired through. Other documents own the cross-platform seams it implements, cited in place: [Shared Core](../../../../architecture/system/shared-core.md) (the adapter seam), [Persistence](../../../../architecture/system/persistence.md) (where each platform keeps its data), and the [Dispatch Protocol](../../../../api/dispatch.md) (the transport policy).
 
-Each rule carries a stable identifier (**DSH-n**) so other documents, reviews,
-and checks can cite it precisely. Identifiers are never renumbered; a retired
-identifier stays reserved and is never reused. How each rule is verified — by
-an existing named check, by a check that could be built, or by judgment — is
-recorded per rule in the [clause registry](../../../../clause-registry.json).
-The key words MUST, MUST NOT, SHOULD, and MAY are to be interpreted as
-described in [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Keywords
-appear on a clause's operative requirement where it has one; definitional
-clauses bind as stated without a keyword, and subsidiary absolutes inside a
-clause inherit its force. A clause's scope runs from its marker to the next
-marker or heading; identifiers reflect minting order and can appear out of
-numeric sequence.
+Each rule carries a stable identifier (**DSH-n**). [Reading a clause](../../../../guides/docs-governance.md#reading-a-clause) says how a rule binds, with or without a key word such as MUST, how far its clause runs, what the identifier promises, and where to see how the rule is verified.
 
 ---
 

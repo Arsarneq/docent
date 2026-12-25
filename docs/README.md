@@ -81,7 +81,7 @@ The per-platform [JSON Schemas](../schemas/) are the authoritative source of tru
 
 - [CI gates](guides/ci.md): what CI enforces on a pull request, on `main`, and on a schedule, covering each workflow's gate, the action SHA-pinning policy, and the workflow-security posture.
 - [Running CI locally](guides/local-ci.md): reproduce the CI gates on your own machine, covering per-gate direct commands, whole jobs in containers with [`act`](https://github.com/nektos/act), and the Windows boundary some desktop jobs cannot cross.
-- [Extending the docs governance](guides/docs-governance.md): the goals a change to the area map, the clause registry or the governance lints preserves; what adding a doc, adding a code file or minting a clause keeps green; and how to pick a passage's form when writing docs.
+- [Extending the docs governance](guides/docs-governance.md): how to read a document that states its rules as clauses; the goals a change to the area map, the clause registry or the governance lints preserves; what adding a doc, adding a code file or minting a clause keeps green; and how to pick a passage's form when writing docs.
 
 ## Reference implementations
 
