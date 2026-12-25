@@ -172,6 +172,7 @@ jobs:
               - '.github/workflows/mutation.yml'
               - '.github/workflows/pin-history.yml'
               - '.github/workflows/scorecard.yml'
+              - '.github/workflows/stale-branches.yml'
               - 'README.md'
               - 'docs/api/control-channel.md'
               - 'docs/api/dispatch.md'
@@ -299,9 +300,9 @@ jobs:
       # the base branch and reds on an entry the base's list does not hold. It
       # also lists each paragraph, list item or table row of a clause that grew
       # since the base, in the log and in the job summary. That list does not
-      # fail the step: the pull request's reviewer answers it
-      # (docs/guides/docs-governance.md, Writing docs). A base branch the check
-      # cannot read does fail it.
+      # fail the step; docs/guides/docs-governance.md ("When a passage grows")
+      # says what to do with it. A base branch the check cannot read does fail
+      # the step.
       # scripts/check-clause-form.js holds the rules and their limits.
       - name: Validate one home per rule and list grown clause units
         run: |
@@ -334,9 +335,9 @@ jobs:
       # usually a docs-only one — skips every path-filtered test job. On a pull
       # request the check is given the base branch the clause-form step
       # fetched, and also lists each Covers cell that grew in place since it,
-      # in the log and in the job summary. That list does not fail the step:
-      # the pull request's reviewer answers it (docs/guides/docs-governance.md,
-      # Writing docs). A base branch the check cannot read does fail it.
+      # in the log and in the job summary. That list does not fail the step;
+      # docs/guides/docs-governance.md ("When a passage grows") says what to do
+      # with it. A base branch the check cannot read does fail the step.
       - name: Validate test-suite inventories, registration and kill sets
         run: |
           if [ -n "$GITHUB_BASE_REF" ]; then

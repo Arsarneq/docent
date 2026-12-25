@@ -245,6 +245,8 @@ const SUITE_HELD_HOLDINGS = {
     "the disposition suite's schedule welds — the cron field, its comment, and the guide's row and section",
   '.github/workflows/scorecard.yml':
     "the disposition suite's schedule welds — the cron field, its comment, and the guide's row and section",
+  '.github/workflows/stale-branches.yml':
+    "the disposition suite's schedule welds and the stale-branches suite's hold of its permissions and its one way to delete",
   'README.md': "the version-sync step's table",
   'docs/api/control-channel.md': "the preamble suite's reading link",
   'docs/api/dispatch.md': "the preamble suite's reading link and its clause-text anchors",
@@ -263,7 +265,7 @@ const SUITE_HELD_HOLDINGS = {
   'docs/clause-registry.json':
     "the disposition suite's example-anchor row and the schema-echo suite's check-ref literal",
   'docs/guides/ci.md':
-    "the preamble suite's reading link, the disposition suite's cadence welds, the workflow-bounds suite's cargo-mutants version cell, the path-filter suite's holdings-citation and flag-exception anchors, and the lint-glob suite's sentence anchor (\"CI's `lint:js` also covers … and …\")",
+    "the preamble suite's reading link, the disposition suite's cadence welds, the stale-branches suite's prefixes and age, the workflow-bounds suite's cargo-mutants version cell, the path-filter suite's holdings-citation and flag-exception anchors, and the lint-glob suite's sentence anchor (\"CI's `lint:js` also covers … and …\")",
   'docs/guides/local-ci.md':
     "the disposition suite's cadence cross-reference and heading, and the release-output suite's automation-branch tokens",
   'docs/technical/locator-resolution.md': "the preamble suite's reading link",

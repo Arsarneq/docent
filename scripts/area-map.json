@@ -253,7 +253,7 @@
       "code": [
         ".github/**",
         "scripts/check-*.js",
-        "scripts/docs-disposition-audit.js",
+        "scripts/{docs-disposition-audit,delete-stale-branches}.js",
         "scripts/{release-context,next-release-version,sync-shared,inject-shared-views,build-desktop-dist,strip-ai-coauthor,governance-data}.js",
         "scripts/area-map.json",
         "scripts/schema-change-exceptions.json",
@@ -487,8 +487,8 @@
       "governed-by": ["docs/verification/scripted-truth-corpus.md", "docs/test/unit.md"]
     },
     {
-      "path": "packages/shared/tests/unit/{docs-disposition-audit,next-release-version,build-size,lint-glob-quoting,eslint-config}.test.js",
-      "reason": "Unit tests for CI machinery (the docs-disposition audit, the next-release-version tool, the lint-script glob-quoting guard, the lint rule on properties) and the schema-artifact size budget. The budget's thresholds and the tooling contracts are the suites' own, so the unit-suite document is the whole governing set.",
+      "path": "packages/shared/tests/unit/{docs-disposition-audit,delete-stale-branches,next-release-version,build-size,lint-glob-quoting,eslint-config}.test.js",
+      "reason": "Unit tests for CI machinery (the docs-disposition audit, the stale-branch cleanup, the next-release-version tool, the lint-script glob-quoting guard, the lint rule on properties) and the schema-artifact size budget. The budget's thresholds and the tooling contracts are the suites' own, so the unit-suite document is the whole governing set.",
       "governed-by": ["docs/test/unit.md"]
     },
     {
@@ -619,6 +619,11 @@
       "path": ".github/workflows/pin-history.yml",
       "reason": "The weekly action-pin history probe, which the CI guide describes among its scheduled runs.",
       "governed-by": ["docs/guides/ci.md"]
+    },
+    {
+      "path": ".github/workflows/stale-branches.yml",
+      "reason": "The daily stale-branch cleanup, which the CI guide describes among its scheduled runs and the local CI guide names among the workflows whose verdicts have no local run.",
+      "governed-by": ["docs/guides/ci.md", "docs/guides/local-ci.md"]
     },
     {
       "path": ".github/workflows/scorecard.yml",
