@@ -300,7 +300,7 @@ Four rules hold for all of them:
 - Each move is one write of storage: the lists together with the new active ids, or with the step they went into. A write that fails leaves the actions where they were.
 - An event that arrives for one recording and is handled after capture has moved on joins that recording's waiting actions, never another recording's.
 - A start puts the recorder in the open pages before it turns capture on. One that finds capture stopped or moved on meanwhile turns nothing on.
-- `RECORDING_START` with `rerecord` counts no tab as introduced by a waiting action, which a later Clear can take away ([ECP-19](capture-principles.md)).
+- `RECORDING_START` with `rerecord` counts no tab as introduced by a waiting action, which a later Clear can take away (core [CP-17](../../system/capture-principles.md#context-establishment)).
 
 Capture runs only while there is an active recording. `PROJECT_CREATE`, and `PROJECT_OPEN` of another project, stop it. So do `PROJECT_DELETE` of the active project, `RECORDING_DELETE` of the active recording, and a `SYNC_DECIDE` whose decision leaves the active recording out. A sync cycle never stops capture: while capture runs, a cycle halts ([SP-7](../../../api/sync-protocol.md#sync-behavior)).
 
