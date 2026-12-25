@@ -10,7 +10,7 @@
 
 import { describe, it, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { readFileSync } from 'node:fs';
 
 // ─── Mock Tauri globals before importing adapter-tauri.js ─────────────────────
@@ -41,8 +41,8 @@ describe('Reorder buffer emits events in sequence order', () => {
     adapter.clearPendingActions();
   });
 
-  it('any permutation of sequence_ids 1..N results in correctly ordered pending actions', () => {
-    fc.assert(
+  it('any permutation of sequence_ids 1..N results in correctly ordered pending actions', async () => {
+    await fc.assert(
       fc.property(fc.integer({ min: 1, max: 50 }), (n) => {
         resetReorderState();
         adapter.clearPendingActions();
@@ -106,8 +106,8 @@ describe('sequence_id stripped before delivery', () => {
     adapter.clearPendingActions();
   });
 
-  it('delivered actions do not contain sequence_id field after stripSeqFields', () => {
-    fc.assert(
+  it('delivered actions do not contain sequence_id field after stripSeqFields', async () => {
+    await fc.assert(
       fc.property(fc.integer({ min: 1, max: 30 }), (n) => {
         resetReorderState();
         adapter.clearPendingActions();
