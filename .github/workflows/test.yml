@@ -787,8 +787,8 @@ jobs:
 
       # The packages the browser needs, and the X input tools: altgr.spec.js
       # sends real key and pointer input through the X server and sets its
-      # keyboard layout (docs/test/e2e.md, Running the suite). The bound holds
-      # the action's three download attempts and the install after them.
+      # keyboard layout (docs/test/e2e.md, Running the suite). The bound leaves
+      # room for all the action's download attempts and the install after them.
       - name: Install system packages
         uses: ./.github/actions/install-system-packages
         timeout-minutes: 8
@@ -802,6 +802,8 @@ jobs:
       # carries its own bound instead of eating the job's. The cache keys on
       # this suite's lockfile, which pins the browser build Playwright fetches;
       # on a hit the install finds the browser in place and skips the download.
+      # On a miss the download took 6 to 7 seconds in the runs read for the
+      # bound (2026-12-12 to 2026-12-25).
       # Saves happen only on the main branch — pull-request runs restore from
       # main's entry and never write, so the repository's shared cache budget
       # carries one entry per installing suite rather than one per ref.
@@ -1396,8 +1398,8 @@ jobs:
       # Tauri's Linux build links against WebKitGTK/GTK; these dev packages must
       # be present for `cargo check` to resolve the tauri build script.
       # (macOS uses the system WebKit — no install needed.)
-      # The bound holds the action's three download attempts and the install
-      # after them.
+      # The bound leaves room for all the action's download attempts and the
+      # install after them.
       - name: Install Linux system dependencies
         if: matrix.os == 'ubuntu-latest'
         uses: ./.github/actions/install-system-packages
@@ -1552,8 +1554,8 @@ jobs:
       # indistinguishable from a suite that is merely slow, and the artifact
       # steps below would go with it. Sized well above this step's own observed
       # maximum on `main` — under two minutes, with a few seconds of
-      # run-to-run spread — and low enough that it and the browser install's
-      # bound above stay below this job's.
+      # run-to-run spread — and low enough that it and the two install
+      # bounds above stay below this job's.
       - name: Run desktop Playwright tests
         working-directory: packages/desktop/tests/integration
         timeout-minutes: 8

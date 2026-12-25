@@ -4,7 +4,7 @@ description: >
   the packages are downloaded first, in attempts with a time limit, and after
   the first attempt that fails the next mirror on the runner's list takes over.
   install.sh beside this file holds the steps and the numbers. For Linux
-  runners. Give the step that uses it a bound with room for every attempt.
+  runners. The step that uses it needs a bound with room for every attempt.
 
 inputs:
   command:

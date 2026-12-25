@@ -50,7 +50,7 @@ describe(
     const calls = () => readFileSync(join(dir, 'calls'), 'utf8').trim().split('\n');
 
     /** Runs the script over a command that records its call and then runs `then`. */
-    function run(then, list = FIRST + SECOND + THIRD) {
+    function run(then, { list = FIRST + SECOND + THIRD, seconds = 60 } = {}) {
       if (list !== null) writeFileSync(mirrorsPath(), list);
       return spawnSync('bash', [SCRIPT, `${RECORD}\n${then}`], {
         encoding: 'utf8',
@@ -58,7 +58,7 @@ describe(
           PATH: process.env.PATH,
           CALLS: join(dir, 'calls'),
           APT_MIRRORS: mirrorsPath(),
-          ATTEMPT_SECONDS: '1',
+          ATTEMPT_SECONDS: String(seconds),
         },
       });
     }
@@ -76,6 +76,7 @@ describe(
     it('stops a slow download, with all it started, and goes on from the next mirror', () => {
       const result = run(
         `case "$mirror" in *first*) (sleep 3; touch "${join(dir, 'outlived')}") & wait ;; esac`,
+        { seconds: 1 },
       );
       assert.equal(result.status, 0, result.stderr);
       assert.deepEqual(calls(), [
@@ -101,14 +102,14 @@ describe(
     });
 
     it('keeps the only mirror of a list and tries it again', () => {
-      const result = run('[ "$(wc -l < "$CALLS")" -ge 2 ]', FIRST);
+      const result = run('[ "$(wc -l < "$CALLS")" -ge 2 ]', { list: FIRST });
       assert.equal(result.status, 0, result.stderr);
       assert.equal(calls().length, 3);
       assert.equal(mirrors(), FIRST);
     });
 
     it('tries again where the runner has no mirror list, and makes none', () => {
-      const result = run('[ "$(wc -l < "$CALLS")" -ge 2 ]', null);
+      const result = run('[ "$(wc -l < "$CALLS")" -ge 2 ]', { list: null });
       assert.equal(result.status, 0, result.stderr);
       assert.equal(calls().length, 3);
       assert.equal(existsSync(mirrorsPath()), false);
@@ -136,7 +137,15 @@ describe('test.yml installs Ubuntu packages through the action alone', () => {
     );
   });
 
-  it('uses the action in some job', () => {
-    assert.notEqual(steps.filter((step) => step.uses === ACTION).length, 0);
+  it('gives each step that uses the action a bound with room for every attempt', () => {
+    const script = readFileSync(SCRIPT, 'utf8');
+    const stated = (pattern) => Number(script.match(pattern)?.[1]);
+    const attempts = stated(/^attempts=(\d+)$/m);
+    const longest = stated(/^attempt_seconds=.*:-(\d+)\}$/m) + stated(/^kill_after=(\d+)$/m);
+    const using = steps.filter((step) => step.uses === ACTION);
+    assert.notEqual(using.length, 0);
+    for (const { job, name, 'timeout-minutes': bound } of using) {
+      assert.ok(bound * 60 > attempts * longest, `${job}: ${name} is bounded at ${bound} minutes`);
+    }
   });
 });
