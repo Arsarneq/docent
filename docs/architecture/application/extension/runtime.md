@@ -8,17 +8,7 @@ The Manifest V3 runtime that the extension's capture and UI surfaces run on:
 
 Its companion, [Capture Principles — Chrome Extension](capture-principles.md), governs what may enter a recording. This document governs how the capturing runtime is wired. [Permissions](permissions.md) lists the permission surface it all runs on.
 
-Each rule carries a stable identifier (**ERT-n**) so other documents, reviews,
-and checks can cite it precisely. Identifiers are never renumbered; a retired
-identifier stays reserved and is never reused. How each rule is verified — by
-an existing named check, by a check that could be built, or by judgment — is
-recorded per rule in the [clause registry](../../../clause-registry.json). The
-key words MUST, MUST NOT, SHOULD, and MAY are to be interpreted as described
-in [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Keywords appear on a
-clause's operative requirement where it has one; definitional clauses bind as
-stated without a keyword, and subsidiary absolutes inside a clause inherit its
-force. A clause's scope runs from its marker to the next marker or heading;
-identifiers reflect minting order and can appear out of numeric sequence.
+Each rule carries a stable identifier (**ERT-n**). [Reading a clause](../../../guides/docs-governance.md#reading-a-clause) says how a rule binds, with or without a key word such as MUST, how far its clause runs, what the identifier promises, and where to see how the rule is verified.
 
 ---
 

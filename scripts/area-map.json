@@ -482,8 +482,8 @@
       "governed-by": ["docs/verification/scripted-truth-corpus.md", "docs/test/unit.md"]
     },
     {
-      "path": "packages/shared/tests/unit/{docs-disposition-audit,next-release-version,build-size,lint-glob-quoting}.test.js",
-      "reason": "Unit tests for CI machinery (the docs-disposition audit, the next-release-version tool, the lint-script glob-quoting guard) and the schema-artifact size budget. The budget's thresholds and the tooling contracts are the suites' own, so the unit-suite document is the whole governing set.",
+      "path": "packages/shared/tests/unit/{docs-disposition-audit,next-release-version,build-size,lint-glob-quoting,eslint-config}.test.js",
+      "reason": "Unit tests for CI machinery (the docs-disposition audit, the next-release-version tool, the lint-script glob-quoting guard, the lint rule on properties) and the schema-artifact size budget. The budget's thresholds and the tooling contracts are the suites' own, so the unit-suite document is the whole governing set.",
       "governed-by": ["docs/test/unit.md"]
     },
     {
@@ -1169,8 +1169,8 @@
       "governed-by": ["docs/test/e2e.md", "docs/test/strategy/coverage.md"]
     },
     {
-      "path": "packages/extension/tests/e2e/helpers/{coverage-launch,deadline-poll,devtools-port,extension-at-version,mcp-stdio,reference-server,reference-server-launcher}.js",
-      "reason": "The harness mechanics: the debug-port browser launch, bounded polling, the devtools port discovery, the reference server launch and its starter, a copy of the extension at another schema version, and the stdio client for the Reference MCP Server.",
+      "path": "packages/extension/tests/e2e/helpers/{coverage-launch,deadline-poll,devtools-port,extension-at-version,extension-started,mcp-stdio,reference-server,reference-server-launcher}.js",
+      "reason": "The harness mechanics: the debug-port browser launch, bounded polling, the waits for the extension's start, the devtools port discovery, the reference server launch and its starter, a copy of the extension at another schema version, and the stdio client for the Reference MCP Server.",
       "governed-by": ["docs/test/e2e.md"]
     },
     {
@@ -1246,7 +1246,7 @@
     },
     {
       "path": "packages/extension/tests/e2e/specs/storage-quota.spec.js",
-      "reason": "The storage-pressure spec. The extension capture doctrine states the warn-and-pause machine it runs through, and its row names this spec (ECP-11); the persistence document states the extension's storage model and its pressure handling.",
+      "reason": "The storage-pressure spec. The extension capture doctrine states the warn-and-pause machine it runs through, and its row names this spec (ECP-11); the persistence document states the extension's storage model.",
       "governed-by": [
         "docs/architecture/application/extension/capture-principles.md",
         "docs/architecture/system/persistence.md",

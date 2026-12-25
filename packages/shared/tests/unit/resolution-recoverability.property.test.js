@@ -41,7 +41,7 @@
  * project remains byte-identical, and the input `projects` array is never mutated
  * in place.
  *
- * Uses the Node.js built-in test runner + fast-check (fast-check v4: `fc.uuid()`
+ * Uses the Node.js built-in test runner + fast-check (`fc.uuid()`
  * for ids), mirroring the generator conventions in the sibling property tests.
  *
  */
@@ -50,7 +50,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 
 import { resolveConflict, itemKind } from '../../conflict-resolution.js';
 import { createEmptySyncState, upsertConflict, getItem } from '../../sync-store.js';
@@ -225,8 +225,8 @@ function adoptedUnit(m, projects) {
 }
 
 describe('Resolution keeps both versions recoverable', () => {
-  it('a successful keep/merge resolution retains every step record of BOTH versions of a recording, leaves the recordings of a kept project as held here, and preserves the retained snapshot', () => {
-    fc.assert(
+  it('a successful keep/merge resolution retains every step record of BOTH versions of a recording, leaves the recordings of a kept project as held here, and preserves the retained snapshot', async () => {
+    await fc.assert(
       fc.property(arbScenario, (scenario) => {
         const m = materialize(scenario);
 

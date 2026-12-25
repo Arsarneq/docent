@@ -78,7 +78,16 @@ The extension keeps projects and captured actions in the browser's storage, whic
 | "Storage is almost full — still recording. Export or delete a project to free space." | After you choose **Keep recording**                      | Running.                                                                                |
 | "Storage is full — capture stopped. Export or delete a project to free space."        | When the browser refuses a write because storage is full | Stopped. **Keep recording** is not offered.                                             |
 
-Docent never deletes anything to make room, so only your own actions free space: export the projects you want to keep, then delete projects or recordings you no longer need, or clear pending actions. The banners clear, and capture resumes, once usage is below 7.5 MiB. The [persistence document](../architecture/system/persistence.md#storage-pressure) has the bands.
+Docent never deletes anything to make room, so you make it yourself:
+
+1. Commit the captured actions you want to keep. An export leaves them out, and deleting their recording or project deletes them. When you need none of them, **Clear** makes room too.
+2. Export the projects you want a copy of.
+3. Delete recordings or projects until the banner goes away.
+4. Open your recording again and press **Resume**. Capture stopped when you left the recording to export or delete.
+
+With a sync server, delete recordings rather than projects: a later sync brings a synced project back, and it fills the room again. A synced recording you delete is deleted on the server too. Part of its room comes free at once, and most of it over the next two syncs. [Delete a synced recording or project](#delete-a-synced-recording-or-project) says more.
+
+If a commit fails because storage is full, make room with another recording or project first, and then commit. Leaving the recording throws away what a re-record has captured; [Pending actions](#pending-actions) says how to keep it. The [capture rules](../architecture/application/extension/capture-principles.md#storage-pressure) have the limits.
 
 ## Edit steps
 
