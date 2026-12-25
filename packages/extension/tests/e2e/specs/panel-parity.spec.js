@@ -27,6 +27,7 @@ import {
   setTestContent,
   waitForActionsToSettle,
 } from '../helpers/extension-fixture.js';
+import { waitForPanelStart, waitForWorkerStart } from '../helpers/extension-started.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const extensionPath = path.resolve(__dirname, '../../..');
@@ -48,6 +49,7 @@ const test = base.extend({
 
   serviceWorker: async ({ context }, use) => {
     const sw = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
+    await waitForWorkerStart(sw);
     await use(sw);
   },
 
@@ -55,7 +57,7 @@ const test = base.extend({
     const extensionId = serviceWorker.url().match(/chrome-extension:\/\/([^/]+)/)[1];
     const page = await context.newPage();
     await page.goto(`chrome-extension://${extensionId}/sidepanel/index.html`);
-    await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 10000 });
+    await waitForPanelStart(page);
 
     const capture = (action) =>
       serviceWorker.evaluate(async (a) => {
@@ -124,7 +126,7 @@ realInput(
     const extensionId = new URL(serviceWorker.url()).host;
     const page = await context.newPage();
     await page.goto(`chrome-extension://${extensionId}/sidepanel/index.html`);
-    await page.waitForSelector('#view-projects:not(.hidden)');
+    await waitForPanelStart(page);
     await createProject(page, PROJECT);
     await createRecording(page, 'T');
 
@@ -163,7 +165,7 @@ realInput(
     const extensionId = new URL(serviceWorker.url()).host;
     const page = await context.newPage();
     await page.goto(`chrome-extension://${extensionId}/sidepanel/index.html`);
-    await page.waitForSelector('#view-projects:not(.hidden)');
+    await waitForPanelStart(page);
     await createProject(page, PROJECT);
     await createRecording(page, 'T');
 

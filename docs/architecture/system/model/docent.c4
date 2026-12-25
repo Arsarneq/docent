@@ -31,7 +31,7 @@ specification {
 model {
   person = person 'Person'
 
-  pages = outside 'Web pages in the browser'
+  pages = outside "Web pages and the browser's own controls"
   apps = outside 'Windows applications'
   local = outside 'Local process on the same machine'
   endpoint = outside 'HTTP endpoint the person configured'
@@ -70,7 +70,7 @@ model {
     dp -> ad 'calls: the adapter seam, the pending actions, stop capture and wait for barrier_complete'
     dp -> cmd 'invoke: every command but commit_barrier and sync_http_request'
     ad -> cmd 'invoke: stop_capture, commit_barrier, load_state, save_state, sync_http_request'
-    cmd -> cap 'starts and stops'
+    cmd -> cap 'calls through the capture seam: start and stop, among others'
     cmd -> sf 'reads and writes'
     cmd -> cm 'reads and writes'
   }
@@ -84,8 +84,8 @@ model {
 
   person -> pages 'demonstrates a workflow'
   person -> apps 'demonstrates a workflow'
-  pages -> ext 'user actions observed'
-  apps -> desk 'user actions observed'
+  pages -> ext 'user actions captured'
+  apps -> desk 'user actions captured'
   ext -> local 'control channel, opt-in, both ways'
   ext -> extfile 'export and import'
   desk -> deskfile 'export and import'

@@ -503,7 +503,7 @@ test('a layout step asks the guarded window to take a keyboard layout by its id'
   const ev = plan([W, { layout: '00000406' }, { key: 'altgr' }]);
   assert.deepEqual(ev.slice(0, 2), [
     { type: 'assert', process: 'notepad.exe', title: null },
-    { type: 'layout', id: '00000406' },
+    { type: 'layout', id: '00000406', altgr: true },
   ]);
   assert.deepEqual(
     plan([W, { layout: '0000040a' }]).find((e) => e.type === 'layout').id,
@@ -525,4 +525,68 @@ test('a layout step is refused without a guard that names its window, or with a 
       JSON.stringify(bad),
     );
   assert.throws(() => plan([W, { layout: '00000406', scan: true }]), /layout does not take scan/);
+});
+
+const layouts = (steps) => plan(steps).filter((e) => e.type === 'layout');
+
+test('a layout step that an altgr key follows is marked to wait for AltGr', () => {
+  for (const after of [
+    { key: 'altgr' },
+    { key: 'altgr+e', scan: true },
+    { key: 'ALTGR+2' },
+    { down: 'altgr' },
+    { down: 'altgr', scan: true },
+  ])
+    assert.deepEqual(
+      layouts([W, { layout: '00000406' }, { chars: 'a' }, after]),
+      [{ type: 'layout', id: '00000406', altgr: true }],
+      JSON.stringify(after),
+    );
+});
+
+test('a layout step that no altgr key follows carries no mark', () => {
+  for (const after of [[], [{ key: 'alt+e' }], [{ chars: 'a@b' }], [{ down: 'rctrl', scan: true }]])
+    assert.deepEqual(
+      layouts([W, { layout: '00000406' }, ...after]),
+      [{ type: 'layout', id: '00000406' }],
+      JSON.stringify(after),
+    );
+});
+
+test('only the nearest layout step before an altgr key is marked', () => {
+  assert.deepEqual(
+    layouts([
+      W,
+      { layout: '00000406' },
+      { key: 'a' },
+      { layout: '00000409' },
+      { key: 'b' },
+      { layout: '00000406' },
+      { key: 'altgr+e' },
+      { layout: '00000409' },
+    ]),
+    [
+      { type: 'layout', id: '00000406' },
+      { type: 'layout', id: '00000409' },
+      { type: 'layout', id: '00000406', altgr: true },
+      { type: 'layout', id: '00000409' },
+    ],
+  );
+  // An altgr key before any layout step marks nothing.
+  assert.deepEqual(layouts([W, { key: 'altgr+e' }, { layout: '00000406' }]), [
+    { type: 'layout', id: '00000406' },
+  ]);
+});
+
+test('a layout step is refused while a key is held down', () => {
+  assert.throws(
+    () => plan([W, { down: 'shift' }, { layout: '00000406' }]),
+    /step 2: layout cannot run while shift is held down/,
+  );
+  assert.throws(
+    () => plan([W, { down: 'ctrl' }, { down: 'a', scan: true }, { layout: '00000406' }]),
+    /step 3: layout cannot run while ctrl is held down/,
+  );
+  // Let go again, the step is taken.
+  assert.equal(layouts([W, { down: 'shift' }, { up: 'shift' }, { layout: '00000406' }]).length, 1);
 });

@@ -195,7 +195,7 @@ import { pathToFileURL } from 'node:url';
 import { unified } from 'unified';
 import remarkParse from 'remark-parse';
 import { visit } from 'unist-util-visit';
-import { GROWTH_ANSWER, baseFileReader, summaryCell } from './governance-data.js';
+import { GROWTH_HEADING, baseFileReader, summaryCell } from './governance-data.js';
 
 /**
  * Playwright's default `testMatch` — the files it collects under its `testDir`,
@@ -348,7 +348,7 @@ export const registered = (entry) =>
  * invocation itself. A member is named in the table by its path from `dir`.
  * An entry carrying `rowShape` also holds how its tables are written (see
  * {@link auditRowShape}). The length of a Covers cell is held by no entry:
- * {@link coversGrowth} lists the cells that grew, for a reviewer to answer.
+ * {@link coversGrowth} lists the cells that grew.
  */
 export const DOC_INVENTORIES = [
   registered({
@@ -2074,8 +2074,8 @@ function coversCells(content, { section, header }) {
  * row in the same section of the base's document. Only growth in place is
  * listed: a row the base does not hold under that section of that document
  * (a new, moved or renamed row, or one under a renamed section or document)
- * is not. The notes are a report: no length is refused, and what a grown cell
- * needs is a reviewer's answer (see {@link formatGrowth}).
+ * is not. The notes are a report: no length is refused. What to do with a
+ * grown cell is in the heading {@link formatGrowth} prints.
  * @param {object} opts
  * @param {(f: string) => (string | null)} opts.readFile content reader (null if unreadable)
  * @param {(f: string) => (string | null)} opts.readBaseFile the base's content reader (null if absent there)
@@ -2099,7 +2099,7 @@ export function coversGrowth({ readFile, readBaseFile, inventories = DOC_INVENTO
 
 /**
  * What the check prints for the grown cells: a heading that says the list does
- * not fail and who answers it, then one indented line per cell, opening with
+ * not fail and what to do with it, then one indented line per cell, opening with
  * the document and the line of the row. No notes, one line that says no cell
  * grew, so the log shows the cells were compared.
  * @param {GrowthNote[]} notes from {@link coversGrowth}
@@ -2109,7 +2109,7 @@ export function coversGrowth({ readFile, readBaseFile, inventories = DOC_INVENTO
 export function formatGrowth(notes, baseRef) {
   if (notes.length === 0) return [`note: no Covers cell grew since ${baseRef}.`];
   return [
-    `note: ${notes.length} Covers cell(s) grew since ${baseRef}. ${GROWTH_ANSWER}`,
+    `note: ${notes.length} Covers cell(s) grew since ${baseRef}. ${GROWTH_HEADING}`,
     ...notes.map(
       ({ doc, line, section, name, was, now }) =>
         `  ${doc}:${line}: "## ${section}" \`${name}\`'s Covers cell grew from ${was} to ${now} characters`,
@@ -2119,8 +2119,8 @@ export function formatGrowth(notes, baseRef) {
 
 /**
  * The grown cells as markdown for the job summary, so the list shows on the
- * pull request's checks page as well as in the log: a heading, who answers the
- * list, and one table row per cell. No notes, no text.
+ * pull request's checks page as well as in the log: a heading, what to do
+ * with the list, and one table row per cell. No notes, no text.
  * @param {GrowthNote[]} notes from {@link coversGrowth}
  * @param {string} baseRef the base the cells were compared with, as given
  * @returns {string} the markdown to append, ending in a newline, or ''
@@ -2131,7 +2131,7 @@ export function growthSummary(notes, baseRef) {
   return [
     `### Covers cells that grew since ${baseRef}`,
     '',
-    GROWTH_ANSWER,
+    GROWTH_HEADING,
     '',
     '| Guide | Line | Section | Test file | Before | Now |',
     '| --- | --- | --- | --- | --- | --- |',

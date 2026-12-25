@@ -147,13 +147,8 @@ test-specific server support is required.
 ]
 ```
 
-**Response fields (Project_Manifest entry)** — the fields this specification defines for an entry:
-
-| Field           | Type              | Description                  |
-| --------------- | ----------------- | ---------------------------- |
-| `project_id`    | string (UUIDv7)   | Unique project identifier.   |
-| `name`          | string            | Human-readable project name. |
-| `last_modified` | string (ISO 8601) | Last modification timestamp. |
+The fields this specification defines for an entry are listed under
+[Project_Manifest](#project_manifest).
 
 ---
 

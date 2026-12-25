@@ -148,7 +148,7 @@
       "doc": "docs/architecture/system/capture-principles.md",
       "clause": "CP-17",
       "tag": "judgment-only",
-      "justification": "Judgment at review: whether a context change is the first in a user action's causal chain, a cascade, or one with no user action behind it reads a causal chain no check can. The sufficiency lint (npm run sufficiency:check) holds one consequence mechanically: a context other than the recording's initial one that first appears on an entry other than a `context_open` or `context_switch` fails its context-introduced predicate."
+      "justification": "Judgment at review: whether a context change is the first in a user action's causal chain, a cascade, or one with no user action behind it reads a causal chain no check can. The sufficiency lint (npm run sufficiency:check) holds one consequence mechanically: a context other than the recording's initial one that first appears on an entry other than a `context_open` or `context_switch` fails its context-introduced predicate. The switch written ahead of an action in a context the recording has not introduced, and what counts as introduced when a capture starts, are checked in part on each platform, by the cases the rows of DCP-20 and ECP-19 name. The reviewer of any pull request that changes that part of this clause, or the code those two rows name, reads the clause against both platforms' code, as those rows ask for their own clauses, and records the outcome in that pull request's change record."
     },
     {
       "doc": "docs/architecture/system/capture-principles.md",

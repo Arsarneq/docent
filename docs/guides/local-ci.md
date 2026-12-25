@@ -111,12 +111,12 @@ node scripts/check-pr-title.js "feat(extension): add export button"
 
 ### The workflow auditors: zizmor and actionlint
 
-Both are jobs in `test.yml` ([CI gates § The workflow auditors](ci.md#the-workflow-auditors-zizmor-and-actionlint)). Both audit the workflow files, so the natural time to run them locally is right after you edit one:
+Both are jobs in `test.yml` ([CI gates § The workflow auditors](ci.md#the-workflow-auditors-zizmor-and-actionlint)). actionlint audits the workflow files, and zizmor those and the composite actions, so the natural time to run them locally is right after you edit one:
 
-- **zizmor.** Install [zizmor](https://github.com/zizmorcore/zizmor), for example with `cargo install zizmor --locked` or `pipx install zizmor`. The `zizmor` job pins tool version 1.26.1; use the same version to get identical findings. Then run it over the workflows:
+- **zizmor.** Install [zizmor](https://github.com/zizmorcore/zizmor), for example with `cargo install zizmor --locked` or `pipx install zizmor`. The `zizmor` job pins tool version 1.26.1; use the same version to get identical findings. Then run it over the workflows and the composite actions:
 
   ```bash
-  zizmor .github/workflows/
+  zizmor .github/workflows/ .github/actions/
   ```
 
   It finds the accepted-findings config at [`.github/zizmor.yml`](../../.github/zizmor.yml) on its own.
@@ -165,13 +165,20 @@ A gate reads the version above. The Job bounds and caches gate takes the first b
 
 ### Workflows that act on GitHub state
 
-Three workflows read or write state that exists only on GitHub, so their verdicts have no local run:
+Four workflows read or write state that exists only on GitHub, so their verdicts have no local run:
 
 | Workflow                     | State it needs                                         |
 | ---------------------------- | ------------------------------------------------------ |
 | `cla.yml`                    | Signatures, recorded through the CLA bot's PR comments |
 | `scorecard.yml`              | The repository's supply-chain posture                  |
 | `docs-disposition-audit.yml` | Merged-PR history, read through the GitHub API         |
+| `stale-branches.yml`         | The branches, their last pushes and the open PRs       |
+
+The list `stale-branches.yml` makes can still be read from your machine, with a GitHub token that may read the repository; without `--delete` the script deletes nothing:
+
+```bash
+GH_TOKEN=<token> GITHUB_REPOSITORY=Arsarneq/docent node scripts/delete-stale-branches.js
+```
 
 The suggestion `next-release-version.yml` makes has a direct equivalent, `npm run version:next` ([PUBLISHING § Choosing the release version](../../.github/PUBLISHING.md#choosing-the-release-version)). The closest local rehearsal of the publish workflows is the `act` dry-run [below](#simulating-a-release-publish-workflows).
 

@@ -25,6 +25,7 @@ import { startReferenceServer } from '../helpers/reference-server.js';
 import { waitForState } from '../helpers/deadline-poll.js';
 import { DISPATCH_COOLDOWN_MS } from '../../../shared/dispatch-cooldown.js';
 import { openRealSidePanel } from '../helpers/real-side-panel.js';
+import { waitForPanelStart } from '../helpers/extension-started.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const extensionPath = path.resolve(__dirname, '../../..');
@@ -104,7 +105,7 @@ test.describe('A sync with the real side panel open (extension)', () => {
     await oneProjectAndTheServer(panel);
     const tab = await context.newPage();
     await tab.goto(`chrome-extension://${extensionId}/sidepanel/index.html`);
-    await tab.waitForSelector('#view-projects:not(.hidden)', { timeout: 10000 });
+    await waitForPanelStart(tab);
     expect(await panel.panelDocuments()).toEqual({ sidePanel: 1, tab: 1 });
 
     const answer = await panel.send({ type: 'SYNC_RUN', cycle: 'e2e-real-side-panel-and-tab' });
@@ -146,7 +147,7 @@ test.describe('A sync with the real side panel open (extension)', () => {
     // tab, which is closed again before the cycle.
     const tab = await context.newPage();
     await tab.goto(`chrome-extension://${extensionId}/sidepanel/index.html`);
-    await tab.waitForSelector('#view-projects:not(.hidden)', { timeout: 10000 });
+    await waitForPanelStart(tab);
     await tab.click('#btn-settings');
     await tab.waitForSelector('#view-settings:not(.hidden)');
     await tab.fill('#settings-sync-url', server.baseUrl);

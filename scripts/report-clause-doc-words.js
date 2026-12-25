@@ -5,7 +5,7 @@
  * The report prints one row per document whose word count changed, and a
  * total when more than one did. It exits 0 however much a document grew. The
  * docs-governance guide (docs/guides/docs-governance.md, "Words before and
- * after") holds why the numbers are shown and who reads them.
+ * after") holds what the numbers are for.
  *
  * The documents are the ones the clause registry (docs/clause-registry.json)
  * names now or named at the base, so a document that was removed, renamed or
