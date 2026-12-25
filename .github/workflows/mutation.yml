@@ -203,9 +203,8 @@ jobs:
       # The `mutation` family. Its key shape (less the toolchain segment that
       # block alone carries, for its coverage steps), its split, and its save's
       # gate are the desktop-rust-tests cargo block's in test.yml, which carries the
-      # reasoning the cargo families share (`rust-tests`, `vectors` and this one
-      # beside it); what this family stores, and how far its restore reaches,
-      # are its own.
+      # reasoning the cargo families share; what this family stores, and how far
+      # its restore reaches, are its own.
       #
       # It caches the REGISTRY ONLY — no `target` directory. `cargo mutants
       # --in-place` mutates and builds in the real tree, so the tree this job
@@ -226,8 +225,8 @@ jobs:
       # The window is an ACCESS window, which is what makes the weekly cadence
       # survivable at all: GitHub "will remove any cache entries that have not
       # been accessed in over 7 days", and evicts for space "in order of last
-      # access date" — so the RESTORE above is itself the access that keeps
-      # this entry alive. The save below never refreshes it: it is gated on a
+      # access date" — so the RESTORE below is itself the access that keeps
+      # this entry alive. The save never refreshes it: it is gated on a
       # miss, so a live entry is read and never rewritten. A missed week is two
       # of those windows' silence, and that — not the save gate — is what ages
       # the entry out.
