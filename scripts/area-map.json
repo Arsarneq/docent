@@ -487,6 +487,11 @@
       "governed-by": ["docs/verification/scripted-truth-corpus.md", "docs/test/unit.md"]
     },
     {
+      "path": "packages/shared/tests/unit/session-format-example.test.js",
+      "reason": "The format document's example suite: it holds the section \"One recording, whole\" of the session-format doc to the corpus truth file that section shows.",
+      "governed-by": ["docs/technical/session-format.md", "docs/test/unit.md"]
+    },
+    {
       "path": "packages/shared/tests/unit/{docs-disposition-audit,delete-stale-branches,next-release-version,build-size,lint-glob-quoting,eslint-config}.test.js",
       "reason": "Unit tests for CI machinery (the docs-disposition audit, the stale-branch cleanup, the next-release-version tool, the lint-script glob-quoting guard, the lint rule on properties) and the schema-artifact size budget. The budget's thresholds and the tooling contracts are the suites' own, so the unit-suite document is the whole governing set.",
       "governed-by": ["docs/test/unit.md"]

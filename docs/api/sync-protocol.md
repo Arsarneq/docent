@@ -183,7 +183,7 @@ configured.
 **Response (200 OK):**
 
 Returns a `Full_Project_Payload` object (see [Payload Shapes](#payload-shapes)
-below for the complete example).
+below).
 
 ---
 
@@ -251,7 +251,10 @@ for `PUT /projects/:id`.
 > returns the stored copy verbatim, and never reads the stamp.
 
 The `schema_version` shown is an example value — the composed schema's
-`docent_format` const, not this page, states the current one.
+`docent_format` const, not this page, states the current one. The steps'
+actions are left out;
+[One recording, whole](../technical/session-format.md#one-recording-whole)
+in the session format links a whole file and shows one of its actions.
 
 ```json
 {
@@ -282,32 +285,7 @@ The `schema_version` shown is an example value — the composed schema's
           "created_at": "2026-05-10T16:07:03.741Z",
           "narration": "Open the expense form and enter the report details",
           "narration_source": "typed",
-          "actions": [
-            {
-              "type": "navigate",
-              "timestamp": 1778429203000,
-              "context_id": 1,
-              "capture_mode": "dom",
-              "nav_type": "typed",
-              "url": "https://app.example.com/expenses"
-            },
-            {
-              "type": "type",
-              "timestamp": 1778429215000,
-              "context_id": 1,
-              "capture_mode": "dom",
-              "element": {
-                "tag": "INPUT",
-                "id": "amount",
-                "name": "amount",
-                "role": "textbox",
-                "type": "text",
-                "text": null,
-                "selector": "#amount"
-              },
-              "value": "129.99"
-            }
-          ],
+          "actions": [ ... ],
           "deleted": false
         },
         {
@@ -317,25 +295,7 @@ The `schema_version` shown is an example value — the composed schema's
           "created_at": "2026-05-10T16:07:07.837Z",
           "step_type": "validation",
           "expect": "present",
-          "actions": [
-            {
-              "type": "click",
-              "timestamp": 1778429226000,
-              "context_id": 1,
-              "capture_mode": "dom",
-              "x": 512,
-              "y": 340,
-              "element": {
-                "tag": "BUTTON",
-                "id": "submit-btn",
-                "name": null,
-                "role": "button",
-                "type": "submit",
-                "text": "Submit report",
-                "selector": "#submit-btn"
-              }
-            }
-          ],
+          "actions": [ ... ],
           "deleted": false
         }
       ]
