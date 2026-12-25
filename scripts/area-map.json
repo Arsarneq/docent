@@ -482,8 +482,8 @@
       "governed-by": ["docs/verification/scripted-truth-corpus.md", "docs/test/unit.md"]
     },
     {
-      "path": "packages/shared/tests/unit/{docs-disposition-audit,next-release-version,build-size,lint-glob-quoting}.test.js",
-      "reason": "Unit tests for CI machinery (the docs-disposition audit, the next-release-version tool, the lint-script glob-quoting guard) and the schema-artifact size budget. The budget's thresholds and the tooling contracts are the suites' own, so the unit-suite document is the whole governing set.",
+      "path": "packages/shared/tests/unit/{docs-disposition-audit,next-release-version,build-size,lint-glob-quoting,eslint-config}.test.js",
+      "reason": "Unit tests for CI machinery (the docs-disposition audit, the next-release-version tool, the lint-script glob-quoting guard, the lint rule on properties) and the schema-artifact size budget. The budget's thresholds and the tooling contracts are the suites' own, so the unit-suite document is the whole governing set.",
       "governed-by": ["docs/test/unit.md"]
     },
     {

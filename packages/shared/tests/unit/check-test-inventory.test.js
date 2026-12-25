@@ -4142,8 +4142,8 @@ describe('classifySpecifier — the classification is total by construction', ()
 });
 
 describe('classifyTestSurface — declared class first, then content', () => {
-  const CASE = (body) => `it('a case', () => { ${body} });`;
-  const runner = `import fc from '${JS_MEMBERSHIP.propertyRunner}';\n`;
+  const CASE = (body) => `it('a case', async () => { ${body} });`;
+  const runner = `import * as fc from '${JS_MEMBERSHIP.propertyRunner}';\n`;
 
   it('takes a `*.property.test.js` file by its own declaration, plain cases and all', () => {
     const read = classifyTestSurface(
@@ -4156,7 +4156,7 @@ describe('classifyTestSurface — declared class first, then content', () => {
   it('excludes a file outside the class whose every case drives the unseeded runner', () => {
     const read = classifyTestSurface(
       'packages/pkg/tests/unit/thing.test.js',
-      `${runner}${CASE('fc.assert(fc.property(fc.integer(), (n) => n === n));')}`,
+      `${runner}${CASE('await fc.assert(fc.property(fc.integer(), (n) => n === n));')}`,
     );
     assert.equal(read.kind, 'all-property');
     assert.equal(read.cases, read.property);
@@ -4165,7 +4165,7 @@ describe('classifyTestSurface — declared class first, then content', () => {
   it('admits a mixed file on its plain cases, and states the residue it accepts', () => {
     const read = classifyTestSurface(
       'packages/pkg/tests/unit/thing.test.js',
-      `${runner}${CASE('fc.assert(fc.property(fc.integer(), (n) => n === n));')}\n${CASE('assert.ok(true);')}`,
+      `${runner}${CASE('await fc.assert(fc.property(fc.integer(), (n) => n === n));')}\n${CASE('assert.ok(true);')}`,
     );
     assert.equal(read.kind, 'mixed');
     assert.equal(read.property, 1);
@@ -4183,11 +4183,13 @@ describe('classifyTestSurface — declared class first, then content', () => {
 
   it('refuses a surface stating no case, and one importing the runner it cannot bind', () => {
     assert.ok(classifyTestSurface('packages/pkg/tests/unit/a.test.js', 'const x = 1;\n').error);
-    const unbound = classifyTestSurface(
-      'packages/pkg/tests/unit/a.test.js',
-      `import { assert as check } from '${JS_MEMBERSHIP.propertyRunner}';\n${CASE('check();')}`,
-    );
-    assert.ok(unbound.error?.includes('cannot bind'), unbound.error);
+    for (const form of ['{ assert as check }', 'fc']) {
+      const unbound = classifyTestSurface(
+        'packages/pkg/tests/unit/a.test.js',
+        `import ${form} from '${JS_MEMBERSHIP.propertyRunner}';\n${CASE('check();')}`,
+      );
+      assert.ok(unbound.error?.includes('cannot bind'), `${form}: ${unbound.error}`);
+    }
   });
 });
 
@@ -4534,7 +4536,7 @@ describe('auditKillSetMembership — the criterion, both legs and both engines',
   });
 
   it('the precedence pair: a declared property suite with plain cases stays out, a mixed file stays in', () => {
-    const runner = `import fc from '${JS_MEMBERSHIP.propertyRunner}';`;
+    const runner = `import * as fc from '${JS_MEMBERSHIP.propertyRunner}';`;
     const result = membership({
       // Declared class, plain cases and all — never a member, so leaving it
       // unlisted is silent.
@@ -4544,9 +4546,9 @@ describe('auditKillSetMembership — the criterion, both legs and both engines',
       // Outside the class, property cases beside plain ones — admitted, so its
       // absence from the list reds.
       'packages/pkg/tests/unit/mixed.test.js': [
-        `import fc from '${JS_MEMBERSHIP.propertyRunner}';`,
+        `import * as fc from '${JS_MEMBERSHIP.propertyRunner}';`,
         "import { a } from '../../src/a.js';",
-        "it('property', () => { fc.assert(fc.property(fc.integer(), (n) => n === n)); });",
+        "it('property', async () => { await fc.assert(fc.property(fc.integer(), (n) => n === n)); });",
         "it('plain', () => {});",
       ].join('\n'),
     });

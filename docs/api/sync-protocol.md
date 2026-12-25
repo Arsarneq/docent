@@ -15,17 +15,7 @@ Where to look:
 | Reading the recordings a sync server holds         | [Server scope and CORS](#server-scope-and-cors): read the server's storage, not these endpoints                                                                                                                                                                                                                                                       |
 | Weighing what two clients writing at once can lose | [Known limitation: the last-write-wins window](#known-limitation-the-last-write-wins-window)                                                                                                                                                                                                                                                          |
 
-Each rule carries a stable identifier (**SP-n**) so other documents, reviews,
-and checks can cite it precisely. Identifiers are never renumbered; a retired
-identifier stays reserved and is never reused. How each rule is verified — by
-an existing named check, by a check that could be built, or by judgment — is
-recorded per rule in the [clause registry](../clause-registry.json). The key
-words MUST, MUST NOT, SHOULD, and MAY are to be interpreted as described in
-[RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Keywords appear on a
-clause's operative requirement where it has one; definitional clauses bind as
-stated without a keyword, and subsidiary absolutes inside a clause inherit its
-force. A clause's scope runs from its marker to the next marker or heading;
-identifiers reflect minting order and can appear out of numeric sequence.
+Each rule carries a stable identifier (**SP-n**). [Reading a clause](../guides/docs-governance.md#reading-a-clause) says how a rule binds, with or without a key word such as MUST, how far its clause runs, what the identifier promises, and where to see how the rule is verified.
 
 **SP-1.** The server is **opaque**: it returns each stored
 `Full_Project_Payload` verbatim, stores it as received apart from what SP-5
@@ -277,13 +267,13 @@ The `schema_version` shown is an example value — the composed schema's
           "uuid": "019e12a4-633d-74d2-acd5-584085fb57f9",
           "logical_id": "019e12a4-633d-74d2-acd5-584085fb57f9",
           "step_number": 1,
-          "created_at": "2026-05-10T16:06:39.000Z",
+          "created_at": "2026-05-10T16:07:03.741Z",
           "narration": "Open the expense form and enter the report details",
           "narration_source": "typed",
           "actions": [
             {
               "type": "navigate",
-              "timestamp": 1715353599000,
+              "timestamp": 1778429203000,
               "context_id": 1,
               "capture_mode": "dom",
               "nav_type": "typed",
@@ -291,7 +281,7 @@ The `schema_version` shown is an example value — the composed schema's
             },
             {
               "type": "type",
-              "timestamp": 1715353601000,
+              "timestamp": 1778429215000,
               "context_id": 1,
               "capture_mode": "dom",
               "element": {
@@ -312,13 +302,13 @@ The `schema_version` shown is an example value — the composed schema's
           "uuid": "019e12a4-733d-74d2-acd5-584085fb5800",
           "logical_id": "019e12a4-733d-74d2-acd5-584085fb5800",
           "step_number": 2,
-          "created_at": "2026-05-10T16:06:40.000Z",
+          "created_at": "2026-05-10T16:07:07.837Z",
           "step_type": "validation",
           "expect": "present",
           "actions": [
             {
               "type": "click",
-              "timestamp": 1715353602000,
+              "timestamp": 1778429226000,
               "context_id": 1,
               "capture_mode": "dom",
               "x": 512,

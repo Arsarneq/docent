@@ -4,18 +4,16 @@
  * A recorder left in a still-open document after a recording stops is inactive
  * (extension capture-principles ECP-2): it makes no attempt to append, so no
  * input of the person's reaches the stream. The inputs below are one real input
- * for each kind of input the recorder listens for, given with the recording
- * stopped: a click, a right-click, a key, typed text in a field and in a
- * contenteditable host, a scroll, a drag, a file chosen and a
- * paste key. The service worker counts the append messages it receives,
+ * of each of these kinds, given with the recording stopped: a click, a
+ * right-click, a key, typed text in a field and in a contenteditable host, a
+ * scroll, a drag, a file chosen and a paste key. The service worker counts the append messages it receives,
  * whatever it then does with them, so a recorder that tried and was refused
  * further on still fails here. A control per case turns the recording on and
  * gives the same input: the recorder writes the action the case is about, so a
  * pass is never a recorder that was not there or an input that did not happen.
- * Not given here: an option chosen (the browser's list gives no trusted change
- * on the runner, as recorder-coverage's select case notes) and composition,
- * which the keyboard spec holds. Both share the change and input listeners that
- * the typed-text cases hold.
+ * Not given here: a drop, a paste with no paste key, an option chosen, and
+ * composition, which the keyboard spec holds. The last two share the change and
+ * input listeners that the typed-text cases hold.
  */
 
 import {
@@ -40,7 +38,7 @@ const PAGE_HTML = /* html */ `<!DOCTYPE html>
   <div style="height:3000px">tall</div>
 </body></html>`;
 
-/** What the person gives, one input per listener that reads input. */
+/** What the person gives: the action it writes while recording, and how it is given. */
 const INPUTS = {
   'a click': [
     'click',

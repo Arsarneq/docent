@@ -6,17 +6,7 @@ may enter a recording; its companion,
 [Replay Sufficiency](../../requirements/replay-sufficiency.md), governs what the recording must
 be sufficient for.
 
-Each rule carries a stable identifier (**CP-n**) so other documents, reviews,
-and checks can cite it precisely. Identifiers are never renumbered; a retired
-identifier stays reserved and is never reused. How each rule is verified — by
-an existing named check, by a check that could be built, or by judgment — is
-recorded per rule in the [clause registry](../../clause-registry.json). The
-key words MUST, MUST NOT, SHOULD, and MAY are to be interpreted as described
-in [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Keywords appear on a
-clause's operative requirement where it has one; definitional clauses bind as
-stated without a keyword, and subsidiary absolutes inside a clause inherit its
-force. A clause's scope runs from its marker to the next marker or heading;
-identifiers reflect minting order and can appear out of numeric sequence.
+Each rule carries a stable identifier (**CP-n**). [Reading a clause](../../guides/docs-governance.md#reading-a-clause) says how a rule binds, with or without a key word such as MUST, how far its clause runs, what the identifier promises, and where to see how the rule is verified.
 
 The two platforms divide the work between them. The extension is for what a
 person does in the browser, and the desktop application for what they do in
@@ -291,3 +281,21 @@ is each platform's own — the extension's change in the scrolled container's
 offset in layout pixels, the desktop's summed native wheel deltas — and each
 platform's capture doc states it with its floor's home. The exported
 `delta_x`/`delta_y` carry that quantity, as their schema descriptions state.
+
+---
+
+## The Two Exception Lists by Subject
+
+Each platform's exception list (CP-15) is grouped by subject under bold names. The table pairs the groups of the two lists and names the session format's actions for each pair. An entry that touches two subjects stands under one of them, so search both lists for the input and the action's name too. The table states no rule and no difference between the platforms itself.
+
+| Subject                                               | [Session format](../../technical/session-format.md#action-types)                                                                  | [Extension's list, ECP-12](../application/extension/capture-principles.md#exceptions-within-the-surface) | [Desktop's list, DCP-13](../application/desktop/windows/capture-principles.md#exceptions-within-the-surface) |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Keys                                                  | `key`, with [Key names](../../technical/session-format.md#key-names) and [Modifiers](../../technical/session-format.md#modifiers) | Keys                                                                                                     | The keyboard                                                                                                 |
+| Typed text and the value of a field                   | `type`, `paste`                                                                                                                   | Typing, fields and files                                                                                 | Typing, and the value of a field                                                                             |
+| A choice in a list                                    | `select`                                                                                                                          | Typing, fields and files                                                                                 | Clicks, drags, selections and the focus                                                                      |
+| Clicks and drags                                      | `click`, `right_click`, `drag_start`, `drop`                                                                                      | Clicks and drags                                                                                         | Clicks, drags, selections and the focus                                                                      |
+| Scrolling                                             | `scroll`                                                                                                                          | Which scrolls are written, and what departs from it                                                      | Scrolling                                                                                                    |
+| Focus                                                 | `focus`                                                                                                                           | Focus                                                                                                    | Clicks, drags, selections and the focus                                                                      |
+| Windows, tabs and navigation                          | `context_open`, `context_switch`, `context_close`, `navigate`                                                                     | Navigation, tabs and windows                                                                             | Windows                                                                                                      |
+| Files                                                 | `file_upload`, `file_dialog`                                                                                                      | Typing, fields and files                                                                                 | File dialogs                                                                                                 |
+| Where capture does not reach, or reaches only in part | Any                                                                                                                               | Where nothing is recorded                                                                                | What another program does or draws                                                                           |

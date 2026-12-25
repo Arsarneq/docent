@@ -2,18 +2,7 @@
 
 Platform-specific details for the desktop app (Windows). See [core rules](../../../../architecture/system/capture-principles.md).
 
-Each rule carries a stable identifier (**DCP-n**) so other documents, reviews,
-and checks can cite it precisely. Identifiers are never renumbered; a retired
-identifier stays reserved and is never reused. How each rule is verified — by
-an existing named check, by a check that could be built, or by judgment — is
-recorded per rule in the [clause registry](../../../../clause-registry.json).
-The key words MUST, MUST NOT, SHOULD, and MAY are to be interpreted as
-described in [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Keywords
-appear on a clause's operative requirement where it has one; definitional
-clauses bind as stated without a keyword, and subsidiary absolutes inside a
-clause inherit its force. A clause's scope runs from its marker to the next
-marker or heading; identifiers reflect minting order and can appear out of
-numeric sequence.
+Each rule carries a stable identifier (**DCP-n**). [Reading a clause](../../../../guides/docs-governance.md#reading-a-clause) says how a rule binds, with or without a key word such as MUST, how far its clause runs, what the identifier promises, and where to see how the rule is verified.
 
 ---
 
@@ -831,7 +820,7 @@ One worker at a time, the typing worker, takes every keyboard, value-change and 
 
   Where the read of the input method gave no state (the session-format document lists where), the key keeps its name, and an input method that was on there can have taken it.
 
-  The extension, which the browser tells, writes no typing key of a composition as a `key`, its text being in the `type`, and names the keys the input method leaves to the page (ECP-12); the differences come from the platforms themselves (core CP-19; [docent#237](https://github.com/Arsarneq/docent/issues/237)). That it writes none of the keys of a composition that enter no text is the extension's departure (ECP-12).
+  The extension, which the browser tells, writes no typing key of a composition as a `key`, its text being in the `type`, and names the keys the input method leaves to the page (ECP-12); the differences come from the platforms themselves (core CP-19). That it writes none of the keys of a composition that enter no text is the extension's departure (ECP-12).
 
 **Typing, and the value of a field.**
 
@@ -882,7 +871,7 @@ One worker at a time, the typing worker, takes every keyboard, value-change and 
   - Where the File name already held that folder's name (typed there earlier, for example), a `file_dialog` naming the folder is written though the dialog navigated. A departure (core CP-18; [docent#855](https://github.com/Arsarneq/docent/issues/855)).
   - None is recorded when the read fails as the dialog closes, or finds the File name not yet filled.
 - A left click on a file dialog's Save or Open button whose dialog was read at the release writes the `file_dialog` the dialog showed then, also where the dialog stays open after it: a folder's path in File name, which the dialog opens, and a question about replacing a file, answered No, are two such cases. A departure (core CP-18; [docent#855](https://github.com/Arsarneq/docent/issues/855)).
-- A `file_dialog`'s `file_path` is the File name text as the dialog shows it, joined to the dialog's folder, or alone where no folder was read, rather than a file on disk (the `file_dialog` row of the [session format](../../../../technical/session-format.md#desktop-windows-only) states the field). The dialog's folder is the path its address bar shows, or, where the bar names a known folder such as the Desktop by its display name, that folder's path, or a folder below it by the names the bar shows where that is a folder on disk, where the known folders on disk with that name share one path; a known folder moved after the list of known folders was read is not followed ([docent#1109](https://github.com/Arsarneq/docent/issues/1109)). For any other folder shown with no path (a library, This PC), none is read. A departure (core CP-18; [docent#855](https://github.com/Arsarneq/docent/issues/855)). The shell hides a file's extension in that text for known file types where the system hides extensions, and for some types, such as shortcuts, whatever the setting. What `file_path` holds, a closed list:
+- A `file_dialog`'s `file_path` is the File name text as the dialog shows it, joined to the dialog's folder, or alone where no folder was read, rather than a file on disk (the `file_dialog` row of the [session format](../../../../technical/session-format.md#desktop-windows-only) states the field). The dialog's folder is the path its address bar shows, or, where the bar names a known folder such as the Desktop by its display name, that folder's path, or a folder below it by the names the bar shows where that is a folder on disk, where the known folders on disk with that name share one path; a known folder moved after the list of known folders was read is not followed. For any other folder shown with no path (a library, This PC), none is read. A departure (core CP-18; [docent#855](https://github.com/Arsarneq/docent/issues/855)). The shell hides a file's extension in that text for known file types where the system hides extensions, and for some types, such as shortcuts, whatever the setting. What `file_path` holds, a closed list:
   - For an Open dialog, `file_path` names the file the text names when exactly one file is either of these two: among the files in the dialog's folder named as the text followed by an extension, the one whose name as the shell displays it is the text (case aside); or the text's own path, where that is a file. The lookup is made when the click is processed and lists at most 64 of the folder's entries.
   - For an Open dialog in every other case, the text as shown is recorded: where the text names no file or several, where more than 64 entries are listed, and where the path is not a full one (no folder was read, or the text is relative).
   - The text as shown is recorded for every Save and Save As too. Their text names the file to be written, which need not exist yet and need not be a file already displayed under the same text (report.pdf, displayed as "report" where extensions are hidden, while a report is saved as a .docx). So the extension the dialog adds for the chosen file type is not recorded.

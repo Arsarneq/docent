@@ -13,7 +13,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import Ajv from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 import { composePlatform } from '../../../../scripts/build-schemas.js';
 import { stampFromSchema } from '../../shared/lib/format-stamp.js';
 import {
@@ -632,8 +632,8 @@ describe('Schema validation: desktop property-based (random valid payloads)', ()
     }),
   );
 
-  it('100 random desktop payloads all validate', () => {
-    fc.assert(
+  it('100 random desktop payloads all validate', async () => {
+    await fc.assert(
       fc.property(fc.array(desktopActionArb, { minLength: 1, maxLength: 5 }), (actions) => {
         const data = buildDesktopExport(actions);
         const valid = validateDesktop(data);
