@@ -11,8 +11,8 @@
  *
  * Everything is read and judged before the first deletion. An answer that
  * cannot be read there means that nothing is deleted. Right before each
- * deletion the open pull requests are read once more, and an answer that cannot
- * be read there ends the run. A deletion holds only while the branch is still
+ * deletion GitHub is asked once more for an open pull request on that branch,
+ * and an answer that cannot be read there ends the run. A deletion holds only while the branch is still
  * at the commit that was judged.
  *
  * Exit codes:
@@ -29,13 +29,17 @@ import { pathToFileURL } from 'node:url';
 import { githubReader } from './check-pin-history.js';
 
 /** The names this run may delete: a closed list. */
-const PREFIXES = ['claude/', 'dependabot/'];
+export const PREFIXES = ['claude/', 'dependabot/'];
 /** How long a branch keeps after its last push. */
-const MAX_AGE_DAYS = 14;
+export const MAX_AGE_DAYS = 14;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const PAGE_SIZE = 100;
-/** Past this many pages a list counts as one that could not be read. */
+/**
+ * Past this many pages a list counts as one that could not be read. It ends a
+ * read that would never end by itself: 5,000 branches or open pull requests are
+ * far beyond what a repository like this one holds.
+ */
 const MAX_PAGES = 50;
 
 /** An answer this run could not read. */
@@ -80,6 +84,21 @@ async function namesInUse(request, repo) {
       text(p?.base?.ref, "a pull request's base"),
     ]),
   );
+}
+
+/**
+ * Whether an open pull request has this very branch as its head or its base,
+ * asked of GitHub by the branch's name: a list read page by page can miss one
+ * when another pull request closes meanwhile.
+ */
+async function isInUse(request, repo, name) {
+  const branch = encodeURIComponent(name);
+  const owner = encodeURIComponent(`${repo.split('/')[0]}:`);
+  for (const filter of [`head=${owner}${branch}`, `base=${branch}`]) {
+    const pulls = await readList(request, `/repos/${repo}/pulls?state=open&${filter}`);
+    if (pulls.length > 0) return true;
+  }
+  return false;
 }
 
 /** When a branch was last pushed to, and the commit that push left it at. */
@@ -140,6 +159,7 @@ export async function main({ args, repo, now, request, deleteRef, log, error }) 
     return 2;
   }
   let refused = 0;
+  let outcome = 'Nothing was deleted.';
   try {
     const judged = await judge({ repo, now, request });
     for (const b of judged.filter((x) => x.keep !== null)) log(`kept ${b.name}: ${b.keep}`);
@@ -148,9 +168,10 @@ export async function main({ args, repo, now, request, deleteRef, log, error }) 
       log(`stale ${b.name}: last push ${new Date(b.at).toISOString()}, at ${b.tip}`);
     log(`${stale.length} stale of ${judged.length} branches named ${PREFIXES.join('… or ')}…`);
     if (!deleting) return 0;
+    outcome = 'No further branch is deleted.';
     for (const { name, tip } of stale) {
-      if ((await namesInUse(request, repo)).has(name)) {
-        log(`kept ${name}: a pull request that uses it has just been opened`);
+      if (await isInUse(request, repo, name)) {
+        log(`kept ${name}: an open pull request uses it`);
         continue;
       }
       try {
@@ -163,7 +184,7 @@ export async function main({ args, repo, now, request, deleteRef, log, error }) 
     }
   } catch (e) {
     if (!(e instanceof ReadError)) throw e;
-    error(`✗ ${e.message}. Nothing more is deleted.`);
+    error(`✗ ${e.message}. ${outcome}`);
     return 2;
   }
   return refused > 0 ? 1 : 0;

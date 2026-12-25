@@ -174,6 +174,12 @@ Four workflows read or write state that exists only on GitHub, so their verdicts
 | `docs-disposition-audit.yml` | Merged-PR history, read through the GitHub API         |
 | `stale-branches.yml`         | The branches, their last pushes and the open PRs       |
 
+The list `stale-branches.yml` makes can still be read from your machine, with a GitHub token that may read the repository; without `--delete` the script deletes nothing:
+
+```bash
+GH_TOKEN=<token> GITHUB_REPOSITORY=Arsarneq/docent node scripts/delete-stale-branches.js
+```
+
 The suggestion `next-release-version.yml` makes has a direct equivalent, `npm run version:next` ([PUBLISHING § Choosing the release version](../../.github/PUBLISHING.md#choosing-the-release-version)). The closest local rehearsal of the publish workflows is the `act` dry-run [below](#simulating-a-release-publish-workflows).
 
 ## What can — and can't — run under `act`

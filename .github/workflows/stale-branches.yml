@@ -30,9 +30,11 @@ jobs:
     permissions:
       contents: write # deletes a branch
       pull-requests: read # the open pull requests, whose branches stay
-    # A ceiling, not a budget: one checkout, one Node setup, and one request per
-    # branch, with one request and one push per deletion. The script's step
-    # carries its own bound below this one.
+    # A ceiling, not a budget: one checkout, one Node setup, and a few requests
+    # per branch. A listing of 13 branches took four seconds from a developer
+    # host, and the workflow has no runs on `main` to measure yet, so the bound
+    # sits far above that one run. The script's step carries its own bound below
+    # this one.
     timeout-minutes: 15
     runs-on: ubuntu-latest
     steps:
@@ -45,8 +47,8 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
 
       # The script imports node builtins and other files of scripts/ only, so it
-      # needs no install. This step alone holds the token, and reads it from its
-      # environment.
+      # needs no install. It reads the token from its environment, never expanded
+      # inside the command.
       - name: List or delete the stale branches
         timeout-minutes: 10
         env:

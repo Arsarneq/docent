@@ -14,7 +14,12 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import yaml from 'js-yaml';
-import { main, pushDeletion } from '../../../../scripts/delete-stale-branches.js';
+import {
+  MAX_AGE_DAYS,
+  PREFIXES,
+  main,
+  pushDeletion,
+} from '../../../../scripts/delete-stale-branches.js';
 
 const ROOT = path.resolve(import.meta.dirname, '../../../..');
 const REPO = 'some/repo';
@@ -29,7 +34,8 @@ const sha = (n) => String(n).padStart(40, '0');
  * A GitHub that holds the given branches and pull requests, and a run of the
  * script over it.
  * @param {object} world
- * @param {object[]} world.branches name, tip, pushedAt (ms), and `after` where the log names another tip
+ * @param {object[]} world.branches name, tip, pushedAt (ms), `after` where the log names another tip,
+ *   and `earlier` (ms) where the log holds an older push to that tip too
  * @param {object[]} [world.pulls] the open pull requests: head, base
  * @param {(path: string, nth: number) => object | Error | undefined} [world.answer] an answer
  *   given in place of the ordinary one to the nth request of that path
@@ -54,18 +60,23 @@ async function run({ branches, pulls = [], answer = () => undefined, refuse = ()
     const url = new URL(requestPath, 'https://api.example');
     if (url.pathname === `/repos/${REPO}/branches`)
       return paged(branches.map((b) => ({ name: b.name, commit: { sha: b.tip } })), url); // prettier-ignore
-    if (url.pathname === `/repos/${REPO}/pulls` && url.searchParams.get('state') === 'open')
-      return paged(pulls.map((p) => ({ head: { ref: p.head }, base: { ref: p.base } })), url); // prettier-ignore
+    if (url.pathname === `/repos/${REPO}/pulls` && url.searchParams.get('state') === 'open') {
+      const { head, base } = Object.fromEntries(url.searchParams);
+      const asked = pulls.filter(
+        (p) => (!head || head === `some:${p.head}`) && (!base || base === p.base),
+      );
+      return paged(asked.map((p) => ({ head: { ref: p.head }, base: { ref: p.base } })), url); // prettier-ignore
+    }
     if (url.pathname === `/repos/${REPO}/activity`) {
       const found = branches.filter((b) => `refs/heads/${b.name}` === url.searchParams.get('ref'));
-      return paged(
-        found.map((b) => ({
+      const pushes = found.flatMap((b) =>
+        [b.pushedAt, b.earlier].filter(Boolean).map((at) => ({
           ref: `refs/heads/${b.name}`,
           after: b.after ?? b.tip,
-          timestamp: new Date(b.pushedAt).toISOString(),
+          timestamp: new Date(at).toISOString(),
         })),
-        url,
       );
+      return paged(url.searchParams.get('direction') === 'asc' ? pushes.reverse() : pushes, url);
     }
     return { status: 404, body: null };
   };
@@ -163,6 +174,11 @@ describe('delete-stale-branches — which branches stay', () => {
     assert.deepEqual(due.deleted, [['claude/old', sha(1)]]);
   });
 
+  it('goes by the newest push to a branch, not by an older one', async () => {
+    const r = await run({ branches: beside({ pushedAt: NOW - DAY, earlier: NOW - 90 * DAY }) }, ['--delete']); // prettier-ignore
+    assert.deepEqual(r.deleted, [['claude/old', sha(1)]]);
+  });
+
   it('keeps a branch pushed to after the run began', async () => {
     const r = await run({ branches: beside({ pushedAt: NOW + 1000 }) }, ['--delete']);
     assert.equal(r.code, 0);
@@ -176,13 +192,19 @@ describe('delete-stale-branches — which branches stay', () => {
     assert.match(r.log, new RegExp(`kept claude/other: it is at ${sha(2)}.*${sha(9)}`));
   });
 
-  it('keeps a branch a pull request has been opened from since the branches were judged', async () => {
-    const opened = { status: 200, body: [{ head: { ref: 'claude/old' }, base: { ref: 'main' } }] };
-    const answer = (p, nth) => (p.includes('/pulls?') && nth === 2 ? opened : undefined);
-    const r = await run({ branches: beside({}), answer }, ['--delete']);
-    assert.equal(r.code, 0);
-    assert.deepEqual(r.deleted, [['claude/other', sha(2)]]);
-    assert.match(r.log, /kept claude\/old: a pull request that uses it has just been opened/);
+  it('keeps a branch whose open pull request the first reading of them did not show', async () => {
+    // The first reading goes page by page, so a pull request that closes while
+    // it runs moves the ones after it a place up, and one can slip past.
+    for (const pull of [
+      { head: 'claude/old', base: 'main' },
+      { head: 'feature', base: 'claude/old' },
+    ]) {
+      const answer = (p) => (p.includes('/pulls?state=open&per_page') ? { status: 200, body: [] } : undefined); // prettier-ignore
+      const r = await run({ branches: beside({}), pulls: [pull], answer }, ['--delete']);
+      assert.equal(r.code, 0);
+      assert.deepEqual(r.deleted, [['claude/other', sha(2)]]);
+      assert.match(r.log, /kept claude\/old: an open pull request uses it/);
+    }
   });
 
   it('reads and deletes a branch under its own name, whatever its name holds', async () => {
@@ -220,13 +242,14 @@ describe('delete-stale-branches — an answer it cannot read', () => {
       const r = await run({ branches, answer }, ['--delete']);
       assert.equal(r.code, 2);
       assert.deepEqual(r.deleted, []);
-      assert.match(r.error, /Nothing more is deleted/);
+      assert.match(r.error, /Nothing was deleted/);
     });
 
   it('stops between two deletions, and says what it deleted before', async () => {
-    const answer = (p, nth) => (p.includes('/pulls?') && nth === 3 ? { status: 500 } : undefined);
+    const answer = (p) => (/pulls.*claude%2Fother/.test(p) ? { status: 500 } : undefined);
     const r = await run({ branches, answer }, ['--delete']);
     assert.equal(r.code, 2);
+    assert.match(r.error, /No further branch is deleted/);
     assert.deepEqual(r.deleted, [['claude/old', sha(1)]]);
     assert.match(r.log, /^deleted claude\/old/m);
     assert.doesNotMatch(r.log, /^deleted claude\/other/m);
@@ -314,6 +337,14 @@ describe('delete-stale-branches — the workflow that runs it', () => {
   const [job, ...otherJobs] = Object.values(workflow.jobs);
   const step = job.steps.find((s) => s.run?.includes('delete-stale-branches'));
 
+  it('runs on its schedule and by hand, and on nothing else', () => {
+    assert.deepEqual(Object.keys(workflow.on).sort(), ['schedule', 'workflow_dispatch']);
+  });
+
+  it('is red when the script is', () => {
+    assert.doesNotMatch(source, /continue-on-error/);
+  });
+
   it('has one job, in this repository alone, with write access to its contents only', () => {
     assert.deepEqual(otherJobs, []);
     assert.equal(job.if, "github.repository == 'Arsarneq/docent'");
@@ -336,5 +367,15 @@ describe('delete-stale-branches — the workflow that runs it', () => {
     assert.equal(step.env.DELETE, "${{ inputs.delete == true && '--delete' || '' }}");
     assert.equal(step.run.trim(), 'node scripts/delete-stale-branches.js $DELETE');
     assert.equal(source.split('--delete').length, 2, '--delete stands in one place');
+  });
+});
+
+describe('delete-stale-branches — the CI guide', () => {
+  it('names the prefixes and the age the script goes by', () => {
+    const guide = readFileSync(path.join(ROOT, 'docs/guides/ci.md'), 'utf8');
+    const section = guide.split('### Daily stale-branch cleanup\n')[1].split('\n### ')[0];
+    const prefixes = PREFIXES.map((prefix) => `\`${prefix}\``).join(' or ');
+    assert.ok(section.includes(`its name begins with ${prefixes},`), prefixes);
+    assert.ok(section.includes(`for ${MAX_AGE_DAYS} days`), `${MAX_AGE_DAYS} days`);
   });
 });
