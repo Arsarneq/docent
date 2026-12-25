@@ -9,6 +9,10 @@ const nodeGlobals = {
   URL: 'readonly',
 };
 
+// A property run, and the callback of the test it belongs to.
+const propertyRun = 'CallExpression[callee.object.name="fc"][callee.property.name="assert"]';
+const testCallback = 'CallExpression[callee.name=/^(it|test)$/] > :function';
+
 export default [
   js.configs.recommended,
   prettier,
@@ -30,6 +34,28 @@ export default [
       'no-console': 'off',
       'prefer-const': ['error', { destructuring: 'all' }],
       'no-var': 'error',
+      // A property that fails must fail its own test. `fc.assert` returns a
+      // promise, and a test that does not wait for it is reported as passed. So
+      // the `await` stands in the test's own callback: a function in between can
+      // drop the promise. The call is read by the name `fc`, so
+      // `import * as fc` is the one import form.
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: [
+            `:not(AwaitExpression) > ${propertyRun}`,
+            `${propertyRun}:not(${testCallback} *)`,
+            `${testCallback} :function ${propertyRun}`,
+          ].join(', '),
+          message:
+            'Write `await fc.assert(...)` directly in the callback of `it(...)` or `test(...)`.',
+        },
+        {
+          selector:
+            'ImportDeclaration[source.value="fast-check"] > :matches(ImportSpecifier, ImportDefaultSpecifier, ImportNamespaceSpecifier[local.name!="fc"])',
+          message: "Import fast-check as `import * as fc from 'fast-check'`.",
+        },
+      ],
     },
   },
   {

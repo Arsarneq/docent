@@ -54,7 +54,7 @@
  * `LiveState` (capture inactive, nothing locked, nothing pending) lets the cycle
  * run.
  *
- * Uses the Node.js built-in test runner + fast-check v4
+ * Uses the Node.js built-in test runner + fast-check
  * (`fc.uuid({ version: 7 })` supplies project ids that pass the manifest's
  * UUIDv7 guard; `fc.uuid()` supplies recording ids).
  *
@@ -67,7 +67,7 @@
 
 import { describe, it, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 
 import { sync } from '../../sync-client.js';
 import { isAppendOnlySuperset, isContentFastForward } from '../../conflict-resolution.js';
@@ -1004,12 +1004,12 @@ function projectWithUuids(uuids, changed) {
 }
 
 describe('isAppendOnlySuperset: a candidate is a superset iff it holds every base step record unchanged and no other under its uuid', () => {
-  it('holds for arbitrary base/candidate uuid sets (recording- and project-level)', () => {
+  it('holds for arbitrary base/candidate uuid sets (recording- and project-level)', async () => {
     const arbUuids = fc.uniqueArray(
       fc.integer({ min: 0, max: 40 }).map((n) => `u-${n}`),
       { maxLength: 12 },
     );
-    fc.assert(
+    await fc.assert(
       fc.property(
         arbUuids,
         arbUuids,

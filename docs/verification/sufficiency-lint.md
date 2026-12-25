@@ -2,17 +2,7 @@
 
 The "static predicates" artifact of [Replay Sufficiency — Falsifiability, item 1](../requirements/replay-sufficiency.md#falsifiability): for each action, the fields the [field taxonomy](../requirements/replay-sufficiency.md#field-taxonomy--normative-vs-informative) marks normative are present or legally absent, and their cross-field invariants hold. The lint ([`scripts/sufficiency-lint.js`](../../scripts/sufficiency-lint.js)) is a pure function of a `.docent.json` file: no application, no replay, no ground truth. Items 2 and 3 of the falsifiability triad are owned elsewhere: resolution conformance by the [reference resolution procedure](../technical/locator-resolution.md) and its conformance vectors; capture completeness by the [scripted-truth corpus](scripted-truth-corpus.md). The seam with the corpus beside this document: the corpus proves the capture pipeline reproduces known truth on scripted sessions; the lint checks static predicates on **any** recording, scripted or not, with nothing but the file and the schemas.
 
-Each rule carries a stable identifier (**SL-n**) so other documents, reviews,
-and checks can cite it precisely. Identifiers are never renumbered; a retired
-identifier stays reserved and is never reused. How each rule is verified — by
-an existing named check, by a check that could be built, or by judgment — is
-recorded per rule in the [clause registry](../clause-registry.json). The key
-words MUST, MUST NOT, SHOULD, and MAY are to be interpreted as described in
-[RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Keywords appear on a
-clause's operative requirement where it has one; definitional clauses bind as
-stated without a keyword, and subsidiary absolutes inside a clause inherit its
-force. A clause's scope runs from its marker to the next marker or heading;
-identifiers reflect minting order and can appear out of numeric sequence.
+Each rule carries a stable identifier (**SL-n**). [Reading a clause](../guides/docs-governance.md#reading-a-clause) says how a rule binds, with or without a key word such as MUST, how far its clause runs, what the identifier promises, and where to see how the rule is verified.
 
 ## Input contract
 

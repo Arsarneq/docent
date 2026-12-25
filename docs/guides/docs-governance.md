@@ -1,6 +1,6 @@
 # Extending the docs governance
 
-The docs governance is the committed data and the lints that bind code to the docs that govern it: the [area map](../../scripts/area-map.json), the [clause registry](../clause-registry.json), the [documentation map](../README.md) and the governance lints in CI. This guide is for a change that touches that binding: adding or moving a doc, adding a code file, minting a clause, editing the map or the registry, or writing a doc passage. What a pull request records about the docs it primes is stated in [CONTRIBUTING](../../.github/CONTRIBUTING.md#docs-disposition-and-change-record).
+The docs governance is the committed data and the lints that bind code to the docs that govern it: the [area map](../../scripts/area-map.json), the [clause registry](../clause-registry.json), the [documentation map](../README.md) and the governance lints in CI. This guide is for a change that touches that binding: adding or moving a doc, adding a code file, minting a clause, editing the map or the registry, or writing a doc passage. What a pull request records about the docs it primes is stated in [CONTRIBUTING](../../.github/CONTRIBUTING.md#docs-disposition-and-change-record). One section is for every reader of a document that states its rules as clauses: [Reading a clause](#reading-a-clause).
 
 ## Goals
 
@@ -27,6 +27,15 @@ doc set they bind — must preserve what the machinery exists to deliver:
 A change that would drop real governance rather than trim excess is out of
 scope for a cleanup — raise it as its own PR or issue, where the trade-off
 is stated.
+
+## Reading a clause
+
+For every document that states its rules as identified clauses:
+
+- Each rule stated as a clause carries a stable identifier (the document's prefix and a number, such as **SP-1**) so other documents, reviews, and checks can cite it precisely. Identifiers are never renumbered; a retired identifier stays reserved and is never reused.
+- How each rule is verified — by an existing named check, by a check that could be built, or by judgment — is recorded per rule in the [clause registry](../clause-registry.json).
+- The key words MUST, MUST NOT, SHOULD, and MAY are to be interpreted as described in [RFC 2119](https://www.rfc-editor.org/rfc/rfc2119). Keywords appear on a clause's operative requirement where it has one; definitional clauses bind as stated without a keyword, and subsidiary absolutes inside a clause inherit its force.
+- A clause's scope runs from its marker to the next marker or heading; identifiers reflect minting order and can appear out of numeric sequence.
 
 ## What each kind of change keeps green
 
@@ -69,7 +78,7 @@ The detail for the first two:
 A doc that states its rules as identified clauses keeps each of these true:
 
 - **The marker.** Each clause carries a stable bolded id (e.g. `**SC-2.**`);
-  ids are never renumbered, and a retired id stays reserved.
+  [Reading a clause](#reading-a-clause) states what stable means.
 - **The registry row.** Every clause takes a row in
   [`docs/clause-registry.json`](../clause-registry.json) recording how
   it is verified — by a named existing check, an intended check, or a
@@ -91,20 +100,21 @@ A doc that states its rules as identified clauses keeps each of these true:
   | `.rs`           | The name an `fn` declares                                                                                                            |
 
 - **The preamble.** Such a document also states the canonical preamble
-  verbatim — the identifier, verification, RFC 2119, keyword-placement, and
-  clause-scope rules, with the prefix token and registry link computed for
-  it; a document that restates rules other artifacts own opens with the
+  verbatim: one line that names its prefix and links to
+  [Reading a clause](#reading-a-clause), with the prefix token and the link
+  computed for it; a document that restates rules other artifacts own opens with the
   registered qualifier instead, which the check accepts only from a document
   registered for it. A lowercase `must`, `should`, or `may` inside a clause's
   scope is either uppercased as the clause's own requirement or takes an
-  allowlist entry recording why it states none. The canonical text, the
+  allowlist entry recording why it states none. The canonical line, the
   qualifier's registrations with the reason each document takes it, and that
   allowlist live in
   [`scripts/check-clause-preamble.js`](../../scripts/check-clause-preamble.js),
   which `lint:clause-preamble` holds those documents to; any clause-bearing
   document's preamble —
   [Capture Principles](../architecture/system/capture-principles.md)
-  for one — shows the text as a reader meets it.
+  for one — shows the line as a reader meets it. The same check holds
+  the text of Reading a clause, so a change to it is made in the check too.
 - **Meaning and justification.** A clause's meaning lives in the doctrine
   text; a row's justification states how compliance is verified and why no
   check decides it, never the clause's meaning.

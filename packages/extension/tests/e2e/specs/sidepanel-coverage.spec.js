@@ -14,6 +14,7 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { coverageLaunchFixtures } from '../helpers/coverage-launch.js';
+import { waitForPanelStart } from '../helpers/extension-started.js';
 import { writeRawDump } from '../../../../shared/tests/support/coverage-run.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -59,7 +60,7 @@ const test = base.extend({
     }
 
     await page.goto(`chrome-extension://${extensionId}/sidepanel/index.html`);
-    await page.waitForTimeout(500);
+    await waitForPanelStart(page);
 
     await use(page);
 

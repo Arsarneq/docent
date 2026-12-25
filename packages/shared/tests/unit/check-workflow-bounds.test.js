@@ -1779,7 +1779,7 @@ describe('the CLI’s verdicts, over copies of the committed workflows', () => {
     assert.equal(status, 1);
     assert.match(
       stderr,
-      /job `extension-e2e-tests` bounds its steps at 10 \+ 4 \+ 30 = 44 minute\(s\)/,
+      /job `extension-e2e-tests` bounds its steps at 8 \+ 5 \+ 30 = 43 minute\(s\)/,
     );
     assert.match(stderr, /own bound of 40 does not stand above/);
   });

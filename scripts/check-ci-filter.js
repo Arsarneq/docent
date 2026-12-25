@@ -85,7 +85,7 @@
  *      matches nothing in the paths filter either, so only a tracked file
  *      passes.
  *   9. Every document the clause registry's prefix map names is a `suiteHeld`
- *      entry. The preamble suite holds each carrier's registry link as raw
+ *      entry. The preamble suite holds each carrier's reading link as raw
  *      text, so a carrier the flag omits reds unit-tests on `main` alone.
  *  10. Each held flag — `releasePipeline`, `contractDocs` and
  *      `dispositionWorkflow` with their `HELD_FLAG_HOLDINGS` maps, and
@@ -230,7 +230,7 @@ const REQUIRED_JOB_FLAGS = {
 // What holds each `suiteHeld` entry: the suite or step that asserts over its
 // content, stated once, beside the entry it earns. Invariant 10 holds this map
 // and the filter to the same set both ways. The clause registry's carriers are
-// held as a class by the preamble suite's raw registry link, and several carry
+// held as a class by the preamble suite's raw reading link, and several carry
 // further holdings; the registry itself is where the carrier set lives
 // (invariant 9 holds the filter to it).
 const SUITE_HELD_HOLDINGS = {
@@ -246,41 +246,42 @@ const SUITE_HELD_HOLDINGS = {
   '.github/workflows/scorecard.yml':
     "the disposition suite's schedule welds — the cron field, its comment, and the guide's row and section",
   'README.md': "the version-sync step's table",
-  'docs/api/control-channel.md': "the preamble suite's registry link",
-  'docs/api/dispatch.md': "the preamble suite's registry link and its clause-text anchors",
-  'docs/api/sync-protocol.md': "the preamble suite's registry link",
+  'docs/api/control-channel.md': "the preamble suite's reading link",
+  'docs/api/dispatch.md': "the preamble suite's reading link and its clause-text anchors",
+  'docs/api/sync-protocol.md': "the preamble suite's reading link",
   'docs/architecture/application/desktop/windows/application-shell.md':
-    "the preamble suite's registry link, and the command-surface suite's sentence anchor and single-problem pin and its item-removal pins — exactly one enumeration item opening on each grant they remove, `core:default` named again elsewhere in the section, and `dialog:allow-save` named nowhere else, held by the exact problem lists those cases assert",
+    "the preamble suite's reading link, and the command-surface suite's sentence anchor and single-problem pin and its item-removal pins — exactly one enumeration item opening on each grant they remove, `core:default` named again elsewhere in the section, and `dialog:allow-save` named nowhere else, held by the exact problem lists those cases assert",
   'docs/architecture/application/desktop/windows/capture-principles.md':
-    "the preamble suite's registry link",
+    "the preamble suite's reading link",
   'docs/architecture/application/extension/capture-principles.md':
-    "the preamble suite's registry link",
-  'docs/architecture/application/extension/permissions.md': "the preamble suite's registry link",
-  'docs/architecture/application/extension/runtime.md': "the preamble suite's registry link",
-  'docs/architecture/system/capture-principles.md': "the preamble suite's registry link",
+    "the preamble suite's reading link",
+  'docs/architecture/application/extension/permissions.md': "the preamble suite's reading link",
+  'docs/architecture/application/extension/runtime.md': "the preamble suite's reading link",
+  'docs/architecture/system/capture-principles.md': "the preamble suite's reading link",
   'docs/architecture/system/shared-core.md':
-    "the preamble suite's registry link, and the adapter-surface suite's seam-link enumeration and heading coupling",
+    "the preamble suite's reading link, and the adapter-surface suite's seam-link enumeration and heading coupling",
   'docs/clause-registry.json':
     "the disposition suite's example-anchor row and the schema-echo suite's check-ref literal",
   'docs/guides/ci.md':
-    "the preamble suite's registry link, the disposition suite's cadence welds, the workflow-bounds suite's cargo-mutants version cell, the path-filter suite's holdings-citation and flag-exception anchors, and the lint-glob suite's sentence anchor (\"CI's `lint:js` also covers … and …\")",
+    "the preamble suite's reading link, the disposition suite's cadence welds, the workflow-bounds suite's cargo-mutants version cell, the path-filter suite's holdings-citation and flag-exception anchors, and the lint-glob suite's sentence anchor (\"CI's `lint:js` also covers … and …\")",
   'docs/guides/local-ci.md':
     "the disposition suite's cadence cross-reference and heading, and the release-output suite's automation-branch tokens",
-  'docs/technical/locator-resolution.md': "the preamble suite's registry link",
+  'docs/technical/locator-resolution.md': "the preamble suite's reading link",
   'docs/technical/session-format.md':
-    "the preamble suite's registry link and the version-sync step's table",
+    "the preamble suite's reading link and the version-sync step's table",
   'docs/test/README.md': "the disposition suite's bullet literal",
   'docs/test/e2e.md': "the test-inventory suite's inventory tables",
   'docs/test/integration/desktop.md':
     "the integration-suite locks' shared-helpers section and configuration sentence, and the test-inventory suite's coverage table",
-  'docs/test/strategy/coverage.md': "the preamble suite's registry link",
+  'docs/test/strategy/coverage.md': "the preamble suite's reading link",
   'docs/test/strategy/mutation.md':
-    "the preamble suite's registry link and the disposition suite's cadence clause",
+    "the preamble suite's reading link and the disposition suite's cadence clause",
   'docs/verification/scripted-truth-corpus.md':
-    "the preamble suite's registry link and the inventory suite's literal anchors",
+    "the preamble suite's reading link and the inventory suite's literal anchors",
   'docs/verification/sufficiency-lint.md':
-    "the preamble suite's registry link and the inventory suite's literal anchors",
-  'eslint.config.js': "the lint-glob suite's reach case over the ignore patterns",
+    "the preamble suite's reading link and the inventory suite's literal anchors",
+  'eslint.config.js':
+    "the lint-glob suite's reach case over the ignore patterns and the ESLint-config suite's rule on fast-check properties",
   'lefthook.yml': "the lint-glob suite's pre-push ESLint tree set",
 };
 // The flags whose entries a holder suite earns — `releasePipeline`,
@@ -776,12 +777,12 @@ function evaluateContract({
   }
 
   // Invariant 9: every document the clause registry's prefix map names is a
-  // `suiteHeld` entry — the preamble suite holds each carrier's registry link
+  // `suiteHeld` entry — the preamble suite holds each carrier's reading link
   // as raw text, so a carrier the flag omits reds unit-tests on `main` alone.
   const held = new Set(globs(SUITE_HELD_FLAG));
   for (const doc of registryDocs) {
     if (!held.has(doc))
-      problems.push(`the clause registry names \`${doc}\`, which the \`${SUITE_HELD_FLAG}\` filter does not list; the preamble suite holds its registry link`); // prettier-ignore
+      problems.push(`the clause registry names \`${doc}\`, which the \`${SUITE_HELD_FLAG}\` filter does not list; the preamble suite holds its reading link`); // prettier-ignore
   }
 
   // Invariant 10: each held flag's filter and its holdings map name the same

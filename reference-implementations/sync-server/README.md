@@ -2,18 +2,13 @@
 
 The Reference Sync Server is a small, runnable implementation of the [Docent Sync Protocol](../../docs/api/sync-protocol.md). It is a faithful, easy-to-read example for adopters building their own compatible backend. It is also a protocol-accurate target for the Docent team's manual end-to-end testing of the client sync cycle.
 
-This server is part of the repository's [reference implementations](../README.md).
+This server is one of the repository's [reference implementations](../README.md), which are in no release.
 
 It runs on Node.js with no third-party dependency (`node:http` and friends), no web framework and no build step. Its ETag derivation imports the repository's shared digest module when the checkout provides it, with a local fallback. It persists to flat JSON files under the OS temp folder through a pluggable storage seam.
 
-Like any compliant server, it is **opaque**. Returning each `Full_Project_Payload` verbatim is [SP-1](../../docs/api/sync-protocol.md)'s rule, and this server stores what it receives unchanged, adding nothing of its own. Beside each stored payload it keeps one server-maintained value, a `last_modified` timestamp, never merged into the payload. The optional conditional write's `ETag` is stored nowhere: the server derives it from the stored content on each response that carries one.
+Like any compliant server, it is **opaque**. Returning each `Full_Project_Payload` verbatim is [SP-1](../../docs/api/sync-protocol.md)'s rule, and this server stores what it receives unchanged, adding nothing of its own. The two values it keeps or derives beside a payload are under [Storage model](#storage-model) and [Optional conditional write](#optional-conditional-write).
 
-> **This is a repository and testing artifact only.** The server lives under
-> `reference-implementations/` (separate from `packages/`, which holds the
-> shipped product) and is excluded from every release. It is never part of a
-> product release and is not published to end users.
-
-The [Sync Protocol](../../docs/api/sync-protocol.md) is the authoritative contract: it describes what _any_ server must do. This document describes how _this_ reference server implements that contract, and links to the protocol spec rather than restating it.
+The [Sync Protocol](../../docs/api/sync-protocol.md) is the authoritative contract: it describes what _any_ server must do. This document describes how _this_ server does it.
 
 ---
 
@@ -32,7 +27,7 @@ This reference server follows that guidance: it sends **no CORS headers** and bi
 
 ## Running the server
 
-The server has no runtime dependencies and no build step. From `reference-implementations/sync-server/`:
+Node.js 24 or later. There is nothing to install. From `reference-implementations/sync-server/`:
 
 ```bash
 npm start
@@ -52,10 +47,10 @@ Reference Sync Server listening on http://localhost:3000
 
 ### Configuration
 
-| Setting | Source (in precedence order)                   | Default             |
-| ------- | ---------------------------------------------- | ------------------- |
-| Port    | `--port <n>` argv flag → `PORT` env var        | `3000`              |
-| Token   | `--token <t>` argv flag → `SYNC_TOKEN` env var | unset (open server) |
+| Setting | Source (in precedence order)                   | Default                                                |
+| ------- | ---------------------------------------------- | ------------------------------------------------------ |
+| Port    | `--port <n>` argv flag → `PORT` env var        | `3000`                                                 |
+| Token   | `--token <t>` argv flag → `SYNC_TOKEN` env var | unset ([open server](#optional-bearer-authentication)) |
 
 The argv flag wins over the environment variable, so you can override a shell export on a single run:
 
@@ -67,13 +62,11 @@ node server.js --port 4000 --token my-secret-token
 PORT=4000 SYNC_TOKEN=my-secret-token node server.js
 ```
 
-When no port is configured, the server binds the documented default port **`3000`**. When no token is configured, the server runs open (see [Authentication](#optional-bearer-authentication)).
-
 ---
 
 ## Protocol endpoints
 
-The server implements the three endpoints of the [Sync Protocol](../../docs/api/sync-protocol.md) exactly as specified there. The protocol spec defines the request and response shapes, including the `Full_Project_Payload` and `Project_Manifest` structures. This section does not repeat them, and only notes how this implementation behaves.
+The server implements the three endpoints of the [Sync Protocol](../../docs/api/sync-protocol.md) exactly as specified there. This section notes how this implementation behaves.
 
 ### GET /projects
 
@@ -85,22 +78,23 @@ Each entry's `project_id` and `name` come from the stored payload's `project` ob
 
 Returns the stored [`Full_Project_Payload`](../../docs/api/sync-protocol.md#get-projectsid) verbatim with HTTP `200` and `Content-Type: application/json`, or `404` when no project with that id is stored. The payload is the JSON value that was written, without validation or reshaping. The server re-serializes it, so the bytes (whitespace, key order) need not match the request's.
 
-Successful reads also carry an `ETag` header (see [Conditional writes](#optional-conditional-write-docent152)).
+Successful reads also carry an `ETag` header (see [Optional conditional write](#optional-conditional-write)).
 
 ### PUT /projects/:id
 
 Creates or replaces a whole project per the [protocol contract](../../docs/api/sync-protocol.md#put-projectsid). The path `:id` must match the `project_id` in the request body.
 
-| Outcome                     | Status            | Body                |
-| --------------------------- | ----------------- | ------------------- |
-| New project stored          | `201 Created`     | `{ "ok": true }`    |
-| Existing project replaced   | `200 OK`          | `{ "ok": true }`    |
-| Path id ≠ body `project_id` | `400 Bad Request` | — (store unchanged) |
-| Body is not valid JSON      | `400 Bad Request` | — (store unchanged) |
+| Outcome                                                                               | Status                    | Body                                 |
+| ------------------------------------------------------------------------------------- | ------------------------- | ------------------------------------ |
+| New project stored                                                                    | `201 Created`             | `{ "ok": true }`                     |
+| Existing project replaced                                                             | `200 OK`                  | `{ "ok": true }`                     |
+| Path id ≠ body `project_id`                                                           | `400 Bad Request`         | `{ "error": "…" }` (store unchanged) |
+| Body is not valid JSON                                                                | `400 Bad Request`         | `{ "error": "…" }` (store unchanged) |
+| `If-Match` does not match ([Optional conditional write](#optional-conditional-write)) | `412 Precondition Failed` | `{ "error": "…" }` (store unchanged) |
 
-The server stores the payload verbatim and never interprets the stamp, recordings, or steps. On a successful write it records a fresh `last_modified` timestamp (used only for the manifest, never merged into the payload) and returns an `ETag` header reflecting the newly stored content.
+The server stores the payload verbatim and never interprets the stamp, recordings, or steps. On a successful write it records a fresh `last_modified` timestamp and returns an `ETag` header reflecting the newly stored content.
 
-Because the write is whole-project, an optional top-level field a server adds to a stored payload lasts no longer than the next landing push of that project. A refused write replaces nothing, whatever refuses it. The store-unchanged outcome is tabled above for the `400`s and is [SP-14](../../docs/api/sync-protocol.md#optional-conditional-write)'s statement for the conditional write's `412`. How long the field lasts, and why the addition itself triggers no push, is [SP-5](../../docs/api/sync-protocol.md#full_project_payload)'s.
+If your own server adds a top-level field to the payloads it stores, [SP-5](../../docs/api/sync-protocol.md#full_project_payload) says how long the field lasts.
 
 ---
 
@@ -125,7 +119,7 @@ Each file wraps the verbatim payload alongside the server-maintained timestamp:
 
 Key properties:
 
-- `last_modified` is stored **alongside** the payload, never inside it, so the payload returned by `GET /projects/:id` is the JSON value that was written (re-serialized, so whitespace and key order are the server's).
+- `last_modified` is stored **alongside** the payload, never inside it.
 - The timestamp persists durably, so manifest entries remain correct after a restart (as long as the OS has not cleared the temp folder).
 - The provider validates the `project_id` shape and rejects ids containing path separators or `..`, so a hostile id from a seed or `PUT` cannot escape the storage directory.
 
@@ -151,11 +145,11 @@ The auth check runs first for **every** request: both the protocol endpoints and
 
 ---
 
-## Optional conditional write (docent#152)
+## Optional conditional write
 
-The server implements the protocol's optional [conditional write](../../docs/api/sync-protocol.md#optional-conditional-write) (the server-side optimistic-concurrency capability delivered under [docent#152](https://github.com/Arsarneq/docent/issues/152)). The wire contract lives in that protocol section; what follows describes this implementation. It is opt-in. When the relevant headers are absent, the server behaves as a plain last-write-wins store, exactly as the [protocol's last-write-wins window](../../docs/api/sync-protocol.md#known-limitation-the-last-write-wins-window) describes.
+The server implements the protocol's optional [conditional write](../../docs/api/sync-protocol.md#optional-conditional-write). The wire contract, with what an absent, matching or mismatching `If-Match` header does, lives in that protocol section; what follows describes this implementation.
 
-**ETag advertisement (this implementation).** This server derives the ETag deterministically from the stored payload's content only: a SHA-256 over a canonical-JSON projection of the payload, never from `last_modified`. What a present, matching, or mismatching `If-Match` header does on a write is the protocol's wire contract. The protocol's [Optional conditional write](../../docs/api/sync-protocol.md#optional-conditional-write) section gives it; this document does not.
+**ETag advertisement (this implementation).** The ETag is a SHA-256 over a canonical-JSON projection of the stored payload's content. The server derives it for each response that carries one, and stores it nowhere.
 
 The conditional-write logic lives in its own clearly named unit, not as a hidden side effect of normal write handling.
 
@@ -163,7 +157,7 @@ The conditional-write logic lives in its own clearly named unit, not as a hidden
 
 ## Debug affordances (non-protocol)
 
-For manual end-to-end testing, the server provides three development conveniences under a distinct `/__debug/` path prefix. **These are not part of the Sync Protocol.** A protocol-only client never touches them, and their path clearly separates them from the three protocol endpoints. When a token is configured, they are token-gated exactly like protocol requests.
+For manual end-to-end testing, the server provides three development conveniences under a distinct `/__debug/` path prefix. **These are not part of the Sync Protocol.** A protocol-only client never touches them, and their path clearly separates them from the three protocol endpoints.
 
 ### POST /\_\_debug/reset
 
@@ -209,6 +203,19 @@ The request body is either:
 - `{ "samples": true }` to seed the bundled both-platform sample payloads (one stamped `platform: "extension"` and one stamped `platform: "desktop-windows"`), so you can stage a mixed-platform server state for cross-platform pull testing.
 
 The server stores each seeded payload verbatim without reading its `docent_format` stamp (it stays opaque, so it never validates which platform a payload claims). It rejects invalid JSON with `400 Bad Request` and leaves the store unchanged.
+
+---
+
+## Running the tests
+
+[CONTRIBUTING](../../.github/CONTRIBUTING.md#running-tests) has the command for the whole suite. After `npm ci` in the repository root, each layer also runs alone, from `reference-implementations/sync-server/`:
+
+```bash
+npm run test:unit        # the handlers, storage, ETag and sample payloads
+npm run test:integration # the running server, over HTTP and with Docent's own sync client
+```
+
+CI runs both layers in the `reference-server-tests` job ([CI gates](../../docs/guides/ci.md#path-filtered-test-jobs)).
 
 ---
 
