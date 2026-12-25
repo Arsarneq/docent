@@ -356,10 +356,9 @@ The posture, as the workflow files state it:
 
 ### The workflow auditors: zizmor and actionlint
 
-Two blocking jobs in `test.yml` audit the workflow files themselves on
-every PR:
+Two blocking jobs in `test.yml` audit CI's own files on every PR:
 
-- **zizmor**: static analysis for template injection, dangerous triggers, cache poisoning, and token scope. Both the action and the tool version are pinned, so a zizmor release cannot surprise-break CI. Accepted findings live in [`zizmor.yml`](../../.github/zizmor.yml), each with its reason (the ref-version-mismatch style audit, the cache-poisoning false positive on the publish workflows, and the `cla.yml` trigger above). Anything new fails the gate.
+- **zizmor**: static analysis of the workflows and of the composite actions under `.github/actions/`, for template injection, dangerous triggers, cache poisoning, and token scope. Both the action and the tool version are pinned, so a zizmor release cannot surprise-break CI. Accepted findings live in [`zizmor.yml`](../../.github/zizmor.yml), each with its reason (the ref-version-mismatch style audit, the cache-poisoning false positive on the publish workflows, and the `cla.yml` trigger above). Anything new fails the gate.
 - **actionlint**: workflow syntax, expression typing, and shellcheck over `run:` scripts. It runs via a digest-pinned Docker image, so CI matches the local `docker run rhysd/actionlint` check. Intentional shellcheck exceptions are annotated inline with `# shellcheck disable=…`.
 
 ## Local hooks (lefthook)

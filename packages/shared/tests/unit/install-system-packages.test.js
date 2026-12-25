@@ -3,7 +3,8 @@
  * packages (.github/actions/install-system-packages), over a stand-in for the
  * installing command and a mirror list of the test's own. Holds what the CI
  * guide states about a slow mirror (docs/guides/ci.md §Every job carries a
- * bound), and that the suite workflow installs packages no other way.
+ * bound), and that the suite workflow installs packages no other way and
+ * bounds each such step above the action's own time limits.
  *
  * The script runs on Linux runners alone, so its cases do too.
  */
@@ -123,7 +124,7 @@ describe(
   },
 );
 
-describe('test.yml installs Ubuntu packages through the action alone', () => {
+describe('test.yml installs Ubuntu packages through the action, with room for it', () => {
   const { jobs } = yaml.load(readFileSync(join(ROOT, '.github', 'workflows', 'test.yml'), 'utf8'));
   const steps = Object.entries(jobs).flatMap(([job, { steps: list = [] }]) =>
     list.map((step) => ({ job, ...step })),

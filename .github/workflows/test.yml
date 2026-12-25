@@ -1954,7 +1954,7 @@ jobs:
           fail_ci_if_error: true
           verbose: ${{ runner.debug == '1' }}
 
-  # Static analysis of the workflows themselves (template injection, dangerous
+  # Static analysis of the workflows and the composite actions (template injection, dangerous
   # triggers, cache poisoning, token scope, etc.). Accepted findings are
   # documented in .github/zizmor.yml; anything new fails the gate. The tool
   # version is pinned so a zizmor release can't surprise-break CI.
@@ -1969,7 +1969,7 @@ jobs:
         with:
           version: 1.26.1
           advanced-security: false
-          inputs: .github/workflows/
+          inputs: .github/workflows/ .github/actions/
 
   # Lints the workflow files themselves (syntax, expression typos, and shellcheck
   # on run: scripts). Uses the pinned actionlint Docker image so CI matches the
