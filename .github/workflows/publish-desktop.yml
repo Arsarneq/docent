@@ -19,10 +19,12 @@ env:
   NODE_VERSION: '24'
 
 jobs:
-  # Gate publishing on a green FULL test suite for the release SHA. The suite is
-  # the reusable test.yml; `publish-desktop` needs it, so a release can never
-  # publish with red tests. Guarded by the same tag check so an extension-v*
-  # release doesn't spin the suite here for nothing.
+  # Gate publishing on a green test suite for the release SHA. The suite is the
+  # reusable test.yml, scoped to this platform's jobs and the shared ones;
+  # `publish-desktop` needs it, so a red job in the call stops the release.
+  # `desktop-e2e-tests` is not in the call (test.yml says why). Guarded by the
+  # same tag check so an extension-v* release doesn't spin the suite here for
+  # nothing.
   #
   # This job carries no `timeout-minutes` of its own, unlike the one below it: a
   # job that calls a reusable workflow accepts a fixed set of keys, and that is

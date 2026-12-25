@@ -1,10 +1,9 @@
 /**
  * render.js — Shared View Rendering Functions
  *
- * Pure rendering functions extracted from the extension's panel.js: no DOM
- * manipulation, no platform API calls, no side-effects. Each takes data and
- * returns an HTML string, except `deleteProjectQuestionText`, which returns
- * plain text for a native confirm dialog.
+ * Pure functions for the panels' views, extracted from the extension's
+ * panel.js: no DOM manipulation, no platform API calls, no side-effects. Most
+ * return HTML; each function's own comment says what it returns.
  *
  * Both the Chrome extension and the Tauri desktop app import these
  * functions and insert the returned HTML into their own DOM.
@@ -41,7 +40,7 @@ export function escapeHtml(str = '') {
  * sync server that holds the project keeps it, and a later sync adds back the
  * server's copy (sync-protocol SP-13).
  *
- * The result is plain text for a native confirm dialog, which shows text as
+ * The result is plain text for the panel's own dialog, which shows text as
  * given, so the name is not escaped (unlike {@link escapeHtml}'s output).
  *
  * @param {string} name — the project's name, as the person gave it

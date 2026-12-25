@@ -59,10 +59,10 @@ export const INTERACTIVE_SELECTORS = [
 // -- BEGIN MIRRORED CAPTURE LOGIC (two-copy: recorder.js <-> recorder-logic.js; parity-tested) --
 
 /**
- * Test-hook attributes recognised for the `test_id` locator strategy, in
- * precedence order — the first attribute present on the element wins and is
- * recorded in the entry's `attribute` field. A fixed list by design; the
- * emitted entry always says which attribute matched.
+ * Test-hook attributes recognised for the `test_id` locator strategy. Each
+ * one with a non-empty value gets its own entry, in this order, and the
+ * entry's `attribute` field names it. A selector path uses the first such
+ * attribute only. A fixed list by design.
  */
 export const TEST_ID_ATTRS = ['data-testid', 'data-test', 'data-test-id', 'data-qa', 'data-cy'];
 
@@ -199,7 +199,7 @@ export function matchStats(doc, selector, el) {
 
 /**
  * The per-level selector segment, most-semantic first: `#id`, else
- * `tag[test-attr="value"]` for the first present test-hook attribute,
+ * `tag[test-attr="value"]` for the first test-hook attribute with a value,
  * else the plain type selector.
  *
  * @param {object} node — DOM-like element

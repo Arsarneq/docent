@@ -268,7 +268,7 @@ Test jobs that `needs: [changes]` want the same payload, so that the filter reso
 
 CI has one run-wide verbosity convention, keyed on GitHub's debug flag, `runner.debug == '1'`. You set the flag with the **Enable debug logging** checkbox when you re-run a run, or by setting the `ACTIONS_STEP_DEBUG` secret or variable to `true`. On a normal run all of it is a no-op, so CI output and timing are unchanged. Two mechanisms carry it:
 
-- **Environment knobs.** The composite action [`debug-env`](../../.github/actions/debug-env/action.yml) sits immediately after the checkout step in most `test.yml` jobs and in the `mutation.yml` jobs, and after the early guard steps in the publish workflows. The action's own description states the convention. When the flag is on, the action exports these to the rest of the job: `RUST_BACKTRACE=full`, `RUST_LOG=debug`, `CARGO_TERM_VERBOSE=true`, `npm_config_loglevel=verbose`, and `DEBUG=pw:api,eslint:*,stylelint:*`. The `DEBUG` value is scoped on purpose: `DEBUG=*` is enormous and can destabilize some libraries.
+- **Environment knobs.** The composite action [`debug-env`](../../.github/actions/debug-env/action.yml) sits immediately after the checkout step in most `test.yml` jobs and in the `mutation.yml` jobs, and after the early guard steps in the publish workflows. When the flag is on, the action exports the verbosity variables it lists, for Rust, Cargo, npm, Playwright, ESLint and Stylelint, to the rest of the job. Its `DEBUG` value is scoped on purpose: `DEBUG=*` is enormous and can destabilize some libraries.
 - **Per-step flags.** Tools with only a command-line knob are gated inline at their call sites with `runner.debug == '1'` conditionals: Prettier `--log-level debug`, `cargo fmt -- --verbose`, `cargo clippy -v`, `cargo check -v`, `--nocapture` on the Rust test runs, Stryker `--logLevel trace`, `verbose:` on the Codecov upload steps, and `--verbose` on the desktop publish's Tauri build.
 
 Under `act`, pass the same switch as a secret: `act … -s ACTIONS_STEP_DEBUG=true`. Whether it reaches `runner.debug` varies by act version. Where it does not, the conditionals stay off, and they never fail a run.
@@ -287,7 +287,7 @@ with a payload like `{ "action": "published", "release": { "tag_name": "extensio
 
 ### Dry-run the publish workflows (`workflow_dispatch`)
 
-Both publish workflows also accept a **`workflow_dispatch`**, which runs as a **dry-run**: the full pipeline, with every external side effect gated off (the Chrome Web Store upload, the release-asset attach, the version-table PR). This is the easiest way to exercise them under `act`, because `workflow_dispatch` needs no release payload:
+Both publish workflows also accept a `workflow_dispatch`, which runs as a dry-run ([PUBLISHING § Dry-run a publish](../../.github/PUBLISHING.md#dry-run-a-publish-no-side-effects) says what it runs and skips, and how to start one on GitHub). This is the easiest way to exercise them under `act`, because `workflow_dispatch` needs no release payload:
 
 ```bash
 act workflow_dispatch -W .github/workflows/publish.yml -e dispatch-event.json
@@ -304,8 +304,8 @@ with a minimal payload so that the `changes` paths-filter resolves (it reads `re
 
 Under a dry-run:
 
-- **The `main`-HEAD guard** applies to a final release only. It does **not** run under a `workflow_dispatch` dry-run, so `act`'s synthetic `github.sha` cannot trip it here.
+- **The `main`-HEAD guard** does not run in a dry-run, so `act`'s synthetic `github.sha` cannot trip it here.
 - **The extension publish job** (the package build and the dry-run validate) runs under `act`. The gating `test` suite still has Windows legs that `act` on Linux skips (the [table above](#what-can--and-cant--run-under-act)).
 - **The desktop `publish-desktop` job** is itself `windows-latest`. Its installer build runs only **natively** (`cargo tauri build` from `packages/desktop/src-tauri`) or on a real GitHub dispatch, not under `act`.
 
-The reusable-workflow caveat above applies here too. If the gating `test` job won't resolve under `act`, lint the wiring with `actionlint` and confirm the full run with a real `workflow_dispatch` on GitHub. [.github/PUBLISHING.md → Dry-run a publish](../../.github/PUBLISHING.md#dry-run-a-publish-no-side-effects) gives the exact GitHub-UI steps and says what a dry-run runs and what it skips.
+The reusable-workflow note above applies here too; a real `workflow_dispatch` on GitHub confirms the full run.

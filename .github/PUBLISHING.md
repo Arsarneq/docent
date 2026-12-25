@@ -13,13 +13,13 @@ Each platform's published JSON Schema under [`schemas/dist/`](../schemas/dist/) 
 
 ## Test gating and the version PR
 
-Publishing is **gated on a green test suite**. Each publish workflow first calls the reusable test suite ([`test.yml`](workflows/test.yml)) for the release commit. The call is scoped to that platform's jobs plus the shared/common ones (lint, audit, unit tests, the reference server, the reference control client and the reference MCP server), so a failure on the _other_ platform can't block this release. One desktop job is outside the call for now: `desktop-e2e-tests` runs on pushes and pull requests only, until it has a green week on `main` ([CI guide](../docs/guides/ci.md#path-filtered-test-jobs)). The publish job runs only if every CI job passes: a release can never publish with red tests. A failed Codecov upload also turns this gate red; the remedy is a re-run, not a test fix ([CI guide](../docs/guides/ci.md#coverage-and-the-codecov-statuses)).
+Publishing is **gated on a green test suite**. Each publish workflow first calls the reusable test suite ([`test.yml`](workflows/test.yml)) for the release commit. The call is scoped to that platform's jobs plus the shared/common ones (lint, audit, unit tests, the reference server, the reference control client and the reference MCP server), so a failure on the _other_ platform can't block this release. One desktop job is outside the call for now: `desktop-e2e-tests` runs on pushes and pull requests only, until it has a green week on `main` ([CI guide](../docs/guides/ci.md#path-filtered-test-jobs)). The publish job runs only if every job in the call passes, so a red test in it stops the release. A failed Codecov upload also turns this gate red; the remedy is a re-run, not a test fix ([CI guide](../docs/guides/ci.md#coverage-and-the-codecov-statuses)).
 
 Before building, the publish job then verifies that the released commit is current `main` HEAD, so it ships **exactly the tree the suite tested**, not a `main` that advanced mid-run. **Cut releases from `main` HEAD;** if `main` has moved on since the tag, the publish fails fast and you re-tag. (This `main`-HEAD guard is **final-release-only**: a [pre-release](#pre-release-rc-builds) builds its tagged commit directly.)
 
-As part of the run, the pipeline opens a single PR on branch `automated/version-table-update`. The PR carries the regenerated release outputs (bumped leaf delta versions, recomposed `schemas/dist/`, refreshed version tables/badges, app manifests, seed-sample stamps, and the emptied exception list). On that PR, CI runs a **positive validator** ([`check-no-release-outputs.js`](../scripts/check-no-release-outputs.js)). It asserts that the PR contains _only_ those release outputs and that `dist/` composes cleanly from the source layers, so an accidental or unexpected change can never ride in through this mechanism. The same guard gates the other direction on ordinary PRs. It **fails** a feature-branch PR that modifies `schemas/dist/` or bumps a leaf delta `version` (release-pipeline outputs, not feature work), so a release output can only land through this automated PR. The PR **auto-merges once it is green**. `main` requires **0 approvals**, so no human click gates it. The positive validator (not an approval) is the real gate, which makes a release fully tag-and-go.
+As part of the run, the pipeline opens a single PR on branch `automated/version-table-update`. The PR carries the regenerated release outputs (bumped leaf delta versions, recomposed `schemas/dist/`, refreshed version tables/badges, app manifests, desktop crate files, seed-sample stamps, and the emptied exception list). On that PR, CI runs a **positive validator** ([`check-no-release-outputs.js`](../scripts/check-no-release-outputs.js)). It asserts that the PR contains _only_ those release outputs and that `dist/` composes cleanly from the source layers. The same guard **fails** a feature-branch PR that modifies `schemas/dist/` or bumps a leaf delta `version`, so a release output can only land through this automated PR. The PR **auto-merges once it is green**. `main` requires **0 approvals**, so the positive validator (not an approval) is the real gate.
 
-The version PR's allowed contents (the **release-output surface**) are enumerated in one place, [`check-no-release-outputs.js`](../scripts/check-no-release-outputs.js). They are the exact paths the pipeline writes (the composed `schemas/dist/`, the version tables and badges, the app manifests, the desktop crate files, the seed-sample stamps, the exception list) plus the leaf delta `version` bumps. The pipeline's writers and that enumeration move **in lockstep**. A change that adds a release output outside the already-enumerated paths and prefixes (e.g. a new propagation target in [`update-version-table.js`](../scripts/update-version-table.js)) must extend the enumeration in the same change. Otherwise the pipeline's own next version PR reds twice over:
+The version PR's allowed contents (the **release-output surface**) are enumerated in one place, [`check-no-release-outputs.js`](../scripts/check-no-release-outputs.js). They are the exact paths the pipeline writes plus the leaf delta `version` bumps. The pipeline's writers and that enumeration move **in lockstep**. A change that adds a release output outside the already-enumerated paths and prefixes (e.g. a new propagation target in [`update-version-table.js`](../scripts/update-version-table.js)) must extend the enumeration in the same change. Otherwise the pipeline's own next version PR reds twice over:
 
 - The positive validator rejects it as carrying an unexpected file.
 - The [docs-disposition check](../docs/guides/ci.md#docs-disposition-format) reads the same enumeration to admit that PR without the PR-body sections. The check then stops admitting the PR and demands sections the generated body does not carry.
@@ -28,22 +28,20 @@ The version PR's allowed contents (the **release-output surface**) are enumerate
 
 ## Dry-run a publish (no side-effects)
 
-Both publish workflows accept a manual **`workflow_dispatch`** that runs as a **dry-run**. The full pipeline runs on an ephemeral runner, but every external side-effect is gated off: **nothing is published**. Use it to rehearse the pipeline before the first live run, or whenever the Chrome Web Store is mid-review and a real `extension-v*` submission isn't yet possible.
+Both publish workflows accept a manual **`workflow_dispatch`**, and **a dispatch is always a dry-run**, whatever branch you pick: the full pipeline runs on an ephemeral runner with every external side-effect gated off. A real publish can happen only by creating a GitHub Release with a platform tag. Use a dry-run to rehearse the pipeline before the first live run, or whenever the Chrome Web Store is mid-review and a real `extension-v*` submission isn't yet possible.
 
 **To run one:**
 
 1. Open the **Actions** tab.
 2. In the **left sidebar**, click the specific workflow: **Publish to Chrome Web Store** (extension) or **Publish Desktop App** (desktop). The **Run workflow** button appears _only_ on a workflow's own page, **not** on the default "All workflows" view.
 3. Click **Run workflow**, leave the branch on **`main`**, and click the green **Run workflow** button. (CLI equivalent: `gh workflow run publish.yml --ref main` for the extension, `gh workflow run publish-desktop.yml --ref main` for desktop.) A dry-run builds the **dispatched ref**, so you can also pick a feature branch, not only `main`, to rehearse that branch's publish-workflow changes before merging.
-4. Open the run and read its **Summary** tab. A dry-run shows a **🧪 Dry run — no external side-effects** banner (a real release shows **🚀 Real release …** instead), plus a package/installer block confirming the upload/attach were skipped. That banner is your confirmation that nothing was published.
-
-The Run-workflow dialog has **no inputs** beyond the branch selector. There is deliberately no dry-run toggle, because **a dispatch is always a dry-run**. A real publish can happen only by creating a GitHub Release with a platform tag. A manual dispatch can never publish, whatever branch you pick.
+4. Open the run and read its **Summary** tab. A dry-run shows a **🧪 Dry run — no external side-effects** banner (a real release shows **🚀 Real release …** instead), plus a package/installer block confirming the upload/attach were skipped.
 
 **What it does:** it runs the full test gate ([Test gating](#test-gating-and-the-version-pr)), apply-mode auto-version (into the runner's throwaway checkout), and the package/installer build. The extension zip is built and asserted upload-ready, and a GitHub-dispatched **desktop** dry-run compiles the Windows installer for real on a `windows-latest` runner (build-only; nothing attached). It **skips** the three side-effects: the Chrome Web Store upload, the desktop release-asset attach, and the version-table PR (create + auto-merge).
 
-**What it does _not_ cover:** the real external API calls (the CWS upload, the release-asset attach) run only on a real release. In the reusable-workflow test-gate wiring, each publish workflow passes the suite its one declared secret, `CODECOV_TOKEN`, explicitly, so the reusable [`test.yml`](workflows/test.yml) never receives the full repository secret set. An on-GitHub dispatch _does_ exercise that wiring for real, but a **local** `act` dry-run may not resolve it (see [docs/guides/local-ci.md](../docs/guides/local-ci.md#dry-run-the-publish-workflows-workflow_dispatch)). On a no-schema-change `main`, a dry-run takes the exact no-bump path a real release will (auto-version finds nothing → no version PR). The version-PR positive-validator runs only on a real schema-bumping release.
+**What it does _not_ cover:** the real external API calls (the CWS upload, the release-asset attach) run only on a real release. An on-GitHub dispatch exercises the reusable-workflow wiring of the test gate for real, but a **local** `act` dry-run may not resolve it (see [docs/guides/local-ci.md](../docs/guides/local-ci.md#dry-run-the-publish-workflows-workflow_dispatch)). On a no-schema-change `main`, a dry-run takes the exact no-bump path a real release will (auto-version finds nothing to bump). The version PR, and with it the positive validator, comes only with a real release that changes a release output.
 
-**If a dry-run fails,** it caught something before the real release, which is the point. Roughly: a red **test gate** → fix the tests (or, if only the Codecov upload failed, re-run: [CI guide](../docs/guides/ci.md#coverage-and-the-codecov-statuses)); a red **package / installer** step → packaging is broken. Fix the cause, then create the real Release. (The `main`-HEAD guard does **not** run in a dry-run: it is final-release-only.)
+**If a dry-run fails:** a red **test gate** → fix the tests (or, if only the Codecov upload failed, re-run: [CI guide](../docs/guides/ci.md#coverage-and-the-codecov-statuses)); a red **package / installer** step → packaging is broken. Fix the cause, then create the real Release. (The `main`-HEAD guard does **not** run in a dry-run: it is final-release-only.)
 
 ## Pre-release (RC) builds
 
@@ -65,7 +63,7 @@ Two platform notes:
 
 ## Chrome Web Store: Privacy practices (manual)
 
-The Chrome Web Store rejects a publish (HTTP 400) until every requested permission has a justification filled under the **Privacy practices** tab of the [developer dashboard](https://chrome.google.com/webstore/devconsole). This is **not API-automatable**. Whenever an extension release adds or changes a permission, fill its justification in the dashboard **before** publishing the release. (The 3.0.0 release needed this for the `alarms` permission added for Auto-Sync.)
+The Chrome Web Store rejects a publish (HTTP 400) until every requested permission has a justification filled under the **Privacy practices** tab of the [developer dashboard](https://chrome.google.com/webstore/devconsole). This is **not API-automatable**. Whenever an extension release adds or changes a permission, fill its justification in the dashboard **before** publishing the release.
 
 ## Choosing the release version
 
@@ -81,9 +79,9 @@ The tag is your call, but the **next-release-version helper** suggests it for ea
 - **Locally:** `npm run version:next`
 - **On GitHub:** dispatch the **Next release version** workflow ([`next-release-version.yml`](workflows/next-release-version.yml)) on `main` from the Actions tab. The suggestion appears on the run's summary page.
 
-The bump is applied to the **last final release**: the latest final `extension-v*` / `desktop-v*` tag. The committed `manifest.json` / `tauri.conf.json` do not record it. The version PR writes each one's schema version, and the publish run writes the tag's version into the release build only, after that PR is opened. So the files lag the tag whenever the app version is ahead of the schema version. The helper reads the tag and notes the lag. Where a file is ahead of the tag (its schema version ahead of the last app tag, a newer tag not fetched locally, or a hand edit), the helper still measures from the tag and notes the difference. With no final tag found, it measures from the file.
+The bump is applied to the **last final release**: the latest final `extension-v*` / `desktop-v*` tag. The committed `manifest.json` / `tauri.conf.json` do not record it: the version PR writes each one's schema version, and the tag's version goes into the release build only. So the files lag the tag whenever the app version is ahead of the schema version. The helper measures from the tag and notes any difference, whichever is ahead. With no final tag found, it measures from the file.
 
-It follows [semantic versioning](https://semver.org/): a breaking change (`!` / `BREAKING CHANGE`) → **major**, a feature (`feat`) → **minor**, a fix (`fix` / `perf`) → **patch**, and a bump zeroes the lower-precedence components. The other recognized types (`chore`, `ci`, `docs`, `test`, `refactor`, `style`, `build`, `revert`) **do not bump** the version on their own. A `!` / `BREAKING CHANGE` still forces **major**, whatever the type. The suggestion is a **floor**: bump higher if the release carries breaking _behavior_ the tooling can't classify from the diff or commit messages. (Pre-release tags like `X.Y.Z-rc.N` are skipped: the suggestion is always the next **final** version, measured from the last final release; build-metadata `+build` tags aren't handled.)
+It follows [semantic versioning](https://semver.org/): a breaking change (`!` / `BREAKING CHANGE`) → **major**, a feature (`feat`) → **minor**, a fix (`fix` / `perf`) → **patch**, and a bump zeroes the lower-precedence components. The other recognized types (`chore`, `ci`, `docs`, `test`, `refactor`, `style`, `build`, `revert`) **do not bump** the version on their own. A `!` / `BREAKING CHANGE` still forces **major**, whatever the type. The suggestion is a **floor**: bump higher if the release carries breaking _behavior_ the tooling can't classify from the diff or commit messages. Build-metadata `+build` tags aren't handled.
 
 ### Schema changes and the exception list
 
@@ -94,10 +92,10 @@ Nothing is done by hand. Every release run (the pipeline's auto-version, with or
 A release should be **tag + create-release; everything else is mechanical.**
 
 1. Confirm CI is green on `main`.
-2. **(Recommended before a first live release, or to rehearse)** [Dry-run the publish](#dry-run-a-publish-no-side-effects): dispatch the relevant publish workflow and confirm the run Summary shows the **🧪 Dry run** banner. This proves the pipeline is green end-to-end with no side-effects before you cut the real Release.
+2. **(Recommended before a first live release, or to rehearse)** [Dry-run the publish](#dry-run-a-publish-no-side-effects): dispatch the relevant publish workflow and confirm the run Summary shows the **🧪 Dry run** banner.
 3. **Extension only:** if the manifest's permissions changed since the last release, fill the new permission's **Privacy practices** justification in the CWS dashboard (above).
 4. Create and publish a GitHub Release with the platform tag (`extension-vX.Y.Z` or `desktop-vX.Y.Z`). Choose the version with the next-release-version helper ([Choosing the release version](#choosing-the-release-version)). Release **extension first** (Chrome Web Store review lag), then desktop. Note any breaking changes in the release notes and bump the major accordingly.
-5. **No action needed.** The `automated/version-table-update` PR **auto-merges on green** (the `check-no-release-outputs` validator is the gate; `main` requires 0 approvals). Glance at it during the CI window if you like, but nothing blocks on you.
+5. **No action needed.** The `automated/version-table-update` PR **auto-merges on green** ([Test gating](#test-gating-and-the-version-pr)).
 6. Confirm the result: the Chrome Web Store listing updates (after review), or the desktop installer is attached to the GitHub Release. _(If a real publish fails mid-run, use GitHub's **Re-run jobs** on that run rather than cutting a new Release: it preserves the release context. Where an extension run failed inside the Chrome Web Store step, check the dashboard's submission state before re-running. That step's upload and publish calls each carry a per-call time cap and no retry, so a run that ended there may have reached the store already.)_
 
 ## Release assets — what ships vs. the auto-generated source archives
@@ -105,11 +103,9 @@ A release should be **tag + create-release; everything else is mechanical.**
 Every GitHub Release carries **"Source code (zip)" / "Source code (tar.gz)"**. These are **auto-generated by GitHub**, not produced by this pipeline. Two things about them are **deliberate, not oversights**:
 
 - **They are the whole monorepo at the tag, not just the released platform.** GitHub offers no way to scope or disable them, so an `extension-v*` release's archive also contains the desktop code, and vice-versa. They are not a per-platform artifact.
-- **They reflect the tagged commit, so they show the _pre-bump_ version.** A release's version bump (`manifest.json` / `tauri.conf.json` / `schemas/dist/` / version tables) is produced _inside_ the workflow and lands on `main` afterwards via the `automated/version-table-update` PR. It is not in the tag's tree, so the archive is a snapshot one bump behind, regardless of when that PR merges.
+- **They reflect the tagged commit, so they show the _pre-bump_ version.** A release's version bump (`manifest.json` / `tauri.conf.json` / `schemas/dist/` / version tables) is produced _inside_ the workflow and lands on `main` afterwards via the `automated/version-table-update` PR. It is not in the tag's tree, so the archive is a snapshot one bump behind, regardless of when that PR merges. A bump-before-tag model (merge a version-bump PR first, then tag that commit) would make the archive match and remove the version PR; it is the cleaner end state, and out of scope for now ([#653](https://github.com/Arsarneq/docent/issues/653)).
 
 The **canonical, correctly-versioned artifacts live elsewhere**: the **Chrome Web Store listing** for the extension (the workflow uploads the bumped build there; nothing is attached to the GitHub Release), and the **installer attached to the Release** for desktop. Point users at those, not at the source archives.
-
-> A "bump-before-tag" release model (open a version-bump PR, merge it, then tag the already-bumped commit) would make the archive match and remove the after-the-fact version PR entirely. It is the cleaner end-state but a larger redesign, deliberately **out of scope** for now. The gates and guards above apply unchanged under it.
 
 ---
 
@@ -140,11 +136,9 @@ A single step reads all four: the final Chrome Web Store upload, so a [dry-run](
 
 ### Triggering an extension publish
 
-> Rehearse first if you like: a [dry-run](#dry-run-a-publish-no-side-effects) runs this same pipeline with no side-effects.
-
 Create and publish a GitHub release with a tag matching `extension-v*` (e.g. `extension-v3.0.0`). The workflow will:
 
-1. **Run the full test suite for the release commit and gate on it.** Publishing does not proceed unless every CI job passes (see [Test gating and the version PR](#test-gating-and-the-version-pr))
+1. **Run the gating test suite for the release commit.** Publishing does not proceed unless every job in that run passes (see [Test gating and the version PR](#test-gating-and-the-version-pr))
 2. Auto-version the schemas (classify the change since the last release, bump the affected leaf delta), refresh `schemas/dist/` and the version tables/badges, and open the `automated/version-table-update` PR with the result (auto-merges on green)
 3. Sync `packages/shared/` into `packages/extension/shared/`
 4. Zip the `packages/extension/` folder
@@ -166,11 +160,9 @@ The Windows **installer** is a separate matter: it currently ships **unsigned**,
 
 ### Triggering a desktop publish
 
-> Rehearse first if you like: a [dry-run](#dry-run-a-publish-no-side-effects) runs this same pipeline with no side-effects (building the installer build-only).
-
 Create and publish a GitHub release with a tag matching `desktop-v*` (e.g. `desktop-v2.0.0`). The workflow will:
 
-1. **Run the full test suite for the release commit and gate on it.** See [Test gating and the version PR](#test-gating-and-the-version-pr)
+1. **Run the gating test suite for the release commit.** See [Test gating and the version PR](#test-gating-and-the-version-pr)
 2. Auto-version the schemas (classify the change since the last release, bump the affected leaf delta), refresh `schemas/dist/` and the version tables/badges, and open the `automated/version-table-update` PR with the result (auto-merges on green)
 3. Sync `packages/shared/` into `packages/desktop/shared/`
 4. Build the Tauri application for Windows

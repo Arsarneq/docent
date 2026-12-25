@@ -47,16 +47,15 @@ The side panel also hosts the opt-in [local control channel](../../../api/contro
 
 ## Lifecycle and the persisted-state model
 
-An MV3 service worker is event-driven: the browser starts it to deliver an event and suspends it again after an idle period. The extension makes a suspension invisible to the user: capture, the pending buffer and background sync all survive it.
+An MV3 service worker is event-driven: the browser starts it to deliver an event and suspends it again after an idle period. Capture, the pending buffer and background sync all survive a suspension. One thing does not, the keys held in the frames of a tab (ERT-1, below).
 
 **ERT-1.** Every fact the user's work depends on across a worker suspension
 MUST be held in `chrome.storage`, never only in worker memory. The worker's
-in-memory state is limited to five classes, each safe to lose with the
-worker:
+in-memory state is limited to six classes. The first five are safe to lose
+with the worker; what losing the sixth costs, its bullet states:
 
-- **Mirrors of persisted keys** — the model working copy (`projects`,
-  `activeProjectId`, `activeRecordingId`), the live `recording` flag and
-  pending-action count (`liveRecording`, `livePendingCount`), the
+- **Mirrors of persisted keys** — the model working copy, the `recording`
+  flag, the pending-action count, the actions that wait in no step, the
   storage-pressure gate
   ([ECP-11](capture-principles.md#storage-pressure)), and the Auto-Sync
   trigger wiring; each is restored or re-derived from storage at every
@@ -76,64 +75,52 @@ worker:
   contexts (`lastUserActionTimestamp`, `lastTabNavUrl`, and the page-opened
   tab set [ECP-8](capture-principles.md#filtering-approach) states) are
   persisted instead.
-- **Transient coordination state** — the serialized write queue through which
-  the worker orders its pending-buffer writes; the chains that run sync cycles
-  one at a time (`cycleChain`) and order the worker's own sync-state writes
-  outside a cycle (`syncStateWrites`); and the reconcile step's hold on the
-  panel messages (`messagesInFlight`, `idleWaiters`, `stepHeld`,
-  `stepAdoptions`); the tab-created handling still running per tab
-  (`tabCreations`), which a navigation in that tab waits for so the tab's
-  `context_open` is written ahead of it; and the timer that keeps the worker
-  busy while a cycle runs. Each holds no data of its own, only the order of work on
-  persisted keys; a stop ends a cycle under way, which leaves the sync state
-  as its last persist wrote it
+- **Transient coordination state** — the queue that orders the worker's
+  pending-buffer writes; the chains that run sync cycles one at a time and
+  order the worker's own sync-state writes outside a cycle; the reconcile
+  step's hold on the panel messages; the tab-created handling still running
+  per tab, which a navigation in that tab waits for so the tab's
+  `context_open` is written ahead of it; the holds that keep a frame's append
+  behind the other frames' typing or answers on held keys; the count of
+  capture stops, by which a start under way learns that one came meanwhile;
+  and the timer that keeps the worker busy while a cycle runs. Each holds no
+  data of its own, only the order of work on persisted keys; a stop ends a
+  cycle under way, which leaves the sync state as its last persist wrote it
   ([SP-19](../../../api/sync-protocol.md#cycle-atomicity-and-halt-outcomes)).
 - **What the open panels report**: the view each open panel's port carries,
   and the recordings the worker answered a panel for opening that the panel
   has not reported since. Safe to lose: a step after a start either learns
   every open panel's view again or halts with nothing written (the
   [port](#message-protocol) and the [step's wait](#panel-protocol) state how).
+- **The keys held in the frames of a tab**, as its recorders report them.
+  Not safe to lose: a key held in another frame when
+  the browser suspended the worker is missing from an action's `held_keys`, a
+  departure
+  [ECP-12](capture-principles.md#exceptions-within-the-surface) states
+  ([docent#782](https://github.com/Arsarneq/docent/issues/782)).
 
 A change that introduces worker in-memory state MUST place it in one of
 these classes or extend this enumeration in the same change.
 
-**ERT-5.** The worker also assigns an introspection handle over the
-rebuildable-state class and one persisted correlation signal — the frame
-registry and the page-opened tab set — on its own `globalThis`
-(`__docentCaptureBookkeeping` in `background/service-worker.js`): it reads
-facts — the two structures, and the tabs a record-start seed would target,
-answered by running the seed's own query so an observer of what a clear spared
-never restates that set — plants entries, and simulates the registry's
-suspension loss with a raw wipe run outside any production trigger; each
-structure's removal paths run from production events — the registry's at the
-sites that implement the departures
-[ECP-3](capture-principles.md#frame-trust-and-readiness) states, the
-recording-flag watch included (Injection, below; which clears run on which
-flag change is stated at
-[ECP-3](capture-principles.md#frame-trust-and-readiness)), the set's by the
-removal of a tab's entry as its tab closes — the wipe from none. Each
-structure's writers likewise run from production events — the registry's the
-ones [ECP-3](capture-principles.md#frame-trust-and-readiness) states, the
-on-load registration included (Injection, below), the set's the tab-created
-decision [ECP-8](capture-principles.md#filtering-approach) states — the plants
-from none. It decides nothing and holds no state of its own — the structures it
-reaches are the ones placed above, and it adds none — so it introduces no
-worker in-memory state for
-[ERT-1](#lifecycle-and-the-persisted-state-model)'s placement rule to place, and
-the worker's global scope is reachable only at DevTools level, never from pages
-or content scripts — so the handle is not a page-visible surface, held to the
-same page-visibility test as the readiness beacon
-([ECP-3](capture-principles.md#frame-trust-and-readiness)).
+**ERT-5.** The worker assigns an introspection handle,
+`__docentCaptureBookkeeping`, on its own `globalThis`. The end-to-end tests
+observe and set the worker's capture bookkeeping through it
+([e2e — worker-state handle](../../../test/e2e.md#worker-state-handle)). It
+reads the frame registry, the page-opened tab set and the tabs a record-start
+would target; it plants entries in the two structures; and it wipes the
+registry as a suspension would. No production event runs its plants or its
+wipe. It decides nothing and holds no state of its own, so
+[ERT-1](#lifecycle-and-the-persisted-state-model) has nothing of it to place.
+The worker's global scope is reachable only at DevTools level, never from pages
+or content scripts, so the handle is not a page-visible surface.
 
-The handle's member surface is the table below, stated closed: each member
-reaches exactly the worker bindings its row names — a structure the clause
-places the handle over, a function it runs to reach one, or a query of its
-own that touches no placed structure, and the handle assigns no member the
-table does not carry. A change that adds, removes, or renames a member, or
-gives one a reach the table does not state, MUST update the table in the
-same change. A row states what its member reaches by the worker's own
+The table below is the handle's member surface, and it is closed: each member
+reaches exactly the worker bindings its row names, and the handle assigns no
+member the table does not carry. A change that adds, removes, or renames a
+member, or gives one a reach the table does not state, MUST update the table in
+the same change. A row states what its member reaches by the worker's own
 binding names, backticked, separated by commas — or `none`, where the member
-reaches no worker binding at all and stands on a platform call alone.
+reaches no worker binding at all.
 
 | Member                | Reaches                  | What it does                                                                                                                     |
 | --------------------- | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
@@ -145,12 +132,10 @@ reaches no worker binding at all and stands on a platform call alone.
 | `wipeFrameRegistry`   | `activeFrames`           | Empties the registry directly, outside any production trigger, simulating suspension loss.                                       |
 
 **ERT-6.** The handle ships in release builds: the packaged extension carries
-the worker as written, so a released build assigns the members the table
-states. What that grants is what access to the worker's own global scope
-already grants — the structures are the worker's, the reads answer what it
-holds at that moment, and the plants and wipes reach what a caller standing in
-that scope reaches directly — so the handle widens no boundary the runtime
-draws. Each other extension surface runs in a global scope of its own, the
+the worker as written. It widens no boundary the runtime draws: the worker's
+global scope is reachable only at DevTools level (ERT-5), where the worker's
+state can be read and changed without it.
+Each other extension surface runs in a global scope of its own, the
 recorder's content-script world among them: a handle mention written there
 names a binding that scope has never held, and is a defect rather than a use.
 
@@ -176,11 +161,11 @@ The worker never writes the `recording` flag at startup. The user controls captu
 
 ## Injection
 
-How the recorder reaches pages. [ECP-2 through ECP-5](capture-principles.md#architecture) are the governing rules: injection only while recording, frame trust and readiness, the readiness latency bound, and the `<all_urls>` decision. This section is the event wiring that implements them:
+[ECP-2 through ECP-5](capture-principles.md#architecture) govern how the recorder reaches pages, and which frames the worker trusts. The events that carry them out:
 
-- **Record-start.** The worker clears the frame registry, injects `content/recorder.js` into every frame of every open http/https tab that the browser lets the extension reach (`chrome.scripting.executeScript` with `injectImmediately`), and seeds the registry from the browser's frame table. The record-start message handlers run this sequence. The recording-flag watch runs the same sequence whenever the flag becomes true. So injection behaves identically however the flag changes: through the worker's own write path or through a writer outside the extension (a test harness driving the browser). The recorder's `__docentLoaded` guard makes the overlap idempotent per document.
-- **During the recording.** `webNavigation.onCompleted` injects the recorder into each frame as it finishes loading (main frames, srcdoc iframes, dynamically created subframes), whenever the browser lets the extension reach it. It registers each injected frame as trusted. `webNavigation.onBeforeNavigate` drops a navigating subframe's registration, since its recorder unloads with the old document and the following `onCompleted` re-injects.
-- **Record-stop.** Every stop path clears the frame registry synchronously, before it clears the `recording` flag in storage. The recording-flag watch also clears the registry whenever the flag becomes false, on the same mirrors reading as the record-start half above ([ERT-1](#lifecycle-and-the-persisted-state-model)). [ECP-3](capture-principles.md#frame-trust-and-readiness) states which clears run on which flag change. Already-injected recorders go inactive through their own `recording` watch. [ECP-2](capture-principles.md#architecture) governs the resulting idle surface.
+- **Record-start.** The record-start message handlers clear the frame registry, inject `content/recorder.js` (`chrome.scripting.executeScript` with `injectImmediately`), and fill the registry from the browser's frame table. The recording-flag watch runs the same sequence whenever the flag becomes true. So injection behaves identically however the flag changes: through the worker's own write path or through a writer outside the extension (a test harness driving the browser). The recorder's `__docentLoaded` guard makes a second injection into the same document safe.
+- **During the recording.** `webNavigation.onCompleted` injects and registers each frame. `webNavigation.onBeforeNavigate` drops a navigating subframe's registration.
+- **Record-stop.** Every stop path clears the frame registry synchronously, before it clears the `recording` flag in storage. The recording-flag watch clears it whenever the flag becomes false. Already-injected recorders go inactive through their own `recording` watch.
 
 Once all its listeners are wired, each injected recorder sends the worker a `FRAME_READY` message. This is the readiness beacon [ECP-3](capture-principles.md#frame-trust-and-readiness) states. The e2e harness keys its waits on it ([e2e — readiness](../../../test/e2e.md#readiness--frame_ready-never-a-page-flag)).
 
@@ -199,7 +184,7 @@ The panel↔worker surface has exactly four channels:
 | The `docent-panel` port   | panel to worker            | `PANEL_VIEW`, with the `recording_id` the panel's view shows or none and the `panel_id` the panel gave itself, posted each time the view changes. The worker drops a panel's view when its port disconnects.                                                          |
 | `SYNC_CYCLE_ENDED`        | worker to every open panel | One notice once a sync cycle has ended, manual or automatic, with the `cycle` id of a manual sync's `SYNC_RUN` or none. Each panel then looks again at what it shows, except the panel whose `SYNC_RUN` gave that id, which looks again when its request is answered. |
 
-Each open panel holds its port for as long as it is open. When the browser stops the worker the port disconnects, and the panel opens it again with its view, which starts the worker again at once. A port that disconnects within a second of opening is opened again at most three times in a row; after that the panel opens it again at its next view change or message. A panel with no port open, one just loaded among them, reports its view on a new port before it sends a message, so its first report never waits on a message the reconcile step holds. So while a panel is open the worker restarts about once per idle period (some 30 seconds). A start runs only the [restore block](#startup), which reads storage and keeps the backstop alarm the browser holds, so these restarts cost a storage read each and lose nothing ([ERT-1](#lifecycle-and-the-persisted-state-model)).
+Each open panel holds its port for as long as it is open. When the browser stops the worker the port disconnects, and the panel opens it again with its view, which starts the worker again at once. Where a port closes again right after it opens, the panel stops after a few tries and opens it at its next view change or message. A panel with no port open, one just loaded among them, reports its view on a new port before it sends a message, so its first report never waits on a message the reconcile step holds. So while a panel is open the worker restarts about once per idle period (some 30 seconds). Each restart runs only the [restore block](#startup) and loses nothing but the keys held in the frames of a tab ([ERT-1](#lifecycle-and-the-persisted-state-model)).
 
 **ERT-4.** The dispatcher's serviced surface is exactly the two enumerations
 this section states — the capture-path table's message types, serviced by the
@@ -210,21 +195,20 @@ are disjoint, and a type outside them is answered with
 renames a serviced message type MUST update the matching enumeration in the
 same change.
 
-The panel states its half of that surface literally: each type of the
-[panel protocol](#panel-protocol)'s closed set has at least one send written as
-an object literal whose top-level `type` property carries the type name as a
-string literal. A change that leaves an enumerated type without one MUST update
-this statement and the check that holds it in the same change.
+The panel and the recorder state their halves of that surface literally, so
+the lists can be held against the code:
 
-The recorder states its half the same way, payload included: each type of the
-[capture path](#capture-path)'s table is sent at least once from an object
-literal whose top-level `type` property carries the type name as a string
-literal, and that type's Payload cell states the message's remaining top-level
-keys — each a bare name, backticked together as one object shape, or the lone
-marker `—`, itself one backticked span, where the message carries none. The
-Response column states in prose what the worker answers the sender. A change
-that leaves a stated type without such a send, or that moves a key on one side
-alone, MUST update this statement and the check that holds it in the same
+- **The panel.** Each type of the [panel protocol](#panel-protocol)'s closed
+  set has at least one send written as an object literal whose top-level `type`
+  property carries the type name as a string literal.
+- **The recorder.** Each type of the [capture path](#capture-path)'s table is
+  sent at least once from an object literal of the same form. That type's
+  Payload cell states the message's remaining top-level keys — each a bare
+  name, backticked together as one object shape, or the lone marker `—`, itself
+  one backticked span, where the message carries none.
+
+A change that leaves a type without such a send, or that moves a key on one
+side alone, MUST update this statement and the check that holds it in the same
 change.
 
 ### Capture path
@@ -285,7 +269,7 @@ The closed set of request types the panel sends, by group:
 
 Each open panel shows a project of its own and, in the recording view, a recording. Capture, by contrast, is one per browser. Captured actions go to the worker's active project and recording (`activeProjectId`, `activeRecordingId`). These follow whichever panel last opened or created a project or a recording: `PROJECT_CREATE`, `PROJECT_OPEN`, `RECORDING_CREATE` and `RECORDING_OPEN` make the project or recording they create or open the active one.
 
-Every sync cycle, manual or automatic, runs in the worker, which holds the model the cycle reads and replaces in its reconcile step ([Sync Protocol SP-6](../../../api/sync-protocol.md#sync-behavior)). A panel asks the worker to run a manual sync (`SYNC_RUN`, answered with the cycle's result once it ends, as plain data in which each skipped or failed project keeps its message, its status and its project name), to carry out a decision on a review or conflict (`SYNC_DECIDE`), and to change a sync setting (`SYNC_SETTINGS_SET`), so the worker is the one writer of the projects and of the sync state. `SYNC_DECIDE` names the unit, the decision and, as `shown`, the digest of the item as the panel showed it. The worker reads the item as it now is from the sync state and its projects and carries the decision out only where the two are the same; otherwise it changes nothing and answers with the reason, and the panel shows the item again ([SP-16](../../../api/sync-protocol.md#how-a-conflict-resolves)). Cycles run one at a time. The browser stops a worker it finds idle for 30 seconds and does not count a request under way as activity, so while a cycle runs the worker calls `chrome.runtime.getPlatformInfo` every 20 seconds, and a long pull or push runs to its end. Each of a cycle's requests ends at the shared transport seam's time limit ([dispatch §DI-12](../../../api/dispatch.md#transport-seam)), so a server that never answers holds the cycle, and with it the worker, for at most that long per request. The reconcile step waits until no other panel message is being handled and then until every panel the browser has open (`chrome.runtime.getContexts`, which needs Chrome 116, the manifest's `minimum_chrome_version`) has reported its view on its port, which holds when both of these do:
+Every sync cycle, manual or automatic, runs in the worker, which holds the model the cycle reads and replaces in its reconcile step ([Sync Protocol SP-6](../../../api/sync-protocol.md#sync-behavior)). A panel asks the worker to run a manual sync (`SYNC_RUN`, answered with the cycle's result once it ends, as plain data in which each skipped or failed project keeps its message, its status and its project name), to carry out a decision on a review or conflict (`SYNC_DECIDE`), and to change a sync setting (`SYNC_SETTINGS_SET`), so the worker is the one writer of the projects and of the sync state. `SYNC_DECIDE` names the unit, the decision and, as `shown`, the digest of the item as the panel showed it, by which the worker tells whether the item has changed since; where it has, the worker answers with the reason ([SP-16](../../../api/sync-protocol.md#how-a-conflict-resolves)). Cycles run one at a time. The browser stops a worker it finds idle for 30 seconds and does not count a request under way as activity, so while a cycle runs the worker calls `chrome.runtime.getPlatformInfo` every 20 seconds, and a long pull or push runs to its end. Each of a cycle's requests ends at the shared transport seam's time limit ([dispatch §DI-12](../../../api/dispatch.md#transport-seam)), so a server that never answers holds the cycle, and with it the worker, for at most that long per request. The reconcile step waits until no other panel message is being handled and then until every panel the browser has open (`chrome.runtime.getContexts`, which needs Chrome 116, the manifest's `minimum_chrome_version`) has reported its view on its port, which holds when both of these do:
 
 - every listed panel in a tab has a reporting port that names its document;
 - the listed side panels are no more than the reporting ports that name no document.
@@ -323,14 +307,9 @@ Capture runs only while there is an active recording. `PROJECT_CREATE`, and `PRO
 Every other message about one project or recording names it by ids. The `project_id` is that of the project the sending panel shows (for `PROJECT_DELETE`, the project it deletes). For a recording or its steps, the `recording_id` is that of the recording the action is for: the one the recording view shows, or a row of the project view's recording list. The worker reads its target from those ids alone:
 
 - **Resolved by the ids it carries.** `PROJECT_GET`, `PROJECT_RENAME`, `PROJECT_SET_METADATA`, `RECORDING_CREATE`, `RECORDING_OPEN`, `RECORDING_DELETE`, `RECORDING_RENAME`, `RECORDING_SET_METADATA`, `STEP_DELETE`, `STEPS_REORDER` and `PROJECT_EXPORT` act on the stored project and recording they name, or answer `{ ok: false, error: 'Project not found' }` or `{ ok: false, error: 'Recording not found' }` and change nothing.
-- **Refused unless they name the active ones.** `RECORDING_START`, `RECORDING_STOP`, `RECORDING_CLEAR`, `RECORDING_SET_ASIDE` and `STEP_COMMIT` act on the capture state and the captured actions of the active recording. Each is carried out only when its `project_id` and `recording_id` are the active project and recording. A missing `recording_id` matches only when no recording is active. Otherwise the message is answered `{ ok: false, error: 'Not the active recording' }` and changes nothing. A `RECORDING_STOP` while capture is off has no capture to protect, so it is carried out whatever it names, and changes nothing. A panel whose recording is no longer the active one learns it from that answer. The panel drops its own capture state and ends a re-record under way. Opening the recording again makes it the active one.
+- **Refused unless they name the active ones.** `RECORDING_START`, `RECORDING_STOP`, `RECORDING_CLEAR`, `RECORDING_SET_ASIDE` and `STEP_COMMIT` act on the capture state and the captured actions of the active recording. Each is carried out only when its `project_id` and `recording_id` are the active project and recording. A missing `recording_id` matches only when no recording is active. Otherwise the message is answered `{ ok: false, error: 'Not the active recording' }` and changes nothing. A `RECORDING_STOP` while capture is off has no capture to protect, so it is carried out whatever it names, and changes nothing. A panel whose recording is no longer the active one learns it from that answer: it drops its own capture state and ends a re-record under way.
 
-The panel reads `ok` on every answer before it uses the answer's fields. When the worker does not accept a message, the action it belongs to changes nothing in the panel. A click tells the person `<Action> failed: <error>` (the sync and resolution flows use their own `Sync failed` and `Could not resolve` wording). After a not-found answer, the panel shows the open project as the worker now holds it, or the projects list when the project is gone. Two things stand apart from that rule:
-
-- The panel drops its capture state on `Not the active recording`, as stated above.
-- The stop the panel sends when the person leaves reports no failure, since a refused stop there means capture belongs to another panel. The panel then shows whether capture runs, as storage holds it. Cancelling a re-record ends the re-record whatever the answer.
-
-A stop that an action sends first, as creating a recording does, stands when the action then fails.
+The panel reads `ok` on every answer before it uses the answer's fields. When the worker does not accept a message, the action it belongs to changes nothing in the panel but the capture state named above, and a click shows the person the error. After a not-found answer, the panel shows the open project as the worker now holds it, or the projects list when the project is gone. The stop the panel sends when the person leaves reports no failure, since a refused stop there means capture belongs to another panel; the panel then shows whether capture runs, as storage holds it. Cancelling a re-record ends the re-record whatever the answer, and a stop that an action sends first, as creating a recording does, stands when the action then fails.
 
 A successful response to a message in the worker's data-event set (`STEP_COMMIT`, `PROJECT_CREATE`, `PROJECT_DELETE`, `RECORDING_CREATE`, `RECORDING_DELETE`) also fires a background Auto-Sync trigger. The sixth event [SP-21](../../../api/sync-protocol.md#automatic-sync-auto-sync) enumerates, the recording close, comes from the panels' ports: a panel whose reported view leaves the recording it showed, for another view or another recording, fires the trigger. A panel that reports the same recording again on a new port has not left it, and a `RECORDING_STOP` requests no cycle. A panel that closes reports no view and requests no cycle, as SP-21 states.
 

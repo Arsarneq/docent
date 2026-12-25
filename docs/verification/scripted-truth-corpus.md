@@ -112,16 +112,9 @@ Local loops:
 - **Extension:** `npm run corpus:produce:extension`, then `npm run corpus:check`. The producer runs on the end-to-end harness and needs [its one-time install](../test/e2e.md#running-the-suite). Vectors: `npm run vectors:produce:extension` runs the vectors config, and `npm run vectors:check` chains it with the hygiene locks.
 - **Desktop (a Windows machine):** the Rust producer (`cargo test --manifest-path packages/desktop/src-tauri/Cargo.toml --test corpus_capture -- --test-threads=1`), then `npm run corpus:assemble:desktop`, then `npm run corpus:check:desktop`. Vectors: `npm run vectors:check:desktop` chains the fixture-only producer (`vectors:produce:desktop`, the `v_vector_fixture` filter of the same Rust test), the assembler (`vectors:assemble:desktop`, which is `scripts/corpus-assemble-desktop-vectors.js`), and the hygiene locks.
 
-In CI ([`test.yml`](../guides/ci.md#path-filtered-test-jobs)), five jobs produce the corpus artifacts:
+In CI the same steps run in the `extension-e2e-tests`, `desktop-rust-tests`, `desktop-corpus-diff`, `desktop-vectors-produce` and `desktop-vectors-diff` jobs; the CI guide's [table of test jobs](../guides/ci.md#path-filtered-test-jobs) says what each does.
 
-- **Extension corpus and vectors.** The `extension-e2e-tests` job produces both through the vectors config, then runs `npm run corpus:check`. One superset run yields truth envelopes plus produced vectors, each validated against the meta-schema and, where it holds, the element check (STC-10), and the produce-stage vector oracle.
-- **Desktop corpus.** The `desktop-rust-tests` job (Windows) runs the producer in its auto-discovered integration tier and uploads the per-session event dumps as an artifact. The `desktop-corpus-diff` job (Linux) downloads them, runs `npm run corpus:assemble:desktop`, then `npm run corpus:check:desktop` (the STC-8 pipeline).
-- **Desktop vectors.** The `desktop-vectors-produce` job (the pinned Windows image, STC-18) runs the `v_vector_fixture` producer and uploads the vector source dump. The `desktop-vectors-diff` job (Linux) runs `npm run vectors:assemble:desktop` and the hygiene locks. The assembler runs (STC-10):
-  - Meta-schema and element-check validation of each produced vector.
-  - The normalized produced==committed oracle.
-  - The completeness pass, which fails the run when a committed desktop vector is not reproduced.
-
-The structural hygiene locks (STC-11) also run over the committed vectors with the shared unit suite, with no producer involved. They run locally via `npm run test:shared`, and in CI's `unit-tests` job. That job runs on every push to `main` and on each pull request whose change filters fire, and takes the same suite under coverage (`npm run test:coverage`, which includes its files).
+The structural hygiene locks (STC-11) also run over the committed vectors with the shared unit suite (`npm run test:shared`), with no producer involved.
 
 ### When a capture change turns the check red
 
@@ -289,13 +282,10 @@ machine-local paths.
 pipeline: a Rust integration test drives real OS input against controlled
 windows and serializes the captured events — in the same shape the runtime emits
 — to per-session dump files; `npm run corpus:assemble:desktop` then replays each
-dump through the real frontend pipeline (the stages the assembler exercises —
-the reorder buffer, the redaction chokepoint, the commit flush barrier's
-frontend collection path, and the same shared session model and export the
-desktop panel uses, for example; STC-13 names what it leaves to other suites)
-into envelopes for the same comparator (`npm run corpus:check:desktop`). In CI
-the producer runs on the Windows job and uploads the dumps; a separate job
-assembles and diffs them.
+dump through the real frontend pipeline into envelopes for the same
+comparator (`npm run corpus:check:desktop`). STC-13 names
+what the replay leaves to other suites. In CI the producer runs on the Windows
+job and uploads the dumps; a separate job assembles and diffs them.
 
 **STC-9.** Desktop sessions are designed to be environment-independent: a
 session window is deliberately never raised programmatically (a programmatic
@@ -355,20 +345,27 @@ marking the ground truth by the **identity** of the element the driver just acte
 on (never a positional index). Canonical serialization — attribute keys sorted,
 children in document order, node text in the trim-only `element.text` form and
 node ids in document order among its rules; the snapshot walker states them
-whole — so a produced snapshot is deterministic. After the run,
+whole — so a produced snapshot is deterministic.
+
+After the run,
 `element_facts` and `locators` are taken from the real recorded action (correlated
 by element identity) and `matched_node_ids` are measured over the produced
 snapshot. Produced vectors land under the gitignored `corpus/out/extension-vectors/`.
+
 The run validates every produced vector against the meta-schema, including one
 that has no committed file yet, and, where it holds, the element check, then
 asserts each produced vector that has a committed file deep-equals that file:
 the produce-stage oracle. A produced vector with no committed file is reported
-with a warning and never compared. The element check holds that a vector's
+with a warning and never compared.
+
+The element check holds that a vector's
 `element_facts` + `locators`, rejoined, are an element of the platform's
 composed `.docent.json` schema, and that its match statistics keep the locator
 pair rule: a numeric `match_index` only beside a `match_count` and below it.
 The hygiene suite holds every committed vector to the same check, where a
-hand-edited non-finite number is refused too. The desktop assembler also holds
+hand-edited non-finite number is refused too.
+
+The desktop assembler also holds
 every committed desktop vector to the run: a committed fixture with no dump, or
 a committed vector whose file key — derived from the captured element's `tag`
 and `id` — no dump of its fixture produced, fails the run and withholds every
@@ -377,8 +374,7 @@ bootstrap case. The producer's dump holds the element as the native layer
 describes it, so the desktop assembler passes it through the desktop app's real
 storage chokepoint before it builds the vector: a desktop vector holds the
 element as a recording stores it.
-This run's emitter and the desktop assembler take the shipped outcome (STC-23)
-and the element check from one module, `corpus/lib/vector-meta-schema.js`.
+
 Bootstrap a new vector by producing it, reviewing it, and committing it (the
 truth doctrine above, applied to vectors).
 
@@ -499,19 +495,13 @@ The desktop leg reuses this machinery (the same meta-schema, the locks STC-11 st
   applied to the snapshot).
 - **`labeled_by` via a merged UIA relation.** A raw Win32 EDIT exposes its
   preceding label as a Name but not as a UIA LabeledBy relation element. The
-  fixture window is therefore a dedicated custom window class whose window
-  procedure answers the UIA object request with a fragment-root provider
-  implementing `IRawElementProviderHwndOverride`. The override returned for the
-  EDIT host-delegates every property to the native control (so `control_type`
-  stays `Edit`, `automation_id`/`class_name`/`name` flow through) and supplies
-  **only** the LabeledBy relation — a small self-describing element whose Name is
-  the label text. UIA **merges** the override onto the native element, so the
+  fixture window therefore supplies **only** that relation and a declared
+  culture, through UIA, and every other property of the EDIT stays the native control's. UIA **merges**
+  the relation onto the native element, so the
   relation is genuinely reported to any reader — the direct describe path and the
   Control-view walk alike — and nothing is synthesized in the reader. The EDIT's
   snapshot node then carries a real `labeled_by` edge, making `labeled_by` the
-  measured-unique candidate. (`#[implement]` comes from `windows-core`, the
-  desktop crate's Windows dependency that supports its generated Win32 bindings;
-  the test binaries see it as the library does.)
+  measured-unique candidate.
 - **Coverage: all five emitted strategies.** Per the coverage ledger
   (STC-12): `automation_id`, `role_name`, `class_name`, `tree_path`, and
   `labeled_by` are each the measured-unique candidate in the committed
@@ -521,7 +511,7 @@ The desktop leg reuses this machinery (the same meta-schema, the locks STC-11 st
 
 ## Out of scripted reach (loud exclusions)
 
-- **Autofill fills (docent#233).** Chrome's autofill dropdown is browser chrome: neither Playwright nor CDP can select an entry. No scripted session and no manual scenario (the extension's manual tests are retired). The issue is its home.
+- **Autofill fills (docent#233).** Chrome's autofill dropdown is browser chrome: neither Playwright nor CDP can select an entry. No scripted session and no manual scenario covers it. The issue is its home.
 - **`context_open`/`context_switch`/`context_close` as user actions.** Tab/window chrome interactions have no trusted-input driver: a scripted `bringToFront`/`page.close()` is programmatic by definition, and capture rightly filters it. `ext-tab-open` pins the in-page half of the boundary. A user click that opens a tab records the click plus the entries of the new context's establishment (core CP-17): its `context_open` and the navigation that loads the link's destination.
 - **Recorder-presence loss (docent#222/#226).** The corpus deliberately runs under the frame-readiness discipline that controls this failure class away. Adversarial injection timing belongs to those issues, not to deterministic scripting.
 

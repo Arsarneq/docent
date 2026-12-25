@@ -36,11 +36,11 @@ Each platform has its own parts. Both run the shared core.
 
 ### The extension's parts
 
-![The recorder sends APPEND_ACTION to the service worker, the service worker writes the model, the pending buffer and the sync state to chrome.storage, the side panel watches keys there, sends panel protocol requests to the service worker and writes settings](figures/extension.png)
+![The recorder sends APPEND_ACTION to the service worker and writes the time of the last user action to chrome.storage, the service worker sends the recorder END_TYPING and writes the model, the pending buffer and the sync state there, the recorder reads there whether capture is on, the side panel watches keys there, sends panel protocol requests to the service worker and writes settings](figures/extension.png)
 
 ### The desktop application's parts
 
-![The capture layer sends capture:action events to the platform adapter, the adapter gives the pending actions to the panel in the webview, the panel invokes the commands, and the commands read and write session.json and the Windows Credential Manager](figures/desktop.png)
+![The capture layer sends capture:action events to the platform adapter, the adapter gives the pending actions to the panel in the webview, the panel invokes the commands, and the commands start and stop the capture layer and read and write session.json and the Windows Credential Manager](figures/desktop.png)
 
 ### What both run
 
@@ -89,6 +89,7 @@ For each piece of state the tables name where it is held and which part changes 
 | What a panel shows                             | That panel's memory, reported to the worker on the panel's port                           | That panel     |
 | Whether capture is on                          | `chrome.storage.local` (the `recording` flag)                                             | Service worker |
 | Captured actions not yet in a step             | `chrome.storage.local` (the pending buffer)                                               | Service worker |
+| When the person last acted in a page           | `chrome.storage.local` (`lastUserActionTimestamp`)                                        | Recorder       |
 | Endpoint settings, theme, default context mode | `chrome.storage.local`                                                                    | Side panel     |
 | API keys                                       | `chrome.storage.local`, encrypted; the key that decrypts them in `chrome.storage.session` | Side panel     |
 | Sync state                                     | `chrome.storage.local`                                                                    | Service worker |
