@@ -34,20 +34,22 @@
  * the tabs that seed re-covers is told apart too. The dead-tab key is the
  * synthetic one, standing in for a departed tab's entry — the cell a prune
  * does reach, and one a full clear must reach as well. Every clear site the
- * record-start and record-stop routes carry is pinned this way: each of the
- * two operations is driven on the panel-protocol route and again by a direct
- * write of the recording flag — the worker reacts identically however the key
- * changes (the mirrors doctrine of ERT-1) — and each call-site clear is driven
- * additionally in the route-state where the flag does not transition — the
- * leading clear on the `RECORDING_START` and `RECORDING_CREATE` handlers, and
- * the stop chokepoint — so the watch never runs and that call-site clear is
- * the only one. A planted page-opened entry serves the same purpose on
- * the set, where the close suppression (extension capture-principles ECP-12)
- * is varied one conjunct at a time: inside the recent-action window, planted
- * membership suppresses the close proxy for a tab closed after a user action
- * while the same close of a tab with no planted entry appends it — the
- * membership-varied control; past that window, the same planted membership
- * leaves the proxy appended.
+ * record-start and record-stop routes carry is pinned this way, save the
+ * leading clear on the `RECORDING_CREATE` handler: each of the two operations
+ * is driven on the panel-protocol route and again by a direct write of the
+ * recording flag — the worker reacts identically however the key changes (the
+ * mirrors doctrine of ERT-1) — and the leading clear on the `RECORDING_START`
+ * handler and the stop chokepoint are each driven additionally in the
+ * route-state where the flag does not transition, so that call-site clear is
+ * the only one the route makes. A `RECORDING_CREATE` sent while recording turns
+ * the flag off and on again, so its case holds that route's clears and the
+ * watch's together, and none of them alone. A planted page-opened entry serves
+ * the same purpose on the set, where the close suppression (extension
+ * capture-principles ECP-12) is varied one conjunct at a time: inside the
+ * recent-action window, planted membership suppresses the close proxy for a tab
+ * closed after a user action while the same close of a tab with no planted
+ * entry appends it — the membership-varied control; past that window, the same
+ * planted membership leaves the proxy appended.
  *
  * WIPING simulates the in-memory loss an MV3 idle suspension causes for the
  * registry: the wipe member empties it outside any production trigger, and
@@ -387,10 +389,10 @@ const waitForActions = (serviceWorker, predicate, opts) =>
 
 /**
  * The precondition every same-value route rests on: the flag already holds the
- * value the route is about to write, so the watch cannot run and the route's
- * own call-site clear is the sole clear. Asserted rather than narrated, since
- * any change that makes one of those writes change a value breaks the
- * attribution silently.
+ * value the route is about to write, so that write starts no watch and the
+ * call-site clear is the only one the route makes. Asserted rather than
+ * narrated, since any change that makes one of those writes change a value
+ * breaks the attribution silently.
  */
 async function expectFlagAlreadyHolds(serviceWorker, value) {
   expect(
@@ -452,7 +454,7 @@ async function openUntrackedTab(serviceWorker, context, baseTabs, html) {
 
 /**
  * A record-start's end state as the same-value start route reads it:
- * directly, because nothing is left in flight to wait on. Awaiting the
+ * directly, because the route leaves nothing in flight to wait on. Awaiting the
  * route's own injection is not what buys that — a readiness beacon is sent
  * fire-and-forget. Callers must drive a route that re-injects only into
  * documents the fixture already loaded, where the recorder's double-injection
@@ -576,11 +578,11 @@ test.describe('worker capture bookkeeping through the introspection handle', () 
     serviceWorker,
     panelPage,
   }) => {
-    // The fixture starts capture by a direct flag write and waits for the
-    // recorder's readiness beacon, which rides the watch's own injection — and
-    // the watch clears synchronously before it injects — so the setup's watch
-    // clear is already spent when the sentinels go in. The RECORDING_CREATE
-    // below writes the flag the value it already holds, so it fires no watch.
+    // The fixture starts capture by a direct flag write. PROJECT_CREATE stops
+    // it, since no recording is active yet, and RECORDING_CREATE starts it into
+    // the new recording, so the watch runs in this setup too. The wait for a
+    // registered tab does not show that the watch's clear is spent, and a late
+    // one would take the sentinels too.
     expect((await sendSWMessage(panelPage, { type: 'PROJECT_CREATE', name: 'P' })).ok).toBe(true);
     expect(
       (
@@ -595,10 +597,10 @@ test.describe('worker capture bookkeeping through the introspection handle', () 
     await plantSentinels(serviceWorker, seedCoveredIds);
 
     // Start again WITHOUT stopping: the flag already holds the value this
-    // route writes, so the handler's leading clear is the sole clear on this
-    // route-state (why a same-value write leaves the watch idle is stated at
-    // the worker's recording-flag watch). Nothing asynchronous is left behind
-    // either, for the reason the direct-read helper states.
+    // route writes, so the handler's leading clear is the sole clear this route
+    // makes (why a same-value write leaves the watch idle is stated at the
+    // worker's recording-flag watch). The route leaves nothing asynchronous
+    // behind either, for the reason the direct-read helper states.
     await expectFlagAlreadyHolds(serviceWorker, true);
     expect(
       (
@@ -616,11 +618,10 @@ test.describe('worker capture bookkeeping through the introspection handle', () 
     serviceWorker,
     panelPage,
   }) => {
-    // Creating the project stops capture, since no recording is active yet;
-    // capture then restarts by a direct flag write, which waits for the
-    // recorder's readiness beacon riding the watch's own injection — and the
-    // watch clears synchronously before it injects — so that watch clear is
-    // already spent when the sentinels go in.
+    // Creating the project stops capture, since no recording is active yet, and
+    // capture then restarts by a direct flag write. The registry is empty before
+    // that write, and the watch clears before it seeds, so once a tab is
+    // registered that clear is spent.
     expect((await sendSWMessage(panelPage, { type: 'PROJECT_CREATE', name: 'P' })).ok).toBe(true);
     await waitForRegistry(serviceWorker, (r) => r.size === 0);
     await writeRecordingFlag(serviceWorker, true);
@@ -697,9 +698,7 @@ test.describe('worker capture bookkeeping through the introspection handle', () 
     // observed the first stop has no clear left in flight. That is what makes
     // the pin below unconditional: the sentinels planted after it can be
     // destroyed only by the second stop's own clear. The plant here precedes
-    // the flag write, so this clear can be observed rather than avoided —
-    // which is why the same-value start cases can instead let their fixture's
-    // one watch spend its clear before planting.
+    // the flag write, so this clear can be observed.
     const seedCoveredIds = await seedCoveredOnceRegistered(serviceWorker);
     // Same collision guard plantSentinels applies below, hoisted ahead of the
     // probe plant: no seed runs on this route, but a live tab owning this id
@@ -898,9 +897,8 @@ test.describe('worker capture bookkeeping through the introspection handle', () 
     await setTestContent(testPage, '<button id="btn">go</button>');
     await waitForRegistry(serviceWorker, (r) => r.size >= 1);
 
-    // SIMULATED suspension loss (the header states that Playwright cannot
-    // force a real one): the wipe member simulates the in-memory loss one
-    // causes.
+    // SIMULATED suspension loss: the wipe member simulates the in-memory loss a
+    // real suspension causes.
     await wipeFrameRegistry(serviceWorker);
     expect([...(await readRegistry(serviceWorker))]).toEqual([]);
 

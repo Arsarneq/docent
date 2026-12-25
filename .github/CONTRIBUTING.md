@@ -361,6 +361,7 @@ review-calibration signal, never a per-PR verdict
 A change that touches the binding between code and docs, or that writes a doc, follows [Extending the docs governance](../docs/guides/docs-governance.md). That guide holds:
 
 - the [goals](../docs/guides/docs-governance.md#goals) every such change preserves, which are also what a governance-data line is judged against;
+- [how to read a clause](../docs/guides/docs-governance.md#reading-a-clause): its identifier, its key words and its scope;
 - [what each kind of change keeps green](../docs/guides/docs-governance.md#what-each-kind-of-change-keeps-green): adding or moving a doc, adding a code file, [minting a clause](../docs/guides/docs-governance.md#minting-or-changing-a-clause);
 - [how to pick a passage's form](../docs/guides/docs-governance.md#writing-docs-pick-the-form-before-the-sentence) when writing docs.
 

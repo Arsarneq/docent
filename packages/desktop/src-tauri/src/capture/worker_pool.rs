@@ -7791,19 +7791,6 @@ fn write_keys_that_took_no_text(
     }
 }
 
-/// Whether a dispatched event ends the typing in a field: the person
-/// clicked, right-clicked or dragged, or another window came to the front. A
-/// `type` pending then is complete, and is written ahead of that event's
-/// action.
-///
-/// A value change that reaches the worker after one of these events starts
-/// the field's next `type`.
-///
-/// Nor is the foreground event the Input_Thread dispatches ahead of a first
-/// action in an inactive window the session had not introduced
-/// ([`switch_before_event`]): that window has not come to the front (a wheel
-/// turned or a drop made over it), and the action behind it ends the typing
-/// where it is one that does (docent#810).
 /// Whether `event` is a press that ends a scroll still settling: a press of a
 /// mouse button (written as its click, right-click or drag) or of a key. A
 /// repeat of a held key is no new press.
@@ -7818,6 +7805,19 @@ fn ends_scroll(event: &RawEvent) -> bool {
     }
 }
 
+/// Whether a dispatched event ends the typing in a field: the person
+/// clicked, right-clicked or dragged, or another window came to the front. A
+/// `type` pending then is complete, and is written ahead of that event's
+/// action.
+///
+/// A value change that reaches the worker after one of these events starts
+/// the field's next `type`.
+///
+/// The foreground event the Input_Thread dispatches ahead of a first action
+/// in an inactive window the session had not introduced
+/// ([`switch_before_event`]) does not end the typing: that window has not come
+/// to the front (a wheel turned or a drop made over it), and the action behind
+/// it ends the typing where it is one that does (docent#810).
 fn ends_typing(event: &RawEvent) -> bool {
     match event.event_type {
         RawEventType::Foreground => event.callback_params[3] != SWITCH_BEFORE_ITS_ACTION,
