@@ -1,7 +1,7 @@
 /**
  * panel-focus.js — Where keyboard focus goes in the panel, one module for both panels.
  *
- * docs/requirements/non-functional/accessibility.md states the rule.
+ * docs/design/ui_ux/shared-interaction-model.md states the rule.
  *
  * A panel tells this module which view it shows. Redraws need no call: the
  * module watches the panel's markup, and when a redraw removes, hides or

@@ -46,10 +46,13 @@ model {
     cs = store 'chrome.storage'
 
     rec -> sw 'APPEND_ACTION'
+    sw -> rec 'END_TYPING'
+    rec -> cs 'writes the time of the last user action'
     sp -> sw 'panel protocol requests'
     sw -> cs 'writes model, pending buffer, sync state'
     sp -> cs 'writes settings'
     cs -> sp 'watched keys'
+    cs -> rec 'whether capture is on'
   }
 
   desk = application 'Desktop application (Windows)' {
@@ -63,6 +66,7 @@ model {
     cap -> ad 'capture:action events'
     ad -> dp 'pending actions'
     dp -> cmd 'invoke'
+    cmd -> cap 'starts and stops'
     cmd -> sf 'reads and writes'
     cmd -> cm 'reads and writes'
   }

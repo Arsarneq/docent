@@ -2,10 +2,10 @@
  * Desktop Panel — where focus is
  *
  * After every switch, press, delete, error, message and redraw focus is on the
- * control the person carries on from (accessibility.md, "Focus is where the
- * person carries on"), so the next key does something. The ways are worked with
- * the mouse and with the keyboard: Tab to the control and Enter. The extension's panel
- * is checked the same way in
+ * control the person carries on from (shared-interaction-model.md, "Focus is
+ * where the person carries on"), so the next key does something. The ways are
+ * worked with the mouse and with the keyboard: Tab to the control and Enter. The
+ * extension's panel is checked the same way in
  * `packages/extension/tests/e2e/specs/panel-focus.spec.js`.
  *
  * Covers issues #987 (a view switch), #1120 and #1171 (going back, redraws,

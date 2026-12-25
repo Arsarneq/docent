@@ -4824,7 +4824,6 @@ mod deduplication {
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // OS CHROME TESTS — title bar, right-click menu, coordinate fallback
-// Covers manual tests 2, 8, 10 from docs/test/manual/windows.md
 // ═══════════════════════════════════════════════════════════════════════════════
 
 mod os_chrome {
@@ -4869,7 +4868,7 @@ mod os_chrome {
         (hwnd, cx, cy)
     }
 
-    /// Manual test 2: Click title bar close button (top-right corner).
+    /// Click title bar close button (top-right corner).
     /// The close button is approximately at (rect.right - 23, rect.top + 10).
     #[test]
     #[serial]
@@ -4913,7 +4912,7 @@ mod os_chrome {
         );
     }
 
-    /// Manual test 8: Right-click produces right_click + context_switch (menu window).
+    /// Right-click produces right_click + context_switch (menu window).
     #[test]
     #[serial]
     fn right_click_produces_context_switch_for_menu() {
@@ -4954,7 +4953,7 @@ mod os_chrome {
         // This is a best-effort check — the menu may or may not trigger a foreground change.
     }
 
-    /// Manual test 10: Click in a window without accessibility tree produces
+    /// Click in a window without accessibility tree produces
     /// coordinate fallback (capture_mode: "coordinate").
     /// We use a plain STATIC window which has minimal accessibility.
     ///
@@ -5066,7 +5065,6 @@ mod os_chrome {
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // TASKBAR & SYSTEM CHROME TESTS — taskbar, Start menu, system tray
-// Covers manual tests 11, 12, 15 from docs/test/manual/windows.md
 // ═══════════════════════════════════════════════════════════════════════════════
 
 mod taskbar_chrome {
@@ -5109,7 +5107,7 @@ mod taskbar_chrome {
         (hwnd, cx, cy)
     }
 
-    /// Manual test 11: a click on the taskbar is captured. The click lands on
+    /// A click on the taskbar is captured. The click lands on
     /// an empty part of the taskbar, so it switches to no other program; a
     /// switch through a taskbar button is not exercised here.
     #[test]
@@ -5185,7 +5183,7 @@ mod taskbar_chrome {
         );
     }
 
-    /// Manual test 12: Win key opens Start menu, typing produces key events.
+    /// Win key opens Start menu, typing produces key events.
     #[test]
     #[serial]
     fn win_key_opens_start_and_typing_captured() {
@@ -5236,7 +5234,7 @@ mod taskbar_chrome {
         assert_captured_element_locators_well_formed(&events);
     }
 
-    /// Manual test 15: Click system tray area (notification area).
+    /// Click system tray area (notification area).
     #[test]
     #[serial]
     fn system_tray_click_is_captured() {
