@@ -28,7 +28,7 @@
  * Conflict is on the project's own name and metadata and holds no step record
  * of its own (sync-protocol SP-16), so it has no such divergence.
  *
- * Uses the Node.js built-in test runner + fast-check (fast-check v4: `fc.uuid()`
+ * Uses the Node.js built-in test runner + fast-check (`fc.uuid()`
  * for ids), mirroring the generator conventions in the sibling property tests.
  *
  */
@@ -37,7 +37,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 
 import { resolveConflict, DELETE_RESOLUTION } from '../../conflict-resolution.js';
 import { createEmptySyncState, upsertConflict, getItem } from '../../sync-store.js';
@@ -187,8 +187,8 @@ function seedConflict(m) {
 }
 
 describe('Differing per-logical_id records require explicit input; histories are never auto-unioned', () => {
-  it('rejects absent resolution, refuses to silently union, and adopts exactly the explicit combined history', () => {
-    fc.assert(
+  it('rejects absent resolution, refuses to silently union, and adopts exactly the explicit combined history', async () => {
+    await fc.assert(
       fc.property(arbScenario, (scenario) => {
         const m = materialize(scenario);
 

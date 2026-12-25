@@ -27,7 +27,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 
 import {
   loadSyncState,
@@ -70,7 +70,7 @@ const arbIso = fc
   .map((d) => d.toISOString());
 
 // A `unitRef` is `"<project_id>"` (project-level) or `"<project_id>:<recording_id>"`
-// (recording-level). fast-check v4 removed `fc.hexaString`; `fc.uuid()` supplies
+// (recording-level). `fc.uuid()` supplies
 // the hyphenated-hex ids the convention expects.
 const arbUnitRef = fc.oneof(
   arbId,

@@ -29,7 +29,7 @@
  *      `logical_id` is absent from the Active View; and every `logical_id` whose
  *      latest version is live surfaces, as that exact active version.
  *
- * Uses the Node.js built-in test runner + fast-check (fast-check v4: `fc.uuid()`
+ * Uses the Node.js built-in test runner + fast-check (`fc.uuid()`
  * for ids), mirroring the generator conventions in the sibling property tests.
  *
  */
@@ -38,7 +38,7 @@
 
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import fc from 'fast-check';
+import * as fc from 'fast-check';
 
 import { resolveConflict, DELETE_RESOLUTION, shownItemDigest } from '../../conflict-resolution.js';
 import { buildResolvedState } from '../../sync-conflict-ui.js';
@@ -191,8 +191,8 @@ function assertResolvedRecording(resolved, localSteps, incomingSteps) {
 // ─── success path ────────────────────────────────────────────────
 
 describe('Resolution preserves append-only history and never resurrects tombstones', () => {
-  it('resolving to an append-only superset keeps every record, yields ≤1 active step per logical_id, and keeps tombstones tombstoned', () => {
-    fc.assert(
+  it('resolving to an append-only superset keeps every record, yields ≤1 active step per logical_id, and keeps tombstones tombstoned', async () => {
+    await fc.assert(
       fc.property(
         fc.record({
           project_id: fc.uuid(),
@@ -263,8 +263,8 @@ describe('Resolution preserves append-only history and never resurrects tombston
 
   // ─── a record-dropping state is rejected (append-only guard) ────
 
-  it('rejects a chosen state that drops a conflicting record as not-appendable, leaving the store and projects unchanged', () => {
-    fc.assert(
+  it('rejects a chosen state that drops a conflicting record as not-appendable, leaving the store and projects unchanged', async () => {
+    await fc.assert(
       fc.property(
         fc.record({
           project_id: fc.uuid(),

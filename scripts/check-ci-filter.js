@@ -280,7 +280,8 @@ const SUITE_HELD_HOLDINGS = {
     "the preamble suite's registry link and the inventory suite's literal anchors",
   'docs/verification/sufficiency-lint.md':
     "the preamble suite's registry link and the inventory suite's literal anchors",
-  'eslint.config.js': "the lint-glob suite's reach case over the ignore patterns",
+  'eslint.config.js':
+    "the lint-glob suite's reach case over the ignore patterns and the ESLint-config suite's rule on fast-check properties",
   'lefthook.yml': "the lint-glob suite's pre-push ESLint tree set",
 };
 // The flags whose entries a holder suite earns — `releasePipeline`,
