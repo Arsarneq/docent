@@ -26,6 +26,7 @@ import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { startReferenceServer } from '../helpers/reference-server.js';
 import { extensionAtVersion, ownVersion } from '../helpers/extension-at-version.js';
+import { waitForPanelStart } from '../helpers/extension-started.js';
 import { uuidv7 } from '../../../shared/lib/uuid-v7.js';
 import { writeRawDump } from '../../../../shared/tests/support/coverage-run.js';
 import { onPanelDialog } from '../../../../shared/tests/support/panel-dialog-events.js';
@@ -84,7 +85,7 @@ const test = base.extend({
     const page = await context.newPage();
     await page.coverage.startJSCoverage({ resetOnNavigation: false });
     await page.goto(`chrome-extension://${id}/sidepanel/index.html`);
-    await page.waitForSelector('#view-projects:not(.hidden)', { timeout: 10000 });
+    await waitForPanelStart(page);
     await use(page);
     writeRawDump(
       rawDir,
