@@ -157,7 +157,7 @@ pub fn start_capture(state: State<'_, AppState>, pid: Option<u32>) -> Result<(),
 ///
 /// Returns the barrier report `{ barrier_id, wedged_workers, completion }`;
 /// the frontend waits for the matching `barrier_complete` sentinel on the
-/// `capture:action` stream so a committed step captures every drained action.
+/// `capture:action` stream, so it has every drained action before it goes on.
 /// `barrier_id` is `0` when no capture was active.
 #[tauri::command]
 pub fn stop_capture(state: State<'_, AppState>) -> Result<BarrierReport, String> {

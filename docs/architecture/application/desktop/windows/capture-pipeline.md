@@ -25,7 +25,7 @@ pre-capture describers
 ```
 
 1. **Input_Thread.** Takes each event from the system and gives it its place in the order. It makes no accessibility query (DCP-1).
-2. **Bridge_Thread.** Hands each event to a worker, and runs the [flush barrier](#the-commit-flush-barrier) at a commit.
+2. **Bridge_Thread.** Hands each event to a worker, and runs the [flush barrier](#the-commit-flush-barrier) at every stop of the capture, a step commit's among them.
 3. **Describe workers.** Describe the element and build the action (DCP-12).
 4. **Emission.** Sends the actions to the frontend.
 5. **Frontend.** Puts each action in its place in the pending list (DCP-2).

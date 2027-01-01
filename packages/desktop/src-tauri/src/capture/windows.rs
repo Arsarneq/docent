@@ -126,7 +126,7 @@ const WORKER_COUNT: usize = 3;
 /// barrier (docent#298). The command thread posts it after enqueuing a
 /// [`FlushRequest`]; the Input_Thread forwards the request onto its own sender
 /// as a [`BridgeMessage::Flush`] so the flush is FIFO-ordered behind every raw
-/// event the step already produced.
+/// event already produced.
 const WM_APP_FLUSH: u32 = WM_APP as u32 + 1;
 
 /// Messages carried on the Input_Thread → bridge channel.
@@ -135,7 +135,7 @@ const WM_APP_FLUSH: u32 = WM_APP as u32 + 1;
 /// commit flush barrier (docent#298), runs the pool-wide flush and reports the
 /// rescued-worker set back through `done`. Both variants travel on the input
 /// thread's single sender, so a `Flush` is FIFO-ordered behind every `Event`
-/// the input thread has already produced for the step.
+/// the input thread has already produced.
 enum BridgeMessage {
     Event(Box<RawEvent>),
     Flush {
@@ -1468,7 +1468,7 @@ impl CaptureLayer for WindowsCapture {
 
         // Fuse the commit flush barrier INTO stop: while the Input_Thread is
         // still pumping, run the in-order flush so every held completed action
-        // drains behind this step's raw events and the `barrier_complete`
+        // drains behind the raw events so far and the `barrier_complete`
         // sentinel is emitted last — THEN deactivate and tear down. A step commit
         // reaches completeness through stop alone (no separate commit_barrier
         // round-trip), closing the delivery race with zero JS-round-trip window
@@ -2482,7 +2482,7 @@ fn input_send_unrecorded_key(
 /// Forward a pending commit-barrier request (docent#298) onto the Input_Thread's
 /// own bridge sender. Called from the message pump on `WM_APP_FLUSH`, so the
 /// resulting [`BridgeMessage::Flush`] is FIFO-ordered behind every raw event the
-/// input thread has already dispatched for the step being committed.
+/// input thread has already dispatched.
 fn input_forward_flush() {
     let request =
         INPUT_FLUSH_REQUESTS.with(|q| q.borrow().as_ref().and_then(|q| q.lock().ok()?.pop_front()));
