@@ -19,8 +19,12 @@ jobs:
   # own past runs. Raising one is an edit to its own line.
 
   stryker-shared:
-    # Measured maximum: 61 minutes for the Stryker step (2026-12-21).
-    timeout-minutes: 100
+    # Measured maximum: 81 minutes for the job (2026-12-28, 3,450 mutants), nearly
+    # all of it the Stryker step. Each mutant runs the whole kill set, so the run
+    # grows with every mutant and every second of that set. The bound sits where
+    # that maximum is about two thirds of it. A run that outgrows it is cancelled
+    # here; split the job by mutated files then.
+    timeout-minutes: 120
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
