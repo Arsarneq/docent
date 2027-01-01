@@ -42,8 +42,10 @@
  *   so nested overrides entries qualify and formatting-only differences count
  *   as no change); a Cargo.toml whose changed lines all sit inside the
  *   dependency sections Cargo defines for them, the per-crate table form
- *   included; or a workflow file whose change only moves action pins (same
- *   action, new SHA). Such a PR carries neither section.
+ *   included; a workflow file whose change only moves action pins (same
+ *   action, new SHA); or the root rust-toolchain.toml whose only change is the
+ *   channel line, from one x.y.z version to another. Such a PR carries neither
+ *   section.
  *
  *   release-automation — decided from the diff together with the head branch
  *   this run is entitled to act on, which check-no-release-outputs.js derives
@@ -99,6 +101,7 @@ import {
 } from './check-area-map.js';
 import {
   REGISTRY_PATH,
+  RUST_VERSION_FILE,
   loadRegistry,
   readTextOrNull,
   refuseOnRegistryError,
@@ -164,6 +167,9 @@ const PIN_LINE_RE = /^\s*(?:-\s*)?uses:\s*(\S+)@[0-9a-f]{40}(?:\s*#.*)?$/;
  * (scripts, engines, packageManager, version, …) is a real change: engines and
  * packageManager state the project's toolchain contract, which governed docs
  * restate, while these five are read only by the package manager's resolver.
+ * The Rust version file is admitted beside them all the same: engines and
+ * packageManager are ranges and contracts a person sets, while its `channel` is
+ * the one version in use, and CI runs on a new one before it lands.
  */
 export const PACKAGE_JSON_DEPENDENCY_FIELDS = [
   'dependencies',
@@ -334,14 +340,44 @@ export function isDependencyOnlyCargoTomlDiff(diffText) {
   return sawChange;
 }
 
+/** The `channel` line of the Rust version file, when the channel is one full version. */
+const RUST_CHANNEL_VERSION_LINE_RE = /^channel\s*=\s*"\d+\.\d+\.\d+"\s*$/;
+
+/**
+ * Pure core: does a diff of the Rust version file only raise or lower the
+ * version? True when the two sides {@link diffSides} rebuilds have the same
+ * number of lines and differ in exactly one, which on each side is a `channel`
+ * line naming an x.y.z version: the line is replaced where it stands, and a
+ * `channel` line that also moved is not admitted. The diff MUST carry
+ * full-file context (the caller diffs with `-U${MANIFEST_DIFF_CONTEXT}`): a
+ * diff without context lines loses where a line stands, and a moved line then
+ * reads as one replaced. A created or deleted file has one side only and
+ * fails closed.
+ * @param {string} diffText unified diff for the file
+ * @returns {boolean}
+ */
+function isVersionOnlyRustToolchainDiff(diffText) {
+  const sides = diffSides(diffText);
+  const before = sides.before.split('\n');
+  const after = sides.after.split('\n');
+  if (before.length !== after.length) return false;
+  const changed = before.flatMap((line, i) => (line === after[i] ? [] : [i]));
+  return (
+    changed.length === 1 &&
+    RUST_CHANNEL_VERSION_LINE_RE.test(before[changed[0]]) &&
+    RUST_CHANNEL_VERSION_LINE_RE.test(after[changed[0]])
+  );
+}
+
 /** The exempt classes, by the name each one reports on the green path. */
 export const DEPENDENCY_ONLY_CLASS = 'dependency-only';
 export const RELEASE_AUTOMATION_CLASS = 'release-automation';
 
 /**
  * Pure core: does this diff move only dependency data? True when every changed
- * file is a lockfile, a dependency-only manifest change, or a pin-only workflow
- * change. Decided from the diff alone.
+ * file is a lockfile, a dependency-only manifest change, a pin-only workflow
+ * change, or a new version in the root Rust version file. Decided from the
+ * diff alone.
  * @param {object} opts
  * @param {string[]} opts.files changed file paths
  * @param {(f: string) => string} opts.fileDiff unified diff text for one file
@@ -371,6 +407,7 @@ export function isDependencyOnlyDiff({ files, fileDiff }) {
     // asserts the literal below equals `WORKFLOW_FILE_RE.source`, so the two
     // cannot drift even though neither runs the other's code.
     if (/^\.github\/workflows\/[^/]+\.ya?ml$/.test(f)) return isPinOnlyWorkflowDiff(fileDiff(f));
+    if (f === RUST_VERSION_FILE) return isVersionOnlyRustToolchainDiff(fileDiff(f));
     return false;
   });
 }

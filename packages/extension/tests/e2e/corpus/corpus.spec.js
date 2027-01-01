@@ -31,6 +31,7 @@ import path from 'path';
 import fs from 'fs';
 import { isDeepStrictEqual } from 'node:util';
 import { fileURLToPath } from 'url';
+import { waitForWorkerStart } from '../helpers/extension-started.js';
 import {
   installReadyProbe,
   waitForFrameReady,
@@ -95,6 +96,7 @@ const test = base.extend({
   serviceWorker: async ({ context }, use) => {
     const sw = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
     await installReadyProbe(sw);
+    await waitForWorkerStart(sw);
     await use(sw);
   },
 });

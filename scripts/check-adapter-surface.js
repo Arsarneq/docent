@@ -111,7 +111,7 @@ import {
   emptySurfaceProblems,
   formatProblemBlock,
   missingFrom,
-  normalizePath,
+  linkTarget,
   stripFences,
   tokenizeJs,
   trackedFilesUnder,
@@ -218,12 +218,10 @@ export function extractSeamEnumeration(markdown) {
   const rest = text.slice(at + 1);
   const end = rest.search(/\n#{1,2}\s/);
   const section = end === -1 ? rest : rest.slice(0, end);
-  const dir = SEAM_DOC_PATH.split('/').slice(0, -1).join('/');
   const targets = [];
   for (const [, target] of section.matchAll(/\]\(([^)\s]+)\)/g)) {
-    if (target.startsWith('#') || /^[a-z]+:/.test(target)) continue;
-    const path = normalizePath(`${dir}/${target.split('#')[0]}`);
-    if (ADAPTER_FILE_RE.test(path.split('/').pop())) targets.push(path);
+    const path = linkTarget(SEAM_DOC_PATH, target);
+    if (path && ADAPTER_FILE_RE.test(path.split('/').pop())) targets.push(path);
   }
   return { targets };
 }

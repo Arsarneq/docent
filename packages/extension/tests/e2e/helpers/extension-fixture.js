@@ -33,6 +33,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import http from 'http';
 import fs from 'fs';
+import { waitForWorkerStart } from './extension-started.js';
 import { installReadyProbe, waitForFrameReady } from './frame-ready.js';
 import { writeRawDump } from '../../../../shared/tests/support/coverage-run.js';
 
@@ -112,6 +113,7 @@ export const test = base.extend({
     // Install the FRAME_READY probe before any navigation so readiness waits can
     // observe the recorder attaching, and expose the SW to setTestContent.
     await installReadyProbe(sw);
+    await waitForWorkerStart(sw);
     currentServiceWorker = sw;
     await use(sw);
     currentServiceWorker = null;

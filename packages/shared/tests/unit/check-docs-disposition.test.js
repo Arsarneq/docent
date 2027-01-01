@@ -1786,6 +1786,158 @@ describe('isExemptDiff — the declared classes that skip the sections', () => {
   });
 });
 
+describe('isDependencyOnlyDiff — the Rust version file', () => {
+  const RUST_FILE = 'rust-toolchain.toml';
+  const toolchain = (
+    channel,
+    rest = ['profile = "minimal"', 'components = ["clippy", "rustfmt"]'],
+  ) => ['[toolchain]', `channel = ${channel}`, ...rest, ''].join('\n');
+
+  /**
+   * The unified diff git gives for one file with the whole file as context,
+   * which is how the check reads every file it decides a class from.
+   */
+  const fullContextDiff = (file, beforeText, afterText) => {
+    const before = beforeText.split('\n').slice(0, -1);
+    const after = afterText.split('\n').slice(0, -1);
+    const body = [];
+    for (let i = 0; i < Math.max(before.length, after.length); i++) {
+      if (before[i] === after[i]) body.push(` ${before[i]}`);
+      else {
+        if (before[i] !== undefined) body.push(`-${before[i]}`);
+        if (after[i] !== undefined) body.push(`+${after[i]}`);
+      }
+    }
+    return [
+      `diff --git a/${file} b/${file}`,
+      'index 1111111..2222222 100644',
+      `--- a/${file}`,
+      `+++ b/${file}`,
+      `@@ -1,${before.length} +1,${after.length} @@`,
+      ...body,
+      '',
+    ].join('\n');
+  };
+  const admits = (file, beforeText, afterText) =>
+    isDependencyOnlyDiff({
+      files: [file],
+      fileDiff: () => fullContextDiff(file, beforeText, afterText),
+    });
+
+  it('admits a change of the channel line from one x.y.z version to another', () => {
+    assert.equal(admits(RUST_FILE, toolchain('"1.101.0"'), toolchain('"1.102.0"')), true);
+  });
+
+  it('admits it beside a lockfile, under the dependency-only name', () => {
+    const diffs = {
+      [RUST_FILE]: fullContextDiff(RUST_FILE, toolchain('"1.101.0"'), toolchain('"1.101.1"')),
+      'packages/desktop/src-tauri/Cargo.lock': 'anything',
+    };
+    assert.equal(
+      exemptionClass({ files: Object.keys(diffs), fileDiff: (f) => diffs[f] }),
+      DEPENDENCY_ONLY_CLASS,
+    );
+  });
+
+  it('does not admit a change of the components', () => {
+    const more = ['profile = "minimal"', 'components = ["clippy", "rustfmt", "miri"]'];
+    assert.equal(admits(RUST_FILE, toolchain('"1.101.0"'), toolchain('"1.101.0"', more)), false);
+  });
+
+  it('does not admit a channel that is no x.y.z version, on either side', () => {
+    assert.equal(admits(RUST_FILE, toolchain('"1.101.0"'), toolchain('"stable"')), false);
+    assert.equal(admits(RUST_FILE, toolchain('"stable"'), toolchain('"1.101.0"')), false);
+    assert.equal(admits(RUST_FILE, toolchain('"1.101.0"'), toolchain('"1.102"')), false);
+    assert.equal(
+      admits(RUST_FILE, toolchain('"1.101.0"'), toolchain('"nightly-2027-01-01"')),
+      false,
+    );
+    assert.equal(admits(RUST_FILE, toolchain('"1.101.0"'), toolchain('"1.102.0-beta.1"')), false);
+  });
+
+  it('does not admit a new version with a second changed line', () => {
+    const full = ['profile = "default"', 'components = ["clippy", "rustfmt"]'];
+    assert.equal(admits(RUST_FILE, toolchain('"1.101.0"'), toolchain('"1.102.0"', full)), false);
+    const added = ['profile = "minimal"', 'components = ["clippy", "rustfmt"]', 'targets = ["x"]'];
+    assert.equal(admits(RUST_FILE, toolchain('"1.101.0"'), toolchain('"1.102.0"', added)), false);
+  });
+
+  it('does not admit a new version on a line that also moved', () => {
+    // One removed and one added `channel` line, and the added one stands above `[toolchain]`.
+    const text = [
+      `--- a/${RUST_FILE}`,
+      `+++ b/${RUST_FILE}`,
+      '@@ -1,3 +1,3 @@',
+      '+channel = "1.102.0"',
+      ' [toolchain]',
+      '-channel = "1.101.0"',
+      ' profile = "minimal"',
+      '',
+    ].join('\n');
+    assert.equal(isDependencyOnlyDiff({ files: [RUST_FILE], fileDiff: () => text }), false);
+  });
+
+  it('does not admit an added line whose text begins like a file header', () => {
+    // Inside a hunk every line is content, whatever it begins with.
+    const text = [
+      `--- a/${RUST_FILE}`,
+      `+++ b/${RUST_FILE}`,
+      '@@ -1,2 +1,3 @@',
+      ' [toolchain]',
+      '-channel = "1.101.0"',
+      '+channel = "1.102.0"',
+      '+++ a line of a multi-line string',
+      '',
+    ].join('\n');
+    assert.equal(isDependencyOnlyDiff({ files: [RUST_FILE], fileDiff: () => text }), false);
+  });
+
+  it('does not admit the same change to a file of that name in another folder', () => {
+    const nested = `packages/desktop/src-tauri/${RUST_FILE}`;
+    assert.equal(admits(nested, toolchain('"1.101.0"'), toolchain('"1.102.0"')), false);
+  });
+
+  it('does not admit a new file, a deleted file, or a diff with no change', () => {
+    const created = [
+      `diff --git a/${RUST_FILE} b/${RUST_FILE}`,
+      'new file mode 100644',
+      '--- /dev/null',
+      `+++ b/${RUST_FILE}`,
+      '@@ -0,0 +1,2 @@',
+      '+[toolchain]',
+      '+channel = "1.101.0"',
+      '',
+    ].join('\n');
+    const deleted = [
+      `diff --git a/${RUST_FILE} b/${RUST_FILE}`,
+      'deleted file mode 100644',
+      `--- a/${RUST_FILE}`,
+      '+++ /dev/null',
+      '@@ -1,2 +0,0 @@',
+      '-[toolchain]',
+      '-channel = "1.101.0"',
+      '',
+    ].join('\n');
+    for (const text of [created, deleted, ''])
+      assert.equal(isDependencyOnlyDiff({ files: [RUST_FILE], fileDiff: () => text }), false);
+  });
+
+  it('exits 0 on a pull request that only raises the version, with no body sections', () => {
+    const r = runCheckOnChange(
+      { [RUST_FILE]: toolchain('"1.101.0"') },
+      { [RUST_FILE]: toolchain('"1.102.0"') },
+      { PR_BODY: '' },
+    );
+    assert.equal(
+      r.status,
+      0,
+      `expected the version change to be admitted (exit 0), got exit ${r.status}.\n` +
+        `stdout: ${r.stdout}\nstderr: ${r.stderr}`,
+    );
+    assert.match(r.stdout, /dependency-only/);
+  });
+});
+
 describe('isReleaseAutomationDiff — the release pipeline’s own regeneration PR', () => {
   // Release outputs, including a leaf delta file (the version the pipeline bumps).
   const RELEASE_FILES = [
