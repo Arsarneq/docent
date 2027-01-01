@@ -93,12 +93,12 @@ pub trait CaptureLayer: Send + 'static {
     /// Stop capturing interactions.
     ///
     /// Runs the in-order commit flush barrier as it stops — draining every
-    /// worker's completed-but-held actions behind the step's events and emitting
+    /// worker's completed-but-held actions behind the events so far and emitting
     /// the [`ActionPayload::BarrierComplete`] sentinel last — then tears down, so
     /// a step commit reaches completeness through `stop` alone (no separate
     /// [`commit_barrier`](CaptureLayer::commit_barrier) round-trip). Returns the
     /// [`BarrierReport`]; the frontend waits for the matching sentinel before
-    /// collecting the step. `barrier_id` is `0` when no capture was active, and
+    /// it goes on. `barrier_id` is `0` when no capture was active, and
     /// the report's `completion` field states how the barrier completed — a
     /// barrier that could not run marker-ordered recovers the held buffers by
     /// fallback drain and says so ([`BarrierCompletion`]).
@@ -162,7 +162,7 @@ pub trait CaptureLayer: Send + 'static {
 #[serde(rename_all = "snake_case")]
 pub enum BarrierCompletion {
     /// The barrier ran in order: the flush marker travelled the input-thread
-    /// FIFO behind every raw event of the step, every worker drained (or was
+    /// FIFO behind every raw event before it, every worker drained (or was
     /// rescued in place), and the sentinel was emitted last.
     MarkerOrdered,
     /// The marker-ordered path did not report within its bound (the input
@@ -180,17 +180,18 @@ pub enum BarrierCompletion {
     NotRun,
 }
 
-/// Outcome of a [`CaptureLayer::commit_barrier`] call, returned to the frontend.
+/// Outcome of a [`CaptureLayer::stop`] or [`CaptureLayer::commit_barrier`]
+/// call, returned to the frontend.
 #[derive(Debug, Serialize, Clone)]
 pub struct BarrierReport {
     /// Monotonic id of this commit flush barrier. The frontend waits for the
     /// matching [`ActionPayload::BarrierComplete`] sentinel on the action stream
-    /// before collecting the committed step. `0` when there was no active
+    /// before it goes on. `0` when there was no active
     /// capture (nothing to flush).
     pub barrier_id: u64,
     /// Number of workers whose buffers had to be rescued in place because they
     /// did not acknowledge the flush within the bound (wedged or dead). `0` in
-    /// the common case; a non-zero value means the commit proceeded but a worker
+    /// the common case; a non-zero value means the barrier completed but a worker
     /// was slow — the frontend surfaces it as a warning. Meaningful only when
     /// `completion` is [`BarrierCompletion::MarkerOrdered`]: the fallback path
     /// has no acknowledgement data and reports `0`, with `completion` carrying
@@ -752,8 +753,8 @@ pub enum ActionPayload {
         file_path: String,
         source: String,
     },
-    /// Internal step-commit flush-barrier sentinel (docent#298). NOT a user
-    /// action: it marks that every completed action produced before the commit
+    /// Internal commit flush-barrier sentinel (docent#298). NOT a user
+    /// action: it marks that every completed action produced before the
     /// flush has been emitted on the `capture:action` stream ahead of it. The
     /// frontend consumes it to confirm delivery, then drops it — like
     /// `sequence_id`, it is internal to Rust↔frontend communication and never

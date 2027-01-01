@@ -712,8 +712,8 @@ Exactly these seven cases stay open. In each, a keystroke can be recorded on an 
 | What happens                                                                                  | What the file holds                                             |
 | --------------------------------------------------------------------------------------------- | --------------------------------------------------------------- |
 | The person commits a step, or stops                                                           | Every action held at that moment, in that step, once            |
-| A worker does not answer at a commit or a stop (wedged in an unresponsive accessibility call) | The same, and the commit's report counts the worker (DCP-2)     |
-| The commit's barrier cannot complete in order (DCP-2's fallback drain)                        | The same, in the order DCP-2 states for it                      |
+| A worker does not answer at a commit or a stop (wedged in an unresponsive accessibility call) | The same, and the barrier's report counts the worker (DCP-2)    |
+| The barrier cannot complete in order (DCP-2's fallback drain)                                 | The same, in the order DCP-2 states for it                      |
 | A worker dies                                                                                 | The same: what it held is written, and a replacement takes over |
 
 What is lost is input that never became a held action, in exactly these four cases:
