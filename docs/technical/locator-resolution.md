@@ -145,7 +145,8 @@ inputs. The element's `language` is not among the tested fields: it is the appli
 - **LR-13.** **`tag`** — equality. On desktop, `tag` is the non-localized control type;
   the localized `element.role` is excluded from contradiction tests
   (locale-fragile by definition).
-- **LR-14.** **`text`** — the recorded text is a truncated (100-character) rendering;
+- **LR-14.** **`text`** — the recorded text holds at most 100 characters, a longer
+  text being cut there (the element's `text_truncated`);
   comparison is prefix/containment against the live element's visible text
   normalized the same way, never raw equality. When recorded text is null —
   including on `redacted` elements — the test is vacuously satisfied.
