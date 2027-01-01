@@ -2,9 +2,10 @@
  * sufficiency-lint.js — static replay-sufficiency predicates over recordings.
  *
  * Implements the "static predicates" artifact of docs/requirements/replay-sufficiency.md
- * (Falsifiability, item 1): for each action, the fields the field taxonomy
- * marks normative are present or legally absent, and their cross-field
- * invariants hold. A pure function of the file — no application, no replay.
+ * (Falsifiability, item 1): in the format stamp, each step and each action,
+ * the fields the field taxonomy marks normative are present or legally absent,
+ * and their cross-field invariants hold, as far as the composed schema and the
+ * predicates below check it. A pure function of the file — no application, no replay.
  *
  * Every input must be a real, contract-valid recording before any predicate
  * runs: the platform comes from the `docent_format.platform` stamp and must be

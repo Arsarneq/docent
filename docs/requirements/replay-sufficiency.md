@@ -152,10 +152,12 @@ exist so a failure is a diagnosis, not a dispute:
 "Sufficient" is a testable property, not an aspiration. A recording is
 sufficient when all three hold:
 
-1. **Static predicates** — for each action, the fields the
-   [taxonomy](#field-taxonomy--normative-vs-informative) marks normative are
-   present or legally absent, and their cross-field invariants hold. A pure
-   function of the file, [checkable by machine](../verification/sufficiency-lint.md).
+1. **Static predicates** — in the format stamp, each step and each action, the
+   fields the [taxonomy](#field-taxonomy--normative-vs-informative) marks
+   normative are present or legally absent, and their cross-field invariants
+   hold. A pure function of the file, checkable by machine: the
+   [static sufficiency lint](../verification/sufficiency-lint.md) says how far it
+   is checked.
 2. **Resolution conformance** — the recording's locators resolve to the
    acted-on elements under the documented
    [reference resolution procedure](../technical/locator-resolution.md), verified against
@@ -187,24 +189,20 @@ classifies, by group:
 
 **Normative** — the guarantee stands on these:
 
-- **Element identity:** `locators[]`, the element description fields other than `language`, and
-  `selector`.
-- **Interaction parameters:** `value`, `key`, `code`, `modifiers`, `repeat`, `held_keys`, `input_method_open` and `input_method_conversion_mode`, coordinates
-  together with their recorded geometry context (`window_rect`; a viewport
-  size is not recorded today, docent#135).
-- **Ordering and targeting:** the action array order, `context_id`, and the
-  context lifecycle actions (`context_open`, `context_switch`,
-  `context_close`).
+- **Element identity:** in an action's `element` and a `drop`'s `source_element`, `locators[]`, the element description fields and `selector`, save what the informative list names; and the action's `capture_mode`.
+- **Interaction parameters:** each action's `type`; `value`, `key`, `code`, `modifiers`, `repeat`, `held_keys`, `input_method_open` and `input_method_conversion_mode`; a `navigate`'s `nav_type` and `url`; a `file_upload`'s `files`; a `file_dialog`'s `dialog_type`, `file_path` and `source`; a `scroll`'s `scroll_top`, `scroll_left`, `delta_y` and `delta_x`; the coordinates `x` and `y`; and the recorded geometry context, `window_rect` (a viewport size is not recorded today, docent#135).
+- **Ordering and targeting:** the action array order, `context_id`, `frame_src`, and the context lifecycle actions (`context_open`, `context_switch`, `context_close`) with their `source`, `title`, `opener_context_id` and `window_closing`.
+- **Steps:** `uuid`, `logical_id`, `step_number` and `deleted`, from which the active view is resolved ([SF-8](../technical/session-format.md#steps)); and a simple-mode step's `step_type` and `expect`, which say whether the step acts or checks, and whether what it checks is to be present or absent (what a validation step checks is not specified today, docent#655).
+- **The format stamp:** `docent_format`, which names the platform and the schema version the other fields are read by.
 
 **Informative** — evidence and context; a consumer may exploit them, the
 guarantee does not stand on them:
 
-- Timestamps (see [Time](#time)).
-- Measurement and provenance facts: `match_count`/`match_index`,
-  `described_after_ms`, `capture_mode`.
+- Timestamps: an action's `timestamp` and every `created_at` (see [Time](#time)).
+- Measurement and provenance facts: a locator's `match_count`, `match_index`, `role_source` and `name_from`, and the element's `text_original_length` and `described_after_ms`.
 - Language facts: the element's `language` and the action's `preferred_languages`. They state the language precondition ([Scope Boundaries](#scope-boundaries)); the guarantee does not stand on their being present.
-- Project and recording metadata, and narration text.
-- Step version history — superseded and soft-deleted step versions. The
+- Project and recording ids, names and `metadata`, and a step's `narration` and `narration_source`.
+- Step version history: what superseded and soft-deleted step versions hold beside the fields the active view is resolved from. The
   resolved active view is the replayable sequence.
 
 Consumers should ignore unknown fields (see
